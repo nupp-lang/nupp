@@ -140,11 +140,12 @@ define these additions. `unit` and `err` denote the returned values.
 | `err` | `diagnostics` |
 
 The [snapshot design](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#restore-policies)
-adds these to `nupp.snapshot`.
+adds these to `nupp.snapshot`. `policy` and `RestoreContext` have
+shipped; the rest are proposed.
 
 | Public call | Purpose |
 | --- | --- |
-| `nupp.snapshot.policy<T, D>` | Declare a type's restore policy in its own package. |
+| `nupp.snapshot.policy<T, D>` | Declare a type's restore policy in its own package, as an exported constant. |
 | `nupp.snapshot.capture` | Capture a game, with the `drain` deadline and `ontimeout` choice. |
 | `nupp.snapshot.atomic` | Delay a capture until a function returns. |
 | `nupp.snapshot.recompute` | Rebuild one value from a captured recipe on restore. |
@@ -154,6 +155,7 @@ adds these to `nupp.snapshot`.
 | Owner | Types, fields and values |
 | --- | --- |
 | `nupp.snapshot` | `RestoreContext`, `SizeReport` |
+| `nupp.snapshot.RestoreContext` | `mode`, `path` |
 
 The [text patterns spec](../../todo/standard-library/nupp-text-patterns.md#tasks)
 adds the following string helpers and regular expressions. Move each

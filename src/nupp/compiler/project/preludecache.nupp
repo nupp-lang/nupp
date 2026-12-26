@@ -104,8 +104,6 @@ local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local types = require("nupp.compiler.types")
 local metatables = require("nupp.internal.metatable")
 
-local preludecache = {}
-
 --- The roots `nupp.compiler.project.env` restores, in the order they are written.
 local ROOT_NAMES = {
     "annotationsByName",
@@ -125,7 +123,7 @@ local FORMAT = 3
 ---
 --- The counters say how much had been issued, and `digest` says what: every
 --- interned key with the id it was stamped with. See "Origin" above.
-export type preludecache.Origin = {
+export type Origin = {
     serial: integer,
     capability: integer,
     nominal: integer,
@@ -136,7 +134,7 @@ export type preludecache.Origin = {
 }
 
 --- The origin of the arena as it stands.
-function preludecache.origin(): preludecache.Origin
+local function currentOrigin(): Origin
     local identity = types.identity()
 
     return {serial = identity.serial, capability = identity.capability, nominal = identity.nominal}
@@ -147,7 +145,7 @@ end
 ---
 --- Once filled it is kept, so the arena may move on afterwards -- which checking
 --- the prelude does -- and the origin still says where it started.
-function preludecache.seal(origin: preludecache.Origin): string?
+export function seal(origin: Origin): string?
     if origin.digest ~= nil then
         return origin.digest
     end
@@ -181,7 +179,7 @@ end
 
 --- Whether `recorded` is `origin`: the counters first, the listing only when they
 --- agree.
-local function sameOrigin(recorded: any, origin: preludecache.Origin): boolean
+local function sameOrigin(recorded: any, origin: Origin): boolean
     if not isOrigin(recorded)
         or recorded.serial ~= origin.serial
         or recorded.capability ~= origin.capability
@@ -190,7 +188,7 @@ local function sameOrigin(recorded: any, origin: preludecache.Origin): boolean
         return false
     end
 
-    return recorded.digest == preludecache.seal(origin)
+    return recorded.digest == seal(origin)
 end
 
 --- Whether an image written from `origin` should take the place of `stored`.
@@ -201,7 +199,7 @@ end
 --- one does not get to evict the image the next command reads. And so is one from
 --- this very origin that did not decode, since it is no use to anyone who could
 --- read it.
-function preludecache.replaces(stored: any, origin: preludecache.Origin): boolean
+export function replaces(stored: any, origin: Origin): boolean
     local recorded = type(stored) == "table" and stored.format == FORMAT and stored.origin or nil
     if not isOrigin(recorded) then
         return true
@@ -352,7 +350,7 @@ end
 --- `origin` is where the arena stood before the prelude was checked, sealed while
 --- it still stood there. Without one there is nothing to say which readers the
 --- image is true for, so there is no image.
-function preludecache.encode(roots: any, origin: preludecache.Origin?): any?
+export function encode(roots: any, origin: Origin?): any?
     if origin == nil or origin.digest == nil then
         return nil
     end
@@ -580,11 +578,11 @@ end
 --- from anywhere else is refused before anything else is looked at -- in
 --- particular before a name in it is resolved, which can load a module and move
 --- the arena on.
-function preludecache.decode(image: any, origin: preludecache.Origin?): any?
+export function decode(image: any, origin: Origin?): any?
     if type(image) ~= "table" or image.format ~= FORMAT then
         return nil
     end
-    if not sameOrigin(image.origin, origin or preludecache.origin()) then
+    if not sameOrigin(image.origin, origin or currentOrigin()) then
         return nil
     end
     local counts = image.counts
@@ -883,4 +881,4 @@ function preludecache.decode(image: any, origin: preludecache.Origin?): any?
     return roots
 end
 
-export = preludecache
+export const origin = currentOrigin

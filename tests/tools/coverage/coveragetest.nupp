@@ -4,7 +4,7 @@ local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local test = require("assert")
 local json: any = loader("testjson")
-local highlight: any = loader("nupp.tools.doc.highlight")
+local highlight: any = loader("nupp.tools.doc.internal.highlight")
 local M = {}
 
 local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")

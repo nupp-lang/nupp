@@ -1,4 +1,5 @@
 local snapshot = require("nupp.snapshot")
+local channelpolicy = require("tests.stdlib.snapshot.channelpolicy")
 -- Metatables exist only for `.lua` input, whose graphs the codec still saves.
 local legacy: any = require("tests.helpers.legacymetatables")
 local M = {}
@@ -45,6 +46,30 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     fails("requested type", function(): nil
         snapshot.load(bytes, {shape = "Voice"})
     end)
+end
+
+function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
+    local policy = channelpolicy.policy
+    local channel = channelpolicy.Channel(name = "music", volume = 0.5, open = true)
+    local descriptor = policy.capture(channel)
+    local copy = snapshot.load(snapshot.save(descriptor), {shape = "ChannelState"})
+    assert(copy ~= descriptor and copy.name == "music" and copy.volume == 0.5)
+    local context: snapshot.RestoreContext = {mode = "resume", path = "game.channel"}
+    local restored = policy.prepare(copy, context)
+    assert(restored.open and restored.name == "music" and restored ~= channel)
+    local discard = assert(policy.discard)
+    discard(restored)
+    assert(not restored.open)
+end
+
+function M.anUncoveredResourceReachedThroughAnyNamesItsFieldPath(): nil
+    local conn: {[any]: any} = {}
+    snapshot.track(conn, "game.socket")
+    local world: any = {players = {{name = "ada", conn = conn}}}
+    fails("game.socket has no capture codec at players[1].conn", function(): nil
+        snapshot.save(world)
+    end)
+    snapshot.untrack(conn)
 end
 
 function M.tableGraphsPreserveSharedAndProtectedMetatables(): nil

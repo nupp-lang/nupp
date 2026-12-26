@@ -278,7 +278,7 @@ graph TD
 ## Tasks
 
 - [ ] `partition-runtime-and-checker` Build workload controls and the checker (**PARALLEL**) (**PHASE**)
-  - [ ] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
+  - [x] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
     - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
     - The same workloads run through current worker copying or owned moves as distinct controls.
   - [ ] `partition-checked-borrows` Specify and check partition borrowing

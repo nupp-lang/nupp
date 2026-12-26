@@ -258,7 +258,7 @@ function M.keepsModuleDocumentationAheadOfImports(): nil
         "--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read(\"a\")\nend\n"
     )
     assert(output:find("--[[A documented module.]]\nmodule format\n\nconst files", 1, true), output)
-    local documented = loader("nupp.tools.doc.extract").extract(output, FILE, "format")
+    local documented = loader("nupp.tools.doc.internal.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
 

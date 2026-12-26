@@ -7,7 +7,6 @@ local ir = require("nupp.compiler.s0.ir")
 local literal = require("nupp.compiler.s0.literal")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
-local sink = {}
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local metatable = require("nupp.internal.metatable")
 local issuedResults: any = metatable.weak("k")
@@ -109,7 +108,7 @@ local function machineKind(kind: any): string
     return (assert(machineKinds[kind], "S0 graph: unsupported exact kind"))
 end
 
-record sink.Result
+export record Result
     machine: ir.Function
     body: any
     pc: integer
@@ -267,7 +266,7 @@ local function lower(
     context: any?,
     physicalTarget: string?,
     frameDispatchOffset: integer?
-): sink.Result
+): Result
     local g = bound.graph
     graph.verify(g)
     local x64 = physicalTarget == X64_WINDOWS or physicalTarget == X64_LINUX or physicalTarget == X64_DARWIN
@@ -1198,7 +1197,7 @@ local function lower(
         f.blockEnd[bi] = #f.op
     end
 
-    return sink.Result(
+    return Result(
         machine = f,
         body = bound.body,
         pc = bound.pc,
@@ -1249,7 +1248,7 @@ local function unchanged(actual: any, saved: any): boolean
     return true
 end
 
-local function compilerGraph(
+local function buildCompilerGraph(
     g: any,
     name: string,
     owner: any,
@@ -1258,7 +1257,7 @@ local function compilerGraph(
     target: string?,
     specialize: any?,
     frameDispatchOffset: integer?
-): sink.Result
+): Result
     local authenticated = finalframe.requireOriginal(g, owner)
     assert(frameDispatchOffset == nil or not authenticated and g.native.abi == "handler" and target == nil)
     if authenticated then
@@ -1313,7 +1312,7 @@ end
 --- call is an import by the callee's qualified name, which whoever places
 --- the code binds to an address. `g` is a graph the graph stage derived,
 --- which no catalog issued, so nothing here authenticates it or its callees.
-function sink.derivedHandler(g: any, name: string, dispatchOffset: integer, physicalTarget: string?): sink.Result
+export function derivedHandler(g: any, name: string, dispatchOffset: integer, physicalTarget: string?): Result
     assert(dispatchOffset >= 0 and dispatchOffset % 8 == 0, "S0 graph: context dispatch bounds")
     local bound = {graph = g, body = g, pc = 0, count = 1}
     derivedRequests[bound] = {dispatchOffset = dispatchOffset}
@@ -1322,7 +1321,7 @@ function sink.derivedHandler(g: any, name: string, dispatchOffset: integer, phys
 end
 
 -- Build-time checked compiler graphs only.
-function sink.compilerGraph(
+export function compilerGraph(
     g: any,
     name: string,
     owner: any,
@@ -1331,8 +1330,8 @@ function sink.compilerGraph(
     target: string?,
     specialize: any?,
     frameDispatchOffset: integer?
-): sink.Result
-    return compilerGraph(g, name, owner, resolved, context, target, specialize, frameDispatchOffset)
+): Result
+    return buildCompilerGraph(g, name, owner, resolved, context, target, specialize, frameDispatchOffset)
 end
 
 -- This object input keeps native calls and relocations bound
@@ -1363,7 +1362,7 @@ local function emitX64Startup(systemV: boolean): any
     for _, name in ipairs(names) do
         local item = build.resolved[name]
         finalframe.requireX64StartupService(item.graph, item.owner, build.context)
-        local result = compilerGraph(item.graph, name, item.owner, build.resolved, build.context, target)
+        local result = buildCompilerGraph(item.graph, name, item.owner, build.resolved, build.context, target)
         local held = issuedResults[result]
         assert(unchanged(result.machine, held.machine), "S0 graph: x64 startup result changed")
         local imports: {string} = {}
@@ -1394,15 +1393,15 @@ local function emitX64Startup(systemV: boolean): any
     return {assembly = table.concat(texts), entries = entries, imports = externals}
 end
 
-function sink.emitWin64Startup(): any
+export function emitWin64Startup(): any
     return emitX64Startup(false)
 end
 
-function sink.emitLinuxX64Startup(): any
+export function emitLinuxX64Startup(): any
     return emitX64Startup(true)
 end
 
-local function x64Graph(g: any, owner: any, context: any, target: string, resolved: any?): sink.Result
+local function x64Graph(g: any, owner: any, context: any, target: string, resolved: any?): Result
     assert(
         context.target == target
         and g.nativePhysical
@@ -1422,7 +1421,7 @@ local function x64Graph(g: any, owner: any, context: any, target: string, resolv
 end
 
 -- Match the exact issued entry and callee before applying the byte fixup.
-function sink.x64Call(issued: any): (string, integer, string)
+export function x64Call(issued: any): (string, integer, string)
     local entry, callee, context = issued.entry, issued.callee, issued.context
     local target = context.target
     assert(target == X64_WINDOWS or target == X64_LINUX, "x64 call: unsupported target")
@@ -1441,7 +1440,7 @@ function sink.x64Call(issued: any): (string, integer, string)
 end
 
 -- The exact startup foreign call uses the same sealed entry and OS call IR.
-function sink.win64PageSize(issued: any): (string, integer, string)
+export function win64PageSize(issued: any): (string, integer, string)
     local entry, context = issued.entry, issued.context
     finalframe.requireEntry(entry.graph, entry.owner)
     finalframe.requireContext(entry.graph, entry.owner, context)
@@ -1450,5 +1449,3 @@ function sink.win64PageSize(issued: any): (string, integer, string)
 
     return selector.selectPageSize(result.machine)
 end
-
-export = sink

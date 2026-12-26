@@ -812,7 +812,12 @@ export function install(c: state.Checker): state.StatHandlers
             if boundEntry and expandedCall and expandedCall.resourceCapability and j == exprCount then
                 boundEntry.resourceCapability = expandedCall.resourceCapability
             end
-            if boundEntry and returnRegionPath then
+            local rootedValue = boundKind == "borrowed" or boundKind == "affine"
+            local sourceLoans = rootedValue
+                and (returnFacts and returnFacts.loans or initNode and c.own.sourceLoansOf(initNode))
+            if boundEntry and sourceLoans then
+                c.own.holdSourceLoans(boundEntry, nameTok, sourceLoans)
+            elseif boundEntry and returnRegionPath then
                 local regionRoot = returnFacts and returnFacts.regionRoot or returnRoots and returnRoots[1]
                 local boundFacts = c.own.capabilityFacts(boundEntry)
                 boundFacts.regionRoot = regionRoot
@@ -847,6 +852,7 @@ export function install(c: state.Checker): state.StatHandlers
                 or nil
             if boundEntry
                 and (boundKind == "borrowed" or boundKind == "affine")
+                and not sourceLoans
                 and borrowRoots
                 and #borrowRoots > 0
             then
@@ -986,6 +992,7 @@ export function install(c: state.Checker): state.StatHandlers
     --- scope, and one destroyed after its root is refused rather than held.
     local function holdProvenance(state, target, written)
         local writtenFacts = c.own.capabilityFacts(written, 1, false)
+        local sourceLoans = c.own.sourceLoansOf(written)
         local inputs = c.own.inputDependenciesOf(written)
         c.own.capabilityFacts(state).inputDependencies = #inputs > 0 and inputs or nil
         local roots: {any} = {}
@@ -998,6 +1005,11 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         local regionRoot, regionPath = writtenFacts.regionRoot, writtenFacts.regionPath
+        for _, loan in ipairs(sourceLoans or {}) do
+            for _, root in ipairs(loan.roots) do
+                roots[#roots + 1] = root
+            end
+        end
         if not roots[1] and not regionRoot then
             return
         end
@@ -1011,6 +1023,9 @@ export function install(c: state.Checker): state.StatHandlers
             while entry and not seen[entry] do
                 seen[entry] = true
                 local kind = ownershipKind(entry.t)
+                if sourceLoans and (entry.functionDepth or 0) > (state.functionDepth or 0) then
+                    return entry
+                end
                 if (kind == "affine" or kind == "pinned")
                     and not entry.moved
                     and (entry.bindingOrdinal or 0) > (state.bindingOrdinal or 0)
@@ -1051,6 +1066,10 @@ export function install(c: state.Checker): state.StatHandlers
                 )
                 return
             end
+        end
+        if sourceLoans then
+            c.own.holdSourceLoans(state, target, sourceLoans)
+            return
         end
         local facts = c.own.capabilityFacts(state)
         local held = {}

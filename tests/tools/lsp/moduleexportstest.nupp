@@ -277,4 +277,22 @@ export = api
     package.loaded.sample = saved
 end
 
+-- base-passes: both namespace markers already return a single empty table.
+function M.namespaceMarkersRetainTheirTableIdentity(): nil
+    for _, name in ipairs({"nupp.tools", "nupp.compiler"}) do
+        local marker = require(name)
+        assert(type(marker) == "table" and next(marker) == nil, name)
+        assert(legacy.rawequal(marker, require(name)), name)
+    end
+end
+
+-- base-passes: the annotation API already shares the registry by name.
+function M.annotationProseRetainsItsDynamicallyKeyedTable(): nil
+    local prose = require("nupp.tools.doc.annotationprose")
+    for _, name in ipairs({"gpu", "!internal"}) do
+        assert(type(prose[name]) == "string", name)
+    end
+    assert(legacy.rawequal(prose, require("nupp.tools.doc.annotationprose")))
+end
+
 return M

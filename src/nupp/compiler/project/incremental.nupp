@@ -601,6 +601,14 @@ export function new(rootDir: string, opts: table?): Inc
     )
 
     q:define(
+        "projectRestorePolicies",
+        function(self, package)
+            return (self:get("projectIndex", "root").restorePolicies or {})[package]
+        end,
+        sameStable
+    )
+
+    q:define(
         "projectAnnotations",
         function(self, name)
             return self:get("projectIndex", "root").annotationsByName[name]
@@ -716,6 +724,9 @@ export function new(rootDir: string, opts: table?): Inc
     end
     env.projectAnnotations = function(_: any, name: string): any
         return q:get("projectAnnotations", name)
+    end
+    env.projectRestorePolicies = function(_: any, package: string): any
+        return q:get("projectRestorePolicies", package)
     end
 
     --- Where a module name resolves to, preferring project files.
@@ -903,6 +914,9 @@ export function new(rootDir: string, opts: table?): Inc
                 end,
                 projectAnnotations = function(_, name)
                     return self:get("projectAnnotations", name)
+                end,
+                projectRestorePolicies = function(_, package)
+                    return self:get("projectRestorePolicies", package)
                 end,
                 externalFile = function(_, externalPath)
                     return self:get("externalFile", externalPath)
@@ -1636,6 +1650,7 @@ export function new(rootDir: string, opts: table?): Inc
         workspaceImport = true,
         projectModuleBasenames = true,
         projectAnnotations = true,
+        projectRestorePolicies = true,
         moduleCallGuarantees = true,
         moduleCallGuarantee = true,
         moduleCallableFact = true,
@@ -1699,6 +1714,10 @@ export function new(rootDir: string, opts: table?): Inc
         elseif name == "projectEntries" or name == "projectAnnotations" then
             for _, entry in ipairs(value or {}) do
                 add(entry.path)
+            end
+        elseif name == "projectRestorePolicies" then
+            for _, site in ipairs(value or {}) do
+                add(q:get("projectModulePath", site.moduleName))
             end
         elseif name == "projectModuleBasenames" then
             for _, module in ipairs(value or {}) do

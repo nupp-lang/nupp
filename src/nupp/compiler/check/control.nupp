@@ -230,6 +230,7 @@ export function install(c: state.Checker): state.StatHandlers
                         movedFields = movedFields,
                         retained = own.capabilityFacts(state, nil, false).retention ~= nil,
                         inputDependencies = own.capabilityFacts(state, nil, false).inputDependencies,
+                        sourceLoans = own.capabilityFacts(state, nil, false).loans,
                         capability = own.capabilityOf(state.t, state).id,
                         activeBorrows = state.activeBorrows or 0,
                         activeExclusiveBorrows = state.activeExclusiveBorrows or 0,
@@ -250,7 +251,40 @@ export function install(c: state.Checker): state.StatHandlers
     --- What the surviving arms of a branching statement did to the owners it began
     --- with, so the join can tell a move every arm made from one only some did.
     local function ownershipJoin(): any
-        return {arms = 0, kept = {}, fieldMoved = {}, nilAtEnd = {}, fieldEmpty = {}, inputs = {}}
+        return {arms = 0, kept = {}, fieldMoved = {}, nilAtEnd = {}, fieldEmpty = {}, inputs = {}, sourceLoans = {}}
+    end
+
+    local function mergeSourceLoans(prior, found)
+        if not prior or prior == found then
+            return found
+        end
+        if not found then
+            return prior
+        end
+        local merged, seen = {}, {}
+        for _, loans in ipairs({prior, found}) do
+            for _, loan in ipairs(loans) do
+                if not seen[loan] then
+                    merged[#merged + 1] = loan
+                    seen[loan] = true
+                end
+            end
+        end
+
+        return merged
+    end
+
+    local function restoreSourceLoans(state, loans): nil
+        local current = own.capabilityFacts(state, nil, false).loans
+        if current ~= loans then
+            if current then
+                c.releaseBorrowLinks(state)
+            end
+            if loans then
+                local definition = state.definition
+                own.holdSourceLoans(state, definition and (definition.token or definition) or state, loans)
+            end
+        end
     end
 
     --- Called before a surviving arm's scope is popped: a consuming parameter the arm
@@ -304,6 +338,10 @@ export function install(c: state.Checker): state.StatHandlers
                 join.inputs[
                     state
                 ] = mergeInputs(join.inputs[state], own.capabilityFacts(state, nil, false).inputDependencies)
+                local loans = own.capabilityFacts(state, nil, false).loans
+                if loans or item.sourceLoans then
+                    join.sourceLoans[state] = mergeSourceLoans(join.sourceLoans[state], loans) or false
+                end
                 for field in pairs(state.movedFields or {}) do
                     if not (item.movedFields and item.movedFields[field]) then
                         local fields = join.fieldMoved[state] or {}
@@ -314,6 +352,7 @@ export function install(c: state.Checker): state.StatHandlers
                 end
             end
             state.moved, state.movedAt = item.moved, item.movedAt
+            restoreSourceLoans(state, item.sourceLoans)
             own.capabilityFacts(state).inputDependencies = item.inputDependencies
             local movedFields = nil
             for field in pairs(item.movedFields or {}) do
@@ -347,6 +386,9 @@ export function install(c: state.Checker): state.StatHandlers
                 )
             end
             state.moved = true
+        end
+        for state, loans in pairs(join.sourceLoans) do
+            restoreSourceLoans(state, loans or nil)
         end
         for state, fields in pairs(join.fieldMoved) do
             for field, movedOn in pairs(fields) do
@@ -484,6 +526,8 @@ export function install(c: state.Checker): state.StatHandlers
                 and item.activeRegions == ""
                 and regionSignature(state.activeExclusiveRegions) == ""
                 and item.activeExclusiveRegions == ""
+                and not item.sourceLoans
+                and not own.capabilityFacts(state, nil, false).loans
             local capabilityChanged = own.capabilityOf(state.t, state).id ~= item.capability and not loanIdle
                 or (state.activeBorrows or 0) ~= item.activeBorrows
                 or (state.activeExclusiveBorrows or 0) ~= item.activeExclusiveBorrows
@@ -572,6 +616,7 @@ export function install(c: state.Checker): state.StatHandlers
                 end
                 record.present[arm] = true
                 record.inputs = mergeInputs(record.inputs, item.inputDependencies)
+                record.sourceLoans = mergeSourceLoans(record.sourceLoans, item.sourceLoans)
                 if item.moved then
                     record.moved[arm] = true
                     record.movedAt = record.movedAt or item.movedAt
@@ -585,6 +630,7 @@ export function install(c: state.Checker): state.StatHandlers
         for _, state in ipairs(S.items(view, order)) do
             local record = records[state]
             own.capabilityFacts(state).inputDependencies = #record.inputs > 0 and record.inputs or nil
+            restoreSourceLoans(state, record.sourceLoans)
             local movedSomewhere, kept = false, false
             for arm, edge in ipairs(S.items(view, edges)) do
                 local empty = edge.nilAtEnd[state] and edge.nilAtEnd[state][1] or false
@@ -1717,6 +1763,9 @@ export function install(c: state.Checker): state.StatHandlers
             join.arms = join.arms + 1
             for _, item in ipairs(S.items(view, ownershipBefore)) do
                 join.inputs[item.state] = mergeInputs(join.inputs[item.state], item.inputDependencies)
+                if item.sourceLoans then
+                    join.sourceLoans[item.state] = mergeSourceLoans(join.sourceLoans[item.state], item.sourceLoans)
+                end
                 local nilHere = join.nilAtEnd[item.state] and join.nilAtEnd[item.state][join.arms] or false
                 if not item.moved and not nilHere then
                     join.kept[item.state] = true

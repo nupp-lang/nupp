@@ -5,7 +5,7 @@ Every question this asks is answered by the parse alone: what a declaration is
 called, what it is spelled like, which `---` run belongs to it. That is why
 documentation never invokes the checker.
 ]]
-module nupp.tools.doc.extract
+module nupp.tools.doc.internal.extract
 
 local preludeContracts = require("nupp.compiler.preludecontracts")
 
@@ -1884,12 +1884,10 @@ local function foldMethods(
             -- An out-of-line implementation cannot republish a private field.
         elseif not owner and ownerPath and declaredTypes[ownerPath] then
             -- Its type is private, so it is too: the reader has no way to hold one.
-        elseif callable and not owner and unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
-            -- Attached to a table the module never hands out, so there is no spelling
-            -- a reader could use to reach it.
         elseif owner then
-            local name = item.name:match("([^.:]+)$") or item.name
-            local declared = memberNamed(owner, name)
+            -- A directly exported record owns its methods even when the
+            -- implementation names the record without a module qualifier.
+            local declared = memberNamed(owner, memberName)
             if declared then
                 if declared.text == "" then
                     declared.text = item.doc.text
@@ -1901,10 +1899,10 @@ local function foldMethods(
                 owner.members[
                     #owner.members + 1
                 ] = Member(
-                    name = name,
+                    name = memberName,
                     type = item.signature,
                     text = item.doc.text,
-                    path = owner.path .. "." .. name,
+                    path = owner.path .. "." .. memberName,
                     params = item.params,
                     returns = item.returns,
                     forms = item.forms,
@@ -1917,7 +1915,7 @@ local function foldMethods(
                     comptimeKind = item.comptimeKind
                 )
             end
-        else
+        elseif not callable or not unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
             kept[#kept + 1] = item
         end
     end
@@ -2616,10 +2614,9 @@ end
 ---
 --- The nearest ancestor decides, rather than the immediate one, so that no module goes
 --- unlisted when a name between it and the root documents nothing. A site fills those
---- names in with [](nupp.tools.doc.extract.namespaces) and the two rules agree, but
---- a
---- caller reaching this directly with the modules it happens to hold gets the same
---- guarantee without having to.
+--- names in with [](nupp.tools.doc.internal.extract.namespaces) and the two rules
+--- agree, but a caller reaching this directly with the modules it happens to hold gets
+--- the same guarantee without having to.
 ---
 --- @param modules every module the run documented, which is what says who is documented
 --- @param name the module whose children are wanted

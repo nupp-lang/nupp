@@ -25,10 +25,8 @@ local bundled = require("nupp.compiler.bundled")
 local lints = require("nupp.compiler.lints")
 local explain = require("nupp.tools.explain")
 
-local reference = {}
-
 --- A section: a construct, what it is for, and what catches it being misused.
-record reference.Section
+export record Section
     --- The heading, which is also the anchor a `docs` pointer can name.
     title: string
 
@@ -56,7 +54,7 @@ record reference.Section
 end
 
 --- A chapter groups related reference sections under a stable top-level heading.
-record reference.Chapter
+export record Chapter
     --- The word accepted by `nupp reference <chapter>`.
     name: string
 
@@ -70,13 +68,13 @@ record reference.Chapter
     skillDescription: string?
 
     --- The sections inside this chapter, in their intended reading order.
-    sections: {reference.Section}
+    sections: {Section}
 end
 
 -- Everything the reader needs, in the order it is worth reading.
-local SECTIONS: {reference.Section} = {
+local SECTIONS: {Section} = {
 
-    reference.Section(
+    Section(
         title = "Source files",
         codes = {"NUPP1006", "NUPP2105", "NUPP2106"},
         body = [=[
@@ -94,7 +92,7 @@ Nupp declarations and annotations in these files produce `NUPP1006`.
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Declaring things",
         codes = {"NUPP2119"},
         body = [=[
@@ -124,7 +122,7 @@ return models
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Types",
         codes = {"NUPP2101", "NUPP2001"},
         body = [=[
@@ -183,7 +181,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Functions",
         codes = {"NUPP2002", "NUPP2106"},
         body = [=[
@@ -234,7 +232,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Binding patterns",
         codes = {"NUPP2001", "NUPP2004", "NUPP2006", "NUPP2603"},
         body = [=[
@@ -265,7 +263,7 @@ return x, vertical, fixedX
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Named and plucked arguments",
         codes = {"NUPP2004", "NUPP2006", "NUPP2125"},
         body = [=[
@@ -330,7 +328,7 @@ return position
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Generics and bounds",
         codes = {"NUPP2101", "NUPP2131", "NUPP2145", "NUPP2146", "NUPP2148"},
         body = [=[
@@ -377,7 +375,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Type-level computation",
         codes = {"NUPP2130", "NUPP2132", "NUPP2133", "NUPP2421"},
         body = [=[
@@ -445,7 +443,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Type packs and variadic generics",
         codes = {"NUPP2010", "NUPP2121", "NUPP2605"},
         body = [=[
@@ -522,7 +520,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Property capabilities",
         codes = {"NUPP2001", "NUPP2009"},
         body = [=[
@@ -564,7 +562,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Intersections and overloads",
         codes = {"NUPP2124", "NUPP2125", "NUPP2126", "NUPP2208"},
         body = [=[
@@ -631,7 +629,7 @@ return decimal, hexadecimal, text, number
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Records",
         codes = {"NUPP2004", "NUPP2118", "NUPP2202", "NUPP2207", "NUPP2208"},
         body = [=[
@@ -741,7 +739,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Interfaces",
         codes = {"NUPP2001", "NUPP2117", "NUPP2136"},
         body = [=[
@@ -772,7 +770,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Default implementations",
         codes = {"NUPP2118"},
         body = [=[
@@ -818,7 +816,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Associated types",
         codes = {"NUPP2127", "NUPP2128", "NUPP2129", "NUPP2134", "NUPP2135", "NUPP2150", "NUPP2151"},
         body = [=[
@@ -893,7 +891,7 @@ return m, raw, held
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Refinements",
         codes = {"NUPP2122"},
         body = [=[
@@ -943,7 +941,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Structs",
         codes = {"NUPP2203"},
         body = [=[
@@ -1005,7 +1003,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Tagged struct unions",
         codes = {"NUPP2201", "NUPP2004"},
         body = [=[
@@ -1060,7 +1058,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Function pointers",
         codes = {"NUPP2005", "NUPP2001"},
         body = [=[
@@ -1115,7 +1113,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Arenas over pages",
         codes = {"NUPP2519", "NUPP2607", "NUPP2608", "NUPP2619"},
         body = [=[
@@ -1173,7 +1171,7 @@ end
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Struct values and arrays in native code",
         codes = {"NUPP2202", "NUPP2604", "NUPP2619"},
         body = [=[
@@ -1227,7 +1225,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Atomics and fences",
         codes = {"NUPP2006"},
         body = [=[
@@ -1264,7 +1262,7 @@ end
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Unsafe regions",
         codes = {"NUPP2604", "NUPP2603", "NUPP2608"},
         body = [=[
@@ -1303,7 +1301,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Literal and tagged unions",
         codes = {"NUPP2107"},
         body = [=[
@@ -1356,7 +1354,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Do expressions",
         codes = {"NUPP2141", "NUPP2142"},
         body = [=[
@@ -1402,7 +1400,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Exit suffixes",
         codes = {"NUPP1005", "NUPP2002", "NUPP2149", "NUPP2208", "NUPP2517", "NUPP2605"},
         body = [=[
@@ -1502,7 +1500,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Switch expressions",
         codes = {"NUPP2137", "NUPP2138", "NUPP2139", "NUPP2140", "NUPP2141", "NUPP2142", "NUPP3001"},
         body = [=[
@@ -1741,7 +1739,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Narrowing",
         codes = {"NUPP2001", "NUPP2147"},
         body = [=[
@@ -1801,7 +1799,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Affine resources",
         codes = {
             "NUPP2603",
@@ -1915,7 +1913,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "C interop",
         codes = {"NUPP2203", "NUPP2101", "NUPP2602", "NUPP2619", "NUPP2912"},
         body = [=[
@@ -1970,7 +1968,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Fixed-width scalar arithmetic",
         codes = {"NUPP2001", "NUPP2003", "NUPP2004", "NUPP2011", "NUPP2012"},
         body = [=[
@@ -2058,7 +2056,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Constrained scalar types",
         codes = {"NUPP2001", "NUPP2013", "NUPP2422"},
         body = [=[
@@ -2140,7 +2138,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Checked span views",
         codes = {"NUPP2001", "NUPP2004", "NUPP2602", "NUPP2604"},
         body = [=[
@@ -2188,7 +2186,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Annotations",
         codes = {"NUPP2119"},
         body = [=[
@@ -2250,7 +2248,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Declaration derives",
         codes = {
             "NUPP2801",
@@ -2287,7 +2285,7 @@ package provider contract.
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Docblocks",
         codes = {"NUPP1007", "NUPP1010", "NUPP2506", "NUPP2144"},
         body = [=[
@@ -2340,7 +2338,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Modules",
         codes = {"NUPP1002", "NUPP2004", "NUPP2101"},
         body = [=[
@@ -2412,7 +2410,7 @@ return user
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Syntax extensions",
         codes = {},
         body = [=[
@@ -2463,7 +2461,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Lints and suppression",
         codes = {"NUPP2108"},
         body = [=[
@@ -2499,7 +2497,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Waiting and concurrency",
         codes = {},
         body = [=[
@@ -2572,7 +2570,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Suspension regions",
         codes = {"NUPP2701", "NUPP2702"},
         body = [=[
@@ -2634,7 +2632,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Sendable callables",
         codes = {"NUPP2116"},
         body = [=[
@@ -2702,7 +2700,7 @@ end
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Allocation and raising regions",
         codes = {"NUPP2710", "NUPP2711", "NUPP2112"},
         body = [=[
@@ -2743,7 +2741,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Comptime",
         codes = {
             "NUPP2410",
@@ -2842,7 +2840,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Reflection and field codecs",
         codes = {"NUPP2414", "NUPP2415", "NUPP2416", "NUPP2418"},
         body = [=[
@@ -2906,12 +2904,10 @@ return m
 }
 
 --- Everything the reader needs, in the order it is worth reading.
-reference.sections = SECTIONS
-
 --- The toolchain, for a reader that will be running it rather than reading it. Kept
 --- beside the language because knowing `check --json` carries applicable fixes is worth
 --- more to a caller than another paragraph of syntax.
-reference.tooling = [=[
+export const tooling = [=[
 Positions are 1-based byte line and column numbers everywhere, matching the
 compiler's own diagnostics. Color is off whenever output is not a terminal, so
 piped output never carries escapes.
@@ -3022,29 +3018,23 @@ end
 
 --- Generated tables belong to the language chapter as hand-written syntax
 --- sections do, but their source of truth remains the compiler registries.
-local function languageSections(): {reference.Section}
-    local sections: {reference.Section} = {}
-    for _, section in ipairs(reference.sections) do
+local function languageSections(): {Section}
+    local sections: {Section} = {}
+    for _, section in ipairs(SECTIONS) do
         sections[#sections + 1] = section
     end
+    sections[#sections + 1] = Section(title = "Built-in lints", codes = {}, body = table.concat(lintRows(), "\n"))
     sections[
         #sections + 1
-    ] = reference.Section(title = "Built-in lints", codes = {}, body = table.concat(lintRows(), "\n"))
-    sections[
-        #sections + 1
-    ] = reference.Section(
-        title = "Diagnostic codes with a worked example",
-        codes = {},
-        body = table.concat(codeRows(), "\n")
-    )
+    ] = Section(title = "Diagnostic codes with a worked example", codes = {}, body = table.concat(codeRows(), "\n"))
 
     return sections
 end
 
 local TOOLCHAIN_SECTIONS: {
-    reference.Section
+    Section
 } = {
-    reference.Section(
+    Section(
         title = "CLI commands",
         codes = {},
         body = [=[
@@ -3065,8 +3055,8 @@ JSON contract. Use the schema before automating against a command rather than
 inferring fields from an example. The CLI uses 1-based byte lines and columns.
 ]=]
     ),
-    reference.Section(title = "Working with the toolchain", codes = {}, body = reference.tooling),
-    reference.Section(
+    Section(title = "Working with the toolchain", codes = {}, body = tooling),
+    Section(
         title = "Improving test coverage",
         codes = {},
         body = [=[
@@ -3094,9 +3084,9 @@ context helps.
 }
 
 local PERFORMANCE_SECTIONS: {
-    reference.Section
+    Section
 } = {
-    reference.Section(
+    Section(
         title = "Use the least expensive evidence first",
         codes = {},
         body = [=[
@@ -3118,7 +3108,7 @@ A listing explains where to experiment. It does not prove the code runs,
 becomes hot, or is fast.
 ]=]
     ),
-    reference.Section(
+    Section(
         title = "Measure with benchmarks",
         codes = {},
         body = [=[
@@ -3134,7 +3124,7 @@ Every fork of a case counts the same work, so their scores compare. A baseline
 reports durations against a margin rather than failing on them.
 ]=]
     ),
-    reference.Section(
+    Section(
         title = "Prove a change helped",
         codes = {},
         body = [=[
@@ -3151,20 +3141,20 @@ survives review.
 
 --- Chapters make the document scannable in a prompt and allow structured consumers to
 --- distinguish language rules from workflows for using the compiler.
-reference.chapters = {
-    reference.Chapter(
+export const chapters = {
+    Chapter(
         name = "language",
         title = "Language",
         summary = "Nupp syntax, types, runtime constructs, lints, and diagnostics.",
         sections = languageSections()
     ),
-    reference.Chapter(
+    Chapter(
         name = "cli",
         title = "CLI",
         summary = "Nupp commands, JSON contracts, testing, and coverage workflows.",
         sections = TOOLCHAIN_SECTIONS
     ),
-    reference.Chapter(
+    Chapter(
         name = "performance",
         title = "Performance",
         summary = "Nupp compiler evidence, benchmarks, and the performance workflow.",
@@ -3173,10 +3163,8 @@ reference.chapters = {
     ),
 }
 
---- Finds the chapter named by the CLI, without making callers know how the chapters are
---- stored or what their display headings are.
-function reference.chapter(name: string): reference.Chapter?
-    for _, chapter in ipairs(reference.chapters) do
+local function findChapter(name: string): Chapter?
+    for _, chapter in ipairs(chapters) do
         if chapter.name == name then
             return chapter
         end
@@ -3190,7 +3178,7 @@ end
 ---
 --- The same rule GitHub and the documentation site slugify headings with, so a pointer
 --- copied out of a diagnostic, a doc page or this reference all name the same section.
-function reference.slug(title: string): string
+export function slug(title: string): string
     local text = title:lower():gsub("[^%w]+", "-")
 
     return (text:gsub("^%-+", ""):gsub("%-+$", ""))
@@ -3203,11 +3191,11 @@ end
 --- `#anchor`, or the heading written out. Everything before a `#` is a file name this
 --- reference does not have and does not need, since the anchor is what identifies
 --- the section.
-function reference.findSection(name: string): (reference.Section?, reference.Chapter?)
-    local wanted = reference.slug((name:match("#(.*)$") or name))
-    for _, chapter in ipairs(reference.chapters) do
+export function findSection(name: string): (Section?, Chapter?)
+    local wanted = slug((name:match("#(.*)$") or name))
+    for _, chapter in ipairs(chapters) do
         for _, section in ipairs(chapter.sections) do
-            if reference.slug(section.title) == wanted then
+            if slug(section.title) == wanted then
                 return section, chapter
             end
         end
@@ -3275,6 +3263,34 @@ local function indexEntry(entry: explain.Entry): string
     return table.concat(out, "\n")
 end
 
+--- Every section that says what one diagnostic code means, with its chapter.
+---
+--- This is the loop a diagnostic already half-closes: every one carries the code that
+--- reports it, and every section records the codes it covers, so holding a code is
+--- enough to reach the prose about it without reading the chapter it sits in.
+export function sectionsFor(code: string): {{
+    section: Section,
+    chapter: Chapter
+}}
+    local found: {{
+        section: Section,
+        chapter: Chapter
+    }} = {}
+    local wanted = code:upper()
+    for _, chapter in ipairs(chapters) do
+        for _, section in ipairs(chapter.sections) do
+            for _, listed in ipairs(section.codes) do
+                if listed:upper() == wanted then
+                    found[#found + 1] = {section = section, chapter = chapter}
+                    break
+                end
+            end
+        end
+    end
+
+    return found
+end
+
 --- What a `docs` pointer names when no section of this reference has its anchor.
 ---
 --- A diagnostic's pointer names the documentation, which is a larger thing than this
@@ -3287,23 +3303,23 @@ end
 --- @param pointer a `docs` pointer, `path#anchor` or a module name
 --- @param root the directory the documentation pages are under, if any
 --- @return the sections it names, empty when nothing answers it
-function reference.pointerSections(pointer: string, root: string?): {{
-    section: reference.Section,
-    chapter: reference.Chapter
+export function pointerSections(pointer: string, root: string?): {{
+    section: Section,
+    chapter: Chapter
 }}
     local found: {{
-        section: reference.Section,
-        chapter: reference.Chapter
+        section: Section,
+        chapter: Chapter
     }} = {}
     local path, anchor = pointer:match("^([^#]*)#?(.*)$")
     path, anchor = path or pointer, anchor or ""
-    local chapter = reference.chapters[1]
+    local chapter = chapters[1]
     if path == "docs/api.md" and (anchor == "annotations" or anchor:match("^annotation%-")) then
         local items = require("nupp.tools.doc.annotationapi").items()
         for _, item in ipairs(items) do
             if item.path == anchor or anchor == "annotations" then
-                local body = require("nupp.tools.doc.markdown").itemBody(item)
-                local section = reference.Section(title = item.name, body = body, codes = {}, origin = path)
+                local body = require("nupp.tools.doc.internal.markdown").itemBody(item)
+                local section = Section(title = item.name, body = body, codes = {}, origin = path)
                 found[#found + 1] = {section = section, chapter = chapter}
             end
         end
@@ -3313,7 +3329,7 @@ function reference.pointerSections(pointer: string, root: string?): {{
     if path == "docs/reference/diagnostics.md" and code:match("^NUPP%d+$") then
         local entry = explain.lookup(code)
         if entry and not entry.family then
-            local section = reference.Section(
+            local section = Section(
                 title = code,
                 body = indexEntry(entry),
                 codes = {code},
@@ -3328,7 +3344,7 @@ function reference.pointerSections(pointer: string, root: string?): {{
     if source then
         local title, body = pageSection(source, anchor)
         if title and body then
-            local section = reference.Section(title = title, body = body, codes = {}, origin = path)
+            local section = Section(title = title, body = body, codes = {}, origin = path)
             found[1] = {section = section, chapter = chapter}
             return found
         end
@@ -3336,7 +3352,7 @@ function reference.pointerSections(pointer: string, root: string?): {{
     local seen: {[string]: boolean} = {}
     for _, entry in ipairs(explain.entries) do
         if entry.docs == pointer then
-            for _, covering in ipairs(reference.sectionsFor(entry.code)) do
+            for _, covering in ipairs(sectionsFor(entry.code)) do
                 if not seen[covering.section.title] then
                     seen[covering.section.title] = true
                     found[#found + 1] = covering
@@ -3348,55 +3364,27 @@ function reference.pointerSections(pointer: string, root: string?): {{
     return found
 end
 
---- Every section that says what one diagnostic code means, with its chapter.
----
---- This is the loop a diagnostic already half-closes: every one carries the code that
---- reports it, and every section records the codes it covers, so holding a code is
---- enough to reach the prose about it without reading the chapter it sits in.
-function reference.sectionsFor(code: string): {{
-    section: reference.Section,
-    chapter: reference.Chapter
-}}
-    local found: {{
-        section: reference.Section,
-        chapter: reference.Chapter
-    }} = {}
-    local wanted = code:upper()
-    for _, chapter in ipairs(reference.chapters) do
-        for _, section in ipairs(chapter.sections) do
-            for _, listed in ipairs(section.codes) do
-                if listed:upper() == wanted then
-                    found[#found + 1] = {section = section, chapter = chapter}
-                    break
-                end
-            end
-        end
-    end
-
-    return found
-end
-
 --- The short discovery response for `nupp reference`: enough to choose a focused
 --- chapter without having to pay for the complete reference first.
-function reference.catalog(): string
+export function catalog(): string
     local out: {string} = {"Nupp reference chapters", ""}
     local widest: integer = 0
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         if #chapter.name > widest then
             widest = #chapter.name
         end
     end
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         out[#out + 1] = ("  %s %s"):format(pad(chapter.name, widest), chapter.summary)
     end
     out[#out + 1] = ""
     -- The sections, not only the chapters. A reader who cannot see what the slices
     -- are guesses at them, and a guess that misses costs a whole chapter: the
     -- language reference is over thirteen thousand words.
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         out[#out + 1] = chapter.title .. " sections"
         for _, section in ipairs(chapter.sections) do
-            out[#out + 1] = "  " .. reference.slug(section.title)
+            out[#out + 1] = "  " .. slug(section.title)
         end
         out[#out + 1] = ""
     end
@@ -3411,7 +3399,7 @@ end
 
 --- Renders a section at a caller-chosen heading depth. Both a whole reference and a
 --- focused chapter use this, keeping the examples and diagnostic links identical.
-local function renderSection(out: {string}, section: reference.Section, level: integer, includeHeading: boolean?)
+local function renderSection(out: {string}, section: Section, level: integer, includeHeading: boolean?)
     if includeHeading ~= false then
         out[#out + 1] = heading(level, section.title)
         out[#out + 1] = ""
@@ -3452,7 +3440,7 @@ local function renderSection(out: {string}, section: reference.Section, level: i
     end
 end
 
-local function renderChapter(out: {string}, chapter: reference.Chapter, level: integer)
+local function renderChapter(out: {string}, chapter: Chapter, level: integer)
     for _, section in ipairs(chapter.sections) do
         renderSection(out, section, level)
     end
@@ -3462,7 +3450,7 @@ end
 ---
 --- @param opts `level` shifts every heading, for embedding under a page title
 --- @return the whole document
-function reference.markdown(opts: {level: integer?}?): string
+export function markdown(opts: {level: integer?}?): string
     local base = opts and opts.level or 1
     local out: {string} = {}
     out[#out + 1] = heading(base, "Nupp reference")
@@ -3477,7 +3465,7 @@ function reference.markdown(opts: {level: integer?}?): string
         out[#out + 1] = line
     end
     out[#out + 1] = ""
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         out[#out + 1] = heading(base + 1, chapter.title)
         out[#out + 1] = ""
         renderChapter(out, chapter, base + 2)
@@ -3495,7 +3483,7 @@ end
 --- @param section the section to render
 --- @param chapter the chapter that gives the section its context
 --- @return standalone Markdown for the section
-function reference.sectionMarkdown(section: reference.Section, chapter: reference.Chapter): string
+export function sectionMarkdown(section: Section, chapter: Chapter): string
     local from = section.origin and "From " .. section.origin .. "."
         or "From the Nupp " .. chapter.title .. " reference."
     local out: {string} = {"# " .. section.title, "", from, ""}
@@ -3508,7 +3496,7 @@ end
 ---
 --- @param chapter the chapter to render
 --- @return standalone Markdown for the chapter
-function reference.chapterMarkdown(chapter: reference.Chapter): string
+export function chapterMarkdown(chapter: Chapter): string
     local out: {string} = {"# Nupp " .. chapter.title .. " reference", "", chapter.summary, ""}
     renderChapter(out, chapter, 2)
     return (table.concat(out, "\n"):gsub("\n+$", ""))
@@ -3520,7 +3508,7 @@ end
 ---
 --- @param chapter a focused chapter, or nil for the complete language skill
 --- @return SKILL.md, ready to write into a skills directory
-function reference.skill(chapter: reference.Chapter?): string
+export function skill(chapter: Chapter?): string
     local out: {string} = {}
     out[#out + 1] = "---"
     out[#out + 1] = "name: " .. (chapter and "nupp-" .. chapter.name or "nupp")
@@ -3541,23 +3529,23 @@ function reference.skill(chapter: reference.Chapter?): string
     end
     out[#out + 1] = "---"
     out[#out + 1] = ""
-    out[#out + 1] = chapter and reference.chapterMarkdown(chapter) or reference.markdown()
+    out[#out + 1] = chapter and chapterMarkdown(chapter) or markdown()
 
     return table.concat(out, "\n")
 end
 
 --- One or more sections as an agent skill, the way `reference.skill` wraps a chapter:
 --- frontmatter naming the skill after the first section, then the sections themselves.
-function reference.sectionSkill(found: {{
-    section: reference.Section,
-    chapter: reference.Chapter
+export function sectionSkill(found: {{
+    section: Section,
+    chapter: Chapter
 }}): string
     local titles: {string} = {}
     for _, one in ipairs(found) do
         titles[#titles + 1] = one.section.title
     end
-    local slug = titles[1]:lower():gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
-    local out: {string} = {"---", "name: nupp-" .. slug, "description: >-"}
+    local anchor = slug(titles[1])
+    local out: {string} = {"---", "name: nupp-" .. anchor, "description: >-"}
     local description = "The Nupp reference on " .. table.concat(
         titles,
         ", "
@@ -3569,11 +3557,16 @@ function reference.sectionSkill(found: {{
     out[#out + 1] = ""
     local parts: {string} = {}
     for _, one in ipairs(found) do
-        parts[#parts + 1] = reference.sectionMarkdown(one.section, one.chapter)
+        parts[#parts + 1] = sectionMarkdown(one.section, one.chapter)
     end
     out[#out + 1] = table.concat(parts, "\n\n")
 
     return table.concat(out, "\n")
 end
 
-export = reference
+--- Everything the reader needs, in the order it is worth reading.
+export const sections = SECTIONS
+
+--- Finds the chapter named by the CLI, without making callers know how the chapters are
+--- stored or what their display headings are.
+export const chapter = findChapter

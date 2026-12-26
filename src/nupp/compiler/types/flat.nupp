@@ -29,7 +29,7 @@ types were met in and are never written out.
 ]]
 module nupp.compiler.types.flat
 
-local types = require("nupp.compiler.types")
+local T = require("nupp.compiler.types")
 local metatable = require("nupp.internal.metatable")
 
 -- The largest ID a table hands out.
@@ -109,7 +109,7 @@ end
 --- A session's flat types.
 export type Table = {
     --- The ID of each type table met so far.
-    byTable: {[types.Type]: integer},
+    byTable: {[T.Type]: integer},
 
     --- The IDs of the types met under each `id`, which is more than one only when
     --- distinct types carry the same `id`.
@@ -121,7 +121,7 @@ export type Table = {
     operands: {integer},
 
     --- The record each ID was first met as.
-    records: {types.Type},
+    records: {T.Type},
 
     count: integer
 }
@@ -129,7 +129,7 @@ export type Table = {
 --- An empty table.
 export function new(): Table
     return {
-        byTable = metatable.weak("k") as {[types.Type]: integer},
+        byTable = metatable.weak("k") as {[T.Type]: integer},
         ids = {},
         tags = {},
         firsts = {},
@@ -145,7 +145,7 @@ local function isType(value: any): boolean
     return type(value) == "table" and type(value.tag) == "string" and type(value.id) == "string"
 end
 
-local idOf: function(flat: Table, ty: types.Type): integer
+local idOf: function(flat: Table, ty: T.Type): integer
 
 -- The keys of `record` other than its identity and tag, in order, so operands come
 -- out the same whatever order the table was filled in: its array part first, then
@@ -173,7 +173,7 @@ end
 -- otherwise those in its fields, `depth` records deep.
 local function collect(flat: Table, value: any, depth: integer, out: {integer})
     if isType(value) then
-        out[#out + 1] = idOf(flat, value as types.Type)
+        out[#out + 1] = idOf(flat, value as T.Type)
         return
     end
     if type(value) ~= "table" or depth == 0 then
@@ -184,7 +184,7 @@ local function collect(flat: Table, value: any, depth: integer, out: {integer})
     end
 end
 
-local sameType: function(flat: Table, a: types.Type, b: types.Type): boolean
+local sameType: function(flat: Table, a: T.Type, b: T.Type): boolean
 
 -- Whether two field values are the same: one value, two types with one ID, or two
 -- plain tables, such as a union's members, holding the same values in turn.
@@ -197,10 +197,10 @@ local function sameValue(flat: Table, a: any, b: any, depth: integer): boolean
     end
     if isType(a) and isType(b) then
         -- A type the factory has not published yet has no ID to compare.
-        if (a as types.Type).id == "" or (b as types.Type).id == "" then
+        if (a as T.Type).id == "" or (b as T.Type).id == "" then
             return false
         end
-        return idOf(flat, a as types.Type) == idOf(flat, b as types.Type)
+        return idOf(flat, a as T.Type) == idOf(flat, b as T.Type)
     end
     if isType(a) or isType(b) or depth == 0 then
         return false
@@ -221,7 +221,7 @@ end
 
 -- Whether `b`, a table met under `a`'s `id`, is the type `a` is. A nominal type is
 -- its declaration, so it is the same only as a nominal made for the same one.
-sameType = function(flat: Table, a: types.Type, b: types.Type): boolean
+sameType = function(flat: Table, a: T.Type, b: T.Type): boolean
     if a.tag ~= b.tag then
         return false
     end
@@ -247,7 +247,7 @@ end
 ---
 --- @raises string when the table already holds 2^32 - 1 types, or `ty` has an empty
 --- `id`, which only a type the factory has not published yet carries
-idOf = function(flat: Table, ty: types.Type): integer
+idOf = function(flat: Table, ty: T.Type): integer
     local found = flat.byTable[ty]
     if found then
         return found
@@ -282,12 +282,12 @@ idOf = function(flat: Table, ty: types.Type): integer
 end
 
 --- The ID of `ty`: see `idOf`.
-export function id(flat: Table, ty: types.Type): integer
+export function id(flat: Table, ty: T.Type): integer
     return idOf(flat, ty)
 end
 
 --- Whether `a` and `b` are the same type: a comparison of their IDs.
-export function same(flat: Table, a: types.Type, b: types.Type): boolean
+export function same(flat: Table, a: T.Type, b: T.Type): boolean
     return idOf(flat, a) == idOf(flat, b)
 end
 
@@ -328,7 +328,7 @@ export function operandsOf(flat: Table, typeId: integer): {integer}
 end
 
 --- The key a pair of types is cached under: `a`'s ID above `b`'s.
-export function pairKey(flat: Table, a: types.Type, b: types.Type): integer
+export function pairKey(flat: Table, a: T.Type, b: T.Type): integer
     return idOf(flat, a) * 4294967296 + idOf(flat, b)
 end
 

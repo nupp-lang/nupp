@@ -10,7 +10,7 @@ module nupp.runtime.provider.nativeuri
 local contracts = require("io.internal.contracts")
 const host = require("nupp.vm.uri")
 
-local function parse(text: string): (contracts.UriParts?, string?)
+local function parseUri(text: string): (contracts.UriParts?, string?)
     local raw, problem = host.parse(text)
     if raw == nil then
         return nil, problem
@@ -30,5 +30,6 @@ local function parse(text: string): (contracts.UriParts?, string?)
     )
 end
 
-local checked: contracts.UriProvider = {parse = parse}
-export = checked
+local checked: contracts.UriProvider = {parse = parseUri}
+
+export const parse = checked.parse

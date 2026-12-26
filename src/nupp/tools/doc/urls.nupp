@@ -7,7 +7,7 @@ A name that two modules both export is dropped rather than guessed at.
 ]]
 module nupp.tools.doc.urls
 
-const {type Module} = require("nupp.tools.doc.extract")
+const {type Module} = require("nupp.tools.doc.internal.extract")
 
 local filesMod = require("nupp.tools.doc.files")
 local syntax = require("nupp.compiler.syntax.docsyntax")

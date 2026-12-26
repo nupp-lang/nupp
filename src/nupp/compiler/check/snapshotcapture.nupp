@@ -1,0 +1,223 @@
+--[[
+Captures checked against restore policies.
+
+Whether a value can be captured follows from its type. Records, tables, closures,
+coroutines and `cdef` values with a known layout are captured with no code; a value
+that reaches outside the heap is captured when a restore policy covers its type. A
+capture whose root can reach an uncovered type is refused here, naming the field
+path, the type and the package that would own its policy. A value reached only
+through `any` or `unknown` is checked when it is saved instead, and the save names
+the same field path.
+
+A policy decides what its type saves, so a field-level override of what a record
+saves, a `transient` list in a per-shape save policy, is an exception the
+`snapshot-field-override` lint reports.
+See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#capturability).
+]]
+module nupp.compiler.check.snapshotcapture
+
+local T = require("nupp.compiler.types")
+local cst = require("nupp.compiler.syntax.cst")
+local members = require("nupp.compiler.types.members")
+local state = require("nupp.compiler.check.state")
+local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
+
+--- The calls whose first argument is a capture's root.
+export const CAPTURES: {[string]: boolean} = {["nupp.snapshot.save"] = true, ["nupp.snapshot.durable"] = true,}
+
+const OVERRIDE_LINT = "snapshot-field-override"
+
+--- The `nupp.snapshot` calls that take save policies. A file making none of them
+--- is not walked for field overrides.
+export const SAVES: {
+    [string]: boolean
+} = {
+    ["nupp.snapshot.save"] = true,
+    ["nupp.snapshot.load"] = true,
+    ["nupp.snapshot.loadInto"] = true,
+    ["nupp.snapshot.prepare"] = true,
+    ["nupp.snapshot.durable"] = true,
+    ["nupp.snapshot.prepareDurable"] = true,
+    ["nupp.snapshot.loadDurable"] = true,
+    ["nupp.snapshot.section"] = true,
+}
+
+export type Ops = {
+    captured: function(root: any),
+    saved: function(),
+    sweep: function(root: any)
+}
+
+--- A type the capture cannot save, where it was reached.
+---
+--- @field path the field path below the root
+--- @field blamed the type that would own a policy: the nearest declared type on
+--- the path, or the leaf itself
+--- @field leaf what reaches outside the heap
+local type Refusal = {
+    path: string,
+    blamed: T.Type,
+    leaf: T.Type
+}
+
+--- Whether a leaf type is a handle on something outside the heap.
+local function outsideHeap(t: T.Type): boolean
+    local tag = t.tag
+
+    return tag == "userdata" or tag == "voidptr" or tag == "ptr"
+end
+
+--- How the root of a capture is written, for the diagnostic.
+local function rootLabel(node: any): string
+    if node.kind == "name" and node.token then
+        return node.token.text
+    elseif node.kind == "dotIndex" and node.name then
+        local base = rootLabel(node.obj)
+
+        return base ~= "the value" and base .. "." .. node.name.text or base
+    end
+
+    return "the value"
+end
+
+--- Installs capture checking on a checking run.
+---
+--- @param c the run's state
+--- @param policies the run's restore policy resolution
+export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
+    local ops = {}
+    local captures: {any} = {}
+    local saves = false
+
+    function ops.captured(root: any)
+        captures[#captures + 1] = root
+    end
+
+    function ops.saved()
+        saves = true
+    end
+
+    --- The first uncovered type each declared type on the way reaches, in field
+    --- order. A covered type, `any`, an interface and a function end the walk: the
+    --- first is its policy's business, the others are checked when saved.
+    local function refusals(rootType: T.Type): {Refusal}
+        local found: {Refusal} = {}
+        local reported: {[T.Type]: boolean} = {}
+        local seen: {[T.Type]: boolean} = {}
+
+        local function visit(t: T.Type?, path: string, owner: T.Type?, ownerPath: string)
+            if not t then
+                return
+            end
+            t = T.unwrapOwnership(t)
+            if outsideHeap(t) then
+                local blamed = owner or t
+                if not reported[blamed] then
+                    reported[blamed] = true
+                    found[#found + 1] = {path = owner and ownerPath or path, blamed = blamed, leaf = t}
+                end
+                return
+            end
+            if seen[t] then
+                return
+            end
+            seen[t] = true
+            local tag = t.tag
+            if tag == "nominal" then
+                local nominal = t as T.Nominal
+                if nominal.declKind == "interface" or policies.resolve(t) then
+                    return
+                end
+                for _, entry in ipairs(members.view(t).ordered) do
+                    if entry.declarationKind ~= "method" and entry.declarationKind ~= "static" then
+                        visit(entry.readType, path .. "." .. entry.name, t, path)
+                    end
+                end
+            elseif tag == "shape" then
+                for _, entry in ipairs(members.view(t).ordered) do
+                    visit(entry.readType, path .. "." .. entry.name, owner, ownerPath)
+                end
+            elseif tag == "array" then
+                visit((t as T.Array).elem, path .. "[*]", owner, ownerPath)
+            elseif tag == "carray" then
+                visit((t as T.CArray).elem, path .. "[*]", owner, ownerPath)
+            elseif tag == "map" then
+                visit((t as T.Map).key, path .. "[key]", owner, ownerPath)
+                visit((t as T.Map).value, path .. "[*]", owner, ownerPath)
+            elseif tag == "tuple" then
+                for index, element in ipairs((t as T.Tuple).elems) do
+                    visit(element, path .. "[" .. tostring(index) .. "]", owner, ownerPath)
+                end
+            elseif tag == "union" or tag == "intersection" then
+                for _, member in ipairs((t as any).members or {}) do
+                    visit(member, path, owner, ownerPath)
+                end
+            elseif tag == "const" then
+                visit((t as any).inner, path, owner, ownerPath)
+            end
+        end
+
+        visit(rootType, "", nil, "")
+
+        return found
+    end
+
+    local function checkCapture(root: any)
+        local rootType = root.snapshotCaptureType
+        if not rootType then
+            return
+        end
+        local label = rootLabel(root)
+        for _, refusal in ipairs(refusals(rootType)) do
+            local blamed = refusal.blamed
+            local owner = snapshotpolicy.ownerOf(blamed)
+            local path = refusal.path ~= "" and label .. refusal.path or label
+            local help = owner
+                and (
+                    "declare `snapshot.policy<%s, D>` in package %q, or keep the value out of the capture"
+                ):format(T.tostring(blamed), policies.packageOf(owner))
+                or "keep the value out of the capture, or hold it in a declared type its package gives a restore policy"
+            c.diag("NUPP2835", root, ("%s: %s has no restore policy"):format(path, T.tostring(blamed)), nil, {
+                help = help
+            })
+        end
+    end
+
+    --- A `transient` list in a table that also names a `shape`: the per-shape save
+    --- policy's field override.
+    local function sweepOverrides(node: any)
+        if not node or cst.isToken(node) then
+            return
+        end
+        if node.kind == "tableExpr" then
+            local shape, transient = false, nil
+            for _, field in ipairs(node.fields or {}) do
+                local key = field.kind == "fieldNamed" and field.name and field.name.text or nil
+                if key == "shape" then
+                    shape = true
+                elseif key == "transient" then
+                    transient = field
+                end
+            end
+            if shape and transient then
+                c.diag(OVERRIDE_LINT, transient.name, "this save policy overrides what fields of its shape save", nil, {
+                    help = "let each field's type decide what it saves: give a resource type a restore policy"
+                })
+            end
+        end
+        for _, child in ipairs(node) do
+            sweepOverrides(child)
+        end
+    end
+
+    function ops.sweep(root: any)
+        for _, capture in ipairs(captures) do
+            checkCapture(capture)
+        end
+        if saves then
+            sweepOverrides(root)
+        end
+    end
+
+    return ops
+end
