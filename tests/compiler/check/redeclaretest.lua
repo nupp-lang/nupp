@@ -28,6 +28,12 @@ function M.aSecondDeclarationInOneBlockIsRefused()
     test.eq(reports("local {name} = {name = 1}\nlocal name = 2\nprint(name)"), "2:name")
 end
 
+function M.whatAnotherErrorSaysIsNotRepeated()
+    test.eq(reports("const x = 1\nlocal x = 2\nprint(x)"), "")
+    test.eq(reports("local f = |...args| -> do\nlocal args = {}\nprint(args)\nend\nprint(f)"), "")
+    test.eq(reports("local {a as x, b as x} = {a = 1, b = 2}\nprint(x)"), "")
+end
+
 function M.aBodyCannotDeclareItsParameterAgain()
     test.eq(reports("local function f(x: integer?): integer\nlocal x = x ?? 1\nreturn x\nend\nprint(f)"), "2:x")
     test.eq(reports("local f = |x: integer| -> do\nlocal x = x + 1\nreturn x\nend\nprint(f)"), "2:x")

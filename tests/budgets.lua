@@ -6,10 +6,12 @@
 -- by the time the runner records for it, loading included, summed over its
 -- slices. Every run reports the suites over budget. A scheduled or dispatched
 -- run on the reference runner, a hosted GitHub Linux arm64 runner, fails a
--- suite more than a quarter over its budget when the triage record
--- (tests/triage.nupp) says to keep it: a suite marked to port, merge or retire
--- is rewritten or deleted rather than held to a budget it was never written
--- for.
+-- suite more than a quarter over a budget it declares here when the triage
+-- record (tests/triage.nupp) says to keep it. A suite over its lane's default is
+-- only reported, the slowest first, until it is made faster or declares a
+-- budget: a default nobody measured says little about a regression. A suite
+-- marked to port, merge or retire is rewritten or deleted rather than held to a
+-- budget it was never written for.
 --
 -- The runner reads this file beside tests/groups.lua, and the budget suites call
 -- it in process (tests/tools/test/suitebudgetstest.nupp).
@@ -275,10 +277,12 @@ end
 function M.over(records, laneOf)
     local found = {}
     for suite, ms in pairs(M.measured(records)) do
-        local seconds = M.budget(suite, laneOf(suite))
+        local seconds, reason = M.budget(suite, laneOf(suite))
         local budgetMs = seconds * 1000
         if ms > budgetMs then
-            found[#found + 1] = {suite = suite, ms = ms, budgetMs = budgetMs, ratio = ms / budgetMs}
+            found[
+                #found + 1
+            ] = {suite = suite, ms = ms, budgetMs = budgetMs, ratio = ms / budgetMs, declared = reason ~= nil,}
         end
     end
     table.sort(found, function(a, b)
@@ -301,21 +305,42 @@ function M.onReferenceRunner(getenv)
         and getenv("RUNNER_ARCH") == "ARM64"
 end
 
---- Whether this run fails a kept suite over budget: a scheduled or dispatched
---- run on the reference runner. A pull request or merge queue run reports it,
---- since one suite's hosted time varies severalfold with the compile cache.
+--- The suites of OVER that declare no budget, the slowest first: the ones to
+--- make faster or to declare a budget for.
+function M.undeclared(over)
+    local found = {}
+    for _, entry in ipairs(over) do
+        if not entry.declared then
+            found[#found + 1] = entry
+        end
+    end
+    table.sort(found, function(a, b)
+        if a.ms ~= b.ms then
+            return a.ms > b.ms
+        end
+
+        return a.suite < b.suite
+    end)
+
+    return found
+end
+
+--- Whether this run fails a kept suite over the budget it declares: a scheduled
+--- or dispatched run on the reference runner. A pull request or merge queue run
+--- reports it, since one suite's hosted time varies severalfold with the compile
+--- cache.
 function M.enforced(getenv)
     local event = getenv("GITHUB_EVENT_NAME")
 
     return M.onReferenceRunner(getenv) and (event == "schedule" or event == "workflow_dispatch")
 end
 
---- The suites of OVER that fail: more than the slack over their budget and kept,
---- as DISPOSITIONOF says.
+--- The suites of OVER that fail: more than the slack over the budget they declare
+--- and kept, as DISPOSITIONOF says. A lane's default budget fails none.
 function M.failing(over, dispositionOf)
     local found = {}
     for _, entry in ipairs(over) do
-        if entry.ms > entry.budgetMs * (1 + M.SLACK) and dispositionOf(entry.suite) == "keep" then
+        if entry.declared and entry.ms > entry.budgetMs * (1 + M.SLACK) and dispositionOf(entry.suite) == "keep" then
             found[#found + 1] = entry
         end
     end

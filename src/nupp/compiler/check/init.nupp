@@ -1199,6 +1199,7 @@ export function check(
         validatedCleanupContracts = {},
         unsafeDepth = 0,
         noSuspendDepth = 0,
+        settledTypes = {},
         cleanupBindings = {},
         effectRegionDepths = {allocates = 0, raises = 0},
         functionDepth = 0,
@@ -3515,12 +3516,15 @@ export function check(
             reportTypedLayer(c, block)
         end
     elseif not opts.declarationFile then
-        redeclare.check(c, result.root)
+        redeclare.find(result.root)
     end
 
     -- Bind top-level statements in the root scope for module returns.
     for _, block in ipairs(result.root.blocks) do
         c.checkBlock(block, true)
+    end
+    if result.root.redeclarations then
+        redeclare.report(c, result.root)
     end
     if not opts.declarationFile then
         reportModuleLocals(c, result.root, declaredModuleName ~= nil)
