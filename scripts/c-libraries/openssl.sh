@@ -24,7 +24,7 @@ else
     export SDKROOT
  fi
  CC="$CC" perl Configure "$configure" shared no-tests no-docs no-quic no-cms \
-    $assembly --prefix="$install" --openssldir="$install/ssl" --libdir=lib >&2
+    $assembly ${floor:+"$floor"} --prefix="$install" --openssldir="$install/ssl" --libdir=lib >&2
  if [ "$SYSTEM" = windows ]; then
     nmake >&2
     nmake install_sw >&2

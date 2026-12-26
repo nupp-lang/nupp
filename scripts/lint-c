@@ -130,6 +130,10 @@ libcurl() {
     printf '%s\n' "$patched"
 }
 
+icu() {
+    unpack "icu4c-$ICU_VERSION-sources.tgz" "$ICU_URL" "$ICU_SHA256" icu
+}
+
 libuv() {
     unpack "libuv-v$LIBUV_VERSION.tar.gz" "$LIBUV_URL" "$LIBUV_SHA256" \
         "libuv-v$LIBUV_VERSION"
@@ -231,7 +235,7 @@ flags() {
             if [ "$(uname -s)" = Darwin ]; then
                 echo ""
             else
-                pkg-config --cflags icu-uc
+                echo "-isystem $(icu)/source/common"
             fi
             ;;
         native/corebridge/uv.c | native/corebridge/process.c | native/corebridge/worker.c | native/corebridge/channel.c | tests/core/uvcontracts.c)

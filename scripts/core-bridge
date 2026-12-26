@@ -228,6 +228,9 @@ case "$platform" in
         MACOSX_DEPLOYMENT_TARGET=11.0
         export SDKROOT NUPP_CC MACOSX_DEPLOYMENT_TARGET
         icu="$SDKROOT/usr/lib/libicucore.tbd"
+        icu_data=
+        icu_link=
+        floor=
         [ -r "$SDKROOT/usr/include/unicode/uidna.h" ] && [ -r "$icu" ] ||
             die 'selected SDK lacks the ICU header or link stub'
         curl=$(sh "$ROOT/scripts/native-libraries" libcurl)
@@ -244,6 +247,10 @@ case "$platform" in
         [ -z "$c_runtime" ] || CC=${NUPP_CC:-clang}
         [ -z "$owned_runtime" ] || CC=${NUPP_CC:-clang}
         . "$ROOT/scripts/core-http-linux-sdk.sh"
+        # What is linked from an archive stays private to the executable: a
+        # guest may load a library with a C++ runtime of its own.
+        icu_link='-Wl,-Bstatic -lstdc++ -Wl,-Bdynamic -lm -Wl,--exclude-libs,ALL'
+        floor=-Wl,--wrap=fmod
         uv_name=libuv.so
         shared_suffix=so
         rpath='$ORIGIN/lib'
@@ -266,6 +273,7 @@ for package in "$uv" "$curl"; do
     cp -RP "$package/lib/." "$stage/lib/"
     cp -RP "$package/notices/." "$stage/notices/"
 done
+if [ -n "$icu_data" ]; then cp -RP "$icu_sdk/notices/." "$stage/notices/"; fi
 
 # Refuse higher-minimum or non-ARM64 products before publishing this bundle.
 check_floor() {
@@ -311,7 +319,8 @@ link_bridge() {
         "$common/netbridge.c" "$common/tcp.c" "$common/streamio.c" "$common/udp.c" "$common/tlsbio.c" \
         ${defaults:+"$defaults"} \
         "$http/transport.c" "$stage/uriidna.o" "$stage/lib/libcurl.$shared_suffix" \
-        "$icu" "$stage/lib/$uv_name" "$stage/lib/libssl.$shared_suffix" "$stage/lib/libcrypto.$shared_suffix"
+        ${floor:+"$floor" "$stage/glibcfloor.o"} "$icu" ${icu_data:+"$icu_data"} $icu_link \
+        "$stage/lib/$uv_name" "$stage/lib/libssl.$shared_suffix" "$stage/lib/libcrypto.$shared_suffix"
 }
 if [ "$platform" = Darwin:arm64 ]; then
     if [ -n "$c_runtime" ] || [ -n "$owned_runtime" ]; then
@@ -321,6 +330,7 @@ if [ "$platform" = Darwin:arm64 ]; then
     fi
 else
     compile ${NUPP_CORE_C_FLAGS:-} -I"$icu_include" -c "$http/uriidna.c" -o "$stage/uriidna.o"
+    compile -g0 -fno-lto -c "$common/glibcfloor.c" -o "$stage/glibcfloor.o"
 fi
 if [ -n "$owned_runtime" ]; then
     corec="$ROOT/native/corec"

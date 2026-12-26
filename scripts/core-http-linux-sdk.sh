@@ -1,22 +1,13 @@
 # Sourced by the Linux core HTTP build. ROOT and die come from the caller.
-# pkg-config selects the host's ICU development package. The runtime uses
-# the corresponding system ICU libraries and data.
-icu_include=$(pkg-config --variable=includedir icu-uc) ||
-    die 'cannot find ICU headers: install pkg-config and the ICU development package'
-icu_libdir=$(pkg-config --variable=libdir icu-uc) ||
-    die 'cannot find the ICU library directory'
-
-case "$icu_include" in
-    /*) ;;
-    *) die 'ICU include directory must be absolute' ;;
-esac
-case "$icu_libdir" in
-    /*) ;;
-    *) die 'ICU library directory must be absolute' ;;
-esac
-icu="$icu_libdir/libicuuc.so"
-[ -r "$icu_include/unicode/uidna.h" ] && [ -r "$icu" ] ||
-    die 'selected ICU SDK lacks unicode/uidna.h or libicuuc.so'
+# ICU is the pinned one, linked statically with its C++ runtime, so the bridge
+# starts on a Linux host with another ICU or none.
+icu_sdk=$(sh "$ROOT/scripts/native-libraries" icu) ||
+    die 'could not provision pinned ICU'
+icu_include="$icu_sdk/include"
+icu="$icu_sdk/lib/libicuuc.a"
+icu_data="$icu_sdk/lib/libicudata.a"
+[ -r "$icu_include/unicode/uidna.h" ] && [ -r "$icu" ] && [ -r "$icu_data" ] ||
+    die 'pinned ICU SDK lacks unicode/uidna.h, libicuuc.a or libicudata.a'
 
 curl=$(sh "$ROOT/scripts/native-libraries" libcurl) ||
     die 'could not provision pinned libcurl'

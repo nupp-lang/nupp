@@ -28,7 +28,8 @@ the corresponding C++ names are probed beside each C compiler.
 (zlib, OpenSSL, libcurl, libuv, ISA-L, cmark-gfm, libyaml, SQLite) from their
 archives. On macOS, Xcode's command line tools provide everything but CMake.
 
-**Linux** needs `pkg-config` and the ICU development package.
+**Linux** needs a C++ compiler for the pinned ICU, and ICU 74's runtime library
+(`libicu74`), which the pinned seed was linked with.
 
 **Windows x64** needs the x64 Visual Studio developer environment, Clang,
 NASM, and native Perl with `Locale::Maketext::Simple`. **Windows ARM64** uses
