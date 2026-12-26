@@ -85,6 +85,10 @@ def profile(binary, fixture, name, size):
     for site, count in answer["samples"].items():
         file, line = site.rsplit(":", 1)
         path = Path(file)
+        # The profiler's own sources are named from this directory, and the
+        # standard library's from the root.
+        if not path.is_absolute() and (HERE / path).is_file():
+            path = HERE / path
         if path.is_absolute():
             file = path.resolve().relative_to(ROOT).as_posix()
         samples[(file, int(line))] = samples.get((file, int(line)), 0) + count
