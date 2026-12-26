@@ -139,6 +139,8 @@ export function install(
             (c.filename or "?") .. "\0cdef\0" .. tostring(structName.offset or 0)
         )
         stat.resolvedType = n
+        -- The library's own hold what a program never saves.
+        rawset(stat, "programStruct", not c.standardLibrary)
         n.cdefName = structName.text
         n.cdefKind = stat.aggregateKind or "struct"
         stat.cdefIdentity = table.concat({"aggregate", n.cdefKind, structName.text}, "\0")

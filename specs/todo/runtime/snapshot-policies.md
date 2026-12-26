@@ -143,7 +143,7 @@ graph TD
     - If the per-slot design wins, force rollover and verify that a new keyframe precedes the next delta. A retained branch and start-up base still resolve the old IDs.
     - A numeric column changing from 0 to 1 and back to 0 between keyframes restores as 0. Both history representations must match independent full captures over the same ticks under the same byte budget. The second implementation to land runs the joint comparison.
     - A randomized test shows a restored delta chain equals an independent full capture after mutation, allocation, deletion and collection. Workers capture their own deltas at one coordinated safe point. The fixture reports its p99 and maximum pause with keyframes included, against eventual targets of 2 ms and 5 ms.
-- [ ] `snapshot-provider-policies` Ship the standard library's policies (**PARALLEL**) (**PHASE**)
+- [x] `snapshot-provider-policies` Ship the standard library's policies (**PARALLEL**) (**PHASE**)
   - [x] `snapshot-host-resources` Move files, timers and processes onto policies
     - Files reopen without truncation and check identity, timers re-arm from their deadlines, and processes fail or respawn as their policy says, all through `nupp.snapshot.policy`. An idle socket fails on first use after restore without reconnecting. A read-only reopen helper in another module passes the `prepare` check. The full-capture baseline fixture holds an open asset file. Existing graph snapshot coverage passes unchanged.
   - [x] `snapshot-gpu-origins` Rebuild GPU resources from recorded origins
@@ -151,7 +151,7 @@ graph TD
     - The GPU provider records an asset or source value per buffer, texture and shader at creation. `nupp.snapshot.recompute`, `readback` and `lose` choose per value. A storage buffer defaults to readback. Tests restore each origin and strategy, and a recipe reads another restored buffer. No public texture type exists yet; the spec that adds one adds its policy.
   - [x] `snapshot-foreign-data` Capture native data by layout
     - Owned allocations copy by layout and remap typed pointer fields. An untyped pointer or opaque handle is refused unless its binding declares a policy. The SQLite binding restores through `sqlite3_serialize`.
-  - [ ] `snapshot-c-structs` Capture `cdef struct` values by layout
+  - [x] `snapshot-c-structs` Capture `cdef struct` values by layout
     - Compiling erases a `cdef struct`, so a save refuses one that isn't a field of a `struct`, though the checker admits it. Give its values their declaration at run time, as `struct` values have. A test saves and restores one through a typed field and through `any`.
 - [ ] `snapshot-live-operations` Drain operations and fork safely (**PHASE**)
   - [ ] `snapshot-drain` Drain external operations within a deadline

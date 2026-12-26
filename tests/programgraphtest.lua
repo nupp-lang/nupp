@@ -56,6 +56,25 @@ local function refuses(fn, text)
     assert(tostring(message):find(text, 1, true), tostring(message))
 end
 
+-- A `cdef struct` gives its layout only to a program that can save snapshots;
+-- to any other it compiles to nothing.
+function M.onlyAProgramThatSavesKeepsACStructsLayout()
+    local source = "cdef struct Vec2\n    x: float32\nend\nlocal v = Vec2()\nreturn v.x"
+    local plain = describe(source)
+    test.eq(next(plain.structDeclares), nil)
+    for _, item in ipairs(plain.calls) do
+        test.eq(item.structDeclaration, nil)
+    end
+    local saving = program.describe(
+        {checked("local M = {}\nreturn M", "nupp.vm.snapshot"), checked(source)},
+        "programgraph_fixture"
+    )
+    local node = next(saving.structDeclares)
+    test.eq(node and node.name.text, "Vec2")
+    test.eq(next(saving.structDeclares, node), nil)
+    test.eq(program.verify(saving), true)
+end
+
 function M.reservesRealInitializersBeforeFunctionOwners()
     local first = checked("local function answer(): integer return 42 end\nreturn answer", "first")
     local second = checked("local function answer(): integer return 7 end\nreturn answer", "second")

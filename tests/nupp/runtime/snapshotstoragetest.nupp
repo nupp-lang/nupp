@@ -15,6 +15,12 @@ local struct Node
     nearest: Point*?
 end
 
+cdef struct SavedPoint
+    x: int32
+    y: float64
+    nearest: SavedPoint*?
+end
+
 cdef struct Holder
     opaque: voidptr
 end
@@ -23,6 +29,10 @@ end
 local struct Handles
     count: int64
     held: Holder
+end
+
+local record Placed
+    at: SavedPoint
 end
 
 local record Chain
@@ -139,10 +149,38 @@ function M.anUntypedPointerIsRefusedUnlessNull(): nil
     assert(not ok and tostring(problem):find("Handles.held.opaque holds a pointer that does not say", 1, true) ~= nil)
 end
 
-function M.aCStructSaysHowToMakeItSaveable(): nil
-    local unnamed: any = {holder = Holder()}
+function M.aCStructIsSavedByItsLayout(): nil
+    local first = SavedPoint()
+    local second = SavedPoint()
+    first.x, first.y = 3, 0.5
+    second.x = 4
+    second.nearest = first
+    local untyped: any = first
+    -- Through a typed field, and through `any`.
+    local placed = Placed(at = second)
+    local saved: any = {placed = placed, first = untyped, again = untyped}
+    local value: any = snapshot.load(snapshot.save(saved))
+    local at = (value.placed as Placed).at
+    local restored = value.first as SavedPoint
+    assert(at.x == 4 and restored.x == 3 and restored.y == 0.5, "the fields are copied")
+    assert(value.first == value.again and value.first ~= untyped, "one instance restores as one, of its own")
+    restored.x = 9
+    assert(first.x == 3, "the saved instance is untouched")
+    @unsafe do
+        assert(assert(at.nearest).x == 9, "a pointer reaches the restored instance")
+    end
+end
+
+function M.aCStructsUntypedPointerIsRefusedUnlessNull(): nil
+    local held: any = storage.allocateBytes(4)
+    local holder = Holder()
+    local unnamed: any = {holder = holder, held = held}
+    assert(snapshot.load(snapshot.save(unnamed)).holder ~= unnamed.holder)
+    @unsafe do
+        holder.opaque = held
+    end
     local ok, problem = pcall(snapshot.save, unnamed)
-    assert(not ok and tostring(problem):find("declare it with `struct`", 1, true) ~= nil)
+    assert(not ok and tostring(problem):find("Holder.opaque holds a pointer that does not say", 1, true) ~= nil)
 end
 
 return M

@@ -66,9 +66,10 @@ A save runs each policy it meets, so the module that declares the policy has to
 be loaded. The checker loads it for a type the saved value names. For a type
 reached only through `any`, the program has to have required that module first.
 
-A closure keeps copies of the variables it captured, but globals belong to the
-running program. A restored closure uses the globals of the program that restores
-it, so what a program wrote into `_G` is not in the save.
+A closure keeps copies of the variables it captured, but globals and the library
+tables, such as `string`, belong to the running program. A restored closure uses
+those of the program that restores it. A global the saving program added, or a
+library function it replaced, is not in the save.
 
 ## Where a policy lives
 
@@ -181,8 +182,9 @@ A choice travels with the buffer, so a restored one is saved the same way.
 ## Structs and pointers
 
 A struct is saved as its bytes, with every view of it and every alias kept. A
-program whose declaration has another layout refuses the save. A `cdef struct`
-isn't saved by itself yet, only as a field of a `struct`.
+program whose declaration has another layout refuses the save. A `cdef struct` is
+saved the same way. One that comes from a C header is saved only as a field of
+another struct, so declare it with `cdef struct` to save it by itself.
 
 A pointer field of a type such as `Node*` or `int32*` is saved as the place it
 points at, and points at the restored copy of it. Whatever it points at has to be

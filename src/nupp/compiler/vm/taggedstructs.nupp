@@ -33,6 +33,8 @@ const pool = taggedvalues.pool
 const LAYOUT_KEY = "\0nupp:structLayout"
 -- The struct provider, whose `declare` a struct's declaration calls.
 export const MODULE = "nupp.runtime.provider.corestructs"
+-- What keeps the layout of a `cdef struct` (`describeLayout`).
+const REFLECTION = "nupp.runtime.provider.corereflection"
 -- The storage element kinds (corestorage): each scalar's code.
 const UINT8 = 1
 const KINDS: {
@@ -817,10 +819,17 @@ export function declaration(node: any): boolean
         and not node.isAnnotationDefinition
 end
 
+-- Whether `node` declares a `cdef struct` of the program's own, whose layout a
+-- program that can save snapshots is told where the declaration runs
+-- (`describeLayout`). Compiling erases the rest of it.
+export function described(node: any): boolean
+    return type(node) == "table" and node.kind == "cdefStruct" and node.programStruct == true
+end
+
 -- What the struct provider reads of the struct `stat` declares, to build
 -- one from Lua: its key, each stored field in order with its default, each
 -- constructor's arity, and its blueprint when it is `reflected`.
-local function described(stat: any, reflected: boolean): any
+local function specified(stat: any, reflected: boolean): any
     local nominal = need(stat.resolvedType, "a struct declaration lacks its checked type")
     local spec: any = {key = declarationkey(nominal), fields = {}, defaulted = {}, defaults = {}, constructors = {}}
     for position, field in ipairs(nominal.fieldOrder or {}) do
@@ -839,6 +848,40 @@ local function described(stat: any, reflected: boolean): any
     return spec
 end
 
+-- Member `member` of runtime module `module`, read at `stat`.
+local function provided(ctx: any, stat: any, module: string, member: string): integer
+    local name = ctx.emit(stat, "K", {pool(ctx, "str", module)}, "tagged")
+    local loaded = ctx.emit(stat, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
+    local key = ctx.emit(stat, "K", {pool(ctx, "str", member)}, "tagged")
+
+    return ctx.emit(stat, "GetIdx", {loaded, key}, "tagged") as integer
+end
+
+-- Tells the running program how the `cdef struct` that `stat` declares is laid
+-- out, at the callsite programgraph issued for it when the program can save
+-- snapshots (corereflection.declareLayout). Its instances have its type key
+-- beside their bytes, and nothing else.
+export function describeLayout(ctx: any, stat: any): nil
+    local site = taggedvalues.catalog(ctx).structDeclares[stat]
+    if site == nil then
+        return
+    end
+    need(site.owner == ctx.fn.id, "a C struct declaration's callsite belongs to another owner")
+    local descriptor = metadata.structLayout(stat, layouts.hostKey())
+    local facts = ctx.hold(derivedmembers.plainData(ctx, stat, descriptor))
+    local callee = ctx.hold(provided(ctx, stat, REFLECTION, "declareLayout"))
+    local args: {
+        integer
+    } = {
+        ctx.emit(stat, "K", {pool(ctx, "str", declarationkey(stat.resolvedType))}, "tagged") as integer,
+        ctx.readHeld(facts) as integer
+    }
+    local value = ctx.readHeld(callee)
+    ctx.release(callee)
+    ctx.release(facts)
+    ctx.invoke(stat, value, args, graphcalls.dynamicInvokeContract(site.node, 1), false)
+end
+
 -- Gives struct table `class`, the declaration `stat` made, to the struct
 -- provider's `declare`, at the callsite programgraph issued for it, when
 -- the program carries the provider: a table Lua calls to build one, and
@@ -850,7 +893,7 @@ export function declare(ctx: any, stat: any, class: any): boolean
         return true
     end
     need(site.owner == ctx.fn.id, "a struct declaration's callsite belongs to another owner")
-    local spec = ctx.hold(derivedmembers.plainData(ctx, stat, described(stat, site.reflected)))
+    local spec = ctx.hold(derivedmembers.plainData(ctx, stat, specified(stat, site.reflected)))
     -- A chunk's require, which reaches the namespace its records reflect on.
     if site.environmentToken then
         local env = ctx.readname(stat, site.environmentToken.definition)
@@ -859,10 +902,7 @@ export function declare(ctx: any, stat: any, class: any): boolean
         local key = ctx.emit(stat, "K", {pool(ctx, "str", "loader")}, "tagged")
         ctx.emit(stat, "SetIdx", {ctx.readHeld(spec), key, loader}, nil)
     end
-    local name = ctx.emit(stat, "K", {pool(ctx, "str", MODULE)}, "tagged")
-    local module = ctx.emit(stat, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
-    local member = ctx.emit(stat, "K", {pool(ctx, "str", "declare")}, "tagged")
-    local callee = ctx.hold(ctx.emit(stat, "GetIdx", {module, member}, "tagged"))
+    local callee = ctx.hold(provided(ctx, stat, MODULE, "declare"))
     local args: {integer} = {ctx.readHeld(class) as integer, ctx.readHeld(spec) as integer}
     local value = ctx.readHeld(callee)
     ctx.release(callee)

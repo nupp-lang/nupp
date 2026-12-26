@@ -95,6 +95,37 @@ export function declareStruct(class: any, key: string, instances: any): nil
     structs.owners[instances] = class
 end
 
+const STRUCT_LAYOUT = "\0nupp:structLayout"
+
+-- Records how the `cdef struct` that `key` names is laid out, which a snapshot
+-- saves its instances by. They stay without fields to read by name and without
+-- an equality of their own. C names a struct by its tag alone, so two modules
+-- may declare one key: with one layout they are one struct, and with two,
+-- nothing says which an instance is.
+export function declareLayout(key: string, layout: any): nil
+    local known = structSpace().named[key]
+    local kept = layout
+    if known ~= nil then
+        local earlier = rawget(known, STRUCT_LAYOUT)
+        if earlier.fingerprint == layout.fingerprint then
+            return
+        end
+        kept = {
+            supported = false,
+            name = layout.name,
+            error = "this program lays out the C struct " .. tostring(layout.name) .. " in two ways"
+        }
+    end
+    local class: any = {[STRUCT_KEY] = key, [STRUCT_LAYOUT] = kept}
+    local instances = {
+        __index = function(_: any, name: any): any
+            error("nupp: field " .. tostring(name) .. " of a C struct is read only through its type", 2)
+        end
+    }
+    require("nupp.runtime.storagecalls").declare(key, instances)
+    declareStruct(class, key, instances)
+end
+
 -- The key that names struct `class`'s declaration.
 export function structKey(class: any): string
     return rawget(class, STRUCT_KEY) as string

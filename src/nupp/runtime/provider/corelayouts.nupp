@@ -211,10 +211,10 @@ export function capture(crossing: boolean): Capture
         local shape = instanceShape(value)
         if owner == nil then
             if shape == nil then
-                -- Nothing of a `cdef struct` is left once it is compiled.
+                -- Only a `cdef struct` a program writes keeps its layout.
                 error(
-                    "snapshot: a `cdef struct` does not say how it is laid out when the program runs; "
-                    .. "declare it with `struct`, or keep it in a record with a restore policy",
+                    "snapshot: a C struct from a header does not say how it is laid out when the program runs; "
+                    .. "declare it with `cdef struct`, or keep it in a record with a restore policy",
                     0
                 )
             end
