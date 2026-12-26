@@ -179,6 +179,38 @@ answers[5] = select(2, pcall(body, 7))
 return answers
 ]]
 
+--- The global that starts guessing at what the function it is given calls.
+export const GUESSED = "__nupp_tier_guess"
+
+--- A function whose one call is of the same function long enough to be guessed at,
+--- and then of two in turn, so the guess is wrong every other time.
+export const ALTERNATES: Code = {
+    name = "own alternating call",
+    code = callsTwice("CALLF"),
+    source = [[
+local calls = require("nupp.runtime.stitchcalls")
+]] .. CALLERS:match(
+        "^(.-)local answers"
+    )
+    .. [[
+if not calls.profile(true) then
+    return nil
+end
+local answers: {any} = {body(same), body(same), body(same)}
+local guess: any = (_G as any).]]
+    .. GUESSED
+    .. [[
+
+guess(body, calls)
+for turn = 1, 5 do
+    answers[#answers + 1] = body(negated)
+    answers[#answers + 1] = body(same)
+end
+calls.profile(false)
+return answers
+]]
+}
+
 export function all(): {Code}
     local codes: {Code} = {}
 

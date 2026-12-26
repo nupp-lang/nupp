@@ -602,9 +602,9 @@ local function profiled(): any
     -- Three entries, one loop and one site; the loop goes back twice a call; the
     -- site saw the second function three times, the first six before.
     local words = answer.words
-    test.eq(#words, 9)
+    test.eq(#words, 10)
     test.eq(table.concat(words, " ", 1, 6), "3 1 1 4 6 6")
-    test.eq(table.concat(words, " ", 8, 9), "3 2")
+    test.eq(table.concat(words, " ", 8, 10), "3 2 0")
     local once = answer.once
     test.eq(table.concat(once, " ", 1, 6), "2 1 1 4 4 6")
     test.eq(table.concat(once, " ", 8, 9), "6 1")

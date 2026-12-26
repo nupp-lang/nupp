@@ -14,6 +14,7 @@ local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
 local guards: any = loader("nupp.core.optimize.guards")
+local guesses: any = loader("nupp.core.optimize.guesses")
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
@@ -285,6 +286,38 @@ function M.aGuardAfterAStoreIsRefused(): nil
     flat.insert(late.graph, guard, "NativeStore", nil, 6, base, base, base, 8)
     local ok, problem = pcall(guards.check, late)
     test(not ok and tostring(problem):find("guard comes after its NativeStore", 1, true) ~= nil, tostring(problem))
+end
+
+-- A profile's words: `loops` loops, then a site at instruction 3 that holds the rest.
+local function profileOf(loops: integer, seen: integer, repeats: integer, changes: integer, failures: integer): any
+    local words: {integer} = {9, loops, 1}
+    for index = 1, loops * 2 do
+        words[#words + 1] = index
+    end
+    for _, word in ipairs({3, seen, repeats, changes, failures}) do
+        words[#words + 1] = word
+    end
+
+    return guesses.sitesOf(function(index: integer): integer?
+        return words[index + 1]
+    end)
+end
+
+-- Only a site that keeps seeing one thing is guessed at, and none that was guessed
+-- wrong three times, however long it has seen one thing since.
+function M.aSiteIsGuessedAtFromItsProfile(): nil
+    local site = profileOf(2, 7, 5, 1, 0)[4]
+    test.eq(guesses.guessAt(site), 7)
+    test.eq(site.counted, (3 + 2 * 2 + 4) * 8)
+    test.eq(guesses.guessAt(profileOf(0, 7, 5, 1, 2)[4]), 7)
+    test.eq(guesses.guessAt(profileOf(0, 7, 1, 1, 0)[4]), nil, "it saw it once")
+    test.eq(guesses.guessAt(profileOf(0, 7, 5, 4, 0)[4]), nil, "it keeps changing")
+    test.eq(guesses.guessAt(profileOf(0, 0, 5, 1, 0)[4]), nil, "it saw nothing to assume")
+    test.eq(guesses.guessAt(profileOf(0, 7, 1000000, 3, 3)[4]), nil, "it was guessed wrong three times")
+    test.eq(guesses.guessAt(nil), nil, "nothing was recorded")
+    test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 2), {[4] = true}), false)
+    test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {[4] = true}), true)
+    test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {}), false, "code that guesses at nothing stays")
 end
 
 -- What `verify` says of `g`, "" when it holds.

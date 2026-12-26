@@ -487,7 +487,10 @@ export type Function = {
     opcodes: {integer},
     entry: integer,
     resumes: {[integer]: integer},
-    code: integer
+    code: integer,
+
+    --- By instruction whose guard's failures are counted, the address that counts them.
+    failures: {[integer]: integer}?
 }
 
 --- What this process installs into.
@@ -500,6 +503,9 @@ export type Live = {
 
     --- By address, the opcode byte each marked instruction had.
     marked: {[integer]: integer},
+
+    --- By address, the entry of each marked instruction.
+    places: {[integer]: integer},
 
     --- By function name, what its calls are bound to.
     bound: {[string]: integer}
@@ -523,7 +529,16 @@ export function open(): Live
     local made = build(entries, exits, arena, runtime.context)
     poke(runtime.dispatch + runtime.spare * WORD, wordBytes(installed(made)))
 
-    return {runtime = runtime, machine = machine, entries = entries, count = 0, exits = exits, marked = {}, bound = {}}
+    return {
+        runtime = runtime,
+        machine = machine,
+        entries = entries,
+        count = 0,
+        exits = exits,
+        marked = {},
+        places = {},
+        bound = {}
+    }
 end
 
 local function catalogWord(live: Live, name: string): integer
@@ -549,9 +564,24 @@ export function codeOf(live: Live, id: integer): (integer, integer)
     ), peek(info + offsetOf(FRAMES, "FunctionInfo", "instructionCount"))
 end
 
---- The bytecode at `at`, `count` instructions.
-export function instructionsAt(at: integer, count: integer): string
-    return bytesAt(at, count * INSTRUCTION_BYTES)
+--- The bytecode at `at`, `count` instructions, as it was compiled.
+export function instructionsAt(live: Live, at: integer, count: integer): string
+    local out: {string} = {}
+    for index = 0, count - 1 do
+        local pc = at + index * INSTRUCTION_BYTES
+        local bytes = bytesAt(pc, INSTRUCTION_BYTES)
+        local opcode = live.marked[pc]
+        out[index + 1] = opcode == nil and bytes or string.char(opcode) .. bytes:sub(2)
+    end
+
+    return table.concat(out)
+end
+
+--- The address of function `id`'s profile (nupp.runtime.core.profiles), which it has.
+export function profileAt(live: Live, id: integer): integer
+    local field_ = offsetOf(FRAMES, "WindowPlan", "profile")
+
+    return peek(catalogWord(live, "plans") + id * (field_ + WORD) + field_)
 end
 
 local function layout(text: string): integer
@@ -589,7 +619,8 @@ local function placed(live: Live, made: Function): (any, any)
         scope = context.SERVICE_SCOPE,
         layout = layout,
         entry = made.entry,
-        resumes = made.resumes
+        resumes = made.resumes,
+        failures = made.failures
     }
     local graph = lower.run(made.graph, place)
     flatverify.verify(graph)
@@ -640,10 +671,13 @@ export function install(live: Live, made: Function): integer
     local spare = string.char(live.runtime.spare)
     for _, byte in ipairs(lower.entriesOf(place) as {integer}) do
         local pc = made.code + byte
-        if live.marked[pc] == nil then
+        if live.marked[pc] ~= nil then
+            poke(live.places[pc] + WORD, wordBytes(at))
+        else
             live.marked[pc] = field(bytesAt(pc, 1), 0, 1)
             assert(live.count < ENTRIES - 1, "too many entries")
-            poke(live.entries + live.count * 2 * WORD, wordBytes(pc) .. wordBytes(at))
+            live.places[pc] = live.entries + live.count * 2 * WORD
+            poke(live.places[pc], wordBytes(pc) .. wordBytes(at))
             live.count += 1
             poke(pc, spare)
         end
@@ -657,6 +691,6 @@ export function clear(live: Live): nil
     for pc, opcode in pairs(live.marked) do
         poke(pc, string.char(opcode))
     end
-    live.marked = {}
+    live.marked, live.places = {}, {}
     live.count = 0
 end

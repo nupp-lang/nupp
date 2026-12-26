@@ -57,7 +57,11 @@ export type Place = {
 
     --- By block a dispatch comes back to, the byte of the instruction it comes
     --- back at (nupp.core.optimize.construct's `resumes`).
-    resumes: {[integer]: integer}
+    resumes: {[integer]: integer},
+
+    --- By instruction whose guard's failures are counted, the address of the word
+    --- that counts them (nupp.core.optimize.guesses).
+    failures: {[integer]: integer}?
 }
 
 const WORD = 8
@@ -328,6 +332,13 @@ local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: in
     end
     for index, slot in ipairs(state.slots) do
         store(l, failed, arguments[state.bases[index]], slot * WORD, held[flat.GUARD_OPERANDS + index])
+    end
+    local counted = (l.place.failures or {})[g.positions[id]]
+    if counted ~= nil then
+        local count = address(l, failed, counted)
+        local before = load(l, failed, "uint64", count, word(l, failed, 0), WORD)
+        local one = emit(l, failed, "NativeConstant", "uint64", 1)
+        store(l, failed, count, 0, emit(l, failed, "IAdd", "uint64", before, one))
     end
     exit(l, failed, state.pc, arguments)
     flat.terminate(l.to, failed, "fail", {}, {}, g.positions[id])

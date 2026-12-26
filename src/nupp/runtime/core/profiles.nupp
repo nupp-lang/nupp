@@ -39,13 +39,16 @@ export struct Loop
 end
 
 --- An `assume` site: its instruction; what it saw last, plus one, or 0 for
---- something it cannot assume; how many times in a row it saw that; and how
---- many times it saw something else than the time before.
+--- something it cannot assume; how many times in a row it saw that; how many
+--- times it saw something else than the time before; and how many times tier 2's
+--- guess at it was wrong, which its code counts here
+--- (nupp.core.optimize.guesses).
 export struct Site
     instruction: uint64
     seen: uint64
     repeats: uint64
     changes: uint64
+    failures: uint64
 end
 
 const WORD: uint64 = 8ULL

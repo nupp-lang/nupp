@@ -33,7 +33,7 @@ local record stitchcalls
 
     --- Word `index`, from zero, of what was recorded of the function `fn`: how
     --- often it was entered, how many loops and how many sites it has, then two
-    --- words for each loop and four for each site. Nil past the last, or when
+    --- words for each loop and five for each site. Nil past the last, or when
     --- nothing was.
     profiled: function(fn: any, index: integer): integer?
 end

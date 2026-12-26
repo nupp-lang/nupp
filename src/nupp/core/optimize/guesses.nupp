@@ -1,0 +1,88 @@
+module nupp.core.optimize.guesses
+
+--[[
+What tier 2 guesses at a function's `assume` sites, from the profile the lower
+tiers keep of it (nupp.runtime.core.profiles). It guesses that a site which has
+seen one thing far more often than it changed goes on to see it.
+
+A guard that fails counts itself at its site. A site whose guess was wrong
+`LIMIT` times is never guessed at again, whatever it sees afterward, so a function
+is compiled again for it once.
+]]
+
+--- How many times a guess at a site may be wrong.
+export const LIMIT = 3
+
+-- How many sightings of its last answer a site needs for each time it changed.
+const STEADY = 2
+
+-- The words of a profile's start, and of each of its loops and sites
+-- (nupp.runtime.core.profiles).
+const HEAD_WORDS = 3
+const LOOP_WORDS = 2
+const SITE_WORDS = 5
+
+-- Where a site's words are among its own.
+const SEEN = 1
+const REPEATS = 2
+const CHANGES = 3
+const FAILURES = 4
+
+const WORD_BYTES = 8
+
+--- One site: what it saw last, or 0 for nothing to be assumed; how many times in a
+--- row; how often it changed; how often a guess at it was wrong; and the byte of
+--- its profile that counts that.
+export type Site = {
+    seen: integer,
+    repeats: integer,
+    changes: integer,
+    failures: integer,
+    counted: integer
+}
+
+--- The sites of a function by instruction, the first of which is 1, from `word`,
+--- which answers word `index` of the function's profile, or nil past its end.
+export function sitesOf(word: function(integer): integer?): {[integer]: Site}
+    local sites: {[integer]: Site} = {}
+    local loops, count = word(1), word(2)
+    if loops == nil or count == nil then
+        return sites
+    end
+    for index = 0, (count as integer) - 1 do
+        local first = HEAD_WORDS + (loops as integer) * LOOP_WORDS + index * SITE_WORDS
+        sites[
+            (word(first) as integer) + 1
+        ] = {
+            seen = word(first + SEEN) as integer,
+            repeats = word(first + REPEATS) as integer,
+            changes = word(first + CHANGES) as integer,
+            failures = word(first + FAILURES) as integer,
+            counted = (first + FAILURES) * WORD_BYTES
+        }
+    end
+
+    return sites
+end
+
+--- What to guess at `site`, or nil for nothing.
+export function guessAt(site: Site?): integer?
+    if site == nil or site.seen == 0 or site.failures >= LIMIT or site.repeats < site.changes * STEADY then
+        return nil
+    end
+
+    return site.seen
+end
+
+--- Whether code that guessed at a site of `sites` is to be compiled again without
+--- that guess: one was wrong for the last time it may be.
+export function outworn(sites: {[integer]: Site}, guessed: {[integer]: boolean}): boolean
+    for position in pairs(guessed) do
+        local site = sites[position]
+        if site ~= nil and site.failures >= LIMIT then
+            return true
+        end
+    end
+
+    return false
+end
