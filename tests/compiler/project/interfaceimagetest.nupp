@@ -504,7 +504,7 @@ function M.roundTripsDefinitionsComptimeProgramsEffectsAndDiagnostics(): nil
         providerModuleLocal = "provider",
         runtimeHelpers = {"runtime.helper"},
     }
-    sample.diags = {{code = "NUPP2001", msg = "fixture diagnostic"}}
+    sample.diags = {{code = "NUPP2001", message = "fixture diagnostic"}}
     sample.source = "return sample"
 
     local image = assert(encode({sample = sample}))
