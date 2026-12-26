@@ -35,7 +35,7 @@ local cache = require("nupp.compiler.pe.cache")
 local cleanups = require("nupp.compiler.pe.cleanups")
 local construction = require("nupp.compiler.vm.construction")
 local cst = require("nupp.compiler.syntax.cst")
-local fold = require("nupp.compiler.comptime.fold")
+local folding = require("nupp.compiler.comptime.fold")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
 local guest = require("nupp.compiler.pe.guest")
@@ -2010,7 +2010,7 @@ local function runTimeOnly(ev: any, x: any): boolean
         local v = ev.m.vars[x.var]
         return v ~= nil and (v.owner == nil or v.owner == INITIALIZER) and ev.facts.functionOf[x.var] == nil
     elseif kind == "global" then
-        return not fold.reads(x.name)
+        return not folding.reads(x.name)
     end
 
     return kind == "module" or kind == "new" or kind == "store" and x["global"] ~= nil or x.rowField ~= nil
@@ -2095,7 +2095,7 @@ runNow = function(ev: any, fn: any, args: any): (boolean, any)
     if unrunnable(ev)[fn.index] then
         return false, nil
     end
-    local ok, results = pcall(fold.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
+    local ok, results = pcall(folding.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
     if ok then
         return true, results
     elseif policy.diagnostic(results) ~= nil then

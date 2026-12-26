@@ -310,7 +310,7 @@ local function libraryCases(): {Case}
     for _, value in ipairs(floats()) do
         numbers[#numbers + 1] = packed(value)
     end
-    for _, value in ipairs(WIDTHS.integer) do
+    for _, value in ipairs(WIDTHS.integer as {integer}) do
         numbers[#numbers + 1] = packed(value)
     end
     local out: {Case} = {}
