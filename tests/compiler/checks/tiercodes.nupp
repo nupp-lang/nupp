@@ -159,15 +159,19 @@ export const CALLED = "__nupp_tier_called"
 -- one, and with something it can't call.
 const CALLERS = [[
 local function same(n: any): any
-    (_G as any).]]
+    local called: any = (_G as any).]]
     .. CALLED
-    .. [[()
+    .. [[
+
+    called()
     return n
 end
 local function negated(n: any): any
-    (_G as any).]]
+    local called: any = (_G as any).]]
     .. CALLED
-    .. [[()
+    .. [[
+
+    called()
     return -(n as integer)
 end
 local answers: {any} = {body(same), body(negated), body(same), body(math.abs)}
