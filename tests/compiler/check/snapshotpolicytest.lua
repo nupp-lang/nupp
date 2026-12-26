@@ -425,7 +425,11 @@ end
 function M.refusesACaptureThatReachesATypeNoPolicyCovers()
     local found = captureDiags(GAME)
     testAssert.eq(#found, 1, "the socket is refused once")
-    testAssert.eq(found[1].message, "world.players[*].conn: Socket has no restore policy", "names the field path and type")
+    testAssert.eq(
+        found[1].message,
+        "world.players[*].conn: Socket has no restore policy",
+        "names the field path and type"
+    )
     assert(found[1].help:find('in package "game"', 1, true), found[1].help)
 end
 
@@ -838,7 +842,7 @@ function M.aPolicyNamesItsTypeAsDeclared()
     project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = aliased}, function(dir)
         local _, found = checked(dir, "game/restore.nupp", "NUPP2830")
         testAssert.eq(#found, 1, "the index finds a policy by its type's name")
-        assert(found[1].msg:find('as it was declared, "Handle"', 1, true), found[1].msg)
+        assert(found[1].message:find('as it was declared, "Handle"', 1, true), found[1].message)
     end)
 end
 

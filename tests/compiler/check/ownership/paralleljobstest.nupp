@@ -51,7 +51,7 @@ local bodies = table.Array.alloc(ffi.typeof<Body>(), 8, "columnar")
 
 local function checked(source: string): (any, any)
     local result = parser.parse(PRELUDE .. source, "parallel-jobs-test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "parallel-jobs-test.nupp", env, check.library("paralleljobs"))
 
     return result, diags
@@ -86,7 +86,7 @@ end
 
 local function run(source: string): ...any
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
 
     return program.run(result, "parallel-jobs")
 end
