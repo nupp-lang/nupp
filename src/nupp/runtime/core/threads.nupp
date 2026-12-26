@@ -387,6 +387,19 @@ local function failure(ctx: voidptr, value: uint64): uint64
     end
 end
 
+-- The pack a driver takes for a thread `value` ended: {DRIVE_FAILED, value}.
+local function driveFailure(ctx: voidptr, value: uint64): uint64
+    @unsafe do
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
+        local mark = collector.scopeOpen(h)
+        collector.scopePush(h, value)
+        local pack = packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_FAILED, value, 0ULL)
+        collector.scopeClose(h, mark)
+
+        return pack
+    end
+end
+
 -- coroutine.status(co).
 export function status(ctx: voidptr, value: uint64): uint64
     local t = bodyof(value)
@@ -661,6 +674,104 @@ local function beginStack(ctx: voidptr, thread: uint64, t: voidptr, c: voidptr, 
     return frames.beginthread(state, mark, info, plan, fn, thread & values.PAYLOAD)
 end
 
+-- The signature of function `id`.
+local function signatureOf(c: voidptr, id: uint64): voidptr
+    local record = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
+        native.index(id * native.sizeOf<catalog.Function>())
+    )
+
+    return native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
+        native.index(
+            native.load64(
+                record,
+                native.fieldOffset<catalog.Function>("signature")
+            ) * native.sizeOf<catalog.Signature>()
+        )
+    )
+end
+
+-- How many parameters `signature` has before the pack a variadic body takes
+-- the rest of its arguments in.
+local function fixedCount(signature: voidptr): uint64
+    local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
+    if native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL then
+        return declared - 1ULL
+    end
+
+    return declared
+end
+
+-- Argument `position`, from 1, of the pack `args`: nil past its end.
+local function argumentAt(args: uint64, position: uint64): uint64
+    if args == 0ULL or position > ints.bitsOf(tables.get(args & values.PAYLOAD, values.TAG_INTEGER)) then
+        return values.NIL
+    end
+
+    return tables.get(args & values.PAYLOAD, values.TAG_INTEGER | position)
+end
+
+-- Why a fresh thread cannot start with the pack `args`: the message for the
+-- first value a typed parameter does not admit, as a call checks them, or 0.
+local function startRefusal(ctx: voidptr, t: voidptr, args: uint64): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local id = reload.body(c, target(native.load64(t, native.fieldOffset<Thread>("body"))) - 1ULL)
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+        return 0ULL
+    end
+    local signature = signatureOf(c, id)
+    local fixed = fixedCount(signature)
+    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local kinds = native.load64(signature, native.fieldOffset<catalog.Signature>("parameters"))
+    local i: uint64 = 0ULL
+    while i < fixed do
+        local kind = native.load64(data, native.index(kinds + i * 8ULL))
+        local value = argumentAt(args, i + 1ULL)
+        if catalog.scalar(kind, value) == 0ULL then
+            return texts.checkedArgument(ctx, i + 1ULL, texts.kindText(kind), 0ULL, value)
+        end
+        i = i + 1ULL
+    end
+
+    return 0ULL
+end
+
+-- Ends the fresh thread `value` (body `t`), which `reason` kept from
+-- starting: its resumer has the reason as `resume` answers it.
+local function refuseStart(ctx: voidptr, frame: voidptr, value: uint64, t: voidptr, reason: uint64): uint64
+    native.store64(t, native.fieldOffset<Thread>("status"), DEAD)
+    -- A later close answers the error that ended it.
+    native.store64(t, native.fieldOffset<Thread>("transfer"), reason)
+    @unsafe do
+        collector.rescan(
+            native.pointer(heapof(ctx)) as heap.Heap*,
+            native.pointer(value & values.PAYLOAD) as heap.Header*
+        )
+    end
+    local mode = native.load64(t, native.fieldOffset<Thread>("mode"))
+    if mode == MODE_CALL then
+        guestscope.raise(ctx, reason, 1ULL)
+        return RAISED
+    end
+    local result: uint64 = 0ULL
+    if mode == MODE_DRIVE or mode == MODE_STEP then
+        result = driveFailure(ctx, reason)
+    else
+        result = failure(ctx, reason)
+    end
+    place(
+        frame,
+        mode,
+        native.load64(t, native.fieldOffset<Thread>("resumerslot")),
+        native.load64(t, native.fieldOffset<Thread>("resumerwanted")),
+        result,
+        0ULL
+    )
+
+    return REFUSED
+end
+
 -- Takes a fresh thread's first chunk and makes its bottom frame, calling
 -- its function with the values of the pack `args`. Answers 1, or 0 when the
 -- frames are not as expected.
@@ -672,25 +783,10 @@ local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): ui
         if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
             return 0ULL
         end
-        local record = native.offset(
-            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-            native.index(id * native.sizeOf<catalog.Function>())
-        )
-        local signature = native.offset(
-            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
-            native.index(
-                native.load64(
-                    record,
-                    native.fieldOffset<catalog.Function>("signature")
-                ) * native.sizeOf<catalog.Signature>()
-            )
-        )
+        local signature = signatureOf(c, id)
         local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
         local variadic = native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL
-        local fixed = declared
-        if variadic then
-            fixed = declared - 1ULL
-        end
+        local fixed = fixedCount(signature)
         local given: uint64 = 0ULL
         if args ~= 0ULL then
             given = ints.bitsOf(tables.get(args & values.PAYLOAD, values.TAG_INTEGER))
@@ -725,21 +821,12 @@ local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): ui
         if frame == 0ULL then
             return 0ULL
         end
-        -- Its parameters, nil past the arguments given; the kinds a typed
-        -- parameter admits are checked as a call checks them.
+        -- Its parameters, nil past the arguments given. `startRefusal` has
+        -- checked them.
         local window = native.pointer(native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("values")))
-        local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-        local kinds = native.load64(signature, native.fieldOffset<catalog.Signature>("parameters"))
         local i: uint64 = 0ULL
         while i < fixed do
-            local value = values.NIL
-            if i < given then
-                value = tables.get(args & values.PAYLOAD, values.TAG_INTEGER | (i + 1ULL))
-            end
-            if catalog.scalar(native.load64(data, native.index(kinds + i * 8ULL)), value) == 0ULL then
-                return 0ULL
-            end
-            native.store64(window, native.index((i + 1ULL) * 8ULL), value)
+            native.store64(window, native.index((i + 1ULL) * 8ULL), argumentAt(args, i + 1ULL))
             i = i + 1ULL
         end
         if variadic then
@@ -1773,7 +1860,7 @@ export function resume(
         if mode ~= MODE_CALL then
             local result = failure(ctx, reason)
             if mode == MODE_STEP then
-                result = packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_FAILED, reason, 0ULL)
+                result = driveFailure(ctx, reason)
             end
             place(frame, mode, slot, wanted, result, 0ULL)
             return REFUSED
@@ -1805,6 +1892,10 @@ export function resume(
                 native.index(slot * 8ULL),
                 startargs
             )
+        end
+        local reason = startRefusal(ctx, body, startargs)
+        if reason ~= 0ULL then
+            return refuseStart(ctx, frame, value, body, reason)
         end
         if start(ctx, value, body, startargs) ~= 1ULL then
             return BROKEN
@@ -1968,13 +2059,7 @@ export function fail(ctx: voidptr, value: uint64): uint64
         result = failure(ctx, value)
     elseif mode == MODE_DRIVE or mode == MODE_STEP then
         -- The driver takes its error.
-        @unsafe do
-            local h = native.pointer(heapof(ctx)) as heap.Heap*
-            local mark = collector.scopeOpen(h)
-            collector.scopePush(h, value)
-            result = packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_FAILED, value, 0ULL)
-            collector.scopeClose(h, mark)
-        end
+        result = driveFailure(ctx, value)
     else
         -- A later close answers the error that ended it.
         native.store64(t, native.fieldOffset<Thread>("transfer"), value)
