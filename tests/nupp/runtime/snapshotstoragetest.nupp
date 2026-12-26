@@ -74,7 +74,7 @@ function M.aStructCopiesByLayout(): nil
 end
 
 function M.anArrayOfStructsKeepsItsElementsViews(): nil
-    local points: any = ffi.new<Point[3]>()
+    local points: any = storage.allocateArray(ffi.typeof<Point>(), 3)
     points[1].x = 4.0
     local value: any = snapshot.load(snapshot.save({points = points, middle = points[1]}))
     value.points[1].x = 6.0
@@ -83,7 +83,7 @@ end
 
 -- Two structs that point at each other, and one that points into an array.
 local function chain(): Chain
-    local samples = ffi.new<int32[4]>()
+    local samples: any = storage.allocateArray(storage.scalar("int32"), 4)
     samples[2] = 42
     local first, second = Node(1), Node(2)
     @unsafe do
@@ -117,7 +117,7 @@ function M.aPointerOutsideTheSnapshotIsRefused(): nil
 end
 
 function M.anUntypedPointerIsRefusedUnlessNull(): nil
-    local held = ffi.new<uint8[4]>()
+    local held: any = storage.allocateBytes(4)
     local holder = Holder()
     -- The checker refuses a capture that names the type.
     local unnamed: any = {holder = holder, held = held}

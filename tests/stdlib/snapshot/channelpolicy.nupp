@@ -12,6 +12,11 @@ export record Channel
     open: boolean
 end
 
+--- Shares its name with a record of the suite that saves it.
+export record Marker
+    beat: integer
+end
+
 --- What a capture saves of a channel.
 export record ChannelState
     name: string

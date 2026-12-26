@@ -307,7 +307,19 @@ local function runHook(name: string, hook: any, value: any): any
     return result
 end
 
-local CHECKPOINT_RECORD_PREFIX = "declaration:"
+const DECLARATION_PREFIX = "declaration:"
+
+-- Whether another record of this program has the name of `owner`'s.
+local function nameShared(shapes: {[any]: any}, owner: any): boolean
+    local name = shapes[owner].name
+    for other, shape in pairs(shapes) do
+        if other ~= owner and shape.name == name then
+            return true
+        end
+    end
+
+    return false
+end
 
 -- The native walk's check of a field of `tag` (checkpointencoder), or nil
 -- for one only the guest's check makes.
@@ -349,17 +361,17 @@ local function recordCodec(
             return policy.name
         end
         local shape = shapes[owner]
-        if checkpoint and shape.key ~= nil then
-            return CHECKPOINT_RECORD_PREFIX .. shape.key
+        if shape.key ~= nil and (checkpoint or nameShared(shapes, owner)) then
+            return DECLARATION_PREFIX .. shape.key
         end
 
         return shape.name
     end
 
     local function ownerNamed(name: string): any
-        if checkpoint and name:sub(1, #CHECKPOINT_RECORD_PREFIX) == CHECKPOINT_RECORD_PREFIX then
+        if name:sub(1, #DECLARATION_PREFIX) == DECLARATION_PREFIX then
             local found: any = nil
-            local key = name:sub(#CHECKPOINT_RECORD_PREFIX + 1)
+            local key = name:sub(#DECLARATION_PREFIX + 1)
             for owner, shape in pairs(shapes) do
                 if shape.key == key then
                     assert(found == nil, "snapshot: ambiguous record declaration " .. key)
@@ -420,7 +432,7 @@ local function recordCodec(
             then
                 local matches = target ~= nil and type(slot) == "table" and metatable.get(slot) == target
                     or target == nil and type(slot) == primitive[tag]
-                assert(matches, "snapshot: invalid typed field " .. schema.name .. "." .. field)
+                assert(matches, "snapshot: invalid typed field " .. shapes[owner].name .. "." .. field)
             end
         end
     end
@@ -489,7 +501,15 @@ local function recordCodec(
             local problem = "snapshot: shape schema changed: " .. saved.name
             assert(#schema.fields == #saved.fields, problem)
             for index, field in ipairs(schema.fields) do
-                assert(saved.fields[index] == field and saved.types[index] == schema.types[index], problem)
+                assert(saved.fields[index] == field, problem)
+                local tag, target = saved.types[index], targets[owner][index]
+                -- A record is named by its declaration only where its name is
+                -- shared, which the save and this program may differ in.
+                assert(
+                    tag == schema.types[index]
+                    or target ~= nil and tag:sub(1, 4) == "rec:" and ownerNamed(tag:sub(5)) == target,
+                    problem
+                )
             end
             local policy = byOwner[owner]
 

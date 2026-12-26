@@ -2087,7 +2087,10 @@ local function main()
                 quote(output)
             ) .. (arguments and " " .. arguments or ""),
             function(status, printed)
-                check((status == 0) == (expectedStatus == 0), label .. " bridge status")
+                if not check((status == 0) == (expectedStatus == 0), label .. " bridge status") and printed ~= "" then
+                    -- What the program raised, or why it was refused.
+                    print(printed:sub(-4000))
+                end
                 if after then
                     after(printed)
                 end

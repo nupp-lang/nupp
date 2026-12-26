@@ -22,6 +22,16 @@ local record Track
     bus: any
 end
 
+-- channelpolicy declares another.
+local record Marker
+    label: string
+end
+
+local record Markers
+    own: Marker
+    other: channelpolicy.Marker
+end
+
 local function fails(mention: string, body: function(): nil): nil
     local ok, problem = pcall(body)
     assert(not ok and tostring(problem):find(mention, 1, true), tostring(problem))
@@ -46,6 +56,16 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     fails("requested type", function(): nil
         snapshot.load(bytes, {shape = "Voice"})
     end)
+end
+
+function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
+    local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
+    local copy = snapshot.load(snapshot.save(markers))
+    assert(legacy.get(copy.own) == legacy.get(markers.own) and copy.own.label == "verse")
+    assert(legacy.get(copy.other) == legacy.get(markers.other) and copy.other.beat == 4)
+    local durable = snapshot.durable(markers, {application = "markers", version = 1})
+    local kept = snapshot.loadDurable(durable, {application = "markers"})
+    assert(kept.own.label == "verse" and kept.other.beat == 4)
 end
 
 function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
