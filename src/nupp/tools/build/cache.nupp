@@ -126,7 +126,14 @@ export type ModuleRecord = {
     materializations: {any}?,
 
     --- Closed derive recipe observations. Reporting only; never a build key.
-    derives: {any}?
+    derives: {any}?,
+
+    --- What a check found of each function, encoded, for the next check of the file.
+    bodies: string?,
+
+    --- How many functions the file has, and of how many the check, the signature and
+    --- the facts callers read were worked out anew. Reporting only.
+    bodyCounts: {[string]: integer}?
 }
 
 --- What a

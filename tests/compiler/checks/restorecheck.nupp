@@ -1,0 +1,89 @@
+-- Checks files once walking every function, then again restoring them, and compares.
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local interfacehash: any = loader("nupp.compiler.project.interfacehash")
+local stable: any = loader("nupp.compiler.stable")
+
+local only: {[string]: boolean} = {}
+local some = false
+for name in (os.getenv("ORACLE_FILES") or ""):gmatch("%S+") do
+    only[name], some = true, true
+end
+
+local function open(records: boolean): any
+    return incremental.new(".", {cache = false, bodies = records or nil, config = {include = {"src"}}})
+end
+
+local function said(result: any): string
+    local lines: {string} = {}
+    for _, d in ipairs(result.diags) do
+        lines[#lines + 1] = stable({d.code, d.msg, d.severity, d.line, d.col, d.offset, d.length, d.help, d.notes, d.related, d.lint})
+    end
+    return table.concat(lines, "\n")
+end
+
+local function facts(result: any): string
+    local out: {string} = {}
+    for member, entry in pairs(result.exports and result.exports.callGuarantees or {}) do
+        out[#out + 1] = member .. "=" .. stable(entry)
+    end
+    table.sort(out)
+    return table.concat(out, "\n")
+end
+
+local plain, first, second = open(false), open(true), open(true)
+local files: {string} = {}
+for _, path in ipairs(plain.projectFiles()) do
+    if path:match("%.nupp$") and (not some or only[path]) then
+        files[#files + 1] = path
+    end
+end
+table.sort(files)
+local ms: {any} = {0, 0, 0}
+local function timed(at: integer, inc: any, path: string): any
+    local start = os.clock()
+    local result = inc.checkFile(path)
+    ms[at] += (os.clock() - start) * 1000
+    return result
+end
+local bad: any, walked: any, restored: any, bytes: any = 0, 0, 0, 0
+local answers: {[string]: any} = {}
+for _, path in ipairs(files) do
+    local a = timed(1, plain, path)
+    local b = timed(2, first, path)
+    answers[path] = a
+    if said(a) ~= said(b) or facts(a) ~= facts(b) then
+        bad += 1
+        print("RECORDING DIFFERS " .. path)
+        print(said(a):sub(1, 600)); print("--"); print(said(b):sub(1, 600))
+    end
+end
+for _, path in ipairs(plain.projectFiles()) do
+    local text = first.bodies.text(path)
+    bytes += text and #text or 0
+    second.bodies.offer(path, text)
+end
+for _, path in ipairs(files) do
+    local c = timed(3, second, path)
+    local a = answers[path]
+    local count = second.bodies.counts[path] or {}
+    walked += count.body or 0
+    restored += (count.functions or 0) - (count.body or 0)
+    if os.getenv("ORACLE_VERBOSE") then
+        print(("%s walked %d of %d"):format(path, count.body or 0, count.functions or 0))
+    end
+    local where = said(a) ~= said(c) and "diagnostics" or facts(a) ~= facts(c) and "facts"
+        or interfacehash.interfaceHash(a.moduleType, a.exports, nil, nil, path) ~= interfacehash.interfaceHash(c.moduleType, c.exports, nil, nil, path) and "interface"
+    if where then
+        bad += 1
+        print("RESTORING DIFFERS in " .. where .. " " .. path)
+        if where == "diagnostics" then
+            print(said(a):sub(1, 800)); print("--"); print(said(c):sub(1, 800))
+        elseif where == "facts" then
+            print(facts(a):sub(1, 800)); print("--"); print(facts(c):sub(1, 800))
+        end
+    end
+end
+print(("%d files, %d bad, second pass walked %d and restored %d, %d KB of records"):format(#files, bad, walked, restored, bytes // 1024))
+print(("plain %.0f ms, recording %.0f ms, restoring %.0f ms"):format(ms[1], ms[2], ms[3]))
+os.exit(bad == 0 and 0 or 1)

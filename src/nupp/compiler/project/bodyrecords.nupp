@@ -51,11 +51,9 @@ export type Records = {
     --- Starts a walk of the file at `path`, with the functions it must not restore.
     open: function(path: string, settings: any, forced: {[string]: boolean}, read: Read): Run,
 
-    --- How many functions the checks so far walked and restored, by path.
-    counts: {[string]: {
-        walked: integer,
-        restored: integer
-    }}
+    --- By path, how many functions the last check of a file found in it, how many it
+    --- walked (`body`), and of how many the signature or the facts moved.
+    counts: {[string]: {[string]: integer}}
 }
 
 -- The effects a call imports, which a function's record compares by itself.
@@ -85,10 +83,7 @@ export function new(
 ): Records
     local files: {[string]: File} = {}
     local offered: {[string]: string} = {}
-    local counts: {[string]: {
-        walked: integer,
-        restored: integer
-    }} = {}
+    local counts: {[string]: {[string]: integer}} = {}
 
     local function declarationsOf(module: string): any
         return q:unrecorded("moduleDeclarations", module)
@@ -211,6 +206,8 @@ export function new(
             records = nil,
             walked = {},
             restored = {},
+            signatures = 0,
+            facts = 0,
             stale = nil,
         }
 
@@ -262,7 +259,14 @@ export function new(
             end,
             finish = finish,
             keep = function(settled: boolean): nil
-                counts[path] = {walked = #store.walked, restored = #store.restored}
+                counts[
+                    path
+                ] = {
+                    functions = #store.walked + #store.restored,
+                    body = #store.walked,
+                    signature = store.signatures,
+                    facts = store.facts
+                }
                 local records = store.records
                 if not settled or records == nil then
                     files[path] = nil

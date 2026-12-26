@@ -64,8 +64,9 @@ export type Record = {
     --- The paths it changes under bindings of the file, by name.
     capturedPaths: {[string]: {string}},
 
-    --- The shape its callers see.
+    --- The shape its callers see, and the facts.
     shape: string,
+    told: string,
 
     --- What it read outside the file, but for what its digest holds.
     outside: {Read},
@@ -117,6 +118,11 @@ export type Store = {
     walked: {string},
     restored: {string},
 
+    --- Set by a run: of how many functions the signature or the facts are not what
+    --- `previous` says.
+    signatures: integer,
+    facts: integer,
+
     --- Set by a run that restored a function it should have walked: the functions to
     --- force in the next one.
     stale: {[string]: boolean}?
@@ -149,6 +155,20 @@ const FIELDS: {
 
 -- What it reads as soon as the body is walked.
 const WALKED: {string} = {"mutatesParams", "mutatesParamPaths", "mutatesSelf", "mutatesSelfPaths"}
+
+-- The flags of a callee that join its callers', in one order.
+const FLAGS: {
+    string
+} = {
+    "allocates",
+    "allocatesBeyondWideArithmetic",
+    "external",
+    "raises",
+    "raisesBeyondBounds",
+    "rawYields",
+    "topYields",
+    "yields"
+}
 
 -- A lint about the declaration itself, which the rest of the file decides.
 const DECLARATION_CODE: {[string]: boolean} = {NUPP2507 = true}
@@ -327,6 +347,7 @@ export function install(c: state.Checker, store: Store): Ops
             ),
             outside = outside,
             replaces = {},
+            told = "",
             own = {},
             joined = {},
             facts = {},
@@ -686,9 +707,23 @@ export function install(c: state.Checker, store: Store): Ops
         local records: {[string]: Record} = {}
         local stale: {[string]: boolean} = {}
         local walkedNames: {string}, restoredNames: {string} = {}, {}
+        local signatures: integer, moved: integer = 0, 0
         for _, unit in ipairs(outline.units) do
             local record = restored[unit]
+            local before = store.previous[unit.name]
+            local flags: {string} = {rests[unit.name] or ""}
+            for _, flag in ipairs(FLAGS) do
+                flags[#flags + 1] = tostring(infoOf[unit.name] and infoOf[unit.name].summary[flag] == true)
+            end
+            local told = table.concat(flags, " ")
+            if before == nil or before.shape ~= shapes[unit.name] then
+                signatures = signatures + 1
+            end
+            if before == nil or before.told ~= told then
+                moved = moved + 1
+            end
             if record then
+                record.told = told
                 restoredNames[#restoredNames + 1] = unit.name
                 local imports: {[string]: boolean} = {}
                 for key in pairs(record.facts) do
@@ -696,12 +731,12 @@ export function install(c: state.Checker, store: Store): Ops
                         imports[key] = true
                     end
                 end
-                local told = factsOf(unit, imports)
+                local now = factsOf(unit, imports)
                 local holds = true
                 for key, fact in pairs(record.facts) do
-                    holds = holds and told[key] == fact
+                    holds = holds and now[key] == fact
                 end
-                for key in pairs(told) do
+                for key in pairs(now) do
                     holds = holds and record.facts[key] ~= nil
                 end
                 for question, answer in pairs(record.asked) do
@@ -728,6 +763,7 @@ export function install(c: state.Checker, store: Store): Ops
                         found.fields[field] = copy
                     end
                     moveHeap(found.fields.effectSummary, -((cst.firstToken(unit.stat) as any).line as integer))
+                    found.told = told
                     found.replaces = replaces[unit] or {}
                     found.facts = factsOf(unit, importsOf[unit] or {})
                     found.asked = askedOf[unit] or {}
@@ -774,6 +810,7 @@ export function install(c: state.Checker, store: Store): Ops
         for index, diagnostic in ipairs(kept) do
             c.diags[index] = diagnostic
         end
+        store.signatures, store.facts = signatures, moved
         store.records, store.walked, store.restored = records, walkedNames, restoredNames
         store.stale = next(stale) ~= nil and stale or nil
     end

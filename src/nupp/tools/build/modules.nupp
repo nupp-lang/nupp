@@ -289,6 +289,8 @@ local function copyModuleRecord(record)
         coverage = record.coverage,
         materializations = list(record.materializations),
         derives = list(record.derives),
+        bodies = record.bodies,
+        bodyCounts = record.bodyCounts,
         specializationHash = record.specializationHash,
     }
 end
@@ -297,17 +299,13 @@ end
 ---
 --- Separate from the build so the phases that run before it can check through the
 --- same graph.
-local function openSession(
-    root: string,
-    outDir: string,
-    config: Config,
-    target: Target,
-    dependencies: {[string]: DependencyRecord},
-    reporter: Reporter?,
-    projectNominals: {[string]: any}?,
-    isolated: boolean?,
-    checkGuard: (function(string): nil)?
-): Session
+local function openSession(root: string, outDir: string, config: Config, target: Target, dependencies: {
+    [string]: DependencyRecord
+}, reporter: Reporter?, projectNominals: {[string]: any}?, isolated: boolean?, checkGuard: (function(string): nil)?,
+
+    --- Whether each function's check is kept, for a run that only checks: what lowers
+    --- a module needs every body checked.
+    keepsBodies: boolean?): Session
     local report = reporter or progress.new("never")
     local envConfig = {}
     for key, value in pairs(config) do
@@ -380,6 +378,7 @@ local function openSession(
         runtimeSourceRoots = {stagedRoot},
         observe = observer,
         projectNominals = projectNominals,
+        bodies = keepsBodies or nil,
         -- Workers may load compiler products prepared by the coordinator, but never
         -- publish to those stores. Their project semantics arrive in requests.
         cacheReadOnly = isolated or nil,
@@ -682,6 +681,8 @@ export function compileChecked(job: CompileJob): Compiled
         materializations = jsonArray(materializeObserve.collect(result.result and result.result.root, path)),
         derives = jsonArray(result.result and result.result.deriveObservations or {}),
         specializationHash = job.specializationHash,
+        bodies = job.checkOnly and inc.bodies and inc.bodies.text(path) or nil,
+        bodyCounts = job.checkOnly and inc.bodies and inc.bodies.counts[path] or nil,
     }
 
     return {record = record, code = code, said = mine, generated = generated, generateMs = generateMs,}
@@ -798,6 +799,13 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- had to say, so replaying it says the same thing the check would have.
     local cacheCompatible = oldState.moduleCompilerHash == newState.moduleCompilerHash
         and oldState.configHash == newState.configHash
+    if cacheCompatible and inc.bodies then
+        for _, record in pairs(oldState.modules or {}) do
+            if record.sourcePath and record.bodies then
+                inc.bodies.offer(record.sourcePath as string, record.bodies as string)
+            end
+        end
+    end
 
     --- What a module's record is keyed on: its substitute when it has one, and the
     --- text this build checked otherwise. Hashing the file while compiling something
@@ -1730,6 +1738,23 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local queryCounts: {progress.QueryCount} = {}
     for _, count in ipairs(queryAccount.queries) do
         queryCounts[#queryCounts + 1] = {kind = count.kind, reran = count.reran, reused = count.reused}
+    end
+    -- Each function's own check, and what its callers read of it.
+    local perFunction: {[string]: {
+        reran: integer,
+        reused: integer
+    }} = {body = {reran = 0, reused = 0}, signature = {reran = 0, reused = 0}, facts = {reran = 0, reused = 0}}
+    for _, name in ipairs(accounted) do
+        local counts = records[name].bodyCounts
+        for kind, count in pairs(perFunction) do
+            local reran = counts and checkedAgain[name] and counts[kind] or 0
+            count.reran += reran as integer
+            count.reused += ((counts and counts.functions or 0) - reran) as integer
+        end
+    end
+    for _, kind in ipairs({"body", "signature", "facts"}) do
+        local count = assert(perFunction[kind])
+        queryCounts[#queryCounts + 1] = {kind = kind, reran = count.reran, reused = count.reused}
     end
     report:queried(queryCounts)
     if next(parallelChecked) ~= nil and report.parallelFacts ~= nil then

@@ -617,7 +617,7 @@ local function buildOne(
         end
     end
 
-    local session = modules.session(root, outDir, config, target, dependencies, report)
+    local session = modules.session(root, outDir, config, target, dependencies, report, nil, nil, nil, checkOnly)
 
     if gpuAot then
         session.stageGpuRuntime()
