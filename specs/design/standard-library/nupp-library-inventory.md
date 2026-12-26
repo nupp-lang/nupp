@@ -185,7 +185,8 @@ entry to the public tables when it ships.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| `string` | Keep | `byte`, `char`, `format`, `len`, `lower`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Keep | `byte`, `char`, `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `format`, `fromcodes`, `has`, `index` |  |
+| `string` | Keep | `len`, `lines`, `lower`, `rep`, `replace`, `reverse`, `rindex`, `split`, `startswith`, `sub`, `trim`, `trimend`, `trimstart`, `upper` |  |
 | `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
 | `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
@@ -661,8 +662,9 @@ change, so a binding is the edition 1 function with its positions moved.
 | `string.match` | `init` is one more |
 | `utf8.codepoint` | The range is one more; a negative constant counts from the end |
 | `utf8.decodeat`, `utf8.decodebefore` | The offset is one more, and the offset reported, through `utf8.decoded`, one less |
-| `string.index`, `string.rindex` | Not in the library yet; refused until each lands with its binding |
-| `utf8.offset`, `utf8.codes` | Not in the library yet; refused until each lands with its binding |
+| `string.index`, `string.rindex` | `init` is one more, and the position reported, through `utf8.position`, one less |
+| `string.codes` | `init` is one more, and each position yielded, through `utf8.counted`, one less |
+| `utf8.offset` | `init` is one more, and the position reported, through `utf8.position`, one less |
 | `regex` `test`, `find`, `each`, `replace`, `split` | Not in the library yet; `text-regex` declares their `init` and match span bindings when it adds them |
 
 ## Migration of retired public names
