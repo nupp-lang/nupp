@@ -75,3 +75,19 @@ export function anEphemeronCycleIsCollected(): nil
     test.eq(count(owners), 1)
     test.eq(owners[kept][1], kept)
 end
+
+local record Marked
+    label: string
+end
+
+export function aTypedValueIsNotPlain(): nil
+    test.eq(metatable.isplain({1, 2}), true)
+    test.eq(metatable.isplain(Marked(label = "one")), false)
+end
+
+export function aCopyTakesTheTypeOfWhatItCopies(): nil
+    local copy: any = metatable.sametype({label = "two"}, Marked(label = "one"))
+    test.eq(copy is Marked, true)
+    test.eq(copy.label, "two")
+    test.eq(metatable.isplain(metatable.sametype({}, {})), true)
+end

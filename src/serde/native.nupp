@@ -189,7 +189,7 @@ local function integer(value: unknown): integer
 end
 
 local function nodeHeader(value: unknown): ({unknown}, integer, string)
-    assert(type(value) == "table" and metatable.get(value) == nil, "expected native node")
+    assert(type(value) == "table" and metatable.isplain(value), "expected native node")
     local node = value as {unknown}
     local size = #node
     for key in pairs(value as {[unknown]: unknown}) do

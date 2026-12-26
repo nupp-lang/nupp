@@ -367,7 +367,7 @@ local function quote(value, node, seen, state)
         )
     end
     seen[value] = true
-    if metatable.get(value) ~= nil then
+    if not metatable.isplain(value) then
         fail("NUPP2413", node, "a table with a metatable is not a quotable result")
     end
     local parts = {}

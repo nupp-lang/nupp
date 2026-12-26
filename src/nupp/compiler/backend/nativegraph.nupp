@@ -1229,7 +1229,7 @@ local function snapshot(value: any): any
         result[key] = snapshot(item)
     end
 
-    return metatable.set(result, metatable.get(value))
+    return metatable.sametype(result, value)
 end
 
 local function unchanged(actual: any, saved: any): boolean

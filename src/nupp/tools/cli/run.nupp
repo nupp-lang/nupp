@@ -159,7 +159,7 @@ local function run(options: any): integer
     for index, value in ipairs(programArgs) do
         programArg[index] = value
     end
-    metatable.set(programArg, metatable.get(toolArg))
+    metatable.sametype(programArg, toolArg)
 
     local function activateArguments(arguments: any): nil
         rawset(_G, "arg", arguments)

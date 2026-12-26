@@ -28,6 +28,26 @@ export function get(v: any): any
     return getmetatable(v)
 end
 
+--- Reports whether `v` is of no declared type: a table that is only its fields.
+--- A caller that may hold something other than a table checks that itself.
+---
+--- @param v the value to inspect
+--- @return whether it has no type
+export function isplain(v: any): boolean
+    return getmetatable(v) == nil
+end
+
+--- Gives a table the type of another value, so a copy made field by field is a
+--- value of the same record. The copy of a plain table stays plain.
+---
+--- @typearg T the copy's type
+--- @param copy the table to change
+--- @param value the value it copies
+--- @return `copy`
+export function sametype<T>(takes copy: T, value: any): T preserves copy
+    return setmetatable(copy, getmetatable(value))
+end
+
 --- Returns an empty table whose keys (`"k"`), values (`"v"`) or both (`"kv"`)
 --- are weak. It is `any` so each caller's annotation says what it holds.
 ---

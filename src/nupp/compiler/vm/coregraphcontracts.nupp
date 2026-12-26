@@ -39,7 +39,7 @@ local function located(path: any, node: any, action: function(): any): any
 end
 
 local function plain(value: any): nil
-    need(type(value) == "table" and metatable.get(value) == nil, "plain semantic table required")
+    need(type(value) == "table" and metatable.isplain(value), "plain semantic table required")
 end
 
 local function fields(value: any, allowed: string): nil

@@ -1124,7 +1124,7 @@ export function track(object: any, requested: string): nil
     if existing ~= nil then
         assert(existing == kind, "snapshot: the table is already tracked as " .. existing)
     else
-        assert(metatable.get(object) == nil, "snapshot: a tracked resource must start as a plain table")
+        assert(metatable.isplain(object), "snapshot: a tracked resource must start as a plain table")
         tracked[object] = kind
     end
 end

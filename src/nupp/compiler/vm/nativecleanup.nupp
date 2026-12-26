@@ -61,7 +61,7 @@ end
 -- copying callbacks cannot issue a service graph or a cleanup declaration.
 -- Default native profiles retain their existing refusal and control behavior.
 export function profile(base: any): any
-    need(type(base) == "table" and metatable.get(base) == nil, "plain native profile required")
+    need(type(base) == "table" and metatable.isplain(base), "plain native profile required")
     local profile = {}
     for key, value in pairs(base) do
         profile[key] = value

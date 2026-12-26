@@ -518,7 +518,7 @@ local function copy(value: any): any
         out[key] = copy(item)
     end
 
-    return metatable.set(out, metatable.get(value))
+    return metatable.sametype(out, value)
 end
 
 local function shallow(map: {[any]: any}): {[any]: any}
@@ -1474,7 +1474,7 @@ local function collect(into: {any}, store: any, set: any, unit: integer): nil
         if declaration ~= nil then
             local entry = shallow(declaration)
             entry.unit = unit
-            into[#into + 1] = metatable.set(entry, metatable.get(declaration))
+            into[#into + 1] = metatable.sametype(entry, declaration)
         end
     end
 end

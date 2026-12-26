@@ -69,7 +69,7 @@ local function same(value: any, expected: any): boolean
         return false
     elseif type(value) ~= "table" then
         return value == expected
-    elseif metatable.get(value) ~= nil then
+    elseif not metatable.isplain(value) then
         return false
     end
     for key, item in pairs(expected) do

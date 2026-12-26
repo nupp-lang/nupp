@@ -286,7 +286,7 @@ local function validatePlainData(value: any, label: string, visiting: {[table]: 
         value = value as table
     end
     local entries = value as {[any]: any}
-    if metatable.get(value) ~= nil then
+    if not metatable.isplain(value) then
         return nil, label .. " must not contain tables with metatables"
     end
     visiting = visiting or {}
