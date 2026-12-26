@@ -1987,7 +1987,7 @@ append counted from the length, a constant position, `number`, the long sized
 names, an empty `{}`, and a string made from byte values and read only as bytes,
 which becomes a `bytes.Buffer`. Every other such site is reported as a `NUPP2157`
 warning with its rule and its reason, a note `rule: RULE` under `--json`, and
-left unchanged. `tests/groups.lua` becomes `tests/groups.nupp` when it checks as
+left unchanged. `tests/groups.lua` becomes `groups.nupp` when it checks as
 Nupp. The manifest takes `edition = 2`, so running the tool again
 changes nothing. Positions are in the files as they were before the run, and
 each migrated file lists its `rewrites` by rule and position.
