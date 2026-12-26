@@ -1275,6 +1275,17 @@ export function new(rootDir: string, opts: table?): Inc
             return q:get("bundledModule", name)
         end
     })
+    -- Asked through the graph so that a check records having asked.
+    local internal = env.bundledInternal
+    q:define("bundledInternal", function(_, name)
+        return internal ~= nil and internal(name)
+    end)
+    env.bundledInternal = function(name: string): boolean
+        return q:get("bundledInternal", name)
+    end
+    q:define("carriedLibrary", function()
+        return require("nupp.compiler.project.fingerprint").declarationFingerprint(contentDigest)
+    end)
     env.resolveModule = function(_, name)
         local resolved = q:get("moduleInterface", name)
         local path = modulePath(q, name)
@@ -1385,6 +1396,7 @@ export function new(rootDir: string, opts: table?): Inc
             q:clearInput("fileText", path)
         end
         q:clearInput("externalFile", path)
+        q:clearInput("carriedLibrary", "root")
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
         end
@@ -1716,19 +1728,6 @@ export function new(rootDir: string, opts: table?): Inc
         end
     end
 
-    local PROJECT_QUERY = {
-        projectEntries = true,
-        projectPathEntries = true,
-        projectModulePath = true,
-        workspaceImport = true,
-        projectModuleBasenames = true,
-        projectAnnotations = true,
-        projectRestorePolicies = true,
-        moduleCallGuarantees = true,
-        moduleCallGuarantee = true,
-        moduleCallableFact = true,
-    }
-
     ---------------------------------------------------------------------
     -- Dependency fingerprints
     ---------------------------------------------------------------------
@@ -1806,7 +1805,7 @@ export function new(rootDir: string, opts: table?): Inc
         local checked = q:get("checkModule", path)
         local dependencies, seen = {}, {}
         for _, dep in ipairs(views.checkDeps(q, path)) do
-            if PROJECT_QUERY[dep.name] then
+            if views.PROJECT_QUERY[dep.name] then
                 local identity = dep.name .. "\0" .. tostring(dep.key)
                 if not seen[identity] then
                     seen[identity] = true
@@ -1825,6 +1824,11 @@ export function new(rootDir: string, opts: table?): Inc
                 dependencies[#dependencies + 1] = {name = name, key = key, fingerprint = projectFingerprint(name, key)}
             end
         end
+        for _, dep in ipairs(views.carriedReads(q, path)) do
+            dependencies[
+                #dependencies + 1
+            ] = {name = dep.name, key = dep.key, fingerprint = tostring(q:get(dep.name, dep.key))}
+        end
         table.sort(dependencies, function(a, b)
             return a.name < b.name or (a.name == b.name and tostring(a.key) < tostring(b.key))
         end)
@@ -1833,17 +1837,14 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiProjectDependencyFingerprint(name: string, key: string): string?
-        if not PROJECT_QUERY[name] then
-            return nil
+        if views.CARRIED_QUERY[name] then
+            return tostring(q:get(name, key))
         end
-        return projectFingerprint(name, key)
+        return views.PROJECT_QUERY[name] and projectFingerprint(name, key) or nil
     end
 
     local function apiProjectDependencyPaths(name: string, key: string): {string}
-        if not PROJECT_QUERY[name] then
-            return {}
-        end
-        return projectDependencyPaths(name, key)
+        return views.PROJECT_QUERY[name] and projectDependencyPaths(name, key) or {}
     end
 
     local function externalFingerprint(path: string): string
@@ -1897,7 +1898,7 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiDependencyFingerprint(name: string, key: any, digest: function(string): string): string?
-        if PROJECT_QUERY[name] then
+        if views.PROJECT_QUERY[name] then
             return projectFingerprint(name, key)
         elseif name == "externalFile" then
             return externalFingerprint(key)

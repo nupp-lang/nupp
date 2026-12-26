@@ -313,6 +313,87 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
     )
 end
 
+-- A record is stamped with the prelude and with which library files there are. What a
+-- library file says is the business of the records whose check read one.
+function M.theRecordStampMovesWithThePreludeAndTheLibrarysFilesOnly(): nil
+    local function stamp(prelude: string, json: string, files: any): string
+        local function list(prefix: any): any
+            return prefix == "/prelude" and {"/prelude/globals.nupp"} or files
+        end
+
+        return cache.moduleRecordFingerprint(nil, nil, list, function(path: any): any
+            return path == "/prelude/globals.nupp" and prelude or json
+        end)
+    end
+
+    local both = {"/serde/json/init.nupp", "/types/init.nupp"}
+    local stamped = stamp("prelude", "module serde.json", both)
+    assert(stamped ~= stamp("edited", "module serde.json", both), "an edited prelude left the stamp where it was")
+    assert(stamped == stamp("prelude", "edited", both), "an edited library module moved every record's stamp")
+    assert(
+        stamped ~= stamp("prelude", "module serde.json", {
+            "/types/init.nupp"
+        }),
+        "a library module that went away left the stamp where it was"
+    )
+    assert(
+        stamped ~= stamp("prelude", "module serde.json", {
+            "/serde/json.nupp",
+            "/types/init.nupp"
+        }),
+        "a library module that moved left the stamp where it was"
+    )
+end
+
+-- What the last test leaves to the records: one names the library when its check read
+-- a module of it, whether or not the module was there.
+function M.aRecordNamesTheLibraryItsCheckRead(): nil
+    local bundled: any = loader("nupp.compiler.bundled")
+    local incremental: any = loader("nupp.compiler.project.incremental")
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["src/plain.nupp"] = "module plain\n\nexport function up(n: number): number\n    return math.floor(n)\nend\n",
+        ["src/reads.nupp"] = "module reads\n\nlocal warn = require(\"warn\")\n\nexport const said = warn\n",
+    })
+    local source = bundled.source
+
+    local function named(path: string, answers: any): any
+        bundled.source = function(relative: any): any
+            if answers ~= nil and relative:match("^/warn") then
+                return answers.text
+            end
+            return source(relative)
+        end
+        local found: any = {}
+        local ok, problem = pcall(function(): nil
+            local inc = incremental.new(dir, {cache = false})
+            for _, dependency in ipairs(inc.projectDependencies(dir .. "/src/" .. path)) do
+                found[dependency.name] = dependency.fingerprint
+                assert(
+                    inc.projectDependencyFingerprint(dependency.name, dependency.key) == dependency.fingerprint,
+                    dependency.name .. " answers otherwise when asked again"
+                )
+            end
+        end)
+        bundled.source = source
+        assert(ok, problem)
+
+        return found
+    end
+
+    assert(named("plain.nupp", nil).carriedLibrary == nil, "a check that read no library module names the library")
+    local whole = named("reads.nupp", nil).carriedLibrary
+    assert(whole ~= nil, "a check that read a library module does not name the library")
+    local missing = named("reads.nupp", {}).carriedLibrary
+    assert(missing ~= nil and missing ~= whole, "a library module that was not found is not named, or not as missing")
+    local edited = named("reads.nupp", {text = "module warn\n"}).carriedLibrary
+    assert(
+        edited ~= nil and edited ~= whole and edited ~= missing,
+        "an edited library module left the record as it was"
+    )
+    loader("helpers.scratchdir").remove(dir)
+end
+
 -- The stamp covers every carried `.nupp` source by its suffix, and the checked
 -- Lua modules by the spelling the carried map gives them. A `.nupp` entry may name
 -- `init.nupp` where the tree holds the flat file, but a Lua entry has no second

@@ -297,6 +297,23 @@ export function moduleCompilerFingerprint(
     return digest(code .. "\0" .. declarations)
 end
 
+--- The stamp a project's records are reused under: the code that compiles a module,
+--- and what every check reads of the carried declarations. A record names the rest of
+--- the library its own check read (`projectDependencies`), so a store of anything
+--- without such a record is stamped with `moduleCompilerFingerprint` instead.
+export function moduleRecordFingerprint(
+    cacheDir: string?,
+    contentDigest: (function(string): string)?,
+    listDeclarations: (function(string): {string})?,
+    readDeclaration: (function(string): string?)?
+): string
+    local digest = contentDigest or hash.digest
+    local code = fingerprint.subsystemFingerprint({"nupp.tools.build.modules"}, cacheDir, contentDigest)
+    local declarations = fingerprint.preludeFingerprint(contentDigest, listDeclarations, readDeclaration)
+
+    return digest(code .. "\0" .. declarations)
+end
+
 -- Bumped whenever a recorded digest stops meaning what it meant, which discards the
 -- last version's state instead of comparing hex that was computed by a different
 -- function. Version 2 is where the cache keys moved off SHA-256.

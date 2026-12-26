@@ -202,7 +202,7 @@ local store = require("nupp.compiler.project.store")
 local stable = require("nupp.compiler.stable")
 local directory = assert(arg[1])
 local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
-local moduleHash = cache.moduleCompilerFingerprint(contentCache, fingerprint.contentDigest(true))
+local moduleHash = cache.moduleRecordFingerprint(contentCache, fingerprint.contentDigest(true))
 local saved = store.openValue(directory .. "/build/cache/checks.buf", "checks/1\0" .. moduleHash).value
 assert(saved, "the check did not persist its state")
 print(stable(saved))
@@ -213,7 +213,7 @@ print(stable(saved))
         return (output:gsub("\n$", ""))
     end
     local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
-    local moduleHash = cache.moduleCompilerFingerprint(contentCache, fingerprint.contentDigest(true))
+    local moduleHash = cache.moduleRecordFingerprint(contentCache, fingerprint.contentDigest(true))
     local saved = store.openValue(directory .. "/build/cache/checks.buf", "checks/1\0" .. moduleHash).value
     assert(saved, "the check did not persist its state")
 
