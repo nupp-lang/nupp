@@ -48,7 +48,11 @@ jobs:
             artifact: nupp-windows-x86_64
             platform: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 115
+    # The compiler, the fixpoint's three stages, a cold bootstrap from the
+    # archive, then the package. At 115 minutes all three hosts were stopped
+    # partway (run 51962223932); macOS, with memory for one worker, had reached
+    # only the third stage.
+    timeout-minutes: 330
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
