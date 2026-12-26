@@ -6,8 +6,9 @@
 -- by the time the runner records for it, loading included, summed over its
 -- slices. Every run reports the suites over budget. A scheduled or dispatched
 -- run on the reference runner, a hosted GitHub Linux arm64 runner, fails a
--- suite more than a quarter over a budget it declares here when the triage
--- record (tests/triage.nupp) says to keep it. A suite over its lane's default is
+-- suite whose cases alone run more than a quarter over a budget it declares here
+-- when the triage record (tests/triage.nupp) says to keep it. Loading is reported
+-- and fails nothing: it is mostly compiling what no earlier suite left compiled. A suite over its lane's default is
 -- only reported, the slowest first, until it is made faster or declares a
 -- budget: a default nobody measured says little about a regression. A suite
 -- marked to port, merge or retire is rewritten or deleted rather than held to a
@@ -266,31 +267,41 @@ function M.budget(suite, lane)
     return M.LANES[lane] or M.LANES.shell, nil
 end
 
---- Milliseconds each suite took in a run's suite records, its slices added up.
---- A record the run reused from its cache measured nothing and is left out.
+--- Milliseconds each suite took in a run's suite records, its slices added up,
+--- and how many of them were loading. A record the run reused from its cache
+--- measured nothing and is left out.
 function M.measured(records)
-    local times = {}
+    local times, loads = {}, {}
     for _, record in ipairs(records) do
         local ms = tonumber(record.durationMs)
         if record.status ~= "cached" and type(record.suite) == "string" and ms then
             times[record.suite] = (times[record.suite] or 0) + ms
+            loads[record.suite] = (loads[record.suite] or 0) + (tonumber(record.loadMs) or 0)
         end
     end
 
-    return times
+    return times, loads
 end
 
 --- The suites a run's RECORDS put over budget, the furthest over first. LANEOF
 --- names a suite's lane.
 function M.over(records, laneOf)
     local found = {}
-    for suite, ms in pairs(M.measured(records)) do
+    local times, loads = M.measured(records)
+    for suite, ms in pairs(times) do
         local seconds, reason = M.budget(suite, laneOf(suite))
         local budgetMs = seconds * 1000
         if ms > budgetMs then
             found[
                 #found + 1
-            ] = {suite = suite, ms = ms, budgetMs = budgetMs, ratio = ms / budgetMs, declared = reason ~= nil,}
+            ] = {
+                suite = suite,
+                ms = ms,
+                casesMs = ms - loads[suite],
+                budgetMs = budgetMs,
+                ratio = ms / budgetMs,
+                declared = reason ~= nil,
+            }
         end
     end
     table.sort(found, function(a, b)
@@ -343,12 +354,14 @@ function M.enforced(getenv)
     return M.onReferenceRunner(getenv) and (event == "schedule" or event == "workflow_dispatch")
 end
 
---- The suites of OVER that fail: more than the slack over the budget they declare
---- and kept, as DISPOSITIONOF says. A lane's default budget fails none.
+--- The suites of OVER that fail: kept, as DISPOSITIONOF says, with cases that run
+--- more than the slack over the budget they declare, whatever loading took. A
+--- lane's default budget fails none.
 function M.failing(over, dispositionOf)
     local found = {}
     for _, entry in ipairs(over) do
-        if entry.declared and entry.ms > entry.budgetMs * (1 + M.SLACK) and dispositionOf(entry.suite) == "keep" then
+        local most = entry.budgetMs * (1 + M.SLACK)
+        if entry.declared and entry.casesMs > most and dispositionOf(entry.suite) == "keep" then
             found[#found + 1] = entry
         end
     end
