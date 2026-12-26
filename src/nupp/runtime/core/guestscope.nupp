@@ -264,6 +264,29 @@ export struct Services
     -- The mapping a snapshot keeps between calls (`snapshotscratch`), or 0
     -- until one needs it; close unmaps it.
     snapshots: uint64
+    -- The first compiled tier (`stitching`): the function that stitches one,
+    -- once a program installs it, or 0, what the slot its call is staged in
+    -- held, and the function called at a breakpoint, or 0. The collector
+    -- roots all three.
+    stitcher: uint64
+    stitchsaved: uint64
+    stopper: uint64
+    -- The frame and pc the running call of either returns to, 0 while none runs; the id
+    -- of the function being stitched; each function's state by its id in a mapping
+    -- close unmaps, with its mapped bytes; and how many ids have one.
+    stitchframe: uint64
+    stitchpc: uint64
+    stitchtarget: uint64
+    stitched: uint64
+    stitchedbytes: uint64
+    stitchedcount: uint64
+    -- The addresses of the instructions with a breakpoint, in a mapping of
+    -- so many bytes close unmaps, and how many there are; and 1 while the
+    -- running call is `stopper`'s.
+    breakpoints: uint64
+    breakpointbytes: uint64
+    breakpointcount: uint64
+    stopping: uint64
 end
 
 --- Services.jit before tier-up asks the bridge for the JIT, and once it
@@ -375,6 +398,16 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
     native.store64(services, native.fieldOffset<Services>("jitbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("snapshots"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitchframe"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitchpc"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitchtarget"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitched"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitchedbytes"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitchedcount"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("breakpoints"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("breakpointbytes"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("breakpointcount"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stopping"), 0ULL)
 
     return native.address(services)
 end
@@ -500,6 +533,10 @@ local function initializeHeap(
             native.address(native.offset(services, native.fieldOffset<Services>("running"))),
             ROOTED_FIELDS
         )
+        native.store64(services, native.fieldOffset<Services>("stitcher"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("stitchsaved"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("stopper"), 0ULL)
+        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("stitcher"))), 3ULL)
         native.store64(services, native.fieldOffset<Services>("codes"), compiled.open(h, a, CODE_SLOTS))
         -- Collect-at-every-allocation (1): a whole cycle at every safepoint;
         -- interleaved (2): a small incremental step at every safepoint, the
@@ -694,6 +731,14 @@ export function close(services: voidptr): nil
         unmapEntry(services, native.fieldOffset<Services>("jit"))
     end
     native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
+    if native.load64(services, native.fieldOffset<Services>("stitched")) ~= 0ULL then
+        compiled.freeStitched(
+            native.load64(services, native.fieldOffset<Services>("stitched")),
+            native.load64(services, native.fieldOffset<Services>("stitchedcount"))
+        )
+        unmapEntry(services, native.fieldOffset<Services>("stitched"))
+    end
+    unmapEntry(services, native.fieldOffset<Services>("breakpoints"))
     unmapEntry(services, native.fieldOffset<Services>("calls"))
     unmapEntry(services, native.fieldOffset<Services>("fields"))
     unmapEntry(services, native.fieldOffset<Services>("constants"))

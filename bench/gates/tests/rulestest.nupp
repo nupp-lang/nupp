@@ -69,6 +69,21 @@ function suite.theCheckpointHoldsNuppToTheBaselineCompiler(): nil
     expect(status("throughput-checkpoint", {awfy = awfy(10.0, {hotspot = 10.0})}, nil), "unavailable", "no reference")
 end
 
+--- An `awfy` result in which each iteration took `interpreted` in the
+--- interpreter and `stitched` in stitched code.
+local function tiers(interpreted: number, stitched: number): any
+    local runs = {["nupp-interpreted"] = processes(interpreted), ["nupp-stitched"] = processes(stitched)}
+
+    return {benchmarks = {{name = "richards", runs = runs}}}
+end
+
+function suite.theStencilSpeedupIsTheInterpretersTimeOverStitchedCodes(): nil
+    expect(status("stencil-speedup", {awfy = tiers(20.0, 10.0)}, nil), "passed", "at")
+    expect(status("stencil-speedup", {awfy = tiers(30.0, 10.0)}, nil), "passed", "over")
+    expect(status("stencil-speedup", {awfy = tiers(19.0, 10.0)}, nil), "failed", "under")
+    expect(status("stencil-speedup", {awfy = awfy(10.0, {hotspot = 10.0})}, nil), "unavailable", "no tiers")
+end
+
 function suite.throughputTakesTheFasterManagedRuntime(): nil
     local references = {hotspot = 10.0, graalvm = 8.0}
     expect(status("throughput", {awfy = awfy(8.0, references)}, nil), "passed", "at")
