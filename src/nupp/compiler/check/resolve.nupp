@@ -30,6 +30,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local imports = require("nupp.compiler.check.imports")
 local capabilities = require("nupp.compiler.capabilities")
 
 --- The ownership type constructors, by the name each is written with.
@@ -1016,6 +1017,11 @@ export function install(c: state.Checker): nil
                             builtinExtensions.type(c, moduleName)
                         end
                     end
+                else
+                    local imported = imports.pathBound(c, calleeParts[1])
+                    if imported then
+                        moduleName = imported .. "." .. table.concat(calleeParts, ".", 2)
+                    end
                 end
                 if moduleaccess.refuse(c, moduleName, callee or node) then
                     return T.any
@@ -1431,6 +1437,13 @@ export function install(c: state.Checker): nil
                     if holder and holder.requiredModule then
                         moduleName = holder.requiredModule
                         explicitModuleBinding = true
+                    end
+                else
+                    -- `app.files.File` under `import app`, or under an import of
+                    -- `web.app`, whose last segment stands for the whole path.
+                    local imported = imports.pathBound(c, names[1])
+                    if imported then
+                        moduleName = imported .. "." .. table.concat(names, ".", 2)
                     end
                 end
                 if moduleaccess.refuse(c, moduleName, lastTok) then

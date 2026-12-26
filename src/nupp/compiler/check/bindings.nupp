@@ -30,6 +30,7 @@ local repeated = require("nupp.compiler.check.repeated")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
 local S = require("nupp.compiler.check.syntaxreads")
+local imports = require("nupp.compiler.check.imports")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 local type View = syntaxview.View
@@ -92,6 +93,10 @@ export function install(c: state.Checker): state.StatHandlers
     ---------------------------------------------------------------------
 
     handlers.localStmt = function(stat: cst.LocalStmt)
+        local imported = stat.importTok ~= nil
+        if imported and imports.settle(c, stat) then
+            return
+        end
         if S.field(view, stat, "pattern") then
             local source = S.field(view, stat, "patternSource") or stat
             -- A pattern that selects only types erases the require it reads, so the
@@ -108,7 +113,18 @@ export function install(c: state.Checker): state.StatHandlers
                 c.diag("NUPP2603", source, "an owned or borrowed container cannot be selected by a binding pattern")
             end
             local seenFields, seenLocals = {}, {}
+            local importedExports = imported
+                and source.requiredModule
+                and c.env
+                and c.env.resolveModuleExports
+                and c.env.resolveModuleExports(c.env, source.requiredModule)
+                or nil
             for index, entry in ipairs(S.field(view, stat, "pattern")) do
+                if imported
+                    and ((entry as any).importRefused or imports.refuseValue(c, stat, entry, importedExports))
+                then
+                    continue
+                end
                 local fieldTok = entry.sourceName
                 local nameTok = entry.alias or fieldTok
                 local fieldName = fieldTok and fieldTok.text or ""

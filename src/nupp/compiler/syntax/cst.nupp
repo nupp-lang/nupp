@@ -1038,6 +1038,14 @@ export record LocalStmt is Hints
 
     --- The one value selected by a binding pattern.
     patternSource: Node?
+
+    --- The `import` that opens the statement, when it is one. Its names are then the
+    --- module's last segment or the types in its braces, and its value is a
+    --- `require` the parser stands in for the path.
+    importTok: lexer.Token?
+
+    --- The names of an import's module path.
+    importPath: {lexer.Token}?
 end
 
 --- A field selected by a shallow local or const binding pattern.
@@ -3027,7 +3035,10 @@ export function textOf(x: Child): string
             for index = 1, y.triviaCount do
                 parts[#parts + 1] = lexer.triviaText(y, index)
             end
-            parts[#parts + 1] = y.text
+            -- A token the source did not write prints as nothing.
+            if not y.missing then
+                parts[#parts + 1] = y.text
+            end
         else
             for _, child in ipairs(y) do
                 walk(child)

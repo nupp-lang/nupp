@@ -91,7 +91,7 @@ export const productions: {
             node("affineInitializer", "Expression-shaped initializer used when the function itself is affine."),
         }
     ),
-    production("LocalStmt", "localStmt", "`local a, b: T = ...`, and its `const` spelling.", {
+    production("LocalStmt", "localStmt", "`local a, b: T = ...`, its `const` spelling, and `import a.b`.", {
         tokens("names", "The names it binds."),
         nodes(
             "types",
@@ -100,6 +100,8 @@ export const productions: {
         nodes("exprs", "The initializers, when there are any."),
         nodes("pattern", "The shallow named entries when this declaration uses `{field as local}`."),
         node("patternSource", "The one value selected by a binding pattern."),
+        token("importTok", "The `import` that opens the statement, when it is one."),
+        tokens("importPath", "The names of an import's module path."),
     }),
     production("BindingEntry", "bindingEntry", "A field selected by a shallow local or const binding pattern.", {
         token("sourceName", "The field read from the source value."),

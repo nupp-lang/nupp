@@ -31,6 +31,7 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
+local imports = require("nupp.compiler.check.imports")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -126,13 +127,17 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local lexical = c.lookupEntry(root)
         local builtin = c.env.globals and c.env.globals[root]
-        if lexical and (not builtin or lexical.definition ~= builtin.definition) then
+        -- An imported name stands for its module's whole path, and a path that goes
+        -- on from it names a module below that one. The imported module itself is
+        -- read through the binding.
+        local imported = imports.pathBound(c, root)
+        if not imported and lexical and (not builtin or lexical.definition ~= builtin.definition) then
             return nil
         end
         local registry = c.env.ensureProjectIndex(c.env)
-        local candidate = written
+        local candidate = imported and imported .. written:sub(#root + 1) or written
         local suffix: {string} = {}
-        while candidate do
+        while candidate and candidate ~= imported do
             -- A module the compiler ships is not in the project index, but it is still
             -- a declared module and a qualified path may name it. Only declared ones: a
             -- legacy return-table module stays unreachable this way, so migration is
@@ -210,7 +215,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.immutablePath = true
                 node.resolvedType = resolved
                 local qualifiedTokens = nameTokens or {}
-                local prefix = ""
+                local prefix = imported and imported:match("^(.*)%.[^.]+$") or ""
                 for tokenIndex = 1, #qualifiedTokens - #suffix do
                     local token = qualifiedTokens[tokenIndex]
                     prefix = prefix == "" and token.text or prefix .. "." .. token.text

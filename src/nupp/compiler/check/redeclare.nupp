@@ -44,6 +44,7 @@ local function collect(root: any): {Redeclaration}
     local function judge(blocks: {any}, params: {any}): nil
         local first: {[string]: lexer.Token} = {}
         local parameters: {[string]: boolean} = {}
+        local imported: {[string]: boolean} = {}
 
         local function declare(token: any): nil
             if not token or token.missing or token.text == "_" then
@@ -74,7 +75,12 @@ local function collect(root: any): {Redeclaration}
                         -- A type selection declares a type, which is another
                         -- namespace.
                         local entry = stat.pattern and stat.pattern[index]
-                        if not (entry and entry.typeOnly) then
+                        -- Two imports of one name are the import check's to report.
+                        local again = stat.importTok and first[token.text] and imported[token.text]
+                        if stat.importTok then
+                            imported[token.text] = true
+                        end
+                        if not again and not (entry and entry.typeOnly) then
                             declare(token)
                         end
                     end

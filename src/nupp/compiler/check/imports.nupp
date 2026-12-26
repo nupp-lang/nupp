@@ -1,0 +1,215 @@
+--[[
+What a file's `import` statements may say, beyond their syntax.
+
+An import is the parser's own spelling of a constant that holds a `require`
+(`nupp.compiler.syntax.parser`), so binding, loading and lowering are shared with
+one. What is the import's own is here: they stand at the top of the file, no two
+bind one name, their braces hold types, and a path that starts at an imported name
+reaches the modules below it.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local state = require("nupp.compiler.check.state")
+
+local type Token = lexer.Token
+
+-- A module path as the import wrote it.
+local function pathOf(stat: any): string
+    local parts: {string} = {}
+    for index, token in ipairs(stat.importPath or {}) do
+        parts[index] = token.text
+    end
+
+    return table.concat(parts, ".")
+end
+
+-- The help for a name two imports bind: which parent to import, and the path that
+-- then names the second module or type.
+local function qualify(path: string, name: string, isType: boolean): string?
+    if isType then
+        return ("import `%s` and write `%s.%s`"):format(path, path:match("[^.]+$") or path, name)
+    end
+    local parent = path:match("^(.*)%.[^.]+$")
+    if not parent then
+        return nil
+    end
+
+    return ("import `%s` and write `%s.%s`"):format(parent, parent:match("[^.]+$") or parent, name)
+end
+
+-- Moves an import below the last one that stands where imports belong.
+local function moveFix(stat: any, after: any): any
+    local text = cst.textOf(stat):gsub("^%s+", "")
+    local first = cst.firstToken(stat) as Token
+    local edits: {any} = {{offset = first.offset, length = #text, newText = ""}}
+    local target = after and cst.lastToken(after)
+    if not target then
+        return nil
+    end
+    table.insert(edits, 1, {offset = target.offset + #target.text, length = 0, newText = "\n" .. text})
+
+    return {{title = "move the import to the top of the file", edits = edits}}
+end
+
+--- Reads a file's imports before anything is checked: which module each name holds,
+--- and which stand below other statements or bind a name another import has.
+export function find(c: state.Checker, root: any): nil
+    local bound: {[string]: {
+        path: string,
+        token: Token,
+        isType: boolean
+    }} = {}
+    local last: any = nil
+    local closed = false
+
+    local function bind(token: Token, path: string, isType: boolean): boolean
+        local name = token.text
+        local earlier = bound[name]
+        if not earlier then
+            bound[name] = {path = path, token = token, isType = isType}
+            return true
+        end
+        local related = {c.related(earlier.token, "it is first imported here")}
+        if earlier.path == path and earlier.isType == isType then
+            c.diag(
+                "NUPP2166",
+                token,
+                ("`%s` is already imported from `%s`"):format(name, path),
+                nil,
+                {help = "delete the second one", related = related}
+            )
+            return false
+        end
+        c.diag("NUPP2166", token, ("`%s` is already imported from `%s`"):format(name, earlier.path), nil, {
+            help = qualify(path, name, isType) or qualify(earlier.path, name, earlier.isType),
+            related = related
+        })
+
+        return false
+    end
+
+    for _, block in ipairs(root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            if stat.importTok then
+                stat.importPlaced = true
+                if closed then
+                    c.diag(
+                        "NUPP2164",
+                        stat,
+                        "an import stands above every other statement of its file",
+                        moveFix(stat, last),
+                        {help = "move it to the top of the file, with the other imports"}
+                    )
+                else
+                    last = stat
+                end
+                local path = pathOf(stat)
+                if stat.pattern then
+                    for _, entry in ipairs(stat.pattern) do
+                        local name = entry.sourceName
+                        entry.importRefused = name ~= nil and not name.missing and not bind(name, path, true)
+                    end
+                elseif stat.names[1] and not stat.names[1].missing then
+                    stat.importRefused = not bind(stat.names[1], path, false)
+                    if not stat.importRefused then
+                        c.imports[stat.names[1].text] = path
+                    end
+                end
+            elseif stat.kind ~= "emptyStmt" and stat.kind ~= "moduleStmt" then
+                closed = true
+            end
+        end
+    end
+end
+
+--- The path of the module the import that binds `name` names, while `name` still
+--- means that import.
+export function pathBound(c: state.Checker, name: string): string?
+    local path = c.imports[name]
+    if not path then
+        return nil
+    end
+    local entry = c.lookupEntry(name)
+    if entry and entry.requiredModule ~= path then
+        return nil
+    end
+
+    return path
+end
+
+-- Whether any module lies below `path`.
+local function hasChildren(c: state.Checker, path: string): boolean
+    local prefix = path .. "."
+    local registry = c.env and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env)
+    for _, modules in ipairs({registry and registry.declaredModules or {}, c.env and c.env.bundled or {}}) do
+        for name, declared in pairs(modules as any) do
+            if declared and name:sub(1, #prefix) == prefix then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+--- Settles an import before its value is typed. A path that names no module itself
+--- but has modules below it binds a name for reaching them and loads nothing.
+---
+--- @return whether the statement is settled, so nothing is left to bind
+export function settle(c: state.Checker, stat: any): boolean
+    if not stat.importPlaced then
+        c.diag("NUPP2164", stat, "an import stands above every other statement of its file", nil, {
+            help = "move it to the top of the file"
+        })
+    end
+    if stat.importRefused then
+        return true
+    end
+    local env = c.env
+    if not env or not env.resolveModule or not env.findModulePath then
+        return false
+    end
+    local path = pathOf(stat)
+    if env.resolveModule(env, path) or env.findModulePath(env, path) then
+        return false
+    end
+    if not stat.pattern and hasChildren(c, path) then
+        stat.namespaceOnly = true
+        local name = stat.names[1]
+        c.bindVar(name.text, require("nupp.compiler.types").any, true, name, nil, true)
+        local entry = c.scope.vars[name.text]
+        if entry then
+            entry.requiredModule = path
+            entry.namespaceOnly = true
+        end
+        return true
+    end
+    if c.opts and c.opts.strict then
+        c.diag("NUPP2167", stat.importPath[1], ("no module is named `%s`"):format(path))
+    end
+
+    return false
+end
+
+--- Reports a name in an import's braces that is not a type the module exports.
+---
+--- @param entry the name in the braces
+--- @param exports what the module exports, when it could be read
+--- @return whether it was reported
+export function refuseValue(c: state.Checker, stat: any, entry: any, exports: any): boolean
+    local name = entry.sourceName
+    if not name or name.missing or not exports or exports.types and exports.types[name.text] then
+        return false
+    end
+    if not (exports.values and exports.values[name.text]) then
+        return false
+    end
+    local path = pathOf(stat)
+    local holder = path:match("[^.]+$") or path
+    c.diag("NUPP2165", name, ("`%s` is not a type, and an import's braces hold only types"):format(name.text), nil, {
+        help = ("import `%s` and write `%s.%s`"):format(path, holder, name.text)
+    })
+
+    return true
+end

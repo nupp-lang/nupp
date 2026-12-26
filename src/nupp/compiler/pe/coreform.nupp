@@ -1465,6 +1465,10 @@ chosenInto = function(st: any, out: {any}, node: any): integer
 end
 
 locals = function(st: any, out: {any}, stat: any): nil
+    if stat.namespaceOnly then
+        -- An import of a path with modules below it and none of its own.
+        return
+    end
     if stat.pattern and #stat.pattern > 0 then
         -- `const {type T} = require(...)` binds types only, which the tagged
         -- profile erases (`erasedPattern`).
