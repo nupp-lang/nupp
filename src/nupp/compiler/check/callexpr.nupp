@@ -1059,7 +1059,7 @@ export function install(c: state.Checker): state.ExprHandlers
             node.cdefIdentity = node.cdefCall
                 and calleeEntry
                 and calleeEntry.definition
-                and calleeEntry.definition.foreignIdentity
+                and calleeEntry.definition.cdefIdentity
                 or nil
         end
         -- require("mod") resolves to the module's type when the module can be found. An

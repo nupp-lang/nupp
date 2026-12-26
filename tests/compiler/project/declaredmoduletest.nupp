@@ -2,6 +2,7 @@ local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
 local check: any = loader("helpers.fragment")
 local program: any = loader("program")
 local envMod: any = loader("nupp.compiler.project.env")

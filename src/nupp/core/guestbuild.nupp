@@ -922,7 +922,9 @@ local function libraryName(root: string, name: string): string
     end
     local relative = below:match("^src/(.*)$") or below:match(".*/src/(.*)$")
 
-    return (relative as string):gsub("%.lua$", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+    local module = (relative as string):gsub("%.lua$", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+
+    return module
 end
 
 const NATIVE_HOST_LOADER = "nupp.runtime.native"
@@ -1297,7 +1299,9 @@ export function fixtureModule(name: string): string
         return "nupp.core.catalog" .. base
     end
 
-    return FIXTURE_MODULES[base] or "nupp.core." .. base:gsub("%-", "")
+    local joined = base:gsub("%-", "")
+
+    return FIXTURE_MODULES[base] or "nupp.core." .. joined
 end
 
 -- The static sources the runner snapshots and stages, named by `fixtureModule`.
@@ -3066,9 +3070,9 @@ export function declareProgram(fixture: string): string
     if fixture:sub(1, 4) == "src/" then
         module = libraryName(root, fixture)
     elseif fixture:sub(1, #stage) == stage then
-        module = fixture:sub(#stage + 1):gsub("/", ".")
+        module = (fixture:sub(#stage + 1):gsub("/", "."))
     else
-        module = fixture:gsub("/", ".")
+        module = (fixture:gsub("/", "."))
         staged = stage .. fixture
         local directory = (root .. "/" .. staged):match("^(.*)/[^/]+$") as string
         local mkdir: any = (os as any).mkdir

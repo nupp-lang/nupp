@@ -1391,10 +1391,15 @@ export function install(c: state.Checker): state.StatHandlers
                     return false
                 end
 
+                -- A declared module may publish `any` where its source says so, as an
+                -- `export function` may, and answers only for what it left unwritten.
                 local shape = c.moduleType
+                local declared = c.result.declaredModuleName ~= nil
                 if shape.tag == "shape" then
                     for _, field in ipairs(S.field(view, shape, "fields")) do
-                        if untyped(field.read or S.field(view, field, "type")) then
+                        if declared and not c.moduleFieldsUnwritten[S.field(view, field, "name")] then
+                            -- Its source gives it a type.
+                        elseif untyped(field.read or S.field(view, field, "type")) then
                             c.diag(
                                 "NUPP2106",
                                 c.moduleFieldTokens[S.field(view, field, "name")] or stat,
@@ -1402,7 +1407,7 @@ export function install(c: state.Checker): state.StatHandlers
                             )
                         end
                     end
-                elseif untyped(shape) then
+                elseif not declared and untyped(shape) then
                     c.diag("NUPP2106", stat, "the module's exported value needs a type annotation")
                 end
             end

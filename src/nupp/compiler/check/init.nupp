@@ -1217,6 +1217,7 @@ export function check(
         lastCallRets = nil,
         moduleFields = {},
         moduleFieldTokens = {},
+        moduleFieldsUnwritten = {},
         moduleFieldDefs = {},
         qualifiedFunctionEntries = {},
         moduleFunctionDeclarations = {},

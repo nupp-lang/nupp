@@ -42,6 +42,17 @@ local function publishMutationSummary(entry: any, body: any): nil
     end
 end
 
+--- Whether a function body leaves a parameter or its results without a written type.
+local function leavesTypesUnwritten(view: View, body: any): boolean
+    for _, parameter in ipairs(S.field(view, body, "params") or {}) do
+        if S.field(view, parameter, "name") and not S.field(view, parameter, "type") and not parameter.vararg then
+            return true
+        end
+    end
+
+    return not S.field(view, body, "rets") and not S.field(view, body, "returnPack")
+end
+
 --- A type, as types builds them.
 local type Type = T.Type
 
@@ -2606,6 +2617,7 @@ export function install(c: state.Checker): state.StatHandlers
         if not S.field(view, fname, "method") and ownerKey == c.moduleLocal and memberTok then
             c.moduleFields[memberTok.text] = ft
             c.moduleFieldTokens[memberTok.text] = memberTok
+            c.moduleFieldsUnwritten[memberTok.text] = leavesTypesUnwritten(view, body)
             c.moduleFieldDefs[memberTok.text] = memberDefinition
             c.moduleExports.valueDefs[memberTok.text] = memberDefinition
             -- The body, so that boundary finalization can ask this declaration's own

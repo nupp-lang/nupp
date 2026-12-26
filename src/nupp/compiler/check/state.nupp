@@ -857,6 +857,9 @@ export record Checker
     --- declaration a fix actually touches.
     moduleFieldTokens: {[string]: lexer.Token}
 
+    --- The `function M.f` entries that leave a parameter or the results without a type.
+    moduleFieldsUnwritten: {[string]: boolean}
+
     --- Declaration definitions for direct module members, kept beside their structural
     --- field types because structural types deliberately carry no source provenance.
     moduleFieldDefs: {[string]: any}
