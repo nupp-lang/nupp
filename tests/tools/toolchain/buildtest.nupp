@@ -83,7 +83,7 @@ function M.bundleResourcesPreserveEveryByte(): nil
         [
             "main.nupp"
         ] = "local embedded = require(\"nupp.embedded\") as {[string]: string}\n"
-        .. "local args = rawget(_G, \"arg\") as {[integer]: string}\n"
+        .. "local args = (_G as any).arg as {[integer]: string}\n"
         .. "io.write(embedded[\"/\" .. assert(args[1]) .. \".bin\"])\n",
     }
     for index, payload in ipairs(payloads) do

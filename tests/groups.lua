@@ -189,7 +189,7 @@ quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiin
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest builderstest typedruntest bytecodeformattest bytecodeverifytest
+toollayeringtest testrunnertest declarationstest builderstest stencilstest stitchtest typedruntest bytecodeformattest bytecodeverifytest
 framerootstest allocationsitestest fallbackreporttest placementtest typedrecordstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do

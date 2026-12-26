@@ -42,6 +42,7 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local repeated = require("nupp.compiler.check.repeated")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -1227,7 +1228,7 @@ export function install(c: state.Checker): state.ExprHandlers
             local globals = c.env and c.env.globals or nil
             local library = globals and globals.math or nil
             if library ~= nil and c.lookupEntry("math") == library then
-                local vector = rawType(c.infer(argExprs[1]))
+                local vector = rawType(repeated.peek(c, argExprs[1]))
                 if floatingVector(vector) then
                     (node as any).simdMath = memberName
                     return vector
@@ -1507,7 +1508,7 @@ export function install(c: state.Checker): state.ExprHandlers
             and c.env.globals[calleeName]
             or nil
         if collectionGlobal and c.lookupEntry(calleeName) == collectionGlobal and #argExprs == 1 then
-            local at = knownAts and knownAts[1] or c.infer(argExprs[1])
+            local at = knownAts and knownAts[1] or repeated.peek(c, argExprs[1])
             local raw = rawType(at)
             if raw.tag == "const" then
                 knownAts = {syntaxview.read(c.view, raw, "inner")}
@@ -1527,7 +1528,7 @@ export function install(c: state.Checker): state.ExprHandlers
             and apiidentity.canonical(selectedExport.module) == "simd"
             and selectedExport.member:match("^horizontal%.") ~= nil
         then
-            local vector = argExprs[1] and rawType(c.infer(argExprs[1])) or nil
+            local vector = argExprs[1] and rawType((argExprs[1] as any).inferredType or c.infer(argExprs[1])) or nil
             local nominal: T.Nominal? = nil
             if vector and vector.tag == "nominal" then
                 nominal = vector
@@ -2192,13 +2193,17 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local ot = c.infer(receiver)
         if protocolrewrite.primitiveCall(c, node, ot) then
-            return c.infer(node)
+            return repeated.keeping(c, {receiver}, function(): Type
+                return c.infer(node)
+            end)
         end
         if c.edition == 2 then
             -- What a method makes or reports is passed through the function that
             -- checks it or moves its positions, and the call is typed as one.
             if editionutf8.rewriteMethod(c, node, ot) or editionindex.rewriteMethod(c, node, ot) then
-                return handlers.call(node as any)
+                return repeated.keeping(c, {receiver}, function(): Type
+                    return handlers.call(node as any)
+                end)
             end
         end
         -- `o?.:m()` tolerates a nil receiver and `o:m?.()` a nil method; either check

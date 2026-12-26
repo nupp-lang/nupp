@@ -1,0 +1,572 @@
+--[[
+One graph per variant of an opcode: its handler's graph
+(nupp.compiler.pe.handlers), already evaluated with the opcode known, with
+everything the instruction decides made static.
+
+A value is static here when it is a constant or is computed from the program
+counter and one field of the instruction. A static value may reach a slot
+index, where execution goes next, or any computation, as a hole. A dynamic
+value may reach none of the first two: that is the binding-time check the
+declaration generator makes of a handler's source
+(nupp.build.declarations.bindingtimes), made again of the graph, and a
+handler that breaks it is refused with its position.
+
+What is left is a graph of the same blocks whose slot accesses go to a frame
+slot, a cache register or a constant as the variant says, and whose dispatches
+are continuations: the next instruction, the jump's target, or out of stitched
+code. The blocks that can only fail are apart, each a function of its own in
+the C (nupp.core.stencils.render).
+]]
+module nupp.core.stencils.specialize
+
+const variants = require("nupp.core.stencils.variants")
+
+-- The bytes of one instruction, and of one slot.
+const INSTRUCTION_BYTES: integer = 16
+const SLOT_BYTES: integer = 8
+
+-- Each field by its byte offset in an instruction.
+const FIELDS: {[integer]: string} = {[1] = "a", [2] = "b", [3] = "c", [4] = "d", [8] = "w"}
+const FIELD_BYTES: {[string]: integer} = {a = 1, b = 1, c = 1, d = 4, w = 8}
+
+-- The handler's parameters: the program counter, and each slot class's window.
+const PC: integer = 1
+const WINDOWS: {[string]: integer} = {v = 2, i = 3, f = 4}
+const CONTEXT: integer = 5
+const FRAME: integer = 6
+
+-- The operations that may change what the context holds.
+const WRITES: {[string]: boolean} = {NativeStore = true, NativeLeafCall = true, NativeHelperCall = true}
+
+-- A static value: `scale` times the field `field`, when it has one, plus
+-- `add`, from the program counter when `pc`.
+local type Static = {
+    pc: boolean,
+    field: string?,
+    scale: integer,
+    add: integer
+}
+
+-- What crosses into a failure path for one of its parameters: a register
+-- that carries it, or the operation that computes it again.
+local type Carrier = {
+    register: string?,
+    op: string?,
+    args: {any}?
+}
+
+--- A failure path: the blocks only it reaches, its first one first.
+export type Cold = {
+    blocks: {any},
+    carriers: {Carrier}
+}
+
+--- A variant's graph, ready to render.
+export type Stencil = {
+    opcode: string,
+    variant: string,
+    graph: any,
+
+    --- The blocks that continue, and each failure path by its first block.
+    hot: {any},
+    cold: {[integer]: Cold},
+
+    --- Whether it calls the runtime and then continues, which leaves no
+    --- cache register but the one it defines.
+    clobbers: boolean
+}
+
+-- Raises refusal `why` at instruction `index` of `block`, with the handler's
+-- position when the graph has it.
+local function refuse(g: any, opcode: any, block: any, index: integer, why: string): never
+    local at = block.pos and block.pos[index] or 0
+    local position = at ~= 0 and g.positions[at] or nil
+    local where = ""
+    if position ~= nil then
+        local path = g.source and g.source.path or "?"
+        where = ("%s:%d:%d: "):format(path, position.line, position.column)
+    end
+    error(("%shandler of %s: %s"):format(where, opcode.name, why), 0)
+end
+
+local function constant(add: integer): Static
+    return {pc = false, field = nil, scale = 0, add = add}
+end
+
+local function isConstant(value: Static?): boolean
+    return value ~= nil and not value.pc and value.field == nil
+end
+
+-- The sum of two static values, nil when it names two fields.
+local function sum(left: Static?, right: Static?, sign: integer): Static?
+    if left == nil or right == nil or right.pc and (left.pc or sign < 0) then
+        return nil
+    end
+    if left.field ~= nil and right.field ~= nil then
+        return nil
+    end
+
+    return {
+        pc = left.pc or right.pc,
+        field = left.field or right.field,
+        scale = left.field ~= nil and left.scale or sign * right.scale,
+        add = left.add + sign * right.add
+    }
+end
+
+local function scaled(value: Static?, by: Static?): Static?
+    if value ~= nil and by ~= nil and isConstant(value) and not isConstant(by) then
+        value, by = by, value
+    end
+    if value == nil or by == nil or value.pc or not isConstant(by) then
+        return nil
+    end
+
+    return {pc = false, field = value.field, scale = value.scale * by.add, add = value.add * by.add}
+end
+
+local function number(text: any): integer?
+    if type(text) ~= "string" then
+        return nil
+    end
+
+    return math.tointeger(tonumber(text))
+end
+
+-- The static value operation `op` computes, nil when it is dynamic.
+local function evaluate(op: string, args: {any}, statics: {[integer]: Static}): Static?
+    return switch op do
+        case "NativeConstant" -> do
+            local add = number(args[1])
+            yield add ~= nil and constant(add) or nil
+        end
+        case "NativeWordCast", "NativeAsWord" -> statics[args[1]]
+        case "ProgramLoad" -> do
+            local base, offset = statics[args[1]], statics[args[2]]
+            if base == nil or not base.pc or base.field ~= nil or offset == nil or not isConstant(offset) then
+                yield nil
+            end
+            local field = FIELDS[(base as Static).add + (offset as Static).add]
+            if field == nil or FIELD_BYTES[field] ~= args[3].width then
+                yield nil
+            end
+            local loaded = {pc = false, field = field, scale = 1, add = 0}
+            yield loaded
+        end
+        case "IAdd", "PointerOffset" -> sum(statics[args[1]], statics[args[2]], 1)
+        case "ISub" -> sum(statics[args[1]], statics[args[2]], -1)
+        case "NativeIMul" -> scaled(statics[args[1]], statics[args[2]])
+        else -> nil
+    end
+end
+
+-- Whether `value` is an address in the instruction stream.
+local function isCode(value: Static?): boolean
+    return value ~= nil and value.pc
+end
+
+-- Where a dispatch at `target` goes.
+local function continuation(target: Static?): string?
+    if target == nil then
+        return "EXIT"
+    elseif target.field == nil and target.add == INSTRUCTION_BYTES then
+        return "NEXT"
+    elseif target.field == "d" and target.scale == INSTRUCTION_BYTES and target.add == INSTRUCTION_BYTES then
+        return "TARGET"
+    end
+
+    return nil
+end
+
+-- The cache register location `location` is for a slot of class `class`.
+local function register(class: string, location: string): string
+    return (class == "f" and "f" or "i") .. location:sub(2)
+end
+
+local function copyBlock(block: any): any
+    local copy: any = {}
+    for key, value in pairs(block) do
+        copy[key] = value
+    end
+    copy.op, copy.args, copy.dst, copy.pos = {}, {}, {}, {}
+
+    return copy
+end
+
+local function append(block: any, op: string, args: {any}, dst: integer, pos: integer): nil
+    local at = #block.op + 1
+    block.op[at], block.args[at], block.dst[at], block.pos[at] = op, args, dst, pos
+end
+
+local function sameStatic(left: Static, right: Static): boolean
+    return left.pc == right.pc and left.field == right.field and left.scale == right.scale and left.add == right.add
+end
+
+-- What each value is when it is static: an operation's result, and a block's
+-- parameter that every edge into the block gives the same static value.
+local function staticValues(g: any): {[integer]: Static}
+    local statics: {[integer]: Static} = {[PC] = {pc = true, field = nil, scale = 0, add = 0}}
+    local incoming: {[integer]: {any}} = {}
+    for _, block in ipairs(g.blocks) do
+        incoming[block.id] = {}
+    end
+    for _, block in ipairs(g.blocks) do
+        for _, edge in ipairs(block.term and block.term.edges or {}) do
+            local edges = incoming[edge.target] as {any}
+            edges[#edges + 1] = edge
+        end
+    end
+
+    -- What parameter `index` of block `id` is, nil until each edge's is known.
+    local function parameter(id: integer, index: integer): Static?
+        local found: Static? = nil
+        for _, edge in ipairs(incoming[id] as {any}) do
+            local value = statics[edge.args[index]]
+            if value == nil or found ~= nil and not sameStatic(found, value) then
+                return nil
+            end
+            found = value
+        end
+
+        return found
+    end
+
+    local settled = false
+    while not settled do
+        settled = true
+
+        local function learn(id: integer, found: Static?): nil
+            if id ~= 0 and found ~= nil and statics[id] == nil then
+                statics[id] = found
+                settled = false
+            end
+        end
+
+        for _, block in ipairs(g.blocks) do
+            for index, id in ipairs(block.params) do
+                learn(id, parameter(block.id, index))
+            end
+            for index, op in ipairs(block.op) do
+                learn(block.dst[index], evaluate(op, block.args[index], statics))
+            end
+        end
+    end
+
+    return statics
+end
+
+-- One slot access of the handler as the variant has it.
+local function placeSlot(
+    g: any,
+    opcode: any,
+    variant: any,
+    block: any,
+    index: integer,
+    statics: {[integer]: Static},
+    out: any
+): nil
+    local op, args, dst, pos = block.op[index], block.args[index], block.dst[index], block.pos[index]
+    local write = op == "FrameSlotWrite"
+    local access = args[write and 5 or 4]
+    local slot = statics[args[3]]
+    if slot == nil or slot.pc then
+        refuse(g, opcode, block, index, "a slot operand is static, and this one is computed at run time")
+    end
+    -- A slot of another frame's window, or one no field names, is reached
+    -- through its pointer.
+    if args[2] ~= WINDOWS[access.class] or args[1] ~= FRAME or slot.field == nil then
+        append(out, op, args, dst, pos)
+        return
+    end
+    if slot.scale ~= 1 or FIELD_BYTES[slot.field as string] ~= 1 then
+        refuse(g, opcode, block, index, "a slot operand is a byte field and a constant")
+    end
+    local field = slot.field as string
+    local location = slot.add == 0 and variant.locations[field] or "s"
+    if location == "s" then
+        local hole: {any} = {access.class, field, slot.add * SLOT_BYTES}
+        if write then
+            hole[4] = args[4]
+        end
+        append(out, write and "StencilSlotWrite" or "StencilSlotRead", hole, dst, pos)
+    elseif location == "k" then
+        if write then
+            refuse(g, opcode, block, index, "variant " .. variant.name .. " writes a constant")
+        end
+        append(out, "StencilConstant", {field}, dst, pos)
+    elseif write then
+        append(out, "StencilCacheWrite", {register(access.class, location), args[4]}, 0, pos)
+    else
+        append(out, "StencilCacheRead", {register(access.class, location)}, dst, pos)
+    end
+end
+
+-- `block` with its instruction's fields as holes and its slots where
+-- `variant` has them.
+local function specializeBlock(
+    g: any,
+    opcode: any,
+    variant: any,
+    block: any,
+    statics: {[integer]: Static},
+    addresses: {[integer]: boolean}
+): any
+    local out = copyBlock(block)
+    for index, op in ipairs(block.op) do
+        local args, dst, pos = block.args[index], block.dst[index], block.pos[index]
+        if op == "FrameSlotRead" or op == "FrameSlotWrite" then
+            placeSlot(g, opcode, variant, block, index, statics, out)
+        elseif op == "ProgramLoad" then
+            local field = statics[dst]
+            if field == nil then
+                refuse(g, opcode, block, index, "the instruction is read at an offset computed at run time")
+            end
+            append(out, "StencilOperand", {field.field}, dst, pos)
+        elseif dst ~= 0 and isCode(statics[dst]) then
+            local address = statics[dst] as Static
+            if address.field == nil then
+                append(out, "StencilPC", {address.add}, dst, pos)
+            else
+                -- A jump's target, which only a dispatch may take.
+                addresses[dst] = true
+            end
+        else
+            if (op == "NativeLoad" or op == "NativeStore") and isCode(statics[args[1]]) then
+                refuse(g, opcode, block, index, "the instruction is read through a pointer rather than its fields")
+            end
+            local offset = op == "NativeLoad" and args[1] == CONTEXT and statics[args[2]] or nil
+            if offset ~= nil and isConstant(offset) then
+                append(out, "StencilContext", {(offset as Static).add, args[3]}, dst, pos)
+            else
+                append(out, op, args, dst, pos)
+            end
+        end
+        for at, arg in ipairs(args) do
+            local immediate = op:sub(1, 10) == "NativeLeaf" and at == 1
+            if not immediate and type(arg) == "number" and addresses[arg] and not addresses[dst] then
+                refuse(g, opcode, block, index, "a jump's target is an operand of " .. op)
+            end
+        end
+    end
+    local term = block.term
+    if term == nil then
+        refuse(g, opcode, block, 1, "an open block")
+    end
+    if term.kind == "dispatch" then
+        local to = continuation(statics[term.args[1]])
+        if to == nil then
+            refuse(g, opcode, block, #block.op, "it dispatches neither the next instruction nor its jump's target")
+        end
+        out.term = {kind = "continue", to = to, args = term.args}
+    elseif term.kind == "enter" then
+        refuse(g, opcode, block, #block.op, "it enters compiled code itself")
+    else
+        out.term = {kind = term.kind, value = term.value, args = term.args, edges = term.edges}
+    end
+
+    return out
+end
+
+-- The continuations each block may reach, by block.
+local function reachable(blocks: {any}): {[integer]: any}
+    local reached: {[integer]: any} = {}
+    for _, block in ipairs(blocks) do
+        reached[block.id] = {}
+        if block.term.kind == "continue" then
+            reached[block.id][block.term.to] = true
+        end
+    end
+    local settled = false
+    while not settled do
+        settled = true
+        for _, block in ipairs(blocks) do
+            for _, edge in ipairs(block.term.edges or {}) do
+                for to in pairs(reached[edge.target]) do
+                    if not reached[block.id][to] then
+                        reached[block.id][to] = true
+                        settled = false
+                    end
+                end
+            end
+        end
+    end
+
+    return reached
+end
+
+-- The blocks reached from `from`, which `stop` ends, in graph order.
+local function region(blocks: {any}, from: integer, stop: function(integer): boolean): {any}
+    local seen: {[integer]: boolean} = {}
+    local pending: {integer} = {from}
+    while #pending > 0 do
+        local id = table.remove(pending) as integer
+        if not seen[id] then
+            seen[id] = true
+            for _, edge in ipairs(blocks[id].term.edges or {}) do
+                if not stop(edge.target) then
+                    pending[#pending + 1] = edge.target
+                end
+            end
+        end
+    end
+    local out: {any} = {blocks[from]}
+    for _, block in ipairs(blocks) do
+        if seen[block.id] and block.id ~= from then
+            out[#out + 1] = block
+        end
+    end
+
+    return out
+end
+
+-- How each parameter of failure path `target` gets there along `edge`: what
+-- the instruction decides is computed again, with what the context holds when
+-- the stencil is `quiet` (it changes nothing there), and the rest crosses in
+-- the cache registers, which a failure has no use for. Nil when they are too
+-- few.
+local function carriers(g: any, blocks: {any}, edge: any, quiet: boolean): {Carrier}?
+    local definitions: {[integer]: any} = {}
+    for _, block in ipairs(blocks) do
+        for index, dst in ipairs(block.dst) do
+            if dst ~= 0 then
+                definitions[dst] = {op = block.op[index], args = block.args[index]}
+            end
+        end
+    end
+    local words, floats = 0, 0
+    local out: {Carrier} = {}
+    for index, id in ipairs(edge.args) do
+        local definition = definitions[id]
+        local op = definition and definition.op
+        if op == "NativeConstant"
+            or op == "NativeBoolean"
+            or op == "StencilOperand"
+            or op == "StencilConstant"
+            or op == "StencilPC"
+            or op == "StencilContext" and quiet
+        then
+            out[index] = {register = nil, op = op, args = definition.args}
+        elseif g.exactTypes[id] == "float64" then
+            out[index] = {register = "f" .. tostring(floats), op = nil, args = nil}
+            floats += 1
+        elseif g.exactTypes[id] == "int64x2" then
+            return nil
+        else
+            out[index] = {register = "i" .. tostring(words), op = nil, args = nil}
+            words += 1
+        end
+    end
+    if words > 4 or floats > 2 then
+        return nil
+    end
+
+    return out
+end
+
+-- Whether a carrier of one edge into a failure path is a carrier of another.
+local function sameCarriers(left: {Carrier}, right: {Carrier}): boolean
+    for index, carrier in ipairs(left) do
+        local other = right[index]
+        if carrier.register ~= other.register or carrier.op ~= other.op then
+            return false
+        end
+        for at, arg in ipairs(carrier.args or {}) do
+            if other.args == nil or other.args[at] ~= arg then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- The failure paths of `blocks`: each block that only fails and that a block
+-- which continues reaches.
+local function coldPaths(g: any, blocks: {any}, reached: {[integer]: any}): {[integer]: Cold}
+    local function fails(id: integer): boolean
+        return next(reached[id]) == nil
+    end
+
+    local quiet = true
+    for _, block in ipairs(blocks) do
+        for _, op in ipairs(block.op) do
+            quiet = quiet and (fails(block.id) or not WRITES[op])
+        end
+    end
+    local cold: {[integer]: Cold} = {}
+    local inline: {[integer]: boolean} = {}
+    for _, block in ipairs(blocks) do
+        if not fails(block.id) then
+            for _, edge in ipairs(block.term.edges or {}) do
+                if fails(edge.target) and not inline[edge.target] then
+                    local carried = carriers(g, blocks, edge, quiet)
+                    local held = cold[edge.target]
+                    if carried == nil or held ~= nil and not sameCarriers(held.carriers, carried) then
+                        inline[edge.target], cold[edge.target] = true, nil
+                    else
+                        cold[edge.target] = {
+                            blocks = region(blocks, edge.target, function(_: integer): boolean
+                                return false
+                            end),
+                            carriers = carried
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    return cold
+end
+
+-- Marks each branch with the way the compiler should lay out: toward the
+-- next instruction, away from a jump's target or a failure.
+local function expect(blocks: {any}, reached: {[integer]: any}): nil
+    for _, block in ipairs(blocks) do
+        if block.term.kind == "branch" then
+            local first = reached[block.term.edges[1].target].NEXT == true
+            local second = reached[block.term.edges[2].target].NEXT == true
+            if first ~= second then
+                block.term.likely = first
+            end
+        end
+    end
+end
+
+--- The stencil of `opcode` (nupp.core.bytecode.opcodes) under `variant`
+--- (nupp.core.stencils.variants) from its handler graph `g`, which is not
+--- changed.
+--- @raises string at the handler's position when a value it computes at run
+--- time is where the stencil needs a static one
+export function specialize(g: any, opcode: any, variant: variants.Variant): Stencil
+    local statics = staticValues(g)
+    local graph: any = {}
+    for key, value in pairs(g) do
+        graph[key] = value
+    end
+    local addresses: {[integer]: boolean} = {}
+    local blocks: {any} = {}
+    for index, block in ipairs(g.blocks) do
+        blocks[index] = specializeBlock(g, opcode, variant, block, statics, addresses)
+    end
+    graph.blocks = blocks
+    local reached = reachable(blocks)
+    expect(blocks, reached)
+    local cold: {[integer]: Cold} = {}
+    if next(reached[1]) ~= nil then
+        cold = coldPaths(g, blocks, reached)
+    end
+    local hot = region(blocks, 1, function(id: integer): boolean
+        return cold[id] ~= nil
+    end)
+    local clobbers = false
+    for _, block in ipairs(hot) do
+        for _, op in ipairs(block.op) do
+            if op == "NativeLeafCall" or op == "NativeHelperCall" then
+                clobbers = true
+            end
+        end
+    end
+
+    return {opcode = opcode.name, variant = variant.name, graph = graph, hot = hot, cold = cold, clobbers = clobbers}
+end
