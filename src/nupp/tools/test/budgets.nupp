@@ -12,7 +12,10 @@ const {type Suite} = require("nupp.tools.test.suites")
 export type Over = {
     suite: string,
     ms: number,
-    budgetMs: number
+    budgetMs: number,
+
+    --- Whether the suite declares that budget, rather than taking its lane's.
+    declared: boolean
 }
 
 --- What a scheduled run fails a suite for, or why it cannot judge any.
@@ -66,8 +69,18 @@ export function over(catalog: suites.Catalog, rows: {any}): {Over}
     return catalog.budgets.over(rows, laneOf(catalog))
 end
 
+--- Those of them that declare no budget, the slowest first.
+export function undeclared(catalog: suites.Catalog, found: {Over}): {Over}
+    if #found == 0 then
+        return {}
+    end
+
+    return catalog.budgets.undeclared(found)
+end
+
 --- Which of them fail. Only a scheduled run on the reference runner fails any, and
---- only those the triage record (tests/triage.nupp) keeps.
+--- only those that declare a budget and that the triage record (tests/triage.nupp)
+--- keeps.
 export function failures(catalog: suites.Catalog, found: {Over}): {Failure}
     local policy = catalog.budgets
     if #found == 0 or not policy.enforced(os.getenv) then

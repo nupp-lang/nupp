@@ -18,6 +18,9 @@ export type Finished = {
     predictions: Predictions,
     overBudget: {Over},
 
+    --- Those of `overBudget` that declare no budget, the slowest first.
+    undeclared: {Over},
+
     --- How many rows of each timing table to show.
     timingRows: number
 }
@@ -151,7 +154,7 @@ export function text(run: Finished): string
             out[#out + 1] = timingreport.timings(tally, run.durationMs, run.predictions, run.timingRows)
         end
         if #run.overBudget > 0 then
-            out[#out + 1] = timingreport.overBudget(run.overBudget, run.timingRows)
+            out[#out + 1] = timingreport.overBudget(run.overBudget, run.undeclared, run.timingRows)
         end
     end
 

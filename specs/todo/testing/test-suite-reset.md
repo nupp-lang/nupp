@@ -145,7 +145,11 @@ A declared budget is 1.6 times the suite's measured time, rounded up,
 so the slack is not spent on the runner's noise. A run reports each
 suite over budget, `--budgets` prints the table with each suite's last
 time, and a scheduled or dispatched run on the reference runner fails a
-suite the triage record keeps when it is more than 25% over its budget.
+suite the triage record keeps when it is more than 25% over the budget it
+declares. A suite over its lane's default budget is reported, the slowest
+first, and fails nothing: nobody measured that default for the suite, so
+going over it says the suite needs work or a declared budget, not that it
+got slower.
 A pull request or merge queue run only reports it: one suite's time on a
 hosted runner varies severalfold from run to run with the compile cache
 it starts from, and a failure there would drop the queue for that noise. A suite marked to port, merge

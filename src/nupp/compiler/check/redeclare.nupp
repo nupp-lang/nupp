@@ -105,14 +105,33 @@ local function collect(root: any): {Redeclaration}
     return found
 end
 
---- Reports every name declared twice in one scope. Called before the walk.
+--- Finds every name declared twice in one scope. Called before the walk.
+---
+--- @param root the file's tree
+export function find(root: any): nil
+    root.redeclarations = root.redeclarations or collect(root)
+end
+
+--- Reports what `find` found. Called after the walk, which has its own report for
+--- a `const` declared again and for a pattern that declares a name twice.
 ---
 --- @param c the run's state
 --- @param root the file's tree
-export function check(c: state.Checker, root: any): nil
-    local found: {Redeclaration} = root.redeclarations or collect(root)
-    root.redeclarations = found
+export function report(c: state.Checker, root: any): nil
+    local found: {Redeclaration} = root.redeclarations or {}
+    if #found == 0 then
+        return
+    end
+    local reported: {[integer]: boolean} = {}
+    for _, diagnostic in ipairs(c.diags) do
+        if diagnostic.code == "NUPP2008" or diagnostic.code == "NUPP2006" then
+            reported[diagnostic.offset] = true
+        end
+    end
     for _, item in ipairs(found) do
+        if reported[item.token.offset] then
+            continue
+        end
         local name = item.token.text
         c.diag("NUPP2159", item.token, ("%s is already declared in this scope"):format(name), nil, {
             help = item.parameter and "assign to the parameter, or give the new value its own name"

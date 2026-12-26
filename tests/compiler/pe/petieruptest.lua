@@ -772,6 +772,22 @@ function M.theScalarCorpusResumesAtEachBoundary()
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 
+-- The owned backend's own cases, selected from this checkout's backend and
+-- run through the bridge: what a selection change breaks shows here by name.
+function M.theOwnedBackendsCasesAnswerAsTheySay()
+    if x64Target() or not supported() then
+        return
+    end
+    local root = fs.absolute(paths.root)
+    local status, text = shellRun(
+        (
+            "cd %s && NUPP_COMPILER_ROOT=%s %s run run.lua"
+        ):format(quote(root .. "/tests/core/s0"), quote(root), quote(root .. "/bin/nupp"))
+    )
+    test.eq(status, 0, text)
+    test(tonumber(text:match("(%d+) passed, 0 failed") or 0) > 0, text)
+end
+
 -- The compiler refuses what it cannot compile soundly, before it maps a
 -- page: a header whose opcode has no graph, a header nothing branches back
 -- to, a call the kit does not place and a frame past the handlers'.

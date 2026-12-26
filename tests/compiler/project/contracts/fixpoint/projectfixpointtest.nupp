@@ -362,6 +362,24 @@ function M.coreSelfBuildUsesTheNewEmitterForLegacyBindings(): nil
     coreSelfBuild(true)
 end
 
+-- A program rebuilt by workers, or from kept pieces, is byte for byte the one a
+-- serial build from nothing emits (tests/core/guests/incremental.lua). A fixpoint
+-- whose stages build differently holds only while that does. It takes minutes, so
+-- the nightly Linux run asks, and NUPP_GUEST_REBUILDS=1 does anywhere.
+function M.workerAndKeptBuildsEmitWhatASerialBuildEmits(): nil
+    const nightly = hostSystem == "linux" and os.getenv("GITHUB_EVENT_NAME") == "schedule"
+    if not nightly and os.getenv("NUPP_GUEST_REBUILDS") ~= "1" then
+        return
+    end
+    local root = loader("nupp.compiler.fs").absolute(loader("tests.helpers.paths").absoluteTests .. "/..")
+    local status, output = process.capture({root .. "/bin/nupp", "run", "tests/core/guests/incremental.lua"}, {
+        cwd = root,
+        env = {NUPP_RUNTIME = "core", NUPP_COMPILER_ROOT = root},
+    })
+    testAssert.eq(status, 0, output)
+    assert(output:find("\n0 failed", 1, true), output)
+end
+
 -- A compiler on the core starts a child compiler, a checkout's bin/nupp, on
 -- the pair scripts/core-cli named rather than through the launcher, which
 -- would start; a compiler off the core still goes through it.

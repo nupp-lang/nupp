@@ -159,16 +159,34 @@ export function timings(tally: Tally, durationMs: number, predictions: Predictio
     })
 end
 
---- The suites over budget, the furthest over first.
-export function overBudget(found: {Over}, limit: number): string
-    local out: {string} = {("\n%d suites over budget (nupp test --budgets lists every budget)\n"):format(#found)}
+-- Adds a line to `out` for each suite over budget, up to `limit`, then how many
+-- more there are.
+local function budgetLines(out: {string}, found: {Over}, limit: number): nil
     for index, entry in ipairs(found) do
         if index > limit then
+            out[#out + 1] = ("  %-36s (%d more)\n"):format("", #found - limit)
             break
         end
         out[
             #out + 1
         ] = ("  %-36s %7.1fs of %ds\n"):format(entry.suite, entry.ms / 1000, math.floor(entry.budgetMs / 1000 + 0.5))
+    end
+end
+
+--- The suites over budget: `found`, the furthest over first, of which `undeclared`
+--- declare no budget, the slowest first. Those come last, since they fail nothing.
+export function overBudget(found: {Over}, undeclared: {Over}, limit: number): string
+    local out: {string} = {("\n%d suites over budget (nupp test --budgets lists every budget)\n"):format(#found)}
+    local declared: {Over} = {}
+    for _, entry in ipairs(found) do
+        if entry.declared then
+            declared[#declared + 1] = entry
+        end
+    end
+    budgetLines(out, declared, limit)
+    if #undeclared > 0 then
+        out[#out + 1] = ("%d of them declare no budget, the slowest first\n"):format(#undeclared)
+        budgetLines(out, undeclared, limit)
     end
 
     return table.concat(out)

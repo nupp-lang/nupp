@@ -530,6 +530,7 @@ local function runSuites(run: Run, arguments: {string}, selected: {Suite}, held:
         durationMs = durationMs,
         predictions = predictions,
         overBudget = over,
+        undeclared = budgets.undeclared(run.catalog, over),
         timingRows = run.options.timingRows
     })
     -- A run that found nothing is broken rather than passing. A child is not asked:

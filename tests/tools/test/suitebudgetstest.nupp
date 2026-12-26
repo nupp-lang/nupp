@@ -2,7 +2,7 @@
 -- calls them, as the test suite reset's Time budgets section says: every suite
 -- has a budget, a declared one gives its reason within the cap, a run reports
 -- each suite over budget, and on the reference runner a kept suite more than a
--- quarter over fails.
+-- quarter over the budget it declares fails.
 local test = require("assert")
 local triage = require("tests.triage")
 local suite = {}
@@ -81,17 +81,49 @@ function suite.aSuitesSlicesAddUpToItsTime(): nil
     test(#policy.over({record("slicedtest", 600), record("slicedtest", 600)}, shared) == 1, "the sum is judged")
 end
 
-function suite.onlyAKeptSuitePastTheSlackFails(): nil
+function suite.onlyAKeptSuitePastTheSlackOfADeclaredBudgetFails(): nil
     local policy = budgets()
+    policy.DECLARED = {
+        keptslowtest = {seconds = 10, reason = "a test of the slack"},
+        keptslowertest = {seconds = 10, reason = "a test of the slack"},
+        portedtest = {seconds = 10, reason = "a test of the slack"},
+    }
     local over = policy.over(
-        {record("keptslowtest", 1200), record("keptslowertest", 1300), record("portedtest", 5000),},
+        {
+            record("keptslowtest", 12000),
+            record("keptslowertest", 13000),
+            record("portedtest", 50000),
+            record("undeclaredtest", 50000),
+        },
         shared
     )
-    local dispositions: {[string]: string} = {keptslowtest = "keep", keptslowertest = "keep", portedtest = "port"}
+    test(#over == 4, "a run reports every one")
+    local dispositions: {
+        [string]: string
+    } = {keptslowtest = "keep", keptslowertest = "keep", portedtest = "port", undeclaredtest = "keep"}
     local failing = policy.failing(over, function(name: string): string?
         return dispositions[name]
     end)
     test(#failing == 1 and failing[1].suite == "keptslowertest", "only the kept suite past the slack fails")
+end
+
+function suite.theSuitesThatDeclareNoBudgetAreListedSlowestFirst(): nil
+    local policy = budgets()
+    policy.DECLARED = {declaredtest = {seconds = 10, reason = "a test of the list"}}
+
+    -- In the shell lane, whose default is ten times the shared lane's.
+    local function laneOf(name: string): string
+        return name == "slowesttest" and "shell" or "shared"
+    end
+
+    local over = policy.over(
+        {record("declaredtest", 90000), record("furthesttest", 30000), record("slowesttest", 60000)},
+        laneOf
+    )
+    test(over[1].suite == "furthesttest", "the whole list has the furthest over first")
+    local undeclared = policy.undeclared(over)
+    test(#undeclared == 2, "a declared suite is not among them")
+    test(undeclared[1].suite == "slowesttest" and undeclared[2].suite == "furthesttest", "the slowest comes first")
 end
 
 function suite.theReferenceRunnerIsTheHostedLinuxArm64Runner(): nil
@@ -130,7 +162,10 @@ function suite.theReferenceRunnerIsTheHostedLinuxArm64Runner(): nil
     for name, value in pairs(hosted) do
         scheduled[name], queued[name] = value, value
     end
-    test(policy.enforced(environment(scheduled)), "a scheduled run on the reference runner fails over-budget suites")
+    test(
+        policy.enforced(environment(scheduled)),
+        "a scheduled run on the reference runner fails suites over a declared budget"
+    )
     test(not policy.enforced(environment(queued)), "a merge queue run only reports them")
     test(not policy.enforced(environment(hosted)), "a run of no event only reports them")
 end
