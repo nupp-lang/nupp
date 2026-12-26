@@ -1,7 +1,8 @@
 module nupp.compiler.vm.coregraphextent
 
 -- What an executable's functions admit together: how many instructions they
--- hold, the instances their modules create and how deep their frames nest.
+-- hold, the calls among them, the instances their modules create and how deep their
+-- frames nest.
 local schema = require("nupp.compiler.vm.coregraphschema")
 local bounds = schema.limits()
 
@@ -190,4 +191,40 @@ export function bound(functions: {any}, semantic: any): any
         instanceCreations = creations,
         frameDepth = depth
     }
+end
+
+--- What a call of a cleanup is numbered in the graphs, which hold a `Destroy` there.
+export const RELEASE = -1
+
+--- Numbers the calls of `functions` in order, as a program's call sites are. One whose
+--- function has two bodies is in both. Answers what each was numbered in the graphs,
+--- or nil when none moved.
+export function numberCalls(functions: {any}): {integer}?
+    local origins: {integer} = {}
+    local moved = false
+    for _, fn in ipairs(functions) do
+        for _, call in ipairs(fn.calls) do
+            local id = #origins
+            origins[id + 1] = call.contract
+            moved = moved or call.contract ~= id
+            call.contract = id
+        end
+    end
+    need(#origins <= bounds.calls, "program call budget exceeded")
+
+    return moved and origins or nil
+end
+
+--- The rows of `diagnostics`, one for each call the graphs hold, as `origins` numbers
+--- the calls emitted.
+export function renumbered(diagnostics: {any}, origins: {integer}?): {any}
+    if origins == nil then
+        return diagnostics
+    end
+    local rows: {any} = {}
+    for index, origin in ipairs(origins as {integer}) do
+        rows[index] = origin == RELEASE and {method = false, forward = 0} or diagnostics[origin + 1]
+    end
+
+    return rows
 end

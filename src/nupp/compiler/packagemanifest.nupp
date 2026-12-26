@@ -1,0 +1,345 @@
+--[[
+Where a package's manifest is, and what a `package.nupp` says.
+
+A `package.nupp` is one `Manifest` value written as data:
+
+    return Manifest(
+        name = "game",
+        build = {default = "app", targets = {app = {kind = "binary", entries = {"main"}, stub = "nupp"}}}
+    )
+
+Its presence marks the package root. The configuration has to be known before
+there is a checking environment to evaluate anything in, so this reads the
+value straight from the syntax tree: literals, tables of them, and names bound
+to them above the `return`. Nothing is called, which is why a manifest can read
+no file, no clock and no environment, and why reading one costs a parse.
+
+`nupp.lua`, a Lua program that returns the same table, is read where there is
+no `package.nupp`. `nupp.tools.build.manifest` checks what either one says.
+]]
+module nupp.compiler.packagemanifest
+
+local edition = require("nupp.compiler.edition")
+local fs = require("nupp.compiler.fs")
+local lexer = require("nupp.compiler.syntax.lexer")
+local parser = require("nupp.compiler.syntax.parser")
+
+--- The manifest's file name.
+export const FILE = "package.nupp"
+
+--- The Lua manifest read where there is no `package.nupp`.
+export const LUA_FILE = "nupp.lua"
+
+--- The constructor a `package.nupp` returns a call of.
+const CONSTRUCTOR = "Manifest"
+
+--- Where part of a manifest was written, 1-based as a token's position is.
+export type Position = {
+    offset: integer,
+    length: integer,
+    line: integer,
+    col: integer
+}
+
+--- A manifest's value, and where each key's value was written.
+export type Read = {
+    config: {[string]: any},
+
+    --- By key path, `build.targets.app.entries[2]`.
+    positions: {[string]: Position}
+}
+
+--- Why a manifest's text is not one, and where, when it is known.
+export type Refusal = {
+    message: string,
+    at: Position?
+}
+
+local type Reader = {
+    --- What the names bound above the `return` stand for.
+    names: {[string]: any},
+    positions: {[string]: Position}
+}
+
+-- What stops a read: raised as a table of its own, so an error of this module's
+-- is told from one.
+local type Raised = {refusal: Refusal}
+
+--- Whether the text of a file named `package.nupp` is a manifest. A module may
+--- have that name too, and this compiler has one.
+export function isManifest(source: string): boolean
+    return source:find("%f[%w_]return%s+" .. CONSTRUCTOR .. "%s*%(") ~= nil
+        and ("\n" .. source):find("\n%s*module%s+[%w_]") == nil
+end
+
+--- The manifest in `directory`, or nil when it is not a package root.
+export function located(directory: string): string?
+    local path = fs.join(directory, FILE)
+    if fs.exists(path) then
+        local source = fs.readFile(path)
+        if source ~= nil and isManifest(source) then
+            return path
+        end
+    end
+    path = fs.join(directory, LUA_FILE)
+
+    return fs.exists(path) and path or nil
+end
+
+--- What to call `directory`'s manifest in a message, whether or not it has one.
+export function named(directory: string): string
+    local path = located(directory)
+
+    return path ~= nil and fs.basename(path) or FILE
+end
+
+local function firstToken(node: any): lexer.Token?
+    while type(node) == "table" and node.text == nil do
+        node = node[1]
+    end
+
+    return node
+end
+
+local function positionOf(node: any): Position
+    local token = firstToken(node)
+    if token == nil then
+        return {offset = 1, length = 0, line = 1, col = 1}
+    end
+
+    return {offset = token.offset, length = #token.text, line = token.line, col = token.col}
+end
+
+--- `message` behind the file and the position it is about.
+export function described(path: string, message: string, at: Position?): string
+    if at == nil then
+        return path .. ": " .. message
+    end
+
+    return ("%s:%d:%d: %s"):format(path, at.line, at.col, message)
+end
+
+local function refuse(node: any, message: string): nil
+    error({refusal = {message = message, at = positionOf(node)}} as Raised, 0)
+end
+
+-- How a message names the value at `path`, which the whole manifest has none of.
+local function called(path: string): string
+    return path == "" and "the manifest" or path
+end
+
+local function childPath(path: string, key: any): string
+    if type(key) ~= "string" then
+        return ("%s[%s]"):format(path, tostring(key))
+    end
+
+    return path == "" and key or path .. "." .. key
+end
+
+local evaluate: function(reader: Reader, node: any, path: string): any
+
+local function store(reader: Reader, into: {[any]: any}, key: any, node: any, at: any, path: string): nil
+    local child = childPath(path, key)
+    if into[key] ~= nil then
+        refuse(at, child .. " is given twice")
+    end
+    reader.positions[child] = positionOf(at)
+    into[key] = evaluate(reader, node, child)
+end
+
+local function tableValue(reader: Reader, node: any, path: string): {[any]: any}
+    local value: {[any]: any} = {}
+    local items: integer = 0
+    for _, field in ipairs(node.fields) do
+        if field.kind == "fieldItem" then
+            items = items + 1
+            store(reader, value, items, field.value, field.value, path)
+        elseif field.kind == "fieldNamed" then
+            store(reader, value, field.name.text, field.value, field, path)
+        elseif field.kind == "fieldBracket" then
+            local key = evaluate(reader, field.key, called(path) .. "'s key")
+            if type(key) ~= "string" then
+                refuse(field, called(path) .. " has a key in brackets that is not a string")
+            end
+            store(reader, value, key, field.value, field, path)
+        else
+            refuse(field, called(path) .. " must be written as a table of keys and values")
+        end
+    end
+
+    return value
+end
+
+local function numberOf(node: any, path: string): number
+    local value = tonumber((node.token.text:gsub("_", "")))
+    if value == nil then
+        refuse(node, path .. " is not a number a manifest can hold")
+    end
+
+    return value as number
+end
+
+local function joined(reader: Reader, node: any, path: string): string
+    local left, right = evaluate(reader, node.lhs, path), evaluate(reader, node.rhs, path)
+    if type(left) ~= "string" or type(right) ~= "string" then
+        refuse(node, path .. " joins something other than strings")
+    end
+
+    return left .. right
+end
+
+local function nameValue(reader: Reader, node: any, path: string): any
+    local name = node.token.text
+    local value = reader.names[name]
+    if value == nil then
+        refuse(node, ("%s names %q, which the manifest does not define above it"):format(called(path), name))
+    end
+
+    return value
+end
+
+evaluate = function(reader: Reader, node: any, path: string): any
+    local kind = node ~= nil and node.kind or "missing"
+    if kind == "string" or kind == "dedentString" then
+        local text = lexer.literalstring(node.token.text, kind == "dedentString")
+        if text == nil then
+            refuse(node, called(path) .. " is not one string literal")
+        end
+
+        return text
+    elseif kind == "number" then
+        return numberOf(node, path)
+    elseif kind == "trueExpr" or kind == "falseExpr" then
+        return kind == "trueExpr"
+    elseif kind == "tableExpr" then
+        return tableValue(reader, node, path)
+    elseif kind == "name" then
+        return nameValue(reader, node, path)
+    elseif kind == "paren" then
+        return evaluate(reader, node.expr, path)
+    elseif kind == "unop" and node.op.text == "-" and node.operand.kind == "number" then
+        return -numberOf(node.operand, path)
+    elseif kind == "binop" and node.op.text == ".." then
+        return joined(reader, node, path)
+    end
+    local call = kind == "call" or kind == "methodCall" or kind == "safeCall"
+    refuse(
+        node,
+        (
+            "%s must be written out as data: a manifest %s"
+        ):format(
+            called(path),
+            call and "calls nothing, so it reads no file, clock or environment" or "computes nothing"
+        )
+    )
+end
+
+-- Binds what a `const` or `local` above the `return` names.
+local function bind(reader: Reader, statement: any): nil
+    local values = statement.exprs or {}
+    if statement.kind ~= "localStmt" or statement.pattern ~= nil or #statement.names ~= #values then
+        refuse(statement, "a manifest holds only `const NAME = value` lines and the `Manifest` it returns")
+    end
+    for index, name in ipairs(statement.names) do
+        reader.names[name.text] = evaluate(reader, values[index], name.text)
+    end
+end
+
+-- The call `return Manifest(...)` returns.
+local function constructed(statement: any): any
+    local value = statement ~= nil and statement.kind == "returnStmt" and #statement.exprs == 1 and statement.exprs[1]
+        or nil
+    local call = value and value.kind == "call" and value or nil
+    local callee = call and call.obj
+    if callee == nil or callee.kind ~= "name" or callee.token.text ~= CONSTRUCTOR or call.args.exprs == nil then
+        refuse(statement, "a manifest ends in `return Manifest(...)`")
+    end
+
+    return call
+end
+
+local function readTree(reader: Reader, statements: {any}): {[string]: any}
+    for index = 1, #statements - 1 do
+        bind(reader, statements[index])
+    end
+    local config: {[any]: any} = {}
+    for _, argument in ipairs(constructed(statements[#statements]).args.exprs) do
+        if argument.kind ~= "namedArg" then
+            refuse(argument, "`Manifest` takes its values by name, as in `name = \"game\"`")
+        end
+        store(reader, config, argument.name.text, argument.value, argument, "")
+    end
+
+    return config
+end
+
+--- What the manifest text `source` says, or why it is not one. A manifest that names no
+--- edition is edition 2: the file came after edition 1, whose packages say `edition =
+--- 1` in one.
+export function parse(source: string, path: string): (Read?, Refusal?)
+    local parsed = parser.parse(source, path)
+    local problem = parsed.errors[1]
+    if problem ~= nil then
+        return nil, {
+            message = problem.msg,
+            at = {offset = problem.offset, length = problem.length, line = problem.line, col = problem.col}
+        }
+    end
+    local statements: {any} = {}
+    for _, block in ipairs(parsed.root.blocks) do
+        for _, statement in ipairs(block.stats) do
+            statements[#statements + 1] = statement
+        end
+    end
+    local reader: Reader = {names = {}, positions = {}}
+    local ok, value = pcall(readTree, reader, statements)
+    if not ok then
+        local raised: any = value
+        if type(raised) == "table" and raised.refusal ~= nil then
+            return nil, raised.refusal
+        end
+        error(raised, 0)
+    end
+    local config = value as {[string]: any}
+    if config.edition == nil then
+        config.edition = edition.LATEST
+    end
+
+    return {config = config, positions = reader.positions}
+end
+
+-- The table a Lua manifest returns.
+local function readLua(path: string): (Read?, string?)
+    -- The library's own where the global table has none yet: the native core
+    -- publishes `_G.loadfile` only once its loaders start, and until then every
+    -- project's nupp.lua read as empty there.
+    local loader: any = rawget(_G, "loadfile") or loadfile
+    local chunk, loadErr = loader(path)
+    if chunk == nil then
+        return nil, "cannot load " .. path .. ": " .. tostring(loadErr)
+    end
+    local ok, config = pcall(chunk)
+    if not ok then
+        return nil, path .. ": " .. tostring(config)
+    end
+    if type(config) ~= "table" then
+        return nil, path .. " must return a table"
+    end
+
+    return {config = config, positions = {}}
+end
+
+--- What the manifest at `path` says, before anything has checked it.
+export function read(path: string): (Read?, string?)
+    if fs.basename(path) ~= FILE then
+        return readLua(path)
+    end
+    local source, why = fs.readFile(path)
+    if source == nil then
+        return nil, "cannot read " .. path .. ": " .. tostring(why)
+    end
+
+    local result, refused = parse(source, path)
+
+    return result, refused and described(path, refused.message, refused.at) or nil
+end

@@ -737,7 +737,7 @@ on each supported target before adding any of these operations.
 | Global | Retire | `dofile`, `gcinfo`, `getfenv`, `load`, `loadfile`, `loadstring`, `newproxy`, `setfenv`, `unpack` | `_G`, `_VERSION` |
 | `bit` | Retire | `arshift`, `band`, `bnot`, `bor`, `bswap`, `bxor`, `lshift`, `rol`, `ror`, `rshift`, `tobit`, `tohex` |  |
 | `debug` | Retire | `gethook`, `getlocal`, `getmetatable`, `getregistry`, `getupvalue`, `sethook`, `setlocal`, `setmetatable`, `setupvalue`, `upvaluejoin` |  |
-| `ffi` | Retire | `abi`, `alignof`, `cast`, `cdef`, `copy`, `errno`, `fill`, `gc`, `istype`, `load`, `metatype`, `new`, `offsetof`, `sizeof` | `arch`, `C`, `os` |
+| `ffi` | Retire | `abi`, `alignof`, `cast`, `cdef`, `copy`, `declare`, `errno`, `fill`, `gc`, `istype`, `load`, `metatype`, `new`, `offsetof`, `sizeof` | `arch`, `C`, `os` |
 | `ffi` | Retire | `string`, `typeinfo`, `typeof` |  |
 | `jit` | Retire | `attach`, `flush`, `off`, `on`, `security`, `status` | `arch`, `opt`, `os`, `version`, `version_num` |
 | `jit.opt` | Retire | `start` |  |

@@ -28,7 +28,7 @@ local targetlayout = require("nupp.compiler.targetlayout")
 local sharedcache = require("nupp.core.sharedcache")
 local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
-local shim = require("nupp.core.guestshim")
+local shim = require("nupp.compiler.backend.arm64.guestentry")
 local writer = require("nupp.core.guestartifact")
 local transport = require("nupp.core.transportbundle")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -49,7 +49,7 @@ function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
 end
 
 function M.theGuestPrefixUsesTheMeasuredCallExtent()
-    local link = require("nupp.core.link")
+    local link = require("nupp.compiler.backend.arm64.runtimelink")
     local arm = require("nupp.compiler.backend.arm64.encode")
     local root = {
         frameBytes = 16,
@@ -163,7 +163,7 @@ local function derived(names)
 end
 
 -- How far below the context's arena base `code` and what it calls spill, as
--- the link measures a call chain (nupp.core.link), or nil for a chain that
+-- the link measures a call chain (nupp.compiler.backend.arm64.runtimelink), or nil for a chain that
 -- calls a function the link does not hold.
 local function height(code, functions, seen)
     if seen[code] ~= nil then

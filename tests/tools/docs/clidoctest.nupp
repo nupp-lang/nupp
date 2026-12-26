@@ -175,7 +175,7 @@ function M.everyCommandBlockIsWhatTheCommandPrintsInTheExampleProject(): nil
         handle:close()
     end
 
-    for _, path in ipairs({"nupp.lua", "src/greet.nupp", "src/main.nupp"}) do
+    for _, path in ipairs({"package.nupp", "src/greet.nupp", "src/main.nupp"}) do
         write(path, (assert(files[path], "the page shows no " .. path)))
     end
     local bin = NUPP:match("^(.*)/nupp$")

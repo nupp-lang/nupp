@@ -1,0 +1,657 @@
+--[[
+Runs tier 2's code in this process, in place of the interpreter's.
+
+The guest context holds the address of a dispatch table the program may write,
+one handler for each opcode. An opcode nothing uses gets a handler of this
+module's own, the entry, and the instruction a compiled function's graph starts at,
+with each a dispatch comes back to, gets that opcode. Whatever reaches one of them
+then enters the function's code, whoever dispatches it: the interpreter, a call
+from other compiled code, or a coroutine resumed later.
+
+The entry finds the code by the instruction's address and calls it on an arena
+of its own, with the registers its caller owns saved. The code returns with an
+exit record filled (nupp.core.optimize.lower), and the entry jumps to the
+handler it names, or returns for a failure, as a handler would.
+
+A handler's arguments are where the C compiler that built the runtime puts
+them: in the registers of an ordinary call, or in the ones newer compilers give
+`preserve_none` (NUPP_HANDLER in native/corec/nuppcore.h). The entry takes
+them from wherever the guest context and a compiled instruction's address both
+are, and leaves them there for the next handler.
+
+Nothing here asks the runtime for help: its functions are found in its
+executable's symbol table, and its context by the layout the entry point lays
+its scratch out in (native/corec/entry.c). `NUPP_CORE_JIT=1` has to be set, or
+the bridge maps no code.
+]]
+module tests.compiler.checks.tierlive
+
+local loader: any = require
+local arm: any = loader("nupp.compiler.backend.arm64.encode")
+local code: any = loader("nupp.compiler.backend.x64.code")
+local context: any = loader("nupp.runtime.core.context")
+local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local graphstage: any = loader("nupp.compiler.pe.graphstage")
+local lower: any = loader("nupp.core.optimize.lower")
+local storage: any = loader("nupp.runtime.storage")
+local targetlayout: any = loader("nupp.compiler.targetlayout")
+local transport: any = loader("nupp.core.transportbundle")
+local x64: any = loader("nupp.compiler.backend.x64.encode")
+
+cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
+cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
+
+-- nupp_core_code's operations (`enum codeoperation` in native/corebridge/main.c).
+const MAP = 0
+const PROTECT = 1
+const FLUSH = 2
+
+const WORD = 8
+const INSTRUCTION_BYTES = 16
+const ARM64 = "aarch64"
+
+-- A heap header's payload address and, for a closure, its function
+-- (nupp.runtime.vm.heap's Header).
+const HEADER_PAYLOAD = 16
+const HEADER_SLOTS = 16
+
+-- What the entry point's scratch holds between the context and the helpers'
+-- spill, at most.
+const SCRATCH_SPAN = 65536
+
+const ARENA_BYTES = 262144
+const ENTRIES = 65536
+
+---------------------------------------------------------------------------
+-- Memory
+---------------------------------------------------------------------------
+
+--- The `count` bytes at address `at`.
+local function bytesAt(at: integer, count: integer): string
+    local target: any = storage.allocateBytes(count)
+    local source: any = at
+    memcpy(target, source, count as uint64)
+
+    return storage.string(target, count)
+end
+
+local function poke(at: integer, bytes: string): nil
+    local target: any = at
+    memcpy(target, storage.borrowString(bytes), #bytes as uint64)
+end
+
+-- The `width` bytes of `bytes` after its first `offset`, the lowest first.
+local function field(bytes: string, offset: integer, width: integer): integer
+    local value: integer = 0
+    for at = offset + width, offset + 1, -1 do
+        value = value << 8 | (string.byte(bytes, at) as integer)
+    end
+
+    return value
+end
+
+local function peek(at: integer): integer
+    return field(bytesAt(at, WORD), 0, WORD)
+end
+
+local function wordBytes(value: integer): string
+    local parts: {string} = {}
+    for index = 0, WORD - 1 do
+        parts[index + 1] = string.char(value >> index * 8 & 255)
+    end
+
+    return table.concat(parts)
+end
+
+local function map(bytes: integer): integer
+    local at = nupp_core_code(MAP, 0, bytes) as integer
+    assert(at ~= 0, "the bridge maps no code: set NUPP_CORE_JIT=1")
+
+    return at
+end
+
+local function seal(at: integer, bytes: integer): nil
+    assert(nupp_core_code(PROTECT, at, bytes) == 1 and nupp_core_code(FLUSH, at, bytes) == 1, "code is not executable")
+end
+
+---------------------------------------------------------------------------
+-- The runtime's symbols and layout
+---------------------------------------------------------------------------
+
+local function readFile(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("a") as string
+    file:close()
+
+    return text
+end
+
+-- Calls `visit` with each symbol of the ELF or Mach-O executable `image`.
+local function eachSymbol(image: string, visit: function(string, integer): nil): nil
+    local symbols: integer, count: integer, size: integer, strings: integer, place: integer = 0, 0, 0, 0, 0
+    if image:sub(1, 4) == "\x7fELF" then
+        local sections = field(image, 40, 8)
+        for index = 0, field(image, 60, 2) - 1 do
+            local at = sections + index * field(image, 58, 2)
+            if field(image, at + 4, 4) == 2 then
+                symbols, size, place = field(image, at + 24, 8), 24, 8
+                count = field(image, at + 32, 8) // size
+                strings = field(image, sections + field(image, at + 40, 4) * field(image, 58, 2) + 24, 8)
+            end
+        end
+    else
+        assert(field(image, 0, 4) == 0xfeedfacf, "the runtime is neither ELF nor Mach-O")
+        local at: integer = 32
+        for _ = 1, field(image, 16, 4) do
+            if field(image, at, 4) == 2 then
+                symbols, count, size, place = field(image, at + 8, 4), field(image, at + 12, 4), 16, 8
+                strings = field(image, at + 16, 4)
+            end
+            at = at + field(image, at + 4, 4)
+        end
+    end
+    assert(count > 0, "the runtime has no symbol table")
+    for index = 0, count - 1 do
+        local at = symbols + index * size
+        local name = strings + field(image, at, 4) + 1
+        local finish = image:find("\0", name, true) as integer
+        visit((image:sub(name, finish - 1):gsub("^_", "")), field(image, at + place, 8))
+    end
+end
+
+local structs: {[string]: {[string]: integer}} = {}
+
+-- The byte of `field_` in struct `name` of the runtime module `moduleName`,
+-- whose fields are all words, read from its source.
+local function offsetOf(moduleName: string, name: string, field_: string): integer
+    local key = moduleName .. "." .. name
+    local offsets = structs[key]
+    if offsets == nil then
+        local source = readFile("src/" .. moduleName:gsub("%.", "/") .. ".nupp")
+        local body = assert(source:match("\nexport struct " .. name .. "\n(.-)\nend\n"), "no struct " .. key)
+        local found: {[string]: integer} = {}
+        local offset: integer = 0
+        for line in (body .. "\n"):gmatch("([^\n]*)\n") do
+            local declared, kind = line:match("^    ([%w_]+): (%w+)$")
+            if declared ~= nil then
+                found[declared as string] = kind == "uint64" and offset or -1
+                offset += kind == "uint64" and WORD or 1 << 40
+            end
+        end
+        offsets = found
+        structs[key] = found
+    end
+    local offset = (offsets as {[string]: integer})[field_] or -1
+    assert(offset >= 0 and offset < 1 << 20, "no word " .. key .. "." .. field_)
+
+    return offset
+end
+
+--- The runtime this process runs on.
+local type Runtime = {
+    --- Each function's address by its C name.
+    symbols: {[string]: integer},
+
+    context: integer,
+    dispatch: integer,
+
+    --- The opcode the entry has, and the name of each opcode's handler.
+    spare: integer,
+    handlers: {string}
+}
+
+local FRAMES = "nupp.runtime.core.frames"
+local CATALOG = "nupp.runtime.core.guestcatalog"
+
+-- The address in what `tostring` says of `object`.
+local function addressOf(object: any): integer
+    return math.tointeger(tonumber((tostring(object):match("0x%x+")))) as integer
+end
+
+-- The state of the thread that resumes a coroutine this creates: the one the
+-- entry point made, which knows where the scratch's helper spill is.
+local function helperBase(): integer
+    local found: integer = 0
+    local thread: any = nil
+    thread = coroutine.create(function(): nil
+        local body = peek(addressOf(thread) + HEADER_PAYLOAD)
+        local state = peek(body + offsetOf("nupp.runtime.core.threads", "Thread", "resumerstate"))
+        found = peek(state + offsetOf(FRAMES, "State", "helperBase"))
+    end)
+    local ok, problem = coroutine.resume(thread)
+    assert(ok, tostring(problem))
+
+    return found
+end
+
+local function findRuntime(): Runtime
+    local facts: any = coretarget.layout(coretarget.capture())
+    local handlers = facts.dispatch as {string}
+    local symbols: {[string]: integer} = {}
+    eachSymbol(readFile(assert(os.getenv("NUPP_CORE_RUNTIME"))), function(name: string, at: integer): nil
+        symbols[name] = at
+    end)
+    -- Two typed handlers a known distance apart, where the table has them.
+    local first: integer, second: integer = 0, 0
+    for index, name in ipairs(handlers) do
+        if name == "ADD_I64" then
+            first = index - 1
+        elseif name == "SUB_I64" then
+            second = index - 1
+        end
+    end
+    local added = assert(symbols["step_ADD_I64"])
+    local apart = assert(symbols["step_SUB_I64"]) - added
+    local base = helperBase()
+    local scratch = bytesAt(base - SCRATCH_SPAN, SCRATCH_SPAN)
+    for at = SCRATCH_SPAN - 256 * WORD, 0, -WORD do
+        local add = field(scratch, at + first * WORD, WORD)
+        if add ~= 0 and field(scratch, at + second * WORD, WORD) - add == apart then
+            local dispatch = base - SCRATCH_SPAN + at
+            for from = at - WORD, 0, -WORD do
+                if field(scratch, from, WORD) == dispatch then
+                    local moved: {[string]: integer} = {}
+                    for name, linked in pairs(symbols) do
+                        moved[name] = linked + add - added
+                    end
+                    local spare: integer = -1
+                    for index, name in ipairs(handlers) do
+                        if name == "Invalid" then
+                            spare = index - 1
+                        end
+                    end
+                    assert(spare >= 0, "every opcode has a handler")
+
+                    return {
+                        symbols = moved,
+                        context = base - SCRATCH_SPAN + from - (context.DISPATCH_TABLE as integer),
+                        dispatch = dispatch,
+                        spare = spare,
+                        handlers = handlers
+                    }
+                end
+            end
+        end
+    end
+    error("the guest context is not where the entry point lays it out", 0)
+end
+
+---------------------------------------------------------------------------
+-- The entry
+---------------------------------------------------------------------------
+
+const RAX = 0
+const RCX = 1
+const RDX = 2
+const RBX = 3
+const RSP = 4
+const RSI = 6
+const RDI = 7
+const R8 = 8
+const R9 = 9
+const R10 = 10
+const R11 = 11
+const R15 = 15
+const X64_ARGUMENTS = {RDI, RSI, RDX, RCX, R8, R9}
+const X64_HANDLER = {12, 13, 14, R15, RDI, RSI}
+const X64_SAVED = {3, 5, 12, 13, 14, R15}
+
+local function x64Load(b: any, register: integer, base: integer, offset: integer): nil
+    code.write(b, x64.memory(64, "\x8b", register, base, offset))
+end
+
+local function x64Entry(entries: integer, exits: integer, arena: integer, guest: integer): string
+    local b = code.new()
+    local again, found, back, on, search, handler, ordinary = 1, 2, 3, 4, 5, 6, 7
+    for _, register in ipairs(X64_SAVED) do
+        code.write(b, (register >= 8 and "\x41" or "") .. string.char(0x50 | register & 7))
+    end
+    code.write(b, x64.memory(64, "\x8d", RSP, RSP, -WORD))
+    -- RBX says whether the arguments came in the handler convention.
+    code.write(b, x64.moveImmediate(RBX, 0))
+    code.write(b, x64.moveImmediate(R10, guest))
+    code.write(b, x64.registers(64, "\x39", R8, R10))
+    code.branch(b, "\x0f\x84", search)
+    code.label(b, handler)
+    code.write(b, x64.moveImmediate(RBX, 1))
+    for index = #X64_ARGUMENTS, 1, -1 do
+        code.write(b, x64.registers(64, "\x89", X64_HANDLER[index], X64_ARGUMENTS[index]))
+    end
+    code.label(b, search)
+    code.write(b, x64.moveImmediate(R10, entries))
+    code.label(b, again)
+    code.write(b, x64.memory(64, "\x39", RDI, R10, 0))
+    code.branch(b, "\x0f\x84", found)
+    x64Load(b, RAX, R10, 0)
+    code.write(b, x64.memory(64, "\x8d", R10, R10, 2 * WORD))
+    code.write(b, x64.registers(64, "\x85", RAX, RAX))
+    code.branch(b, "\x0f\x85", again)
+    code.write(b, x64.registers(64, "\x85", RBX, RBX))
+    code.branch(b, "\x0f\x84", handler)
+    -- No compiled instruction is at the address in either place.
+    code.write(b, "\x0f\x0b")
+    code.label(b, found)
+    code.write(b, x64.memory(64, "\x89", RBX, RSP, 0))
+    x64Load(b, R10, R10, WORD)
+    code.write(b, x64.moveImmediate(RAX, exits))
+    code.write(b, x64.moveImmediate(R15, 0))
+    code.write(b, x64.memory(64, "\x89", R15, RAX, lower.EXIT_HANDLER))
+    code.write(b, x64.moveImmediate(R15, arena))
+    code.branch(b, "\x48\x8d\x05", back)
+    code.write(b, x64.memory(64, "\x89", RAX, R15, 0))
+    code.write(b, x64.registers(32, "\xff", 4, R10))
+    code.label(b, back)
+    x64Load(b, R11, RSP, 0)
+    code.write(b, x64.memory(64, "\x8d", RSP, RSP, WORD))
+    for index = #X64_SAVED, 1, -1 do
+        local register = X64_SAVED[index]
+        code.write(b, (register >= 8 and "\x41" or "") .. string.char(0x58 | register & 7))
+    end
+    code.write(b, x64.moveImmediate(R10, exits))
+    for index, register in ipairs(X64_ARGUMENTS) do
+        x64Load(b, register, R10, (index - 1) * WORD)
+    end
+    x64Load(b, RAX, R10, lower.EXIT_HANDLER)
+    code.write(b, x64.registers(64, "\x85", RAX, RAX))
+    code.branch(b, "\x0f\x85", on)
+    code.write(b, "\xc3")
+    code.label(b, on)
+    code.write(b, x64.registers(64, "\x85", R11, R11))
+    code.branch(b, "\x0f\x84", ordinary)
+    for index, register in ipairs(X64_HANDLER) do
+        code.write(b, x64.registers(64, "\x89", X64_ARGUMENTS[index], register))
+    end
+    -- The next handler may be this entry, which would take the context left
+    -- here for an ordinary call's.
+    code.write(b, x64.moveImmediate(R8, 0))
+    code.label(b, ordinary)
+    code.write(b, x64.registers(32, "\xff", 4, RAX))
+
+    return code.finish(b).bytes
+end
+
+-- Calls the C function at `target` for code of the owned backend, whose return
+-- address is the arena's first word. A boolean comes back in one byte.
+local function x64Bridge(target: integer, boolean_: boolean): string
+    local b = code.new()
+    code.write(b, x64.moveImmediate(RAX, target))
+    code.write(b, x64.registers(32, "\xff", 2, RAX))
+    if boolean_ then
+        code.write(b, "\x0f\xb6\xc0")
+    end
+    x64Load(b, R10, R15, 0)
+    code.write(b, x64.registers(32, "\xff", 4, R10))
+
+    return code.finish(b).bytes
+end
+
+const SP = 31
+const X23 = 23
+const X30 = 30
+const SAVED_BYTES = 176
+const CONVENTION = 160
+const EQUAL = 0
+
+-- The first register `preserve_none` passes a handler's arguments in.
+const ARM64_HANDLER = 20
+
+local function arm64Entry(entries: integer, exits: integer, arena: integer, guest: integer): string
+    local words: {integer} = {}
+
+    local function emit(word: integer): nil
+        words[#words + 1] = word
+    end
+
+    local function address(register: integer, value: integer): nil
+        emit(arm.movz(64, register, value & 0xffff, 0))
+        for half = 1, 3 do
+            emit(arm.movk(64, register, value >> 16 * half & 0xffff, half))
+        end
+    end
+
+    emit(arm.sub_imm(64, SP, SP, SAVED_BYTES, 0))
+    for register = 19, 29, 2 do
+        emit(arm.stp(64, register, register + 1, SP, (register - 19) * WORD, 0))
+    end
+    for register = 8, 14, 2 do
+        emit(arm.stp_fp(64, register, register + 1, SP, 96 + (register - 8) * WORD, 0))
+    end
+    -- X12 says whether the arguments came in the handler convention.
+    emit(arm.movz(64, 12, 0, 0))
+    address(11, guest)
+    emit(arm.cmp_reg(64, 4, 11))
+    emit(arm.b_cond(EQUAL, 32))
+    local handler = #words
+    emit(arm.movz(64, 12, 1, 0))
+    for index = 0, 5 do
+        emit(arm.mov_reg(64, index, ARM64_HANDLER + index))
+    end
+    address(9, entries)
+    emit(arm.ldr(8, 10, 9, 0))
+    emit(arm.cmp_reg(64, 10, 0))
+    emit(arm.b_cond(EQUAL, 20))
+    emit(arm.add_imm(64, 9, 9, 2 * WORD, 0))
+    emit(arm.cbnz(64, 10, -16))
+    emit(arm.cbz(64, 12, (handler - #words) * 4))
+    -- No compiled instruction is at the address in either place.
+    emit(arm.brk(0))
+    emit(arm.str(8, 12, SP, CONVENTION))
+    emit(arm.ldr(8, 10, 9, WORD))
+    address(9, exits)
+    emit(arm.str(8, 31, 9, lower.EXIT_HANDLER))
+    address(X23, arena)
+    emit(arm.blr(10))
+    for register = 8, 14, 2 do
+        emit(arm.ldp_fp(64, register, register + 1, SP, 96 + (register - 8) * WORD, 0))
+    end
+    for register = 19, 29, 2 do
+        emit(arm.ldp(64, register, register + 1, SP, (register - 19) * WORD, 0))
+    end
+    emit(arm.ldr(8, 12, SP, CONVENTION))
+    emit(arm.add_imm(64, SP, SP, SAVED_BYTES, 0))
+    address(9, exits)
+    for index = 0, 5 do
+        emit(arm.ldr(8, index, 9, index * WORD))
+    end
+    emit(arm.ldr(8, 10, 9, lower.EXIT_HANDLER))
+    emit(arm.cbz(64, 10, 40))
+    emit(arm.cbz(64, 12, 32))
+    for index = 0, 5 do
+        emit(arm.mov_reg(64, ARM64_HANDLER + index, index))
+    end
+    -- The next handler may be this entry, which would take the context left
+    -- here for an ordinary call's.
+    emit(arm.movz(64, 4, 0, 0))
+    emit(arm.br(10))
+    emit(arm.movz(64, 0, 0, 0))
+    emit(arm.ret(X30))
+
+    return transport.wordBytes(words)
+end
+
+---------------------------------------------------------------------------
+-- Compiled functions
+---------------------------------------------------------------------------
+
+--- A compiled function to install: its graph, the opcodes of its bytecode, the byte its
+--- graph starts at, those a dispatch comes back to its blocks at, and the address of
+--- its bytecode.
+export type Function = {
+    graph: any,
+    opcodes: {integer},
+    entry: integer,
+    resumes: {[integer]: integer},
+    code: integer
+}
+
+--- What this process installs into.
+export type Live = {
+    runtime: Runtime,
+    machine: string,
+    entries: integer,
+    count: integer,
+    exits: integer,
+
+    --- By address, the opcode byte each marked instruction had.
+    marked: {[integer]: integer},
+
+    --- By function name, what its calls are bound to.
+    bound: {[string]: integer}
+}
+
+local function installed(bytes: string): integer
+    local at = map(#bytes)
+    poke(at, bytes)
+    seal(at, #bytes)
+
+    return at
+end
+
+--- Puts the entry in this process's dispatch table.
+export function open(): Live
+    local runtime = findRuntime()
+    local machine = (targetlayout.hostKey() as string):match("^[^-]+") as string
+    local entries, arena = map(ENTRIES * 2 * WORD), map(ARENA_BYTES)
+    local exits = arena + ARENA_BYTES - 128
+    local build = machine == ARM64 and arm64Entry or x64Entry
+    local made = build(entries, exits, arena, runtime.context)
+    poke(runtime.dispatch + runtime.spare * WORD, wordBytes(installed(made)))
+
+    return {runtime = runtime, machine = machine, entries = entries, count = 0, exits = exits, marked = {}, bound = {}}
+end
+
+local function catalogWord(live: Live, name: string): integer
+    return peek(peek(live.runtime.context + (context.CATALOG as integer)) + offsetOf(CATALOG, "Catalog", name))
+end
+
+--- The id of closure `callee`'s function, which its first slot holds.
+export function idOf(callee: any): integer
+    return peek(peek(addressOf(callee) + HEADER_SLOTS)) & 0xffffffff
+end
+
+--- How many functions the running program has, loaded chunks' last.
+export function functionCount(live: Live): integer
+    return catalogWord(live, "count")
+end
+
+--- The address of function `id`'s bytecode, and how many instructions it is.
+export function codeOf(live: Live, id: integer): (integer, integer)
+    local info = catalogWord(live, "infos") + id * (offsetOf(FRAMES, "FunctionInfo", "rootDescriptor") + WORD)
+
+    return peek(
+        info + offsetOf(FRAMES, "FunctionInfo", "code")
+    ), peek(info + offsetOf(FRAMES, "FunctionInfo", "instructionCount"))
+end
+
+--- The bytecode at `at`, `count` instructions.
+export function instructionsAt(at: integer, count: integer): string
+    return bytesAt(at, count * INSTRUCTION_BYTES)
+end
+
+local function layout(text: string): integer
+    local moduleName, name, field_ = text:match("^(.*)%.([^.]+)%.([^.]+)$")
+
+    return offsetOf(moduleName as string, name as string, field_ as string)
+end
+
+-- The address the owned backend's code calls runtime function `name` at.
+local function bind(live: Live, name: string, boolean_: boolean): integer
+    local held = live.bound[name]
+    if held ~= nil then
+        return held
+    end
+    local parent, last, exported = name:match("([^.]+)%.([^.]+)%.([^.]+)$")
+    local symbols = live.runtime.symbols
+    local at = symbols[(last as string) .. "_" .. (exported as string)]
+        or symbols[(parent as string) .. (last as string) .. "_" .. (exported as string)]
+    assert(at ~= nil, "the runtime has no " .. name)
+    if live.machine ~= ARM64 then
+        at = installed(x64Bridge(at, boolean_))
+    end
+    live.bound[name] = at
+
+    return at
+end
+
+-- What compiling `made` places, and its graph in the backends' operations.
+local function placed(live: Live, made: Function): (any, any)
+    local place = {
+        code = made.code,
+        opcodes = made.opcodes,
+        exits = live.exits,
+        dispatch = context.DISPATCH_TABLE,
+        scope = context.SERVICE_SCOPE,
+        layout = layout,
+        entry = made.entry,
+        resumes = made.resumes
+    }
+    local graph = lower.run(made.graph, place)
+    flatverify.verify(graph)
+
+    return place, graph
+end
+
+--- The machine IR `made` is compiled from.
+export function machineOf(live: Live, made: Function): any
+    local _, graph = placed(live, made)
+
+    return graphstage.machineOf(flatverify.nested(graph, "handler"), {
+        machine = live.machine,
+        dispatch = context.DISPATCH_TABLE
+    })
+end
+
+--- Compiles `made` for this processor and enters it from now on wherever its
+--- bytecode is dispatched. Answers how many bytes of code it is.
+export function install(live: Live, made: Function): integer
+    local place, graph = placed(live, made)
+    local emitted = graphstage.emit(flatverify.nested(graph, "handler"), {
+        machine = live.machine,
+        dispatch = context.DISPATCH_TABLE
+    })
+    assert(emitted.frameBytes < ARENA_BYTES // 2, "the code outgrows its arena")
+    local booleans: {[string]: boolean} = {}
+    for id, name in ipairs(graph.operations as {string}) do
+        if name == "RuntimeCall" then
+            local callee = graph.arguments[graph.argumentStarts[id]]
+            booleans[callee.module .. "." .. callee.name] = callee.result == "boolean"
+        end
+    end
+    local symbols: {[string]: integer} = {}
+    local callees: integer = 0
+    for _, call in ipairs(emitted.calls as {any}) do
+        if symbols[call.name] == nil then
+            symbols[call.name] = bind(live, call.name, booleans[call.name] == true)
+            callees += 1
+        end
+    end
+    local size = graphstage.extent(emitted, callees) as integer
+    local at = map(size)
+    local bytes = transport.wordBytes(graphstage.place(emitted, at, symbols))
+    assert(#bytes <= size, "the code outgrew its pages")
+    poke(at, bytes)
+    seal(at, size)
+    local spare = string.char(live.runtime.spare)
+    for _, byte in ipairs(lower.entriesOf(place) as {integer}) do
+        local pc = made.code + byte
+        if live.marked[pc] == nil then
+            live.marked[pc] = field(bytesAt(pc, 1), 0, 1)
+            assert(live.count < ENTRIES - 1, "too many entries")
+            poke(live.entries + live.count * 2 * WORD, wordBytes(pc) .. wordBytes(at))
+            live.count += 1
+            poke(pc, spare)
+        end
+    end
+
+    return #bytes
+end
+
+--- Gives every marked instruction its opcode back.
+export function clear(live: Live): nil
+    for pc, opcode in pairs(live.marked) do
+        poke(pc, string.char(opcode))
+    end
+    live.marked = {}
+    live.count = 0
+end

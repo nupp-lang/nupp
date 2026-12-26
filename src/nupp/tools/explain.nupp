@@ -160,12 +160,12 @@ local ENTRIES: {any} = {
     {
         code = "NUPP0002",
         summary = "The project manifest could not be used",
-        rule = "A `nupp.lua` that exists has to load and describe a project this "
+        rule = "A `package.nupp`, or a `nupp.lua`, that exists has to load and describe a project this "
         .. "compiler can build. One that raises, returns something other than a "
         .. "table, misspells a key, or asks for a combination the build cannot "
         .. "honour stops the command before any source is read, since answering "
         .. "without it would answer for a different project. A directory with no "
-        .. "`nupp.lua` at all is a supported configuration and reports nothing.",
+        .. "manifest at all is a supported configuration and reports nothing.",
         related = {"NUPP0001", "NUPP0003"},
         docs = "docs/reference/diagnostics.md#failures-outside-source",
     },
@@ -225,7 +225,7 @@ local ENTRIES: {any} = {
         code = "NUPP0007",
         summary = "A dependency names no usable project",
         rule = "A dependency with kind \"project\" names a directory relative to its manifest. "
-        .. "That directory must hold a usable `nupp.lua`. When the dependency manifest is present but invalid, "
+        .. "That directory must hold a usable `package.nupp` or `nupp.lua`. When the dependency manifest is present but invalid, "
         .. "the diagnostic also gives its validation error.",
         related = {"NUPP0002", "NUPP0008"},
         docs = "docs/reference/diagnostics.md#failures-outside-source",
@@ -429,7 +429,7 @@ local ENTRIES: {any} = {
         summary = "A module belongs to an undeclared project dependency",
         rule = "A project can import modules it owns and modules from its direct project dependencies. "
         .. "A project reached through another dependency must be declared directly before its modules can be imported. "
-        .. "Add it to the importing project's dependencies with a path relative to its nupp.lua.",
+        .. "Add it to the importing project's dependencies with a path relative to its manifest.",
         wrong = "-- The client declares schema, and schema declares model.\nlocal shape = require(\"model.shape\")\n",
         right = "-- Add model = {kind = \"project\", path = \"../model\"} to the client's dependencies.\nlocal shape = require(\"model.shape\")\n",
         related = {"NUPP0007", "NUPP0008", "NUPP2144"},
@@ -1462,7 +1462,7 @@ return use
     {
         code = "NUPP2810",
         summary = "A comptime derive provider failed or returned an invalid blueprint",
-        rule = "Providers execute in the bounded comptime worker and must return only "
+        rule = "Providers execute within the comptime limits and must return only "
         .. "types.derive.implement or types.derive.error. Closed builders reject foreign, "
         .. "cyclic, malformed, stale, and over-limit recipe graphs.",
         related = {"NUPP2412", "NUPP2808"},
@@ -1798,6 +1798,25 @@ ENTRIES[
     wrong = "local function build(): nil\n    local values = {}\nend\n\n@noalloc do\n    build()\nend\n",
     right = "local function update(): nil\n    local n = 1\nend\n\n@noalloc do\n    update()\nend\n",
     related = {"NUPP2112", "NUPP2711"},
+    docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP2712",
+    summary = "A `@nogc` function can reach the collected heap",
+    rule = "A `@nogc` function may allocate only what the compiler can free when the "
+    .. "function returns, and may call only functions that do the same. A call through a "
+    .. "function value or an interface method passes when its type says `@nogc`. Growing "
+    .. "a collection it was given is its caller's to answer for.",
+    wrong = "local record Hit\n    distance: integer\nend\n\n"
+    .. "@nogc\nlocal function nearest(distance: integer): Hit\n"
+    .. "    return Hit(distance = distance)\nend\n",
+    right = "local record Hit\n    distance: integer\nend\n\n"
+    .. "@nogc\nlocal function nearest(distance: integer): integer\n"
+    .. "    local hit = Hit(distance = distance)\n    return hit.distance\nend\n",
+    related = {"NUPP2710"},
     docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
 }
 
@@ -2458,7 +2477,7 @@ ENTRIES[
 ] = {
     code = "NUPP2415",
     summary = "A comptime-only value failed validation where it landed",
-    rule = "A comptime function's own identity, a type or const-function argument crossing into the isolated comptime worker, and an opaque provider result reaching a materialization boundary are all checked against exactly where they land. A comptime function read as an ordinary runtime value has nowhere to run there, an argument that cannot import into the worker cannot be evaluated, and a declared type with no registered materialization relation for what a provider produced cannot receive it.",
+    rule = "A comptime function's own identity, a type or const-function argument passed to a comptime evaluation, and an opaque provider result reaching a materialization boundary are all checked against exactly where they land. A comptime function read as an ordinary runtime value has nowhere to run there, an argument with no comptime form cannot be evaluated, and a declared type with no registered materialization relation for what a provider produced cannot receive it.",
     wrong = "@comptime\nlocal function answer(): integer return 42 end\nlocal escaped = answer\nreturn escaped()\n",
     right = "@comptime\nlocal function answer(): integer return 42 end\nreturn comptime do return answer() end\n",
     related = {"NUPP2414", "NUPP2416"},
@@ -2469,8 +2488,8 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2416",
-    summary = "A comptime result or worker message exceeds its bound",
-    rule = "Comptime evaluation runs in an isolated worker with fixed step, memory, and result-graph limits, and talks to the compiler over a bounded protocol. A finalized value graph over the item limit, and a worker request or response over the protocol byte limit, are reported here instead of being silently truncated or left to crash the worker.",
+    summary = "A comptime result exceeds its bound",
+    rule = "Comptime evaluation runs in the compiler with fixed step, value-size and result limits. A finished value over the item limit or the byte limit is reported here instead of being silently truncated.",
     wrong = "return comptime do\n    local values = {}\n    for index = 1, 12000 do values[index] = index end\n    return values\nend\n",
     right = "return comptime do\n    local values = {}\n    for index = 1, 10 do values[index] = index end\n    return values\nend\n",
     related = {"NUPP2415", "NUPP2412"},

@@ -2641,6 +2641,23 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "NEW.RESULT",
+        constant = "NEW_RESULT",
+        number = 193,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = "type"
     }
 }
 

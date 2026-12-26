@@ -5,6 +5,7 @@
 -- has to report its code, and every `right` is compiled and has to not.
 local loader: any = require
 local explain: any = loader("nupp.tools.explain")
+local nogc: any = loader("nupp.compiler.check.nogc")
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 
@@ -110,7 +111,10 @@ local function reportedFor(aot: any, edition: any): any
     for _, name in ipairs(names) do
         argv[#argv + 1] = name
     end
+    -- `@nogc` is refused as unavailable until the compiler keeps what it promises.
+    nogc.allow(true)
     local _, out = incli.run(argv, {cwd = dir})
+    nogc.allow(false)
     local ok, decoded = pcall(json.decode, out)
     assert(ok, "check --json did not produce JSON: " .. out)
     for _, diagnostic in ipairs(decoded.diagnostics or {}) do

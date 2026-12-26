@@ -418,7 +418,7 @@ return #names
             test.eq(persisted.identity, program.identity)
             local envelope, failure = loader(
                 "nupp.compiler.comptime"
-            ).evaluateTypeFunctionDirect(persisted, {{kind = "type", value = T.string}}, {})
+            ).evaluateTypeFunction(persisted, {{kind = "type", value = T.string}}, {})
             assert(envelope, failure and failure.message)
             test.eq(envelope.payload.nodes[envelope.payload.root].kind, "array")
         end
@@ -546,7 +546,7 @@ return #names
     test.eq(errors, "", errors)
 end
 
-function M.workerRequestsCarryTheSameClosedLocalHelperSource(): nil
+function M.aBlockCallsAHelperClosedOverItsNamespaces(): nil
     withProject("module types\nexport const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
@@ -576,40 +576,11 @@ return names
 
         find(parsed.root)
         assert(helper)
-        -- Named in pieces: its isolated capture is replaced below and starts
-        -- nothing, and the process start lint reads a spelled-out name as a start.
-        local process = loader("nupp.compiler." .. "process")
-        local worker = loader("nupp.compiler.comptime." .. "worker")
-        local json = loader("testjson")
-        local original = process.captureIsolated
-        process.captureIsolated = function(argv)
-            local file = assert(io.open(argv[3], "rb"))
-            local request = json.decode(file:read("*a"))
-            file:close()
-            assert(request.helpers.List.source:find("types.array", 1, true))
-            assert(not request.helpers.List.source:find("builders.array", 1, true))
-            local pieces, write = {}, io.write
-            io.write = function(...)
-                for _, text in ipairs({...}) do
-                    pieces[#pieces + 1] = text
-                end
-            end
-            local ok, status = pcall(worker.main, {argv[3]})
-            io.write = write
-            assert(ok, status)
-
-            return status, table.concat(pieces)
-        end
-        local ok, quoted, failure = pcall(
-            worker.evaluate,
-            "comptime do return types.kind(List(types.string)) end",
-            "fixture-worker",
-            {},
-            {},
-            {List = helper}
-        )
-        process.captureIsolated = original
-        assert(ok, quoted)
+        local block = parser.parse("return comptime do return types.kind(List(types.string)) end", "closed-helper.nupp")
+        local evaluated = block.root.blocks[1].stats[1].exprs[1]
+        local quoted, _, failure = loader("nupp.compiler.comptime").evaluate(evaluated, evaluated.body, {}, {}, {
+            List = helper
+        })
         test.eq(failure, nil, failure and failure.message)
         test.eq(assert(loadstring("return " .. quoted))(), "array")
     end)
@@ -681,11 +652,11 @@ function M.reusesSealedProgramsUntilTheirHelperDependenciesChange(): nil
     end
     local ok, failure = pcall(function()
         local arguments = {{kind = "type", value = T.string}}
-        local firstResult, firstFailure = comptime.evaluateTypeFunctionDirect(first, arguments, {})
+        local firstResult, firstFailure = comptime.evaluateTypeFunction(first, arguments, {})
         assert(firstResult, firstFailure and firstFailure.message)
         local afterFirst = parses
         assert(afterFirst > 0)
-        local secondResult, secondFailure = comptime.evaluateTypeFunctionDirect(first, arguments, {})
+        local secondResult, secondFailure = comptime.evaluateTypeFunction(first, arguments, {})
         assert(secondResult, secondFailure and secondFailure.message)
         test.eq(parses, afterFirst, "an immutable sealed program must be parsed once")
         test.eq(secondResult.fingerprint, firstResult.fingerprint)
@@ -1207,10 +1178,10 @@ end
     test.eq(calls[1].trailingCallableMember, "spawn", "arguments and a body start an ordinary child")
     test.eq(calls[2].trailingCallableMember, "_spawnNamed", "a name and a nullary body start a named child")
 
-    -- The candidates of a call are an intersection's members, which between two
-    -- functions stand in the order they were interned. Declaring the overloads both
-    -- ways round presents them both ways round, which is what one declaration does
-    -- from process to process, and the routed member has to be the same either way.
+    -- The candidates of a call are an intersection's members, which stand in an order
+    -- of what they are made of. Declaring the overloads both ways round interns them
+    -- both ways round, as one declaration may from process to process, and both the
+    -- candidates' order and the routed member have to be the same either way.
     local surfaces = loader("nupp.compiler.check.surfaces").COMPILER_SURFACES
     local routing = {Scope = {spawn = {rotate = true, overloadMembers = {name = "_spawnNamed"}}}}
     local namedLeads = {}
@@ -1252,8 +1223,11 @@ return start
     if not ok then
         error(failure, 0)
     end
-    test.eq(namedLeads.generalfirstspawn, false, "declared first, the general overload is the first candidate")
-    test.eq(namedLeads.namedfirstspawn, true, "declared second, the general overload is the second candidate")
+    test.eq(
+        namedLeads.generalfirstspawn,
+        namedLeads.namedfirstspawn,
+        "the candidates stand in one order however they are declared"
+    )
 end
 
 return M

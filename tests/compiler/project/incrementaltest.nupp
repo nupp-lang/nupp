@@ -136,6 +136,36 @@ function M.earlyCutoff(): nil
     testAssert.eq(q.stats.report, 2)
 end
 
+-- `module` checks its import, which looks a fact of `module` up while that is still
+-- being worked out. Whoever asks for the fact afterwards gets the finished one.
+function M.anAnswerOverAnOpenCycleIsNotKept(): nil
+    local q = query.new()
+    q:setInput("source", "a", 1)
+    q:defineKept("module", function(self, key)
+        self:get("source", key)
+        self:get("reader", key)
+        return "checked"
+    end)
+    q:defineKept("reader", function(self, key)
+        return self:get("through", key) or "nothing yet"
+    end)
+    q:define("through", function(self, key)
+        return self:get("fact", key)
+    end)
+    q:define("fact", function(self, key)
+        return self:get("module", key)
+    end)
+    testAssert.eq(q:get("module", "a"), "checked")
+    testAssert.eq(q.memo.reader.a.value, "nothing yet", "the re-entrant edge has no answer")
+    testAssert.eq(q:get("fact", "a"), "checked")
+    testAssert.eq(q:get("through", "a"), "checked")
+    local computed = q.stats.through
+    testAssert.eq(q:get("through", "a"), "checked")
+    testAssert.eq(q.stats.through, computed, "a finished answer is kept")
+    q:setInput("source", "a", 2)
+    testAssert.eq(q:get("through", "a"), "checked")
+end
+
 function M.validationDoesNotLeakTransitiveDependenciesIntoCallers(): nil
     local q = query.new()
     q:setInput("source", "trigger", 1)
@@ -1604,6 +1634,62 @@ function M.stagingACarriedModuleChecksNothingAgain(): nil
     assert(inc.q.stats.checkModule > checks, "a copy that differs is checked, and so is what requires it")
 
     loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- What `consumer` learns of `service` is one thing, whichever module of the cycle
+-- `service` is in was checked first.
+function M.aReaderOutsideACycleSeesItsFactsInAnyOrder(): nil
+    local fixture = loader("tests.helpers.projectfixture")
+    local dir = fixture.tempProject({
+        [
+            "service.nupp"
+        ] = [[
+module service
+local physical = require("physical")
+export function keep(into: {any}, value: {any}): {any}
+    into[1] = value
+    return into
+end
+export function describe(value: {any}): integer
+    return physical.count(value)
+end
+]],
+        [
+            "physical.nupp"
+        ] = [[
+module physical
+export function count(value: {any}): integer
+    local service = require("service")
+    return #service.keep({}, value)
+end
+]],
+        [
+            "consumer.nupp"
+        ] = [[
+module consumer
+local service = require("service")
+export function store(into: {any}, value: {any}): {any}
+    return service.keep(into, value)
+end
+]],
+    })
+    local stable = loader("nupp.compiler.stable")
+
+    local function learned(first: string): string
+        local inc = incremental.new(dir, {cache = false})
+        for _, name in ipairs({first, "consumer"}) do
+            testAssert.eq(#inc.checkFile(dir .. "/" .. name .. ".nupp").diags, 0, name)
+        end
+        local exports = inc.moduleSemantic("consumer", dir .. "/consumer.nupp").exports
+
+        return stable(exports.callGuarantees.store.callableEffects.summary.stores)
+    end
+
+    local direct = learned("consumer")
+    assert(direct:find("into", 1, true), direct)
+    testAssert.eq(learned("service"), direct, "entered at service")
+    testAssert.eq(learned("physical"), direct, "entered at physical")
+    fixture.remove(dir)
 end
 
 return M

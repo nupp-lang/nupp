@@ -1,0 +1,1024 @@
+module nupp.runtime.core.objectadmission
+
+--[[
+Which value slots hold a typed object, through every function of a loaded
+chunk (specs/todo/compiler/core-interpreter.md#checking-objects). `LOADF` and
+`STOREF` trust the object they are given, so a chunk is admitted only when
+every one of them reaches an object, inside its words, that `NEW` made in the
+same function or a typed call answers, and nothing else reads one. What each opcode may do is
+nupp.core.bytecode.objectrules' table; this follows it. A typed call may also lend a
+function an object: the parameters its signature says are, sized as its typed pool
+says, hold one at its typed entry.
+
+A slot holds a plain value, an object of one layout, or either (MIXED), which
+nothing may read. The check walks a function's instructions in order, keeping
+what the slots hold at each instruction a branch reaches, and walks it again
+until nothing kept changes. A slot only ever moves toward MIXED, so that
+ends, and what one walk refuses a later one would.
+
+A region's start is an integer, so the integer slots are followed too: each
+holds the start of one of the open regions, numbered from 1 outermost, or
+nothing known. A close frees the region objects made since its region opened,
+and ends the regions opened inside it; its own stays open, since a loop closes
+it every pass. An object made with `n` regions open is in all of them, and one
+two paths bring is in the more of the two. Where paths meet with different
+counts open, only as many as the fewer has stay known, and nothing may close
+the rest.
+
+A function whose typed signature says its result is an object
+(`resultLayout`) returns to a typed call only what `NEW.RESULT` made, or a call
+that passes its result's storage on, laid out as the signature says. Its caller
+takes that layout from the same signature, and the class from where the call
+puts the result, so each function is checked alone. An object a caller lent is no
+such object, so nothing returns it, and it takes a collected one's stores, wherever
+it is. A call passes an object of the size its callee says for each parameter that is
+one, and a plain value for every other. No path from the typed entry
+of such a function gives back a table with one of today's returns, which are for a
+frame today's call entered.
+
+A function that lands errors goes on after an instruction that failed, whose results
+it never wrote, or after a call that never answered, whose first result slots are then
+nil. So each slot either could have written holds what it does whether or not it ran:
+a slot that wasn't plain before is MIXED, no typed call there answers an object, and
+nothing that makes an object or opens or closes a region is one an error lands after.
+
+It runs after chunkadmission has held every register to its window and every
+branch to its function.
+]]
+
+const frames = require("nupp.runtime.core.frames")
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const landingchecks = require("nupp.runtime.core.landingchecks")
+
+const WORD: uint64 = 8ULL
+const INSTRUCTION_BYTES: uint64 = 16ULL
+const BYTE_MASK: uint64 = 255ULL
+const SIGNED_FIELD: uint64 = 4ULL
+const SIGNED_MASK: uint64 = 0xffffffffULL
+const NEGATIVE: uint64 = 0x80000000ULL
+const BYTE_A: uint64 = 1ULL
+const BYTE_B: uint64 = 2ULL
+const BYTE_C: uint64 = 3ULL
+const BYTE_E: uint64 = 5ULL
+-- The bytes of an instruction that may name a register.
+const REGISTER_BYTES: uint64 = 8ULL
+-- The slots at a frame's end a metamethod call is staged in (gueststep).
+const STAGED_SLOTS: uint64 = 4ULL
+
+-- What a slot holds: these, or OBJECT and up, an object whose layout is
+-- `layouts` entry less OBJECT.
+const PLAIN: uint64 = 0ULL
+const MIXED: uint64 = 1ULL
+const OBJECT: uint64 = 2ULL
+-- The layouts one function may use, which leaves a byte for a slot's state.
+const LAYOUTS: uint64 = 254ULL
+-- The codes of the classes in nupp.core.bytecode.objectrules.CLASSES.
+const CLASS_REGION: uint64 = 2ULL
+const CLASS_FRAME: uint64 = 1ULL
+const CLASS_GC: uint64 = 3ULL
+const CLASS_RESULT: uint64 = 4ULL
+-- An object the function's caller lent it, which no opcode makes.
+const CLASS_PARAMETER: uint64 = 5ULL
+-- A layout: its class's code, its references and its raw words.
+const REFS_SHIFT: uint64 = 8ULL
+const RAWS_SHIFT: uint64 = 16ULL
+-- A typed signature (ENTER's word) whose one result is an object: the bit that
+-- says so, then its references and its raw words.
+const FUNCTION_FIELD: uint64 = 8ULL
+const RESULT_COUNT_SHIFT: uint64 = 32ULL
+const RESULT_COUNT: uint64 = 15ULL
+-- The bits of a count of results and the first one's class, 1 for one that is a value.
+const ONE_VALUE_MASK: uint64 = 63ULL
+-- Each result's class after the count, and the one of an integer.
+const RESULT_CLASSES_SHIFT: uint64 = 36ULL
+const CLASS_BITS: uint64 = 2ULL
+const CLASS_MASK: uint64 = 3ULL
+const INTEGER_RESULT: uint64 = 1ULL
+const RESULT_OBJECT_SHIFT: uint64 = 40ULL
+const RESULT_REFS_SHIFT: uint64 = 41ULL
+const RESULT_RAWS_SHIFT: uint64 = 46ULL
+const RESULT_WORDS: uint64 = 31ULL
+-- Then, unless there are more results, a flag for each of this many value parameters.
+const PARAMETERS_SHIFT: uint64 = 51ULL
+export const PARAMETERS: uint64 = 13ULL
+-- The typed pool entries for each object a signature names, its size the second, whose
+-- bits are the references and raw words a layout keeps over its class.
+export const PAIR: uint64 = 2ULL
+export const SIZE_MASK: uint64 = 0xffffULL
+-- Where a typed call names its result's storage, past its vector slot.
+const DESTINATION_SHIFT: uint64 = 8ULL
+-- The most regions known open at once, which leaves a byte for each number.
+const REGIONS: uint64 = 255ULL
+
+-- The most bytes the kept states of one function take, and the most walks
+-- before it is refused: a walk past the depth of its loops changes nothing.
+const STATES_LIMIT: uint64 = 67108864ULL
+const WALKS: uint64 = 256ULL
+
+-- One function's check, at the start of its scratch memory.
+local struct Work
+    artifact: uint64
+    code: uint64
+    size: uint64
+    slots: uint64
+    integers: uint64
+    -- The id the artifact's first function joins the catalog at.
+    first: uint64
+    -- The function's id in the artifact and its typed signature.
+    owner: uint64
+    signature: uint64
+    -- The layout of the object the function's typed return gives, or 0.
+    result: uint64
+    -- By instruction, one more than the kept state a branch to it uses, or 0.
+    targets: uint64
+    -- Each kept state: whether a path reaches it, then a byte for each cell.
+    states: uint64
+    -- The cells at the instruction being walked: how many regions are known
+    -- open, whether a typed call may have entered, what each value slot holds, how
+    -- many regions the object in each is in, and the region whose start each
+    -- integer slot holds, or 0.
+    current: uint64
+    layouts: uint64
+    layoutCount: uint64
+    changed: uint64
+    -- 1 for a function that lands errors.
+    lands: uint64
+end
+
+local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
+    return native.word(native.load8(d, native.index(at + field))) & BYTE_MASK
+end
+
+local function signedAt(d: voidptr, at: uint64): uint64
+    return native.word(native.load32(d, native.index(at + SIGNED_FIELD))) & SIGNED_MASK
+end
+
+--- The object typed signature `signature` answers, as its references and raw words
+--- where a layout keeps them over a class of CLASS_RESULT, or 0 when it answers none.
+export function resultLayout(signature: uint64): uint64
+    -- Past a single result, those bits are the classes of more of them.
+    if (signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT ~= 1ULL
+        or (signature >> RESULT_OBJECT_SHIFT) & 1ULL == 0ULL
+    then
+        return 0ULL
+    end
+    local refs = (signature >> RESULT_REFS_SHIFT) & RESULT_WORDS
+    local raws = (signature >> RESULT_RAWS_SHIFT) & RESULT_WORDS
+
+    return CLASS_RESULT | (refs << REFS_SHIFT) | (raws << RAWS_SHIFT)
+end
+
+--- The size of an object laid out as `layout`, as a typed pool gives one.
+export function sizeOf(layout: uint64): uint64
+    return layout >> REFS_SHIFT
+end
+
+--- Which value parameters of typed signature `signature` are objects, the first the
+--- lowest bit.
+export function parameterFlags(signature: uint64): uint64
+    -- Past a single result, those bits are the classes of more of them.
+    if (signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT > 1ULL then
+        return 0ULL
+    end
+
+    return signature >> PARAMETERS_SHIFT
+end
+
+--- How many objects typed signature `signature` names, its result among them.
+export function objectCount(signature: uint64): uint64
+    local flags = parameterFlags(signature)
+    local count: uint64 = 0ULL
+    if resultLayout(signature) ~= 0ULL then
+        count = 1ULL
+    end
+    while flags ~= 0ULL do
+        count = count + (flags & 1ULL)
+        flags = flags >> 1ULL
+    end
+
+    return count
+end
+
+--- The size function `owner` of artifact `d` gives in its typed pool for object `index`
+--- of its signature, which chunkadmission has found there.
+export function passedSize(d: voidptr, owner: uint64, index: uint64): uint64
+    return native.load64(d, native.index(catalog.descriptorPoolEntry(d, owner, index * PAIR + 1ULL) + WORD))
+end
+
+-- The layout of the object a typed call gives function `owner`, of typed signature
+-- `signature`, as value parameter `parameter`, the first 0, or 0 when it is none.
+local function parameterLayout(d: voidptr, owner: uint64, signature: uint64, parameter: uint64): uint64
+    local flags = parameterFlags(signature)
+    if parameter >= PARAMETERS or (flags >> parameter) & 1ULL == 0ULL then
+        return 0ULL
+    end
+    -- The pool has the objects in order, the result first.
+    local before = signature & ~(~0ULL << (PARAMETERS_SHIFT + parameter))
+
+    return CLASS_PARAMETER | (passedSize(d, owner, objectCount(before)) << REFS_SHIFT)
+end
+
+-- Where the branch at instruction `pc` goes (guestops.branch).
+local function targetOf(d: voidptr, at: uint64, pc: uint64): uint64
+    local displacement = signedAt(d, at)
+    if displacement < NEGATIVE then
+        return pc + 1ULL + displacement
+    end
+
+    return pc - (SIGNED_MASK - displacement)
+end
+
+local function cellAt(w: voidptr, cell: uint64): uint64
+    local current = native.pointer(native.load64(w, native.fieldOffset<Work>("current")))
+
+    return native.word(native.load8(current, native.index(cell))) & BYTE_MASK
+end
+
+local function setCell(w: voidptr, cell: uint64, value: uint64): nil
+    native.store8(native.pointer(native.load64(w, native.fieldOffset<Work>("current"))), native.index(cell), value)
+end
+
+-- The cell of how many regions are known open, the cell of whether a typed call
+-- may have entered the frame, and the first value slot's.
+const OPEN_CELL: uint64 = 0ULL
+const TYPED_CELL: uint64 = 1ULL
+const FIRST_SLOT: uint64 = 2ULL
+
+local function slotCount(w: voidptr): uint64
+    return native.load64(w, native.fieldOffset<Work>("slots"))
+end
+
+-- The cell of how many regions the object in value slot 0 is in.
+local function insideCells(w: voidptr): uint64
+    return FIRST_SLOT + slotCount(w)
+end
+
+-- The cell of the region integer slot 0 holds the start of.
+local function startCells(w: voidptr): uint64
+    return insideCells(w) + slotCount(w)
+end
+
+-- How many cells a function of `slots` value and `integers` integer slots has.
+local function cellCount(slots: uint64, integers: uint64): uint64
+    return FIRST_SLOT + slots + slots + integers
+end
+
+local function heldIn(w: voidptr, slot: uint64): uint64
+    return cellAt(w, FIRST_SLOT + slot)
+end
+
+-- Value slot `slot` now holds `state`, an object in `inside` regions or
+-- something in none.
+local function hold(w: voidptr, slot: uint64, state: uint64, inside: uint64): nil
+    setCell(w, FIRST_SLOT + slot, state)
+    setCell(w, insideCells(w) + slot, inside)
+end
+
+-- Whether slots `first` up to `stop` all hold plain values.
+local function plainRange(w: voidptr, first: uint64, stop: uint64): boolean
+    local slot = first
+    while slot < stop do
+        if heldIn(w, slot) ~= PLAIN then
+            return false
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+-- The kept state of instruction `pc`: its reached byte's address, or 0 when no
+-- branch goes there.
+local function keptAt(w: voidptr, pc: uint64): uint64
+    local targets = native.pointer(native.load64(w, native.fieldOffset<Work>("targets")))
+    local index = native.load64(targets, native.index(pc * WORD))
+    if index == 0ULL then
+        return 0ULL
+    end
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
+    local stride = cellCount(slotCount(w), integers) + 1ULL
+
+    return native.load64(w, native.fieldOffset<Work>("states")) + (index - 1ULL) * stride
+end
+
+-- Cell `cell` of the state at `kept`.
+local function keptCell(kept: uint64, cell: uint64): uint64
+    return native.word(native.load8(native.pointer(kept), native.index(cell + 1ULL))) & BYTE_MASK
+end
+
+-- Writes `value` to cell `cell` of the state at `kept`, noting a change.
+local function keep(w: voidptr, kept: uint64, cell: uint64, value: uint64): nil
+    if keptCell(kept, cell) ~= value then
+        native.store8(native.pointer(kept), native.index(cell + 1ULL), value)
+        native.store64(w, native.fieldOffset<Work>("changed"), 1ULL)
+    end
+end
+
+-- Whether a path reaches the state at `kept`.
+local function reachedAt(kept: uint64): boolean
+    return native.word(native.load8(native.pointer(kept), 0)) & BYTE_MASK ~= 0ULL
+end
+
+-- Joins value slot `slot` into the state at `kept`, where `open` regions stay
+-- known.
+local function joinSlot(w: voidptr, kept: uint64, slot: uint64, open: uint64): nil
+    local held = heldIn(w, slot)
+    local insideAt = insideCells(w) + slot
+    local inside = cellAt(w, insideAt)
+    local before = keptCell(kept, insideAt)
+    if held ~= keptCell(kept, FIRST_SLOT + slot) then
+        held = MIXED
+        inside = 0ULL
+        before = 0ULL
+    end
+    if before > inside then
+        inside = before
+    end
+    if inside > open then
+        inside = open
+    end
+    keep(w, kept, FIRST_SLOT + slot, held)
+    keep(w, kept, insideAt, inside)
+end
+
+-- Joins the cells into the state at `kept`.
+local function join(w: voidptr, kept: uint64): nil
+    local slots = slotCount(w)
+    local starts = startCells(w)
+    local cells = starts + native.load64(w, native.fieldOffset<Work>("integers"))
+    local cell: uint64 = 0ULL
+    if not reachedAt(kept) then
+        native.store8(native.pointer(kept), 0, 1ULL)
+        native.store64(w, native.fieldOffset<Work>("changed"), 1ULL)
+        while cell < cells do
+            keep(w, kept, cell, cellAt(w, cell))
+            cell = cell + 1ULL
+        end
+        return
+    end
+    local open = cellAt(w, OPEN_CELL)
+    if keptCell(kept, OPEN_CELL) < open then
+        open = keptCell(kept, OPEN_CELL)
+    end
+    keep(w, kept, OPEN_CELL, open)
+    if cellAt(w, TYPED_CELL) ~= 0ULL then
+        keep(w, kept, TYPED_CELL, 1ULL)
+    end
+    while cell < slots do
+        joinSlot(w, kept, cell, open)
+        cell = cell + 1ULL
+    end
+    cell = starts
+    while cell < cells do
+        local region = keptCell(kept, cell)
+        if region ~= cellAt(w, cell) or region > open then
+            region = 0ULL
+        end
+        keep(w, kept, cell, region)
+        cell = cell + 1ULL
+    end
+end
+
+-- Takes up the kept state at `kept`, when a path reaches it.
+local function resume(w: voidptr, kept: uint64): boolean
+    if not reachedAt(kept) then
+        return false
+    end
+    local cells = cellCount(slotCount(w), native.load64(w, native.fieldOffset<Work>("integers")))
+    local cell: uint64 = 0ULL
+    while cell < cells do
+        setCell(w, cell, keptCell(kept, cell))
+        cell = cell + 1ULL
+    end
+
+    return true
+end
+
+-- The state of an object laid out as `layout`, or PLAIN when the function uses
+-- more layouts than there are states for.
+local function stateOf(w: voidptr, layout: uint64): uint64
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+    local count = native.load64(w, native.fieldOffset<Work>("layoutCount"))
+    local index: uint64 = 0ULL
+    while index < count do
+        if native.load64(layouts, native.index(index * WORD)) == layout then
+            return OBJECT + index
+        end
+        index = index + 1ULL
+    end
+    if count == LAYOUTS then
+        return PLAIN
+    end
+    native.store64(layouts, native.index(count * WORD), layout)
+    native.store64(w, native.fieldOffset<Work>("layoutCount"), count + 1ULL)
+
+    return OBJECT + count
+end
+
+-- Whether slot `slot` holds an object with a field at word `offset`, of raw
+-- bits when `raw` and a reference otherwise, and of `class` unless that is 0.
+local function reaches(w: voidptr, slot: uint64, offset: uint64, raw: boolean, class: uint64): boolean
+    local state = heldIn(w, slot)
+    if state < OBJECT then
+        return false
+    end
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+    local layout = native.load64(layouts, native.index((state - OBJECT) * WORD))
+    local held = layout & BYTE_MASK
+    -- An object some caller placed takes a collected one's stores, wherever it is.
+    if held == CLASS_RESULT or held == CLASS_PARAMETER then
+        held = CLASS_GC
+    end
+    if class ~= 0ULL and held ~= class then
+        return false
+    end
+    local refs = (layout >> REFS_SHIFT) & BYTE_MASK
+    if raw then
+        return offset >= refs and offset < refs + ((layout >> RAWS_SHIFT) & BYTE_MASK)
+    end
+
+    return offset < refs
+end
+
+-- Whether every value slot the instruction at `at` reads holds a plain value,
+-- by its shape's registers and the ones its rule defines.
+local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rule: uint64): boolean
+    local reads = shape & opcodes.REGISTERS & ~(rule >> opcodes.RULE_DEFINES_SHIFT)
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (reads >> field) & 1ULL ~= 0ULL and heldIn(w, byteAt(d, at, field)) ~= PLAIN then
+            return false
+        end
+        field = field + 1ULL
+    end
+
+    return true
+end
+
+-- Each value slot the instruction at `at` defines now holds a plain value, and
+-- each integer slot no region's start.
+local function definePlain(w: voidptr, d: voidptr, at: uint64, rule: uint64): nil
+    local values = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local integers = (rule >> opcodes.RULE_INTEGERS_SHIFT) & BYTE_MASK
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (values >> field) & 1ULL ~= 0ULL then
+            hold(w, byteAt(d, at, field), PLAIN, 0ULL)
+        end
+        if (integers >> field) & 1ULL ~= 0ULL then
+            setCell(w, startCells(w) + byteAt(d, at, field), 0ULL)
+        end
+        field = field + 1ULL
+    end
+end
+
+-- No integer slot from `first` on holds a region's start: a typed call's
+-- integer results land there.
+local function forgetStarts(w: voidptr, first: uint64): nil
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
+    local slot = first
+    while slot < integers do
+        setCell(w, startCells(w) + slot, 0ULL)
+        slot = slot + 1ULL
+    end
+end
+
+-- Opens a region whose start integer slot `slot` now holds. One past the most
+-- known has a start nothing may close.
+local function openRegion(w: voidptr, slot: uint64): nil
+    local region = cellAt(w, OPEN_CELL)
+    if region == REGIONS then
+        region = 0ULL
+    else
+        region = region + 1ULL
+        setCell(w, OPEN_CELL, region)
+    end
+    setCell(w, startCells(w) + slot, region)
+end
+
+-- Closes the region integer slot `slot` holds the start of: whether it holds
+-- one. Nothing may read an object it frees, nor close a region inside it.
+local function closeRegion(w: voidptr, slot: uint64): boolean
+    local starts = startCells(w)
+    local region = cellAt(w, starts + slot)
+    if region == 0ULL then
+        return false
+    end
+    setCell(w, OPEN_CELL, region)
+    local slots = slotCount(w)
+    local at: uint64 = 0ULL
+    while at < slots do
+        if cellAt(w, insideCells(w) + at) >= region then
+            hold(w, at, MIXED, 0ULL)
+        end
+        at = at + 1ULL
+    end
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
+    at = 0ULL
+    while at < integers do
+        if cellAt(w, starts + at) > region then
+            setCell(w, starts + at, 0ULL)
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the slots the instruction at `at` reaches past its operands, as
+-- rule `kind` says, hold plain values.
+local function reachesPlain(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
+    local count = slotCount(w)
+    local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
+    if kind == opcodes.RULE_STAGED then
+        local first: uint64 = 0ULL
+        if count > STAGED_SLOTS then
+            first = count - STAGED_SLOTS
+        end
+
+        return plainRange(w, first, count)
+    elseif kind == opcodes.RULE_ARRAY then
+        local first = byteAt(d, at, base)
+
+        return plainRange(w, first, first + byteAt(d, at, base + 1ULL))
+    elseif kind == opcodes.RULE_WINDOW then
+        -- A protected call names its pack's slot from one.
+        if op == opcodes.P_CALL then
+            local packed = byteAt(d, at, BYTE_E)
+            if packed ~= 0ULL and heldIn(w, packed - 1ULL) ~= PLAIN then
+                return false
+            end
+        end
+
+        return plainRange(w, byteAt(d, at, base), count)
+    end
+
+    return true
+end
+
+-- The function in artifact `d` the typed call at `at` is of.
+local function calleeOf(d: voidptr, at: uint64, first: uint64): uint64
+    return native.load64(d, native.index(at + FUNCTION_FIELD)) - first
+end
+
+-- The typed signature of function `owner` of artifact `d`, which ENTER opens.
+local function signatureOf(d: voidptr, owner: uint64): uint64
+    local code = native.load64(catalog.functionRecord(d, owner), native.fieldOffset<catalog.Function>("code"))
+
+    return native.load64(d, native.index(code + FUNCTION_FIELD))
+end
+
+-- Whether a function of typed signature `signature` answers an integer. A call of one
+-- that doesn't writes no integer slot of its caller, and names no window for them.
+local function givesInteger(signature: uint64): boolean
+    local left = (signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT
+    local classes = signature >> RESULT_CLASSES_SHIFT
+    while left ~= 0ULL do
+        if classes & CLASS_MASK == INTEGER_RESULT then
+            return true
+        end
+        classes = classes >> CLASS_BITS
+        left = left - 1ULL
+    end
+
+    return false
+end
+
+-- Whether value slot `slot` holds what a typed call passes for a parameter laid out as
+-- `layout`: an object of its size, wherever it is, or a plain value when that is 0.
+local function passes(w: voidptr, slot: uint64, layout: uint64): boolean
+    local state = heldIn(w, slot)
+    if layout == 0ULL then
+        return state == PLAIN
+    end
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+
+    return state >= OBJECT and sizeOf(native.load64(layouts, native.index((state - OBJECT) * WORD))) == sizeOf(layout)
+end
+
+-- Whether the typed call at `at` passes its callee the objects it takes and nothing
+-- else, from the slot after the callee's to the frame's end.
+local function lends(w: voidptr, d: voidptr, at: uint64): boolean
+    local callee = calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first")))
+    local signature = signatureOf(d, callee)
+    local first = byteAt(d, at, BYTE_A) + 1ULL
+    local slot = first
+    local count = slotCount(w)
+    while slot < count do
+        if not passes(w, slot, parameterLayout(d, callee, signature, slot - first)) then
+            return false
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+-- What the typed call at `at` answers is now in its first result slot: a plain value,
+-- or an object in the storage the call names. Whether the function has room for its
+-- layout.
+local function takeResult(w: voidptr, d: voidptr, at: uint64): boolean
+    local signature = signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
+    local layout = resultLayout(signature)
+    if layout == 0ULL then
+        -- One of another class leaves the slot what the call passed in it.
+        if (signature >> RESULT_COUNT_SHIFT) & ONE_VALUE_MASK == 1ULL then
+            hold(w, byteAt(d, at, BYTE_A) + 1ULL, PLAIN, 0ULL)
+        end
+
+        return true
+    end
+    local destination = signedAt(d, at) >> DESTINATION_SHIFT
+    local class = CLASS_GC
+    local inside: uint64 = 0ULL
+    if destination == frames.RESULT_FRAME then
+        class = CLASS_FRAME
+    elseif destination == frames.RESULT_REGION then
+        class = CLASS_REGION
+        inside = cellAt(w, OPEN_CELL)
+    elseif destination == frames.RESULT_FORWARD then
+        class = CLASS_RESULT
+    end
+    local made = stateOf(w, layout - CLASS_RESULT + class)
+    hold(w, byteAt(d, at, BYTE_A) + 1ULL, made, inside)
+
+    return made ~= PLAIN
+end
+
+-- Whether value slot `slot` holds what the function's typed return gives: the
+-- object its signature says, or a plain value.
+local function returns(w: voidptr, slot: uint64): boolean
+    local result = native.load64(w, native.fieldOffset<Work>("result"))
+    if result == 0ULL then
+        return heldIn(w, slot) == PLAIN
+    end
+    local state = heldIn(w, slot)
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+
+    return state >= OBJECT and native.load64(layouts, native.index((state - OBJECT) * WORD)) == result
+end
+
+-- Whether the instruction at `at` keeps its opcode's rule, leaving in the
+-- slots what it leaves there.
+local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
+    local rule = opcodes.objects(op)
+    local kind = rule & opcodes.RULE_MASK
+    local class = (rule >> opcodes.RULE_CLASS_SHIFT) & BYTE_MASK
+    local raw = rule & opcodes.RULE_RAW ~= 0ULL
+    local a = byteAt(d, at, BYTE_A)
+    local b = byteAt(d, at, BYTE_B)
+    local c = byteAt(d, at, BYTE_C)
+    if kind == opcodes.RULE_COPY then
+        local held = heldIn(w, b)
+        hold(w, a, held, cellAt(w, insideCells(w) + b))
+
+        return held ~= MIXED
+    elseif kind == opcodes.RULE_START then
+        setCell(w, startCells(w) + a, cellAt(w, startCells(w) + b))
+
+        return true
+    elseif kind == opcodes.RULE_OPEN then
+        openRegion(w, a)
+
+        return true
+    elseif kind == opcodes.RULE_CLOSE then
+        return closeRegion(w, a)
+    elseif kind == opcodes.RULE_NEW then
+        local made = stateOf(w, class | (b << REFS_SHIFT) | (c << RAWS_SHIFT))
+        local inside: uint64 = 0ULL
+        if class == CLASS_REGION then
+            inside = cellAt(w, OPEN_CELL)
+        end
+        hold(w, a, made, inside)
+
+        return made ~= PLAIN
+    elseif kind == opcodes.RULE_LOAD then
+        if not reaches(w, b, c, raw, 0ULL) then
+            return false
+        end
+        definePlain(w, d, at, rule)
+
+        return true
+    elseif kind == opcodes.RULE_STORE then
+        return reaches(w, a, c, raw, class) and (raw or heldIn(w, b) == PLAIN)
+    elseif kind == 0ULL or kind >= opcodes.RULE_REFUSED then
+        return false
+    elseif op == opcodes.TYPED_RET_V then
+        -- Only a frame today's call entered goes on.
+        setCell(w, TYPED_CELL, 0ULL)
+
+        return returns(w, a)
+    elseif cellAt(w, TYPED_CELL) ~= 0ULL
+        and native.load64(w, native.fieldOffset<Work>("result")) ~= 0ULL
+        and (op == opcodes.RET or op == opcodes.RET_N or op == opcodes.RET_V)
+    then
+        return false
+    end
+    local reached = false
+    if op == opcodes.TYPED_CALLT then
+        reached = lends(w, d, at)
+    else
+        reached = reachesPlain(w, d, at, op, rule, kind)
+    end
+    if not reached or not readsPlain(w, d, at, opcodes.shape(op), rule) then
+        return false
+    end
+    definePlain(w, d, at, rule)
+    if op == opcodes.TYPED_CALLT then
+        if givesInteger(signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))) then
+            forgetStarts(w, b)
+        end
+
+        return takeResult(w, d, at)
+    end
+
+    return true
+end
+
+-- Whether the function may go on after instruction `pc` though it failed: a check
+-- for an error follows it, or it may have waited on a call an error landed at.
+local function resumes(w: voidptr, pc: uint64, op: uint64, kind: uint64): boolean
+    if native.load64(w, native.fieldOffset<Work>("lands")) == 0ULL or landingchecks.copies(op) then
+        return false
+    end
+    if kind == opcodes.RULE_STAGED or kind == opcodes.RULE_WINDOW then
+        return true
+    end
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local code = native.load64(w, native.fieldOffset<Work>("code"))
+    local size = native.load64(w, native.fieldOffset<Work>("size"))
+
+    return landingchecks.follows(native.offset(d, native.index(code)), size, pc)
+end
+
+-- The value slots the instruction at `at` defines that hold more than a plain value
+-- now, as a bit for each of its bytes.
+local function occupied(w: voidptr, d: voidptr, at: uint64, rule: uint64): uint64
+    local defined = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local held: uint64 = 0ULL
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (defined >> field) & 1ULL ~= 0ULL and heldIn(w, byteAt(d, at, field)) ~= PLAIN then
+            held = held | (1ULL << field)
+        end
+        field = field + 1ULL
+    end
+
+    return held
+end
+
+-- After the typed call at `at` in a function that lands errors: its result slots that
+-- still hold an object may be nil instead. Whether what it answers is no object.
+local function forgetResults(w: voidptr, d: voidptr, at: uint64): boolean
+    local signature = signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
+    if resultLayout(signature) ~= 0ULL then
+        return false
+    end
+    local slot = byteAt(d, at, BYTE_A) + 1ULL
+    local stop = slot + ((signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT)
+    if stop == slot then
+        stop = slot + 1ULL
+    end
+    if stop > slotCount(w) then
+        stop = slotCount(w)
+    end
+    while slot < stop do
+        if heldIn(w, slot) ~= PLAIN then
+            hold(w, slot, MIXED, 0ULL)
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+-- `follows`, for an instruction the function may go on after though it failed.
+local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
+    if kind == opcodes.RULE_NEW or kind == opcodes.RULE_OPEN or kind == opcodes.RULE_CLOSE then
+        return false
+    end
+    local held = occupied(w, d, at, rule)
+    if not follows(w, d, at, op) then
+        return false
+    end
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (held >> field) & 1ULL ~= 0ULL then
+            hold(w, byteAt(d, at, field), MIXED, 0ULL)
+        end
+        field = field + 1ULL
+    end
+
+    return op ~= opcodes.TYPED_CALLT or forgetResults(w, d, at)
+end
+
+-- One walk over the function's instructions: whether each keeps its rule.
+local function walk(w: voidptr): boolean
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local code = native.load64(w, native.fieldOffset<Work>("code"))
+    local size = native.load64(w, native.fieldOffset<Work>("size"))
+    local reached = false
+    local pc: uint64 = 0ULL
+    while pc < size do
+        local at = code + pc * INSTRUCTION_BYTES
+        local kept = keptAt(w, pc)
+        if kept ~= 0ULL then
+            if reached then
+                join(w, kept)
+            end
+            reached = resume(w, kept)
+        end
+        if reached then
+            local op = byteAt(d, at, 0ULL)
+            local rule = opcodes.objects(op)
+            local kind = rule & opcodes.RULE_MASK
+            local keeps = false
+            if resumes(w, pc, op, kind) then
+                keeps = followsFailing(w, d, at, op, rule, kind)
+            else
+                keeps = follows(w, d, at, op)
+            end
+            if not keeps then
+                return false
+            end
+            local shape = opcodes.shape(op)
+            if shape & opcodes.BRANCH_OPERAND ~= 0ULL then
+                join(w, keptAt(w, targetOf(d, at, pc)))
+            end
+            reached = shape & opcodes.FALLS ~= 0ULL
+        end
+        pc = pc + 1ULL
+    end
+
+    return true
+end
+
+-- The value slots from the first after a frame's callee now hold the objects a typed
+-- call lends the function. Whether it has room for their layouts.
+local function takeParameters(w: voidptr): boolean
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local owner = native.load64(w, native.fieldOffset<Work>("owner"))
+    local signature = native.load64(w, native.fieldOffset<Work>("signature"))
+    local parameter: uint64 = 0ULL
+    while parameter < PARAMETERS do
+        local layout = parameterLayout(d, owner, signature, parameter)
+        if layout ~= 0ULL then
+            local state = stateOf(w, layout)
+            if state == PLAIN then
+                return false
+            end
+            hold(w, parameter + 1ULL, state, 0ULL)
+        end
+        parameter = parameter + 1ULL
+    end
+
+    return true
+end
+
+-- Walks the function until what its branches keep stops changing: whether
+-- every walk kept the rules. Its first instruction, and the typed entry ENTER
+-- names, start with plain values, since a frame's slots begin nil, but for the objects
+-- a typed call lends.
+local function settles(w: voidptr, entry: uint64): boolean
+    join(w, keptAt(w, 0ULL))
+    if entry ~= 0ULL then
+        setCell(w, TYPED_CELL, 1ULL)
+        if not takeParameters(w) then
+            return false
+        end
+        join(w, keptAt(w, entry))
+    end
+    local walks: uint64 = 0ULL
+    while walks < WALKS do
+        native.store64(w, native.fieldOffset<Work>("changed"), 0ULL)
+        if not walk(w) then
+            return false
+        end
+        if native.load64(w, native.fieldOffset<Work>("changed")) == 0ULL then
+            return true
+        end
+        walks = walks + 1ULL
+    end
+
+    return false
+end
+
+-- Whether any instruction of the `size` at `code` has a rule only the full
+-- check can hold it to, or is a typed call that passes or answers an object.
+local function handles(d: voidptr, code: uint64, size: uint64, first: uint64): boolean
+    local pc: uint64 = 0ULL
+    while pc < size do
+        local at = code + pc * INSTRUCTION_BYTES
+        local op = byteAt(d, at, 0ULL)
+        local kind = opcodes.objects(op) & opcodes.RULE_MASK
+        if kind == 0ULL or kind >= opcodes.RULE_NEW then
+            return true
+        elseif op == opcodes.TYPED_CALLT and objectCount(signatureOf(d, calleeOf(d, at, first))) ~= 0ULL then
+            return true
+        end
+        pc = pc + 1ULL
+    end
+
+    return false
+end
+
+-- Marks in `targets` the instructions a path starts at or branches to, each
+-- one more than its kept state's index, and answers how many there are.
+local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targets: voidptr): uint64
+    native.store64(targets, 0, 1ULL)
+    local count: uint64 = 1ULL
+    if entry ~= 0ULL then
+        count = 2ULL
+        native.store64(targets, native.index(entry * WORD), count)
+    end
+    local pc: uint64 = 0ULL
+    while pc < size do
+        local at = code + pc * INSTRUCTION_BYTES
+        if opcodes.shape(byteAt(d, at, 0ULL)) & opcodes.BRANCH_OPERAND ~= 0ULL then
+            local target = native.index(targetOf(d, at, pc) * WORD)
+            if native.load64(targets, target) == 0ULL then
+                count = count + 1ULL
+                native.store64(targets, target, count)
+            end
+        end
+        pc = pc + 1ULL
+    end
+
+    return count
+end
+
+-- Whether function `owner` of artifact `d`, whose functions join the catalog from
+-- `first`, keeps the rules.
+local function admits(d: voidptr, owner: uint64, first: uint64): boolean
+    local fn = catalog.functionRecord(d, owner)
+    local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
+    local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
+    local slots = native.load64(fn, native.fieldOffset<catalog.Function>("valueCount"))
+    local signature: uint64 = 0ULL
+    if size > 0ULL and byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
+        signature = signatureOf(d, owner)
+    end
+    if objectCount(signature) == 0ULL and not handles(d, code, size, first) then
+        return true
+    end
+    -- Only a function ENTER opens gets here.
+    local entry = signedAt(d, code)
+    local integers = byteAt(d, code, BYTE_A)
+    local cells = cellCount(slots, integers)
+    local fixed = native.sizeOf<Work>() + (size + LAYOUTS) * WORD + cells
+    local mapped = os.mapPages(fixed)
+    if mapped == nil then
+        return false
+    end
+    local w = mapped as voidptr
+    local targets = native.address(w) + native.sizeOf<Work>()
+    local kept = mark(d, code, size, entry, native.pointer(targets)) * (cells + 1ULL)
+    local admitted = false
+    if kept <= STATES_LIMIT then
+        local states = os.mapPages(kept)
+        if states ~= nil then
+            native.store64(w, native.fieldOffset<Work>("artifact"), native.address(d))
+            native.store64(w, native.fieldOffset<Work>("code"), code)
+            native.store64(w, native.fieldOffset<Work>("size"), size)
+            native.store64(
+                w,
+                native.fieldOffset<Work>("lands"),
+                native.load64(fn, native.fieldOffset<catalog.Function>("lands"))
+            )
+            native.store64(w, native.fieldOffset<Work>("slots"), slots)
+            native.store64(w, native.fieldOffset<Work>("integers"), integers)
+            native.store64(w, native.fieldOffset<Work>("first"), first)
+            native.store64(w, native.fieldOffset<Work>("owner"), owner)
+            native.store64(w, native.fieldOffset<Work>("signature"), signature)
+            native.store64(w, native.fieldOffset<Work>("result"), resultLayout(signature))
+            native.store64(w, native.fieldOffset<Work>("targets"), targets)
+            native.store64(w, native.fieldOffset<Work>("states"), native.address(states as voidptr))
+            native.store64(w, native.fieldOffset<Work>("layouts"), targets + size * WORD)
+            native.store64(w, native.fieldOffset<Work>("current"), targets + (size + LAYOUTS) * WORD)
+            admitted = settles(w, entry)
+            os.unmapPages(states as voidptr, kept)
+        end
+    end
+    os.unmapPages(w, fixed)
+
+    return admitted
+end
+
+-- Whether every function of the admitted chunk artifact `d`, whose functions join
+-- the catalog from `first`, uses typed objects only as
+-- nupp.core.bytecode.objectrules allows.
+export function admitsObjects(d: voidptr, first: uint64): boolean
+    local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
+    local owner: uint64 = 0ULL
+    while owner < owners do
+        if not admits(d, owner, first) then
+            return false
+        end
+        owner = owner + 1ULL
+    end
+
+    return true
+end

@@ -704,7 +704,7 @@ function M.aPrepareTheCheckerCannotSeeIsRefused(): nil
 
 local helpers = require("game.helpers")
 ]]
-    local source = namedPrepare(helpers, "helpers.rebuild")
+    local source = namedPrepare(helpers, "tests.helpers.rebuild")
     local found
     project(
         {

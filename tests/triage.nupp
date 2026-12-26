@@ -210,7 +210,9 @@ fmttest                       | keep        | -                     | the tools:
 fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
+foreigncallstest              | keep        | -                     | The arm64 backend's calls to C, by each platform's convention, against a C function of each signature class; keeps the process starts that compile them
 framerootstest                | keep        | -                     | the typed frame layout table: a collection at a safepoint keeps what each live reference kind reaches, by its storage class
+frozenregiontest              | keep        | -                     | the image format: a frozen graph reads back with its sharing, cycles, numbers and sets, and a damaged region is refused
 functioncleanuptest           | keep        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
@@ -247,7 +249,7 @@ inlinemethodtest              | keep        | -                     | the checke
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
-interfacehashtest             | keep        | -                     | the project model: a module digest moves with its interface and one per declaration tells apart who reads it
+interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
@@ -299,6 +301,7 @@ nativevoidleaftest            | retire-with | optimizing-tier       | checks the
 netnativetest                 | keep        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only
 nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
+nogctest                      | keep        | -                     | `@nogc` refuses a function that reaches the collected heap, by its body, a call or a type
 nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | keep        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
 nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
@@ -312,6 +315,7 @@ ownedcallablestest            | retire-with | optimizing-tier       | checks own
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
 ownershiptest                 | keep        | -                     | the checker: a closeable bound destroys factory results on every exit; a callable bound retains the actual owning result; keeps the process starts its helpers make
+packagemanifesttest           | keep        | -                     | the project model: a package.nupp is data checked where each key is written; which file marks a package root
 packtest                      | keep        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals
@@ -356,6 +360,7 @@ pevarargstest                 | retire-with | core-interpreter      | checks the
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
 placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | keep        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps
+pointerindexingtest           | keep        | -                     | pointers: an index reads and writes every scalar width, pointers, structs and nested fields through an address or storage, in typed and ordinary code
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
 portablefiletest              | keep        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
 portableiocontractstest       | keep        | -                     | upload bodies use the shared reader contract; byte readers borrow buffers and spans
@@ -429,6 +434,7 @@ s0readertest                  | keep        | -                     | The owned 
 s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.backend.arm64.select)
 scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
 scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
+scalarpassestest              | keep        | -                     | tier 2's scalar passes: equal values and loads merge, a store keeps both, and what a loop does not change is computed ahead of it
 scalartypeoftest              | retire-with | optimizing-tier       | checks scalar type tests in the old route's graph, which optimizing-tier deletes
 sdlbindingstest               | keep        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
 sdlgamepadtest                | keep        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
@@ -513,9 +519,12 @@ timerstest                    | keep        | -                     | integratio
 tlstest                       | keep        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading
 toollayeringtest              | keep        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
+typedargumentstest            | keep        | -                     | records typed calls take as arguments: a callee reads and writes its caller's record, a call without one passes tables, altered signatures are refused
+typedownerstest               | keep        | -                     | typed code in functions that own affine values: an error lands, its owners are destroyed, and nothing before the check raises again
 typedrecordstest              | keep        | -                     | the record constructions the typed interpreter builds as typed objects, and the field accesses each lowers to
 typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
+objectadmissiontest           | keep        | -                     | typed objects in a loaded chunk: a program for each object rule that keeps it, and one change that breaks it is refused
 typedtest                     | keep        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make

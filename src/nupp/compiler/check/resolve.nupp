@@ -917,7 +917,7 @@ export function install(c: state.Checker): nil
                 return result
             elseif identity == "types.range" or identity == "types.len" then
                 -- Two bounds over a base, which is the shape almost every constraint
-                -- has. It resolves here rather than through the comptime worker for the
+                -- has. It resolves here rather than through a type function for the
                 -- same reason `nonExhaustive` does: everything it needs is written at
                 -- the call, so a round trip would only move where the error is
                 -- reported.
@@ -2229,6 +2229,8 @@ export function install(c: state.Checker): nil
             if definition and valid then
                 if written == "nosuspend" then
                     value = qualifyType(application, value, "noYield", written)
+                elseif written == "nogc" then
+                    value = qualifyType(application, value, "noGc", written)
                 elseif written == "sendable" then
                     value = qualifyType(application, value, "sendable", written)
                 elseif written == "unsafe" then

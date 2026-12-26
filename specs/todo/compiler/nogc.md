@@ -114,9 +114,12 @@ goes:
 
 Only the `CALLT` handler and what it calls decode `d`.
 
-**No signature changes.** `ENTER`, `parameterClass`, `resultClass` and
-`guestreload.sameConvention` stay as they are. A hot reload may change whether a
-body builds a fresh result without changing how it is called.
+**The signature names the object.** A function that answers a fresh record, or takes
+one as an argument, has a second body for typed calls, and its `ENTER` and typed pool
+say which values are objects and what fields each has
+([objects in a signature](core-interpreter.md#objects-in-a-signature)). A reload
+compares them, so it refuses a body that changed whether its result is an object or
+what the object holds.
 
 #### The frame
 
@@ -209,7 +212,9 @@ Each side proves only its own half:
 - **The callee** uses `NEW.RESULT` when the allocation leaves only through the
   result. That holds for every code.
 
-The verifier gets one new slot kind, `ref.result`:
+The verifier gets two new slot kinds. `ref.param` is an object lent as an argument: it
+can be read, written and lent again, and never returned or stored. `ref.result` is a
+result being built:
 
 - `NEW.RESULT` makes one, and so does a call with code 3.
 - It can be returned, read, passed to a call that doesn't keep it, or stored in
@@ -378,7 +383,7 @@ graph TD
   - [x] `nogc-frame-growth` Grow frame storage by pages (R3)
     - A function that builds more than one page of frame objects keeps every object at its address and gives the pages back when it returns, by an in-process test that counts mapped pages across 1,000 calls.
     - An array in frame storage that grows past a page keeps its elements, and collecting at every allocation finds the references in every page, each by an in-process test.
-  - [ ] `nogc-destinations` Build a fresh result in the caller's storage (R2)
+  - [x] `nogc-destinations` Build a fresh result in the caller's storage (R2)
     - Door: one-way: the calling convention and the image format gain a result destination.
     - One compiled function returns its value into the caller's frame and onto the collected heap, by an in-process test that reads the class of each result.
     - 100,000 calls with code 2 in a loop leave both stacks at the depth they had before it, and a frame object the loop's function built while a region was open is still intact.

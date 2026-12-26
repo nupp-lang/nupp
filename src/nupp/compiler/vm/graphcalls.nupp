@@ -1467,8 +1467,8 @@ export function coremodule(name: string): string
 end
 
 --- The module a worker's instance starts in place of the program's entry
---- (native/corebridge/worker.h): `nupp.core.guestshim` starts it, and it
---- registers the image's modules by name as the entry does.
+--- (native/corebridge/worker.h): `nupp.compiler.backend.arm64.guestentry` starts it,
+--- and it registers the image's modules by name as the entry does.
 export const WORKER_ENTRY = "nupp.runtime.workerentry"
 
 export function coremodulenames(name: string): {string}

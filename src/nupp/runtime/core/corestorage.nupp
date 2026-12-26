@@ -132,6 +132,10 @@ export const BOOLEAN: uint64 = 13ULL
 -- The object tag with a null address cannot be a stored guest value.
 export const READ_ERROR: uint64 = 0x7ffd000000000000ULL
 
+-- An infinity's bits without their sign, shifted out at the top: a NaN's are
+-- above them.
+const INFINITY_BITS: uint64 = 0xffe0000000000000ULL
+
 -- A block kind is BLOCK plus a width below BLOCK: an element of that many
 -- bytes, read as a view of them and written by copying them, as a struct in
 -- C layout is. A struct's instance is one, and an array of structs holds
@@ -541,6 +545,36 @@ export function newstorage(h: heap.Heap*, kind: uint64, n: uint64): uint64
     end
 end
 
+-- Storage over the `n` elements of `kind` at `base`, memory a C pointer names
+-- and something else owns, or zero on backing refusal. Its descriptor is its
+-- own; the bytes are never released, resized or kept alive by it.
+export function newforeign(h: heap.Heap*, kind: uint64, n: uint64, base: uint64): uint64
+    local width = elementwidth(kind)
+    if width == 0ULL or n > MAX_STORAGE_BYTES // width then
+        return 0ULL
+    end
+    @unsafe do
+        local o = collector.allocate(h, heap.KIND_CORE_STORAGE, 0ULL)
+        o.auxPtr = 0ULL
+        local words = (native.sizeOf<storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
+        local address = backing.wordBackingTake(h, words)
+        if address == 0ULL then
+            return 0ULL
+        end
+        local d = native.pointer(address) as storage.Storage*
+        storage.clear(d)
+        d.base = base
+        d.len = n * width
+        d.cap = n * width
+        d.kind = kind
+        d.mode = storage.FOREIGN
+        o.auxPtr = address
+        collector.initialized(h, o)
+
+        return native.address(o as voidptr)
+    end
+end
+
 export function newbuffer(h: heap.Heap*, capacity: uint64): uint64
     @unsafe do
         local o = collector.allocate(h, heap.KIND_CORE_STORAGE, 0ULL)
@@ -606,6 +640,10 @@ export function releasestorage(o: heap.Header*): uint64
                 attempt = attempt + 1ULL
             end
             return storage.INVALID
+        elseif d.mode == storage.FOREIGN then
+            backing.wordBackingRelease(address)
+            o.auxPtr = 0ULL
+            return storage.OK
         elseif d.mode ~= storage.POOLED or d.role ~= storage.GENERIC then
             return storage.INVALID
         end
@@ -667,9 +705,11 @@ local function widen(bits: uint64): uint64
     local exponent = (bits >> 23ULL) & 0xffULL
     local fraction = bits & 0x7fffffULL
     if exponent == 0xffULL then
-        return sign | 0x7ff0000000000000ULL | (fraction << 29ULL)
-    end
-    if exponent == 0ULL then
+        if fraction ~= 0ULL then
+            return values.QNAN
+        end
+        return sign | 0x7ff0000000000000ULL
+    elseif exponent == 0ULL then
         if fraction == 0ULL then
             return sign
         end
@@ -752,7 +792,10 @@ export function loadelement(h: heap.Heap*, kind: uint64, base: uint64, index: ui
         end
         local b = native.load64(at, offset)
         if kind == FLOAT64 then
-            if b == READ_ERROR then
+            -- Any bytes can be here. A quiet NaN's payload would be read as a
+            -- value's tag, and so would a signaling one's once arithmetic
+            -- quiets it.
+            if b << 1ULL > INFINITY_BITS then
                 return values.QNAN
             end
 

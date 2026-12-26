@@ -55,10 +55,12 @@ migration is the package: the tool runs over one, and a dependency keeps
 its own edition until its owner moves it.
 
 The old edition is edition 1 and the new one is edition 2. A manifest
-without the key is edition 1 until the old edition is deleted, and edition
-2 after. Once the pinned seed reads a manifest without the key as edition
-2, the key, the checker's edition switch and the migration tool are
-deleted, and the compiler has one language again.
+without the key is edition 1 when it is a `nupp.lua` and edition 2 when it
+is a `package.nupp`, so an edition 1 `package.nupp` says `edition = 1`. A
+seed that reads `package.nupp` therefore needs no later release to read one
+without the key: once every manifest is a `package.nupp`, the key, the
+checker's edition switch and the migration tool are deleted, and the
+compiler has one language again.
 
 ### Index base in lowering
 
@@ -186,10 +188,14 @@ run on this host". The new seed release fixes that for every host in
 
 `nupp.lua` is a Lua program that returns a table, and
 `src/nupp/tools/build/manifest.nupp` validates what it returns. `package.nupp`
-replaces it with one `Manifest` literal checked against a record type the
-build owns and evaluated by comptime, so a manifest reads no files, no
-clock and no environment. The record type is the build's closed list of
-keys, which is where an unknown key is refused today.
+replaces it with one `Manifest` literal checked against the record type and
+closed key lists the build owns, which is where an unknown key is refused
+today. The compiler has to know the configuration before it has a checking
+environment to run comptime in, so `src/nupp/compiler/packagemanifest.nupp`
+evaluates the literal from the syntax tree: literals, tables, joined
+strings and `const` names above the `return`. It calls nothing, so a
+manifest reads no files, no clock and no environment, and an error is
+reported at the key it concerns.
 
 The file is named for what it is, a package's manifest, and its presence
 marks the package root. It is data, not build logic: a name like
@@ -338,11 +344,13 @@ graph TD
     - `nupp fixpoint --runtime core` passes from the new pin on Linux and
       macOS.
 - [ ] `edition-manifest` Replace `nupp.lua` with `package.nupp` (**PHASE**)
-  - [ ] `edition-manifest-record` Check manifests against a record type (R6)
+  - [x] `edition-manifest-record` Check manifests against a record type (R6)
     - Door: one-way: `package.nupp` and its `Manifest` record become the project file format.
-    - The build reads `package.nupp` by comptime evaluation against the
-      `Manifest` record, and an unknown key, a wrong type or a file read
-      reports the key's path.
+    - The build reads `package.nupp` as one `Manifest` literal, and an unknown
+      key, a wrong type or a call that would read a file reports the key's path
+      and position.
+    - A `package.nupp` without `edition` is edition 2, and a `nupp.lua` without
+      it is edition 1.
     - `nupp init` writes `package.nupp`.
   - [ ] `edition-manifest-generated` Generate `nupp.lua` for the pinned seed
     - Every package in the repository has a `package.nupp`, and its `nupp.lua`
