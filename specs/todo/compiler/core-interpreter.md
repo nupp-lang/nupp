@@ -507,6 +507,10 @@ integer slot any other opcode writes holds no start, so the generated table
 names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
 
+A function that lands errors goes on after the instruction that failed, whose
+result slot then holds no object. So a function with typed objects may not be one,
+until the check follows both ways out of such an instruction.
+
 Owned objects and spans are refused until they have such rules. Typed code
 does not become the default before `interp-hostile-images` is done.
 

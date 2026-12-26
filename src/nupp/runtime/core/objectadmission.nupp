@@ -834,7 +834,9 @@ local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targe
 end
 
 -- Whether function `owner` of artifact `d`, whose functions join the catalog from
--- `first`, keeps the rules.
+-- `first`, keeps the rules. One that lands errors goes on after the instruction that
+-- failed (nupp.runtime.core.guestlanding), whose result then holds no object, so it may
+-- have none.
 local function admits(d: voidptr, owner: uint64, first: uint64): boolean
     local fn = catalog.functionRecord(d, owner)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
@@ -846,6 +848,9 @@ local function admits(d: voidptr, owner: uint64, first: uint64): boolean
     end
     if objectCount(signature) == 0ULL and not handles(d, code, size, first) then
         return true
+    end
+    if native.load64(fn, native.fieldOffset<catalog.Function>("lands")) ~= 0ULL then
+        return false
     end
     -- Only a function ENTER opens gets here.
     local entry = signedAt(d, code)
