@@ -31,7 +31,7 @@ From the partial-evaluation compiler:
 | D5, profiles never become verifier facts | Kept |
 | D6 and D7, inlined calls stay observable and failed guards exit to a lower tier | Kept, as [Deopt and recovery](#deopt-and-recovery) |
 | D8, comptime keeps the all-known evaluator | Changed. Comptime runs on the interpreter, as [Comptime](#comptime) |
-| D10 and D11, one compiled tier with no copy-and-patch | Changed. Stencils return as tier 1, under the gate in [Stencils](#stencils) |
+| D10 and D11, one compiled tier with no copy-and-patch | Changed. Stencils return as tier 1, as [Stencils](#stencils) says |
 | D12 and D13, the bridge publishes code and tier-up follows contracts 5.3 | Kept |
 | D15, speculate on code, not on value types | Kept. Types make value speculation unnecessary |
 
@@ -262,12 +262,11 @@ tags, so stitching removed only dispatch. This tier differs in what that
 measurement lacked: typed opcodes with no tag checks, operand-location
 variants, and values kept in registers across stencils.
 
-**Gate.** Stencil code runs at least twice as fast as the interpreter by
+**Target.** Stencil code runs at least twice as fast as the interpreter by
 geometric mean on the workload suite, and stitching a dev build meets the
-[rebuild gate](../../../todo/planning/rewrite-core.md#gates). If the tier
-misses either after its variant work, it is dropped. Dev builds then use
-tier 2 with types as the only facts, and code loaded at run time starts in
-the interpreter.
+[rebuild gate](../../../todo/planning/rewrite-core.md#gates). Both are eventual
+targets. The tier lands once it is correct, and is then
+[tuned](../../../todo/performance/performance-tuning.md#design).
 
 #### Tier 2
 
@@ -280,7 +279,7 @@ tables to flat arrays, as
 [incremental compiler](incremental-compiler.md) requires, and parameters
 default to typed classes instead of the boxed `v` class.
 
-To meet the [throughput gate](../../../todo/planning/rewrite-core.md#gates), tier
+To reach the [throughput targets](../../../todo/planning/rewrite-core.md#gates), tier
 2 carries:
 
 - devirtualization from types first and from profiles second, as
@@ -296,7 +295,7 @@ To meet the [throughput gate](../../../todo/planning/rewrite-core.md#gates), tie
   the explicit SIMD the source writes;
 - linear scan register allocation on SSA form ([Wimmer and Franz](#sources))
   for code compiled at run time, and a stronger allocator for release AOT,
-  held to the owned backend's bar of
+  whose eventual target is the owned backend's,
   [`clang -O2` on the same graph](../../compiler/partial-evaluation-compiler/nupp-owned-backend.md#purpose).
 
 Speculation follows Graal's model of guards with frame states

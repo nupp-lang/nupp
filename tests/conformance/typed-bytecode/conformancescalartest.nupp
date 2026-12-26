@@ -743,6 +743,61 @@ return last(9223372036854775807)
     INTERPRETER
 )
 
+-- Each operand is a local the lowering unboxes, and each result is above the
+-- largest int64 or passes through a word that is.
+for _, word in ipairs({
+    {
+        opcode = "WADD.I64",
+        title = "sum",
+        op = "+",
+        a = "9223372036854775807ULL",
+        b = "1ULL",
+        text = "9223372036854775808"
+    },
+    {
+        opcode = "WSUB.I64",
+        title = "difference",
+        op = "-",
+        a = "9223372036854775808ULL",
+        b = "1ULL",
+        text = "9223372036854775807"
+    },
+    {
+        opcode = "WMUL.I64",
+        title = "product",
+        op = "*",
+        a = "3689348814741910322ULL",
+        b = "5ULL",
+        text = "18446744073709551610"
+    }
+}) do
+    conformance.case(
+        "typed-bytecode#typed-opcodes",
+        word.opcode .. " a uint64 " .. word.title .. " wraps rather than traps",
+        function(): nil
+            lowersTo(
+                word.opcode,
+                (
+                    [[
+local function words(): string
+    local a: uint64 = %s
+    local b: uint64 = %s
+    local out = ""
+    for _ = 1, 1 do
+        out = tostring(a %s b)
+    end
+    return out
+end
+return words()
+]]
+                ):format(word.a, word.b, word.op),
+                word.text
+            )
+        end,
+        INTERPRETER
+    )
+end
+
 conformance.case("typed-bytecode#typed-opcodes", "SADD.I64 is declared beside the trapping and wrapping sums", function(): nil
     -- No source operation lowers to it until the explicit saturating
     -- operations of the language core's Arithmetic and conversion

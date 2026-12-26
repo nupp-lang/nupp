@@ -78,6 +78,10 @@ boundary:
 - liveness counts a call as reading `a` and its arguments and defining the
   slots its results land in.
 
+A typed call (`CALLT`) names a function of the image in its `fn` operand. Each
+class's arguments, and its results after them, are consecutive from the slot
+the call names for that class, inside that window.
+
 Until the memory and element handlers fix their operands, those rules read
 them by class and order:
 
@@ -392,6 +396,33 @@ local function callee(fn: Function, item: Decoded, entry: pool.Entry, image: Ima
     end
 
     return found as Signature
+end
+
+-- Checks the typed call `item` (`CALLT`) of function `id`: a function of the
+-- image whose parameters and results, each class's consecutive from the slot
+-- its operand names, are inside the caller's windows. Its values follow the
+-- callee.
+local function typedCall(fn: Function, item: Decoded, windows: Windows, image: Image?, id: integer): nil
+    if image == nil then
+        refuse(fn, item.at, item.opcode.name .. " calls outside an image")
+    end
+    local target = (image as Image).functions[id + 1]
+    if target == nil or target.signature == nil then
+        refuse(fn, item.at, ("calls function %d, which has no typed signature here"):format(id))
+    end
+    local signature = target.signature as Signature
+    for place, class in ipairs({"v", "i", "f", "x"}) do
+        local first = operand(item, place) + (class == "v" and 1 or 0)
+        for _, classes in ipairs({signature.params, signature.results}) do
+            local slot = first
+            for _, wanted in ipairs(classes) do
+                if wanted == class then
+                    slotOperand(fn, item.at, windows, class, slot, place)
+                    slot += 1
+                end
+            end
+        end
+    end
 end
 
 -- The roles of the opcodes that call.
@@ -837,6 +868,8 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
             if CALLS[opcode.role] then
                 call(fn, item, entry, image)
             end
+        elseif class == "fn" then
+            typedCall(fn, item, windows, image, value)
         elseif class ~= "n" then
             refuse(fn, item.at, ("operand %d has class %s, which no slot or constant has"):format(index, class))
         end

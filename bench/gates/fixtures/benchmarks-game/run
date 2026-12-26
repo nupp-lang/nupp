@@ -14,6 +14,8 @@ A version whose output differs stops the run.
 RESULT is the `benchmarks-game` result the performance gates read:
 `benchmarks[]` of `name`, `size` and `runs`, where `runs.nupp`, `runs.rust` and
 `runs.hotspot` each list one series of iteration times, in seconds, per process.
+`instructions` holds each process's counts under the same names, as
+bench/gates/fixtures/counters.py reads them.
 
 `--digests` runs each version once at the timed sizes, checks that all three
 agree, and prints the lines of expected/digests.
@@ -37,6 +39,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
+sys.path.insert(0, str(HERE.parent))
+
+import counters  # noqa: E402
+
 GAME = ROOT / "bench/benchmarks-game"
 IMPLEMENTATIONS = ("nupp", "rust", "hotspot")
 
@@ -138,15 +144,16 @@ def build(implementations):
 
 
 def run(command, name, size, iterations, output, source):
-    """Runs one process and returns its iteration times."""
+    """Runs one process and returns its iteration times and its counts."""
     args = [*command, name, str(size), str(iterations), str(output)]
     if source is not None:
         args.append(str(source))
-    completed = subprocess.run(args, capture_output=True, text=True)
+    counts = Path(f"{output}.counts")
+    completed = subprocess.run([*counters.prefix(counts), *args], capture_output=True, text=True)
     if completed.returncode != 0:
         fail(f"{' '.join(args)} failed:\n{completed.stderr}")
 
-    return [float(line) for line in completed.stdout.split()]
+    return [float(line) for line in completed.stdout.split()], counters.read(counts)
 
 
 def inputs(names, size_of, digests, scratch, fasta, check):
@@ -207,19 +214,21 @@ def main():
         if want is None and not recording:
             fail(f"no expected output for {name} at size {size}; record it with --digests")
         runs = {implementation: [] for implementation in implementations}
+        instructions = {implementation: [] for implementation in implementations}
         for process in range(processes):
             # Interleaved, so a drift in the machine reaches every version alike.
             for implementation in implementations:
                 output = scratch / f"{name}.{implementation}.out"
-                times = run(commands[implementation], name, size, iterations, output, sources.get(name))
+                times, counts = run(commands[implementation], name, size, iterations, output, sources.get(name))
                 got = sha256(output)
                 if want is None:
                     want = got
                 if got != want:
                     fail(f"{implementation} {name} at size {size} wrote a different output ({output})")
                 runs[implementation].append(times)
+                instructions[implementation].append(counts)
                 note(f"{name} {implementation} process {process + 1}: {min(times):.4f} s fastest")
-        benchmarks.append({"name": name, "size": size, "runs": runs})
+        benchmarks.append({"name": name, "size": size, "runs": runs, "instructions": instructions})
         lines.append(f"{name:<20}{size:<10}{want}")
 
     if recording:

@@ -15,21 +15,28 @@ both answer a fixed request set with byte-identical responses. Then:
 
 wrk2 corrects its latency histogram for coordinated omission, and
 `requests.lua` prints it as `[value, count]` rows in microseconds, which the
-gate merges across runs. `--quick` is a smoke run: 20-second runs, two of each.
+gate merges across runs. Each configuration's `instructions` holds each
+server process's counts, as bench/gates/fixtures/counters.py reads them; how
+many requests a process served is in `summaries`. `--quick` is a smoke run: 20-second runs, two of each.
 Every server binds 127.0.0.1 only and is stopped before the next starts.
 """
 
 import argparse
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
+sys.path.insert(0, str(HERE.parent))
+
+import counters  # noqa: E402
 #: The Nupp server serves this many connections at once (ACCEPTORS there).
 CONNECTIONS = 64
 THREADS = 2
@@ -60,8 +67,12 @@ def build():
 class Server:
     """One server process on an ephemeral loopback port."""
 
-    def __init__(self, command):
-        self.process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    def __init__(self, command, counts=None):
+        # Its own process group, since a counter stands between it and here.
+        prefix = counters.prefix(counts) if counts else []
+        self.process = subprocess.Popen(
+            [*prefix, *command], stdout=subprocess.PIPE, text=True, start_new_session=True
+        )
         line = self.process.stdout.readline().split()
         if len(line) != 2 or line[0] != "listening":
             self.stop()
@@ -69,11 +80,14 @@ class Server:
         self.port = int(line[1])
 
     def stop(self):
-        self.process.terminate()
+        # An interrupt ends the server, and its counter outlives it to write.
         try:
+            os.killpg(self.process.pid, signal.SIGINT)
             self.process.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            self.process.kill()
+            os.killpg(self.process.pid, signal.SIGKILL)
+            self.process.wait()
+        except ProcessLookupError:
             self.process.wait()
 
 
@@ -150,8 +164,10 @@ def check(servers):
 
 
 def load(wrk, command, rate, seconds, seed):
-    """One wrk2 run against a fresh server: its histogram rows and summary."""
-    server = Server(command)
+    """One wrk2 run against a fresh server: its histogram rows, summary and counts."""
+    scratch = tempfile.TemporaryDirectory()
+    counts = Path(scratch.name) / "counts"
+    server = Server(command, counts)
     try:
         output = subprocess.run(
             [
@@ -172,6 +188,8 @@ def load(wrk, command, rate, seconds, seed):
         ).stdout
     finally:
         server.stop()
+        measured = counters.read(counts)
+        scratch.cleanup()
     rows = None
     summary = None
     for line in output.splitlines():
@@ -183,7 +201,7 @@ def load(wrk, command, rate, seconds, seed):
     if rows is None or summary is None:
         sys.exit("server fixture: wrk2 printed no histogram\n" + output)
 
-    return rows, summary
+    return rows, summary, measured
 
 
 def percentile(rows, fraction):
@@ -213,7 +231,7 @@ def main():
     check(servers)
     wrk = str(Path(toolchain("loadgen")) / "bin/wrk")
 
-    _, saturated = load(wrk, servers["rust"], SATURATION_RATE, saturation_seconds, 0)
+    _, saturated, _ = load(wrk, servers["rust"], SATURATION_RATE, saturation_seconds, 0)
     saturation = saturated["requests"] / saturated["seconds"]
     print(f"server fixture: rust saturates at {saturation:.0f} requests/s", file=sys.stderr)
 
@@ -222,11 +240,13 @@ def main():
         rate = max(1, int(saturation * fraction))
         runs = {"nupp": [], "rust": []}
         summaries = {"nupp": [], "rust": []}
+        instructions = {"nupp": [], "rust": []}
         for run in range(options.runs):
             for implementation in ("rust", "nupp"):
-                rows, summary = load(wrk, servers[implementation], rate, seconds, run + 1)
+                rows, summary, counts = load(wrk, servers[implementation], rate, seconds, run + 1)
                 runs[implementation].append(rows)
                 summaries[implementation].append(summary)
+                instructions[implementation].append(counts)
                 print(
                     f"server fixture: {name} {implementation} run {run + 1}: "
                     f"p50 {percentile(rows, 0.5)} us, p99 {percentile(rows, 0.99)} us, "
@@ -234,7 +254,9 @@ def main():
                     f"{summary['socketErrors']} socket and {summary['statusErrors']} status errors",
                     file=sys.stderr,
                 )
-        configurations.append({"name": name, "rate": rate, "runs": runs, "summaries": summaries})
+        configurations.append(
+            {"name": name, "rate": rate, "runs": runs, "summaries": summaries, "instructions": instructions}
+        )
 
     result = {
         "unit": "us",

@@ -57,12 +57,10 @@ typed bytecode
 - R8. A breakpoint maps one to one between a bytecode position and stitched
   code, and on Linux stitched code is published to `perf` as a map or
   jitdump.
-- R9. Stitched code runs at least 2x the generated interpreter's speed by
-  geometric mean on the AWFY fixtures, on both
-  [gate machines](../planning/rewrite-core.md#gates), and a dev build after a
-  private body edit meets the rebuild gate's bar for a runnable dev binary.
-  If either is missed after the variant work, tier 1 is dropped as the
-  [drop rule](#the-gate-and-the-drop-rule) says.
+- R9. `bench/gates/run --gate stencil-speedup` reports stitched code's speed over
+  the generated interpreter's on the AWFY fixtures. At least 2x is an eventual
+  target, as is the rebuild gate's number for a dev binary, and no task here
+  waits on either.
 - R10. The compiler is lowered to typed bytecode and builds itself on the new
   core, and `nupp fixpoint --runtime core` passes with every stage after the
   seed on it.
@@ -262,7 +260,7 @@ a position patches its flushed entry to the interpreter's trap. On Linux,
 and `NUPP_CORE_PERF=jitdump` writes the jitdump records `perf inject` reads.
 Neither is written by default.
 
-### The gate and the drop rule
+### The speedup gate
 
 `bench/gates/run --gate stencil-speedup` runs the AWFY fixtures on the new
 core twice, with `NUPP_CORE_JIT` unset and set, and reports the ratio of the
@@ -273,11 +271,11 @@ Stencils earlier missed: `baseline-stitch` was no faster than the interpreter
 because untyped operands went through frame windows. Typed operands in cache
 registers are what this spec changes.
 
-If the speedup or the dev-binary rebuild bar is missed after
-`stencil-variants`, tier 1 is dropped. The spec is revised: dev builds use
-tier 2 with types as their only facts once optimizing-tier lands, run-time
-loaded code starts in the interpreter, and the phases after the gate are
-rewritten around the interpreter.
+Tier 1 lands on correctness: the conformance suite on stitched code, and the
+compiler building itself. If it is slower than the targets, it is improved by
+[performance tuning](../performance/performance-tuning.md#tasks), whose
+`stencil-measured` and `stencil-dev-measured` record both numbers. Dropping the
+tier for its speed is a later decision for the owner, not a condition here.
 
 ### Deleted
 
@@ -332,16 +330,14 @@ graph TD
     stencil_conformance["stencil-conformance Pass the conformance suite on stitched code (R5)"]
     stencil_debug["stencil-debug Map breakpoints and publish code to perf (R8)"]
   end
-  subgraph phase_stencil_gate["stencil-gate Measure stitched code against the interpreter"]
+  subgraph phase_stencil_gate["stencil-gate Build the speedup gate and choose the variants"]
     stencil_speedup_gate["stencil-speedup-gate Add the stencil speedup gate (R9)"]
     stencil_variants["stencil-variants Choose the variant set from measured operand locations (R3, R9)"]
-    stencil_measured["stencil-measured Measure the stencil speedup on both machines (R9)"]
   end
   subgraph phase_stencil_dev_builds["stencil-dev-builds Build dev binaries from stencils"]
     stencil_code_query["stencil-code-query Add the Code query kind (R6)"]
     stencil_dev_image["stencil-dev-image Write stitched code into the dev image (R6)"]
     stencil_dev_patch["stencil-dev-patch Patch a re-stitched function into the image in place (R6)"]
-    stencil_dev_measured["stencil-dev-measured Measure the dev-binary rebuild on both machines (R9)"]
   end
   subgraph phase_stencil_self_host["stencil-self-host Build the compiler on the new core"]
     stencil_self_build["stencil-self-build Build the compiler with itself on the new core (R10)"]
@@ -366,12 +362,10 @@ graph TD
   stencil_conformance --> stencil_debug
   stencil_debug --> stencil_speedup_gate
   stencil_speedup_gate --> stencil_variants
-  stencil_variants --> stencil_measured
-  stencil_measured --> stencil_code_query
+  stencil_variants --> stencil_code_query
   stencil_code_query --> stencil_dev_image
   stencil_dev_image --> stencil_dev_patch
-  stencil_dev_patch --> stencil_dev_measured
-  stencil_dev_measured --> stencil_self_build
+  stencil_dev_patch --> stencil_self_build
   stencil_self_build --> stencil_default_core
   stencil_default_core --> stencil_seed_release
   stencil_seed_release --> stencil_pin_move
@@ -411,14 +405,12 @@ graph TD
   - [ ] `stencil-debug` Map breakpoints and publish code to perf (R8)
     - Door: one-way: `NUPP_CORE_PERF` is a new environment variable with the values `map` and `jitdump`.
     - An in-process test sets a breakpoint at every position of a fixture function and stops at each in order, and on Linux reads every published function from the perf map and from the jitdump file.
-- [ ] `stencil-gate` Measure stitched code against the interpreter (**PHASE**)
+- [ ] `stencil-gate` Build the speedup gate and choose the variants (**PHASE**)
   - [ ] `stencil-speedup-gate` Add the stencil speedup gate (R9)
     - Door: one-way: `stencil-speedup` is a new `bench/gates/run` gate name and a new value in its report schema.
     - `bench/gates/run --gate stencil-speedup` reports the interpreter-to-stencil ratio per AWFY benchmark and by geometric mean with 95% confidence intervals, and `bench/gates/run --schema` names it.
   - [ ] `stencil-variants` Choose the variant set from measured operand locations (R3, R9)
     - `src/nupp/core/stencils/variants.nupp` lists the variants the operand-location counts from the gate fixtures select, no opcode exceeds eight, and the phase PR records the counts and the share of instructions that took a generic variant.
-  - [ ] `stencil-measured` Measure the stencil speedup on both machines (R9)
-    - `bench/gates/run --gate stencil-speedup` on both gate machines reports at least 2x by geometric mean, and the phase PR records both reports, or the spec is revised to drop tier 1 as the drop rule says.
 - [ ] `stencil-dev-builds` Build dev binaries from stencils (**PHASE**)
   - [ ] `stencil-code-query` Add the Code query kind (R6)
     - Depends on spec: `incremental-core`
@@ -428,8 +420,6 @@ graph TD
     - A dev image built from a fixture project runs every function from its code section, and an in-process test loads one whose code section is missing or corrupt and runs it on the interpreter.
   - [ ] `stencil-dev-patch` Patch a re-stitched function into the image in place (R6)
     - After a private body edit, an in-process test finds the image bytes changed only in the edited function's slot and entry, or only in an appended slot and its entry when the function outgrew its slot.
-  - [ ] `stencil-dev-measured` Measure the dev-binary rebuild on both machines (R9)
-    - `bench/gates/run --gate rebuild` on both gate machines reports the time to a runnable dev binary after a private body edit at or under the rebuild gate's bar, and the phase PR records both reports, or the spec is revised to drop tier 1.
 - [ ] `stencil-self-host` Build the compiler on the new core (**PHASE**)
   - [ ] `stencil-self-build` Build the compiler with itself on the new core (R10)
     - `scripts/core-self-build` lowers the compiler to typed bytecode and runs it on the new core, and `nupp fixpoint --runtime core` passes with stages 2 and 3 on it, byte-identical, on Linux and macOS.

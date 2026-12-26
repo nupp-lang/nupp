@@ -458,6 +458,14 @@ function M.customaryOperators(): nil
     testAssert.eq(#parser.parse("f(|| -> 1)", "tight.nupp").errors, 0, "|| still opens a short function")
 end
 
+function M.aComparisonInBracketsOpensNoTypeArguments(): nil
+    -- The `>` is past the bracket around the `<`, so the two are comparisons.
+    for _, source in ipairs({"f((a) < (b | c))\nf(d > (e))", "f(a < b)\nf(d > (e))", "x = {a < b, d > (e)}\n"}) do
+        testAssert.eq(#parser.parse(source, "compared.nupp").errors, 0, source)
+    end
+    testAssert.eq(#parser.parse("f<{[string]: function(a): (b, c)}>(d)", "generic.nupp").errors, 0)
+end
+
 function M.shortFunctions(): nil
     testAssert.eq(exprDump("|a, b| -> a + b"), "(shortfn | (param a) , (param b) | -> (binop (name a) + (name b)))")
     testAssert.eq(exprDump("x -> x * 2", LUA), "(shortfn (param x) -> (binop (name x) * (number 2)))")
