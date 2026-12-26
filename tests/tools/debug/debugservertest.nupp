@@ -150,7 +150,9 @@ function M.noAnswerIsTooLarge(): nil
     for index = 1, 200 do
         local variables: {any} = {}
         for number = 1, 30 do
-            variables[number] = {name = "variable" .. tostring(number), type = ("T"):rep(300), value = written.object(1)}
+            variables[
+                number
+            ] = {name = "variable" .. tostring(number), type = ("T"):rep(300), value = written.object(1)}
         end
         records[index] = written.frame(("f"):rep(400), ("p"):rep(400), index, variables)
     end
@@ -329,6 +331,7 @@ function M.aCompilersToolBecomesItsCommandLine(): nil
     for _, tool in ipairs(toolset.all()) do
         tools[tool.name] = tool
     end
+
     local function line(name: string, input: any): string
         local request, problem = toolset.request(tools[name], input)
         test(request ~= nil, problem)
@@ -341,7 +344,12 @@ function M.aCompilersToolBecomesItsCommandLine(): nil
     test.eq(line("reference", {forCode = "NUPP2004"}), "reference --json --for=NUPP2004")
     test.eq(line("inspect", {file = "a.nupp", line = 12, column = 8}), "lsp inspect --json -- a.nupp 12 8")
     test.eq(
-        line("references", {file = "a.nupp", line = 1, column = 2, includeDeclaration = true}),
+        line("references", {
+            file = "a.nupp",
+            line = 1,
+            column = 2,
+            includeDeclaration = true
+        }),
         "lsp references --json --include-declaration -- a.nupp 1 2"
     )
     test.eq(toolset.request(tools.reference, {output = "x"}), nil)

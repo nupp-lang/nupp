@@ -77,10 +77,7 @@ end
 
 -- Whether `count` rows of `words` words at offset `at` lie in a block of `bytes`.
 local function holds(bytes: uint64, at: uint64, count: uint64, words: uint64): boolean
-    return count <= COUNT_BOUND
-        and at % 8ULL == 0ULL
-        and at <= bytes
-        and count * words * 8ULL <= bytes - at
+    return count <= COUNT_BOUND and at % 8ULL == 0ULL and at <= bytes and count * words * 8ULL <= bytes - at
 end
 
 -- Whether offset `at` names a string of the `bytes` at `block`, or none.
@@ -105,7 +102,9 @@ local function placed(block: uint64, bytes: uint64, row: uint64): boolean
     elseif place == IS_CONSTANT then
         return at >= CONSTANT_NIL
             and at <= CONSTANT_STRING
-            and (at ~= CONSTANT_STRING or word(row, RANGE_VALUE) ~= 0ULL and named(block, bytes, word(row, RANGE_VALUE)))
+            and (
+                at ~= CONSTANT_STRING or word(row, RANGE_VALUE) ~= 0ULL and named(block, bytes, word(row, RANGE_VALUE))
+            )
     end
 
     return place == UNAVAILABLE

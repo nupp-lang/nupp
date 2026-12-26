@@ -714,10 +714,10 @@ export function recoverEntry(ctx: voidptr): uint64
         -- A program run with --debug reports the error here if nothing in it
         -- takes it, while every frame still holds what it had. One a message
         -- handler answered was reported when it was raised.
-        if not closing and not answered and value ~= native.load64(
-            services,
-            native.fieldOffset<guestscope.Services>("workerCancellation")
-        ) then
+        if not closing
+            and not answered
+            and value ~= native.load64(services, native.fieldOffset<guestscope.Services>("workerCancellation"))
+        then
             failurereport.record(ctx, value, failedOwner, failedIndex, located)
         end
         local own: uint64 = 0ULL

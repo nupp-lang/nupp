@@ -67,7 +67,9 @@ local function startRun(host: any, request: any, executable: string?): (any, any
     if timeout <= 0 then
         return nil, operations.refuse("bad-timeout", "a timeout is a number of seconds above 0")
     end
-    local job, problem = require("nupp.tools.debug.launch").start(
+    local job, problem = require(
+        "nupp.tools.debug.launch"
+    ).start(
         host.store,
         {program = request.program, args = request.args, test = request.test},
         timeout * MILLISECONDS,
@@ -269,7 +271,9 @@ local record List
         local store = host.store
         local rows: {any} = {}
         for index, item in ipairs(store:list()) do
-            rows[index] = {
+            rows[
+                index
+            ] = {
                 run = item.name,
                 what = item.test ~= nil and "test " .. item.test or tostring(item.program),
                 status = store:status(item),
@@ -284,14 +288,9 @@ local record List
         else
             for _, row in ipairs(rows) do
                 io.write(
-                    ("%s  %s  %-11s  %d failures  %s%s\n"):format(
-                        row.run,
-                        row.startedAt,
-                        row.status,
-                        row.failures,
-                        row.what,
-                        row.keep and "  (kept)" or ""
-                    )
+                    (
+                        "%s  %s  %-11s  %d failures  %s%s\n"
+                    ):format(row.run, row.startedAt, row.status, row.failures, row.what, row.keep and "  (kept)" or "")
                 )
             end
         end

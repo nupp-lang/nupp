@@ -460,15 +460,17 @@ end
 local function runDebugged(directory: string, options: any, asJson: boolean): integer
     local config = require("nupp.tools.build.manifest").load(directory)
     if config ~= nil and config.test ~= nil and config.test.argv ~= nil then
-        return usageError("--debug needs the bundled test runner: use `nupp debug run` on this project's own test program")
+        return usageError(
+            "--debug needs the bundled test runner: use `nupp debug run` on this project's own test program"
+        )
     end
     local named: string? = nil
     for _, argument in ipairs(options.arguments) do
         named = named or argument:match("^%-%-case=(.*)$")
     end
-    local session, problem = require("nupp.tools.debug.session").begin(directory, {
-        test = named or "(every one asked for)"
-    }, true)
+    local session, problem = require(
+        "nupp.tools.debug.session"
+    ).begin(directory, {test = named or "(every one asked for)"}, true)
     if session == nil then
         io.stderr:write("nupp: " .. tostring(problem) .. "\n")
         return 1

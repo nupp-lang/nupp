@@ -13,6 +13,7 @@ cdef function nuppreportend(size: uint64): int64
 
 --- The most bytes of a report, and of the writer's own tables after it.
 export const REPORT_BYTES: uint64 = 4194304ULL
+
 export const WORK_BYTES: uint64 = 1048576ULL
 
 --- Reports failures from now on to files in the folder the `count` bytes at

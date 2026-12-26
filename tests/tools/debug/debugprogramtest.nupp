@@ -92,6 +92,7 @@ function M.aFailureIsReadAsItWasRaised(): nil
         test.contains(reply.failures[1].error.text, "score 6 is below 10")
         test.contains(reply.output, "caught false\nclosed first\n")
         local at = reply.failures[1].at
+
         local function value(path: string): any
             local answer = operations.state(host, {at = at, path = path})
             test(answer.ok, answer.error and answer.error.message)
@@ -149,22 +150,32 @@ function M.eachEndingHasItsStatus(): nil
         test.eq(reply.exitCode, 3)
         test.eq(#reply.failures, 0)
     end)
-    run("local first, second = ...\nprint(first)\nerror(second)\n", function(_: any, reply: any): nil
-        test.eq(reply.status, "failed", reply.output)
-        test.contains(reply.output, "one")
-    end, nil, {"one", "two"})
+    run(
+        "local first, second = ...\nprint(first)\nerror(second)\n",
+        function(_: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.output, "one")
+        end,
+        nil,
+        {"one", "two"}
+    )
 end
 
 function M.aProgramOutOfTimeIsStopped(): nil
-    run("while true do\nend\n", function(_: any, reply: any, job: any): nil
-        test.eq(reply.status, "timedout")
-        test(processcalls.signal(job.run.process, 0) ~= 0, "its process is gone")
-    end, 5000)
+    run(
+        "while true do\nend\n",
+        function(_: any, reply: any, job: any): nil
+            test.eq(reply.status, "timedout")
+            test(processcalls.signal(job.run.process, 0) ~= 0, "its process is gone")
+        end,
+        5000
+    )
 end
 
 -- Where nothing in the program takes an error, however it travels, it is one failure.
 function M.anErrorThroughACoroutineIsOneFailure(): nil
-    run([==[
+    run(
+        [==[
 local function inner(depth: integer): nil
     if depth == 0 then
         error("deep")
@@ -180,49 +191,57 @@ local step = coroutine.wrap(function(): nil
     inner(2)
 end)
 step()
-]==], function(host: any, reply: any): nil
-        test.eq(reply.status, "failed", reply.output)
-        test.eq(#reply.failures, 1)
-        test.contains(reply.failures[1].error.text, "deep")
-        local stack = operations.state(host, {at = reply.failures[1].at})
-        test.eq(stack.frames[1].variables[1].value.value, "0")
-        test(stack.framesTotal >= 5, "the frames that resumed it are there")
-    end)
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1)
+            test.contains(reply.failures[1].error.text, "deep")
+            local stack = operations.state(host, {at = reply.failures[1].at})
+            test.eq(stack.frames[1].variables[1].value.value, "0")
+            test(stack.framesTotal >= 5, "the frames that resumed it are there")
+        end
+    )
 end
 
 function M.aStackThatOverflowedIsCutInTheMiddle(): nil
-    run([==[
+    run(
+        [==[
 local function deeper(depth: integer): integer
     return deeper(depth + 1) + 1
 end
 print(deeper(0))
-]==], function(host: any, reply: any): nil
-        test.eq(reply.status, "failed", reply.output)
-        local skipped = false
-        for index = 0, 255 do
-            local answer = operations.state(host, {at = reply.failures[1].at, frame = index})
-            if answer.ok and answer.frames[1].framesSkipped ~= nil then
-                skipped = true
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            local skipped = false
+            for index = 0, 255 do
+                local answer = operations.state(host, {at = reply.failures[1].at, frame = index})
+                if answer.ok and answer.frames[1].framesSkipped ~= nil then
+                    skipped = true
+                end
             end
+            test(skipped, "the report says how many frames it left out")
         end
-        test(skipped, "the report says how many frames it left out")
-    end)
+    )
 end
 
 -- What an error object does when it is printed is the program's, and no part of this.
 function M.aReportRunsNothingOfTheErrors(): nil
-    run([==[
+    run(
+        [==[
 local metatable = setmetatable
 error(metatable({code = 7}, {__tostring = function(): string
     error("raised by __tostring")
 end}))
-]==], function(host: any, reply: any): nil
-        test(#reply.failures >= 1, reply.output)
-        local shown = reply.failures[1].error
-        test.eq(shown.items[1].key, "code")
-        test.eq(shown.items[1].value.value, "7")
-        test(host ~= nil)
-    end)
+]==],
+        function(host: any, reply: any): nil
+            test(#reply.failures >= 1, reply.output)
+            local shown = reply.failures[1].error
+            test.eq(shown.items[1].key, "code")
+            test.eq(shown.items[1].value.value, "7")
+            test(host ~= nil)
+        end
+    )
 end
 
 return M

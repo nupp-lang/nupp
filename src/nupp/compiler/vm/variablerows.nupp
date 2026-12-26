@@ -17,7 +17,10 @@ Nothing is noted unless `useDebug` or `request` turned it on.
 local metatable = require("nupp.internal.metatable")
 
 --- A place in source.
-export type Place = {line: integer, column: integer}
+export type Place = {
+    line: integer,
+    column: integer
+}
 
 --- A variable of a function: its name and type as source writes them, what
 --- declares it, and the places it is in scope between.
@@ -35,22 +38,41 @@ export type Variable = {
 
 --- What a variable holds: the value `value`, the constant in `constant`, or
 --- neither, where the graph kept nothing of it.
-export type Holding = {value: integer?, constant: {value: any}?}
+export type Holding = {
+    value: integer?,
+    constant: {value: any}?
+}
 
 --- What happens after a block's first `at` operations: variable `variable` is
 --- given `holding`, or, with no variable, value `stale` stops being what it was,
 --- because an operation reused its storage.
-export type Event = {at: integer, variable: integer?, holding: Holding?, stale: integer?}
+export type Event = {
+    at: integer,
+    variable: integer?,
+    holding: Holding?,
+    stale: integer?
+}
 
 --- A block's variables: what each holds as it starts, by variable, and its
 --- events in order. A variable absent from `entry` isn't declared there.
-export type Block = {entry: {[integer]: Holding}, events: {Event}}
+export type Block = {
+    entry: {[integer]: Holding},
+    events: {Event}
+}
 
 --- A field of a declared record or struct.
-export type Field = {name: string, type: string, withheld: boolean}
+export type Field = {
+    name: string,
+    type: string,
+    withheld: boolean
+}
 
 --- A declared record or struct.
-export type Class = {name: string, line: integer, fields: {Field}}
+export type Class = {
+    name: string,
+    line: integer,
+    fields: {Field}
+}
 
 --- A graph's variables, by block, and the places its statements start.
 export type Rows = {
@@ -104,7 +126,12 @@ export type Bindings = {
 --- variable, after the first `at` operations of `block`, the variables that are
 --- the source's, by the evaluator's numbers, and where its statements start.
 export record Log
-    writes: {{variable: integer, binding: any, block: integer, at: integer}}
+    writes: {{
+        variable: integer,
+        binding: any,
+        block: integer,
+        at: integer
+    }}
     variables: {[integer]: Variable}
     captures: {Variable}
     statements: {[string]: boolean}
@@ -139,6 +166,7 @@ local function sameHolding(a: Holding, b: Holding): boolean
     local left, right = x.value, y.value
 
     -- NaN is the same constant as itself, and 1 isn't 1.0.
+
     return math.type(left) == math.type(right) and (left == right or left ~= left and right ~= right)
 end
 

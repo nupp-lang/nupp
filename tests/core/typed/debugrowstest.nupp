@@ -76,10 +76,9 @@ local function codeOf(chunk: string): {string}
         local record = HEADER + word(chunk, HEADER + RECORDS * 8) + owner * RECORD_WORDS * 8
         local code = HEADER + word(chunk, record + CODE * 8)
         local count = word(chunk, record + COUNT * 8)
-        functions[owner + 1] = tostring(word(chunk, record + VALUES * 8)) .. ":" .. chunk:sub(
-            code + 1,
-            code + count * INSTRUCTION_BYTES
-        )
+        functions[
+            owner + 1
+        ] = tostring(word(chunk, record + VALUES * 8)) .. ":" .. chunk:sub(code + 1, code + count * INSTRUCTION_BYTES)
     end
 
     return functions
@@ -146,6 +145,7 @@ end
 function M.rowsThatDoNotHoldAreRefused(): nil
     local bytes = chunkOf(PROGRAM, false, true) as string
     local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+
     local function changed(at: integer, value: string): any
         return (load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
     end

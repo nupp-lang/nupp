@@ -149,7 +149,10 @@ export const STATE = answer("The stack at a moment, or one value.", {
                 ["function"] = {type = "string"},
                 at = {type = "string"},
                 column = {type = "integer"},
-                coroutine = {type = "integer", description = "How many resumes out from the failing coroutine it runs."},
+                coroutine = {
+                    type = "integer",
+                    description = "How many resumes out from the failing coroutine it runs."
+                },
                 source = {
                     type = "array",
                     description = "The lines around it, as they were when the program ran.",

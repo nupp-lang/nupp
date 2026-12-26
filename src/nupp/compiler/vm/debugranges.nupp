@@ -27,15 +27,27 @@ export type Where = {
 
 --- One run of instructions, from `first` up to `last`, and where the variable is
 --- in it. Instructions count from 0.
-export type Range = {first: integer, last: integer, where: Where}
+export type Range = {
+    first: integer,
+    last: integer,
+    where: Where
+}
 
 --- A variable and its ranges, in order.
-export type Variable = {declared: variablerows.Variable, ranges: {Range}}
+export type Variable = {
+    declared: variablerows.Variable,
+    ranges: {Range}
+}
 
 --- A block as the lowering emitted it: its instructions from `first` to
 --- `last`, counted from 1, and by operation the last instruction of it and what
 --- comes before it.
-export type Emitted = {id: integer, first: integer, last: integer, stops: {[integer]: integer}}
+export type Emitted = {
+    id: integer,
+    first: integer,
+    last: integer,
+    stops: {[integer]: integer}
+}
 
 --- What `ranges` reads of a function.
 export type Lowered = {
@@ -94,15 +106,27 @@ local function same(a: Where, b: Where): boolean
 end
 
 -- The slots each opcode writes: its operand's place and the window it is in.
-local function writers(): function(string): {{operand: integer, kind: string}}
-    local found: {[string]: {{operand: integer, kind: string}}} = {}
+local function writers(): function(string): {{
+    operand: integer,
+    kind: string
+}}
+    local found: {[string]: {{
+        operand: integer,
+        kind: string
+    }}} = {}
 
-    return function(name: string): {{operand: integer, kind: string}}
+    return function(name: string): {{
+        operand: integer,
+        kind: string
+    }}
         local known = found[name]
         if known ~= nil then
             return known
         end
-        local out: {{operand: integer, kind: string}} = {}
+        local out: {{
+            operand: integer,
+            kind: string
+        }} = {}
         for index, field in ipairs(bytecode.describe(name).fields) do
             if field.mode == "def" and WINDOWS[field.class] ~= nil then
                 out[#out + 1] = {operand = index + 1, kind = WINDOWS[field.class] as string}
@@ -122,7 +146,9 @@ export function ranges(lowered: Lowered): {Variable}
     for index, declared in ipairs(rows.variables) do
         out[index] = {declared = declared, ranges = {}}
         if declared.capture ~= nil then
-            out[index].ranges[
+            out[
+                index
+            ].ranges[
                 1
             ] = {first = 0, last = #instructions, where = {kind = "capture", at = declared.capture as integer}}
         end
@@ -278,13 +304,16 @@ end
 
 --- For each instruction, the line and column it came from, and whether it is
 --- the first of a statement.
-export function positions(
-    g: any,
-    rows: variablerows.Rows,
-    places: {integer},
-    count: integer
-): {{line: integer, column: integer, statement: boolean}}
-    local out: {{line: integer, column: integer, statement: boolean}} = {}
+export function positions(g: any, rows: variablerows.Rows, places: {integer}, count: integer): {{
+    line: integer,
+    column: integer,
+    statement: boolean
+}}
+    local out: {{
+        line: integer,
+        column: integer,
+        statement: boolean
+    }} = {}
     local line, column = -1, -1
     for index = 1, count do
         local at = g.positions[places[index] or 0]

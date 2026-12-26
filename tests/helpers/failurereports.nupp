@@ -13,7 +13,11 @@ const IMMEDIATE = 0x7fff << 48
 const PAYLOAD = 0xffffffffffff
 
 --- The state and word a value is written as.
-export type Encoded = {state: integer, word: integer?, text: string?}
+export type Encoded = {
+    state: integer,
+    word: integer?,
+    text: string?
+}
 
 export function word(value: integer): string
     local bytes: {string} = {}
@@ -53,7 +57,11 @@ local function record_(tag: integer, body: string): string
 end
 
 --- A frame at `path`:`line`, and its variables' records after it.
-export function frame(name: string, path: string, line: integer, variables: {{name: string, type: string, value: Encoded}}): string
+export function frame(name: string, path: string, line: integer, variables: {{
+    name: string,
+    type: string,
+    value: Encoded
+}}): string
     local parts = {record_(1, word(0) .. word(0) .. word(line | 1 << 32) .. text(name) .. text(path))}
     for _, variable in ipairs(variables) do
         parts[#parts + 1] = record_(2, word(1) .. text(variable.name) .. text(variable.type) .. encoded(variable.value))
@@ -69,13 +77,10 @@ end
 
 --- A table, object `id`: its class or "", its elements, and its other entries as keys
 --- and values by turns. `counts` says how many of each there were, when some are cut.
-export function table_(
-    id: integer,
-    class: string,
-    elements: {Encoded},
-    entries: {Encoded},
-    counts: {elements: integer, entries: integer}?
-): string
+export function table_(id: integer, class: string, elements: {Encoded}, entries: {Encoded}, counts: {
+    elements: integer,
+    entries: integer
+}?): string
     local parts = {
         word(OBJECT | id),
         word(2),

@@ -28,7 +28,11 @@ local variablerows = require("nupp.compiler.vm.variablerows")
 export type Function = {
     name: string,
     path: string,
-    positions: {{line: integer, column: integer, statement: boolean}},
+    positions: {{
+        line: integer,
+        column: integer,
+        statement: boolean
+    }},
     variables: {debugranges.Variable}
 }
 
@@ -68,7 +72,9 @@ const CONSTANT_FLOAT: integer = 5
 const CONSTANT_STRING: integer = 6
 
 --- Those words by name, which guestartifact holds the core's to.
-export const constants: {[string]: integer} = {
+export const constants: {
+    [string]: integer
+} = {
     DEBUG_FORMAT = DEBUG_FORMAT,
     DEBUG_HEADER_WORDS = DEBUG_HEADER_WORDS,
     DEBUG_FUNCTION_WORDS = DEBUG_FUNCTION_WORDS,
@@ -100,13 +106,11 @@ export const constants: {[string]: integer} = {
 
 const WORD_BYTES = 8
 
-const KINDS: {[string]: integer} = {
-    ["local"] = LOCAL,
-    parameter = PARAMETER,
-    capture = CAPTURE
-}
+const KINDS: {[string]: integer} = {["local"] = LOCAL, parameter = PARAMETER, capture = CAPTURE}
 
-const PLACES: {[string]: integer} = {
+const PLACES: {
+    [string]: integer
+} = {
     value = IN_VALUE,
     integer = IN_INTEGER,
     float = IN_FLOAT,
@@ -215,9 +219,7 @@ export function block(functions: {any}, classes: {variablerows.Class}): string?
             words[row + 4] = offset(positions)
             for at, position in ipairs(held.positions) do
                 local column = math.min(position.column, COLUMN_LAST) as integer
-                words[
-                    positions + at
-                ] = position.line | column << COLUMN_SHIFT | (position.statement and STATEMENT or 0)
+                words[positions + at] = position.line | column << COLUMN_SHIFT | (position.statement and STATEMENT or 0)
             end
             local listed: {debugranges.Variable} = {}
             for _, variable in ipairs(held.variables) do

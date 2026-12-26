@@ -60,7 +60,9 @@ local function fit(
     }
 end
 
-const STACK_FITS: {Fit} = {
+const STACK_FITS: {
+    Fit
+} = {
     fit(32, 64, 2, 1, 16, 512),
     fit(24, 48, 2, 1, 8, 256),
     fit(16, 32, 1, 1, 8, 128),
@@ -72,7 +74,9 @@ const STACK_FITS: {Fit} = {
     fit(1, 4, 0, 0, 0, 32)
 }
 
-const VALUE_FITS: {view.Limits} = {
+const VALUE_FITS: {
+    view.Limits
+} = {
     {depth = 2, entries = 64, text = 4096},
     {depth = 2, entries = 32, text = 1024},
     {depth = 1, entries = 64, text = 256},
@@ -84,7 +88,12 @@ const VALUE_FITS: {view.Limits} = {
 }
 
 -- What an overview shows of each failure, by the same rule.
-const OVERVIEW_FITS: {{failures: integer, frames: integer, text: integer, output: integer}} = {
+const OVERVIEW_FITS: {{
+    failures: integer,
+    frames: integer,
+    text: integer,
+    output: integer
+}} = {
     {failures = 16, frames = 6, text = 1024, output = 4096},
     {failures = 16, frames = 4, text = 256, output = 2048},
     {failures = 16, frames = 2, text = 128, output = 1024},
@@ -154,11 +163,9 @@ local function sourceLines(store: runs.Store, run: runs.Run, frame: reports.Fram
         if number > frame.line + around then
             break
         elseif number >= frame.line - around then
-            lines[#lines + 1] = {
-                line = number,
-                text = content:sub(1, LINE_KEPT),
-                here = number == frame.line and true or nil
-            }
+            lines[
+                #lines + 1
+            ] = {line = number, text = content:sub(1, LINE_KEPT), here = number == frame.line and true or nil}
         end
     end
 
@@ -175,7 +182,14 @@ local function readReport(path: string): (reports.Report?, string?)
 end
 
 -- What `overview` says of the failure `number`.
-local function failure(name: string, number: integer, path: string, level: view.Level, frames: integer, text: integer): any
+local function failure(
+    name: string,
+    number: integer,
+    path: string,
+    level: view.Level,
+    frames: integer,
+    text: integer
+): any
     local at = name .. "@" .. tostring(number)
     local report, problem = readReport(path)
     if report == nil then
@@ -190,7 +204,11 @@ local function failure(name: string, number: integer, path: string, level: view.
 
     return {
         at = at,
-        error = view.show(report, report.error, level, {depth = 1, entries = 8, text = text}),
+        error = view.show(report, report.error, level, {
+            depth = 1,
+            entries = 8,
+            text = text
+        }),
         position = count > 0 and frameAt(report.frames[1]) or nil,
         frames = shown,
         framesLeft = count > frames and count - frames or nil
@@ -225,11 +243,12 @@ local function outputTail(path: string, kept: integer): string?
     return text
 end
 
-local function overviewOf(
-    host: Host,
-    run: runs.Run,
-    shown: {failures: integer, frames: integer, text: integer, output: integer}
-): any
+local function overviewOf(host: Host, run: runs.Run, shown: {
+    failures: integer,
+    frames: integer,
+    text: integer,
+    output: integer
+}): any
     local store = host.store
     local level = disclosure.level(run, host.policy)
     local values = level == "values"
@@ -313,7 +332,9 @@ local function frameReply(
     local variables: {any} = {}
     for position = 1, math.min(#frame.variables, shown.variables) do
         local variable = frame.variables[position]
-        variables[position] = {
+        variables[
+            position
+        ] = {
             name = view.name(variable.name),
             kind = variable.kind,
             declared = view.name(variable.type),

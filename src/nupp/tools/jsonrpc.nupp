@@ -12,6 +12,7 @@ export const PARSE_ERROR: integer = -32700
 
 --- It is JSON, and not a request or notification.
 export const INVALID_REQUEST: integer = -32600
+
 export const METHOD_NOT_FOUND: integer = -32601
 export const INVALID_PARAMS: integer = -32602
 export const INTERNAL_ERROR: integer = -32603
@@ -28,8 +29,9 @@ export function malformed(code: integer, message: string): Malformed
     return {malformed = true, code = code, message = message}
 end
 
---- The message `body` holds, or a `Malformed` that says what is wrong with the `what` it
---- came as. Everything from a client is untrusted, so only its outline is held to here.
+--- The message `body` holds, or a `Malformed` that says what is wrong with the `what`
+--- it came as. Everything from a client is untrusted, so only its outline is held to
+--- here.
 export function decode(body: string, what: string): any
     local message, invalid = json.decodevalue(body, json.NULL)
     if invalid ~= nil then

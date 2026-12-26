@@ -44,11 +44,7 @@ local function sources(): {Source}
     local lsp = require("nupp.tools.cli.lsp").commandType
 
     return {
-        {
-            command = require("nupp.tools.cli.check").commandType,
-            path = {"check"},
-            fields = {"target", "deny", "files"}
-        },
+        {command = require("nupp.tools.cli.check").commandType, path = {"check"}, fields = {"target", "deny", "files"}},
         {command = require("nupp.tools.cli.explain").commandType, path = {"explain"}, fields = {"list", "code"}},
         {
             command = require("nupp.tools.cli.reference").commandType,
@@ -63,13 +59,9 @@ local function sources(): {Source}
 end
 
 -- The JSON type of what a field holds, by its conversion.
-const TYPES: {[string]: string} = {
-    boolean = "boolean",
-    integer = "integer",
-    number = "number",
-    string = "string",
-    choice = "string"
-}
+const TYPES: {
+    [string]: string
+} = {boolean = "boolean", integer = "integer", number = "number", string = "string", choice = "string"}
 
 -- Positions are text to the command line, which refuses what isn't a number itself.
 const NUMBERED: {[string]: boolean} = {line = true, column = true}

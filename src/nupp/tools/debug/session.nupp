@@ -25,6 +25,7 @@ export record Session
 
     --- The run this made, or nil when a launcher made it and ends it.
     store: runs.Store?
+
     run: runs.Run?
 
     --- What tells a process this command starts to report here.
@@ -45,12 +46,9 @@ export record Session
         local count = #store:reports(run.name)
         if count > 0 then
             io.stderr:write(
-                ("nupp: saved %d failure%s as %s. See the first with: nupp debug state %s@1 --disclose=values\n"):format(
-                    count,
-                    count == 1 and "" or "s",
-                    run.name,
-                    run.name
-                )
+                (
+                    "nupp: saved %d failure%s as %s. See the first with: nupp debug state %s@1 --disclose=values\n"
+                ):format(count, count == 1 and "" or "s", run.name, run.name)
             )
         end
 

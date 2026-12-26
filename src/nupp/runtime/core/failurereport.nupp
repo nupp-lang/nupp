@@ -525,7 +525,14 @@ local function putElement(w: Writer*, kind: uint64, base: uint64, index: uint64)
     local at = native.pointer(base)
     if kind == tables.PACKED_BOOLEAN or kind == corestorage.BOOLEAN then
         put(w, STATE_VALUE)
-        put(w, native.chooseWord(native.word(native.load8(at, native.index(index))) & 255ULL ~= 0ULL, values.TRUE, values.FALSE))
+        put(
+            w,
+            native.chooseWord(
+                native.word(native.load8(at, native.index(index))) & 255ULL ~= 0ULL,
+                values.TRUE,
+                values.FALSE
+            )
+        )
         return
     elseif kind == corestorage.FLOAT64 then
         put(w, STATE_FLOAT)
@@ -550,7 +557,9 @@ local function putElement(w: Writer*, kind: uint64, base: uint64, index: uint64)
     elseif kind == corestorage.INT32 then
         put(
             w,
-            ((native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL) ~ 0x80000000ULL) - 0x80000000ULL
+            (
+                (native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL) ~ 0x80000000ULL
+            ) - 0x80000000ULL
         )
     else
         put(w, native.load64(at, native.index(index * 8ULL)))
@@ -1087,11 +1096,7 @@ local function putFrames(w: Writer*, ctx: voidptr, total: uint64, owner: uint64,
                 if index ~= 0ULL then
                     putFrame(w, resume - 1ULL, resume ~= 0ULL)
                 else
-                    putFrame(
-                        w,
-                        pc,
-                        located and word(w.frame, native.fieldOffset<frames.Frame>("functionId")) == owner
-                    )
+                    putFrame(w, pc, located and word(w.frame, native.fieldOffset<frames.Frame>("functionId")) == owner)
                 end
             elseif index == FRAMES_KEPT and room(w, 24ULL) then
                 local start = open(w, RECORD_GAP)
@@ -1146,11 +1151,7 @@ local function prepare(w: Writer*): nil
             if base ~= before then
                 local block = catalog.descriptorDebug(native.pointer(base))
                 if block ~= 0ULL then
-                    local more = debugrows.withheld(
-                        block,
-                        w.work + NAMES_AT + w.names * 8ULL,
-                        NAMES_ROOM - w.names
-                    )
+                    local more = debugrows.withheld(block, w.work + NAMES_AT + w.names * 8ULL, NAMES_ROOM - w.names)
                     if more > NAMES_ROOM - w.names then
                         w.everything = 1ULL
                         w.names = NAMES_ROOM
@@ -1190,24 +1191,7 @@ export function record(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, l
     if not hostreports.active() then
         return
     end
-    local state = Writer(
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL,
-        0ULL
-    )
+    local state = Writer(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local w = state as Writer*
         w.heap = guestscope.guestHeap(ctx)
@@ -1257,12 +1241,7 @@ export function start(ctx: voidptr, folder: uint64, marks: uint64): uint64
     local path, listed = strings.header(folder), strings.header(marks)
     if path ~= 0ULL and listed ~= 0ULL and strings.length(listed) >= 24ULL then
         answer = native.word(
-            hostreports.start(
-                strings.bytes(path),
-                strings.length(path),
-                strings.bytes(listed),
-                strings.length(listed)
-            )
+            hostreports.start(strings.bytes(path), strings.length(path), strings.bytes(listed), strings.length(listed))
         )
     end
     @unsafe do

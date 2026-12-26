@@ -24,6 +24,7 @@ export type Entry = {
 --- Something a value names. `lost` is one the report had no room for.
 export type Object = {
     kind: "string" | "table" | "function" | "cell" | "integer" | "storage" | "thread" | "other" | "withheld",
+
     --- A string's bytes as far as they are kept, and how many there were.
     text: string?,
     length: integer?,
@@ -115,11 +116,9 @@ const REFERENCE = 0x7ffd
 const IMMEDIATE = 0x7fff
 const PAYLOAD: integer = 0xffffffffffff
 const PAYLOAD_SIGN: integer = 0x800000000000
-const VARIABLE_KINDS: {[integer]: "local" | "parameter" | "capture"} = {
-    [1] = "local",
-    [2] = "parameter",
-    [3] = "capture"
-}
+const VARIABLE_KINDS: {
+    [integer]: "local" | "parameter" | "capture"
+} = {[1] = "local", [2] = "parameter", [3] = "capture"}
 
 -- The number binary64 `bits` stand for.
 local function floatOf(bits: integer): number

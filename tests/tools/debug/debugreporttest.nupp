@@ -45,12 +45,9 @@ function M.readsFramesVariablesAndObjects(): nil
 end
 
 function M.everyNumberComesBackAsItWas(): nil
-    local cases: {{number, integer}} = {
-        {1.5, 0x3ff8000000000000},
-        {-0.1, 0xbfb999999999999a},
-        {5e-324, 1},
-        {1e308, 0x7fe1ccf385ebc8a0}
-    }
+    local cases: {
+        {number, integer}
+    } = {{1.5, 0x3ff8000000000000}, {-0.1, 0xbfb999999999999a}, {5e-324, 1}, {1e308, 0x7fe1ccf385ebc8a0}}
     for _, case in ipairs(cases) do
         local report = reports.decode(written.report({state = 5, word = case[2]}, 0, {}))
         test.eq(report.error.value, case[1])
@@ -138,6 +135,7 @@ function M.aDamagedReportIsRefused(): nil
     end
     -- A small generator, so a failure repeats.
     local seed: integer = 20261226
+
     local function pick(limit: integer): integer
         seed = (seed * 1103515245 + 12345) & 0x7fffffff
 

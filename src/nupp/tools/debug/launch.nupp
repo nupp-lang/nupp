@@ -119,6 +119,7 @@ export record Job
 
     --- When the program is stopped, in `os.monotonic` milliseconds.
     deadline: number
+
     @private written: number = 0.0
     @private stopped: runs.Status?
     @private endedAt: number?

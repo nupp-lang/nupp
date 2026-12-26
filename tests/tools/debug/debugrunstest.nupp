@@ -163,7 +163,8 @@ function M.everySecretOfTheLibraryIsWithheld(): nil
     test(found >= 5, "the library has such fields")
 end
 
--- However the text is cut up, no secret is in what comes out, and the rest is as it was.
+-- However the text is cut up, no secret is in what comes out, and the rest is as it
+-- was.
 function M.aSecretCutInTwoIsHidden(): nil
     local values = {"k-12345678-more", "k-12345678"}
     local text = "a k-12345678 b k-12345678-more k-1234567 end k-12345678"
@@ -174,7 +175,11 @@ function M.aSecretCutInTwoIsHidden(): nil
             out[#out + 1] = hider:feed(text:sub(at, at + size - 1), false)
         end
         out[#out + 1] = hider:feed("", true)
-        test.eq(table.concat(out), "a [withheld] b [withheld] k-1234567 end [withheld]", "in pieces of " .. tostring(size))
+        test.eq(
+            table.concat(out),
+            "a [withheld] b [withheld] k-1234567 end [withheld]",
+            "in pieces of " .. tostring(size)
+        )
     end
 end
 

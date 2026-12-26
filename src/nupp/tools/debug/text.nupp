@@ -10,9 +10,11 @@ local function failure(item: any, into: {string}): nil
     end
     into[#into + 1] = "  " .. item.at .. ": " .. view.line(item.error)
     for _, frame in ipairs(item.frames) do
-        into[#into + 1] = "    #" .. tostring(frame.frame) .. " " .. frame["function"] .. (
-            frame.at ~= nil and " at " .. frame.at or ""
-        )
+        into[
+            #into + 1
+        ] = "    #" .. tostring(
+            frame.frame
+        ) .. " " .. frame["function"] .. (frame.at ~= nil and " at " .. frame.at or "")
     end
     if item.framesLeft ~= nil then
         into[#into + 1] = "    ... " .. tostring(item.framesLeft) .. " more"
@@ -21,9 +23,10 @@ end
 
 local function runLines(reply: any, into: {string}): nil
     local what = reply.test ~= nil and "test " .. reply.test or tostring(reply.program)
-    local ended = reply.exitCode ~= nil and reply.status ~= "passed" and " (exit status " .. tostring(
-        reply.exitCode
-    ) .. ")" or ""
+    local ended = reply.exitCode ~= nil
+        and reply.status ~= "passed"
+        and " (exit status " .. tostring(reply.exitCode) .. ")"
+        or ""
     local lasted = reply.durationMs ~= nil and " in " .. tostring(reply.durationMs) .. " ms" or ""
     into[#into + 1] = reply.run .. ": " .. what .. " " .. reply.status .. ended .. lasted
     for _, item in ipairs(reply.failures) do
@@ -40,9 +43,9 @@ end
 local function stackLines(reply: any, into: {string}): nil
     into[#into + 1] = reply.at .. ": " .. view.line(reply.error)
     for _, frame in ipairs(reply.frames) do
-        into[#into + 1] = "#" .. tostring(frame.frame) .. " " .. frame["function"] .. (
-            frame.at ~= nil and " at " .. frame.at or ""
-        )
+        into[
+            #into + 1
+        ] = "#" .. tostring(frame.frame) .. " " .. frame["function"] .. (frame.at ~= nil and " at " .. frame.at or "")
         for _, source in ipairs(frame.source or {}) do
             into[#into + 1] = (source.here and "  > " or "    ") .. tostring(source.line) .. "  " .. source.text
         end

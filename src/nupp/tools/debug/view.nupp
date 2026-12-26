@@ -25,6 +25,7 @@ export interface Shown
 
     --- Where a function is.
     at: string?
+
     items: {Item}?
 
     --- How many of its entries aren't shown, and why.
@@ -128,13 +129,7 @@ local function entryCount(object: reports.Object): integer
 end
 
 --- What `value` is, as far as `limits` go. `after` skips that many of its own entries.
-export function show(
-    report: reports.Report,
-    value: reports.Value,
-    level: Level,
-    limits: Limits,
-    after: integer?
-): Shown
+export function show(report: reports.Report, value: reports.Value, level: Level, limits: Limits, after: integer?): Shown
     local held, object = reports.resolve(report, value)
     if held.kind == "withheld" or object ~= nil and object.kind == "withheld" then
         return {type = "unknown", missing = "withheld"}
@@ -188,7 +183,9 @@ export function show(
     local items: {Item} = {}
     for index = skipped + 1, last do
         if index <= #elements then
-            items[#items + 1] = {
+            items[
+                #items + 1
+            ] = {
                 key = values and "[" .. tostring(index) .. "]" or nil,
                 value = show(report, elements[index], level, inner)
             }
@@ -211,7 +208,11 @@ export function show(
     end
     local left = shown.size - last
     if left > 0 then
-        shown.more = {left = left, after = last < kept and last or nil, lost = shown.size > kept and shown.size - kept or nil}
+        shown.more = {
+            left = left,
+            after = last < kept and last or nil,
+            lost = shown.size > kept and shown.size - kept or nil
+        }
     end
 
     return shown
@@ -250,9 +251,9 @@ local function follow(report: reports.Report, value: reports.Value, step: paths.
         end
     end
     if #elements + #entries < entryCount(object) then
-        return nil, "has no such key among the " .. tostring(#elements + #entries) .. " of its " .. tostring(
-            entryCount(object)
-        ) .. " entries the report kept"
+        return nil, "has no such key among the " .. tostring(
+            #elements + #entries
+        ) .. " of its " .. tostring(entryCount(object)) .. " entries the report kept"
     end
 
     return nil, "has no such key"
@@ -320,7 +321,11 @@ export function lines(label: string, shown: Shown, indent: string, into: {string
     end
     if shown.more ~= nil then
         local more = shown.more as More
-        into[#into + 1] = indent .. "  ... " .. tostring(more.left) .. " more" .. (
+        into[
+            #into + 1
+        ] = indent .. "  ... " .. tostring(
+            more.left
+        ) .. " more" .. (
             more.after ~= nil and " (--after " .. tostring(more.after) .. ")" or ", which the report left out"
         )
     end

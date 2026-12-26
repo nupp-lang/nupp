@@ -20,6 +20,7 @@ export record Command
 
     --- What it printed, decoded, once `poll` says it has ended, or nil and why not.
     answer: any = nil
+
     failed: string?
 
     --- Takes what it has printed and answers whether it has ended.

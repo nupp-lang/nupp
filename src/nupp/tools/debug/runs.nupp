@@ -28,7 +28,15 @@ local reporting = require("nupp.tools.debug.reporting")
 --- How a run stands. `passed` and `exited` say what its exit status was with no
 --- failure to report; `interrupted` is one whose starter never said how it ended, and
 --- `ended` the same of a run a person started, which nobody was watching.
-export type Status = "running" | "passed" | "failed" | "exited" | "crashed" | "timedout" | "cancelled" | "interrupted" | "ended"
+export type Status = "running"
+    | "passed"
+    | "failed"
+    | "exited"
+    | "crashed"
+    | "timedout"
+    | "cancelled"
+    | "interrupted"
+    | "ended"
 
 --- What `run.json` holds. Times are milliseconds since 1970.
 export type Run = {
@@ -155,6 +163,7 @@ end
 export record Store
     --- The project, and the folder its runs are in.
     root: string
+
     folder: string
     limits: Limits
     now: function(): number
@@ -335,23 +344,30 @@ export record Store
     --- in a moment is its place here, which no later report changes.
     function reports(self, name: string): {string}
         local folder = fs.join(self:folderOf(name), reporting.REPORTS)
-        local found: {{path: string, at: number, number: integer}} = {}
+        local found: {{
+            path: string,
+            at: number,
+            number: integer
+        }} = {}
         for child, kind in fs.children(folder) do
             local number = tostring(child):match("^%d+%-(%d+)%.report$")
             if kind == "file" and number ~= nil then
                 local path = fs.join(folder, child as string)
                 local info = files.info(path, false)
-                found[#found + 1] = {
-                    path = path,
-                    at = info ~= nil and info.modified or 0.0,
-                    number = tonumber(number) as integer
-                }
+                found[
+                    #found + 1
+                ] = {path = path, at = info ~= nil and info.modified or 0.0, number = tonumber(number) as integer}
             end
         end
-        table.sort(found, function(
-            a: {path: string, at: number, number: integer},
-            b: {path: string, at: number, number: integer}
-        ): boolean
+        table.sort(found, function(a: {
+            path: string,
+            at: number,
+            number: integer
+        }, b: {
+            path: string,
+            at: number,
+            number: integer
+        }): boolean
             if a.at ~= b.at then
                 return a.at < b.at
             elseif a.number ~= b.number then
@@ -403,7 +419,9 @@ export function user(root: string): (Store?, string?)
         return os.getenv(name)
     end)
     if state == nil then
-        return nil, "no folder to keep runs in: " .. (platform == "windows" and "LOCALAPPDATA" or "HOME") .. " is not set"
+        return nil, "no folder to keep runs in: " .. (
+            platform == "windows" and "LOCALAPPDATA" or "HOME"
+        ) .. " is not set"
     end
 
     return open(root, state as string), nil

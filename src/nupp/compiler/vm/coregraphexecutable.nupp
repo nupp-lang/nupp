@@ -1482,9 +1482,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     return {kind = "integer", at = intReg[value] as integer}
                 elseif typedClass[value] == "f" and floatReg[value] ~= nil then
                     return {kind = "float", at = floatReg[value] as integer}
-                elseif typedClass[value] ~= nil or value > g.nparams and staged[value] == nil and slotOf[value] == nil then
+                elseif typedClass[value] ~= nil
+                    or value > g.nparams and staged[value] == nil and slotOf[value] == nil
+                then
                     return nil
                 end
+
                 return {kind = "value", at = physical(value)}
             end
         end

@@ -10,15 +10,9 @@ export type Step = {
     index: number?
 }
 
-const ESCAPES: {[string]: string} = {
-    n = "\n",
-    t = "\t",
-    r = "\r",
-    ["0"] = "\0",
-    ["\\"] = "\\",
-    ["\""] = "\"",
-    ["'"] = "'"
-}
+const ESCAPES: {
+    [string]: string
+} = {n = "\n", t = "\t", r = "\r", ["0"] = "\0", ["\\"] = "\\", ["\""] = "\"", ["'"] = "'"}
 
 -- The string in quotes at `at`, and where what follows it starts.
 local function quoted(text: string, at: integer): (string?, integer)
