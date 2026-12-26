@@ -687,6 +687,10 @@ export record Checker
     --- The type an expression has, with what narrowing knows applied.
     infer: function(node: Node): Type
 
+    --- The types `infer` answers for expressions a statement has already checked and
+    --- names again, so that what checking one does, such as a move, happens once.
+    settledTypes: {[Node]: Type?}
+
     --- The type a plain name currently holds, narrowing included.
     lookupVar: function(name: string): Type?
 
