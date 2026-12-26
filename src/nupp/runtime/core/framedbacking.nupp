@@ -35,8 +35,9 @@ export const LARGE: uint64 = 65536ULL
 const SPARE: uint64 = 16777216ULL
 
 --- The bytes before a table's header: a layout word, the state of the task whose
---- stack it is on, its heap, and a word a restored checkpoint counts in.
-export const PREFIX_BYTES: uint64 = heap.HEADER_BYTES
+--- stack it is on, its heap, and a word a restored checkpoint counts in. As many as a
+--- header (heap.HEADER_BYTES), written out because the C runtime takes only literals.
+export const PREFIX_BYTES: uint64 = 32
 
 export const STATE: int64 = 8
 export const HEAP: int64 = 16
