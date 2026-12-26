@@ -396,15 +396,16 @@ export function offset(borrows value: string | Span<uint8>, n: integer, init: in
 
         return at
     end
-    -- The codepoint holding the byte ends after it, no more than three bytes on.
-    for back = 0, 3 do
+    -- The codepoint holding the byte starts at most three bytes before it and
+    -- ends after it. The earliest is asked first, since a byte inside one also
+    -- decodes on its own, as malformed.
+    for back = 3, 0, -1 do
         local start = at - back
-        if start < 1 then
-            break
-        end
-        local codepoint, nextAt = decode(source, start)
-        if codepoint ~= nil and nextAt > at then
-            return start
+        if start >= 1 then
+            local _, nextAt = decode(source, start)
+            if nextAt > at then
+                return start
+            end
         end
     end
 
