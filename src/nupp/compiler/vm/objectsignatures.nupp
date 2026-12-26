@@ -90,7 +90,7 @@ end
 
 -- What function `id` is taken to give and take; empty when nothing yet.
 local function signatureOf(search: Search, id: integer): typedrecords.Signature
-    return search.signatures[id] or typedrecords.Signature(result = nil, params = {})
+    return search.signatures[id] or typedrecords.Signature(result = nil, params = {}, fills = {})
 end
 
 -- The values of `each` that may hold an object, by value the object's layout, given
@@ -165,6 +165,7 @@ local function proposeFrom(search: Search, id: integer, again: function(id: inte
             local passed = layouts[value]
             if passed ~= nil and target.values[index] ~= nil and given.params[index] == nil then
                 given.params[index], search.signatures[callee] = passed, given
+                given.fills[index] = typedrecords.fillsParameter(target.read, index, passed)
                 again(callee)
             end
         end

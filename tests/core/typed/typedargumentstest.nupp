@@ -354,6 +354,89 @@ return read(5)
     end
 end
 
+-- A constructor is a call that takes the new record, whose fields it writes.
+function M.aConstructorWritesItsCallersRecord(): nil
+    answers(
+        [[
+local record Span
+    first: integer
+    last: integer
+    label: string
+
+    constructor(self, first: integer, count: integer)
+        self.first = first
+        if count > 0 then
+            self.last = first + count - 1
+        else
+            self.last = first
+        end
+        self.label = "from " .. tostring(self.first)
+    end
+end
+
+local function length(span: Span): integer
+    return span.last - span.first + 1
+end
+
+local function read(n: integer): string
+    local total: integer = 0
+    for i = 1, 3 do
+        local span = Span(n, i)
+        total = total + length(span)
+        span.last = 0
+    end
+    local span = Span(n, 4)
+    return span.label .. " " .. tostring(total) .. " " .. tostring(length(span))
+end
+
+return read(5)
+]],
+        "1 1 1 1",
+        "from 5 6 4"
+    )
+end
+
+-- One that leaves a field unwritten on some path, or reads one first, takes a table,
+-- where the field is nil.
+function M.aConstructorThatLeavesAFieldTakesATable(): nil
+    answers(
+        [[
+local record Named
+    id: integer
+    nick: string?
+
+    constructor(self, id: integer)
+        if id > 5 then
+            self.nick = "big"
+        end
+        self.id = id
+    end
+end
+
+local record Early
+    id: integer
+    seen: string
+
+    constructor(self, id: integer)
+        local before: any = self.id
+        self.seen = tostring(before)
+        self.id = id
+    end
+end
+
+local function read(n: integer): string
+    local named = Named(n)
+    local early = Early(n)
+    return tostring(named.nick) .. " " .. tostring(named.id) .. " " .. early.seen .. " " .. tostring(early.id)
+end
+
+return read(5) .. " " .. read(6)
+]],
+        "",
+        "nil 5 nil 5 big 6 nil 6"
+    )
+end
+
 function M.recursionPassesItsParameterOn(): nil
     answers(
         [[

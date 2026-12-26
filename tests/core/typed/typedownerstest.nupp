@@ -296,17 +296,38 @@ local record Handle
     end
 end
 
-local function deeper(pair: Pair, n: integer): integer
-    local handle = Handle(n)
-    local own = Pair(left = n, right = pair.left)
-    return deeper(own, n + 1) + own.right + handle.id
+local function sum(pair: Pair): integer
+    return pair.left + pair.right
 end
 
-local ok = pcall(deeper, Pair(left = 1, right = 2), 1)
-return tostring(ok) .. " " .. tostring(opened > 100) .. " " .. tostring(opened - closed)
+local function guarded(n: integer): integer
+    local handle = Handle(n)
+    local pair = Pair(left = n, right = 1)
+    return sum(pair) + handle.id
+end
+
+-- Calls itself until it is `limit` deep, where the owner's function runs.
+local depth: integer = 0
+local function dig(n: integer, limit: integer): integer
+    depth = n
+    if n == limit then
+        return guarded(1) + 0
+    end
+    return dig(n + 1, limit) + 0
+end
+
+pcall(dig, 1, 0)
+local deepest = depth
+local failed: integer = 0
+for limit = deepest - 4, deepest do
+    if not pcall(dig, 1, limit) then
+        failed = failed + 1
+    end
+end
+return tostring(failed > 0) .. " " .. tostring(opened > 0) .. " " .. tostring(opened - closed)
 ]]
         ),
-        "false true 0"
+        "true true 0"
     )
 end
 

@@ -1774,6 +1774,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 checkedkinds.of(g)
             )
             local registers = typedRegisters(g, classes)
+            local read = typedrecords.reader(g, immediateOperands, typedentries.landsErrors(g))
             if registers == nil then
                 classes = {}
             end
@@ -1783,11 +1784,11 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
             typings[
                 index
             ] = {
-                constructions = constructionsites.of(g),
+                constructions = typedrecords.madeAt(read, constructionsites.of(g)),
                 wraps = checkedkinds.wrapsOf(g),
                 classes = classes,
                 entries = entries,
-                read = typedrecords.reader(g, immediateOperands, typedentries.landsErrors(g)),
+                read = read,
                 callees = {},
                 objects = fits
             }
