@@ -88,6 +88,7 @@ export const TYPED_YIELD_V: uint64 = 182ULL
 export const TYPED_CALLT: uint64 = 186ULL
 export const TYPED_RET_I: uint64 = 187ULL
 export const TYPED_RET_F: uint64 = 188ULL
+export const TYPED_RET_V: uint64 = 189ULL
 export const TYPED_RET_X: uint64 = 190ULL
 export const TYPED_RET_0: uint64 = 191ULL
 export const TYPED_RET_N: uint64 = 192ULL
@@ -484,7 +485,7 @@ export function shape(op: uint64): uint64
         return 0x27000ULL
     elseif op == TYPED_RET_F then
         return 0x2007000ULL
-    elseif op == 189ULL then -- TYPED_RET_V
+    elseif op == TYPED_RET_V then
         return 0x7002ULL
     elseif op == TYPED_RET_X then
         return 0x200007000ULL

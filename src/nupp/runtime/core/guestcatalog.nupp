@@ -172,7 +172,7 @@ const CSIG_CLASSES: uint64 = 3ULL
 export const TYPE_WORDS: uint64 = 3ULL
 const TYPE_KIND: uint64 = 0ULL
 const TYPE_DIGEST: uint64 = 1ULL
-const TYPE_SYMBOL: uint64 = 2ULL
+export const TYPE_SYMBOL: uint64 = 2ULL
 export const TYPED_ROW_WORDS: uint64 = 3ULL
 export const TYPED_POOL: uint64 = 0ULL
 export const TYPED_POOL_COUNT: uint64 = 1ULL
@@ -184,7 +184,7 @@ const CLASS_LAST: uint64 = 4ULL
 -- A pool entry's kind (nupp.core.bytecode.pool.KINDS), from 1: i64, f64,
 -- string, type, function, csig. The ones checked by name are here.
 const POOL_STRING: uint64 = 3ULL
-const POOL_TYPE: uint64 = 4ULL
+export const POOL_TYPE: uint64 = 4ULL
 const POOL_FUNCTION: uint64 = 5ULL
 const POOL_CSIG: uint64 = 6ULL
 -- A type row's kind, from 1: string, table, function, thread and storage,
@@ -1228,6 +1228,37 @@ export function typedRows(c: voidptr): uint64
     end
 
     return descriptorTypedRows(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
+end
+
+-- Word `part` (TYPED_POOL, TYPED_POOL_COUNT or TYPED_LAYOUT) of function
+-- `id`'s typed row, its offsets from `base(c, id)`. 0 when the program
+-- carries no typed rows.
+export function typedWord(c: voidptr, id: uint64, part: uint64): uint64
+    local rows = typedRows(c)
+    if rows == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(rows), native.index((id * TYPED_ROW_WORDS + part) * 8ULL))
+end
+
+-- The address of entry `index` of function `id`'s typed pool, whose words
+-- are its kind and its value, or zero past the pool's end.
+export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
+    if index >= typedWord(c, id, TYPED_POOL_COUNT) then
+        return 0ULL
+    end
+
+    return base(c, id) + typedWord(c, id, TYPED_POOL) + index * POOL_ENTRY_WORDS * 8ULL
+end
+
+-- The address of the type row a typed pool entry of function `id` names by
+-- `typeId`, in the same artifact's table.
+export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
+    local block = descriptorTyped(native.pointer(base(c, id)))
+    local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))
+
+    return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + typeId * TYPE_WORDS) * 8ULL
 end
 
 -- The instruction index of the typed entry of the function whose code is at
