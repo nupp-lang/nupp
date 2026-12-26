@@ -418,7 +418,7 @@ export function dispatch(state: any): {string}
         string
     } = {
         "/* The handler each of the 256 opcodes dispatches to, as the guest shim's",
-        "   table has it (nupp.core.guestshim). Emitted by nupp.compiler.cemit. */",
+        "   table has it (nupp.compiler.backend.arm64.guestentry). Emitted by nupp.compiler.cemit. */",
         "#include \"" .. state.prefixes[handlers.STEP_MODULE] .. ".h\""
     }
     if state.prefixes[handlers.TYPED_STEP_MODULE] ~= nil then

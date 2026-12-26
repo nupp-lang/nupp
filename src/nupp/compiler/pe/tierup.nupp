@@ -151,6 +151,7 @@ local function compileSpan(
     local compiled = graphstage.compile(kit.graphs, code, first, last, options, {
         machine = options.machine,
         windows = kit.windows,
+        darwin = kit.darwin,
         dispatch = kit.dispatch,
         eagerCallSaves = true
     })
