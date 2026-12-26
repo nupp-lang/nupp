@@ -1,0 +1,91 @@
+--[[
+The slots held in cache registers while one function is stitched
+(specs/todo/compiler/stencil-tier.md, "Register convention and variants"). A
+register holds a slot's value, and it is `dirty` while the frame does not have
+that value yet. Integers and references share four registers, floats have two.
+]]
+module nupp.core.stitch.cache
+
+--- What a register holds: a slot, by its class and number, and whether the
+--- frame lacks its value.
+export type Held = {
+    key: string,
+    class: string,
+    slot: integer,
+    dirty: boolean
+}
+
+--- The registers, `r0` up for integers and references and `f0` up for floats,
+--- and the constants integer slots are known to hold.
+export type Cache = {
+    held: {[string]: Held},
+    constants: {[string]: integer}
+}
+
+--- Every register, in the order they are written back.
+export const REGISTERS: {string} = {"r0", "r1", "r2", "r3", "f0", "f1"}
+
+--- A cache that holds nothing.
+export function empty(): Cache
+    return {held = {}, constants = {}}
+end
+
+--- The name of slot `slot` of class `class`.
+export function key(class: string, slot: integer): string
+    return class .. tostring(slot)
+end
+
+--- The register location `location` of a variant names for class `class`.
+export function register(class: string, location: string): string
+    return class == "f" and "f" .. location:sub(2) or location
+end
+
+--- The register that holds slot `slot`, or nil.
+export function find(cache: Cache, slot: string): string?
+    for _, name in ipairs(REGISTERS) do
+        local held = cache.held[name]
+        if held ~= nil and held.key == slot then
+            return name
+        end
+    end
+
+    return nil
+end
+
+--- Forgets what is known of slot `slot`, which is about to change.
+export function forget(cache: Cache, slot: string): nil
+    for _, name in ipairs(REGISTERS) do
+        local held = cache.held[name]
+        if held ~= nil and held.key == slot then
+            cache.held[name] = nil
+        end
+    end
+    cache.constants[slot] = nil
+end
+
+--- The registers whose slots the frame lacks, in order.
+export function dirty(cache: Cache): {string}
+    local out: {string} = {}
+    for _, name in ipairs(REGISTERS) do
+        local held = cache.held[name]
+        if held ~= nil and held.dirty then
+            out[#out + 1] = name
+        end
+    end
+
+    return out
+end
+
+--- What each register holds, as a position map records it: the slot's name by
+--- the register's.
+export function snapshot(cache: Cache): {[string]: string}
+    local out: {[string]: string} = {}
+    for _, name in ipairs(REGISTERS) do
+        local held = cache.held[name]
+        if held ~= nil then
+            out[name] = held.key
+        end
+    end
+
+    return out
+end

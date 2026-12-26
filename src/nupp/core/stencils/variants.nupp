@@ -1,0 +1,153 @@
+--[[
+The variants each opcode's stencil has: for an operand in a cache register or
+a constant, a stencil of its own, at most `LIMIT` for an opcode. Every opcode
+also has the generic variant, which reads and writes the frame, and which
+every pattern outside these lists takes.
+
+A list belongs to the shape of an opcode's slots, not to the opcode, so a new
+opcode has the variants of its shape without a line here. The register an
+operand is in is part of the variant: a result lands in `r0` unless `r0`
+still holds something, and an instruction finds its operands in the order
+they were computed.
+]]
+module nupp.core.stencils.variants
+
+--- The most variants an opcode has besides its generic one.
+export const LIMIT: integer = 8
+
+--- The name of the variant every opcode has.
+export const GENERIC = "generic"
+
+--- One variant: where each slot operand is, by its field: `s` a frame slot,
+--- `r0` up a cache register of its class (integers and references share
+--- four, floats have two), and `k` a 32-bit constant.
+export type Variant = {
+    name: string,
+    locations: {[string]: string}
+}
+
+-- The variants of a three-slot instruction, `a = b op c`.
+const BINARY = {"r0,s,s", "r0,r0,s", "r0,s,r0", "r0,r0,r1", "r0,r1,r0", "r1,s,s", "r0,s,k", "r0,r0,k"}
+
+-- The same where `c` is no integer, so it is never a constant.
+const FLOAT_BINARY = {"r0,s,s", "r0,r0,s", "r0,s,r0", "r0,r0,r1", "r0,r1,r0", "r1,s,s", "r1,r1,s", "r1,s,r1"}
+
+--- Each shape's variants, a location for each slot operand in field order. A
+--- shape is a letter for each: its class, upper case where it is defined.
+export const SHAPES: {[string]: {string}} = {
+    -- A copy's variants fill and spill the cache.
+    ["MOV I i"] = {"r0,s", "r1,s", "r2,s", "r3,s", "s,r0", "s,r1", "s,r2", "s,r3"},
+    ["MOV V v"] = {"r0,s", "r1,s", "r2,s", "r3,s", "s,r0", "s,r1", "s,r2", "s,r3"},
+    ["MOV F f"] = {"r0,s", "r1,s", "s,r0", "s,r1", "r0,r1", "r1,r0"},
+
+    -- A constant.
+    ["I"] = {"r0", "r1", "r2", "r3"},
+    ["F"] = {"r0", "r1"},
+
+    -- One operand into a result.
+    ["I i"] = {"r0,s", "r0,r0", "r1,s", "r1,r1", "s,r0"},
+    ["F f"] = {"r0,s", "r0,r0", "r1,s", "r1,r1", "s,r0"},
+    ["I f"] = {"r0,s", "r0,r0", "r1,s", "r0,r1"},
+    ["F i"] = {"r0,s", "r0,r0", "r1,s", "r1,r0"},
+    ["V i"] = {"r0,s", "r0,r0", "r1,s", "r1,r1"},
+    ["V f"] = {"r0,s", "r0,r0", "r1,s", "r0,r1"},
+    ["I v"] = {"r0,s", "r0,r0", "r1,s", "r1,r1", "s,r0"},
+    ["F v"] = {"r0,s", "r0,r0", "r1,s", "r1,r0"},
+    ["V v"] = {"r0,s", "r0,r0", "r1,s", "r1,r1", "s,r0"},
+
+    -- Arithmetic, and comparisons into a value.
+    ["I i i"] = BINARY,
+    ["V i i"] = BINARY,
+    ["F f f"] = FLOAT_BINARY,
+    ["V f f"] = {"r0,s,s", "r0,r0,s", "r0,s,r0", "r0,r0,r1"},
+
+    -- Two operands and no result: a compare and branch, a field store.
+    ["i i"] = {"r0,s", "s,r0", "r0,r1", "r1,r0", "s,k", "r0,k"},
+    ["f f"] = {"r0,s", "s,r0", "r0,r1", "r1,r0"},
+    ["v i"] = {"s,r0", "r0,s", "r0,r1", "r1,r0"},
+    ["v f"] = {"s,r0", "r0,s", "r0,r0"},
+    ["v v"] = {"s,r0", "r0,s", "r0,r1", "r1,r0"},
+
+    -- An element read: the span is `b` and the index `c`.
+    ["I v i"] = {"r0,s,s", "r0,s,r0", "r1,s,s", "r0,r1,r0", "r1,r0,r1", "r0,s,k"},
+    ["F v i"] = {"r0,s,s", "r0,s,r0", "r1,s,s", "r1,s,r0", "r0,r1,r0", "r0,s,k"},
+    ["V v i"] = {"r0,s,s", "r0,s,r0", "r1,s,s", "r0,r1,r0", "r1,r0,r1", "r0,s,k"},
+
+    -- An element write: the span is `a`, the index `b`, the value `c`.
+    ["v i i"] = {"s,s,r0", "s,r0,s", "s,r0,r1", "s,r1,r0", "r0,r1,s"},
+    ["v i f"] = {"s,s,r0", "s,r0,s", "s,r0,r0"},
+    ["v i v"] = {"s,s,r0", "s,r0,s", "s,r0,r1", "s,r1,r0"}
+}
+
+const PLACES: {[integer]: string} = {[1] = "a", [2] = "b", [3] = "c"}
+
+--- The slot operands of `opcode` (nupp.core.bytecode.opcodes) in field
+--- order, each its field's letter, class and whether it is defined.
+export function slots(opcode: any): {any}
+    local out: {any} = {}
+    for _, field in ipairs(opcode.fields) do
+        if field.class == "i" or field.class == "f" or field.class == "v" then
+            out[#out + 1] = {place = PLACES[field.offset], class = field.class, defines = field.mode == "def"}
+        end
+    end
+
+    return out
+end
+
+--- Whether `opcode`'s slots must be the frame's own when it runs: it may collect,
+--- switch frames, or read slots its fields do not name.
+export function reachesFrame(opcode: any): boolean
+    return opcode.allocates
+        or opcode.suspends
+        or opcode.flow == "stop"
+        or opcode.name == "DROP"
+        or opcode.name:find("^REGION%.") ~= nil
+        or opcode.name:find("^NEW%.") ~= nil
+        or opcode.role:find("^call") ~= nil
+end
+
+--- The variants of `opcode`, its generic one first.
+--- @raises string when a list names more than `LIMIT` or misnames an operand
+export function of(opcode: any): {Variant}
+    local out: {Variant} = {{name = GENERIC, locations = {}}}
+    if reachesFrame(opcode) then
+        return out
+    end
+    local operands = slots(opcode)
+    local letters: {string} = {}
+    for index, operand in ipairs(operands) do
+        letters[index] = operand.defines and operand.class:upper() or operand.class
+    end
+    local shape = table.concat(letters, " ")
+    -- A vector operand has no register, so its instruction keeps the frame.
+    for _, field in ipairs(opcode.fields) do
+        if field.class == "x" then
+            return out
+        end
+    end
+    local list = SHAPES[(opcode.name:match("^[^.]+") or "") .. " " .. shape] or SHAPES[shape] or {}
+    if #list > LIMIT then
+        error(("stencil variants: %s has %d, more than %d"):format(opcode.name, #list, LIMIT), 0)
+    end
+    for _, name in ipairs(list) do
+        local locations: {[string]: string} = {}
+        local count: integer = 0
+        for location in name:gmatch("[^,]+") do
+            count += 1
+            local operand = operands[count]
+            if operand == nil then
+                error(("stencil variants: %s has no operand %d of %s"):format(opcode.name, count, name), 0)
+            end
+            if location == "k" and (operand.class ~= "i" or operand.defines) then
+                error(("stencil variants: %s's operand %d is no constant in %s"):format(opcode.name, count, name), 0)
+            end
+            locations[operand.place] = location
+        end
+        if count ~= #operands then
+            error(("stencil variants: %s has %d slots, not %s"):format(opcode.name, #operands, name), 0)
+        end
+        out[#out + 1] = {name = name, locations = locations}
+    end
+
+    return out
+end
