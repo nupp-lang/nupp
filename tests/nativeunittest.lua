@@ -496,6 +496,24 @@ function M.unrequestedCheckedDependencyRemainsPartOfTheSeal()
     end)
 end
 
+-- What a closed session reads is the modules asked for and what they require, so a
+-- file of the project that none of them names is no input of it.
+function M.aClosedSessionReadsOnlyWhatItsModulesRequire()
+    project(function(dir)
+        local other = dir .. "/src/other.nupp"
+        write(other, "module other\nexport const ONE: uint64 = 1ULL\n")
+        local modules = {{path = clientPath(dir), moduleName = "client"}}
+        local whole = unit.session(dir, modules, TARGET, {"src"})
+        local closed = unit.session(dir, modules, TARGET, {"src"}, false, true)
+        assert(closed.module("client").exports.use)
+        write(other, "module other\nexport const ONE: uint64 = 2ULL\n")
+        refuses(whole.validate, "sealed source changed")
+        assert(closed.validate())
+        write(dir .. "/src/model.nupp", MODEL .. "\n-- new revision\n")
+        refuses(closed.validate, "sealed source changed")
+    end)
+end
+
 function M.constantMapsAndCheckedLiteralTokensCannotChange()
     project(function(dir)
         local s = session(dir)

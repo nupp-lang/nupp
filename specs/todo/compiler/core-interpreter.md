@@ -211,6 +211,22 @@ numbering skips them. So a function can hold both kinds of instruction, and
 typed coverage grows a function at a time while today's instructions carry
 what has no typed form yet.
 
+Copies, constants, captured variables, truth and nil tests, indexing and equality
+have typed forms on value slots (`handlers/value.nupp` and `handlers/index.nupp`),
+which `compiler/vm/typedvalues.nupp` picks. Each means what today's instruction
+does. A string constant is an entry of the function's typed pool, and `GETKEY.V`
+and `SETKEY.V` index by one directly. `JT.V` and `JF.V` only jump forward, which
+`load` and the verifier hold them to, since a jump back is where the budget is
+charged and a cancelled program stops. Today's jumps stay for that.
+
+Indexing and equality share one copy of what they do with today's handlers
+(`runtime/core/guestindex.nupp`). It answers a value, or that the program failed or
+that a metamethod's call started, whose result lands in the instruction's slot.
+None of these instructions takes a typed object, since a table, a cell or a
+metamethod could keep it. A task paused inside a metamethod one of them called has
+no callsite for a checkpoint to record, so the checkpoint is refused, as it is for
+today's.
+
 While both kinds share a function, a typed instruction takes the 16 bytes
 today's instructions do: the opcode is byte 0, the byte `native.dispatch`
 indexes by, registers are bytes 1 to 3, `d` is the signed word at 4 and `w`
