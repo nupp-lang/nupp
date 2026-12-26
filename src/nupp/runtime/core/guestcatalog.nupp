@@ -325,6 +325,10 @@ export const STRING_CONSTANT: uint64 = 0x7ffe000000000000ULL
 export const INTEGER_CONSTANT: uint64 = 0xfffe000000000000ULL
 export const INITIALIZER: uint64 = 0ULL
 export const FUNCTION: uint64 = 1ULL
+-- A typed version of the generic function that is its parent
+-- (nupp.compiler.vm.genericversions): only a typed call enters one, through its
+-- generic's closure, and no closure is made of it.
+export const VERSION: uint64 = 2ULL
 -- The words a function's line table holds past its instructions' lines, and
 -- where among them its definition's first and last lines and its source are.
 export const LINE_TRAILER: uint64 = 3ULL
@@ -895,7 +899,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
                 return 0ULL
             end
             nextModule = nextModule + 1ULL
-        elseif kind ~= FUNCTION or parent == 0ULL or parent > count or parent == i + 1ULL then
+        elseif kind ~= FUNCTION and kind ~= VERSION or parent == 0ULL or parent > count or parent == i + 1ULL then
             return 0ULL
         end
         local signature = native.offset(data, native.index(signatures + signatureId * native.sizeOf<Signature>()))
@@ -1009,7 +1013,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
             local calleeSignature = native.load64(site, native.fieldOffset<Callsite>("signature"))
             if not dynamic then
                 local callee = native.offset(data, native.index(records + target * native.sizeOf<Function>()))
-                if native.load64(callee, native.fieldOffset<Function>("kind")) ~= FUNCTION
+                if native.load64(callee, native.fieldOffset<Function>("kind")) == INITIALIZER
                     or native.load64(callee, native.fieldOffset<Function>("signature")) ~= calleeSignature
                 then
                     return 0ULL

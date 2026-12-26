@@ -816,6 +816,34 @@ local function collect(state: State, module: Module): nil
     end
 end
 
+--- The calls under `root` that can only fail, by node: a site is cold when its call
+--- is one of them.
+export function coldCalls(root: any): {[any]: boolean}
+    local found: {[any]: boolean} = {}
+
+    local function walk(node: any, cold: boolean): nil
+        if node == nil or cst.isToken(node) then
+            return nil
+        end
+        if NESTED[node.kind] then
+            cold = false
+        elseif node.kind == "block" and endsInFailure(node) then
+            cold = true
+        end
+        if cold and (node.kind == "call" or node.kind == "methodCall") then
+            found[node] = true
+        end
+        local args = failing(node) and node.args or nil
+        for _, child in ipairs(node) do
+            walk(child, cold or child == args)
+        end
+    end
+
+    walk(root, false)
+
+    return found
+end
+
 -- Every call of a generic in `module` whose type arguments are known
 -- there: each one outside a generic's body, and each inside one that names
 -- none of that generic's binders. Records whether each call of a generic,
@@ -824,8 +852,9 @@ local function sitesOf(state: State, module: Module): {Site}
     local found: {Site} = {}
     -- The binders of the generics around the walk, by binder.
     local open: {[any]: integer} = {}
+    local cold = coldCalls(module.root)
 
-    local function walk(node: any, cold: boolean): nil
+    local function walk(node: any): nil
         if node == nil or cst.isToken(node) then
             return nil
         end
@@ -839,14 +868,9 @@ local function sitesOf(state: State, module: Module): {Site}
                 end
             end
         end
-        local inner = cold
-        if NESTED[node.kind] then
-            inner = false
-        elseif node.kind == "block" and endsInFailure(node) then
-            inner = true
-        end
         local generic = calleeOf(state, node, module.queries)
         if generic ~= nil then
+            local inner = cold[node] == true
             state.cold[node] = inner
             local closed = true
             for _, argument in pairs(node.genericBindings) do
@@ -860,16 +884,15 @@ local function sitesOf(state: State, module: Module): {Site}
                 ] = Site(call = node, generic = generic, arguments = argumentsFor(generic, node, nil), cold = inner)
             end
         end
-        local args = failing(node) and node.args or nil
         for _, child in ipairs(node) do
-            walk(child, inner or child == args)
+            walk(child)
         end
         for _, binder in ipairs(added) do
             open[binder] = nil
         end
     end
 
-    walk(module.root, false)
+    walk(module.root)
 
     return found
 end

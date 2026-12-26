@@ -8,6 +8,7 @@ entries that say so in its code.
 ]]
 
 const corelibrary = require("nupp.compiler.vm.corelibrary")
+const genericversions = require("nupp.compiler.vm.genericversions")
 const objectsignatures = require("nupp.compiler.vm.objectsignatures")
 const typedrecords = require("nupp.compiler.vm.typedrecords")
 const sections = require("nupp.compiler.vm.typedsections")
@@ -104,21 +105,9 @@ export function word(entry: Entry): integer
     return word
 end
 
---- The typed entry invoke `term` calls from a function whose typed values are
---- `class`, when its callee has one of `entries` its arguments fit as they are; any
---- other call is today's.
-export function called(catalog: any, entries: {[integer]: Entry}, class: {[integer]: string}, term: any): Entry?
-    local contract = catalog.contracts[term.contract + 1]
-    if term.spread
-        or term.open
-        or term.results and #term.results ~= 1
-        or contract.protected
-        or contract.handled
-        or contract.target == catalog.schema.absent
-    then
-        return nil
-    end
-    local entry = entries[contract.target as integer]
+-- `entry` when invoke `term` of a function whose typed values are `class` passes what
+-- it takes as it is.
+local function fitting(entry: Entry?, class: {[integer]: string}, term: any): Entry?
     if entry == nil or #entry.params ~= #term.args then
         return nil
     end
@@ -129,6 +118,39 @@ export function called(catalog: any, entries: {[integer]: Entry}, class: {[integ
     end
 
     return entry
+end
+
+--- The typed entry invoke `term` calls from a function whose typed values are `class`,
+--- and the id of its function: the version of a generic `versions` gives the call, or
+--- its callee, when that has one of `entries` its arguments fit as they are. Any other
+--- call is today's.
+export function called(
+    catalog: any,
+    entries: {[integer]: Entry},
+    class: {[integer]: string},
+    term: any,
+    versions: {[integer]: genericversions.Version}?
+): (Entry?, integer?)
+    local contract = catalog.contracts[term.contract + 1]
+    if term.spread
+        or term.open
+        or term.results and #term.results ~= 1
+        or contract.protected
+        or contract.handled
+        or contract.target == catalog.schema.absent
+    then
+        return nil, nil
+    end
+    local version = versions ~= nil and versions[term.contract] or nil
+    if version ~= nil then
+        local entry = fitting(entries[version.id], class, term)
+        if entry ~= nil then
+            return entry, version.id
+        end
+    end
+    local entry = fitting(entries[contract.target as integer], class, term)
+
+    return entry, entry ~= nil and contract.target or nil
 end
 
 -- The parameters of `entry` its signature can say are objects.
@@ -150,13 +172,16 @@ end
 --- has one.
 export function place(normalized: any, typings: {any}, entries: {[integer]: Entry}): nil
     local candidates: {[integer]: objectsignatures.Candidate} = {}
-    for index, g in ipairs(normalized.graphs) do
-        local typing = typings[index]
+    for _, typing in ipairs(typings) do
+        local g = typing.graph
         local calls: {[integer]: integer} = {}
         if typing.objects then
             for _, block in ipairs(g.blocks) do
-                if block.term.kind == "invoke" and called(normalized, entries, typing.classes, block.term) ~= nil then
-                    calls[block.id] = normalized.contracts[block.term.contract + 1].target
+                if block.term.kind == "invoke" then
+                    local _, target = called(normalized, entries, typing.classes, block.term, typing.versions)
+                    if target ~= nil then
+                        calls[block.id] = target
+                    end
                 end
             end
             for index, release in ipairs((typing.read as typedrecords.Reader).releases) do
@@ -166,9 +191,9 @@ export function place(normalized: any, typings: {any}, entries: {[integer]: Entr
                 end
             end
         end
-        local entry = entries[g.programOwner as integer]
+        local entry = entries[typing.id as integer]
         candidates[
-            g.programOwner as integer
+            typing.id as integer
         ] = objectsignatures.Candidate(
             read = typing.read,
             constructions = typing.constructions,
@@ -178,17 +203,17 @@ export function place(normalized: any, typings: {any}, entries: {[integer]: Entr
         )
     end
     local signatures = objectsignatures.find(candidates)
-    for index, g in ipairs(normalized.graphs) do
-        local owner = g.programOwner as integer
+    for _, typing in ipairs(typings) do
+        local owner = typing.id as integer
         local entry = entries[owner]
         if entry ~= nil then
             entry.objects = signatures[owner]
-            if entry.objects == nil and next(typings[index].classes) == nil then
+            if entry.objects == nil and next(typing.classes) == nil then
                 entries[owner] = nil
             end
         end
         for block, callee in pairs(assert(candidates[owner]).calls) do
-            typings[index].callees[block] = signatures[callee]
+            typing.callees[block] = signatures[callee]
         end
     end
 end

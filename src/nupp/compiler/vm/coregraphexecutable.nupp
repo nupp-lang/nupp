@@ -11,6 +11,7 @@ local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
 const {type Entry as TypedEntry} = require("nupp.compiler.vm.typedentries")
 local typedentries = require("nupp.compiler.vm.typedentries")
+const genericversions = require("nupp.compiler.vm.genericversions")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
@@ -191,7 +192,8 @@ const OBJECT_REGISTERS = 120
 -- Graph `g`'s executable function: its instructions, calls and frame plan.
 -- `catalog` answers its contracts and modules by the ids its graph names,
 -- which its instructions carry: a whole program's, or a module piece's
--- symbols (nupp.compiler.vm.corepiece).
+-- symbols (nupp.compiler.vm.corepiece). `typing` says what the typed interpreter holds
+-- unboxed, and which function it is when that is a version of `g`'s generic.
 export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typing: any?): any
     local snapshot = target or coretarget.capture()
     -- The values the typed interpreter holds unboxed (nupp.compiler.vm.coretyping),
@@ -203,7 +205,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local entries: {[integer]: TypedEntry} = typing and typing.entries or {}
     -- A function that gives or takes objects has two bodies: the one today's calls
     -- enter, which gives and takes tables, and the one typed calls do.
-    local entry = entries[g.programOwner as integer]
+    local id: integer = typing and typing.id or g.programOwner
+    local versions: {[integer]: genericversions.Version} = typing and typing.versions or {}
+    local entry = entries[id]
     local signature: typedrecords.Signature? = entry ~= nil and (entry as TypedEntry).objects or nil
     local doubled = signature ~= nil
     local typedPlan = typedrecords.none()
@@ -429,7 +433,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     intCount += regionCount
     -- A function with a typed entry keeps its value parameters where typed
     -- calls pass them, from slot 1; the slots of the typed ones follow.
-    local own: TypedEntry? = typedValues and entries[g.programOwner as integer] or nil
+    local own: TypedEntry? = typedValues and entries[id] or nil
     local paramSlot: {[integer]: integer} = {}
     if own ~= nil then
         local slot: integer = 0
@@ -443,15 +447,18 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    -- The typed entry the call that ends `block` takes, if any: one that gives or takes
-    -- objects only where this body's plan has them all.
-    local function typedCallee(block: any): TypedEntry?
-        local entry = typedValues and typedentries.called(catalog, entries, typedClass, block.term) or nil
+    -- The typed entry the call that ends `block` takes, if any, and its function: one
+    -- that gives or takes objects only where this body's plan has them all.
+    local function typedCallee(block: any): (TypedEntry?, integer?)
+        if not typedValues then
+            return nil, nil
+        end
+        local entry, target = typedentries.called(catalog, entries, typedClass, block.term, versions)
         if entry ~= nil and (entry as TypedEntry).objects ~= nil and not typedPlan.taken[block.id] then
-            return nil
+            return nil, nil
         end
 
-        return entry
+        return entry, target
     end
 
     -- The registers past the scratch ones hold typed calls' arguments and
@@ -461,7 +468,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     for _, block in ipairs(g.blocks) do
         local entry = typedValues
             and block.term.kind == "invoke"
-            and typedentries.called(catalog, entries, typedClass, block.term)
+            and typedentries.called(catalog, entries, typedClass, block.term, versions)
             or nil
         if entry ~= nil then
             local ints: integer, floats: integer = 0, 0
@@ -1255,7 +1262,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     -- The entire staging window is disjoint from every SSA location.
                     emit({"Move", callBase, physical(term.callee)}, position)
                     local nargs = contract.handled and #term.args - 1 or #term.args
-                    local typedCall: TypedEntry? = callsTyped and typedCallee(block) or nil
+                    local typedCall: TypedEntry?, typedTarget: integer? = nil, nil
+                    if callsTyped then
+                        typedCall, typedTarget = typedCallee(block)
+                    end
                     -- The slots of the call window that hold objects.
                     local passed: {integer} = {}
                     if typedCall ~= nil then
@@ -1341,7 +1351,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                                 intRoom > 0 and intCall or 0,
                                 floatRoom > 0 and floatCall or 0,
                                 destination << DESTINATION_SHIFT,
-                                contract.target
+                                typedTarget
                             },
                             position
                         )
@@ -1354,7 +1364,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         pc = at - 1,
                         resumePC = at,
                         contract = term.contract,
-                        target = contract.target,
+                        target = typedTarget or contract.target,
                         signature = contract.signature,
                         argumentBase = callBase,
                         argumentCount = nargs,
@@ -1426,7 +1436,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
 
     return {
-        owner = g.programOwner,
+        owner = id,
+        -- The function it is a version of, for one that is.
+        generic = id ~= g.programOwner and g.programOwner or nil,
+        version = typing and typing.version or nil,
         nparams = g.nparams,
         valueCount = highest + 1,
         integerCount = intCount,
@@ -1498,36 +1511,49 @@ export function typedRequested(): boolean
     return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
 end
 
-local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?, listed: boolean?): any
+local function deriveCatalog(
+    normalized: any,
+    target: coretarget.Snapshot,
+    compiled: any,
+    wantsTyped: boolean,
+    listed: boolean?
+): any
     semantic.semantic(normalized)
     local functions = {}
     -- A listing shows the typed form whichever runtime is at hand; a run
     -- takes it only from a runtime whose dispatch names every typed opcode.
-    local typed = owners ~= nil and normalized.schema.version == 8 and (listed == true or runsTyped(target))
+    local typed = wantsTyped and normalized.schema.version == 8 and (listed == true or runsTyped(target))
     -- Every function's classes come first, since a typed call needs its
     -- callee's typed entry, then which functions pass objects.
     local typings: {any} = {}
     local entries: {[integer]: TypedEntry} = {}
     if typed then
-        for index, g in ipairs(normalized.graphs) do
-            local checked = owners as {any}
-            local owner = checked[(g.programOwner as integer) + 1]
+        local owners = compiled.catalog.owners as {any}
+        -- A program whose functions may be replaced as it runs keeps each generic's one
+        -- body, which is what a replacement stands for.
+        local versions: genericversions.Versions = {list = {}, calls = {}}
+        if not compiled.catalog.replaceable then
+            versions = genericversions.of(compiled, normalized)
+        end
+
+        -- Adds the typing of function `id`, whose graph is `g`: `owner` says what its
+        -- parameters and its result are, `kinds` what its values are, and `calls` which
+        -- versions its calls run.
+        local function type(
+            id: integer,
+            g: any,
+            owner: any,
+            kinds: {[integer]: string},
+            calls: {[integer]: genericversions.Version},
+            version: string?
+        ): nil
             local classes = coretyping.classes(
                 g,
                 owner,
                 function(term: any): any
-                    local contract = normalized.contracts[term.contract + 1]
-                    -- A protected or handled call answers a status before
-                    -- the callee's results.
-                    local callee = contract
-                    and not contract.protected
-                    and not contract.handled
-                    and contract.target ~= normalized.schema.absent
-                    and checked[(contract.target as integer) + 1]
-
-                    return callee or nil
+                    return genericversions.calleeOf(normalized, owners, calls, normalized.contracts[term.contract + 1])
                 end,
-                checkedkinds.of(g)
+                kinds
             )
             local registers = typedRegisters(g, classes)
             local read = typedrecords.reader(g, immediateOperands, typedentries.landsErrors(g))
@@ -1538,8 +1564,12 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 and (registers as Registers).intCount <= OBJECT_REGISTERS
                 and (registers as Registers).floatCount <= OBJECT_REGISTERS
             typings[
-                index
+                #typings + 1
             ] = {
+                id = id,
+                graph = g,
+                version = version,
+                versions = calls,
                 constructions = typedrecords.madeAt(read, constructionsites.of(g)),
                 wraps = checkedkinds.wrapsOf(g),
                 classes = classes,
@@ -1554,13 +1584,24 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 classes
             )
             if entry ~= nil then
-                entries[g.programOwner as integer] = entry as TypedEntry
+                entries[id] = entry as TypedEntry
             end
+        end
+
+        for index, g in ipairs(normalized.graphs) do
+            type(index - 1, g, owners[(g.programOwner as integer) + 1], checkedkinds.of(g), versions.calls, nil)
+        end
+        for _, version in ipairs(versions.list) do
+            local g = normalized.graphs[version.generic + 1]
+            type(version.id, g, version, checkedkinds.under(g, version.bound), version.calls, version.key)
         end
         typedentries.place(normalized, typings, entries)
     end
     for index, g in ipairs(normalized.graphs) do
         functions[index] = derive(g, normalized, target, typings[index])
+    end
+    for index = #normalized.graphs + 1, #typings do
+        functions[index] = derive(typings[index].graph, normalized, target, typings[index])
     end
     local result = assemble(normalized, functions)
     result.callOrigins = extents.numberCalls(functions)
@@ -1593,12 +1634,16 @@ local function described(result: any, catalog: any): nil
         digests[module.name] = module["interface"] or ""
     end
     for _, fn in ipairs(result.functions) do
-        local owner = owners[(fn.owner as integer) + 1]
+        local owner = owners[(fn.generic or fn.owner as integer) + 1]
         if fn.chunk ~= nil and owner ~= nil then
             fn.defined, fn.source = definition(owner)
         end
         if owner ~= nil then
             fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
+            -- A version is named by its kinds after its generic's own key.
+            if fn.version ~= nil then
+                fn.symbol = (fn.version as string):sub(#owner.scope.name + 2)
+            end
         end
         if fn.typed ~= nil then
             sections.identify(fn.typed as sections.Sections, digests)
@@ -1643,8 +1688,8 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?, l
         "at most three module initializers are executable before v8"
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
-    local owners = (typedRequested() or listedTyped == true) and compiled.catalog.owners or nil
-    local result = deriveCatalog(normalized, target, owners, listedTyped)
+    local typed = typedRequested() or listedTyped == true
+    local result = deriveCatalog(normalized, target, compiled, typed, listedTyped)
     described(result, compiled.catalog)
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.

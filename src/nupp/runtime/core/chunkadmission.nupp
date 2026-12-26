@@ -421,7 +421,7 @@ local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts:
     end
     local fn = catalog.functionRecord(d, target)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
-    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
+    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.INITIALIZER
         or byteAt(d, code, 0ULL) ~= opcodes.TYPED_ENTER
         or signedAt(d, code) == 0ULL
     then

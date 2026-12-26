@@ -4758,11 +4758,14 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     -- disagree about keeps none.
     local types = ev.types
     local finalIds = builder.finalIds(b)
-    checkedkinds.record(g, function(): {[integer]: string}
+    checkedkinds.record(g, function(bound: {[string]: string}?): {[integer]: string}
         local kinds: {[integer]: string} = {}
         local disputed: {[integer]: boolean} = {}
         for value, t in pairs(types) do
             local kind = not nullableType(t) and typeKind(t) or nil
+            if bound ~= nil and t.tag == "typevar" then
+                kind = bound[t.name]
+            end
             if kind == "int64" or kind == "float64" then
                 for _, id in ipairs(finalIds(value as integer)) do
                     local held = kinds[id]

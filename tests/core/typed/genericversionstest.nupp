@@ -1,0 +1,261 @@
+--[[
+Typed versions of generic functions (nupp.compiler.vm.genericversions): which calls run
+one, that calls with the same kinds share it whichever module they are in, and that a
+program answers the same with them as without.
+]]
+local loader: any = require
+local test = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local env: any = loader("nupp.compiler.project.env")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local route: any = loader("nupp.compiler.pe.route")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local genericversions: any = loader("nupp.compiler.vm.genericversions")
+local recordfactory: any = loader("helpers.recordfactory")
+local fixture: any = loader("helpers.projectfixture")
+local {same, runtimeRunsTyped} = require("tests.helpers.typedchunks")
+
+local M = {}
+
+-- The program of `sources`, by module name, whose modules are `names` in order and
+-- whose entry is the last, derived for the typed interpreter.
+local function derived(names: {string}, sources: {[string]: string}, replaceable: boolean?): any
+    local files: {[string]: string} = {["nupp.lua"] = "return {include = {\"src\"}}\n"}
+    for name, source in pairs(sources) do
+        files["src/" .. name .. ".nupp"] = source
+    end
+    local dir = fixture.tempProject(files)
+    local project = env.new(dir)
+    local modules: {any} = {}
+    for index, name in ipairs(names) do
+        local path = dir .. "/src/" .. name .. ".nupp"
+        local parsed = parser.parse(sources[name], path)
+        test.eq(#parsed.errors, 0, name .. " parses")
+        local diagnostics = check.check(parsed, path, project, {moduleName = name})
+        for _, item in ipairs(diagnostics) do
+            test(item.severity ~= "error", tostring(item))
+        end
+        modules[index] = {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
+    end
+    local catalog = recordfactory.describe(modules, assert(names[#names]))
+    catalog.replaceable = replaceable
+    local code = executable.fromChecked(program.compile(catalog, route.profile()), 8, true, true)
+    executable.validate(code)
+    fixture.remove(dir)
+
+    return code
+end
+
+-- The versions `code` holds, by the name of each.
+local function versionsOf(code: any): ({[string]: any}, integer)
+    local found: {[string]: any} = {}
+    local count: integer = 0
+    for index, fn in ipairs(code.functions) do
+        test.eq(fn.owner, index - 1, "functions are in the order of their ids")
+        if fn.version ~= nil then
+            test.eq(found[fn.version], nil, fn.version .. " is made once")
+            found[fn.version] = fn
+            count += 1
+        end
+    end
+
+    return found, count
+end
+
+-- How many typed calls of function `callee` the functions of `code` make.
+local function callsOf(code: any, callee: any): integer
+    local count: integer = 0
+    for _, fn in ipairs(code.functions) do
+        for _, instruction in ipairs(fn.instructions) do
+            if instruction[1] == "CALLT" and instruction[6] == callee.owner then
+                count += 1
+            end
+        end
+    end
+
+    return count
+end
+
+local function holds(fn: any, opcode: string): boolean
+    for _, instruction in ipairs(fn.instructions) do
+        if instruction[1] == opcode then
+            return true
+        end
+    end
+
+    return false
+end
+
+const TOTAL = [[
+local function total<T is number>(items: {T}, start: T): T
+    local sum = start
+    for _, item in ipairs(items) do
+        sum = sum + item
+    end
+
+    return sum
+end
+]]
+
+function M.eachKindHasOneVersionWithTypedArithmetic(): nil
+    local code = derived({"app"}, {
+        app = "module app\n" .. TOTAL .. "print(total({1, 2}, 0), total({3}, 1), total({1.5}, 0.5))\n"
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 2, "one for integers and one for floats")
+    local ints, floats = found["app:total[T=int64]"], found["app:total[T=float64]"]
+    test(ints ~= nil and floats ~= nil, "each is named by its kind")
+    test(holds(ints, "ADD.I64") and not holds(ints, "ADD.F64"), "integers add as integers")
+    test(holds(floats, "ADD.F64") and not holds(floats, "ADD.I64"), "floats add as floats")
+    test.eq(callsOf(code, ints), 2, "both integer calls run the one version")
+    test.eq(callsOf(code, floats), 1)
+end
+
+function M.modulesShareAVersion(): nil
+    local code = derived({"sums", "left", "app"}, {
+        sums = "module sums\nexport function total<T is number>(items: {T}, start: T): T\n"
+        .. "    local sum = start\n    for _, item in ipairs(items) do\n        sum = sum + item\n    end\n"
+        .. "    return sum\nend\n",
+        left = "module left\nconst sums = require(\"sums\")\nexport function run(): integer\n"
+        .. "    return sums.total({1, 2}, 0)\nend\n",
+        app = "module app\nconst {total} = require(\"sums\")\nconst left = require(\"left\")\n"
+        .. "print(left.run(), total({3, 4}, 0))\n",
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 1, "two modules ask for one version")
+    test.eq(callsOf(code, found["sums:total[T=int64]"]), 2, "and both call it")
+end
+
+function M.callsThatGainNothingRunTheOrdinaryBody(): nil
+    local _, moving = versionsOf(
+        derived({"app"}, {
+            app = "module app\nlocal function pick<T>(a: T, b: T, first: boolean): T\n"
+            .. "    if first then\n        return a\n    end\n    return b\nend\n"
+            .. "for index = 1, 3 do\n    print(pick(index, 2, true))\nend\n"
+        })
+    )
+    test.eq(moving, 0, "a body that only moves its values")
+    local _, cold = versionsOf(
+        derived({"app"}, {
+            app = "module app\n"
+            .. TOTAL
+            .. "local function fail(): nil\n    error(tostring(total({1}, 0)))\nend\nprint(fail)\n"
+        })
+    )
+    test.eq(cold, 0, "a call that can only fail")
+    local _, once = versionsOf(
+        derived({"app"}, {
+            app = "module app\nlocal function double<T is number>(value: T): T\n    return value + value\nend\n"
+            .. "print(double(2))\n"
+        })
+    )
+    test.eq(once, 0, "a call that runs once, of a body with no loop")
+    local _, boxed = versionsOf(
+        derived({"app"}, {
+            app = "module app\n" .. TOTAL .. "local mixed: {number} = {1, 2.5}\nprint(total(mixed, 0))\n"
+        })
+    )
+    test.eq(boxed, 0, "a type argument that is either kind of number")
+end
+
+function M.aReplaceableProgramHasNoVersions(): nil
+    local source = "module app\n" .. TOTAL .. "print(total({1, 2}, 0))\n"
+    local _, count = versionsOf(derived({"app"}, {app = source}, true))
+    test.eq(count, 0)
+end
+
+function M.aVersionCallsVersions(): nil
+    local code = derived({"app"}, {
+        app = "module app\n"
+        .. TOTAL
+        .. "local function twice<T is number>(items: {T}, start: T): T\n"
+        .. "    return total(items, total(items, start))\nend\n"
+        .. "for index = 1, 2 do\n    print(twice({index}, 0))\nend\n"
+    })
+    local found = versionsOf(code)
+    test(found["app:twice[T=int64]"] ~= nil, "a generic that passes its values on has one")
+    test.eq(callsOf(code, found["app:total[T=int64]"]), 2, "which calls the version for its own kind")
+end
+
+function M.aGenericHasALimitedNumberOfVersions(): nil
+    local lines = {
+        "module app",
+        "local function mix<A is number, B is number, C is number, D is number>(a: A, b: B, c: C, d: D): number",
+        "    local left, right = a + a, b + b",
+        "    local third, last = c + c, d + d",
+        "    return left + right + third + last",
+        "end",
+        "for _ = 1, 2 do",
+    }
+    for bits = 0, 15 do
+        local arguments: {string} = {}
+        for place = 0, 3 do
+            arguments[place + 1] = (bits >> place) & 1 == 1 and "1.5" or "1"
+        end
+        lines[#lines + 1] = "    print(mix(" .. table.concat(arguments, ", ") .. "))"
+    end
+    lines[#lines + 1] = "end"
+    local _, count = versionsOf(derived({"app"}, {app = table.concat(lines, "\n") .. "\n"}))
+    test.eq(count, genericversions.PER_GENERIC, "calls past the limit run the ordinary body")
+end
+
+function M.methodsOfGenericRecordsHaveVersions(): nil
+    local code = derived({"boxes", "app"}, {
+        boxes = "module boxes\nexport record Sum<T is number>\n    value: T\n"
+        .. "    function add(self, by: T, times: integer): T\n        local held = self.value\n"
+        .. "        for _ = 1, times do\n            held = held + by\n        end\n"
+        .. "        self.value = held\n        return held\n    end\nend\n",
+        app = "module app\nconst {Sum} = require(\"boxes\")\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 1)
+    test.eq(callsOf(code, found["boxes:Sum:add[T=int64]"]), 1, "the receiver gives the record's parameter its kind")
+end
+
+function M.programsAnswerTheSameWithVersions(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        TOTAL
+        .. [[
+local function twice<T is number>(items: {T}, start: T): T
+    return total(items, total(items, start))
+end
+local through: any = total
+local parts = {
+    tostring(total({1, 2, 3}, 0)),
+    tostring(total({1.5, 2.5}, 0.25)),
+    tostring(twice({4, 5}, 1)),
+    tostring(through({1, 2.5}, 0)),
+    tostring(through({7}, 1)),
+}
+return table.concat(parts, " ")
+]],
+        "6 4.25 19 3.5 8"
+    )
+end
+
+function M.anErrorInAVersionNamesItsLine(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        [[
+local function climb<T is number>(value: T, by: T, times: integer): T
+    for _ = 1, times do
+        value = value + by
+    end
+    return value
+end
+local ok, problem = pcall(function(): integer
+    return climb(9223372036854775800, 5, 4)
+end)
+return tostring(ok) .. " " .. (tostring(problem):match(":3: .*") or tostring(problem))
+]],
+        "false :3: integer overflow"
+    )
+end
+
+return M

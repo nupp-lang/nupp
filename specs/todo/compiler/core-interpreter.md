@@ -460,6 +460,41 @@ placement from the effect facts in
   says.
 - **Protocol operators** lower to `CALL` of the method the checker bound.
 
+### Generic versions
+
+A generic's ordinary body holds each value of a type parameter boxed, so it runs
+for any type argument. It is the dictionary variant of the
+[design](../../design/planning/rewrite-core/typed-bytecode.md#generic-instantiations):
+its values carry their types, so it takes no dictionary. A **version**
+(`vm/genericversions.nupp`) is the generic's graph derived again with a kind,
+`int64` or `float64`, given to its type parameters, whose values it then holds
+unboxed. No source is lowered twice.
+
+A version is named by its generic and those kinds, as `sums:total[T=int64]`, never
+by the types, so every call with the same kinds runs the one version, whichever
+module it is in. A call asks for one when its callee takes or gives a value of a
+type parameter bound to such a kind. Structs, records and vectors stay boxed: an
+object is passed in registers only within a module.
+
+A version is made only when all of these hold:
+
+- its body, or a version it calls, has arithmetic or a comparison that becomes
+  typed;
+- some call of it may run more than once, so not only calls in the straight line
+  of a module's chunk, or its own body loops;
+- its generic has at most 8 versions (`PER_GENERIC`);
+- the program's versions hold at most 65,536 graph operations together
+  (`PER_PROGRAM`), about a megabyte of code.
+
+Any other call runs the ordinary body, and so does a call through a function value
+or `any`, a protected call, and a call that can only fail. A generic that captures
+a local or makes a closure has no versions, and neither has any generic of a
+program whose functions may be replaced as it runs (`nupp run --watch`).
+
+In the catalog a version is a function record of kind 2 whose parent is its
+generic. Only a typed call names one. The call's callee is the generic's own
+closure, which the runtime checks against that parent.
+
 ### Images and verification
 
 An image holds the sections [image format](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
