@@ -114,7 +114,11 @@ local function sources(): {string}
 end
 
 function M.theListNamesWhatStaysOffTheHeap(): nil
-    local env = environment.new(ROOT, {cache = false, memoryOnly = true})
+    local env = environment.new(ROOT, {
+        cache = false,
+        memoryOnly = true,
+        compilerServices = loader("nupp.compiler.hostservices")
+    })
     local found: {string} = {}
     local named: integer = 0
     for _, path in ipairs(sources()) do
