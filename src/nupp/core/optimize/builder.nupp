@@ -24,7 +24,8 @@ const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 --- A runtime function a handler calls. Its effect is `pure`; `safepoint`, which
 --- may collect and so reads the frame; `read`, which reads state no slot holds;
---- or `opaque`, which may also write the frame.
+--- `write`, which may change such state too; or `opaque`, which may do anything,
+--- collect and write the frame among them.
 export type Runtime = {
     module: string,
     name: string,

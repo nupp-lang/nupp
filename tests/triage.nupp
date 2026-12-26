@@ -435,6 +435,7 @@ s0framepairtest               | keep        | -                     | The owned 
 s0oracletest                  | keep        | -                     | The owned backend's reference interpreter (nupp.compiler.backend.oracle)
 s0readertest                  | keep        | -                     | The owned backend's textual IR reader (nupp.compiler.backend.reader)
 s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.backend.arm64.select)
+safepointstest                | keep        | -                     | tier 2: the frame slots a collection finds each live reference in, and a graph refused where one is in none
 scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
 scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalarpassestest              | keep        | -                     | tier 2's scalar passes: equal values and loads merge, a store keeps both, and what a loop does not change is computed ahead of it

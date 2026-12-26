@@ -1,0 +1,177 @@
+-- Where a collection finds what tier 2's code holds (nupp.core.optimize.safepoints),
+-- on graphs small enough to read: the slot of each reference live across a call that
+-- may collect, and a graph refused where one is in none. The tier 2 check holds every
+-- function the conformance suite runs to the same (tests/compiler/checks/tiers.nupp).
+local test = require("assert")
+
+-- The compiler's own modules are internal to the `nupp` namespace, so the
+-- suite reaches them by name when it runs.
+local loader: any = require
+local flat: any = loader("nupp.compiler.vm.graphflat")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local safepoints: any = loader("nupp.core.optimize.safepoints")
+
+local M = {}
+
+-- Every graph here takes the value window and an integer.
+const WINDOW = 1
+const NUMBER = 2
+
+const COLLECTS: any = {module = "tests", name = "collects", params = {}, result = "nil", effect = "safepoint"}
+const WRITES: any = {module = "tests", name = "writes", params = {}, result = "nil", effect = "opaque"}
+const STORES: any = {module = "tests", name = "stores", params = {}, result = "nil", effect = "write"}
+const READS: any = {module = "tests", name = "reads", params = {}, result = "nil", effect = "read"}
+
+local function new(): (any, integer)
+    local g = flat.new({"voidptr", "int64"}, "nil")
+
+    return g, flat.block(g)
+end
+
+local function load(g: any, at: integer, slot: integer): integer
+    return g.results[flat.append(g, at, "SlotLoad", "value", 1, WINDOW, slot)]
+end
+
+local function store(g: any, at: integer, slot: integer, value: integer): nil
+    flat.append(g, at, "SlotStore", nil, 1, WINDOW, value, slot)
+end
+
+local function call(g: any, at: integer, callee: any): integer
+    return flat.append(g, at, "RuntimeCall", nil, 7, callee)
+end
+
+local function jump(g: any, from: integer, to: integer, carried: {integer}): nil
+    flat.terminate(g, from, "jump", {}, {to}, 1)
+    for _, value in ipairs(carried) do
+        flat.carry(g, flat.edgeOf(g, from, 1), value)
+    end
+end
+
+local function stop(g: any, at: integer): nil
+    flat.terminate(g, at, "return", {}, {}, 1)
+end
+
+-- The slots listed at call `id` of `g`.
+local function slotsAt(g: any, id: integer): string
+    flatverify.verify(g)
+
+    return table.concat(safepoints.find(g)[id] as {integer}, " ")
+end
+
+local function requireRefused(g: any): nil
+    flatverify.verify(g)
+    local ok, why = pcall(safepoints.find, g)
+    test(not ok, "a reference no slot holds is refused")
+    test(
+        tostring(why):find("instruction 7 keeps a reference across its call of collects", 1, true) ~= nil,
+        tostring(why)
+    )
+end
+
+function M.aCallListsTheSlotsOfWhatIsReadAfterIt(): nil
+    local g, at = new()
+    local first, second, third = load(g, at, 3), load(g, at, 1), load(g, at, 2)
+    store(g, at, 5, third)
+    local id = call(g, at, COLLECTS)
+    store(g, at, 6, first)
+    store(g, at, 7, second)
+    stop(g, at)
+    test.eq(slotsAt(g, id), "1 3", "what is read only before the call is left out")
+end
+
+function M.aReferenceFollowsItsSlot(): nil
+    local g, at = new()
+    local held = load(g, at, 1)
+    store(g, at, 2, held)
+    store(g, at, 1, load(g, at, 3))
+    local id = call(g, at, COLLECTS)
+    store(g, at, 4, held)
+    stop(g, at)
+    test.eq(slotsAt(g, id), "2", "the slot it was copied to holds it")
+end
+
+function M.aReferenceItsSlotLostIsRefused(): nil
+    local g, at = new()
+    local held = load(g, at, 1)
+    store(g, at, 1, load(g, at, 3))
+    call(g, at, COLLECTS)
+    store(g, at, 4, held)
+    stop(g, at)
+    requireRefused(g)
+end
+
+function M.itsBitsKeepAReferenceToo(): nil
+    local g, at = new()
+    local bits = g.results[flat.append(g, at, "ValueBits", "uint64", 1, load(g, at, 1))]
+    store(g, at, 1, load(g, at, 3))
+    call(g, at, COLLECTS)
+    store(g, at, 4, g.results[flat.append(g, at, "ValueOf", "value", 1, bits)])
+    stop(g, at)
+    requireRefused(g)
+end
+
+function M.aNumberNeedsNoSlot(): nil
+    local g, at = new()
+    local tag = g.results[flat.append(g, at, "NativeConstant", "uint64", 1, 5)]
+    local boxed = g.results[flat.append(g, at, "ValueOf", "value", 1, tag)]
+    local id = call(g, at, COLLECTS)
+    store(g, at, 4, boxed)
+    stop(g, at)
+    test.eq(slotsAt(g, id), "")
+end
+
+function M.aCallThatOnlyWritesElsewhereNeedsNoSlot(): nil
+    local g, at = new()
+    local held = load(g, at, 1)
+    store(g, at, 1, load(g, at, 3))
+    call(g, at, STORES)
+    store(g, at, 4, held)
+    stop(g, at)
+    flatverify.verify(g)
+    test.eq(next(safepoints.find(g)), nil, "it is no safepoint")
+end
+
+function M.aCallThatMayWriteTheFrameEmptiesIt(): nil
+    local g, at = new()
+    local held = load(g, at, 1)
+    call(g, at, WRITES)
+    call(g, at, READS)
+    call(g, at, COLLECTS)
+    store(g, at, 4, held)
+    stop(g, at)
+    requireRefused(g)
+end
+
+-- A loop that carries a value round, over a call, and stores what it carries in the
+-- slot it came from where `kept` is true.
+local function loop(kept: boolean): (any, integer)
+    local g, first = new()
+    local at, done = flat.block(g), flat.block(g)
+    jump(g, first, at, {load(g, first, 1)})
+    local carried = flat.parameter(g, at, "value")
+    local id = call(g, at, COLLECTS)
+    store(g, at, 4, carried)
+    local after = load(g, at, 2)
+    if kept then
+        store(g, at, 1, after)
+    end
+    local zero = g.results[flat.append(g, at, "NativeConstant", "int64", 1, 0)]
+    local again = g.results[flat.append(g, at, "NativeICmp", "boolean", 1, NUMBER, zero, "==")]
+    flat.terminate(g, at, "branch", {again}, {at, done}, 1)
+    flat.carry(g, flat.edgeOf(g, at, 1), after)
+    stop(g, done)
+
+    return g, id
+end
+
+function M.aLoopHoldsWhatItCarries(): nil
+    local g, id = loop(true)
+    test.eq(slotsAt(g, id), "1")
+end
+
+function M.aLoopWhoseSlotIsAnEarlierTurnsIsRefused(): nil
+    local g = loop(false)
+    requireRefused(g)
+end
+
+return M

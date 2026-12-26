@@ -1,0 +1,436 @@
+module nupp.core.optimize.safepoints
+
+--[[
+Where a collection finds what compiled code holds
+(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+
+A runtime call that may collect reads the frame, never a register or a spill
+slot, and moves nothing. So every reference that is live across one must also be
+in a slot of the value window when the call is made. The builders flush the
+frame ahead of each such call, but a pass may keep a value longer than its slot
+does: this finds the slot of each reference again from the finished graph, and
+refuses a graph that has none for one.
+
+A value read from memory, answered by a call or carried by a parameter that may be
+either is a reference where it is boxed. One that is computed or constant is a
+number, which a collection has no need of.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+--- By runtime call that may collect, the value slots of its live references, in
+--- order.
+export type Maps = {[integer]: {integer}}
+
+-- Values that are the same one, by the value each is a conversion of.
+local type Values = {[integer]: boolean}
+
+-- By slot, the values known to be in it. Neither is changed once it is shared.
+local type Held = {[integer]: Values}
+
+local type Finding = {
+    graph: Graph,
+    flow: Flow,
+
+    -- By value, the one it is another reading of as bits or as a value.
+    roots: {integer},
+    references: Values,
+
+    -- By block, the references live where it ends.
+    live: {Values}
+}
+
+local function mayCollect(g: Graph, id: integer): boolean
+    if g.operations[id] ~= "RuntimeCall" then
+        return false
+    end
+    local effect = flat.argument(g, id, 1).effect
+
+    return effect == "safepoint" or effect == "opaque"
+end
+
+-- Calls `take` with each value instruction `id` reads.
+local function eachOperand(g: Graph, id: integer, take: function(integer): nil): nil
+    local operation = flat.operationNamed(g.operations[id])
+    for index = 1, g.argumentCounts[id] do
+        if flat.isValueClass(flat.operandClass(operation, index)) then
+            take(flat.argument(g, id, index) as integer)
+        end
+    end
+end
+
+-- Calls `take` with each value the end of block `at` reads.
+local function eachPassed(g: Graph, at: integer, take: function(integer): nil): nil
+    for place = g.terminatorStarts[at], g.terminatorStarts[at] + g.terminatorCounts[at] - 1 do
+        take(g.arguments[place] as integer)
+    end
+    for index = 1, g.edgeCounts[at] do
+        local edge = flat.edgeOf(g, at, index)
+        for place = 1, g.carriedCounts[edge] do
+            take(flat.carriedOf(g, edge, place))
+        end
+    end
+end
+
+-- How many of the first parameters of what block `at` goes on to a dispatch gives.
+local function givenBy(g: Graph, at: integer): integer
+    return g.terminators[at] == "leave" and flat.RESUMED or 0
+end
+
+local function rootsOf(g: Graph, flow: Flow): {integer}
+    local roots: {integer} = {}
+    for id = 1, #g.kinds do
+        roots[id] = id
+    end
+    for _, at in ipairs(flow.order) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            if g.operations[id] == "ValueOf" or g.operations[id] == "ValueBits" then
+                roots[g.results[id]] = roots[flat.argument(g, id, 1) as integer]
+            end
+            id = g.nexts[id]
+        end
+    end
+
+    return roots
+end
+
+local function add(lists: {[integer]: {integer}}, key: integer, id: integer): nil
+    local list: {integer} = lists[key] or {}
+    list[#list + 1] = id
+    lists[key] = list
+end
+
+-- The parameters each value is carried to, and the values carried to each, by
+-- root.
+local function carriedBetween(f: Finding): ({[integer]: {integer}}, {[integer]: {integer}})
+    local g = f.graph
+    local onward: {[integer]: {integer}} = {}
+    local back: {[integer]: {integer}} = {}
+    for _, at in ipairs(f.flow.order) do
+        local given = givenBy(g, at)
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            for place = 1, g.carriedCounts[edge] do
+                local from = f.roots[flat.carriedOf(g, edge, place)]
+                local into = flat.parameterOf(g, g.targets[edge], place + given)
+                add(onward, from, into)
+                add(back, into, from)
+            end
+        end
+    end
+
+    return onward, back
+end
+
+-- Everything `next` leads to from the values of `found`, added to it.
+local function spread(found: Values, next: {[integer]: {integer}}): nil
+    local work: {integer} = {}
+    for id in pairs(found) do
+        work[#work + 1] = id
+    end
+    while #work > 0 do
+        for _, id in ipairs(next[table.remove(work) as integer] or {}) do
+            if not found[id] then
+                found[id] = true
+                work[#work + 1] = id
+            end
+        end
+    end
+end
+
+local function findReferences(f: Finding): nil
+    local g = f.graph
+    local onward, back = carriedBetween(f)
+    -- What is boxed anywhere, or carried to what is.
+    local boxed: Values = {}
+    for id, kind in ipairs(g.kinds) do
+        if kind == "value" then
+            boxed[f.roots[id]] = true
+        end
+    end
+    spread(boxed, back)
+    for id in pairs(boxed) do
+        local definition = g.definitions[id]
+        if definition ~= 0 then
+            local name = g.operations[definition]
+            if name == "SlotLoad" or name == "NativeLoad" or name == "RuntimeCall" then
+                f.references[id] = true
+            end
+        end
+    end
+    -- And what may carry one of them.
+    spread(f.references, onward)
+end
+
+local function findLive(f: Finding): nil
+    local g = f.graph
+    local entered: {Values} = {}
+    for at = 1, #g.heads do
+        f.live[at], entered[at] = {}, {}
+    end
+    for _, at in ipairs(f.flow.order) do
+        local work: {integer} = {}
+
+        local function read(id: integer): nil
+            local root = f.roots[id]
+            if f.references[root] and g.homes[root] ~= at and not entered[at][root] then
+                entered[at][root] = true
+                work[#work + 1] = root
+            end
+        end
+
+        local id = g.heads[at]
+        while id ~= 0 do
+            eachOperand(g, id, read)
+            id = g.nexts[id]
+        end
+        eachPassed(g, at, read)
+        for _, root in ipairs(work) do
+            -- Back from here to the block that defines it.
+            local blocks: {integer} = {at}
+            while #blocks > 0 do
+                for _, from in ipairs(f.flow.sources[table.remove(blocks) as integer]) do
+                    f.live[from][root] = true
+                    if g.homes[root] ~= from and not entered[from][root] then
+                        entered[from][root] = true
+                        blocks[#blocks + 1] = from
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- A list of what `held` has, whose slots may be set.
+local function copyOf(held: Held): Held
+    local out: Held = {}
+    for slot, values in pairs(held) do
+        out[slot] = values
+    end
+
+    return out
+end
+
+-- What is held after instruction `id`, in place of `held`, which is the block's own.
+local function step(f: Finding, held: Held, id: integer): nil
+    local g = f.graph
+    local name = g.operations[id]
+    if name == "SlotLoad" and g.kinds[g.results[id]] == "value" then
+        local slot = flat.argument(g, id, 2) as integer
+        local same: Values = {[g.results[id]] = true}
+        for other in pairs(held[slot] or {}) do
+            same[other] = true
+        end
+        held[slot] = same
+    elseif name == "SlotStore" and g.kinds[flat.argument(g, id, 2) as integer] == "value" then
+        local root = f.roots[flat.argument(g, id, 2) as integer]
+        local same: Values = {[root] = true}
+        for _, values in pairs(held) do
+            if values[root] then
+                for other in pairs(values) do
+                    same[other] = true
+                end
+            end
+        end
+        held[flat.argument(g, id, 3) as integer] = same
+    elseif name == "RuntimeCall" and flat.argument(g, id, 1).effect == "opaque" then
+        -- It may have written any slot.
+        for slot in pairs(held) do
+            held[slot] = nil
+        end
+    end
+end
+
+-- What `held`, at the end of block `at`, is where its edge `index` goes.
+local function across(f: Finding, held: Held, at: integer, edge: integer): Held
+    local g = f.graph
+    local target = g.targets[edge]
+    local given = givenBy(g, at)
+    local out: Held = {}
+    for slot, values in pairs(held) do
+        local same: Values = {}
+        for id in pairs(values) do
+            -- A parameter of the block is the one an earlier turn had.
+            if g.definitions[id] ~= 0 or g.homes[id] ~= target then
+                same[id] = true
+            end
+        end
+        for place = 1, g.carriedCounts[edge] do
+            if values[f.roots[flat.carriedOf(g, edge, place)]] then
+                same[flat.parameterOf(g, target, place + given)] = true
+            end
+        end
+        out[slot] = same
+    end
+
+    return out
+end
+
+-- Leaves in `held` what `other` has as well. Answers whether it lost anything.
+local function keepShared(held: Held, other: Held): boolean
+    local lost = false
+    for slot, values in pairs(held) do
+        local shared: Values = {}
+        local missing = false
+        local there: Values = other[slot] or {}
+        for id in pairs(values) do
+            if there[id] then
+                shared[id] = true
+            else
+                missing = true
+            end
+        end
+        if missing then
+            if next(shared) ~= nil then
+                held[slot] = shared
+            else
+                held[slot] = nil
+            end
+            lost = true
+        end
+    end
+
+    return lost
+end
+
+-- What each reached block is entered with, by block.
+local function findHeld(f: Finding): {[integer]: Held}
+    local g = f.graph
+    local entered: {[integer]: Held} = {[1] = {}}
+    for _, at in ipairs(f.flow.order) do
+        if f.flow.resumed[at] then
+            entered[at] = {}
+        end
+    end
+    local again = true
+    while again do
+        again = false
+        for _, at in ipairs(f.flow.order) do
+            local held = copyOf(entered[at] or {})
+            local id = g.heads[at]
+            while id ~= 0 do
+                step(f, held, id)
+                id = g.nexts[id]
+            end
+            for index = 1, g.edgeCounts[at] do
+                local edge = flat.edgeOf(g, at, index)
+                local target = g.targets[edge]
+                local passed = across(f, held, at, edge)
+                if entered[target] == nil then
+                    entered[target], again = passed, true
+                elseif keepShared(entered[target] as Held, passed) then
+                    again = true
+                end
+            end
+        end
+    end
+
+    return entered
+end
+
+-- The slots call `id` finds the references of `live` in, given what is held there.
+local function slotsOf(f: Finding, id: integer, live: Values, held: Held): {integer}
+    local g = f.graph
+    local slots: {integer} = {}
+    local listed: Values = {}
+    for root in pairs(live) do
+        local found: integer? = nil
+        for slot, values in pairs(held) do
+            if values[root] and (found == nil or slot < (found as integer)) then
+                found = slot
+            end
+        end
+        if found == nil then
+            error(
+                (
+                    "instruction %d keeps a reference across its call of %s that no slot holds"
+                ):format(g.positions[id], flat.argument(g, id, 1).name),
+                0
+            )
+        end
+        if not listed[found as integer] then
+            listed[found as integer] = true
+            slots[#slots + 1] = found as integer
+        end
+    end
+    table.sort(slots)
+
+    return slots
+end
+
+-- The references live after each call of block `at` that may collect, less the one
+-- it answers.
+local function liveAcross(f: Finding, at: integer): {[integer]: Values}
+    local g = f.graph
+    local live: Values = {}
+    for root in pairs(f.live[at]) do
+        live[root] = true
+    end
+
+    local function read(id: integer): nil
+        local root = f.roots[id]
+        if f.references[root] then
+            live[root] = true
+        end
+    end
+
+    eachPassed(g, at, read)
+    local calls: {[integer]: Values} = {}
+    local id = g.tails[at]
+    while id ~= 0 do
+        if g.results[id] ~= 0 then
+            live[g.results[id]] = nil
+        end
+        if mayCollect(g, id) then
+            local kept: Values = {}
+            for root in pairs(live) do
+                kept[root] = true
+            end
+            calls[id] = kept
+        end
+        eachOperand(g, id, read)
+        id = g.previous[id]
+    end
+
+    return calls
+end
+
+--- The value slots that hold the live references of `g` at each call that may
+--- collect.
+--- @raises string naming the instruction and the call where a reference is in none
+export function find(g: Graph): Maps
+    local maps: Maps = {}
+    local collects = false
+    for id = 1, #g.operations do
+        collects = collects or mayCollect(g, id)
+    end
+    if not collects then
+        return maps
+    end
+    local flow = flows.of(g)
+    local f: Finding = {graph = g, flow = flow, roots = rootsOf(g, flow), references = {}, live = {}}
+    findReferences(f)
+    findLive(f)
+    local entered = findHeld(f)
+    for _, at in ipairs(flow.order) do
+        local calls = liveAcross(f, at)
+        if next(calls) ~= nil then
+            local held = copyOf(entered[at] or {})
+            local id = g.heads[at]
+            while id ~= 0 do
+                local live = calls[id]
+                if live ~= nil then
+                    maps[id] = slotsOf(f, id, live, held)
+                end
+                step(f, held, id)
+                id = g.nexts[id]
+            end
+        end
+    end
+
+    return maps
+end

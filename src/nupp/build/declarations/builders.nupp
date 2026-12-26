@@ -36,8 +36,8 @@ export type Arm = {
 }
 
 -- What a runtime function may do that a graph pass must know. `read` reads
--- state no slot holds; any function not named here may do anything
--- (nupp.core.optimize.builder.Runtime).
+-- state no slot holds and `write` changes some; any function not named here may
+-- do anything (nupp.core.optimize.builder.Runtime).
 const EFFECTS: {
     [string]: string
 } = {
@@ -46,6 +46,8 @@ const EFFECTS: {
     ["nupp.runtime.core.coreintegers.integralFloat"] = "pure",
     ["nupp.runtime.core.coreintegers.floatToBits"] = "pure",
     ["nupp.runtime.core.guestscope.integer"] = "safepoint",
+    ["nupp.runtime.core.guestops.pooledString"] = "safepoint",
+    ["nupp.runtime.core.guestindex.direct"] = "write",
     ["nupp.runtime.core.guestops.state"] = "read",
     ["nupp.runtime.core.frameaccess.active"] = "read",
     ["nupp.runtime.core.frameaccess.values"] = "read",

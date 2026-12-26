@@ -15,6 +15,8 @@ const boundscheck = require("nupp.core.optimize.boundscheck")
 const construct = require("nupp.core.optimize.construct")
 const guards = require("nupp.core.optimize.guards")
 const passes = require("nupp.core.optimize.passes")
+const safepoints = require("nupp.core.optimize.safepoints")
+const {type Maps} = require("nupp.core.optimize.safepoints")
 const {type Builders, type Flow, type Instruction, type Result} = require("nupp.core.optimize.construct")
 
 --- A function that has no code of tier 2: its name, the step that refused it and
@@ -45,9 +47,10 @@ export type Request = {
     --- Leaves out the passes, for a test.
     plain: boolean?,
 
-    --- Makes the code of a graph the passes and checks are done with. It checks the
+    --- Makes the code of a graph the passes and checks are done with, given the slots
+    --- of its live references at each call that may collect. It checks the
     --- registers it gives (nupp.compiler.backend.allocationcheck).
-    emit: function(Result): any
+    emit: function(Result, Maps): any
 }
 
 export function none(): Refusals
@@ -79,9 +82,11 @@ export function run(refusals: Refusals, request: Request): any
         end
         rule = "bounds"
         boundscheck.check(built.graph)
+        rule = "safepoints"
+        local maps = safepoints.find(built.graph)
         rule = "code"
 
-        return request.emit(built)
+        return request.emit(built, maps)
     end)
     if ok then
         return answer
