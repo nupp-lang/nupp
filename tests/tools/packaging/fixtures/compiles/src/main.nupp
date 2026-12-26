@@ -1,5 +1,3 @@
-const compiler = require("compiler")
-
 const interfaces = compiler.imports<{i: integer}>()
 print("started")
 local unit = assert(compiler.compile<integer>("10 + i", "sum", interfaces))
