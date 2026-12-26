@@ -127,6 +127,35 @@ return read(5)
     )
 end
 
+-- A call through a value enters the body that takes tables, whatever it is given, and
+-- that body passes a table on. So a record of another shape is read by its fields'
+-- names, never at the offsets of the one the signature names.
+function M.anotherRecordThroughAnyStaysATable(): nil
+    answers(
+        [[
+local function twice(pair: Pair): integer
+    grow(pair, 1)
+    return sum(pair) * 2
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return twice(pair) + pair.left
+end
+
+local loose: any = twice
+local wider: any = {name = "x", right = 1, other = 9, left = 3}
+local wrong: any = Named(name = "x", pair = 7)
+local fits = loose(wider)
+local failed = pcall(loose, wrong)
+
+return tostring(read(5)) .. " " .. tostring(fits) .. " " .. tostring(wider.left) .. " " .. tostring(failed)
+]],
+        "1 1 1",
+        "130 82 4 false"
+    )
+end
+
 -- What a call builds for its caller is lent on like any other record.
 function M.aResultIsLent(): nil
     answers(
