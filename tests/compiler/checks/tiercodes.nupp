@@ -152,13 +152,22 @@ local function callsTwice(op: string): {{any}}
     }
 end
 
+--- What a function `body` calls tells that it was called.
+export const CALLED = "__nupp_tier_called"
+
 -- Calls `body` with two functions of its own in turn, with a third that is not
 -- one, and with something it can't call.
 const CALLERS = [[
 local function same(n: any): any
+    (_G as any).]]
+    .. CALLED
+    .. [[()
     return n
 end
 local function negated(n: any): any
+    (_G as any).]]
+    .. CALLED
+    .. [[()
     return -(n as integer)
 end
 local answers: {any} = {body(same), body(negated), body(same), body(math.abs)}

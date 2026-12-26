@@ -653,6 +653,11 @@ export function install(live: Live, made: Function): integer
     return #bytes
 end
 
+--- The address of the instruction compiled code last left for.
+export function lastLeft(live: Live): integer
+    return peek(live.exits)
+end
+
 --- Gives every marked instruction its opcode back.
 export function clear(live: Live): nil
     for pc, opcode in pairs(live.marked) do

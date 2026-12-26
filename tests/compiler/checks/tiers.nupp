@@ -329,6 +329,11 @@ local type Form = "built" | "passed" | "partial" | "guessed"
 
 local guardCount: integer = 0
 
+-- Where the code of the function last guessed for starts and ends, and how many
+-- calls its guards let through and refused, by what `tiercodes.CALLED` finds.
+local guessedAt: integer, guessedEnd: integer = 0, 0
+local held: integer, refused: integer = 0, 0
+
 -- What a call site of function `id` is guessed to call: the function its program
 -- declares first, two after it since the hook's comes between, as
 -- guestops.heapTarget writes it.
@@ -404,6 +409,7 @@ local function install(id: integer, form: Form): nil
         if not sites then
             return
         end
+        guessedAt, guessedEnd = at, at + count * INSTRUCTION_BYTES
         assumed = function(_: integer): integer
             return guessAt(id)
         end
@@ -474,6 +480,7 @@ local function compare(case_: Case): nil
     end
     for _, form in ipairs({"built", "passed", "partial", "guessed"} as {Form}) do
         local shared = form .. case_.source
+        held, refused = 0, 0
         local count = compiledCount
         local actual = answer(case_, not around[shared], function(id: integer): nil
             install(id, form)
@@ -483,6 +490,10 @@ local function compare(case_: Case): nil
             case_.name .. " compiled nothing: " .. actual
         )
         around[shared] = true
+        if form == "guessed" and case_.source:find(tiercodes.CALLED, 1, true) ~= nil then
+            -- It calls the function guessed four times and another one twice.
+            assert(held == 4 and refused == 2, ("%s: %d guards held and %d failed"):format(case_.name, held, refused))
+        end
         -- A program that answers by the clock or a random seed compares with
         -- nothing.
         if actual ~= expected and answer(case_, true, nil) == expected then
@@ -505,6 +516,20 @@ end
 -- entered by changing it.
 local function snapshots(case_: Case): boolean
     return case_.source:find("nupp.vm.snapshot", 1, true) ~= nil
+end
+
+-- A guard that holds leaves for the function called, and one that fails for its own
+-- instruction, so the call finds which it was.
+globals[tiercodes.CALLED] = function(): nil
+    if entry == nil then
+        return
+    end
+    local left = live.lastLeft(entry)
+    if left >= guessedAt and left < guessedEnd then
+        refused += 1
+    else
+        held += 1
+    end
 end
 
 conformance.interpreted()
