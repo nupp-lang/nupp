@@ -2765,6 +2765,22 @@ local function wholeProgram(catalog: any, version: integer): any
     return executable.fromChecked(programgraph.compile(catalog, route.profile()), version, nil, nil, true)
 end
 
+-- `built`, the program of `caseName`. A compiler asked for with NUPP_CORE_TYPED=1 that
+-- holds no typed function is refused: the lowering leaves the typed form out where the
+-- target runs none, and a run of that compiler would say nothing about typed code.
+local function typedAsAsked(caseName: string, built: any): any
+    if caseName ~= "corecompiler" or os.getenv("NUPP_CORE_TYPED") ~= "1" then
+        return built
+    end
+    for _, fn in ipairs(built.functions) do
+        if fn.typed ~= nil then
+            return built
+        end
+    end
+
+    return error("NUPP_CORE_TYPED=1 built a compiler with no typed function: its target runs none", 0)
+end
+
 -- The checked program for a case, compiled to the core executable. A v8
 -- program is compiled a module at a time, reusing kept pieces, and linked;
 -- NUPP_GUEST_PIECES=compare also compiles it whole and requires the two to be
@@ -2795,10 +2811,6 @@ local function compileProgram(
             compileJobs = jobs
         end
     end
-    -- Workers lower each module as a piece, and pieces are untyped.
-    if compileJobs ~= nil and executable.typedRequested() then
-        error("a typed build takes one worker: set NUPP_CORE_BUILD_JOBS=1", 0)
-    end
     local catalog, workerExecutable = programCatalog(
         caseName,
         fixture,
@@ -2811,7 +2823,7 @@ local function compileProgram(
         keepNames
     )
     if workerExecutable ~= nil then
-        return workerExecutable
+        return typedAsAsked(caseName, workerExecutable)
     end
     local described = os.clock()
     timings["compile catalog"] = (timings["compile catalog"] or 0) + described - began
@@ -2959,7 +2971,7 @@ local function compileProgram(
         assert(found == nil, "linked " .. caseName .. " differs from its whole-program build at " .. tostring(found))
     end
 
-    return linked
+    return typedAsAsked(caseName, linked)
 end
 
 -- A case's program alone, compiled to the core executable, without the

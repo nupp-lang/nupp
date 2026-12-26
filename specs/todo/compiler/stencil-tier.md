@@ -379,6 +379,7 @@ graph TD
     stencil_debug["stencil-debug Map breakpoints and publish code to perf (R8)"]
   end
   subgraph phase_stencil_self_host["stencil-self-host Build the compiler on the new core"]
+    stencil_typed_pieces["stencil-typed-pieces Compile typed programs a module at a time (R10)"]
     stencil_self_build["stencil-self-build Build the compiler with itself on the new core (R10)"]
     stencil_default_core["stencil-default-core Run the new core by default and remove --core typed (R10)"]
     stencil_seed_release["stencil-seed-release Publish a seed whose image is typed bytecode"]
@@ -408,7 +409,8 @@ graph TD
   stencil_transfer --> stencil_hot_functions
   stencil_hot_functions --> stencil_conformance
   stencil_conformance --> stencil_debug
-  stencil_debug --> stencil_self_build
+  stencil_debug --> stencil_typed_pieces
+  stencil_typed_pieces --> stencil_self_build
   stencil_self_build --> stencil_default_core
   stencil_default_core --> stencil_seed_release
   stencil_seed_release --> stencil_pin_move
@@ -456,6 +458,9 @@ graph TD
     - Door: one-way: `NUPP_CORE_PERF` is a new environment variable with the values `map` and `jitdump`.
     - An in-process test sets a breakpoint at every position of a fixture function and stops at each in order, and on Linux reads every published function from the perf map and from the jitdump file.
 - [ ] `stencil-self-host` Build the compiler on the new core (**PHASE**)
+  - [ ] `stencil-typed-pieces` Compile typed programs a module at a time (R10)
+    - In-process tests link typed modules compiled apart into the executable the whole program compiles to, and have the linker refuse a call whose callee has another typed entry than its caller expects.
+    - `NUPP_CORE_TYPED=1` builds the compiler with any number of workers, and fails if the compiler it makes holds no typed function.
   - [ ] `stencil-self-build` Build the compiler with itself on the new core (R10)
     - `scripts/core-self-build` lowers the compiler to typed bytecode and runs it on the new core, and `nupp fixpoint --runtime core` passes with stages 2 and 3 on it, byte-identical, on Linux and macOS.
   - [ ] `stencil-default-core` Run the new core by default and remove `--core typed` (R10)
