@@ -250,7 +250,7 @@ case "$platform" in
         # What is linked from an archive stays private to the executable: a
         # guest may load a library with a C++ runtime of its own.
         icu_link='-Wl,-Bstatic -lstdc++ -Wl,-Bdynamic -lm -Wl,--exclude-libs,ALL'
-        floor=-Wl,--wrap=fmod
+        floor=-Wl,--wrap=fmod,--wrap=arc4random,--wrap=__isoc23_strtoul
         uv_name=libuv.so
         shared_suffix=so
         rpath='$ORIGIN/lib'
