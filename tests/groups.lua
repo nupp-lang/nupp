@@ -173,7 +173,7 @@ editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
 methodtest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
-packtest privateexporttest reifiablerecordtest structtest unusedtest
+packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
 materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
@@ -267,9 +267,11 @@ scopes.suitebudgetstest = "component"
 scopes.testprocesslinttest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
+scopes.partitionworkloadtest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
 scopes.snapshotstoragetest = "integration"
+scopes.checkpointencodertest = "integration"
 scopes.unsignedtexttest = "integration"
 scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
@@ -888,10 +890,16 @@ handlerordertest/theHandlerSeesTheFailingFrame
 unsignedtexttest
 ]]
 )
-requires("core", "worker threads in the core's C bridge (native/corebridge/worker.h)", [[
+requires(
+    "core",
+    "worker threads in the core's C bridge (native/corebridge/worker.h)",
+    [[
 bundlethreadtest
-]])
+partitionworkloadtest
+]]
+)
 requires("core", "the core storage adapter", "snapshotstoragetest")
+requires("core", "the core's native checkpoint walk", "checkpointencodertest")
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
 ]])

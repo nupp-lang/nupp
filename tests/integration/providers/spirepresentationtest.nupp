@@ -42,4 +42,23 @@ function M.incompatibleStorageIsRejectedBeforeUse(): nil
     test(tostring(problem):find("target requires native pointer storage", 1, true) ~= nil, tostring(problem))
 end
 
+-- base-passes: byte storage and arrays already share these private span constructors.
+function M.spanKeepsItsPrivateStorageHooks(): nil
+    local span: any = loader("nupp.mem.span")
+    for _, name in ipairs({
+        "__foreignByteSpan",
+        "__foreignByteWriteSpan",
+        "__foreignSpan",
+        "__arrayRead",
+        "__arrayWrite",
+        "__columnRead",
+        "__columnWrite",
+        "__sharedRef"
+    }) do
+        local hook = rawget(span, name)
+        test(type(hook) == "function", name)
+        test(rawequal(rawget(loader("nupp.mem.span"), name), hook), name)
+    end
+end
+
 return M

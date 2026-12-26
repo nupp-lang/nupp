@@ -2,21 +2,26 @@ module nupp.compiler.s0.oracle
 
 local ir = require("nupp.compiler.s0.ir")
 local floatparts = require("nupp.compiler.floatparts")
-local oracle = {}
-oracle.OK, oracle.TRAP, oracle.DIVZERO, oracle.OVERFLOW = 0, 1, 2, 3
-oracle.BOUNDS, oracle.FUEL, oracle.UNSUPPORTED, oracle.INVALID = 4, 5, 6, 7
+export const OK = 0
+export const TRAP = 1
+export const DIVZERO = 2
+export const OVERFLOW = 3
+export const BOUNDS = 4
+export const FUEL = 5
+export const UNSUPPORTED = 6
+export const INVALID = 7
 local ONE: int64 = 1
 local MIN: int64 = ONE << 63
 local widths = {8, 16, 32, 64, 32, 64}
-record oracle.Memory
+export record Memory
     bytes: {integer}
     stackBase: integer
 end
-record oracle.Hooks
+export record Hooks
     call: (function(importId: integer, address: integer, args: {integer}): (integer, integer, integer))?
     fma64: (function(a: integer, b: integer, c: integer): integer)?
 end
-record oracle.Result
+export record Result
     status: integer
     word: integer
     word2: integer
@@ -58,7 +63,7 @@ local function high(a: integer, b: integer): integer
 end
 
 -- Bitwise operations never decode floats. Arithmetic NaNs compare canonically.
-function oracle.decode(word: integer, kind: integer): float64
+export function decode(word: integer, kind: integer): float64
     local bits: integer = kind == ir.F32 and 23 or 52
     local bias: integer = kind == ir.F32 and 127 or 1023
     local exponent = (word >> bits) & (bias * 2 + 1)
@@ -76,7 +81,7 @@ function oracle.decode(word: integer, kind: integer): float64
     return negative and -value or value
 end
 
-function oracle.encode(value: float64, kind: integer): integer
+export function encode(value: float64, kind: integer): integer
     local bits: integer = kind == ir.F32 and 23 or 52
     local bias: integer = kind == ir.F32 and 127 or 1023
     local sign: int64 = 0
@@ -115,15 +120,15 @@ function oracle.encode(value: float64, kind: integer): integer
     return sign | (encoded << bits) | (whole - hidden)
 end
 
-function oracle.equivalent(a: integer, b: integer, kind: integer): boolean
-    local x = ir.isFloat(kind) and oracle.decode(a, kind) or 0.0
-    local y = ir.isFloat(kind) and oracle.decode(b, kind) or 0.0
+export function equivalent(a: integer, b: integer, kind: integer): boolean
+    local x = ir.isFloat(kind) and decode(a, kind) or 0.0
+    local y = ir.isFloat(kind) and decode(b, kind) or 0.0
     return a == b or x ~= x and y ~= y
 end
 
 local function compare(c: integer, a: integer, b: integer, kind: integer, floating: boolean): boolean
     if floating then
-        local x, y = oracle.decode(a, kind), oracle.decode(b, kind)
+        local x, y = decode(a, kind), decode(b, kind)
         local nan = x ~= x or y ~= y
         if c == 1 or c == 17 then
             return x == y or c == 17 and nan
@@ -155,21 +160,15 @@ local function compare(c: integer, a: integer, b: integer, kind: integer, floati
         or (c == 6 or c == 10) and not less
 end
 
-function oracle.run(
-    f: ir.Function,
-    args: {integer},
-    memory: oracle.Memory,
-    hooks: oracle.Hooks,
-    fuel: integer
-): oracle.Result
+export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hooks, fuel: integer): Result
     local steps: integer = 0
 
-    local function finish(status: integer, word: integer, word2: integer?): oracle.Result
-        return oracle.Result(status = status, word = word, word2 = word2 or 0, steps = steps)
+    local function finish(status: integer, word: integer, word2: integer?): Result
+        return Result(status = status, word = word, word2 = word2 or 0, steps = steps)
     end
 
     if #args ~= f.nparams[1] or memory.stackBase < 0 or memory.stackBase > #memory.bytes then
-        return finish(oracle.INVALID, 0)
+        return finish(INVALID, 0)
     end
     local values: {integer} = {}
     local slots: {integer} = {}
@@ -177,17 +176,17 @@ function oracle.run(
     for slot, size in ipairs(f.stackBytes) do
         local align = f.stackAlign[slot]
         if align < 1 or (align & (align - 1)) ~= 0 or size < 0 or align > #memory.bytes + 1 then
-            return finish(oracle.INVALID, 0)
+            return finish(INVALID, 0)
         end
         local padding = (-extent) & (align - 1)
         if padding > #memory.bytes - extent or size > #memory.bytes - extent - padding then
-            return finish(oracle.BOUNDS, 0)
+            return finish(BOUNDS, 0)
         end
         slots[slot], extent = extent + padding, extent + padding + size
     end
     -- Vector values are not modelled: a value here is one word.
     if ir.hasVectors(f) then
-        return finish(oracle.UNSUPPORTED, ir.OP_VLOAD)
+        return finish(UNSUPPORTED, ir.OP_VLOAD)
     end
     for p, value in ipairs(args) do
         local id = f.params[f.firstParam[1] + p - 1]
@@ -196,10 +195,10 @@ function oracle.run(
     local pc: integer = f.blockStart[1]
     while true do
         if steps >= fuel then
-            return finish(oracle.FUEL, 0)
+            return finish(FUEL, 0)
         end
         if pc < 1 or pc > #f.op then
-            return finish(oracle.INVALID, 0)
+            return finish(INVALID, 0)
         end
         steps = steps + 1
         local op, kind, aux, resultId = f.op[pc], f.kind[pc], f.aux[pc], f.result[pc]
@@ -218,12 +217,12 @@ function oracle.run(
             result = op == 3 and a + b or op == 4 and a - b or a * b
         elseif op >= 6 and op <= 9 then
             if b == 0 then
-                return finish(oracle.DIVZERO, 0)
+                return finish(DIVZERO, 0)
             end
             if op == 7 or op == 9 then
                 a, b = signed(a, width), signed(b, width)
                 if a == -(1 << (width - 1)) and b == -1 and op == 7 then
-                    return finish(oracle.OVERFLOW, 0)
+                    return finish(OVERFLOW, 0)
                 end
                 result = quotient(a < 0 and -a or a, b < 0 and -b or b)
                 if (a < 0) ~= (b < 0) then
@@ -263,11 +262,11 @@ function oracle.run(
             local base, offset = store and b or a, f.imm[pc]
             local address = base + offset
             if offset > 0 and address < base or offset < 0 and address > base then
-                return finish(oracle.BOUNDS, 0)
+                return finish(BOUNDS, 0)
             end
             local bytes: integer = (aux ~= 0 and aux or widths[store and operandKind or kind]) // 8
             if address < 0 or bytes < 1 or bytes > 8 or address > #memory.bytes - bytes then
-                return finish(oracle.BOUNDS, 0)
+                return finish(BOUNDS, 0)
             end
             for offset = 0, bytes - 1 do
                 if store then
@@ -275,7 +274,7 @@ function oracle.run(
                 else
                     local byte = memory.bytes[address + offset + 1]
                     if byte < 0 or byte > 255 then
-                        return finish(oracle.INVALID, 0)
+                        return finish(INVALID, 0)
                     end
                     result = result | (byte << (offset * 8))
                 end
@@ -288,18 +287,18 @@ function oracle.run(
         elseif op == 28 then
             result = signed(a, widths[operandKind])
         elseif op == 30 or op == 31 then
-            result = oracle.encode(oracle.decode(a, operandKind), kind)
+            result = encode(decode(a, operandKind), kind)
         elseif op >= 32 and op <= 41 then
             if op == 36 or op == 37 then
                 local sign = 1 << (width - 1)
                 result = op == 36 and a ~ sign or a & ~sign
             elseif op == 41 and kind == ir.F64 then
                 if hooks.fma64 == nil then
-                    return finish(oracle.UNSUPPORTED, op)
+                    return finish(UNSUPPORTED, op)
                 end
                 result = hooks.fma64(a, b, c)
             else
-                local x, y, z = oracle.decode(a, kind), oracle.decode(b, kind), oracle.decode(c, kind)
+                local x, y, z = decode(a, kind), decode(b, kind), decode(c, kind)
                 local value: float64 = 0.0
                 if op <= 35 then
                     value = op == 32 and x + y or op == 33 and x - y or op == 34 and x * y or x / y
@@ -319,7 +318,7 @@ function oracle.run(
                 if kind == ir.F32 and op == 38 then
                     value = math.f32.sqrt(math.f32.narrow(x))
                 end
-                result = oracle.encode(value, kind)
+                result = encode(value, kind)
             end
         elseif op == 42 or op == 43 then
             local value: float64 = signed(a, widths[operandKind]) as float64
@@ -333,9 +332,9 @@ function oracle.run(
                 local odd: int64 = (magnitude >> 11) | ((magnitude & 2047) ~= 0 and 1 or 0)
                 value = (odd as float64) * (negative and -2048.0 or 2048.0)
             end
-            result = oracle.encode(value, kind)
+            result = encode(value, kind)
         elseif op == 44 or op == 45 then
-            local x = oracle.decode(a, operandKind)
+            local x = decode(a, operandKind)
             local unsigned = op == 45
             local upper: float64 = 2.0 ^ (unsigned and width or width - 1)
             if x ~= x then
@@ -353,12 +352,12 @@ function oracle.run(
             end
         elseif op == 46 then
             if slots[aux] == nil then
-                return finish(oracle.INVALID, 0)
+                return finish(INVALID, 0)
             end
             result = slots[aux] + f.imm[pc]
         elseif op >= 47 and op <= 50 then
             if hooks.call == nil then
-                return finish(oracle.UNSUPPORTED, op)
+                return finish(UNSUPPORTED, op)
             end
             local indirect = op == 48 or op == 50
             local passed: {integer} = {}
@@ -367,14 +366,14 @@ function oracle.run(
             end
             local status: integer
             status, result, second = hooks.call(indirect and 0 or aux, indirect and a or 0, passed)
-            if status ~= oracle.OK or op >= 49 then
+            if status ~= OK or op >= 49 then
                 return finish(status, result, second)
             end
         elseif op == 51 or op == 52 then
             local edge = f.firstEdge[pc] + (op == 52 and a == 0 and 1 or 0)
             local block = f.edgeTarget[edge]
             if block == nil then
-                return finish(oracle.INVALID, 0)
+                return finish(INVALID, 0)
             end
             local parallel: {integer} = {}
             for p = 0, f.edgeNargs[edge] - 1 do
@@ -385,11 +384,11 @@ function oracle.run(
             end
             pc = f.blockStart[block] - 1
         elseif op == 53 then
-            return finish(oracle.OK, a, b)
+            return finish(OK, a, b)
         elseif op == 54 then
-            return finish(oracle.TRAP, f.imm[pc])
+            return finish(TRAP, f.imm[pc])
         else
-            return finish(oracle.UNSUPPORTED, op)
+            return finish(UNSUPPORTED, op)
         end
         if resultId ~= 0 then
             values[resultId] = result & mask(width)
@@ -400,5 +399,3 @@ function oracle.run(
         pc = pc + 1
     end
 end
-
-export = oracle

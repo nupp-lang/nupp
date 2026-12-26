@@ -12,30 +12,26 @@ request and route is refused by name, and `attached` says so up front.
 ]]
 module nupp.runtime.provider.nativehost
 
-local provider = {}
-
 local function refuse(kind: string): nil
     error("nupp: no host answers " .. kind .. "; no embedding application is attached", 0)
 end
 
-function provider.attached(): boolean
+export function attached(): boolean
     return false
 end
 
-function provider.call(kind: string, _: any, ...: any): ...any
+export function call(kind: string, _: any, ...: any): ...any
     refuse(kind)
 end
 
-function provider.post(kind: string, ...: any): nil
+export function post(kind: string, ...: any): nil
     refuse(kind)
 end
 
-function provider.send(kind: string, _: string, _: integer, ...: any): nil
+export function send(kind: string, _: string, _: integer, ...: any): nil
     refuse(kind)
 end
 
-function provider.route(kind: string, _: string, _: integer, _: any): (any, any)
+export function route(kind: string, _: string, _: integer, _: any): (any, any)
     error("nupp: no host pushes " .. kind .. "; no embedding application is attached", 0)
 end
-
-export = provider

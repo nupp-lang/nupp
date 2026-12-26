@@ -23,8 +23,6 @@ local dirname = fs.dirname
 local readFile = fs.readFile
 local listFiles = fs.listFiles
 
-local fingerprint = {}
-
 --- The content digest to use for cache keys, native where the host has one.
 ---
 --- Byte for byte the answer `nupp.compiler.hash.digest` gives --
@@ -40,7 +38,7 @@ local fingerprint = {}
 --- native host whose library is missing rather than for that.
 local nativeDigestMemo: any = nil
 
-function fingerprint.contentDigest(native: boolean?): function(string): string
+local function selectDigest(native: boolean?): function(string): string
     if native == false then
         return hash.digest
     end
@@ -55,14 +53,14 @@ function fingerprint.contentDigest(native: boolean?): function(string): string
     return nativeDigestMemo or hash.digest
 end
 
-local function hashFile(path: string, contentDigest: (function(string): string)?): string?
+export function hashFile(path: string, contentDigest: (function(string): string)?): string?
     local text = readFile(path)
     local digest = contentDigest or hash.digest
 
     return text and digest(text) or nil
 end
 
-local function hashFiles(files: {string}): string
+export function hashFiles(files: {string}): string
     local parts = {}
     for _, path in ipairs(files) do
         parts[#parts + 1] = path .. "\0" .. (hashFile(path, hash.digest) or "missing")
@@ -184,7 +182,7 @@ local function runtimeParts(root: string, files: {string}, digest: function(stri
     return parts
 end
 
-local function toolFingerprint(contentDigest: (function(string): string)?): string
+export function toolFingerprint(contentDigest: (function(string): string)?): string
     if toolFingerprintMemo then
         return toolFingerprintMemo
     end
@@ -269,7 +267,7 @@ end
 
 --- The compiler, its tools, and their resolved implementation dependencies.
 --- A subsystem whose dependencies cannot be narrowed falls back to this digest.
-local function graphFingerprint(contentDigest: (function(string): string)?): string
+export function graphFingerprint(contentDigest: (function(string): string)?): string
     local digest = contentDigest or hash.digest
     if bundled() then
         return toolFingerprint(digest)
@@ -286,7 +284,7 @@ end
 --- its module is marked incomplete. Only a subsystem that reaches that module falls
 --- back to the whole compiler: an unrelated runtime plugin must not erase every narrow
 --- compiler stamp.
-type fingerprint.ModuleGraph = {
+export type ModuleGraph = {
     root: string,
 
     --- Module name -> the file it lives in, relative to the tree root; on the VM,
@@ -310,7 +308,7 @@ type fingerprint.ModuleGraph = {
 --- Bumped when an entry stops decoding into what the reader expects.
 local GRAPH_STAMP = "modules/4"
 
-local graphMemo: fingerprint.ModuleGraph? = nil
+local graphMemo: ModuleGraph? = nil
 
 --- Whether this process has read or computed the graph, and which stores have
 --- been given it. A caller with nowhere to write computes it in this process,
@@ -609,7 +607,7 @@ end
 
 -- Reuse the recorded discovery index without lexing unchanged modules. Resolving
 -- the recorded imports also detects newly available files and namespace members.
-local function currentGraph(graph: fingerprint.ModuleGraph, root: string, digest: function(string): string): boolean
+local function currentGraph(graph: ModuleGraph, root: string, digest: function(string): string): boolean
     local paths: {string} = {}
     local resolved: {[string]: string} = {}
     for name, previous in pairs(graph.files) do
@@ -670,15 +668,8 @@ end
 
 --- The graph of the built tree under `root`: every module's file, its digest, and
 --- what `requiredBy` reads it to require.
-local function treeModuleGraph(root: string, digest: function(string): string): fingerprint.ModuleGraph
-    local graph: fingerprint.ModuleGraph = {
-        root = root,
-        files = {},
-        requirements = {},
-        edges = {},
-        digests = {},
-        unknown = {}
-    }
+local function treeModuleGraph(root: string, digest: function(string): string): ModuleGraph
+    local graph: ModuleGraph = {root = root, files = {}, requirements = {}, edges = {}, digests = {}, unknown = {}}
     local sources: {[string]: string} = {}
     -- Public dependencies share this graph without making unrelated output trees
     -- part of the compiler. The same resolved closure stamps the kept graph.
@@ -737,11 +728,7 @@ end
 --- this process, which is what a caller with nowhere to write does. `readOnly` reads
 --- a kept graph but never writes one, for a process that must not publish to stores
 --- another process owns.
-local function moduleGraph(
-    cacheDir: string?,
-    digest: function(string): string,
-    readOnly: boolean?
-): fingerprint.ModuleGraph?
+local function moduleGraph(cacheDir: string?, digest: function(string): string, readOnly: boolean?): ModuleGraph?
     if graphAttempted and (graphMemo == nil or cacheDir == nil or graphStoredIn[cacheDir]) then
         return graphMemo
     end
@@ -764,8 +751,8 @@ local function moduleGraph(
             "nupp.compiler.project.store"
         ).openValue(join(cacheDir, "modulegraph.buf"), GRAPH_STAMP .. "\0" .. privateGraphFingerprint(digest))
         local stored = store.value
-        if validGraph(stored) and currentGraph(stored as fingerprint.ModuleGraph, root, digest) then
-            graphMemo = stored as fingerprint.ModuleGraph
+        if validGraph(stored) and currentGraph(stored as ModuleGraph, root, digest) then
+            graphMemo = stored as ModuleGraph
 
             return graphMemo
         end
@@ -799,7 +786,7 @@ end
 ---
 --- The build state is not one of these and is not moved: its records are keyed by
 --- module name, so two projects sharing them would read each other's modules.
-function fingerprint.sharedCacheDir(fallback: string?): string?
+export function sharedCacheDir(fallback: string?): string?
     local named = os.getenv("NUPP_CACHE_DIR")
     if named and named ~= "" then
         return named
@@ -827,7 +814,7 @@ local subsystemMemo: {[string]: string} = {}
 --- answer.
 ---
 --- `readOnly` reads the kept module graph without writing one back.
-function fingerprint.subsystemFingerprint(
+export function subsystemFingerprint(
     roots: {string},
     cacheDir: string?,
     contentDigest: (function(string): string)?,
@@ -914,7 +901,7 @@ local declarationMemo: string? = nil
 --- @param listDeclarations lists the carried files under a prefix, or the compiler's
 --- @param readDeclaration reads one carried file by that spelling, or the compiler's
 --- @return the digest of every carried declaration and its content
-function fingerprint.declarationFingerprint(
+export function declarationFingerprint(
     contentDigest: (function(string): string)?,
     listDeclarations: (function(string): {string})?,
     readDeclaration: (function(string): string?)?
@@ -967,17 +954,12 @@ const RUNTIME_IDENTITY_VARIABLE = "NUPP_VM_RUNTIME_ID"
 --- into its runtime changes the bytes and not what it computes. So the caller
 --- that chose the runtime names it: `bin/nupp` from the installed generation,
 --- and `scripts/vm-cli` for each emit it starts.
-function fingerprint.runtimeidentity(): string
+export function runtimeidentity(): string
     return os.getenv(RUNTIME_IDENTITY_VARIABLE) or ""
 end
 
-fingerprint.hashFile = hashFile
-fingerprint.hashFiles = hashFiles
-fingerprint.toolFingerprint = toolFingerprint
-fingerprint.graphFingerprint = graphFingerprint
-
 --- The identity of the core compiler running, or nil off the core or when its
 --- bundle is kept where nothing names it.
-fingerprint.coreCompilerIdentity = coreBundleIdentity
+export const coreCompilerIdentity = coreBundleIdentity
 
-export = fingerprint
+export const contentDigest = selectDigest
