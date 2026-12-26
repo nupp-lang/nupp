@@ -1,5 +1,7 @@
 module nupp.compiler.vm.nativecellcontract
 
+local metatable = require("nupp.internal.metatable")
+
 -- Rooted construction consumes the closed service catalog's exact checked
 -- identities. It is not an owner/effect registration API or a raw-code loader.
 
@@ -63,7 +65,7 @@ export function hasManaged(g: any, resolved: any): boolean
     return managed
 end
 
-local proofs: any = setmetatable({}, {__mode = "k"})
+local proofs: any = metatable.weak("k")
 
 local function duplicate(value: any): any
     local result = {}

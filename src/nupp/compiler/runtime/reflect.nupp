@@ -28,6 +28,7 @@ See [reflection.md](docs/learn/language/reflection.md) for what a program does w
 
 local extensions = require("nupp.compiler.runtime.extensions")
 local reflectionshape = require("nupp.runtime.reflectionshape")
+local metatable = require("nupp.internal.metatable")
 
 --- Reads a namespace member, installing a default when nothing is there yet.
 ---
@@ -84,10 +85,10 @@ export function keyedFieldCodec(fields: {string}, fingerprint: string, recordTyp
             end
         end
 
-        return setmetatable(out, recordType), nil
+        return metatable.set(out, recordType), nil
     end
 
-    return setmetatable({fingerprint = fingerprint}, Codec)
+    return metatable.set({fingerprint = fingerprint}, Codec)
 end
 
 --- Installs the keyed field codec under `namespace.fieldcodec.keyed`.
@@ -104,11 +105,11 @@ export function install(namespace: any): any
     local api = claim(namespace, "__reflectionApi", {})
     api.extensionKey = extensions.key
     local reflect = claim(namespace, "__reflect", {})
-    local blueprints = reflect.blueprints or setmetatable({}, {__mode = "k"})
-    local infos = claim(reflect, "valueInfos", setmetatable({}, {__mode = "kv"}))
-    local states = claim(reflect, "valueStates", setmetatable({}, {__mode = "kv"}))
-    local ctypeInfos = claim(reflect, "ctypeInfos", setmetatable({}, {__mode = "k"}))
-    local references = claim(reflect, "references", setmetatable({}, {__mode = "k"}))
+    local blueprints = reflect.blueprints or metatable.weak("k")
+    local infos = claim(reflect, "valueInfos", metatable.weak("kv"))
+    local states = claim(reflect, "valueStates", metatable.weak("kv"))
+    local ctypeInfos = claim(reflect, "ctypeInfos", metatable.weak("k"))
+    local references = claim(reflect, "references", metatable.weak("k"))
     local targetsKey = reflect.targetsKey
     local ctypeTargets = reflect.ctypeTargets
 
@@ -168,7 +169,7 @@ export function install(namespace: any): any
             error("nupp: type has no reflection blueprint", 2)
         end
         local state: any = {type = typeObject, blueprint = declared, public = reflectionshape.accept(declared)}
-        local info = setmetatable({}, {
+        local info = metatable.set({}, {
             __index = function(_: any, key: string): any
                 return Info.read(state, key)
             end,

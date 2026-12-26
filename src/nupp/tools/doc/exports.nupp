@@ -1,4 +1,5 @@
--- Public names on a returned table or a declared module's export table.
+-- Public names on a returned table, a declared module's export table, or a
+-- constant exported directly.
 module nupp.tools.doc.exports
 
 export type Bindings = {
@@ -19,7 +20,7 @@ end
 
 -- Collect the table before reading implementations. A method or typed
 -- assignment can appear before its owner is attached to the module.
-export function collect(root: any, moduleLocal: string?): Bindings
+export function collect(root: any, moduleLocal: string?, hidden: (function(any): boolean)?): Bindings
     local names, aliases, fields = {}, {}, {}
 
     local function recordBinding(binding: any, member: string?): nil
@@ -66,7 +67,18 @@ export function collect(root: any, moduleLocal: string?): Bindings
                 end
             elseif stat.kind == "exportStmt" and stat.value then
                 recordTable(stat.value)
-            elseif stat.kind == "localStmt" and moduleLocal then
+            elseif stat.kind == "exportStmt" and stat.stat and stat.stat.kind == "localStmt" then
+                -- `export const id = idFor` publishes the local under a second name.
+                -- One left out of the documentation publishes nothing.
+                local declared = stat.stat
+                if not (hidden and hidden(stat))
+                    and #declared.names == 1
+                    and declared.exprs
+                    and #declared.exprs == 1
+                then
+                    recordBinding(declared.exprs[1], declared.names[1].text)
+                end
+            elseif stat.kind == "localStmt" then
                 for index, binding in ipairs(stat.names or {}) do
                     local shape = stat.types and stat.types[index]
                     if shape and shape.kind == "tshape" then

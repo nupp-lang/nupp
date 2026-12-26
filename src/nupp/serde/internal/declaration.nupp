@@ -13,6 +13,7 @@ local numbers = require("nupp.serde.internal.numbers")
 local timestamps = require("nupp.serde.internal.timestamps")
 local lowering = require("nupp.serde.internal.json.lower")
 local carrier = require("nupp.serde.internal.carrier")
+local metatable = require("nupp.internal.metatable")
 
 export interface View
     --- Returns the adapter for a type where it sits, or nil to keep the
@@ -88,7 +89,7 @@ local cacheKey: table = {}
 local sources: {[any]: {
     target: any,
     options: Options?
-}} = setmetatable({}, {__mode = "k"})
+}} = metatable.weak("k")
 
 local record Member is core.Member
     @readonly annotations: const{types.reflect.Annotation} = {}
@@ -959,18 +960,18 @@ end
 
 local record Policy<M is core.Member> is plans.Policy<M>
     function name(self, member: M): string
-        assert2(getmetatable(member) == Member, "declaration policy requires declaration members")
+        assert2(metatable.get(member) == Member, "declaration policy requires declaration members")
         return (member as Member).wireName or member.name
     end
 
     function select(self, member: M, direction: core.Direction): plans.Selection
-        assert2(getmetatable(member) == Member, "declaration policy requires declaration members")
+        assert2(metatable.get(member) == Member, "declaration policy requires declaration members")
         return "traverse"
     end
 
     function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
         assert2(
-            getmetatable(member) == Member and (member as Member).representation == "iso8601seconds",
+            metatable.get(member) == Member and (member as Member).representation == "iso8601seconds",
             "a timestamp requires an explicit declaration mapping"
         )
 
@@ -979,7 +980,7 @@ local record Policy<M is core.Member> is plans.Policy<M>
 
     function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
         assert2(
-            getmetatable(member) == Member and (member as Member).representation == "iso8601seconds",
+            metatable.get(member) == Member and (member as Member).representation == "iso8601seconds",
             "a timestamp requires an explicit declaration mapping"
         )
         assert2(kind == "string", "ISO timestamp requires a JSON string")
@@ -990,7 +991,7 @@ end
 
 local record Factory is plans.PolicyFactory
     function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        assert2(getmetatable(member) == Member, "declaration policy requires a declaration binding")
+        assert2(metatable.get(member) == Member, "declaration policy requires a declaration binding")
         return Policy<M>()
     end
 end
@@ -1000,14 +1001,14 @@ export function policy(): plans.PolicyFactory
 end
 
 export function annotations<M is core.Member>(member: M): const{types.reflect.Annotation}?
-    if getmetatable(member) ~= Member then
+    if metatable.get(member) ~= Member then
         return nil
     end
     return (member as Member).annotations
 end
 
 export function label<M is core.Member>(member: M): string?
-    if getmetatable(member) ~= Member then
+    if metatable.get(member) ~= Member then
         return nil
     end
     return (member as Member).label
@@ -1177,7 +1178,7 @@ end
 --- Whether the adapter only forwards to another one, so a nullable plan passes
 --- through it to the adapter that reads or writes the null.
 export function transparent<T, M is core.Member>(adapter: core.Adapter<T, M>): boolean
-    local identity = getmetatable(adapter)
+    local identity = metatable.get(adapter)
     return identity == Root or identity == Checked or identity == Link or identity == Nullable
 end
 
@@ -1190,7 +1191,7 @@ export function nativeRecipe<T, M is core.Member>(
     path: string,
     present: boolean?
 ): lowering.Recipe<T>?
-    local identity = getmetatable(adapter)
+    local identity = metatable.get(adapter)
     if identity == Root or identity == Checked or identity == Link then
         local wrapper = adapter as unknown as {target: core.Adapter<unknown, M>}
         local result = resolver:resolve(wrapper.target, plan, path, present)
@@ -1502,7 +1503,7 @@ local record MapEncoding is lowering.Encoding<unknown>
 end
 
 local function stringKey(adapter: core.Adapter<unknown, Member>): boolean
-    local identity = getmetatable(adapter)
+    local identity = metatable.get(adapter)
     if identity == Checked or identity == Link then
         return stringKey((adapter as unknown as {target: core.Adapter<unknown, Member>}).target)
     end
@@ -1517,7 +1518,7 @@ export function nativeEncoding<T, M is core.Member>(
     path: string,
     present: boolean?
 ): lowering.Encoding<T>?
-    local identity = getmetatable(adapter)
+    local identity = metatable.get(adapter)
     if identity == Root or identity == Checked or identity == Link then
         local wrapper = adapter as unknown as {target: core.Adapter<unknown, M>}
         return resolver:resolve(wrapper.target, plan, path, present) as unknown as lowering.Encoding<T>?

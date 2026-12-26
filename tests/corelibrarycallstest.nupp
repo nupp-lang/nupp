@@ -4,6 +4,7 @@
 -- arity, an unknown name, an untrusted module or a same-named ordinary value
 -- acquires no such authority.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")
@@ -262,19 +263,19 @@ end
 -- and its answers for a nil one.
 function M.missingRequiredArgumentsRaiseAsLuaDoes(): nil
     local test = loader("assert")
-    if rawget(_G, "__nupp_load_image") ~= nil then
+    if legacy.rawget(_G, "__nupp_load_image") ~= nil then
         return test.suite.skip("the Rust VM passes a missing argument as nil")
     end
     local refusals: any = {
         {"tonumber", tonumber, {}, "bad argument #1 to 'tonumber' (value expected)"},
         {"tostring", tostring, {}, "bad argument #1 to 'tostring' (value expected)"},
         {"type", type, {}, "bad argument #1 to 'type' (value expected)"},
-        {"getmetatable", getmetatable, {}, "bad argument #1 to 'getmetatable' (value expected)"},
+        {"getmetatable", legacy.get, {}, "bad argument #1 to 'getmetatable' (value expected)"},
         {"ipairs", ipairs, {}, "bad argument #1 to 'ipairs' (value expected)"},
-        {"rawget", rawget, {{}}, "bad argument #2 to 'rawget' (value expected)"},
-        {"rawequal", rawequal, {1}, "bad argument #2 to 'rawequal' (value expected)"},
-        {"rawset", rawset, {{}, 1}, "bad argument #3 to 'rawset' (value expected)"},
-        {"setmetatable", setmetatable, {{}}, "bad argument #2 to 'setmetatable' (nil or table expected, got no value)"},
+        {"rawget", legacy.rawget, {{}}, "bad argument #2 to 'rawget' (value expected)"},
+        {"rawequal", legacy.rawequal, {1}, "bad argument #2 to 'rawequal' (value expected)"},
+        {"rawset", legacy.rawset, {{}, 1}, "bad argument #3 to 'rawset' (value expected)"},
+        {"setmetatable", legacy.set, {{}}, "bad argument #2 to 'setmetatable' (nil or table expected, got no value)"},
     }
     for _, case in ipairs(refusals) do
         local ok, problem = pcall(case[2], table.unpack(case[3]))
@@ -300,9 +301,9 @@ function M.missingRequiredArgumentsRaiseAsLuaDoes(): nil
     test.eq(tonumber(nil), nil)
     test.eq(tostring(nil), "nil")
     test.eq(type(nil), "nil")
-    test.eq(rawget({}, nil), nil)
-    test.eq(select("#", rawequal(1, nil)), 1)
-    test.eq(getmetatable(setmetatable({}, nil)), nil)
+    test.eq(legacy.rawget({}, nil), nil)
+    test.eq(select("#", legacy.rawequal(1, nil)), 1)
+    test.eq(legacy.get(legacy.set({}, nil)), nil)
 end
 
 -- table.unpack spreads past the arguments a call stages itself: the callee
@@ -331,7 +332,7 @@ function M.aSpreadPastTheStagedArgumentsReachesTheCallee(): nil
     test.eq(first, 1)
     test.eq(second, 2)
     test.eq(rest, 126)
-    local callable: any = setmetatable({}, {
+    local callable: any = legacy.set({}, {
         __call = function(self: any, ...)
             return select("#", ...), (select(100, ...))
         end

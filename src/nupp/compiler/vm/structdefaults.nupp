@@ -18,6 +18,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 -- the struct's body can read too. Any other is still the interface's one
 -- body.
 local cst = require("nupp.compiler.syntax.cst")
+local metatable = require("nupp.internal.metatable")
 
 -- Every node and token of `root`'s tree, into `into`.
 local function collect(root: any, into: {[any]: boolean}): nil
@@ -179,7 +180,7 @@ export function specialize(parsed: any): nil
             return
         end
         if node.stats then
-            local inner: any = setmetatable({}, {__index = visible})
+            local inner: any = metatable.set({}, {__index = visible})
             for _, stat in ipairs(node.stats) do
                 local declared = stat.kind == "exportStmt" and stat.stat or stat
                 if declared.kind == "recordDecl" and declared.declKind == "interface" then

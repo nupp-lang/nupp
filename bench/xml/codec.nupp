@@ -227,7 +227,7 @@ local function loadavg(): string
     return (text:gsub("%s+$", ""))
 end
 
-local arguments: {string} = (rawget(_G, "arg") or {}) as {string}
+local arguments: {string} = (_G["arg"] or {}) as {string}
 local directory = arguments[1] or os.getenv("NUPP_XML_PAYLOADS")
 if directory == nil then
     error("pass the payload directory written by bench/xml/smithy/run.sh payloads, or set NUPP_XML_PAYLOADS", 0)

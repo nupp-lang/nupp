@@ -30,6 +30,7 @@ const hostcalls = require("nupp.runtime.hostcalls")
 const luaargs = require("nupp.runtime.luaargs")
 const files = require("nupp.runtime.files")
 const filecalls = require("nupp.runtime.filecalls")
+local metatable = require("nupp.internal.metatable")
 
 -- What `exitcode` reports for a child a signal ended: this plus its number,
 -- as a shell reports it.
@@ -93,7 +94,7 @@ local meta: {[string]: any} = {
 }
 
 -- A piped stream's file: a file's methods, and `poll` on one that reads.
-local pipemethods: {[string]: any} = setmetatable({}, {__index = streams.methods})
+local pipemethods: {[string]: any} = metatable.set({}, {__index = streams.methods})
 
 local pipemeta: {[string]: any} = {__index = pipemethods, __name = "FILE*", __tostring = streams.meta.__tostring}
 
@@ -143,7 +144,7 @@ end
 
 -- The handle `self`, which must not be closed, as argument 1 of `name`.
 local function handleof(self: any, name: string): ProcessHandle
-    if type(self) ~= "userdata" or getmetatable(self) ~= meta then
+    if type(self) ~= "userdata" or metatable.get(self) ~= meta then
         luaargs.argerror(1, "?", "FILE* expected, got " .. luaargs.typename(self), 3)
     end
     local handle = processof(self)
@@ -301,7 +302,7 @@ methods.communicate = function(self: any, options: any): (any, string?)
     end
     local result = {output = output, erroroutput = erroroutput, exit = exitof(handle, exit as processes.Exit)}
 
-    return setmetatable(result, resultmeta)
+    return metatable.set(result, resultmeta)
 end
 
 --- Closes the child's pipes and waits for it to end, as Lua's pclose does:
@@ -400,7 +401,7 @@ end
 
 --- Whether `value` is a process's handle, which closes as a process does.
 export function isprocess(value: any): boolean
-    return type(value) == "userdata" and getmetatable(value) == meta
+    return type(value) == "userdata" and metatable.get(value) == meta
 end
 
 --- Starts `command`, a shell command line or an argument vector, as

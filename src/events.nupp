@@ -38,8 +38,7 @@ const types2 = require("types")
 
 local derive = require("nupp.derive")
 local pool = require("nupp.util.internal.pool")
-
-local events = {}
+local metatable = require("nupp.internal.metatable")
 
 ----------------------------------------------------------------------------
 -- Declarations
@@ -50,7 +49,7 @@ local events = {}
 --- The bound an event type parameter carries, so a bus refuses a record
 --- that never derived the event contract before anything runs.
 --- @export
-interface events.Emittable
+export interface Emittable
 end
 
 --- An observer of an event type.
@@ -59,7 +58,7 @@ end
 --- be stored or returned. State beyond the event is explicit: capture it in
 --- the observer or carry it as an event field.
 --- @export
-type events.Observer<E> = function(borrows event: E): nil
+export type Observer<E> = function(borrows event: E): nil
 
 --- Storage an event type is constructed into and returned to.
 ---
@@ -67,7 +66,7 @@ type events.Observer<E> = function(borrows event: E): nil
 --- which the emitting bus initializes; `release` ends that lease when
 --- delivery is over. [](table.Pool) implements it.
 --- @export
-interface events.Allocator<E>
+export interface Allocator<E>
     acquire: function(exclusive self: Allocator<E>): E
     release: function(exclusive self: Allocator<E>, value: E): nil
 end
@@ -85,32 +84,6 @@ local function option(items: any, annotationName: string, name: string): any
     end
 
     return nil
-end
-
---- Marks a record or a fixed-layout struct as an event.
----
---- The derive records the event's name and representation, and asks the
---- compiler for the declaration's initializer: its constructor body, or its
---- field list, run against storage a bus already holds. A declaration with
---- several constructors, one whose constructor keeps `self` or moves an owner
---- into it, an affine field, or a generic owner is refused, since none of
---- those can run against reused storage.
---- @param info the declaration being derived
---- @return the recipe claiming `events.Emittable`
-@comptime
-function events.event(info: types.derive.Info): types.derive.Result<events.Emittable>
-    if info.kind ~= "record" and info.kind ~= "struct" then
-        return derive2.error("events.event admits a record or a fixed-layout struct", info.reference)
-    end
-    local name = option(info.annotations, "event", "name")
-    if name ~= nil and type(name) ~= "string" then
-        return derive2.error("@event(name = ...) takes a string", info.reference)
-    end
-
-    return derive2.implement({
-        data = {events = {name = name or info.name, representation = info.kind}},
-        initializer = true,
-    })
 end
 
 --- The parameters an event is constructed with, named, so `emit` binds them.
@@ -141,7 +114,7 @@ local record Info
     initializer: any
 end
 
-local infos: {[any]: Info} = setmetatable({}, {__mode = "k"}) as {[any]: Info}
+local infos: {[any]: Info} = metatable.weak("k") as {[any]: Info}
 local nextId: integer = 1
 
 --- The registry entry for an event type, made on first use.
@@ -179,7 +152,7 @@ end
 --- @param event the event declaration
 --- @return its identity
 --- @raises string when the type did not derive `events.event`
-function events.id<E is events.Emittable>(event: Type<E>): integer
+local function eventIdFor<E is Emittable>(event: Type<E>): integer
     return infoOf(event).id
 end
 
@@ -187,7 +160,7 @@ end
 --- @param event the event declaration
 --- @return the declared or `@event`-given name
 --- @raises string when the type did not derive `events.event`
-function events.name<E is events.Emittable>(event: Type<E>): string
+export function name<E is Emittable>(event: Type<E>): string
     return infoOf(event).name
 end
 
@@ -239,7 +212,7 @@ end
 
 --- Synchronous event delivery with its own registrations and reusable storage.
 --- @export
-record events.MessageBus<A>
+export record MessageBus<A>
     constructor(self)
         self.state = State<A>()
     end
@@ -248,39 +221,39 @@ record events.MessageBus<A>
 
     count: function(borrows self: MessageBus<A>): integer
 
-    observe: function<E is events.Emittable>(
+    observe: function<E is Emittable>(
         exclusive self: MessageBus<A>,
         borrows address: A,
         event: Type<E>,
-        callback: events.Observer<E>,
+        callback: Observer<E>,
         id: string?
     ): nil
 
-    once: function<E is events.Emittable>(
+    once: function<E is Emittable>(
         exclusive self: MessageBus<A>,
         borrows address: A,
         event: Type<E>,
-        callback: events.Observer<E>,
+        callback: Observer<E>,
         id: string?
     ): nil
 
-    stop: function<E is events.Emittable>(
+    stop: function<E is Emittable>(
         exclusive self: MessageBus<A>,
         borrows address: A,
         event: Type<E>,
-        callbackorid: events.Observer<E> | string
+        callbackorid: Observer<E> | string
     ): boolean
 
-    contains: function<E is events.Emittable>(borrows self: MessageBus<A>, borrows address: A, event: Type<E>): boolean
+    contains: function<E is Emittable>(borrows self: MessageBus<A>, borrows address: A, event: Type<E>): boolean
 
-    emit: function<E is events.Emittable>(
+    emit: function<E is Emittable>(
         exclusive self: MessageBus<A>,
         borrows address: A,
         event: Type<E>,
         ...: unpackof Construction(E)
     ): nil
 
-    deliver: function<E is events.Emittable>(
+    deliver: function<E is Emittable>(
         exclusive self: MessageBus<A>,
         borrows address: A,
         event: Type<E>,
@@ -291,17 +264,13 @@ record events.MessageBus<A>
 
     reset: function(exclusive self: MessageBus<A>): nil
 
-    setallocator: function<E is events.Emittable>(
-        exclusive self: MessageBus<A>,
-        event: Type<E>,
-        allocator: events.Allocator<E>
-    ): nil
+    setallocator: function<E is Emittable>(exclusive self: MessageBus<A>, event: Type<E>, allocator: Allocator<E>): nil
 end
 
 --- Returns the number of live registrations across every address.
 --- @param self the bus
 --- @return the registration count
-function events.MessageBus.count<A>(borrows self: events.MessageBus<A>): integer
+function MessageBus.count<A>(borrows self: MessageBus<A>): integer
     return self.state.count
 end
 
@@ -473,11 +442,11 @@ end
 -- Observing
 ----------------------------------------------------------------------------
 
-local function register<A, E is events.Emittable>(
-    exclusive self: events.MessageBus<A>,
+local function register<A, E is Emittable>(
+    exclusive self: MessageBus<A>,
     borrows address: A,
     event: Type<E>,
-    callback: events.Observer<E>,
+    callback: Observer<E>,
     id: string?,
     once: boolean
 ): nil
@@ -525,11 +494,11 @@ end
 --- @param id an optional name for removal
 --- @raises string when the type did not derive `events.event`, or the name is
 ---     taken
-function events.MessageBus.observe<A, E is events.Emittable>(
-    exclusive self: events.MessageBus<A>,
+function MessageBus.observe<A, E is Emittable>(
+    exclusive self: MessageBus<A>,
     borrows address: A,
     event: Type<E>,
-    callback: events.Observer<E>,
+    callback: Observer<E>,
     id: string?
 ): nil
     register(self, address, event, callback, id, false)
@@ -547,11 +516,11 @@ end
 --- @param id an optional name for removal
 --- @raises string when the type did not derive `events.event`, or the name is
 ---     taken
-function events.MessageBus.once<A, E is events.Emittable>(
-    exclusive self: events.MessageBus<A>,
+function MessageBus.once<A, E is Emittable>(
+    exclusive self: MessageBus<A>,
     borrows address: A,
     event: Type<E>,
-    callback: events.Observer<E>,
+    callback: Observer<E>,
     id: string?
 ): nil
     register(self, address, event, callback, id, true)
@@ -570,11 +539,11 @@ end
 --- @param event the event declaration
 --- @param callbackorid the callback registered, or the name it was given
 --- @return whether anything was removed
-function events.MessageBus.stop<A, E is events.Emittable>(
-    exclusive self: events.MessageBus<A>,
+function MessageBus.stop<A, E is Emittable>(
+    exclusive self: MessageBus<A>,
     borrows address: A,
     event: Type<E>,
-    callbackorid: events.Observer<E> | string
+    callbackorid: Observer<E> | string
 ): boolean
     local observers = self.state as any
     if observers.count == 0 then
@@ -622,8 +591,8 @@ end
 --- @param address the address to ask about
 --- @param event the event declaration
 --- @return whether a delivery there would reach an observer
-function events.MessageBus.contains<A, E is events.Emittable>(
-    borrows self: events.MessageBus<A>,
+function MessageBus.contains<A, E is Emittable>(
+    borrows self: MessageBus<A>,
     borrows address: A,
     event: Type<E>
 ): boolean
@@ -658,7 +627,7 @@ end
 --- untouched.
 --- @param self the bus
 --- @param address the address to clear
-function events.MessageBus.clear<A>(exclusive self: events.MessageBus<A>, borrows address: A): nil
+function MessageBus.clear<A>(exclusive self: MessageBus<A>, borrows address: A): nil
     local observers = self.state as any
     local map = observers.byAddress[address]
     if map == nil then
@@ -677,7 +646,7 @@ end
 --- Allocators are left alone: an arena the caller installed is still theirs,
 --- and the bus's own storage is reused by the next emission.
 --- @param self the bus
-function events.MessageBus.reset<A>(exclusive self: events.MessageBus<A>): nil
+function MessageBus.reset<A>(exclusive self: MessageBus<A>): nil
     local observers = self.state as any
     local addresses: {any} = {}
     for address in pairs(observers.byAddress) do
@@ -701,10 +670,10 @@ end
 --- @param event the event declaration
 --- @param allocator storage of the event's representation
 --- @raises string when a delivery of that event is active
-function events.MessageBus.setallocator<A, E is events.Emittable>(
-    exclusive self: events.MessageBus<A>,
+function MessageBus.setallocator<A, E is Emittable>(
+    exclusive self: MessageBus<A>,
     event: Type<E>,
-    allocator: events.Allocator<E>
+    allocator: Allocator<E>
 ): nil
     local observers = self.state as any
     if observers.depth > 0 then
@@ -748,13 +717,13 @@ local function deliverTo<E>(observers: any, list: any, borrows event: E, borrows
     if list.once == 0 and list.holes == 0 then
         -- Nothing to consume and nothing to skip: the loop is the calls.
         for index = 1, n do
-            (list[(index - 1) * STRIDE + 2] as events.Observer<E>)(event)
+            (list[(index - 1) * STRIDE + 2] as Observer<E>)(event)
         end
         return
     end
     for index = 1, n do
         local base = (index - 1) * STRIDE
-        local callback = list[base + 2] as events.Observer<E>
+        local callback = list[base + 2] as Observer<E>
         if callback ~= tombstone then
             if list[base + 3] then
                 list[base + 2] = tombstone
@@ -809,8 +778,8 @@ end
 --- @param ... the event's constructor arguments, positional or named
 --- @raises any what an observer, initializer, or allocator raised after
 ---     bookkeeping is restored
-function events.MessageBus.emit<A, E is events.Emittable>(
-    exclusive self: events.MessageBus<A>,
+function MessageBus.emit<A, E is Emittable>(
+    exclusive self: MessageBus<A>,
     borrows address: A,
     event: Type<E>,
     ...: unpackof Construction(E)
@@ -851,8 +820,8 @@ end
 --- @param event the event declaration
 --- @param instance the instance to deliver
 --- @raises any what an observer raised
-function events.MessageBus.deliver<A, E is events.Emittable>(
-    exclusive self: events.MessageBus<A>,
+function MessageBus.deliver<A, E is Emittable>(
+    exclusive self: MessageBus<A>,
     borrows address: A,
     event: Type<E>,
     instance: E
@@ -872,4 +841,30 @@ function events.MessageBus.deliver<A, E is events.Emittable>(
     finish(observers, nil, nil, ok, failure)
 end
 
-export = events
+export const id = eventIdFor
+
+--- Marks a record or a fixed-layout struct as an event.
+---
+--- The derive records the event's name and representation, and asks the
+--- compiler for the declaration's initializer: its constructor body, or its
+--- field list, run against storage a bus already holds. A declaration with
+--- several constructors, one whose constructor keeps `self` or moves an owner
+--- into it, an affine field, or a generic owner is refused, since none of
+--- those can run against reused storage.
+--- @param info the declaration being derived
+--- @return the recipe claiming `events.Emittable`
+@comptime
+export function event(info: types.derive.Info): types.derive.Result<Emittable>
+    if info.kind ~= "record" and info.kind ~= "struct" then
+        return derive2.error("events.event admits a record or a fixed-layout struct", info.reference)
+    end
+    local declaredName = option(info.annotations, "event", "name")
+    if declaredName ~= nil and type(declaredName) ~= "string" then
+        return derive2.error("@event(name = ...) takes a string", info.reference)
+    end
+
+    return derive2.implement({
+        data = {events = {name = declaredName or info.name, representation = info.kind}},
+        initializer = true,
+    })
+end

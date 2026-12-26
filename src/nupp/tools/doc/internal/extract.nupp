@@ -5,7 +5,7 @@ Every question this asks is answered by the parse alone: what a declaration is
 called, what it is spelled like, which `---` run belongs to it. That is why
 documentation never invokes the checker.
 ]]
-module nupp.tools.doc.extract
+module nupp.tools.doc.internal.extract
 
 local preludeContracts = require("nupp.compiler.preludecontracts")
 
@@ -1556,9 +1556,10 @@ end
 -- A mutable assignment needs an explicit export tag. A nested table can
 -- supply the checked overloads even when the assigned function casts to any.
 local function assignedExports(stat, info, moduleLocal, bindings, includePrivate, append)
-    if not moduleLocal or #stat.targets ~= 1 or #stat.exprs ~= 1 then
+    if #stat.targets ~= 1 or #stat.exprs ~= 1 then
         return
     end
+    local prefix = moduleLocal and moduleLocal .. "." or ""
     local owner, member = exports.targetNames(stat.targets[1])
     if not owner or not member or not (stat.isConst or info.tags["export"] or info.tags.public) then
         return
@@ -1568,12 +1569,12 @@ local function assignedExports(stat, info, moduleLocal, bindings, includePrivate
     if field and hiddenEntry(field, includePrivate) then
         return
     end
-    if owner == moduleLocal then
+    if moduleLocal and owner == moduleLocal then
         append(target, field and field.type)
     elseif info.tags["export"] or info.tags.public then
         for _, alias in ipairs(bindings.aliases[owner] or {}) do
             if includePrivate or not privateName(alias) then
-                append(moduleLocal .. "." .. alias .. "." .. member, field and field.type)
+                append(prefix .. alias .. "." .. member, field and field.type)
             end
         end
     end
@@ -1839,7 +1840,7 @@ local function unreachableOwner(
     name: string,
     moduleName: string,
     moduleLocal: string?,
-    publishedTables: {[string]: {string}}
+    publishedTables: {[string]: boolean}
 ): boolean
     local qualifiers = name:match("^(.*)[.:][^.:]+$")
     if qualifiers == nil then
@@ -1866,7 +1867,7 @@ local function foldMethods(
     hiddenMembers: {[string]: boolean},
     moduleName: string,
     moduleLocal: string?,
-    publishedTables: {[string]: {string}}
+    publishedTables: {[string]: boolean}
 ): {Item}
     local types: {[string]: Item} = {}
     for _, item in ipairs(items) do
@@ -1884,12 +1885,10 @@ local function foldMethods(
             -- An out-of-line implementation cannot republish a private field.
         elseif not owner and ownerPath and declaredTypes[ownerPath] then
             -- Its type is private, so it is too: the reader has no way to hold one.
-        elseif callable and not owner and unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
-            -- Attached to a table the module never hands out, so there is no spelling
-            -- a reader could use to reach it.
         elseif owner then
-            local name = item.name:match("([^.:]+)$") or item.name
-            local declared = memberNamed(owner, name)
+            -- A directly exported record owns its methods even when the
+            -- implementation names the record without a module qualifier.
+            local declared = memberNamed(owner, memberName)
             if declared then
                 if declared.text == "" then
                     declared.text = item.doc.text
@@ -1901,10 +1900,10 @@ local function foldMethods(
                 owner.members[
                     #owner.members + 1
                 ] = Member(
-                    name = name,
+                    name = memberName,
                     type = item.signature,
                     text = item.doc.text,
-                    path = owner.path .. "." .. name,
+                    path = owner.path .. "." .. memberName,
                     params = item.params,
                     returns = item.returns,
                     forms = item.forms,
@@ -1917,7 +1916,7 @@ local function foldMethods(
                     comptimeKind = item.comptimeKind
                 )
             end
-        else
+        elseif not callable or not unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
             kept[#kept + 1] = item
         end
     end
@@ -2228,6 +2227,26 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
     return buildMembers(declaration.entries, item.path, includePrivate, docs)
 end
 
+-- The item a directly exported constant repeats: the local its initializer names,
+-- already published under the constant's name.
+local function publishedLocal(declaration: any, items: {any}): any
+    if declaration.kind ~= "localStmt"
+        or #declaration.names ~= 1
+        or not declaration.exprs
+        or #declaration.exprs ~= 1
+        or declaration.exprs[1].kind ~= "name"
+    then
+        return nil
+    end
+    for _, item in ipairs(items) do
+        if item.name == declaration.names[1].text and item.kind ~= "type" then
+            return item
+        end
+    end
+
+    return nil
+end
+
 export function extract(source: string, path: string?, name: string, opts: Options?): Module?, {LexError}, {Module}?
     opts = opts or {} as Options
     local parsed = parser.parse(source, path)
@@ -2301,7 +2320,9 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     local extraModules = {}
     local declaredTypes: {[string]: boolean} = {}
     local hiddenMembers: {[string]: boolean} = {}
-    local bindings = exports.collect(parsed.root, result.moduleLocal)
+    local bindings = exports.collect(parsed.root, result.moduleLocal, function(stat: any): boolean
+        return not opts.includePrivate and parseDoc(docLines(stat)).tags.internal ~= nil
+    end)
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
             local typePath = declaredTypePath(stat, name)
@@ -2381,18 +2402,27 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                 end
             elseif not recordNamespace or opts.includePrivate then
                 local declaration = stat
+                local exported = false
                 while (declaration.kind == "pragmaStmt" or declaration.kind == "exportStmt") and declaration.stat do
+                    exported = exported or declaration.kind == "exportStmt"
                     declaration = declaration.stat
                 end
                 local localName = (declaration.kind == "localFuncStmt" or declaration.kind == "cdefFunc")
                     and declaration.name
                     and declaration.name.text
-                    or declaration.kind == "localStmt"
-                    and #declaration.names == 1
-                    and typeFunction(bindingType(declaration))
-                    and declaration.names[1].text
+                    or declaration.kind == "localStmt" and #declaration.names == 1 and declaration.names[1].text
                     or nil
                 local aliases = localName and bindings.aliases[localName] or nil
+                -- A function written on a local table is reached through each name the
+                -- module publishes that table under.
+                local tableName, tableMember = nil, nil
+                if declaration.kind == "funcStmt" then
+                    tableName, tableMember = syntax(declaration.name):match("^([%w_]+)([.:].+)$")
+                    if tableName == result.moduleLocal or declaredTypes[name .. "." .. tostring(tableName)] then
+                        tableName = nil
+                    end
+                end
+                local tableAliases = tableName and bindings.aliases[tableName] or nil
 
                 local function append(publishedAs: string?, assignedType: any?): nil
                     local item = declarationItem(
@@ -2412,7 +2442,18 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                     end
                 end
 
-                if declaration.kind == "assignStmt" then
+                local republished = exported and publishedLocal(declaration, result.items) or nil
+                if republished then
+                    -- `export const id = idFor` names a local already documented as
+                    -- `id`, so its own comment only fills in for a missing one.
+                    if republished.doc.text == "" then
+                        republished.doc.text = info.text
+                    end
+                elseif tableAliases then
+                    for _, alias in ipairs(tableAliases) do
+                        append(alias .. tostring(tableMember))
+                    end
+                elseif declaration.kind == "assignStmt" then
                     assignedExports(declaration, info, result.moduleLocal, bindings, opts.includePrivate, append)
                 elseif aliases then
                     for _, alias in ipairs(aliases) do
@@ -2430,7 +2471,14 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                 or item.members
         end
     end
-    result.items = foldMethods(result.items, declaredTypes, hiddenMembers, name, result.moduleLocal, bindings.aliases)
+    local publishedTables: {[string]: boolean} = {}
+    for localName, published in pairs(bindings.aliases) do
+        publishedTables[localName] = true
+        for _, alias in ipairs(published) do
+            publishedTables[alias] = true
+        end
+    end
+    result.items = foldMethods(result.items, declaredTypes, hiddenMembers, name, result.moduleLocal, publishedTables)
     if opts.returnedAsModule then
         local returned = result.moduleLocal
         local record = returned and recordNamed(parsed.root.blocks, returned) or nil
@@ -2487,9 +2535,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     if not hasModuleCall
         and returned
         and returned.kind == "call"
-        and returned.obj
-        and returned.obj.kind == "name"
-        and returned.obj.token.text == "setmetatable"
+        and cst.attachesMetatable(parsed.root, returned.obj)
         and returned.args
         and returned.args.kind == "args"
     then
@@ -2618,10 +2664,9 @@ end
 ---
 --- The nearest ancestor decides, rather than the immediate one, so that no module goes
 --- unlisted when a name between it and the root documents nothing. A site fills those
---- names in with [](nupp.tools.doc.extract.namespaces) and the two rules agree, but
---- a
---- caller reaching this directly with the modules it happens to hold gets the same
---- guarantee without having to.
+--- names in with [](nupp.tools.doc.internal.extract.namespaces) and the two rules
+--- agree, but a caller reaching this directly with the modules it happens to hold gets
+--- the same guarantee without having to.
 ---
 --- @param modules every module the run documented, which is what says who is documented
 --- @param name the module whose children are wanted

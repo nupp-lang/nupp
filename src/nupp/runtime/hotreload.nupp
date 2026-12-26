@@ -17,6 +17,8 @@ See [hot-reload.md](docs/learn/projects/hot-reload.md) for what a watch build do
 ]]
 module nupp.runtime.hotreload
 
+local metatable = require("nupp.internal.metatable")
+
 local hotreload = {}
 local debugAny: any = debug
 
@@ -110,9 +112,7 @@ if not state then
         generation = 1,
         modules = {},
         observers = {},
-        bySlots = setmetatable({}, {
-            __mode = "k"
-        }),
+        bySlots = metatable.weak("k"),
         staging = nil,
         preparedSerial = 0,
     }
@@ -473,7 +473,7 @@ function hotreload.retire(): nil
     state.generation = 1
     state.modules = {}
     state.observers = {}
-    state.bySlots = setmetatable({}, {__mode = "k"})
+    state.bySlots = metatable.weak("k")
     state.staging = nil
     state.preparedSerial = 0
 end

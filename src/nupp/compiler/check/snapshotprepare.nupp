@@ -1,0 +1,415 @@
+--[[
+What a restore policy's `prepare` may do.
+
+A restore prepares every resource before it publishes anything, and abandons the
+candidate when any step fails. Preparation is only safe to abandon if it changed
+nothing outside the process, so `prepare` is held to effects a discarded candidate
+leaves no trace of: reopening for reading, reading, and allocating. A write to a
+file, an open in any mode but a read mode, a request, a spawned process, and a call
+whose external effects nothing proves are refused where `prepare` makes them.
+
+The judgment is about calls. A function of this module, called or passed as a value,
+is walked and held to the same rule; another module's function is admitted when its
+effect summary has no external effect; a library call is admitted when it is one
+this module knows reads or allocates; anything else is unknown and refused. So is a
+`prepare` that is neither written in the policy's table nor a function of this
+module.
+See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#preparation).
+]]
+module nupp.compiler.check.snapshotprepare
+
+local apiidentity = require("nupp.compiler.apiidentity")
+local cst = require("nupp.compiler.syntax.cst")
+local state = require("nupp.compiler.check.state")
+
+--- Library calls that read, allocate or compute and leave nothing outside.
+const QUIET_CALLS: {
+    [string]: boolean
+} = {
+    assert = true,
+    error = true,
+    getmetatable = true,
+    ipairs = true,
+    next = true,
+    pairs = true,
+    pcall = true,
+    rawequal = true,
+    rawget = true,
+    rawlen = true,
+    rawset = true,
+    select = true,
+    setmetatable = true,
+    tonumber = true,
+    tostring = true,
+    type = true,
+    xpcall = true,
+    ["io.lines"] = true,
+    ["io.read"] = true,
+    ["io.type"] = true,
+    ["os.clock"] = true,
+    ["os.date"] = true,
+    ["os.getenv"] = true,
+    ["os.time"] = true,
+}
+
+--- Library namespaces whose every call computes.
+const QUIET_NAMESPACES: {[string]: boolean} = {bit = true, math = true, string = true, table = true, utf8 = true,}
+
+--- Library calls a discarded candidate cannot take back, and what each does.
+const LASTING_CALLS: {
+    [string]: string
+} = {
+    ["io.output"] = "redirects output",
+    ["io.popen"] = "spawns a process",
+    ["io.write"] = "writes a file",
+    ["os.execute"] = "spawns a process",
+    ["os.exit"] = "ends the process",
+    ["os.remove"] = "removes a file",
+    ["os.rename"] = "renames a file",
+}
+
+--- Library namespaces whose calls reach another machine or process.
+const LASTING_NAMESPACES: {
+    [string]: string
+} = {
+    ["io.http"] = "sends a request",
+    ["io.net"] = "sends a request",
+    ["io.process"] = "spawns a process",
+    ["nupp.io.http"] = "sends a request",
+}
+
+--- Methods that read, seek or compute on what they are called on.
+const QUIET_METHODS: {
+    [string]: boolean
+} = {
+    byte = true,
+    close = true,
+    find = true,
+    format = true,
+    gmatch = true,
+    gsub = true,
+    len = true,
+    lines = true,
+    lower = true,
+    match = true,
+    read = true,
+    rep = true,
+    reverse = true,
+    seek = true,
+    sub = true,
+    upper = true,
+}
+
+--- Methods that change something outside the process, and what each does.
+const LASTING_METHODS: {
+    [string]: string
+} = {
+    flush = "writes a file",
+    send = "sends a request",
+    setvbuf = "changes a file's buffering",
+    spawn = "spawns a process",
+    truncate = "truncates a file",
+    write = "writes a file",
+}
+
+--- How a literal open mode leaves the file: nil when it neither creates nor
+--- truncates it.
+local function truncating(mode: any): string?
+    if not mode then
+        return nil
+    end
+    if mode.kind ~= "string" or not mode.token then
+        return "opens a file in a mode nothing proves"
+    end
+    local chunk = loadstring("return " .. mode.token.text)
+    local ok, text = false, nil
+    if chunk then
+        ok, text = pcall(chunk)
+    end
+    if not ok or type(text) ~= "string" then
+        return "opens a file in a mode nothing proves"
+    elseif (text as string):sub(1, 1) ~= "r" then
+        -- "w" truncates and "a" creates a missing file; only "r" reopens what is there.
+        return "opens a file in a mode that can create or truncate it"
+    end
+
+    return nil
+end
+
+--- The arguments a quiet library call runs as functions, by position.
+const INVOKED_ARGUMENTS: {
+    [string]: {integer}
+} = {pcall = {1}, xpcall = {1, 2}, ["string.gsub"] = {3}, ["table.sort"] = {2},}
+
+--- The arguments a quiet method runs as functions, by position.
+const INVOKED_METHOD_ARGUMENTS: {[string]: {integer}} = {gsub = {2},}
+
+local libraryEffect: function(identity: string): string?
+
+--- What lasting effect one call has, or nil when it has none.
+local function lastingEffect(c: state.Checker, queries: any, node: any): string?
+    if node.construction
+        or node.constructorCall
+        or node.constructorEntry
+        or node.recordConstruct
+        or node.structConstruct
+    then
+        -- Building a record allocates and runs its constructor, which was judged
+        -- where it was declared.
+        return nil
+    end
+    local summaryRecord = queries and queries.callee and queries.callee(node) or nil
+    local summary = summaryRecord and summaryRecord.summary or nil
+    if summaryRecord and summaryRecord.body then
+        -- Walked where it is called, by `check`.
+        return nil
+    elseif summary then
+        if summary.top then
+            return "makes a call whose effects nothing proves"
+        elseif summary.external then
+            return "makes a call with external effects"
+        end
+        return nil
+    end
+    if node.kind == "methodCall" then
+        local name = node.name and node.name.text or ""
+        if LASTING_METHODS[name] then
+            return LASTING_METHODS[name]
+        elseif QUIET_METHODS[name] then
+            return nil
+        end
+        return ("calls %s, whose effects nothing proves"):format(name)
+    end
+    local callee = node.obj
+    local identity = apiidentity.expression(c, callee)
+    if not identity then
+        return "makes a call whose effects nothing proves"
+    end
+    if identity == "io.open" then
+        local args = node.args and node.args.exprs or {}
+        return truncating(args[2])
+    end
+
+    return libraryEffect(identity)
+end
+
+--- What lasting effect a library function has, or nil when it has none.
+libraryEffect = function(identity: string): string?
+    if LASTING_CALLS[identity] then
+        return LASTING_CALLS[identity]
+    elseif QUIET_CALLS[identity] then
+        return nil
+    end
+    local namespace = identity:match("^(.*)%.[^.]+$")
+    while namespace do
+        if LASTING_NAMESPACES[namespace] then
+            return LASTING_NAMESPACES[namespace]
+        elseif QUIET_NAMESPACES[namespace] then
+            return nil
+        end
+        namespace = namespace:match("^(.*)%.[^.]+$")
+    end
+
+    return ("calls %s, whose effects nothing proves"):format(identity)
+end
+
+--- The lasting effect of a library function known to have one, or nil, including
+--- for one nothing is known about.
+local function knownLasting(identity: string): string?
+    if identity == "io.open" then
+        return "opens a file in a mode nothing proves"
+    end
+    local effect = libraryEffect(identity)
+
+    return effect and not effect:find("nothing proves", 1, true) and effect or nil
+end
+
+--- The `prepare` function a policy's table names: its body, or nil and why the
+--- checker cannot see one.
+local function prepareBody(queries: any, call: any): (any?, string?)
+    local argument = call.args and call.args.exprs and call.args.exprs[1] or nil
+    if not argument or argument.kind ~= "tableExpr" then
+        return nil, "is not written as a table here"
+    end
+    for _, field in ipairs(argument.fields or {}) do
+        if field.kind == "fieldNamed" and field.name and field.name.text == "prepare" then
+            local value = field.value
+            if value and value.kind == "funcExpr" then
+                return value.body, nil
+            elseif value and value.kind == "shortfn" then
+                return value, nil
+            end
+            local record = value and value.kind == "name" and queries and queries.known(value.token) or nil
+            if record and record.body then
+                return record.body, nil
+            end
+            return nil, "names a function whose body the checker cannot see"
+        end
+    end
+
+    return nil, "has no prepare"
+end
+
+--- Refuses each call in the policy's `prepare` that a discarded candidate could not
+--- take back, following calls into the functions of this module it reaches.
+---
+--- @param c the run's state
+--- @param queries the run's effect queries
+--- @param call the `nupp.snapshot.policy` call
+--- @param label the covered type, as diagnostics print it
+export function check(c: state.Checker, queries: any, call: any, label: string): nil
+    local body, unseen = prepareBody(queries, call)
+    local help = "prepare may reopen without creating or truncating, read and allocate; "
+        .. "do the rest once the restore is published"
+    if not body then
+        c.diag(
+            "NUPP2836",
+            call,
+            ("the restore policy of %s %s, so nothing proves preparing it can be undone"):format(label, unseen),
+            nil,
+            {help = "write prepare in the policy's table, or name a function of this module"}
+        )
+        return
+    end
+    local walked: {[any]: boolean} = {}
+    local own: {[any]: boolean}? = nil
+
+    --- Whether a body is written in this module.
+    local function owned(funcBody: any): boolean
+        if not own then
+            local nodes: {[any]: boolean} = {}
+
+            local function mark(node: any)
+                if node and not cst.isToken(node) then
+                    nodes[node] = true
+                    for _, child in ipairs(node) do
+                        mark(child)
+                    end
+                end
+            end
+
+            mark(c.result.root)
+            own = nodes
+        end
+
+        return own[funcBody] == true
+    end
+
+    local function report(node: any, effect: string)
+        c.diag(
+            "NUPP2836",
+            node,
+            ("preparing %s %s, which an abandoned restore cannot undo"):format(label, effect),
+            nil,
+            {help = help}
+        )
+    end
+
+    local visitBody: function(any): nil
+
+    --- The arguments a library call runs, when the call is one that runs any.
+    local function invokedArguments(node: any): {any}
+        local positions: {integer}? = nil
+        if node.kind == "methodCall" then
+            positions = INVOKED_METHOD_ARGUMENTS[node.name and node.name.text or ""]
+        else
+            local identity = apiidentity.expression(c, node.obj)
+            positions = identity and INVOKED_ARGUMENTS[identity] or nil
+        end
+        local args = node.args and node.args.exprs or {}
+        local invoked: {any} = {}
+        for _, position in ipairs(positions or {}) do
+            if args[position] then
+                invoked[#invoked + 1] = args[position]
+            end
+        end
+
+        return invoked
+    end
+
+    --- Judges a value a library call runs as if `prepare` called it: a function
+    --- written here is walked where it stands, and anything else must be one
+    --- this module can prove.
+    local function judgeInvoked(value: any): nil
+        local kind = value.kind
+        if kind == "funcExpr" or kind == "shortfn" or kind == "string" or kind == "tableExpr" then
+            return
+        end
+        local known = kind == "name" and queries and queries.known(value.token) or nil
+        if known and known.body and owned(known.body) then
+            return
+        end
+        local identity = (kind == "name" or kind == "dotIndex") and apiidentity.expression(c, value) or nil
+        if identity and libraryEffect(identity) == nil then
+            return
+        end
+        if identity and knownLasting(identity) then
+            -- Reported where the value is passed.
+            return
+        end
+        report(value, "passes a function whose effects nothing proves")
+    end
+
+    local function visit(node: any, callee: boolean)
+        if not node or cst.isToken(node) then
+            return
+        end
+        local kind = node.kind
+        if kind == "call" or kind == "methodCall" then
+            local record = queries and queries.callee and queries.callee(node) or nil
+            if record and record.body and owned(record.body) then
+                visitBody(record.body)
+            elseif record and record.body and record.summary then
+                -- Another module's function is judged by its summary, since its
+                -- body resolves names against that module.
+                local summary = record.summary
+                if summary.top then
+                    report(node, "makes a call whose effects nothing proves")
+                elseif summary.external then
+                    report(node, "makes a call with external effects")
+                end
+            else
+                local effect = lastingEffect(c, queries, node)
+                if effect then
+                    report(node, effect)
+                end
+            end
+            local invoked = invokedArguments(node)
+            for _, child in ipairs(node) do
+                visit(child, child == node.obj)
+            end
+            for _, value in ipairs(invoked) do
+                judgeInvoked(value)
+            end
+            return
+        end
+        if not callee and (kind == "name" or kind == "dotIndex") then
+            -- A function passed as a value runs wherever it is called, so it is
+            -- judged as if it were called here.
+            local known = kind == "name" and queries and queries.known(node.token) or nil
+            if known and known.body and owned(known.body) then
+                visitBody(known.body)
+                return
+            end
+            local identity = apiidentity.expression(c, node)
+            local effect = identity and knownLasting(identity) or nil
+            if effect then
+                report(node, ("passes %s, which %s"):format(identity, effect))
+                return
+            end
+        end
+        for _, child in ipairs(node) do
+            visit(child, false)
+        end
+    end
+
+    visitBody = function(funcBody: any): nil
+        if walked[funcBody] then
+            return
+        end
+        walked[funcBody] = true
+        visit(funcBody, false)
+    end
+
+    visitBody(body)
+end

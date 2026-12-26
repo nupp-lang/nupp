@@ -39,6 +39,7 @@ local support = require("nupp.workers.internal.support")
 local taskcalls = require("nupp.runtime.taskcalls")
 local inspection = require("nupp.workers.inspection")
 local progress = require("nupp.workers.progress")
+local metatable = require("nupp.internal.metatable")
 
 -- A dedicated worker runs its entry under this driver.
 @allow("unused-binding")
@@ -48,7 +49,7 @@ const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.provider.coreworke
 local live: {any} = {}
 
 -- Functions found among the loaded modules' exports, by value.
-local scanned = setmetatable({}, {__mode = "k"}) as {[any]: {string}}
+local scanned = metatable.weak("k") as {[any]: {string}}
 
 local Task: any = {}
 Task.__index = Task
@@ -327,7 +328,7 @@ local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
         channels.REQUEST,
         sourceOutline
     )
-    local task: any = setmetatable(
+    local task: any = metatable.set(
         {
             id = 0,
             owner = self,
@@ -578,9 +579,28 @@ local function ask(task: any, command: any): (any, string?)
     end
 end
 
+--- Whether any dedicated worker is still running, so a checkpoint has workers
+--- to find and stop.
+export function anyLive(): boolean
+    refresh()
+    for _, task in ipairs(live) do
+        if not final(task.state) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The metatable of every task, whose tables a checkpoint captures one by
+--- one (`checkpointTask`).
+export function taskMetatable(): any
+    return Task
+end
+
 --- Whether `value` is a worker task this instance started.
 export function isTask(value: any): boolean
-    return type(value) == "table" and getmetatable(value) == Task
+    return type(value) == "table" and metatable.get(value) == Task
 end
 
 --- Starts again every dedicated worker `pauseAll` stopped.
@@ -685,7 +705,7 @@ end
 --- else.
 --- @raises string for a live task outside a coordinated checkpoint
 export function checkpointTask(value: any): any
-    if type(value) ~= "table" or getmetatable(value) ~= Task then
+    if type(value) ~= "table" or metatable.get(value) ~= Task then
         return nil
     end
     local cancelled = value.cancelled
@@ -721,7 +741,7 @@ end
 --- `adoptTasks` once the load has made its channels again, so it is noted
 --- in `pending`.
 export function restoreTask(saved: any, pending: {any}): any
-    local task: any = setmetatable(
+    local task: any = metatable.set(
         {
             id = 0,
             owner = nil,

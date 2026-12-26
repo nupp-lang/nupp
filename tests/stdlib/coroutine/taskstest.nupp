@@ -12,6 +12,7 @@
 -- These are a scope's own children: inspection, spawning, cancellation,
 -- limits and deadlines.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
 local tasks: any = require("coroutine")
@@ -494,7 +495,7 @@ function M.aSpawnParkedForASlotDropsItsBodyWhenASiblingFails(): nil
     -- leaked. The runtime asks the body for its release hook the way the compiler
     -- writes one.
     local released, ran = 0, false
-    local body: any = setmetatable(
+    local body: any = legacy.set(
         {
             __nuppRelease = function()
                 released += 1

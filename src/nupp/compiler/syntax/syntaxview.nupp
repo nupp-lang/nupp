@@ -27,6 +27,7 @@ local cstflat = require("nupp.compiler.syntax.cstflat")
 local lexer = require("nupp.compiler.syntax.lexer")
 local postorder = require("nupp.compiler.syntax.postorder")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+local metatable = require("nupp.internal.metatable")
 
 --- One parse's arrays and how they map onto its records, shared by every run over it.
 export type Arrays = {
@@ -50,7 +51,7 @@ export type View = {
 }
 
 -- Each parse's arrays, made by the first run that asks for them.
-local built: {[any]: Arrays} = setmetatable({}, {__mode = "k"})
+local built: {[any]: Arrays} = metatable.weak("k")
 
 local function build(parse: any): Arrays
     local tree, tokens, records = cstflat.fromParse(parse)

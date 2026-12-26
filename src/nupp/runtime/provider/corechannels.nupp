@@ -50,6 +50,7 @@ local scheduler = require("nupp.runtime.scheduler")
 local blockStorage = require("bytes.internal.allocatorstorage")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
+local metatables = require("nupp.internal.metatable")
 
 cdef function nupp_channel_create(messages: uint64, bytes: uint64): int64
 cdef function nupp_channel_direction(endpoint: uint64): int64
@@ -102,11 +103,11 @@ local INVALID = "nupp: invalid, closed, or moved channel endpoint"
 
 -- Each wrapper this instance made, by wrapper. A table nothing here made is
 -- no endpoint, whatever it holds.
-local endpoints: {[any]: any} = setmetatable({}, {__mode = "k"})
+local endpoints: {[any]: any} = metatables.weak("k")
 
 -- Each wrapper's state: a frame of this module holds the state as a local,
 -- and a checkpoint taken there holds it as an endpoint too.
-local states: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+local states: {[any]: boolean} = metatables.weak("k")
 
 -- The endpoints this instance holds and has neither closed nor moved, by
 -- identity.
@@ -164,7 +165,7 @@ local function kind(value: any): string?
     if endpoints[value] ~= nil then
         return "endpoint"
     end
-    local metatable = getmetatable(value)
+    local metatable = metatables.get(value)
     if metatable == nil then
         return nil
     end
@@ -513,9 +514,9 @@ wrap = function(owner: any, handle: integer, direction: string): any
     local value = {handle = handle, direction = direction, closed = false, owner = owner}
     local endpoint: any
     if direction == "sender" then
-        endpoint = setmetatable({_state = value, _close = close, send = send, trysend = trySend}, senderMT)
+        endpoint = metatables.set({_state = value, _close = close, send = send, trysend = trySend}, senderMT)
     else
-        endpoint = setmetatable(
+        endpoint = metatables.set(
             {_state = value, _close = close, receive = receive, tryreceive = tryReceive},
             receiverMT
         )
@@ -749,6 +750,12 @@ local function captureChannel(handle: integer): Captured?
         receiverOpen = nupp_channel_describe(handle, RECEIVER_OPEN) == 1,
         queue = queue
     }
+end
+
+--- The tables `checkpointEndpoint` captures, by identity: the endpoints and
+--- the channel states.
+export function checkpointMaps(): ({[any]: any}, {[any]: boolean})
+    return endpoints, states
 end
 
 --- `value` as a checkpoint holds it when it is an endpoint this instance

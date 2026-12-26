@@ -4,14 +4,14 @@ The markdown rendering of a module.
 This is the format the site also writes beside every page as `llms.txt`, so it
 has to read as prose on its own rather than as a degraded version of the HTML.
 ]]
-module nupp.tools.doc.markdown
+module nupp.tools.doc.internal.markdown
 
 const {type Links} = require("nupp.tools.doc.urls")
-const {type Item} = require("nupp.tools.doc.extract")
-const {type Module} = require("nupp.tools.doc.extract")
+const {type Item} = require("nupp.tools.doc.internal.extract")
+const {type Module} = require("nupp.tools.doc.internal.extract")
 
 local stringsMod = require("nupp.tools.doc.strings")
-local extractMod = require("nupp.tools.doc.extract")
+local extractMod = require("nupp.tools.doc.internal.extract")
 local urlsMod = require("nupp.tools.doc.urls")
 local apiMod = require("nupp.tools.doc.api")
 local constructors = require("nupp.tools.doc.constructors")
@@ -27,8 +27,6 @@ local displayKind = apiMod.displayKind
 local displaySignature = apiMod.displaySignature
 local memberKind = apiMod.memberKind
 local memberSpelling = apiMod.memberSpelling
-
-local markdown = {}
 
 -- Where a name reaches what documents it, for the length of one render. `anchors` holds
 -- what this document renders, which is what a fragment can reach; `known` holds
@@ -345,6 +343,54 @@ local function byOverviewName(left: OverviewMember, right: OverviewMember): bool
     return a == b and left.order < right.order or a < b
 end
 
+-- A compact index is ordinary Markdown inside a layout directive. Its links
+-- remain readable in the downloadable Markdown as well as on the site.
+local function groupOverview(groups: {{
+    title: string,
+    entries: {string}
+}}, h: string?, title: string?): string
+    local ordered = {}
+    local hasFunctions = false
+    for _, group in ipairs(groups) do
+        if group.title == "Functions" then
+            hasFunctions = true
+            ordered[#ordered + 1] = group
+        end
+    end
+    if hasFunctions then
+        for _, group in ipairs(groups) do
+            if group.title == "Comptime" then
+                ordered[#ordered + 1] = group
+            end
+        end
+    end
+    for _, group in ipairs(groups) do
+        if group.title ~= "Functions" and (not hasFunctions or group.title ~= "Comptime") then
+            ordered[#ordered + 1] = group
+        end
+    end
+    local out = {(h or "##") .. " " .. (title or "Overview"), "", "::: api-overview"}
+    local count = 0
+    for _, group in ipairs(ordered) do
+        if #group.entries > 0 then
+            out[#out + 1] = "**" .. group.title:lower() .. "**"
+            out[#out + 1] = ""
+            for _, entry in ipairs(group.entries) do
+                out[#out + 1] = "- " .. entry
+                count = count + 1
+            end
+            out[#out + 1] = ""
+        end
+    end
+    if count == 0 then
+        return ""
+    end
+    out[#out + 1] = ":::"
+    out[#out + 1] = ""
+
+    return table.concat(out, "\n")
+end
+
 local function markdownMemberSummary(out, members, heading, title, path, supertypes)
     members = members or {}
     if #members == 0 and #(supertypes or {}) == 0 then
@@ -407,7 +453,7 @@ local function markdownMemberSummary(out, members, heading, title, path, superty
         end
         overview[#overview + 1] = {title = group.title, entries = entries}
     end
-    out[#out + 1] = markdown.overview(overview, heading, title or "Members")
+    out[#out + 1] = groupOverview(overview, heading, title or "Members")
 end
 
 -- Every member of a declaration, in the order it was written, each under a sub-heading
@@ -550,7 +596,7 @@ end
 --- @param items the declarations to render, in the order they should be read
 --- @param level the heading depth of an item's name, 3 by default
 --- @return the markdown, or the empty string when there is nothing to render
-function markdown.items(
+export function items(
     items: {Item},
     level: integer?,
     seen: {[string]: integer}?,
@@ -581,7 +627,7 @@ function markdown.items(
 end
 
 --- Renders a declaration for a reader which supplies its own section heading.
-function markdown.itemBody(item: Item): string
+export function itemBody(item: Item): string
     local previousIndex = constructionIndex
     constructionIndex = constructors.index({{name = "", items = {item}}})
     local out = {}
@@ -591,55 +637,7 @@ function markdown.itemBody(item: Item): string
     return table.concat(out, "\n")
 end
 
--- A compact index is ordinary Markdown inside a layout directive. Its links
--- remain readable in the downloadable Markdown as well as on the site.
-function markdown.overview(groups: {{
-    title: string,
-    entries: {string}
-}}, h: string?, title: string?): string
-    local ordered = {}
-    local hasFunctions = false
-    for _, group in ipairs(groups) do
-        if group.title == "Functions" then
-            hasFunctions = true
-            ordered[#ordered + 1] = group
-        end
-    end
-    if hasFunctions then
-        for _, group in ipairs(groups) do
-            if group.title == "Comptime" then
-                ordered[#ordered + 1] = group
-            end
-        end
-    end
-    for _, group in ipairs(groups) do
-        if group.title ~= "Functions" and (not hasFunctions or group.title ~= "Comptime") then
-            ordered[#ordered + 1] = group
-        end
-    end
-    local out = {(h or "##") .. " " .. (title or "Overview"), "", "::: api-overview"}
-    local count = 0
-    for _, group in ipairs(ordered) do
-        if #group.entries > 0 then
-            out[#out + 1] = "**" .. group.title:lower() .. "**"
-            out[#out + 1] = ""
-            for _, entry in ipairs(group.entries) do
-                out[#out + 1] = "- " .. entry
-                count = count + 1
-            end
-            out[#out + 1] = ""
-        end
-    end
-    if count == 0 then
-        return ""
-    end
-    out[#out + 1] = ":::"
-    out[#out + 1] = ""
-
-    return table.concat(out, "\n")
-end
-
-function markdown.moduleOverview(module: Module, all: {Module}, prefix: string?): string
+export function moduleOverview(module: Module, all: {Module}, prefix: string?): string
     local groups: {{
         title: string,
         entries: {string}
@@ -677,7 +675,7 @@ function markdown.moduleOverview(module: Module, all: {Module}, prefix: string?)
     table.sort(comptimeEntries)
     groups[#groups + 1] = {title = "Comptime", entries = comptimeEntries}
 
-    return markdown.overview(groups)
+    return groupOverview(groups)
 end
 
 --- Renders modules as a markdown document.
@@ -689,7 +687,7 @@ end
 ---
 --- `overview` is the handwritten prose a page opens with, which is why it only makes
 --- sense for a single module: it belongs to a page rather than to the set.
-function markdown.render(
+export function render(
     modules: {Module},
     title: string?,
     all: {Module}?,
@@ -742,7 +740,7 @@ function markdown.render(
             out[#out + 1] = prose(module.text);
             out[#out + 1] = ""
         end
-        out[#out + 1] = markdown.moduleOverview(module, listed, prefix)
+        out[#out + 1] = moduleOverview(module, listed, prefix)
         for _, group in ipairs(itemGroups(module.items)) do
             if #group.items > 0 then
                 out[#out + 1] = "::: api-group"
@@ -769,4 +767,4 @@ function markdown.render(
     return table.concat(out, "\n") .. "\n"
 end
 
-export = markdown
+export const overview = groupOverview

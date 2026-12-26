@@ -2,8 +2,9 @@
 -- the fallback `move` behaves as the pinned host's does.
 local test = require("assert")
 local loader: any = require
-local host: any = rawget(_G as any, "table")
-local originalMove: any = rawget(host, "move")
+local legacy: any = require("tests.helpers.legacymetatables")
+local host: any = legacy.rawget(_G as any, "table")
+local originalMove: any = legacy.rawget(host, "move")
 local standard: any = loader("nupp.runtime.standardtable")
 local M = {}
 
@@ -39,7 +40,7 @@ function M.forcedAbsencePreservesOverlapDestinationAndMissingValues(): nil
     test.eq(move(source, 1, 3, 2, destination), destination)
     test.deepeq(source, {7, 8})
     test.deepeq(destination, {1, 7, 8})
-    test.eq(rawget(destination, 4), nil)
+    test.eq(legacy.rawget(destination, 4), nil)
 end
 
 function M.forcedAbsencePreservesEmptyAndNegativeRanges(): nil
@@ -48,21 +49,21 @@ function M.forcedAbsencePreservesEmptyAndNegativeRanges(): nil
     test.eq(move(source, -2, 0, 4, destination), destination)
     test.deepeq(destination, {1, 2, 3, 6, 7, 8})
     test.eq(move(source, 4, 3, 10, destination), destination)
-    test.eq(rawget(destination, 10), nil)
+    test.eq(legacy.rawget(destination, 10), nil)
     local converted: any = move({9}, "1", 1.8, 1)
     test.eq(converted[1], 9)
 end
 
 function M.forcedAbsenceUsesRawAccessLikeThePinnedHost(): nil
     local reads, writes = 0, 0
-    local source: any = setmetatable({}, {
+    local source: any = legacy.set({}, {
         __index = function(): integer
             reads += 1
 
             return 7
         end,
     })
-    local destination: any = setmetatable({}, {
+    local destination: any = legacy.set({}, {
         __newindex = function(): nil
             writes += 1
         end,
@@ -71,10 +72,10 @@ function M.forcedAbsenceUsesRawAccessLikeThePinnedHost(): nil
     move(source, 1, 1, 1, destination)
     test.eq(reads, 0)
     test.eq(writes, 0)
-    test.eq(rawget(destination, 1), nil)
-    rawset(source, 1, 8)
+    test.eq(legacy.rawget(destination, 1), nil)
+    legacy.rawset(source, 1, 8)
     move(source, 1, 1, 1, destination)
-    test.eq(rawget(destination, 1), 8)
+    test.eq(legacy.rawget(destination, 1), 8)
     test.eq(writes, 0)
 end
 
@@ -99,7 +100,7 @@ function M.forcedAbsenceHandlesLargeSingleKeysWithoutSteppingPastTheEnd(): nil
     local large = 9007199254740992
     local source: any, destination: any = {[large] = 17}, {}
     test.eq(move(source, large, large, large + 4, destination), destination)
-    test.eq(rawget(destination, large + 4), 17)
+    test.eq(legacy.rawget(destination, large + 4), 17)
     if large + 1 == large then
         local ok, problem = pcall(move, source, large, large + 2, 1, {})
         test.eq(ok, false)

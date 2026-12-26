@@ -57,12 +57,8 @@ local witness: Type<Point> = Point
 local p: Point = Point(x = 3, y = 4)
 ```
 
-Neither stands where the other is wanted. `Point` may be written to when a
-[metamethod contract](../metamethods.md#declaring-a-contract) is
-installed; `p` may not. `p` may be read for its fields and passed where a
-`Point` is wanted; `Point` may not. A record name is not implicitly a
-`metatable<Point>`: that type remains for an explicit table passed to the
-metatable functions. `Point is Point` is answered without running, because a
+Neither stands where the other is wanted. `p` may be read for its fields and
+passed where a `Point` is wanted; `Point` may not. `Point is Point` is answered without running, because a
 declaration's own table is never one of the values it stamps.
 
 Reaching a member through the table reaches the record's, so `Point.length`,
@@ -249,9 +245,8 @@ Task.run = function(self: Task)
 end
 ```
 
-Inline methods are not metamethod definitions, even when their names begin with
-`__`. See [metamethod contracts](interfaces.md#metamethod-contracts) for the
-declaration that does install operator behavior.
+A method with a reserved name, such as `__add`, says what an operator does to
+the type's values. See [The method protocol](../metamethods.md).
 
 ### Recursive and nested declarations
 
@@ -477,7 +472,7 @@ print(o.inner.v) -- 6
 ## Choosing
 
 Reach for a **record** when you want identity, dynamism, arbitrary field types,
-metamethod contracts, or ordinary GC. That is most application code. Reach for a
+operators defined by method, or ordinary GC. That is most application code. Reach for a
 **struct** when the layout matters: interop with C, a large array of small
 values, or a hot field access you want to be an offset instead of a hash lookup.
 

@@ -2,7 +2,6 @@ module nupp.compiler.apiidentity
 
 -- Public identities are independent of the source path carrying their declarations.
 -- Keep the preceding surface accepted until its compiler can bootstrap the move.
-local apiidentity = {}
 
 local ROOTS: {
     [string]: string
@@ -26,7 +25,7 @@ local PRIVATE_MODULES = {
     "nupp.gpu.limits"
 }
 
-function apiidentity.canonical(path: string): string
+local function canonicalPath(path: string): string
     for _, private in ipairs(PRIVATE_MODULES) do
         if path == private or path:sub(1, #private + 1) == private .. "." then
             return path
@@ -45,7 +44,7 @@ function apiidentity.canonical(path: string): string
     return path
 end
 
-function apiidentity.legacy(path: string): string
+export function legacy(path: string): string
     if path:sub(1, 7) == "io.gpu." then
         for _, private in ipairs(PRIVATE_MODULES) do
             local invented = "io." .. private:sub(6)
@@ -70,17 +69,17 @@ function apiidentity.legacy(path: string): string
 end
 
 -- Resolve a nominal once. Both public paths refer to the same declaration object.
-function apiidentity.lookup(types: any, path: string): any
+export function lookup(types: any, path: string): any
     if not types then
         return nil
     end
-    local canonical = apiidentity.canonical(path)
+    local canonical = canonicalPath(path)
 
-    return types[canonical] or types[path] or types[apiidentity.legacy(canonical)]
+    return types[canonical] or types[path] or types[legacy(canonical)]
 end
 
 -- A written path has intrinsic meaning only through the binding that owns its root.
-function apiidentity.sourcePath(c: any, written: string): string?
+export function sourcePath(c: any, written: string): string?
     local root = written:match("^[^.]+")
     if not root then
         return nil
@@ -122,7 +121,7 @@ function apiidentity.sourcePath(c: any, written: string): string?
     return nil
 end
 
-function apiidentity.sourceExpression(c: any, node: any): string?
+export function sourceExpression(c: any, node: any): string?
     if not node then
         return nil
     end
@@ -140,23 +139,24 @@ function apiidentity.sourceExpression(c: any, node: any): string?
         return node.qualifiedModule .. (#members > 0 and "." .. table.concat(members, ".") or "")
     end
     if node.kind == "name" and node.token then
-        return apiidentity.sourcePath(c, node.token.text)
+        return sourcePath(c, node.token.text)
     elseif node.kind == "dotIndex" and node.name then
-        local base = apiidentity.sourceExpression(c, node.obj)
+        local base = sourceExpression(c, node.obj)
         return base and base .. "." .. node.name.text or nil
     end
 
     return nil
 end
 
-function apiidentity.path(c: any, written: string): string?
-    local path = apiidentity.sourcePath(c, written)
-    return path and apiidentity.canonical(path) or nil
+local function resolvePath(c: any, written: string): string?
+    local path = sourcePath(c, written)
+    return path and canonicalPath(path) or nil
 end
 
-function apiidentity.expression(c: any, node: any): string?
-    local path = apiidentity.sourceExpression(c, node)
-    return path and apiidentity.canonical(path) or nil
+export function expression(c: any, node: any): string?
+    local path = sourceExpression(c, node)
+    return path and canonicalPath(path) or nil
 end
 
-export = apiidentity
+export const canonical = canonicalPath
+export const path = resolvePath

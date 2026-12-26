@@ -29,6 +29,7 @@ local nativegraph = require("nupp.compiler.vm.nativegraph")
 local nativelayout = require("nupp.compiler.vm.nativelayout")
 local service = require("nupp.compiler.vm.nativeservice")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
+local metatable = require("nupp.internal.metatable")
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -113,7 +114,7 @@ end
 -- Whether core function `fn` calls anything but a primitive of the handler
 -- ABI: a runtime function, a helper or a global such as `error`.
 local primitiveModules: {[string]: boolean} = {[INTRINSICS] = true, [PROGRAM] = true, ["nupp.runtime.vm.slots"] = true}
-local runtimeCallers: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+local runtimeCallers: {[any]: boolean} = metatable.weak("k")
 
 local function callsRuntime(fn: any): boolean
     local cached = runtimeCallers[fn]
@@ -268,7 +269,7 @@ end
 
 -- Per unit session, the core form of each step module it has and the opcode
 -- each dispatched handler name derives from.
-local derivations: any = setmetatable({}, {__mode = "k"})
+local derivations: any = metatable.weak("k")
 
 -- The typed step module's opcodes by the name of their exported constant.
 local function typedOpcodes(tree: any): {[string]: integer}

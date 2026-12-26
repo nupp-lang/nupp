@@ -48,7 +48,7 @@ local function admits(owner: any, spec: any, domains: any, value: any): boolean
             local mt: any = type(value) == "table" and getmetatable(value)
             if type(value) == "table" and type(mt) == "table" then
                 local class = nominal(owner, spec, domain)
-                if type(class) == "table" and mt.__index == class then
+                if type(class) == "table" and mt == class then
                     return true
                 end
             end
@@ -94,6 +94,16 @@ export function create(owner: any, spec: any): any
     if spec.setProtocol ~= nil then
         -- Closed graphs without Set records need no Set operator module.
         require("nupp.runtime.setoperators").install(owner, spec.setProtocol)
+    end
+    if spec.protocolFields ~= nil then
+        -- Only a record whose methods the protocol derives from needs it.
+        require("nupp.runtime.protocol").install(owner, spec.protocolFields)
+    end
+    if spec.mixedOperators ~= nil then
+        require("nupp.runtime.protocol").installMixed(owner, spec.mixedOperators)
+    end
+    if spec.shownName ~= nil then
+        require("nupp.runtime.protocol").describe(owner, spec.shownName, spec.fields)
     end
     if spec.snapshotName ~= nil then
         local shapes = require("nupp.runtime.provider.corereflection").snapshotShapes()

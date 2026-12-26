@@ -1,5 +1,6 @@
 local testAssert = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 -- The nupp.bench surface: the harness conventions and the comparison rules, which
 -- baselines compare and what a comparison only reports. The two that matter are that
 -- the record's schema keys a baseline -- an older record is an inconclusive one -- and
@@ -32,8 +33,8 @@ local M = {}
 function M.bundledBenchmarkChecksWithItsFinalNamesWithoutCheckoutModuleRoots(): nil
     local bench = loader("debug.bench")
     testAssert.eq(bench.oldest, 2)
-    testAssert.eq(rawget(bench, "SCHEMA"), nil)
-    testAssert.eq(rawget(bench, "OLDEST_BASELINE_SCHEMA"), nil)
+    testAssert.eq(legacy.rawget(bench, "SCHEMA"), nil)
+    testAssert.eq(legacy.rawget(bench, "OLDEST_BASELINE_SCHEMA"), nil)
     local standalone = envMod.new(".", {config = {include = {}}, typeRoots = {}, cache = false})
     local source = [[local bench = require("debug.bench")
 assert(debug.bench == bench)

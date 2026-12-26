@@ -22,6 +22,7 @@ const errors = require("nupp.serde.internal.errors")
 const documents = require("nupp.serde.internal.document")
 const core = require("nupp.serde.internal.value")
 const marks = require("nupp.serde.internal.json.values")
+local metatable = require("nupp.internal.metatable")
 
 --- The bounds on what one decode reads.
 export type Options = {
@@ -496,7 +497,7 @@ export type Locations = {[any]: Location}
 --- table of where each one started. An alias shares its anchor's document,
 --- which is immutable.
 export function treebuilder(): (Builder, Locations)
-    local builder = DocumentBuilder(locations = setmetatable({}, {__mode = "k"}))
+    local builder = DocumentBuilder(locations = metatable.weak("k"))
 
     return builder, builder.locations
 end

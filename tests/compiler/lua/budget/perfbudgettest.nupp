@@ -29,6 +29,7 @@
 -- keeps an edit cheap, the allocation budget keeps a check linear in the project, and
 -- the bytecode budget keeps the benchmarks' kernels what was measured.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 local test = require("assert")
 
@@ -276,7 +277,7 @@ end
 -- The VM counts its own object layout -- a 32-byte header per object, tables carrying
 -- their insertion order -- so the same work measures about 2.5 MB a module there; its
 -- budget keeps the same headroom over what it measures. The growth bound is the same.
-local ALLOCATION_PER_MODULE = (rawget(_G, "__nupp_load_image") and 3.75 or 2) * 1024 * 1024
+local ALLOCATION_PER_MODULE = (legacy.rawget(_G, "__nupp_load_image") and 3.75 or 2) * 1024 * 1024
 local ALLOCATION_GROWTH: any = 1.6
 
 function M.theCheckerAllocatesPerModuleNotPerProject(): nil

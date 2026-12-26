@@ -1,6 +1,8 @@
 @!internal
 module nupp.runtime.provider.corereflection
 
+local metatable = require("nupp.internal.metatable")
+
 -- Reflection on a declaration the core builds a table for, a record's
 -- (corerecord) or a struct's (corestructs), from what its factory spec
 -- carries.
@@ -48,7 +50,7 @@ export function snapshotShapes(): {[any]: any}
     local space = namespace()
     local shapes = rawget(space, "__snapshotShapes")
     if shapes == nil then
-        shapes = setmetatable({}, {__mode = "k"})
+        shapes = metatable.weak("k")
         rawset(space, "__snapshotShapes", shapes)
     end
 

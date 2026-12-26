@@ -1,5 +1,6 @@
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local M = {}
 
 function M.publicHelpersUseFinalNamesWithoutCompatibilityKeys(): nil
@@ -10,8 +11,8 @@ function M.publicHelpersUseFinalNamesWithoutCompatibilityKeys(): nil
         deepEqual = "deepeq",
         deepequal = "deepeq"
     }) do
-        test.eq(rawget(test, old), nil)
-        test.eq(type(rawget(test, current)), "function")
+        test.eq(legacy.rawget(test, old), nil)
+        test.eq(type(legacy.rawget(test, current)), "function")
     end
 end
 
@@ -96,9 +97,9 @@ function M.honorsMetatablesAndTheirEquality(): nil
             return left.id == right.id
         end
     }
-    test.deepeq(setmetatable({id = 1, detail = "left"}, mt), setmetatable({id = 1, detail = "right"}, mt))
+    test.deepeq(legacy.set({id = 1, detail = "left"}, mt), legacy.set({id = 1, detail = "right"}, mt))
     local err = test.raises(function()
-        test.deepeq(setmetatable({}, {}), setmetatable({}, {}))
+        test.deepeq(legacy.set({}, {}), legacy.set({}, {}))
     end)
     test.matches(err, "value%.<metatable>")
 end
@@ -279,10 +280,10 @@ end
 function M.theCallableIsTheGlobalAndRequiredModule(): nil
     test.eq(type(test), "table")
     test.eq(test, assert)
-    test.eq(test, rawget(_G, "assert"))
+    test.eq(test, legacy.rawget(_G, "assert"))
     test.eq(test, (loader("assert")))
-    test.eq(rawget(test, "assert"), nil)
-    test.eq(rawget(test, "skip"), nil)
+    test.eq(legacy.rawget(test, "assert"), nil)
+    test.eq(legacy.rawget(test, "skip"), nil)
     for _, name in ipairs(
         {
             "skip",
