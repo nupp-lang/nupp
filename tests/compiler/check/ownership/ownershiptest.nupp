@@ -2044,8 +2044,8 @@ function M.genericRecordMethodsKeepTheirDeclaredBorrows(): nil
     local prelude = [[
 local spans = require("bytes.span")
 local record Lender
-    function lend<T>(borrows self: Lender, exclusive rows: spans.WriteSpan<T>): spans.WriteSpan<T> borrows (rows)
-        return rows
+    function lend<T>(borrows self: Lender, exclusive rows: spans.WriteSpan<T>): spans.WriteSplit<T> borrows (rows)
+        return rows:splitat(1)
     end
 end
 local storage = ffi.new<int32[8]>()
@@ -2053,7 +2053,7 @@ local rows = spans.writecarray(storage, 8)
 local lender = Lender()
 local lent = lender:lend(rows)
 ]]
-    assertClean(prelude .. "lent[1] = 1 as int32")
+    assertClean(prelude .. "lent.left[1] = 1 as int32")
     testAssert.eq(codes(prelude .. "local again = lender:lend(rows)"), "NUPP2607", "one writer is lent once")
     testAssert.eq(codes(prelude .. "own.drop(rows)"), "NUPP2602", "a lent writer cannot be dropped")
 end
