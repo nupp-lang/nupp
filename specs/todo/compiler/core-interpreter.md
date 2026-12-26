@@ -287,9 +287,10 @@ result kind is `TYPED_DESTINATION`, and the results of each class land in the
 caller's window of that class, from the slot `CALLT` named for its arguments, so values
 land from `a + 1`. Entered by
 any other call, the instruction goes on to the next one, where the lowering
-boxes the same results and gives them to today's return. So no function is
-compiled twice, and only today's returns know every way a boxed result is taken
-(`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
+boxes the same results and gives them to today's return. So only a
+function that answers a typed object is compiled twice
+([caller-chosen storage](nogc.md#caller-chosen-storage)), and only today's returns
+know every way a boxed result is taken (`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
 boxed form, so a function with one in its signature is called by `CALLT` alone,
 and using it as a value is refused when it is lowered.
 
@@ -301,7 +302,9 @@ call made. A typed call has a call-site row, as today's calls do, so tracebacks
 and checkpoints read it the same way. The handlers then check nothing about the signature. `CALLT`
 checks that the closure in slot `a` is of function `w` or a reload of it, as
 today's calls check their hint, and a reload refuses a replacement whose
-parameter counts or result word differ (`guestreload.sameConvention`).
+parameter counts or result word differ (`guestreload.sameConvention`). An object
+result's word gives only its size. The function's first typed pool entry names its
+record and each field's word and offset, and a reload compares that text whole.
 
 **What does not change.** `Frame`, the window order and the resume point stay
 as they are, so the collector, tracebacks, snapshots and suspension walk a
@@ -421,6 +424,18 @@ object:
    `objectadmission.follows` what it needs and what it leaves in its slots.
 3. Add a program that keeps the rule, and the one change that breaks it, to
    `tests/core/typed/objectadmissiontest.nupp`.
+
+A function whose signature says it answers an object has a table body, for today's
+calls, and a typed one. `load` holds both sides to that signature:
+
+- **The callee:** its typed return gives an object `NEW.RESULT` made, of the
+  signature's size. No path from its typed entry reaches one of today's returns
+  first, so a typed call never gets the table.
+- **The caller:** the object a `CALLT` answers has the callee's size and the class
+  of the storage the call names. Both functions are in the chunk, so the caller has
+  no second account of the size that could differ.
+- **The pool:** a function without the entry that names the fields is refused, so a
+  reload always has both texts to compare.
 
 A close frees every region object made since its region opened, so the check
 numbers the open regions from the outermost. It keeps, for each value slot, how

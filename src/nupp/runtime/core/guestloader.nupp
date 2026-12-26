@@ -530,7 +530,7 @@ local function admit(ctx: voidptr, data: uint64, bytes: uint64, count: uint64, s
     end
     local installed: uint64 = 0ULL
     if admission.admit(d, data + bytes, count, functions, native.pointer(captures)) ~= 0ULL
-        and objectadmission.admitsObjects(d)
+        and objectadmission.admitsObjects(d, functions)
     then
         shiftRows(
             d,

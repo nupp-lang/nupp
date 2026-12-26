@@ -137,6 +137,7 @@ end
 -- the pops of long arrays (bits 4 and 8) give the pages back too.
 local function popped(state: voidptr, count: uint64, arrays: voidptr): uint64
     local answer: uint64 = 0ULL
+    local before = cursor(state)
     local start = typedstorage.openRegionIn(state)
     local index: uint64 = 0ULL
     while index < count do
@@ -158,7 +159,7 @@ local function popped(state: voidptr, count: uint64, arrays: voidptr): uint64
         index = index - 1ULL
         dataarrays.pop(state, native.load64(arrays, native.index(index * 8ULL)))
     end
-    answer = answer | bit(cursor(state) ~= start or committed(state) > frames.DATA_KEPT * 2ULL, 8ULL)
+    answer = answer | bit(cursor(state) ~= before or committed(state) > frames.DATA_KEPT * 2ULL, 8ULL)
 
     return answer
 end

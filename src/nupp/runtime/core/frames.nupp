@@ -94,8 +94,8 @@ export struct State
     lastResultCount: uint64
     helperBase: uint64
     helperBytes: uint64
-    -- The DataStacks of the task this state runs, or 0 for a state with
-    -- none, such as the main thread's.
+    -- The DataStacks of the thread this state runs, or 0 for a state with
+    -- none, as a test's may be.
     data: uint64
 end
 
@@ -112,23 +112,48 @@ export struct DataStack
     committed: uint64
 end
 
--- A task's data stacks, beside its frame stack: tagged values, which the
--- collector traces from base to cursor, and raw bytes, which it never reads.
+-- A task's data stacks, beside its frame stack: two of tagged values, which
+-- the collector traces from base to cursor, and one of raw bytes, which it
+-- never reads. A frame places what it owns on one of the values stacks, its
+-- own; a function called for a result in its caller's storage runs on the
+-- other, so its return frees what it made for itself and not its result
+-- (specs/todo/compiler/nogc.md#caller-chosen-storage).
 export struct DataStacks
     values: DataStack
+    other: DataStack
     raw: DataStack
 end
 
 -- The most bytes one data stack holds. All of it is reserved address space, so
 -- nothing on the stack moves as it grows, and only what the cursor reaches is
--- committed. A frame's data mark packs both stacks' depths into one word: the
--- values stack's below bit 32, the raw stack's above.
+-- committed.
 export const DATA_BYTES: uint64 = 67108864ULL
 -- What a stack keeps committed past its cursor when a return pops it, so frames
 -- of ordinary size never ask the system for pages. The rest is given back.
 export const DATA_KEPT: uint64 = 1048576ULL
-const DATA_SHIFT: uint64 = 32ULL
-const DATA_LOW: uint64 = 0xffffffffULL
+
+-- A frame's data mark (`Frame.dataMark`): the depths of its own values stack
+-- and of the raw stack when it was called, in 16-byte units of 23 bits each,
+-- which values stack is its own, the storage its result goes in (a RESULT_
+-- code), and the values stack that storage is on.
+const DEPTH_UNIT: uint64 = 4ULL
+const DEPTH_MASK: uint64 = 0x7fffffULL
+const RAW_SHIFT: uint64 = 23ULL
+const OWN_SHIFT: uint64 = 46ULL
+const STORAGE_SHIFT: uint64 = 47ULL
+const STORAGE_MASK: uint64 = 3ULL
+const STORAGE_STACK_SHIFT: uint64 = 49ULL
+-- The bits of a mark that name where the frame's result goes.
+const STORAGE_BITS: uint64 = 0x3800000000000ULL
+const MARK_BITS: uint64 = 50ULL
+
+-- Where a call says its result goes (`CALLT`), and what a mark says of its
+-- frame's: the collected heap, or the caller's frame or its open region. A
+-- call may also pass on where the caller's own result goes.
+export const RESULT_HEAP: uint64 = 0ULL
+export const RESULT_FRAME: uint64 = 1ULL
+export const RESULT_REGION: uint64 = 2ULL
+export const RESULT_FORWARD: uint64 = 3ULL
 
 -- A result word's count and the bits that give each result's class after it
 -- (`FunctionInfo.resultClass`).
@@ -147,17 +172,118 @@ local function depth(stack: voidptr): uint64
     ) - native.load64(stack, native.fieldOffset<DataStack>("base"))
 end
 
--- Where `state`'s data stacks stand, as a mark `restoreData` pops back to;
--- 0 for a state with none or with nothing on them.
+-- Data stack `which` (stacks.VALUES, OTHER or RAW) of the stacks at `data`.
+local function stackOf(data: uint64, which: uint64): voidptr
+    return native.pointer(data + which * native.sizeOf<DataStack>())
+end
+
+-- The bytes `mark` has its frame's own values stack, and the raw stack, hold.
+export function markedValues(mark: uint64): uint64
+    return (mark & DEPTH_MASK) << DEPTH_UNIT
+end
+
+export function markedRaw(mark: uint64): uint64
+    return ((mark >> RAW_SHIFT) & DEPTH_MASK) << DEPTH_UNIT
+end
+
+-- The values stack (0 or 1) `mark` gives its frame for its own.
+export function markedOwn(mark: uint64): uint64
+    return (mark >> OWN_SHIFT) & 1ULL
+end
+
+-- The storage `mark`'s frame puts its result in: RESULT_HEAP, RESULT_FRAME or
+-- RESULT_REGION.
+export function markedStorage(mark: uint64): uint64
+    return (mark >> STORAGE_SHIFT) & STORAGE_MASK
+end
+
+-- The values stack `mark`'s frame puts its result on, when that is not the heap.
+export function markedStorageStack(mark: uint64): uint64
+    return (mark >> STORAGE_STACK_SHIFT) & 1ULL
+end
+
+-- The mark of the frame `state` runs, or 0 for a thread with none yet.
+export function activeMark(state: voidptr): uint64
+    local active = native.load64(state, native.fieldOffset<State>("active"))
+    if active == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(active), native.fieldOffset<Frame>("dataMark"))
+end
+
+-- A mark of values stack `own` and the raw stack of `data` as they stand, its
+-- result going where the bits `storage` say.
+local function markOf(data: uint64, own: uint64, storage: uint64): uint64
+    return (depth(stackOf(data, own)) >> DEPTH_UNIT)
+        | (
+            (
+                depth(native.offset(native.pointer(data), native.fieldOffset<DataStacks>("raw"))) >> DEPTH_UNIT
+            ) << RAW_SHIFT
+        )
+        | (own << OWN_SHIFT)
+        | storage
+end
+
+-- Where the running frame's own values stack and the raw stack of `state`
+-- stand: a mark `restoreData` pops back to, and the one a call with its result
+-- on the heap gives the frame it makes. 0 for a state with no data stacks.
 export function dataMark(state: voidptr): uint64
     local data = native.load64(state, native.fieldOffset<State>("data"))
     if data == 0ULL then
         return 0ULL
     end
+
+    return markOf(data, markedOwn(activeMark(state)), 0ULL)
+end
+
+-- The mark of a frame the running frame of `state` calls with its result going
+-- to `destination` (a RESULT_ code). A callee whose result goes in its caller's
+-- storage runs on the values stack that storage is not on. One given the
+-- caller's own destination shares the caller's stack, which is never the one
+-- that destination is on.
+export function callMark(state: voidptr, destination: uint64): uint64
+    local data = native.load64(state, native.fieldOffset<State>("data"))
+    if data == 0ULL then
+        return 0ULL
+    end
+    local caller = activeMark(state)
+    local own = markedOwn(caller)
+    if destination == RESULT_FORWARD then
+        return markOf(data, own, caller & STORAGE_BITS)
+    elseif destination == RESULT_HEAP then
+        return markOf(data, own, 0ULL)
+    end
+
+    return markOf(data, 1ULL - own, (destination << STORAGE_SHIFT) | (own << STORAGE_STACK_SHIFT))
+end
+
+-- Whether `mark` is one the frame `caller` marks could give a frame it calls: its
+-- result on the heap or where the caller's goes, on the caller's stack, or in the
+-- caller's storage, on the other one.
+export function follows(caller: uint64, mark: uint64): boolean
+    if mark >> MARK_BITS ~= 0ULL or markedStorage(mark) > RESULT_REGION then
+        return false
+    end
+    local storage = mark & STORAGE_BITS
+    if markedOwn(mark) == markedOwn(caller) then
+        return storage == 0ULL or storage == caller & STORAGE_BITS
+    end
+
+    return markedStorage(mark) ~= RESULT_HEAP and markedStorageStack(mark) == markedOwn(caller)
+end
+
+-- Whether nothing is on any of `state`'s data stacks.
+export function dataEmpty(state: voidptr): boolean
+    local data = native.load64(state, native.fieldOffset<State>("data"))
+    if data == 0ULL then
+        return true
+    end
     local stacks = native.pointer(data)
 
-    return depth(native.offset(stacks, native.fieldOffset<DataStacks>("values")))
-        | (depth(native.offset(stacks, native.fieldOffset<DataStacks>("raw"))) << DATA_SHIFT)
+    return depth(native.offset(stacks, native.fieldOffset<DataStacks>("values"))) == 0ULL
+        and depth(native.offset(stacks, native.fieldOffset<DataStacks>("other"))) == 0ULL
+        and depth(native.offset(stacks, native.fieldOffset<DataStacks>("raw"))) == 0ULL
 end
 
 -- Gives back the pages `stack` holds committed more than DATA_KEPT past
@@ -184,23 +310,40 @@ export function popStack(stack: voidptr, cursor: uint64): nil
     end
 end
 
--- Pops `state`'s data stacks back to `mark` (`dataMark`). Answers 1, or 0
--- with nothing written when the mark lies above either stack's cursor.
+-- Pops `stack` to `bytes` past its base.
+local function popTo(stack: voidptr, bytes: uint64): nil
+    popStack(stack, native.load64(stack, native.fieldOffset<DataStack>("base")) + bytes)
+end
+
+-- Pops the values stack `mark` names and the raw stack of `state` back to it
+-- (`dataMark`). Answers 1, or 0 with nothing written when the mark lies above
+-- either stack's cursor.
 export function restoreData(state: voidptr, mark: uint64): uint64
     local data = native.load64(state, native.fieldOffset<State>("data"))
     if data == 0ULL then
         return native.chooseWord(mark == 0ULL, 1ULL, 0ULL)
     end
-    local stacks = native.pointer(data)
-    local tagged = native.offset(stacks, native.fieldOffset<DataStacks>("values"))
-    local raw = native.offset(stacks, native.fieldOffset<DataStacks>("raw"))
-    if mark & DATA_LOW > depth(tagged) or mark >> DATA_SHIFT > depth(raw) then
+    local tagged = stackOf(data, markedOwn(mark))
+    local raw = native.offset(native.pointer(data), native.fieldOffset<DataStacks>("raw"))
+    if markedValues(mark) > depth(tagged) or markedRaw(mark) > depth(raw) then
         return 0ULL
     end
-    popStack(tagged, native.load64(tagged, native.fieldOffset<DataStack>("base")) + (mark & DATA_LOW))
-    popStack(raw, native.load64(raw, native.fieldOffset<DataStack>("base")) + (mark >> DATA_SHIFT))
+    popTo(tagged, markedValues(mark))
+    popTo(raw, markedRaw(mark))
 
     return 1ULL
+end
+
+-- Pops everything off `state`'s data stacks.
+export function clearData(state: voidptr): nil
+    local data = native.load64(state, native.fieldOffset<State>("data"))
+    if data == 0ULL then
+        return
+    end
+    local stacks = native.pointer(data)
+    popTo(native.offset(stacks, native.fieldOffset<DataStacks>("values")), 0ULL)
+    popTo(native.offset(stacks, native.fieldOffset<DataStacks>("other")), 0ULL)
+    popTo(native.offset(stacks, native.fieldOffset<DataStacks>("raw")), 0ULL)
 end
 
 -- A frame stack that grows: a chain of chunks, each a segment and its links
@@ -914,10 +1057,18 @@ const FIELD_A: uint64 = 1ULL
 const FIELD_B: uint64 = 2ULL
 const FIELD_C: uint64 = 3ULL
 const FIELD_D: uint64 = 4ULL
+const FIELD_DESTINATION: uint64 = 5ULL
+const DESTINATION_MASK: uint64 = 3ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
 
 local function byteAt(pc: voidptr, field: uint64): uint64
     return native.word(native.load8(pc, native.index(field))) & BYTE
+end
+
+-- Where the typed call at `pc` puts its result: a RESULT_ code, in the bits of
+-- its fourth operand past the vector slot.
+local function destinationAt(pc: voidptr): uint64
+    return byteAt(pc, FIELD_DESTINATION) & DESTINATION_MASK
 end
 
 -- The child a typed call at `pc` in `caller` starts: a frame of the function
@@ -983,7 +1134,7 @@ export function prepareTyped(
         native.fieldOffset<Frame>("liveValues"),
         native.load64(child, native.fieldOffset<Frame>("valueCount"))
     )
-    native.store64(child, native.fieldOffset<Frame>("dataMark"), dataMark(state))
+    native.store64(child, native.fieldOffset<Frame>("dataMark"), callMark(state, destinationAt(pc)))
     native.store64(child, native.fieldOffset<Frame>("phase"), PREPARED)
     native.store64(caller, native.fieldOffset<Frame>("child"), payload)
 

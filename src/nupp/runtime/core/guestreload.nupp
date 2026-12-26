@@ -5,9 +5,14 @@ const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const frames = require("nupp.runtime.core.frames")
 const storage = require("nupp.runtime.core.corestorage")
+const values = require("nupp.runtime.vm.values")
+const objectadmission = require("nupp.runtime.core.objectadmission")
 
 const WORD: uint64 = 4ULL
 const CHANGE_BYTES: uint64 = 12ULL
+const WORD_BYTES: uint64 = 8ULL
+-- Where a typed signature holds what FunctionInfo.resultClass does.
+const RESULTS_SHIFT: uint64 = 32ULL
 
 local struct Route
     identity: uint64
@@ -61,6 +66,50 @@ local function typedEntry(info: voidptr): uint64
     return catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
 end
 
+-- The address of the pooled string that names the fields of the object function
+-- `id` answers: the symbol of its first typed pool entry (typedsections), or 0.
+local function resultFields(c: voidptr, id: uint64): uint64
+    local entry = catalog.poolEntry(c, id, 0ULL)
+    if entry == 0ULL or native.load64(native.pointer(entry), 0) ~= catalog.POOL_TYPE then
+        return 0ULL
+    end
+    local row = catalog.typeRow(c, id, native.load64(native.pointer(entry), native.index(WORD_BYTES)))
+    local word = native.load64(native.pointer(row), native.index(catalog.TYPE_SYMBOL * WORD_BYTES))
+    if word == 0ULL then
+        return 0ULL
+    end
+
+    return catalog.base(c, id) + (word & values.PAYLOAD)
+end
+
+-- Whether the pooled strings at `a` and `b`, a length before their bytes, are equal.
+local function samePooled(a: uint64, b: uint64): boolean
+    if a == 0ULL or b == 0ULL then
+        return false
+    end
+    local count = native.load64(native.pointer(a), 0)
+    if count ~= native.load64(native.pointer(b), 0) then
+        return false
+    end
+    local at: uint64 = 0ULL
+    while at < count do
+        if native.load8(
+            native.pointer(a + WORD_BYTES),
+            native.index(at)
+        ) ~= native.load8(native.pointer(b + WORD_BYTES), native.index(at)) then
+            return false
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
+-- Whether functions `before` and `after` answer objects of the same fields.
+export function sameFields(c: voidptr, before: uint64, after: uint64): boolean
+    return samePooled(resultFields(c, before), resultFields(c, after))
+end
+
 local function sameConvention(c: voidptr, before: uint64, after: uint64): boolean
     local records = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records"))
     local stride = native.sizeOf<catalog.Function>()
@@ -111,8 +160,11 @@ local function sameConvention(c: voidptr, before: uint64, after: uint64): boolea
     then
         return false
     end
+    -- An object's signature gives only its size, so the fields themselves are
+    -- compared: a caller left as it was reads each at the word it had.
+    local results = native.load64(was, native.fieldOffset<frames.FunctionInfo>("resultClass"))
 
-    return true
+    return objectadmission.resultLayout(results << RESULTS_SHIFT) == 0ULL or sameFields(c, before, after)
 end
 
 local function replace(c: voidptr, rows: uint64, previous: uint64, replacement: uint64, captures: uint64): boolean

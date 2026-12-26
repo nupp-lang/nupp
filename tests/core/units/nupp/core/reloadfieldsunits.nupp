@@ -1,0 +1,123 @@
+module nupp.core.reloadfieldsunits
+
+-- What a reload compares of two functions that answer objects: the fields their
+-- first typed pool entries name, over a program's typed block written by hand
+-- (nupp.runtime.core.guestcatalog). A signature gives only the object's size, so
+-- two records of one size differ here alone.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const values = require("nupp.runtime.vm.values")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const guestreload = require("nupp.runtime.core.guestreload")
+
+const WORD: uint64 = 8ULL
+const VERSION: uint64 = 8ULL
+const ARTIFACT_BYTES: uint64 = 4096ULL
+const CATALOG_BYTES: uint64 = 4096ULL
+const ALIGNMENT: uint64 = 16ULL
+-- Where the block, its two functions' pools and their two strings are.
+const BLOCK: uint64 = 512ULL
+const POOLS: uint64 = 1024ULL
+const POOL_BYTES: uint64 = 64ULL
+const STRINGS: uint64 = 2048ULL
+const STRING_BYTES: uint64 = 64ULL
+const FUNCTIONS: uint64 = 2ULL
+const FIELD_COUNT: uint64 = 2ULL
+const LEFT: uint64 = 108ULL
+const RIGHT: uint64 = 114ULL
+
+local function zeroed(borrows a: arena.Arena*, bytes: uint64): uint64
+    @unsafe do
+        local made = arena.alloc(a, bytes, ALIGNMENT)
+        if made == nil then
+            error("reload fields units: no room")
+        end
+        local base = native.address(made)
+        local at: uint64 = 0ULL
+        while at < bytes do
+            native.store64(native.pointer(base), native.index(at), 0ULL)
+            at = at + WORD
+        end
+
+        return base
+    end
+end
+
+-- Writes at word `index` of what is at `base`.
+local function put(base: uint64, index: uint64, value: uint64): nil
+    @unsafe do
+        native.store64(native.pointer(base), native.index(index * WORD), value)
+    end
+end
+
+-- The string of function `id`: `count` fields, `first` then `second`.
+local function text(data: uint64, id: uint64, count: uint64, first: uint64, second: uint64): uint64
+    @unsafe do
+        local at = STRINGS + id * STRING_BYTES
+        put(data + at, 0ULL, count)
+        local bytes = native.pointer(data + at + WORD)
+        native.store8(bytes, 0, first)
+        native.store8(bytes, 1, second)
+
+        return at
+    end
+end
+
+--- Whether functions 0 and 1 answer the same fields: equal ones when `how` is 0,
+--- ones that trade places, one more of them, none named, or an entry of another
+--- kind.
+export function fields(how: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(65536ULL)
+        local data = zeroed(a, ARTIFACT_BYTES)
+        local c = zeroed(a, CATALOG_BYTES)
+        @unsafe do
+            local d = native.pointer(data)
+            native.store64(d, native.fieldOffset<catalog.DescriptorV5>("version"), VERSION)
+            native.store64(
+                d,
+                native.fieldOffset<catalog.DescriptorV5>("records"),
+                native.sizeOf<catalog.DescriptorV5>()
+            )
+            native.store64(d, native.fieldOffset<catalog.DescriptorV5>("typed"), BLOCK)
+            native.store64(native.pointer(c), native.fieldOffset<catalog.Catalog>("data"), data)
+        end
+        local types = data + BLOCK + catalog.TYPED_HEADER_WORDS * WORD
+        local rows = types + FUNCTIONS * catalog.TYPE_WORDS * WORD
+        put(data + BLOCK, catalog.TYPED_TYPES, FUNCTIONS)
+        local id: uint64 = 0ULL
+        while id < FUNCTIONS do
+            local count = FIELD_COUNT
+            local first, second = LEFT, RIGHT
+            local kind = catalog.POOL_TYPE
+            local entries: uint64 = 1ULL
+            if id == 1ULL then
+                if how == 1ULL then
+                    first, second = RIGHT, LEFT
+                elseif how == 2ULL then
+                    count = count + 1ULL
+                elseif how == 3ULL then
+                    entries = 0ULL
+                elseif how == 4ULL then
+                    kind = catalog.POOL_I64
+                end
+            end
+            local symbol = values.TAG_OBJ | text(data, id, count, first, second)
+            put(types + id * catalog.TYPE_WORDS * WORD, catalog.TYPE_SYMBOL, symbol)
+            local pool = POOLS + id * POOL_BYTES
+            put(rows + id * catalog.TYPED_ROW_WORDS * WORD, catalog.TYPED_POOL, pool)
+            put(rows + id * catalog.TYPED_ROW_WORDS * WORD, catalog.TYPED_POOL_COUNT, entries)
+            put(data + pool, 0ULL, kind)
+            put(data + pool, 1ULL, id)
+            id = id + 1ULL
+        end
+        @unsafe do
+            if guestreload.sameFields(native.pointer(c), 0ULL, 1ULL) then
+                answer = 1ULL
+            end
+        end
+    end
+
+    return answer
+end

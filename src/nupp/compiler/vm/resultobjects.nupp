@@ -1,0 +1,234 @@
+module nupp.compiler.vm.resultobjects
+
+--[[
+Which functions of a program build their result where their caller asks
+(specs/todo/compiler/nogc.md#caller-chosen-storage). One does when every return
+gives back a record it just built, all of one layout: a construction only field
+accesses and that return see, or the answer of another such function.
+
+Records are tables to everything but a field access, so such a function has two
+bodies. The one today's calls enter builds a table. The one a typed call enters
+builds a typed object with `NEW.RESULT`, in the storage the call names, and its
+typed signature carries the layout. A call takes the typed one only when its own
+function reads nothing but the result's fields, or returns it in turn.
+
+Each such function is emitted twice, so one is worth it only when more of the
+calls that name it take the typed body than the other.
+]]
+
+const constructionsites = require("nupp.compiler.vm.constructionsites")
+const typedrecords = require("nupp.compiler.vm.typedrecords")
+
+--- A function to consider: its graph as `typedrecords` reads it, its
+--- constructions, whether typed calls can enter it, and by block id the function
+--- each call that may be typed names.
+export record Candidate
+    read: typedrecords.Reader
+    constructions: {[integer]: constructionsites.Construction}
+    entered: boolean
+    calls: {[integer]: integer}
+end
+
+-- What a return gives back: a value a construction made, or the answer of the call
+-- that ends a block.
+local record Origin
+    value: integer?
+    block: integer?
+end
+
+-- The most reference and raw words a typed signature has room for.
+const RESULT_WORDS = 31
+
+--- What a typed caller knows of `object`: its record's run-time key, then each
+--- field's name, word and offset. Two functions answer the same object only when
+--- these are equal, which a reload checks (nupp.runtime.core.guestreload).
+export function describe(object: typedrecords.Object): string
+    local names: {string} = {}
+    for name in pairs(object.offsets) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local parts: {string} = {object.type, "\0fields"}
+    for _, name in ipairs(names) do
+        local word = assert(object.words[name])
+        parts[
+            #parts + 1
+        ] = "\0" .. tostring(#name) .. ":" .. name .. " " .. word .. " " .. tostring(object.offsets[name])
+    end
+
+    return table.concat(parts)
+end
+
+-- Whether a typed caller of `one` may read what `other` lays out.
+local function alike(one: typedrecords.Object, other: typedrecords.Object): boolean
+    return one.refs == other.refs and one.raws == other.raws and describe(one) == describe(other)
+end
+
+-- What each return of `each` gives back, or nil when one gives back anything but a
+-- record its function got from a construction or a call.
+local function originsOf(each: Candidate): {Origin}?
+    local g = each.read.g
+    local from: {[integer]: Origin} = {}
+    for value in pairs(each.constructions) do
+        for held in pairs(typedrecords.aliasesOf(g, value) or {}) do
+            from[held] = Origin(value = value)
+        end
+    end
+    for block in pairs(each.calls) do
+        local value, edge = typedrecords.answerOf(g, block)
+        if value ~= nil then
+            for held in pairs(typedrecords.aliasesOf(g, value as integer, edge) or {}) do
+                from[held] = Origin(block = block)
+            end
+        end
+    end
+    local origins: {Origin} = {}
+    for _, block in ipairs(g.blocks) do
+        local term = block.term
+        if term.kind == "return" then
+            local origin = term.value ~= nil and from[term.value] or nil
+            if origin == nil or term.spread or term.values and #term.values ~= 1 then
+                return nil
+            end
+            origins[#origins + 1] = origin
+        end
+    end
+
+    return #origins > 0 and origins or nil
+end
+
+-- Whether a path leads from block `from` of `g` back to it.
+local function cycles(g: any, from: integer): boolean
+    local seen: {[integer]: boolean} = {}
+    local pending: {integer} = {from}
+    while #pending > 0 do
+        local at = table.remove(pending) as integer
+        for _, edge in ipairs(g.blocks[at].term.edges or {}) do
+            if edge.target == from then
+                return true
+            elseif not seen[edge.target] then
+                seen[edge.target] = true
+                pending[#pending + 1] = edge.target
+            end
+        end
+    end
+
+    return false
+end
+
+-- Whether `each`, whose returns give back `origins`, builds objects laid out as
+-- `object`, given what every function is taken to build.
+local function builds(
+    each: Candidate,
+    origins: {Origin},
+    object: typedrecords.Object,
+    built: {[integer]: typedrecords.Object}
+): boolean
+    for _, origin in ipairs(origins) do
+        local made: typedrecords.Object? = nil
+        local traced: typedrecords.Traced? = nil
+        if origin.value ~= nil then
+            local value = origin.value as integer
+            traced = typedrecords.built(each.read, value, assert(each.constructions[value]), true)
+            made = traced ~= nil and (traced as typedrecords.Traced).object or nil
+        else
+            local block = origin.block as integer
+            made = built[assert(each.calls[block])]
+            if made ~= nil then
+                traced = typedrecords.answered(each.read, each.read.g.blocks[block], made as typedrecords.Object, true)
+            end
+        end
+        -- One built each pass of a loop would pile up in the caller's storage.
+        if traced == nil
+            or not alike(made as typedrecords.Object, object)
+            or cycles(each.read.g, (traced as typedrecords.Traced).block)
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- The object each function of `candidates` that builds its result answers, by the
+--- function's id.
+export function find(candidates: {[integer]: Candidate}): {[integer]: typedrecords.Object}
+    local built: {[integer]: typedrecords.Object} = {}
+    local origins: {[integer]: {Origin}} = {}
+    local ids: {integer} = {}
+    for id, each in pairs(candidates) do
+        ids[#ids + 1] = id
+        local found = each.entered and originsOf(each) or nil
+        if found ~= nil then
+            origins[id] = found as {Origin}
+            for _, origin in ipairs(found as {Origin}) do
+                if origin.value ~= nil and built[id] == nil then
+                    local object = typedrecords.layout(assert(each.constructions[origin.value as integer]))
+                    if object ~= nil then
+                        built[id] = object as typedrecords.Object
+                    end
+                end
+            end
+        end
+    end
+    table.sort(ids)
+    -- A function that only returns what others answer takes its layout from them.
+    local changed = next(built) ~= nil
+    while changed do
+        changed = false
+        for _, id in ipairs(ids) do
+            for _, origin in ipairs(built[id] == nil and origins[id] or {}) do
+                local answer = origin.block ~= nil
+                    and built[assert(assert(candidates[id]).calls[origin.block as integer])]
+                    or nil
+                if answer ~= nil and built[id] == nil then
+                    built[id], changed = answer, true
+                end
+            end
+        end
+    end
+    for id, object in pairs(built) do
+        if object.refs > RESULT_WORDS or object.raws > RESULT_WORDS then
+            built[id] = nil
+        end
+    end
+    -- Every function is taken to build its result until one that it returns, or
+    -- itself, shows it does not, or too few calls want it.
+    changed = next(built) ~= nil
+    while changed do
+        changed = false
+        for _, id in ipairs(ids) do
+            local object = built[id]
+            if object ~= nil
+                and not builds(assert(candidates[id]), assert(origins[id]), object as typedrecords.Object, built)
+            then
+                built[id], changed = nil, true
+            end
+        end
+        if not changed then
+            local wanted: {[integer]: integer} = {}
+            for _, id in ipairs(ids) do
+                local each = assert(candidates[id])
+                for block, callee in pairs(each.calls) do
+                    local object = built[callee]
+                    if object ~= nil then
+                        local taken = typedrecords.answered(
+                            each.read,
+                            each.read.g.blocks[block],
+                            object as typedrecords.Object,
+                            built[id] ~= nil
+                        )
+                        wanted[callee] = (wanted[callee] or 0) + (taken ~= nil and 1 or -1)
+                    end
+                end
+            end
+            for _, id in ipairs(ids) do
+                if built[id] ~= nil and (wanted[id] or 0) <= 0 then
+                    built[id], changed = nil, true
+                end
+            end
+        end
+    end
+
+    return built
+end

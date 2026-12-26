@@ -48,7 +48,10 @@ It checks:
   signature a `callc` names;
 - placement provenance on every store: a store names its destination's
   storage class, its object operand is a slot of that class, and a store into
-  a collected object holds no `ref.frame`, `ref.region` or `ref.owned` slot;
+  a collected object holds no `ref.frame`, `ref.region`, `ref.owned` or
+  `ref.result` slot; a `ref.result` slot takes a collected object's stores, and
+  holds no reference but a collected or a result one; `RET.V` returns no
+  `ref.frame` or `ref.region` slot;
   each `NEW.<CLASS>` defines a `ref.<class>` slot; `MOV.V` copies a frame,
   region or owned reference only into a slot of its own kind; and
   `SPANSET.V` stores one only into a span held in a frame, region or owned
@@ -188,8 +191,11 @@ local type Pass = {
     opening: integer
 }
 
--- The storage classes whose references a collected object may not hold.
-const UNCOLLECTED: {[string]: boolean} = {["ref.frame"] = true, ["ref.region"] = true, ["ref.owned"] = true}
+-- The storage classes whose references a collected object may not hold. A result may
+-- be on a caller's stack.
+const UNCOLLECTED: {
+    [string]: boolean
+} = {["ref.frame"] = true, ["ref.region"] = true, ["ref.owned"] = true, ["ref.result"] = true}
 
 -- The kinds a slot of the value window may have.
 local function valueKind(kind: string): boolean
@@ -501,7 +507,9 @@ local function store(fn: Function, item: Decoded): nil
     end
     local slot = operand(item, object)
     local kind = fn.layout.kinds[slot + 1] as string
-    if kind ~= "ref." .. class then
+    -- A result takes a collected object's stores, wherever it is.
+    local result = kind == "ref.result" and class == "gc"
+    if kind ~= "ref." .. class and not result then
         local article = class == "owned" and "an" or "a"
         refuse(
             fn,
@@ -515,13 +523,21 @@ local function store(fn: Function, item: Decoded): nil
             stored = index
         end
     end
-    if stored == 0 or item.opcode.fields[stored].class ~= "v" or class ~= "gc" then
+    if stored == 0 or item.opcode.fields[stored].class ~= "v" then
         return nil
     end
     local value = operand(item, stored)
     local held = fn.layout.kinds[value + 1] as string
-    if UNCOLLECTED[held] then
-        refuse(fn, item.at, ("stores value slot %d, a %s slot, into a collected object"):format(value, held))
+    if class ~= "gc" then
+        -- A load from it would not say which storage the result is in.
+        if held == "ref.result" then
+            refuse(fn, item.at, ("stores value slot %d, a ref.result slot, into a %s object"):format(value, class))
+        end
+        return nil
+    end
+    if UNCOLLECTED[held] and not (result and held == "ref.result") then
+        local into = result and "result" or "collected"
+        refuse(fn, item.at, ("stores value slot %d, a %s slot, into a %s object"):format(value, held, into))
     end
 end
 
@@ -530,7 +546,13 @@ end
 -- (specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes).
 const PLACES: {
     [string]: string
-} = {["NEW.FRAME"] = "frame", ["NEW.REGION"] = "region", ["NEW.OWNED"] = "owned", ["NEW.GC"] = "gc"}
+} = {
+    ["NEW.FRAME"] = "frame",
+    ["NEW.REGION"] = "region",
+    ["NEW.OWNED"] = "owned",
+    ["NEW.GC"] = "gc",
+    ["NEW.RESULT"] = "result"
+}
 
 -- The kind of value slot `slot`.
 local function kindOf(fn: Function, slot: integer): string
@@ -578,6 +600,15 @@ local function elementStore(fn: Function, item: Decoded): nil
     local kind = kindOf(fn, span)
     if UNCOLLECTED[held] and not UNCOLLECTED[kind] then
         refuse(fn, item.at, ("stores value slot %d, a %s slot, into a span in a %s slot"):format(value, held, kind))
+    end
+end
+
+-- Checks that the typed return `item` gives back no object its return frees.
+local function giveBack(fn: Function, item: Decoded): nil
+    local slot = operand(item, 1)
+    local kind = kindOf(fn, slot)
+    if kind == "ref.frame" or kind == "ref.region" then
+        refuse(fn, item.at, ("returns value slot %d, a %s slot, which the return frees"):format(slot, kind))
     end
 end
 
@@ -883,6 +914,8 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
         allocation(fn, item)
     elseif opcode.name == "MOV.V" then
         copy(fn, item)
+    elseif opcode.name == "RET.V" then
+        giveBack(fn, item)
     elseif opcode.name:sub(1, 8) == "SPANSET." and opcode.name:sub(9, 10) == "V." then
         elementStore(fn, item)
     end

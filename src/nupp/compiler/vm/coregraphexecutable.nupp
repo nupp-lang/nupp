@@ -9,6 +9,7 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
+local resultobjects = require("nupp.compiler.vm.resultobjects")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
@@ -550,30 +551,40 @@ local function typedRegisters(g: any, class: {[integer]: string}): Registers?
 end
 
 -- What a function's typed entry takes and gives, a class each: `i`, `f` or
--- `v` (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns).
+-- `v` (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns). `object`
+-- is the layout of the object it answers, when it builds one
+-- (nupp.compiler.vm.resultobjects).
 local type TypedEntry = {
     params: {string},
-    result: string
+    result: string,
+    object: typedrecords.Object?
 }
 
--- The typed entry of `g`, whose typed values are `class` and whose checked
--- owner is `owner`, or nil when only today's calls enter it: it types nothing,
--- lands errors (`derive`), returns other than one value, or takes a value
--- whose kind each of today's calls checks.
-local function typedEntry(g: any, owner: any, class: {[integer]: string}): TypedEntry?
-    local kinds = owner and owner.paramKinds or {}
-    if next(class) == nil or #kinds ~= g.nparams or typedRegisters(g, class) == nil then
-        return nil
-    end
-    local result: string? = nil
+-- Whether `g` lands its calls' errors, which keeps it untyped (`derive`).
+local function landsErrors(g: any): boolean
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             if op == "Destroy"
                 or op == "LibCall" and corelibrary.split(block.args[at][1]) == corelibrary.id("LANDED")
             then
-                return nil
+                return true
             end
         end
+    end
+
+    return false
+end
+
+-- The typed entry of `g`, whose typed values are `class` and whose signature takes
+-- parameters of `kinds`, or nil when only today's calls enter it: it lands errors
+-- (`derive`), returns other than one value, or takes a value whose kind each of
+-- today's calls checks. One that types nothing takes and gives values alone.
+local function typedEntry(g: any, kinds: {string}, class: {[integer]: string}): TypedEntry?
+    if #kinds ~= g.nparams or landsErrors(g) then
+        return nil
+    end
+    local result: string? = nil
+    for _, block in ipairs(g.blocks) do
         local term = block.term
         if term.kind == "return" then
             if term.spread or term.value == nil or term.values and #term.values ~= 1 then
@@ -599,16 +610,63 @@ end
 
 -- The word ENTER gives `entry` in: a byte for how many parameters are values,
 -- integers, floats and vectors, then one result and its class
--- (nupp.runtime.core.frames.FunctionInfo).
+-- (nupp.runtime.core.frames.FunctionInfo). An object result adds a flag and its
+-- reference and raw words (nupp.runtime.core.objectadmission.resultLayout); the
+-- function's pool names its fields.
 local function signatureWord(entry: TypedEntry): integer
     local result: integer = entry.result == "i" and 1 or entry.result == "f" and 2 or 0
     local word: integer = (1 | result << 4) << 32
     for _, class in ipairs(entry.params) do
         word += class == "i" and 1 << 8 or class == "f" and 1 << 16 or 1
     end
+    local object = entry.object
+    if object ~= nil then
+        word |= 1 << 40 | object.refs << 41 | object.raws << 46
+    end
 
     return word
 end
+
+-- The typed entry invoke `term` calls from a function whose typed values are
+-- `class`, when its callee has one of `entries` its arguments fit as they are; any
+-- other call is today's.
+local function calleeEntry(
+    catalog: any,
+    entries: {[integer]: TypedEntry},
+    class: {[integer]: string},
+    term: any
+): TypedEntry?
+    local contract = catalog.contracts[term.contract + 1]
+    if term.spread
+        or term.open
+        or term.results and #term.results ~= 1
+        or contract.protected
+        or contract.handled
+        or contract.target == catalog.schema.absent
+    then
+        return nil
+    end
+    local entry = entries[contract.target as integer]
+    if entry == nil or #entry.params ~= #term.args then
+        return nil
+    end
+    for index, wanted in ipairs(entry.params) do
+        if wanted ~= "v" and class[term.args[index]] ~= wanted then
+            return nil
+        end
+    end
+
+    return entry
+end
+
+-- Where a call puts an object result, by the class its caller holds it in, as
+-- `CALLT` names it (nupp.runtime.core.frames.RESULT_HEAP and on).
+const DESTINATIONS: {[string]: integer} = {gc = 0, frame = 1, region = 2, result = 3}
+-- The bit of `CALLT`'s signed operand the destination starts at.
+const DESTINATION_SHIFT = 8
+-- The registers of a class a function that takes or gives object results may use,
+-- which leaves the calls' windows and its loops' regions room.
+const OBJECT_REGISTERS = 120
 
 -- Graph `g`'s executable function: its instructions, calls and frame plan.
 -- `catalog` answers its contracts and modules by the ids its graph names,
@@ -622,14 +680,27 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local typedClass: {[integer]: string} = typing and typing.classes or {}
     -- The record constructions it builds as typed objects
     -- (nupp.compiler.vm.typedrecords), which make a function typed too.
-    local typedPlan: typedrecords.Plan = typedrecords.plan(g, typing and typing.constructions or {}, immediateOperands)
+    local entries: {[integer]: TypedEntry} = typing and typing.entries or {}
+    -- A function that builds its result where its caller asks has two bodies: the
+    -- one today's calls enter, whose returns give tables, and the one typed calls do.
+    local answering = entries[g.programOwner as integer]
+    local doubled = answering ~= nil and (answering as TypedEntry).object ~= nil
+    local typedPlan = typedrecords.none()
+    local bodies: {typedrecords.Plan} = {typedPlan}
+    if typing ~= nil then
+        for body = 1, doubled and 2 or 1 do
+            bodies[body] = typedrecords.plan(typing.read, typing.constructions, typing.answers, body == 2)
+        end
+        typedPlan = bodies[1]
+    end
+    local takesObjects = doubled or next(typedPlan.calls) ~= nil
     local registers = typedRegisters(g, typedClass)
     if registers == nil then
         typedClass, registers = {}, Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
     end
     local intReg, floatReg = (registers as Registers).ints, (registers as Registers).floats
     local intCount, floatCount = (registers as Registers).intCount, (registers as Registers).floatCount
-    local typedValues = next(typedClass) ~= nil or typedPlan.count > 0
+    local typedValues = next(typedClass) ~= nil or typedPlan.count > 0 or doubled
     local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g, typing and typing.wraps) or {}
     -- One scratch register of each class for parallel copies; the float one
     -- and the next also hold the converted operands of a float operation.
@@ -802,28 +873,44 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- the few copies after the failing call (guestlanding.selfLanding), which
     -- typed copies would hide, so it stays untyped.
     if typedValues and (lands or checks) then
+        need(not takesObjects, "a function that lands errors takes no object result")
         typedClass, intReg, floatReg, intCount, floatCount, typedValues = {}, {}, {}, 0, 0, false
         typedPlan = typedrecords.none()
+        bodies = {typedPlan}
     end
     -- A frame array's table is a table, whatever else might build it.
-    for _, held in ipairs({array, stacked}) do
-        if held ~= nil then
-            local claimed = typedPlan.at[held.block]
-            if claimed ~= nil and claimed[held.start] ~= nil then
-                typedPlan = typedrecords.none()
-            end
+    -- The callers of a function that answers objects, and what it calls for one,
+    -- count on its plan, so there the array gives way.
+    local contested = false
+
+    local function contest(held: FrameArrayLayout?): nil
+        for _, each in ipairs(held ~= nil and bodies or {}) do
+            local claimed = each.at[(held as FrameArrayLayout).block]
+            contested = contested or claimed ~= nil and claimed[(held as FrameArrayLayout).start] ~= nil
         end
+    end
+
+    contest(array)
+    contest(stacked)
+    if contested and takesObjects then
+        array, stacked = nil, nil
+    elseif contested then
+        typedPlan = typedrecords.none()
+        bodies = {typedPlan}
     end
     -- Each region a loop closes every pass (nupp.compiler.vm.loopregions) keeps
     -- its start in an integer register of its own.
-    if intCount + typedPlan.regions.count >= bytecode.REGISTER_CAPACITY then
-        typedrecords.collect(typedPlan)
-    end
     local regionStarts: integer = intCount
-    intCount += typedPlan.regions.count
+    local regionCount: integer = 0
+    for _, each in ipairs(bodies) do
+        if intCount + each.regions.count >= bytecode.REGISTER_CAPACITY - (takesObjects and CALL_ARGUMENTS or 0) then
+            typedrecords.collect(each)
+        end
+        regionCount = math.max(regionCount, each.regions.count) as integer
+    end
+    intCount += regionCount
     -- A function with a typed entry keeps its value parameters where typed
     -- calls pass them, from slot 1; the slots of the typed ones follow.
-    local entries: {[integer]: TypedEntry} = typing and typing.entries or {}
     local own: TypedEntry? = typedValues and entries[g.programOwner as integer] or nil
     local paramSlot: {[integer]: integer} = {}
     if own ~= nil then
@@ -838,28 +925,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    -- The typed entry invoke `term` calls, when its callee has one its
-    -- arguments fit as they are; any other call is today's.
-    local function typedCallee(term: any): TypedEntry?
-        local contract = catalog.contracts[term.contract + 1]
-        if not typedValues
-            or term.spread
-            or term.open
-            or term.results and #term.results ~= 1
-            or contract.protected
-            or contract.handled
-            or contract.target == catalog.schema.absent
-        then
+    -- The typed entry the call that ends `block` takes, if any: one that answers an
+    -- object only where this body's plan reads it as one.
+    local function typedCallee(block: any): TypedEntry?
+        local entry = typedValues and calleeEntry(catalog, entries, typedClass, block.term) or nil
+        if entry ~= nil and (entry as TypedEntry).object ~= nil and typedPlan.calls[block.id] == nil then
             return nil
-        end
-        local entry = entries[contract.target as integer]
-        if entry == nil or #entry.params ~= #term.args then
-            return nil
-        end
-        for index, class in ipairs(entry.params) do
-            if class ~= "v" and typedClass[term.args[index]] ~= class then
-                return nil
-            end
         end
 
         return entry
@@ -870,7 +941,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local intCall, floatCall = intCount, floatCount
     local intRoom: integer, floatRoom: integer = 0, 0
     for _, block in ipairs(g.blocks) do
-        local entry = block.term.kind == "invoke" and typedCallee(block.term) or nil
+        local entry = typedValues
+            and block.term.kind == "invoke"
+            and calleeEntry(catalog, entries, typedClass, block.term)
+            or nil
         if entry ~= nil then
             local ints: integer, floats: integer = 0, 0
             for _, class in ipairs(entry.params) do
@@ -886,11 +960,15 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if callsTyped then
         intCount, floatCount = intCount + intRoom, floatCount + floatRoom
     end
+    need(callsTyped or not takesObjects, "a function that takes object results has no room for its calls")
     local staged = stagedSlots(g, catalog, callBase, typedClass)
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
     local constants = copy(g.constants)
     -- What its typed instructions name, beside today's constants.
     local pool: {sections.Entry} = {}
+    if own ~= nil and (own as TypedEntry).object ~= nil then
+        sections.resultType(pool, resultobjects.describe((own as TypedEntry).object as typedrecords.Object))
+    end
 
     local function integerConstant(value: integer): integer
         local text = imagebytes.widetextbytes(tostring(value))
@@ -1010,7 +1088,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local type = sections.recordType(pool, object.type)
             emit({object.opcode, physical(dst as integer), object.refs, object.raws, type}, position)
         elseif access.kind == "store" then
-            local class = "." .. object.class:upper()
+            -- A result takes a collected object's stores, wherever it is.
+            local class = object.class == "result" and ".GC" or "." .. object.class:upper()
             local from = args[3]
             if access.word == "V" then
                 emit({"STOREF.V" .. class, physical(args[1]), valueIn(from, position), access.offset}, position)
@@ -1211,9 +1290,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- A block with no instructions whose jump copies nothing only passes
     -- control on: a jump to it goes straight to where it would.
     local forward: {[integer]: integer} = {}
-    for _, block in ipairs(g.blocks) do
-        if #block.op == 0 and block.term.kind == "jump" and #edgeMoves(block.term.edges[1], 0) == 0 then
-            forward[block.id] = block.term.edges[1].target
+
+    local function findForwards(): nil
+        forward = {}
+        for _, block in ipairs(g.blocks) do
+            if #block.op == 0 and block.term.kind == "jump" and #edgeMoves(block.term.edges[1], 0) == 0 then
+                forward[block.id] = block.term.edges[1].target
+            end
         end
     end
 
@@ -1232,16 +1315,21 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
 
     -- `following` is the block emitted next when these copies end the block:
-    -- an edge into it falls through rather than jumping.
+    -- an edge into it falls through rather than jumping. An object result moved out of
+    -- the call window, as `clears` says, leaves its slot there empty.
     local function edgeCopies(
         edge: any,
         position: integer,
         results: integer,
         following: integer?,
-        resultClass: string?
+        resultClass: string?,
+        clears: boolean?
     ): nil
         for _, instruction in ipairs(edgeMoves(edge, results, resultClass)) do
             emit(instruction, position)
+        end
+        if clears then
+            emit({"Nil", callBase + 1}, position)
         end
         if edge.target ~= following then
             jump(edge.target, position)
@@ -1271,370 +1359,398 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    for blockIndex, block in ipairs(g.blocks) do
-        local nextBlock = g.blocks[blockIndex + 1]
-        local following: integer? = nextBlock and nextBlock.id or nil
-        local typedObjects = typedPlan.at[block.id]
-        local objects = array and array.block == block.id and array or nil
-        local data = stacked and stacked.block == block.id and stacked or nil
-        starts[block.id] = #instructions + 1
-        for at, op in ipairs(block.op) do
-            local args, dst, position = block.args[at], block.dst[at], block.pos[at]
-            local access = typedObjects and typedObjects[at] or nil
-            if access ~= nil then
-                objectAccess(access, args, dst, position)
-                continue
-            end
-            if typedOperation(op, args, dst, position) then
-                continue
-            end
-            -- An operation without a typed form reads its typed operands boxed.
-            if typedValues then
-                for index = (immediateOperands[op] or 0) + 1, #args do
-                    if typedClass[args[index]] ~= nil then
-                        local _ = valueIn(args[index], position)
-                    end
+    -- Where each block of the first body starts.
+    local firstStarts: {[integer]: integer} = starts
+
+    -- Emits the graph's blocks as `typedPlan` has them. `returning` when it is the
+    -- body typed calls enter for an object.
+    local function emitBody(returning: boolean): nil
+        starts, patches = {}, {}
+        findForwards()
+        for blockIndex, block in ipairs(g.blocks) do
+            local nextBlock = g.blocks[blockIndex + 1]
+            local following: integer? = nextBlock and nextBlock.id or nil
+            local typedObjects = typedPlan.at[block.id]
+            local objects = array and array.block == block.id and array or nil
+            local data = stacked and stacked.block == block.id and stacked or nil
+            starts[block.id] = #instructions + 1
+            for at, op in ipairs(block.op) do
+                local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+                local access = typedObjects and typedObjects[at] or nil
+                if access ~= nil then
+                    objectAccess(access, args, dst, position)
+                    continue
                 end
-            end
-            need(
-                not (objects and at == objects.start or data and at == data.start)
-                or dst == nil
-                or typedClass[dst as integer] == nil,
-                "a frame's storage is not a number"
-            )
-            if objects and at == objects.start then
-                continue
-            end
-            if data and at == data.start then
-                emit({"DataNew", physical(dst), data.size}, position)
-                continue
-            end
-            local _ = switch op do
-                case "K" -> do
-                    emit({"K", physical(dst), args[1]}, position)
-                    yield nil
+                if typedOperation(op, args, dst, position) then
+                    continue
                 end
-                case "Require" -> do
-                    local constant = need(g.constants[args[1] + 1], "require name index differs")
-                    need(constant.kind == "str", "require needs a static module name")
-                    local target
-                    for _, module in ipairs(catalog.modules) do
-                        if module.name == constant.value then
-                            target = module.chunk
+                -- An operation without a typed form reads its typed operands boxed.
+                if typedValues then
+                    for index = (immediateOperands[op] or 0) + 1, #args do
+                        if typedClass[args[index]] ~= nil then
+                            local _ = valueIn(args[index], position)
                         end
                     end
-                    -- Modules load lazily from v8, so a module may require
-                    -- any other, its partner in a cycle included, and itself,
-                    -- which answers the export table it published as it started.
-                    need(
-                        target ~= nil and (target < g.programOwner or catalog.schema.version >= 8),
-                        "forward or cyclic require is unsupported"
-                    )
-                    requires[#requires + 1] = target as integer
-                    emit({"Require", physical(dst), target}, position)
-                    yield nil
                 end
-                case "Add", "Sub", "Mul", "Mod", "Lt", "Le", "Eq" -> do
-                    emit({op, physical(dst), physical(args[1]), physical(args[2])}, position)
-                    yield nil
+                need(
+                    not (objects and at == objects.start or data and at == data.start)
+                    or dst == nil
+                    or typedClass[dst as integer] == nil,
+                    "a frame's storage is not a number"
+                )
+                if objects and at == objects.start then
+                    continue
                 end
-                case "Nil" -> do
-                    emit({"Nil", physical(dst)}, position)
-                    yield nil
+                if data and at == data.start then
+                    emit({"DataNew", physical(dst), data.size}, position)
+                    continue
                 end
-                case "Move" -> do
-                    emit({"Move", physical(dst), physical(args[1])}, position)
-                    yield nil
-                end
-                case "Closure" -> do
-                    if finiteInstances then
-                        need(#args == 1, "zero-capture executable closure required")
-                        need(not inLoop[block.id], "closure created in a loop is unbounded")
-                        emit({"NewClosure", physical(dst), args[1], scratch, 0}, position)
-                        closureCount += 1
-                    else
-                        -- v7 closures live on the collected heap; their captures are
-                        -- staged after callBase.
+                local _ = switch op do
+                    case "K" -> do
+                        emit({"K", physical(dst), args[1]}, position)
+                        yield nil
+                    end
+                    case "Require" -> do
+                        local constant = need(g.constants[args[1] + 1], "require name index differs")
+                        need(constant.kind == "str", "require needs a static module name")
+                        local target
+                        for _, module in ipairs(catalog.modules) do
+                            if module.name == constant.value then
+                                target = module.chunk
+                            end
+                        end
+                        -- Modules load lazily from v8, so a module may require
+                        -- any other, its partner in a cycle included, and itself,
+                        -- which answers the export table it published as it started.
+                        need(
+                            target ~= nil and (target < g.programOwner or catalog.schema.version >= 8),
+                            "forward or cyclic require is unsupported"
+                        )
+                        requires[#requires + 1] = target as integer
+                        emit({"Require", physical(dst), target}, position)
+                        yield nil
+                    end
+                    case "Add", "Sub", "Mul", "Mod", "Lt", "Le", "Eq" -> do
+                        emit({op, physical(dst), physical(args[1]), physical(args[2])}, position)
+                        yield nil
+                    end
+                    case "Nil" -> do
+                        emit({"Nil", physical(dst)}, position)
+                        yield nil
+                    end
+                    case "Move" -> do
+                        emit({"Move", physical(dst), physical(args[1])}, position)
+                        yield nil
+                    end
+                    case "Closure" -> do
+                        if finiteInstances then
+                            need(#args == 1, "zero-capture executable closure required")
+                            need(not inLoop[block.id], "closure created in a loop is unbounded")
+                            emit({"NewClosure", physical(dst), args[1], scratch, 0}, position)
+                            closureCount += 1
+                        else
+                            -- v7 closures live on the collected heap; their captures
+                            -- are staged after callBase.
+                            for index = 2, #args do
+                                emit({"Move", callBase + index - 1, physical(args[index])}, position)
+                            end
+                            emit({"NewClosure", physical(dst), args[1], callBase, #args - 1}, position)
+                        end
+                        yield nil
+                    end
+                    case "NewCell", "GetCell" -> do
+                        emit({op, physical(dst), physical(args[1])}, position)
+                        yield nil
+                    end
+                    case "SetCell" -> do
+                        emit({"SetCell", physical(args[1]), physical(args[2])}, position)
+                        yield nil
+                    end
+                    case "GetUpval" -> do
+                        emit({"GetUpval", physical(dst), args[1]}, position)
+                        yield nil
+                    end
+                    case "NewTable" -> do
+                        emit({"NewTable", physical(dst)}, position)
+                        yield nil
+                    end
+                    case "GetIdx" -> do
+                        if objects and objects.reads[at] then
+                            emit(
+                                {
+                                    "FrameGet",
+                                    physical(dst),
+                                    physical(args[2]),
+                                    objectBase,
+                                    objects.size,
+                                    objects.last == at and 1 or 0
+                                },
+                                position
+                            )
+                        elseif data and data.reads[at] then
+                            emit(
+                                {
+                                    "DataGet",
+                                    physical(dst),
+                                    physical(args[1]),
+                                    physical(args[2]),
+                                    data.size,
+                                    data.last == at and 1 or 0
+                                },
+                                position
+                            )
+                        else
+                            emit({"GetIdx", physical(dst), physical(args[1]), physical(args[2])}, position)
+                        end
+                        yield nil
+                    end
+                    case "SetIdx" -> do
+                        local element = objects and objects.stores[at]
+                        local slot = data and data.stores[at]
+                        if element then
+                            emit({"Move", objectBase + element - 1, physical(args[3])}, position)
+                        elseif slot then
+                            emit({"DataPut", physical(args[1]), physical(args[3]), slot}, position)
+                        else
+                            emit({"SetIdx", physical(args[1]), physical(args[2]), physical(args[3])}, position)
+                        end
+                        yield nil
+                    end
+                    case "Len" -> do
+                        emit({"Len", physical(dst), physical(args[1])}, position)
+                        yield nil
+                    end
+                    case "Destroy" -> do
+                        emit({"Destroy", physical(args[1]), physical(args[2])}, position)
+                        yield nil
+                    end
+                    case "MathFloor" -> do
+                        emit({"MathFloor", physical(dst), physical(args[1])}, position)
+                        yield nil
+                    end
+                    case "Not" -> do
+                        emit({"Not", physical(dst), physical(args[1])}, position)
+                        yield nil
+                    end
+                    case "LibCall" -> do
                         for index = 2, #args do
                             emit({"Move", callBase + index - 1, physical(args[index])}, position)
                         end
-                        emit({"NewClosure", physical(dst), args[1], callBase, #args - 1}, position)
+                        -- The id and its argument count, which carries the
+                        -- method-form and forwarding flags.
+                        local id, method, forward = corelibrary.split(args[1])
+                        local count = #args - 1
+                        if method then
+                            count += corelibrary.COUNT_METHOD_FORM
+                        end
+                        if forward then
+                            count += corelibrary.COUNT_FORWARD_FORM
+                        end
+                        emit({"LibCall", physical(dst), id, callBase, count}, position)
+                        yield nil
                     end
-                    yield nil
+                    else -> error("core executable: unsupported graph operation " .. op, 0)
                 end
-                case "NewCell", "GetCell" -> do
-                    emit({op, physical(dst), physical(args[1])}, position)
-                    yield nil
+                if dst ~= nil and dst ~= 0 then
+                    unboxMade(dst as integer, position)
                 end
-                case "SetCell" -> do
-                    emit({"SetCell", physical(args[1]), physical(args[2])}, position)
-                    yield nil
-                end
-                case "GetUpval" -> do
-                    emit({"GetUpval", physical(dst), args[1]}, position)
-                    yield nil
-                end
-                case "NewTable" -> do
-                    emit({"NewTable", physical(dst)}, position)
-                    yield nil
-                end
-                case "GetIdx" -> do
-                    if objects and objects.reads[at] then
-                        emit(
-                            {
-                                "FrameGet",
-                                physical(dst),
-                                physical(args[2]),
-                                objectBase,
-                                objects.size,
-                                objects.last == at and 1 or 0
-                            },
-                            position
-                        )
-                    elseif data and data.reads[at] then
-                        emit(
-                            {
-                                "DataGet",
-                                physical(dst),
-                                physical(args[1]),
-                                physical(args[2]),
-                                data.size,
-                                data.last == at and 1 or 0
-                            },
-                            position
-                        )
-                    else
-                        emit({"GetIdx", physical(dst), physical(args[1]), physical(args[2])}, position)
-                    end
-                    yield nil
-                end
-                case "SetIdx" -> do
-                    local element = objects and objects.stores[at]
-                    local slot = data and data.stores[at]
-                    if element then
-                        emit({"Move", objectBase + element - 1, physical(args[3])}, position)
-                    elseif slot then
-                        emit({"DataPut", physical(args[1]), physical(args[3]), slot}, position)
-                    else
-                        emit({"SetIdx", physical(args[1]), physical(args[2]), physical(args[3])}, position)
-                    end
-                    yield nil
-                end
-                case "Len" -> do
-                    emit({"Len", physical(dst), physical(args[1])}, position)
-                    yield nil
-                end
-                case "Destroy" -> do
-                    emit({"Destroy", physical(args[1]), physical(args[2])}, position)
-                    yield nil
-                end
-                case "MathFloor" -> do
-                    emit({"MathFloor", physical(dst), physical(args[1])}, position)
-                    yield nil
-                end
-                case "Not" -> do
-                    emit({"Not", physical(dst), physical(args[1])}, position)
-                    yield nil
-                end
-                case "LibCall" -> do
-                    for index = 2, #args do
-                        emit({"Move", callBase + index - 1, physical(args[index])}, position)
-                    end
-                    -- The id and its argument count, which carries the
-                    -- method-form and forwarding flags.
-                    local id, method, forward = corelibrary.split(args[1])
-                    local count = #args - 1
-                    if method then
-                        count += corelibrary.COUNT_METHOD_FORM
-                    end
-                    if forward then
-                        count += corelibrary.COUNT_FORWARD_FORM
-                    end
-                    emit({"LibCall", physical(dst), id, callBase, count}, position)
-                    yield nil
-                end
-                else -> error("core executable: unsupported graph operation " .. op, 0)
             end
-            if dst ~= nil and dst ~= 0 then
-                unboxMade(dst as integer, position)
+            local term, position = block.term, block.term.pos or 0
+            local _ = switch term.kind do
+                case "return" -> do
+                    if term.spread then
+                        for index, value in ipairs(term.values or {}) do
+                            moveInto(callBase + index - 1, value, position)
+                        end
+                        emit({"RetV", callBase, #(term.values or {}), physical(term.spread)}, position)
+                    elseif term.values and #term.values ~= 1 then
+                        for index, value in ipairs(term.values) do
+                            moveInto(callBase + index - 1, value, position)
+                        end
+                        emit({"RetN", callBase, #term.values}, position)
+                    elseif returning then
+                        -- Only typed calls enter this body, so nothing gets past the
+                        -- return.
+                        emit({"RET.V", physical(term.value)}, position)
+                        emit({"Nil", callBase}, position)
+                        emit({"Ret", callBase}, position)
+                    else
+                        if own ~= nil and not doubled then
+                            -- To a typed call; any other goes on to today's return.
+                            local class = (own as TypedEntry).result
+                            if class == "v" then
+                                emit({"RET.V", valueIn(term.value, position)}, position)
+                            else
+                                emit({class == "i" and "RET.I" or "RET.F", register(term.value)}, position)
+                            end
+                        end
+                        emit({"Ret", valueIn(term.value, position)}, position)
+                    end
+                    yield nil
+                end
+                case "jump" -> do
+                    edgeCopies(term.edges[1], position, 0, following)
+                    yield nil
+                end
+                case "branch" -> do
+                    local taken, other = #edgeMoves(term.edges[1], 0) == 0, #edgeMoves(term.edges[2], 0) == 0
+                    local condition = valueIn(term.value, position)
+                    local next = following and destination(following) or nil
+                    -- JmpIfNot is a v8 handler: an earlier profile's dispatch
+                    -- sends it to Invalid (guestbuild's handler table).
+                    local inverts = catalog.schema.version >= 8
+                    if inverts and other and (not taken or destination(term.edges[1].target) == next) then
+                        -- The edge taken when it is false copies nothing: branch
+                        -- straight there unless true, and fall into the other.
+                        local at = emit({"JmpIfNot", condition, 0}, position)
+                        patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[2].target)}
+                        edgeCopies(term.edges[1], position, 0, following)
+                    elseif taken then
+                        -- The taken edge copies nothing: branch straight to it.
+                        local at = emit({"JmpIf", condition, 0}, position)
+                        patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[1].target)}
+                        edgeCopies(term.edges[2], position, 0, following)
+                    else
+                        local at = emit({"JmpIf", condition, 0}, position)
+                        edgeCopies(term.edges[2], position, 0)
+                        instructions[at][3] = #instructions - at
+                        edgeCopies(term.edges[1], position, 0, following)
+                    end
+                    yield nil
+                end
+                case "invoke" -> do
+                    local contract = catalog.contracts[term.contract + 1]
+                    need(contract.owner == g.programOwner and contract.block == block.id, "callsite owner differs")
+                    -- All source values were evaluated by the common graph frontend.
+                    -- The entire staging window is disjoint from every SSA location.
+                    emit({"Move", callBase, physical(term.callee)}, position)
+                    local nargs = contract.handled and #term.args - 1 or #term.args
+                    local typedCall: TypedEntry? = callsTyped and typedCallee(block) or nil
+                    if typedCall ~= nil then
+                        local toValue: integer, toInt: integer, toFloat: integer = callBase + 1, intCall, floatCall
+                        for index, class in ipairs((typedCall as TypedEntry).params) do
+                            local value = term.args[index]
+                            if class == "i" then
+                                emit({"MOV.I", toInt, register(value)}, position)
+                                toInt += 1
+                            elseif class == "f" then
+                                emit({"MOV.F", toFloat, register(value)}, position)
+                                toFloat += 1
+                            else
+                                moveInto(toValue, value, position)
+                                toValue += 1
+                            end
+                        end
+                    else
+                        for index = 1, nargs do
+                            moveInto(callBase + index, term.args[index], position)
+                        end
+                    end
+                    local wanted: integer = term.results and #term.results or 1
+                    local captured: integer = term.open and 1 or contract.handled and math.max(wanted, 2) or wanted
+                    -- An open call takes every result as one pack: its instruction
+                    -- wants none, and its one slot holds the pack.
+                    local encoded = term.open and 0 or wanted
+                    -- xpcall's handler: past the arguments and the results, and
+                    -- the receivers a chain of callable tables inserts before them.
+                    local handlerSlot = callBase + 1 + math.max(callRoom(term, nargs), captured)
+                    if contract.handled then
+                        moveInto(handlerSlot, term.args[#term.args], position)
+                    end
+                    local at: integer
+                    if contract.protected then
+                        at = emit(
+                            {
+                                "PCall",
+                                contract.target,
+                                callBase,
+                                callBase,
+                                nargs,
+                                term.open and 0 or captured,
+                                term.spread and physical(term.spread) + 1 or 0
+                            },
+                            position
+                        )
+                        if contract.handled then
+                            -- After a failure, the handler's answer replaces the error.
+                            emit({"XPHandle", callBase + 1, handlerSlot, term.open and 0 or wanted}, position)
+                            if term.open then
+                                -- The handler's first answer replaces only the error
+                                -- in the existing two-value failure pack.
+                                local key, status = callBase + 3, callBase + 4
+                                emit({"K", key, integerConstant(1)}, position)
+                                emit({"GetIdx", status, callBase + 1, key}, position)
+                                local success = emit({"JmpIf", status, 0}, position)
+                                emit({"K", key, integerConstant(2)}, position)
+                                emit({"SetIdx", callBase + 1, key, callBase + 2}, position)
+                                instructions[success][3] = #instructions - success
+                            end
+                        end
+                    elseif term.spread then
+                        at = emit(
+                            {"CallV", contract.target, callBase, callBase, #term.args, encoded, physical(term.spread)},
+                            position
+                        )
+                    elseif typedCall ~= nil then
+                        local answered = typedPlan.calls[block.id]
+                        local destination = answered ~= nil and DESTINATIONS[answered.class] or 0
+                        -- A window no argument or result uses is named from its start.
+                        at = emit(
+                            {
+                                "CALLT",
+                                callBase,
+                                intRoom > 0 and intCall or 0,
+                                floatRoom > 0 and floatCall or 0,
+                                destination << DESTINATION_SHIFT,
+                                contract.target
+                            },
+                            position
+                        )
+                    else
+                        at = emit({"CallK", contract.target, callBase, callBase, #term.args, encoded}, position)
+                    end
+                    calls[
+                        #calls + 1
+                    ] = {
+                        pc = at - 1,
+                        resumePC = at,
+                        contract = term.contract,
+                        target = contract.target,
+                        signature = contract.signature,
+                        argumentBase = callBase,
+                        argumentCount = nargs,
+                        resultSlot = callBase + 1,
+                        wanted = captured,
+                        spread = term.spread ~= nil,
+                        discarded = term.result == nil,
+                        inLoop = inLoop[block.id] == true
+                    }
+                    edgeCopies(
+                        term.edges[1],
+                        position,
+                        term.results and #term.results or term.result ~= nil and 1 or 0,
+                        following,
+                        typedCall ~= nil and (typedCall as TypedEntry).result or nil,
+                        typedCall ~= nil and (typedCall as TypedEntry).object ~= nil
+                    )
+                    yield nil
+                end
+                else -> error("core executable: unsupported terminator", 0)
             end
         end
-        local term, position = block.term, block.term.pos or 0
-        local _ = switch term.kind do
-            case "return" -> do
-                if term.spread then
-                    for index, value in ipairs(term.values or {}) do
-                        moveInto(callBase + index - 1, value, position)
-                    end
-                    emit({"RetV", callBase, #(term.values or {}), physical(term.spread)}, position)
-                elseif term.values and #term.values ~= 1 then
-                    for index, value in ipairs(term.values) do
-                        moveInto(callBase + index - 1, value, position)
-                    end
-                    emit({"RetN", callBase, #term.values}, position)
-                else
-                    if own ~= nil then
-                        -- To a typed call; any other goes on to today's return.
-                        local class = (own as TypedEntry).result
-                        if class == "v" then
-                            emit({"RET.V", valueIn(term.value, position)}, position)
-                        else
-                            emit({class == "i" and "RET.I" or "RET.F", register(term.value)}, position)
-                        end
-                    end
-                    emit({"Ret", valueIn(term.value, position)}, position)
-                end
-                yield nil
-            end
-            case "jump" -> do
-                edgeCopies(term.edges[1], position, 0, following)
-                yield nil
-            end
-            case "branch" -> do
-                local taken, other = #edgeMoves(term.edges[1], 0) == 0, #edgeMoves(term.edges[2], 0) == 0
-                local condition = valueIn(term.value, position)
-                local next = following and destination(following) or nil
-                -- JmpIfNot is a v8 handler: an earlier profile's dispatch
-                -- sends it to Invalid (guestbuild's handler table).
-                local inverts = catalog.schema.version >= 8
-                if inverts and other and (not taken or destination(term.edges[1].target) == next) then
-                    -- The edge taken when it is false copies nothing: branch
-                    -- straight there unless true, and fall into the other.
-                    local at = emit({"JmpIfNot", condition, 0}, position)
-                    patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[2].target)}
-                    edgeCopies(term.edges[1], position, 0, following)
-                elseif taken then
-                    -- The taken edge copies nothing: branch straight to it.
-                    local at = emit({"JmpIf", condition, 0}, position)
-                    patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[1].target)}
-                    edgeCopies(term.edges[2], position, 0, following)
-                else
-                    local at = emit({"JmpIf", condition, 0}, position)
-                    edgeCopies(term.edges[2], position, 0)
-                    instructions[at][3] = #instructions - at
-                    edgeCopies(term.edges[1], position, 0, following)
-                end
-                yield nil
-            end
-            case "invoke" -> do
-                local contract = catalog.contracts[term.contract + 1]
-                need(contract.owner == g.programOwner and contract.block == block.id, "callsite owner differs")
-                -- All source values were evaluated by the common graph frontend.
-                -- The entire staging window is disjoint from every SSA location.
-                emit({"Move", callBase, physical(term.callee)}, position)
-                local nargs = contract.handled and #term.args - 1 or #term.args
-                local typedCall: TypedEntry? = callsTyped and typedCallee(term) or nil
-                if typedCall ~= nil then
-                    local toValue: integer, toInt: integer, toFloat: integer = callBase + 1, intCall, floatCall
-                    for index, class in ipairs((typedCall as TypedEntry).params) do
-                        local value = term.args[index]
-                        if class == "i" then
-                            emit({"MOV.I", toInt, register(value)}, position)
-                            toInt += 1
-                        elseif class == "f" then
-                            emit({"MOV.F", toFloat, register(value)}, position)
-                            toFloat += 1
-                        else
-                            moveInto(toValue, value, position)
-                            toValue += 1
-                        end
-                    end
-                else
-                    for index = 1, nargs do
-                        moveInto(callBase + index, term.args[index], position)
-                    end
-                end
-                local wanted: integer = term.results and #term.results or 1
-                local captured: integer = term.open and 1 or contract.handled and math.max(wanted, 2) or wanted
-                -- An open call takes every result as one pack: its instruction
-                -- wants none, and its one slot holds the pack.
-                local encoded = term.open and 0 or wanted
-                -- xpcall's handler: past the arguments and the results, and
-                -- the receivers a chain of callable tables inserts before them.
-                local handlerSlot = callBase + 1 + math.max(callRoom(term, nargs), captured)
-                if contract.handled then
-                    moveInto(handlerSlot, term.args[#term.args], position)
-                end
-                local at: integer
-                if contract.protected then
-                    at = emit(
-                        {
-                            "PCall",
-                            contract.target,
-                            callBase,
-                            callBase,
-                            nargs,
-                            term.open and 0 or captured,
-                            term.spread and physical(term.spread) + 1 or 0
-                        },
-                        position
-                    )
-                    if contract.handled then
-                        -- After a failure, the handler's answer replaces the error.
-                        emit({"XPHandle", callBase + 1, handlerSlot, term.open and 0 or wanted}, position)
-                        if term.open then
-                            -- The handler's first answer replaces only the error
-                            -- in the existing two-value failure pack.
-                            local key, status = callBase + 3, callBase + 4
-                            emit({"K", key, integerConstant(1)}, position)
-                            emit({"GetIdx", status, callBase + 1, key}, position)
-                            local success = emit({"JmpIf", status, 0}, position)
-                            emit({"K", key, integerConstant(2)}, position)
-                            emit({"SetIdx", callBase + 1, key, callBase + 2}, position)
-                            instructions[success][3] = #instructions - success
-                        end
-                    end
-                elseif term.spread then
-                    at = emit(
-                        {"CallV", contract.target, callBase, callBase, #term.args, encoded, physical(term.spread)},
-                        position
-                    )
-                elseif typedCall ~= nil then
-                    -- A window no argument or result uses is named from its start.
-                    at = emit(
-                        {
-                            "CALLT",
-                            callBase,
-                            intRoom > 0 and intCall or 0,
-                            floatRoom > 0 and floatCall or 0,
-                            0,
-                            contract.target
-                        },
-                        position
-                    )
-                else
-                    at = emit({"CallK", contract.target, callBase, callBase, #term.args, encoded}, position)
-                end
-                calls[
-                    #calls + 1
-                ] = {
-                    pc = at - 1,
-                    resumePC = at,
-                    contract = term.contract,
-                    target = contract.target,
-                    signature = contract.signature,
-                    argumentBase = callBase,
-                    argumentCount = nargs,
-                    resultSlot = callBase + 1,
-                    wanted = captured,
-                    spread = term.spread ~= nil,
-                    discarded = term.result == nil,
-                    inLoop = inLoop[block.id] == true
-                }
-                edgeCopies(
-                    term.edges[1],
-                    position,
-                    term.results and #term.results or term.result ~= nil and 1 or 0,
-                    following,
-                    typedCall ~= nil and (typedCall as TypedEntry).result or nil
-                )
-                yield nil
-            end
-            else -> error("core executable: unsupported terminator", 0)
+        for _, patch in ipairs(patches) do
+            instructions[
+                patch.at
+            ][patch.operand] = need(starts[patch.target], "missing executable block") - patch.at - 1
         end
     end
-    for _, patch in ipairs(patches) do
-        instructions[patch.at][patch.operand] = need(starts[patch.target], "missing executable block") - patch.at - 1
+
+    emitBody(false)
+    firstStarts = starts
+    if doubled then
+        entryAt = #instructions
+        typedPlan = bodies[2]
+        emitBody(true)
     end
     if frameAt ~= nil then
         instructions[
@@ -1648,7 +1764,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
 
     local blockPCs = {}
-    for index, start in ipairs(starts) do
+    for index, start in ipairs(firstStarts) do
         blockPCs[index] = start - 1
     end
     -- The source line of each instruction (0 where none is known) and the
@@ -1921,6 +2037,82 @@ export function typedRequested(): boolean
     return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
 end
 
+-- Gives each function of `entries` that builds its result the object it answers, and
+-- each of `typings` the objects its calls answer. An entry that types nothing goes,
+-- unless it answers one.
+local function placeResults(normalized: any, typings: {any}, entries: {[integer]: TypedEntry}): nil
+    local candidates: {[integer]: resultobjects.Candidate} = {}
+    for index, g in ipairs(normalized.graphs) do
+        local typing = typings[index]
+        local calls: {[integer]: integer} = {}
+        if typing.objects then
+            for _, block in ipairs(g.blocks) do
+                local entry = block.term.kind == "invoke"
+                    and calleeEntry(normalized, entries, typing.classes, block.term)
+                    or nil
+                if entry ~= nil and (entry as TypedEntry).result == "v" then
+                    calls[block.id] = normalized.contracts[block.term.contract + 1].target
+                end
+            end
+        end
+        candidates[
+            g.programOwner as integer
+        ] = resultobjects.Candidate(
+            read = typing.read,
+            constructions = typing.constructions,
+            entered = typing.objects and entries[g.programOwner as integer] ~= nil,
+            calls = calls
+        )
+    end
+    local built = resultobjects.find(candidates)
+    for index, g in ipairs(normalized.graphs) do
+        local owner = g.programOwner as integer
+        local entry = entries[owner]
+        if entry ~= nil then
+            entry.object = built[owner]
+            if entry.object == nil and next(typings[index].classes) == nil then
+                entries[owner] = nil
+            end
+        end
+        for block, callee in pairs(assert(candidates[owner]).calls) do
+            typings[index].answers[block] = built[callee]
+        end
+    end
+end
+
+-- Numbers the calls of `functions` in order, as a program's call sites are. One whose
+-- function has two bodies is in both. Answers what each was numbered in the graphs,
+-- or nil when none moved.
+local function renumberCalls(functions: {any}): {integer}?
+    local origins: {integer} = {}
+    local moved = false
+    for _, fn in ipairs(functions) do
+        for _, call in ipairs(fn.calls) do
+            local id = #origins
+            origins[id + 1] = call.contract
+            moved = moved or call.contract ~= id
+            call.contract = id
+        end
+    end
+    need(#origins <= bounds.calls, "program call budget exceeded")
+
+    return moved and origins or nil
+end
+
+-- The rows of `diagnostics`, one for each call the graphs hold, as `origins` numbers
+-- the calls emitted.
+local function renumbered(diagnostics: {any}, origins: {integer}?): {any}
+    if origins == nil then
+        return diagnostics
+    end
+    local rows: {any} = {}
+    for index, origin in ipairs(origins as {integer}) do
+        rows[index] = diagnostics[origin + 1]
+    end
+
+    return rows
+end
+
 local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?, listed: boolean?): any
     semantic.semantic(normalized)
     local functions = {}
@@ -1928,48 +2120,66 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
     -- takes it only from a runtime whose dispatch names every typed opcode.
     local typed = owners ~= nil and normalized.schema.version == 8 and (listed == true or runsTyped(target))
     -- Every function's classes come first, since a typed call needs its
-    -- callee's typed entry.
+    -- callee's typed entry, then which functions build their results.
     local typings: {any} = {}
     local entries: {[integer]: TypedEntry} = {}
-    for index, g in ipairs(normalized.graphs) do
-        local typing: any = nil
-        if typed then
+    if typed then
+        for index, g in ipairs(normalized.graphs) do
             local checked = owners as {any}
             local owner = checked[(g.programOwner as integer) + 1]
-            typing = {
+            local classes = coretyping.classes(
+                g,
+                owner,
+                function(term: any): string?
+                    local contract = normalized.contracts[term.contract + 1]
+                    -- A protected or handled call answers a status before
+                    -- the callee's results.
+                    local callee = contract
+                    and not contract.protected
+                    and not contract.handled
+                    and contract.target ~= normalized.schema.absent
+                    and checked[(contract.target as integer) + 1]
+
+                    return callee and callee.resultKind or nil
+                end,
+                checkedkinds.of(g)
+            )
+            local registers = typedRegisters(g, classes)
+            if registers == nil then
+                classes = {}
+            end
+            local fits = registers ~= nil
+                and (registers as Registers).intCount <= OBJECT_REGISTERS
+                and (registers as Registers).floatCount <= OBJECT_REGISTERS
+            typings[
+                index
+            ] = {
                 constructions = constructionsites.of(g),
                 wraps = checkedkinds.wrapsOf(g),
-                classes = coretyping.classes(
-                    g,
-                    owner,
-                    function(term: any): string?
-                        local contract = normalized.contracts[term.contract + 1]
-                        -- A protected or handled call answers a status before
-                        -- the callee's results.
-                        local callee = contract
-                        and not contract.protected
-                        and not contract.handled
-                        and contract.target ~= normalized.schema.absent
-                        and checked[(contract.target as integer) + 1]
-
-                        return callee and callee.resultKind or nil
-                    end,
-                    checkedkinds.of(g)
-                ),
-                entries = entries
+                classes = classes,
+                entries = entries,
+                read = typedrecords.reader(g, immediateOperands),
+                answers = {},
+                objects = fits and not landsErrors(g)
             }
-            typings[index] = typing
-            local entry = typedEntry(g, owner, typing.classes)
+            local entry = typedEntry(
+                g,
+                normalized.signatures[normalized.catalog[(g.programOwner as integer) + 1].signature + 1].params,
+                classes
+            )
             if entry ~= nil then
                 entries[g.programOwner as integer] = entry as TypedEntry
             end
         end
+        placeResults(normalized, typings, entries)
     end
     for index, g in ipairs(normalized.graphs) do
         functions[index] = derive(g, normalized, target, typings[index])
     end
+    local result = assemble(normalized, functions)
+    result.callOrigins = renumberCalls(functions)
 
-    return assemble(normalized, functions)
+    return result
 end
 
 -- Where Lua's debug.getinfo says checked `owner`'s function is defined: the
@@ -2054,7 +2264,7 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?, l
     -- debug.getinfo the names calls give the functions they call.
     if chunk == true or diagnosed(diagnostics, normalized.graphs) then
         need(normalized.schema.version == 8, "argument diagnostics require checked source profile 8")
-        result.diagnostics = diagnostics
+        result.diagnostics = renumbered(diagnostics, result.callOrigins)
     end
     issued[result] = {compiled = compiled, version = version, snapshot = copy(result)}
 
@@ -2084,7 +2294,10 @@ export function validate(result: any): nil
     local normalized, diagnostics = contracts.normalize(state.compiled, state.version)
     need(same(normalized, state.snapshot.semantic), "checked catalog changed")
     if state.snapshot.diagnostics then
-        need(same(diagnostics, state.snapshot.diagnostics), "checked call diagnostics changed")
+        need(
+            same(renumbered(diagnostics, result.callOrigins), state.snapshot.diagnostics),
+            "checked call diagnostics changed"
+        )
     end
 end
 
