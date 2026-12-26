@@ -635,6 +635,18 @@ export function describeModule(
     if tree == nil then
         return nil, wrappedProblem
     end
+    -- What was put in front of the file's first statement isn't one the file wrote,
+    -- so imports still stand first.
+    local closingAt = (openingAt as integer) + #opening
+    for _, stat in ipairs(tree.root.blocks[1] and tree.root.blocks[1].stats or {}) do
+        local token = cst.firstToken(stat)
+        if token == nil or token.offset >= closingAt then
+            break
+        end
+        if token.offset >= (openingAt as integer) then
+            stat.insertedOpening = true
+        end
+    end
     local factory: any = nil
     if factorySource then
         local at = (openingAt as integer) + openingBytes

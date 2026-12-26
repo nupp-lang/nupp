@@ -116,7 +116,7 @@ export function find(c: state.Checker, root: any): nil
                         c.imports[stat.names[1].text] = path
                     end
                 end
-            elseif stat.kind ~= "emptyStmt" and stat.kind ~= "moduleStmt" then
+            elseif stat.kind ~= "emptyStmt" and stat.kind ~= "moduleStmt" and not stat.insertedOpening then
                 closed = true
             end
         end
