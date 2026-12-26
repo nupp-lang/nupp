@@ -25,7 +25,9 @@ const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
 const ops = require("nupp.runtime.core.guestops")
 const access = require("nupp.runtime.core.frameaccess")
+const guestarith = require("nupp.runtime.core.guestarith")
 const guestindex = require("nupp.runtime.core.guestindex")
+const values = require("nupp.runtime.vm.values")
 local {fieldA, fieldB, fieldC, fieldD, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 
 --- Value slot `a` holding slot `b`'s field named by string `d`.
@@ -234,14 +236,20 @@ export function eqV(
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
-    local result = guestindex.equal(
-        ctx,
-        frame,
-        pc,
-        slots.readValue(frame, regs, fieldB(pc)),
-        slots.readValue(frame, regs, fieldC(pc)),
-        native.word(fieldA(pc))
-    )
+    local left = slots.readValue(frame, regs, fieldB(pc))
+    local right = slots.readValue(frame, regs, fieldC(pc))
+    local result = values.FALSE
+    if left & values.TAG_MASK <= values.QNAN or right & values.TAG_MASK <= values.QNAN then
+        -- A number may equal a float whose word is another.
+        if guestarith.equal(left, right) == 1ULL then
+            result = values.TRUE
+        end
+    elseif left == right then
+        result = values.TRUE
+    elseif left & values.TAG_MASK == values.TAG_OBJ and right & values.TAG_MASK == values.TAG_OBJ then
+        -- Two objects may be equal strings, or have an __eq.
+        result = guestindex.equal(ctx, frame, pc, left, right, native.word(fieldA(pc)))
+    end
     if result == guestindex.FAILED then
         return native.fail()
     elseif result == guestindex.CALLED then
