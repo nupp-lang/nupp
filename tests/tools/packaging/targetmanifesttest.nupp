@@ -81,7 +81,7 @@ return {newBuffer = newBuffer, now = os.monotonic, bytes = bytes}
         local path = dir .. "/src/main.nupp"
         local parsed = loader("nupp.compiler.syntax.parser").parse(source, path)
         assert(#parsed.errors == 0)
-        local diagnostics = loader("helpers.fragment").check(parsed, path, environment)
+        local diagnostics = loader("tests.helpers.fragment").check(parsed, path, environment)
         for _, diagnostic in ipairs(diagnostics) do
             assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
         end
@@ -103,7 +103,7 @@ function M.aBinaryBuildWithoutACoreRuntimeIsRefused(): nil
         return
     end
     -- The environment is this process's own only where the suite runs alone,
-    -- which the runner's isolated lane is (PROCESS_ISOLATED in tests/run.lua).
+    -- which the runner's isolated lane is (PROCESS_ISOLATED in nupp.tools.test.lanes).
     assert(rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "this suite shares its process, so the case cannot run")
     local dir = tempProject({
         ["nupp.lua"] = [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]],

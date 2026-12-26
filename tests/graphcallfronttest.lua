@@ -9,7 +9,7 @@ local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local graph = require("nupp.compiler.vm.graph")
 local units = require("nupp.compiler.pe.units")
-local unitoptions = require("helpers.unitoptions")
+local unitoptions = require("tests.helpers.unitoptions")
 local M = {}
 
 local function checked(source, name, asModule)
@@ -150,7 +150,7 @@ end
 end
 
 function M.exactIntegerChainMatchesOrdinaryArithmeticAcrossBoundaries()
-    local project = require("helpers.contractproject").open(ROOT .. "/tests/fixtures/exact-integer-chains")
+    local project = require("tests.helpers.contractproject").open(ROOT .. "/tests/fixtures/exact-integer-chains")
     project.run("src/main.nupp")
 end
 

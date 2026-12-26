@@ -4,7 +4,8 @@ local io: any = io
 local test = require("assert")
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
-local cacheModule = dofile("tests/cache.lua")
+local audit: any = loader("nupp.tools.test.audit")
+local cacheModule: any = loader("nupp.tools.test.cache")
 local M = {}
 
 local function fixture(run: any): any
@@ -50,7 +51,7 @@ function M.unchangedPassingPackagesHitAndContentChangesMiss(): nil
     fixture(function(root, options, results, suites)
         local cache, entry = opened(options)
         test.eq(entry.hit, nil)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         local _, reused = opened(options)
         assert(reused.hit)
         for _, path in ipairs({"tests/one/fixture", "tests/helpers/helper.lua", "shared", "tests/one/alphatest.lua"}) do
@@ -75,7 +76,7 @@ function M.partialFailedSkippedAndRecentRunsCannotPopulateTheStore(): nil
         local cache = opened(options)
         for _, status in ipairs({"failed", "skipped", "not-executed"}) do
             results[1].status = status
-            cache.save(results, suites)
+            cacheModule.save(cache, results, suites)
             local _, entry = opened(options)
             test.eq(entry.hit, nil)
         end
@@ -92,7 +93,7 @@ function M.partialFailedSkippedAndRecentRunsCannotPopulateTheStore(): nil
         end
         local recent, entry = opened(options)
         test.eq(entry.recent, true)
-        recent.save(results, suites)
+        cacheModule.save(recent, results, suites)
         test.eq(fs.readFile(entry.path), nil)
         os.time = clock
     end)
@@ -124,7 +125,7 @@ end
 function M.corruptAndTruncatedEntriesAreMisses(): nil
     fixture(function(_, options, results, suites)
         local cache, entry = opened(options)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         local original = assert(fs.readFile(entry.path))
         for _, contents in ipairs({"broken JSON", json.encode({key = entry.key, tests = {false}, suites = suites})}) do
             fs.writeFile(entry.path, contents)
@@ -163,23 +164,22 @@ function M.environmentAndRuntimeArtifactChangesInvalidateResults(): nil
             return popen(command, ...)
         end
         local cache = opened(options)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         local _, unchanged = opened(options)
         assert(unchanged.hit)
         transport = "another-call"
         assert(select(2, opened(options)).hit, "tool-call bookkeeping does not invalidate a pass")
         options.selected[1].path = options.catalog[1].path
-        local restore = cache.audit()
+        local restore = audit.start(cache)
         local messages, stderr = {}, io.stderr
         io.stderr = {
             write = function(_, message)
                 messages[#messages + 1] = message
             end
         }
-        local active = rawget(_G, "__NUPP_TEST_AUDIT_ACTIVE")
-        rawset(_G, "__NUPP_TEST_AUDIT_ACTIVE", true)
-        os.getenv("CODEX_TOOL_CALL_ID")
-        rawset(_G, "__NUPP_TEST_AUDIT_ACTIVE", active)
+        audit.during(function(): any
+            return os.getenv("CODEX_TOOL_CALL_ID")
+        end)
         restore()
         io.stderr = stderr
         assert(table.concat(messages):find("audit: environment lookup CODEX_TOOL_CALL_ID", 1, true))
@@ -230,7 +230,7 @@ function M.closedContractsInvalidateFixturesGeneratedArtifactsAndChildPrograms()
         policy.optionalInputs = {root .. "/optional"}
         policy.commands = {root .. "/child"}
         local cache = opened(options)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         assert(select(2, opened(options)).hit, "closed child-process contract must reuse a pass")
         for _, path in ipairs({"src/model.nupp", "build/model.lua", "child", "shared"}) do
             local original = assert(fs.readFile(root .. "/" .. path))
@@ -268,7 +268,7 @@ function M.compiledImagesAreExplicitPackageInputs(): nil
         policy.commands = {"sh"}
         policy.images = {root .. "/compiler.image"}
         local cache = opened(options)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         assert(select(2, opened(options)).hit, "unchanged image reuses the package")
         fs.writeFile(root .. "/compiler.image", "second image")
         test.eq(select(2, opened(options)).hit, nil, "changed image invalidates the package")
@@ -281,7 +281,7 @@ function M.postRunChangesCannotPublishPassingResults(): nil
     fixture(function(root, options, results, suites)
         local cache, entry = opened(options)
         fs.writeFile(root .. "/shared", "edited while tests ran")
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         test.eq(fs.readFile(entry.path), nil, "post-run snapshot must read input bytes again")
     end)
 end
@@ -312,7 +312,7 @@ function M.sourceMembershipIncludesUntrackedFilesAndExcludesGeneratedOutput(): n
         fs.writeFile(root .. "/.gitignore", "generated/\n")
         options.policies.one.sources = {"src"}
         local cache, entry = opened(options)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         assert(select(2, opened(options)).hit)
         fs.mkdir(root .. "/generated")
         fs.writeFile(root .. "/generated/output", "not source")
@@ -344,7 +344,7 @@ function M.provisionedToolchainArtifactsInvalidateClosedContracts(): nil
         policy.closed, policy.toolchain, policy.compiled = true, true, root .. "/src"
         policy.inputs, policy.commands = {root .. "/src"}, {"sh", "pwd"}
         local cache = opened(options)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         assert(select(2, opened(options)).hit)
         fs.writeFile(prefix .. "/luajit/bin/luajit", "interpreter two")
         test.eq(select(2, opened(options)).hit, nil, "provisioned executable bytes")
@@ -359,13 +359,12 @@ end
 function M.realRunnerReusesPackagesAcrossSelectionsAndRerunsOnlyChangedPackages(): nil
     fixture(function(root)
         local process = loader("nupp.compiler.process")
-        local nupp = loader("helpers.paths").root .. "/bin/nupp"
+        local nupp = loader("tests.helpers.paths").root .. "/bin/nupp"
         fs.mkdir(root .. "/tests/two")
-        fs.writeFile(root .. "/tests/cache.lua", assert(fs.readFile("tests/cache.lua")))
         fs.writeFile(root .. "/tests/one/alphatest.lua", "return {passes = function() assert(true) end}\n")
         fs.writeFile(root .. "/tests/two/betatest.lua", "return {passes = function() assert(true) end}\n")
         fs.writeFile(
-            root .. "/tests/groups.lua",
+            root .. "/tests/groups.nupp",
             "return {pair = {\"alphatest\", \"betatest\"}}, {packages = {one = {cache = true}, two = {cache = true}}}\n"
         )
 
@@ -424,7 +423,7 @@ function M.ignoredRuntimeSourcesStillInvalidateExplicitInputRoots(): nil
         options.policies.one.sources = {"src"}
         options.policies.one.inputs = {root .. "/src"}
         local cache = opened(options)
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         assert(select(2, opened(options)).hit)
         fs.writeFile(root .. "/src/runtime.lua", "return 2\n")
         test.eq(select(2, opened(options)).hit, nil, "Git ignores must not hide executed source inputs")
@@ -432,7 +431,7 @@ function M.ignoredRuntimeSourcesStillInvalidateExplicitInputRoots(): nil
 end
 
 function M.repositoryPackagesHaveExplicitContractsOrExclusions(): nil
-    local _, policy = assert(loadfile("tests/groups.lua"))()
+    local _, policy = assert(loadfile("tests/groups.nupp"))()
     local catalog, selected, directories = {}, {}, {}
     for _, path in ipairs(
         fs.listFiles("tests", function(name)
@@ -488,7 +487,7 @@ function M.sourceAnalysisIsReusedByContentWhilePackagesInvalidateIndependently()
         results[2] = {suite = "betatest", name = "passes", id = "betatest/passes", status = "passed", durationMs = 1}
         suites[2] = {suite = "betatest", tests = 1}
         local cache = assert(cacheModule.open(options))
-        cache.save(results, suites)
+        cacheModule.save(cache, results, suites)
         local parser = loader("nupp.compiler.syntax.parser")
         local original, parses = parser.parse, 0
         parser.parse = function(...)

@@ -7,10 +7,10 @@ local testAssert = require("assert")
 -- cycle may run through a neutral operation, and a projection erased to `any` may
 -- then be consumed by one.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagnose(source: any): any

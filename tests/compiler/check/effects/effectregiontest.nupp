@@ -2,11 +2,11 @@ local loader: any = require
 local testAssert = require("assert")
 -- Allocation- and raising-free checked regions and their observed module sidecars.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local incremental: any = loader("nupp.compiler.project.incremental")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 local sharedEnv = envMod.new(HERE)
 
@@ -69,7 +69,7 @@ end
 function M.directOperationsAreCheckedAndRegionsErase(): nil
     local found, parsed = refusals("@noalloc do local t = {} end")
     testAssert.eq(#found, 1, "table construction is an allocation")
-    local program = loader("program")
+    local program = loader("tests.program")
     local permitted, quiet = refusals("local n = 0\n@noalloc do n = n + 1 end\nreturn n")
     testAssert.eq(#permitted, 0, "arithmetic allocates nothing")
     assert(not program.image(quiet, "effect-region"):find("noalloc", 1, true), "no runtime guard remains")
@@ -347,7 +347,7 @@ local function withProject(consumer: any, fn: any): any
     write(mainPath, consumer)
     local inc = incremental.new(dir, {cache = false})
     local ok, err = pcall(fn, inc, depPath, mainPath)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end

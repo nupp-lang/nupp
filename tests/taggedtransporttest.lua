@@ -9,7 +9,7 @@ local graph = require("nupp.compiler.vm.graph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local schema = require("nupp.compiler.vm.coregraphschema")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
 

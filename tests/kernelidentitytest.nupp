@@ -1,7 +1,7 @@
 local loader: any = require
 local inputs: any = loader("nupp.compiler.project.checkinputs")
 local incremental: any = loader("nupp.compiler.project.incremental")
-local instances: any = loader("helpers.providerstate")
+local instances: any = loader("tests.helpers.providerstate")
 local stable: any = loader("nupp.compiler.stable")
 local fs: any = loader("nupp.compiler.fs")
 local M = {}
@@ -357,7 +357,7 @@ end
 -- base-passes: the key was right, and only the units' copy of this check was stale.
 function M.theKernelKeyLeavesOutOnlyTheGuestProgramsLowering(): nil
     local kernelcompiler = loader("nupp.core.kernelcompiler")
-    local root = loader("helpers.paths").root
+    local root = loader("tests.helpers.paths").root
     local covered, outside = {}, {}
     local reached, excluded = kernelcompiler.inputs(root), kernelcompiler.excluded(root)
     for _, path in ipairs(reached) do

@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local process: any = loader("nupp.compiler.process")
@@ -197,7 +197,7 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds(): nil
             output="out/tests", entries={"main"}}, test={argv={"out/tests"}}}]],
         ["src/main.lua"] = "print(\"ok\")\n",
     })
-    local nupp = loader("helpers.paths").root .. "/bin/nupp"
+    local nupp = loader("tests.helpers.paths").root .. "/bin/nupp"
 
     -- GitHub Actions names each step's files and its run under these, so a
     -- build recorded in one step was never found by the next.

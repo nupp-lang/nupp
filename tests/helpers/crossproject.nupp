@@ -1,0 +1,47 @@
+module tests.helpers.crossproject
+
+local loader: any = require
+local fixture: any = loader("tests.helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
+
+export const PLATFORMS: any = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",}
+
+--- What a binary build for a selected platform is refused with: a binary builds
+--- for the machine building it.
+export const REFUSAL: any = "a binary builds for the machine building it"
+
+--- Runs `body` with a binary project configuring every platform in `PLATFORMS`.
+export function withProject(body: any): nil
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[return {build = {kind = "binary", stub = "nupp",
+         entries = {"main"}, platforms = {"x86_64-unknown-linux-gnu",
+         "aarch64-apple-darwin", "x86_64-pc-windows-msvc"}}}]],
+        ["main.nupp"] = "return true\n",
+    })
+    testAssert.eq(
+        project.check(dir, {
+            platform = PLATFORMS[1]
+        }),
+        0,
+        "checking a selected platform needs no stub or network"
+    )
+    local ok, problem = pcall(body, {platforms = PLATFORMS, dir = dir})
+    remove(dir)
+    assert(ok, problem)
+end
+
+--- Whether `diagnostics` holds the selected-platform refusal.
+export function refused(diagnostics: any): ...any
+    for _, diagnostic in ipairs(diagnostics) do
+        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):find(REFUSAL, 1, true) then
+            return true
+        end
+    end
+
+    return false
+end

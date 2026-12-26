@@ -3,7 +3,7 @@
 -- representation the target cannot use before anything reads it.
 local test = require("assert")
 local loader: any = require
-local fixtures: any = loader("helpers.providerstate")
+local fixtures: any = loader("tests.helpers.providerstate")
 local M = {}
 
 local function runtime(storage: any): any

@@ -15,7 +15,7 @@ local provider = require("nupp.compiler.syntax.triviaarena.table")
 local graph = require("nupp.compiler.vm.graph")
 local units = require("nupp.compiler.pe.units")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
-local unitoptions = require("helpers.unitoptions")
+local unitoptions = require("tests.helpers.unitoptions")
 local M = {}
 
 local function read(path)

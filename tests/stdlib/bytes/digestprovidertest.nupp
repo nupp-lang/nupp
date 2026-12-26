@@ -1,5 +1,5 @@
 local loader: any = require
-local state: any = loader("helpers.providerstate")
+local state: any = loader("tests.helpers.providerstate")
 local builtin: any = loader("nupp.digest.internal.builtin")
 local checksumBuiltin: any = loader("nupp.checksum.internal.builtin")
 local checksumProvider: any = loader("nupp.runtime.provider.checksum")

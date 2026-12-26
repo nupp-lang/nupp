@@ -1,10 +1,10 @@
--- The contract project helper (tests/helpers/contractproject.lua): absolute
+-- The contract project helper (tests/helpers/contractproject.nupp): absolute
 -- and relative checks report the same ranges, and a captured run puts `print`
 -- back whether the program passes or fails.
 local test = require("assert")
 local loader: any = require
-local scratchdir: any = loader("helpers.scratchdir")
-local contractproject: any = loader("helpers.contractproject")
+local scratchdir: any = loader("tests.helpers.scratchdir")
+local contractproject: any = loader("tests.helpers.contractproject")
 local M = {}
 
 local function project(source: string, body: function(instance: any, root: string): nil): nil

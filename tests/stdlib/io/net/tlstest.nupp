@@ -66,7 +66,7 @@ end
 local M = {}
 
 local function boundarySession(provider: any)
-    local facade = loader("helpers.providerstate").tls(provider)
+    local facade = loader("tests.helpers.providerstate").tls(provider)
     local session = assert(facade.tlsclient({}, {verify = false}))
     assert(session:handshake(), "the boundary fixture handshake completes")
 
@@ -142,7 +142,7 @@ function M.closeReturnsWhenThePeerHasStoppedReading(): nil
 end
 
 function M.anOmittedAuthorityUsesThePlatformTrustStore(): nil
-    local source = loader("helpers.paths").root
+    local source = loader("tests.helpers.paths").root
     local runner = rawget(_G, "__NUPP_TEST_RUNNER_COMMAND") or ("%q"):format(source .. "/build/nupp-test")
     local command = (
         "cd %q && NUPP_TLS_SYSTEM_ROOTS_CHILD=1 "
@@ -637,7 +637,7 @@ function M.aClientNeedsNoOptionsTable(): nil
     -- without one, and a verified session with no name to check is refused rather
     -- than trusting whoever answers.
     local wrapped: any = {}
-    local facade = loader("helpers.providerstate").tls({
+    local facade = loader("tests.helpers.providerstate").tls({
         wrap = function(
             _self: any,
             _stream: any,

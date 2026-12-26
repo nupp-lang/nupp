@@ -4,7 +4,7 @@ local testAssert = require("assert")
 -- no-input runtime function can be replaced by a scalar literal.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
 local sharedEnv = envMod.new(".")

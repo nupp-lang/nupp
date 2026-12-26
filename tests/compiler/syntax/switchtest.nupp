@@ -1,11 +1,11 @@
 local loader: any = require
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function checked(source: any): (any, any)
@@ -1034,7 +1034,7 @@ end
 -- A task's status is a closed union, so a switch naming its five states is complete,
 -- and one missing a state is caught where it is written.
 function M.aTaskStatusSwitchNeedsNoElse(): nil
-    local here = loader("helpers.paths").tests
+    local here = loader("tests.helpers.paths").tests
     local env = loader("nupp.compiler.project.env").new(here .. "/..")
 
     local function diagnosticCodes(source: any): ...any

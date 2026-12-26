@@ -95,7 +95,7 @@ end
 function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
     local recipe = loader("nupp.runtime.coderecipe")
     local service = loader("nupp.compiler.pe.backgroundservice")
-    loader("helpers.paths")
+    loader("tests.helpers.paths")
     assert(next(recipe.sources) ~= nil, "the caller has admitted source code")
 
     local originalCapture = recipe.capture

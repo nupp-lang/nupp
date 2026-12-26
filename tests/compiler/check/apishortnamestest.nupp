@@ -1,11 +1,11 @@
 local loader: any = require
 local test = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
+local checker: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local mathRuntime: any = loader("nupp.compiler.runtime.math")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local ROOT = HERE .. "/.."
 local M = {}
 

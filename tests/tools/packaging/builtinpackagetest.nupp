@@ -9,13 +9,13 @@
 -- is read from the scripts that build it.
 local loader: any = require
 local json: any = loader("testjson")
-local closure: any = loader("tools.packaging.builtinclosure")
+local closure: any = loader("tests.tools.packaging.builtinclosure")
 
-local ROOT: any = loader("helpers.paths").root
+local ROOT: any = loader("tests.helpers.paths").root
 local fs: any = loader("nupp.compiler.fs")
-local scratchdir: any = loader("helpers.scratchdir")
-local incli: any = loader("helpers.incli")
-local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
+local scratchdir: any = loader("tests.helpers.scratchdir")
+local incli: any = loader("tests.helpers.incli")
+local FIXTURES: any = loader("tests.helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
 
 local M = {}
 
@@ -51,7 +51,7 @@ local function packaged(store: any, steps: any): any
         {
             ROOT .. "/bin/nupp",
             "run",
-            loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/packageafterbuild.lua"
+            loader("tests.helpers.paths").absoluteTests .. "/tools/packaging/fixtures/packageafterbuild.nupp"
         },
         {env = {NUPP_CACHE_HOME = store, NUPP_PACKAGE_STEPS = steps}}
     )

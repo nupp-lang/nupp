@@ -8,7 +8,7 @@
 -- frame window, the context, the calls it makes, its result and its dispatch
 -- as the shipped handler's C did, on the same frames.
 local test = require("assert")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
@@ -670,7 +670,7 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     local ok = pipe:close()
     test(ok, output)
     test(output:find("failures 0", 1, true), output)
-    require("helpers.scratchdir").remove(dir)
+    require("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The arms baseline stitching added derive, verify as issued, and dispatch

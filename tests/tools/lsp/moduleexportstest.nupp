@@ -2,8 +2,8 @@ local loader: any = require
 local refactor: any = loader("nupp.tools.moduleexports")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local test = require("assert")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local M = {}
 
 local function convert(source: any, recordNamespace: any): any

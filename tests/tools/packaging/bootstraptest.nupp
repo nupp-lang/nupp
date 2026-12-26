@@ -6,7 +6,7 @@
 -- pinned in `scripts/toolchain.pins`. The image is not in the tree, so these
 -- cases ask the toolchain for it rather than reading a file.
 local loader: any = require
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
 local fromShell: any = loader("nupp.compiler.fs").fromShell
 
@@ -103,7 +103,7 @@ function M.aDamagedCachedStageZeroImageIsFetchedAgain(): nil
     assert(out:find("fetching it again", 1, true), "the damage was not reported: " .. out)
     assert(readFile(cached) == planted, "the cached stage-zero image is still damaged")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Every resource the compiler carries is embedded verbatim, so a checkout that
@@ -178,23 +178,6 @@ function M.everyNamedResourceIsInTheTree(): nil
     end
     table.sort(missing)
     assert(#missing == 0, "resources the tree does not have: " .. table.concat(missing, ", "))
-end
-
-function M.nativeCompilerResourcesCarryTheCliTestHarness(): nil
-    local targets = assert(loadfile(ROOT .. "/nupp.lua"))().build.targets
-    for _, name in ipairs({"dist", "testRunner"}) do
-        local target = assert(targets[name])
-        assert(target.kind == "binary" and target.stub == "nupp")
-        local found = {}
-        for _, resource in ipairs(target.resources) do
-            local path = type(resource) == "table" and resource.source or resource
-            found[path] = true
-        end
-        assert(
-            found["tests/run.lua"] and found["tests/cache.lua"] and found["tests/deal.lua"],
-            name .. " omits the CLI test harness"
-        )
-    end
 end
 
 -- The C codecs the VM's providers bind as the core does.
@@ -374,7 +357,7 @@ function M.aPackagedCoreSeedInstallsColdAndRuns(): nil
     assert(readFile(installed .. "/compiler.bundle") == readFile(dir .. "/pair/compiler.bundle"))
     assert(readFile(installed .. "/manifest.json"):find("\"format\": \"nupp-core-seed-1\"", 1, true))
     assert(install("/nonexistent", seed.sha256) == out, "the installed seed is not reused from the cache")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A compiler that loads libffi relative to itself takes it into its seed.
@@ -386,7 +369,7 @@ function M.aCoreSeedCarriesTheLibrariesBesideItsCompiler(): nil
     local installed = out:match("([^\n]+)\n?$")
     assert(installed == dir .. "/toolchain/core-seed/" .. seed.sha256, "the seed did not install: " .. out)
     assert(readFile(installed .. "/lib/libnuppffi") == "a library\n", "the library did not install beside it")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- scripts/core-cli keeps its generations in a store worktrees share, by the
@@ -618,7 +601,7 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         assert(broken:find("running the last one that did", 1, true), broken)
         assert(builds() == 13, "only the builder tried")
     end)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(ok, problem)
 end
 
@@ -843,7 +826,7 @@ local function buildASecondStage(pinned: any, handoff: any, repair: any): any
             assert(readFile(cli .. "/builder") == nil, "an unpinned install has no pinned builder")
         end
     end)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(ok, problem)
 end
 
@@ -852,7 +835,7 @@ function M.aCoreSeedArchiveWithAnotherDigestIsRefused(): nil
     local out = install(seed.archive, string.rep("0", 64))
     assert(out:find("refusing to unpack it", 1, true), out)
     assert(readFile(dir .. "/toolchain/core-seed/" .. string.rep("0", 64) .. "/runtime") == nil)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused(): nil
@@ -864,7 +847,7 @@ function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused(): nil
     end)
     local out = install(archive, digest)
     assert(out:find("holds unexpected entries", 1, true), out)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aCoreSeedItsManifestDoesNotDescribeIsRefused(): nil
@@ -876,7 +859,7 @@ function M.aCoreSeedItsManifestDoesNotDescribeIsRefused(): nil
     end)
     local out = install(archive, digest)
     assert(out:find("not the ones its manifest names", 1, true), out)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Once the pins list a host in STAGE0_CORE_HOSTS, its stage zero is the core
@@ -895,7 +878,7 @@ function M.aFlippedHostsStageZeroIsNeverTheVmSeed(): nil
     local out, ok = capture(("%s '%s/scripts/toolchain' stage0-seed 2>&1"):format(env, dir))
     assert(not ok, "a flipped host with no core seed pinned found a stage zero: " .. out)
     assert(out:find("no core seed is pinned", 1, true), out)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.anExternalBuilderOnlySelectsACompatibleResult(): nil

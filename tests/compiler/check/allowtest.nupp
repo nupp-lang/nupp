@@ -4,11 +4,11 @@ local testAssert = require("assert")
 -- lint, at any level, because a lint is a judgement a project may disagree
 -- with. It does not reach a type error, which is not a judgement.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local compilerCheck: any = loader("nupp.compiler.check")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- These cases are about how a level resolves, so a fixture carries one lint on

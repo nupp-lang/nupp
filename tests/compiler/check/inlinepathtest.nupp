@@ -9,7 +9,7 @@ local fmt: any = loader("nupp.tools.fmt")
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
 local CODE = "NUPP2520"
 local FILE = "format.nupp"

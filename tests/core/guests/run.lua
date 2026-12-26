@@ -821,7 +821,7 @@ local SETUP = {
     -- The runner-chunks case's chunk is kept by its path under the
     -- checkout, as the runner's are.
     runnerchunks = ("cd %s && export NUPP_CORE_CHUNKS=%s/build/core-guests/chunks; "):format(ROOT, ROOT),
-    -- The runner reads tests/run.lua and the suites from the checkout. Its
+    -- The runner reads the suites from the checkout. Its
     -- result cache digests the files the VM variables name, the runtime's
     -- hundreds of megabytes, which guest code takes most of an hour over;
     -- they name the host's VM, not this runner's, anyway.
@@ -831,11 +831,11 @@ local SETUP = {
 }
 -- The trees of the cases whose programs are checkout sources
 -- (guestbuild's `rooted`), which no selection's key covers otherwise.
-local ROOTED = {testrunner = "tests/tools/test/runner", benchworkloads = "bench/vm"}
+local ROOTED = {benchworkloads = "bench/vm"}
 -- Lua sources a case loads, compiled here to chunks it finds where
 -- NUPP_CORE_CHUNKS names (nupp.runtime.chunkfiles), as the core cannot
 -- compile text itself yet.
-local RUNNER_SUITES = {"guestrunnerfilestest", "corewarnlogtest", "guestrunnerproviderstest"}
+local RUNNER_SUITES = {"corewarnlogtest"}
 -- The runner exits successfully rather than publishing a guest result. Its
 -- report must account for every requested suite and every executed test.
 OUTPUT.testrunner = function(printed)
@@ -907,17 +907,11 @@ local SOURCES = {
         "src/nupp/gpu/limits.nupp"
     },
     testrunner = {
-        "tests/run.lua",
-        "tests/groups.lua",
-        "tests/core/guests/guestrunnerfilestest.lua",
+        "tests/groups.nupp",
         "tests/corewarnlogtest.lua",
-        "tests/core/guests/guestrunnerproviderstest.lua",
-        "tests/helpers/providerstate.lua"
+        "tests/helpers/providerstate.nupp"
     }
 }
--- Lua text a case loads with `load`, compiled here as that text named so,
--- kept under the text's own digest.
-local TEXT_SOURCES = {testrunner = {{"tests/cache.lua", "nupp:test-cache"}, {"tests/deal.lua", "nupp:test-deal"}}}
 -- The program arguments a case is run with, after the bridge's own.
 -- The bench entry measures one case, writes its record as JSON on standard
 -- output, and writes the record file it always writes nowhere.
@@ -1734,10 +1728,10 @@ local compiledBy
 -- Compiles the Lua source at `path` under the checkout to the chunk its
 -- case's loadfile finds (nupp.runtime.chunkfiles), unless the one kept is
 -- of the same text and was compiled by the same sources (`.by` beside it).
-local function sourceChunk(path, display)
+local function sourceChunk(path)
     local chunkfiles = require("nupp.runtime.chunkfiles")
     local text = read(ROOT .. "/" .. path)
-    local kept = OUT .. "/chunks/" .. (display and text and chunkfiles.textname(text) or chunkfiles.name(path))
+    local kept = OUT .. "/chunks/" .. chunkfiles.name(path)
     local held = read(kept)
     compiledBy = compiledBy or assert(sharedcache.treeDigest(ROOT, {"src"}))
 
@@ -1754,7 +1748,7 @@ local function sourceChunk(path, display)
     os.execute("mkdir -p " .. quote(OUT .. "/chunks"))
     local _, build = compiler()
     local began = os.time()
-    local contents, problem = build.sourceChunk(path, display)
+    local contents, problem = build.sourceChunk(path)
     print(("compiled %s in %ds%s"):format(path, os.time() - began, contents and "" or ": " .. tostring(problem)))
     -- A refusal is kept too, so the core does not compile the text again.
     write(kept, contents or chunkfiles.refusedcontents(text, tostring(problem)))
@@ -2405,9 +2399,6 @@ local function main()
             end
             for _, source in ipairs(SOURCES[name] or {}) do
                 sourceChunk(source)
-            end
-            for _, source in ipairs(TEXT_SOURCES[name] or {}) do
-                sourceChunk(source[1], source[2])
             end
             -- A normal program that did not compile has failed already.
             if mode == "normal" then

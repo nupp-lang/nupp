@@ -4,13 +4,14 @@
 -- retire-with names the member spec of the core rewrite that deletes its code.
 local test = require("assert")
 local triage = require("tests.triage")
+local loader: any = require
 local suite = {}
 
 local DISPOSITIONS: {
     [string]: boolean
 } = {keep = true, port = true, merge = true, retire = true, ["retire-with"] = true,}
 
---- Directories the runner never discovers a suite in (tests/run.lua).
+--- Directories the runner never discovers a suite in (nupp.tools.test.suites).
 local EXCLUDED: {
     [string]: boolean
 } = {
@@ -22,6 +23,7 @@ local EXCLUDED: {
     node_modules = true,
     [".git"] = true,
     [".rocks"] = true,
+    build = true,
 }
 
 local function read(path: string): string
@@ -115,6 +117,22 @@ function suite.aRetireWithNamesAMemberSpec(): nil
             )
         end
     end
+end
+
+--- The runner reads the record itself, and runs nothing while a Lua suite is
+--- on disk that no member spec deletes.
+function suite.theRunnerRefusesALuaSuiteTheRecordKeeps(): nil
+    local suites: any = loader("nupp.tools.test.suites")
+    local chosen: any = loader("nupp.tools.test.options").parse({})
+    local catalog: any = suites.read("tests")
+    suites.validate(catalog, chosen)
+    local entry: any = catalog.byName["suitetriagetest"]
+    entry.extension = "lua"
+    local ok, problem = pcall(suites.validate, catalog, chosen)
+    test(not ok, "a Lua suite the record keeps was accepted")
+    local refusal: any = problem
+    test.matches(refusal.usage, "suitetriagetest")
+    test.matches(refusal.usage, "retire%-with")
 end
 
 return suite

@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.benchprocess")
+local fixture: any = loader("tests.helpers.benchprocess")
 local testAssert: any = fixture.testAssert
 local json: any = fixture.json
 local HERE: any = fixture.HERE
@@ -65,7 +65,7 @@ function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem(): nil
         "the interval brackets the score"
     )
 
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch(): nil
@@ -266,7 +266,7 @@ function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed(): nil
         testAssert.eq(read(baseline), baselineText, "reading a baseline does not rewrite it")
     end
 
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 -- Each selector has to actually select.
@@ -350,7 +350,7 @@ function M.eachSelectorNarrowsOnItsOwn(): nil
         assert(name:find("size=1$") ~= nil, "--parameter selected " .. name .. ", which is not that parameter")
     end
 
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 -- base-passes: moved from `benchsuiteprocesstest.lua`, with this suite's helpers.
@@ -413,7 +413,7 @@ function M.suitesExpandParametersAndRequireOneSelectedPair(): nil
     assert(#measurement.samplesMs >= 3, "raw normalized samples are retained")
     assert(measurement.meanMs ~= nil and measurement.stdevMs ~= nil, "summary statistics are retained")
 
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 -- A pilot answers how many processes a precision would take, and must not answer the
@@ -438,7 +438,7 @@ function M.pilotSizesTheRunWithoutReportingAResult(): nil
     assert(report:find("Coverage") == nil, "a pilot claims no coverage")
     assert(report:find("Winners") == nil, "and declares no winner")
 
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 -- base-passes: moved from `benchhistoryprocesstest.lua`, with this suite's helpers.
@@ -529,7 +529,7 @@ function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory(): nil
         "a completed score streams before the final table"
     )
 
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 -- base-passes: moved from `benchrecordsprocesstest.lua`, with this suite's helpers.
@@ -601,7 +601,7 @@ function M.comparisonRecordsRetainBothSidesAndVerdicts(): nil
     testAssert.eq(verdict.withheld, "trend-warning", "trend withholding survives serialization")
     testAssert.eq(verdict.interval, nil, "a withheld interval is absent")
     testAssert.eq(verdict.verdict, "inconclusive", "a trend cannot acquire a confident verdict")
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 -- A baseline's schema is checked where it is read. A version three document kept
@@ -724,7 +724,7 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead(): nil
     assert(run(compared) ~= 0, "a document without a schema is refused")
     problem = read(stderr)
     assert(problem:find("has schema none", 1, true) ~= nil, problem)
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 -- base-passes: moved from `benchgpuprocesstest.lua`, with this suite's helpers.
@@ -751,7 +751,7 @@ function M.gpuCostFilesAreUniqueAcrossForksAndCandidates(): nil
         end
     end
     testAssert.eq(count, 4, "both forks of both candidates have separate outputs")
-    loader("helpers.scratchdir").remove(working)
+    loader("tests.helpers.scratchdir").remove(working)
 end
 
 return M

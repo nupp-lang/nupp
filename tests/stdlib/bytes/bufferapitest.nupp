@@ -29,7 +29,7 @@ function M.bufferReadersConsumeWithoutTakingTheBuffer(): nil
 end
 
 function M.nativeAndFallbackBuffersKeepTheSameStorageSemantics(): nil
-    local isolated = loader("helpers.providerstate").instance
+    local isolated = loader("tests.helpers.providerstate").instance
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {
         ["nupp.io.internal.nativebuffer"] = {},
     })("nupp.io.internal.bytes").Buffer
@@ -72,7 +72,7 @@ function M.borrowedSpansRetainNativeStorageAcrossCollection(): nil
 end
 
 function M.nativeAndFallbackAgreeOnRandomFifoSequences(): nil
-    local isolated = loader("helpers.providerstate").instance
+    local isolated = loader("tests.helpers.providerstate").instance
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {
         ["nupp.io.internal.nativebuffer"] = {},
     })("nupp.io.internal.bytes").Buffer
@@ -153,7 +153,7 @@ function M.bufferReadersFillSpansWithoutCallingGet(): nil
 end
 
 local function admittedBuffer()
-    local instance = loader("helpers.providerstate").instance
+    local instance = loader("tests.helpers.providerstate").instance
     local default = instance({["nupp.io.internal.bufferstate"] = true}, {
         ["nupp.io.internal.nativebuffer"] = {},
     })("nupp.io.internal.bufferstate")

@@ -410,7 +410,7 @@ function composer.compose(platform, full, core, subset, surfaces)
     return entries
 end
 
--- Whether suite `name` is one of the entries of a `tests/groups.lua` group:
+-- Whether suite `name` is one of the entries of a `tests/groups.nupp` group:
 -- a name, or a `*` glob over names.
 local function inGroup(entries, name)
     for _, entry in ipairs(entries or {}) do
@@ -530,7 +530,7 @@ if invokedDirectly then
     for name in (os.getenv("SELECTED_SUITES") or ""):gmatch("[%w_]+") do
         suites[#suites + 1] = name
     end
-    local groups = #suites > 0 and dofile("tests/groups.lua") or {}
+    local groups = #suites > 0 and dofile("tests/groups.nupp") or {}
     local surfaces = {}
     for surface, variable in pairs(SURFACES) do
         surfaces[surface] = os.getenv(variable) == "true"

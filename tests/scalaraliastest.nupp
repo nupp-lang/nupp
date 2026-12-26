@@ -3,10 +3,10 @@
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
+local checker: any = loader("tests.helpers.fragment")
 local environment: any = loader("nupp.compiler.project.env")
 local cst: any = loader("nupp.compiler.syntax.cst")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local env: any = environment.new(".", {cache = false, memoryOnly = true, nativeCompilerServices = false})
 local M = {}
 

@@ -5,10 +5,10 @@
 -- numeric rules are checked directly at the edges the runtime contracts name.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
-local program = require("program")
+local paths = require("tests.helpers.paths")
+local program = require("tests.program")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")

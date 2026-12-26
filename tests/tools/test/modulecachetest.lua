@@ -6,7 +6,7 @@
 local test = require("assert")
 local chunkfiles = require("nupp.runtime.chunkfiles")
 local fs = require("nupp.compiler.fs")
-local withVariables = require("helpers.variables").with
+local withVariables = require("tests.helpers.variables").with
 
 local M = {}
 
@@ -113,7 +113,7 @@ local function keptFixture(body, facts, fixture)
         end
         assert(ran, problem)
     end)
-    require("helpers.scratchdir").remove(directory)
+    require("tests.helpers.scratchdir").remove(directory)
 end
 
 function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()

@@ -1,0 +1,266 @@
+--[[
+The shell the test runner starts its workers through, which is also the one its
+suites' commands reach on Windows.
+
+The suites deliberately exercise shell-facing behavior with POSIX commands. On
+Windows `os.execute` and `io.popen` otherwise hand those commands to cmd.exe,
+even though the runner itself was launched by Git Bash. One shell dialect serves
+the tests, and native paths still reach the Windows programs they start.
+]]
+module nupp.tools.test.shell
+
+--- A command's output, as `io.popen` answers one.
+export type Pipe = any
+
+--- The process operations a shell is built over. A suite can replace the
+--- library's own, so the runner keeps the ones it started with.
+export type Host = {
+    getenv: function(name: string): string?,
+    tmpname: function(): string,
+    remove: function(path: string): any,
+    write: function(path: string, text: string): nil,
+    execute: function(command: any): any,
+    popen: function(command: any, mode: string?): Pipe
+}
+
+--- Runs commands written for a POSIX shell.
+export type Shell = {
+    execute: function(command: string): any,
+    popen: function(command: string, mode: string?): Pipe
+}
+
+--- Marks a command a suite means for cmd.exe rather than for the test shell.
+export const NATIVE_MARKER = "__NUPP_WINDOWS_COMMAND__"
+
+--- Whether this host is Windows.
+export const windows: boolean = package.config:sub(1, 1) == "\\"
+
+--- `value` as one word of a POSIX shell command.
+export function quote(value: any): string
+    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
+--- The Git Bash a Windows host runs test commands with. Refused empty as well
+--- as absent: an undefined workflow variable reaches a step as the empty string.
+---
+--- @raises string if neither variable names one
+local function bashOf(host: Host): string
+    local bash = host.getenv("NUPP_TEST_BASH")
+    if bash == nil or bash == "" then
+        bash = host.getenv("NUPP_BASH")
+    end
+    if bash == nil or bash == "" then
+        error("NUPP_TEST_BASH or NUPP_BASH must name Git Bash on Windows", 0)
+    end
+
+    return bash as string
+end
+
+-- What `pwd` answers, without starting a shell for it.
+local function directoryPipe(directory: function(): string): Pipe
+    local unread = true
+
+    local function once(): string?
+        if not unread then
+            return nil
+        end
+        unread = false
+
+        return directory()
+    end
+
+    return {
+        read = function(): string?
+            return once()
+        end,
+        lines = function(): any
+            return once
+        end,
+        close = function(): boolean
+            return true
+        end,
+        _drop = function(): nil
+        end,
+    }
+end
+
+-- `pipe`, whose script at `path` goes once it is closed.
+local function scriptPipe(host: Host, pipe: Pipe, path: string): Pipe
+    local proxy: any = {}
+    local closed = false
+    function proxy.read(_: any, ...: any): any
+        return pipe:read(...)
+    end
+
+    function proxy.lines(_: any, ...: any): any
+        return pipe:lines(...)
+    end
+
+    function proxy.close(_: any): ...any
+        if closed then
+            return true
+        end
+        closed = true
+        local result = {pipe:close()}
+        host.remove(path)
+
+        return unpack(result)
+    end
+
+    function proxy._drop(self: any): nil
+        self:close()
+    end
+
+    return proxy
+end
+
+--- A shell that runs each command as a Git Bash script.
+export function gitBash(host: Host): Shell
+    local bash = bashOf(host)
+    -- Asked for when a test wants it, not as the runner starts.
+    local cwd: string? = nil
+
+    local function currentDirectory(): string
+        if cwd == nil then
+            local pipe = assert(host.popen("cd"))
+            cwd = (assert(pipe:read("*l")) as string):gsub("\\", "/")
+            pipe:close()
+        end
+
+        return cwd as string
+    end
+
+    local function script(command: string): string
+        local posix = command:gsub("(%a):/", function(drive: string): string
+            return "/" .. drive:lower() .. "/"
+        end)
+        local path = host.tmpname() .. ".sh"
+        host.write(path, posix .. "\n")
+
+        return path
+    end
+
+    return {
+        execute = function(command: string): any
+            local path = script(command)
+            -- The host hands cmd a command line exactly as written.
+            local result = host.execute(("\"%s\" \"%s\""):format((bash:gsub("\"", "\\\"")), (path:gsub("\"", "\\\""))))
+            host.remove(path)
+
+            return result
+        end,
+        popen = function(command: string, mode: string?): Pipe
+            if command == "pwd" then
+                return directoryPipe(currentDirectory)
+            end
+            local path = script(command)
+
+            -- The process API takes argv directly. Sending its Bash launch
+            -- through cmd.exe quotes it a second time and fails before Bash
+            -- starts.
+
+            return scriptPipe(host, assert(host.popen({bash, path}, mode)), path)
+        end,
+    }
+end
+
+-- The library's process operations as they are now.
+local function libraryHost(): Host
+    local system: any, streams: any = os, io
+    local execute, popen = system.execute, streams.popen
+
+    return {
+        getenv = os.getenv,
+        -- Looked up at each call: the runner replaces it (tempnames).
+        tmpname = function(): string
+            return system.tmpname()
+        end,
+        remove = os.remove,
+        write = function(path: string, text: string): nil
+            local file = assert(io.open(path, "wb"))
+            file:write(text)
+            file:close()
+        end,
+        execute = execute,
+        popen = popen,
+    }
+end
+
+-- Taken as the runner starts, before a suite can replace them.
+const library: Host = libraryHost()
+local runnerShell: Shell? = nil
+
+-- Built when first used, since it refuses a Windows host that names no Git Bash.
+local function current(): Shell
+    if runnerShell == nil then
+        runnerShell = windows and gitBash(library) or {execute = library.execute, popen = library.popen}
+    end
+
+    return runnerShell as Shell
+end
+
+--- Runs a command of the runner's own, and answers its status.
+export function execute(command: string): any
+    return current().execute(command)
+end
+
+--- Starts a command of the runner's own.
+export function popen(command: string, mode: string?): Pipe
+    return current().popen(command, mode)
+end
+
+-- Whether the caller of a replaced operation is a test file, whose commands are
+-- written for the test shell. A compiler module's are written for the host.
+local function calledFromTest(): boolean
+    local hostDebug: any = rawget(_G, "debug")
+    local caller = hostDebug ~= nil and hostDebug.getinfo(3, "S") or nil
+    local source = caller ~= nil and tostring(caller.source):gsub("\\", "/") or ""
+
+    return source:find("/tests/", 1, true) ~= nil or source:match("^@?tests/") ~= nil
+end
+
+local function native(command: string): string?
+    if command:sub(1, #NATIVE_MARKER) == NATIVE_MARKER then
+        return command:sub(#NATIVE_MARKER + 1)
+    end
+
+    return nil
+end
+
+-- Sends the commands test files start through `shell`, in place of `host`'s
+-- operations, which the library's `os` and `io` then no longer name.
+local function replaceOperations(host: Host, shell: Shell): nil
+    local system: any, streams: any = os, io
+    rawset(_G, "__NUPP_TEST_CMD_MARKER", NATIVE_MARKER)
+    rawset(_G, "__NUPP_TEST_BASH", bashOf(host))
+    system.execute = function(command: any): any
+        if type(command) ~= "string" then
+            return host.execute(command)
+        end
+        local direct = native(command)
+        if direct ~= nil or not calledFromTest() then
+            return host.execute(direct or command)
+        end
+
+        return shell.execute(command)
+    end
+    streams.popen = function(command: any, mode: string?): Pipe
+        if type(command) ~= "string" then
+            return host.popen(command, mode)
+        end
+        local direct = native(command)
+        if direct ~= nil or not calledFromTest() then
+            return host.popen(direct or command, mode)
+        end
+
+        return shell.popen(command, mode)
+    end
+end
+
+--- Gives test files the POSIX shell their commands are written for, where the
+--- host's own is not one.
+export function install(): nil
+    if windows then
+        replaceOperations(library, current())
+    end
+end

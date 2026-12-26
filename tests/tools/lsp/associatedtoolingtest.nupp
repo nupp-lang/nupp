@@ -13,7 +13,7 @@ local function write(path: any, text: any): any
     handle:close()
 end
 
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 
 -- `nupp ARGV...` from `dir`, in this process: both streams.
 local function run(dir: any, argv: any): any
@@ -42,7 +42,7 @@ local function project(source: any): any
 end
 
 local function remove(dir: any): any
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 local function definition(dir: any, line: any, column: any): any

@@ -1,8 +1,8 @@
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local environment = envMod.new(HERE .. "/..")
 local M = {}
 
@@ -193,7 +193,7 @@ return reader:read(left.Value()) .. reader:read(right.Value())
         for _, diagnostic in ipairs(checked.diags) do
             assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
         end
-        local program = loader("program")
+        local program = loader("tests.program")
         -- The core compiles a fragment it runs from its source, so it is
         -- checked, and its requires found, in this project's environment.
         local corechunk = loader("nupp.compiler.vm.corechunk")

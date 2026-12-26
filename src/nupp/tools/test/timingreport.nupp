@@ -1,0 +1,175 @@
+--[[
+Where a run's time went, in the two units a person can act on.
+
+Wall clock is what was waited for, and work is what was spent, added up over the
+workers. The distance between them is the parallelism achieved, and a phase's
+busiest worker is the floor that no more workers move.
+]]
+module nupp.tools.test.timingreport
+
+const console = require("nupp.tools.test.console")
+const {type Over} = require("nupp.tools.test.budgets")
+const {type Predictions} = require("nupp.tools.test.fanout")
+const {type Prediction} = require("nupp.tools.test.timings")
+const {type Tally} = require("nupp.tools.test.tally")
+
+-- How much suite work a package may hold before the report says so.
+const PACKAGE_LIMIT_MS = 60000
+const HEADING = "1;36"
+const SUITE_WIDTH = 27
+const TEST_WIDTH = 53
+
+-- Milliseconds while there are no seconds: most suites take less than one, and a
+-- column of `0.0s` does not say which of them is a hundred times the others.
+local function seconds(ms: any): string
+    local value = tonumber(ms) or 0
+    if value < 1000 then
+        return ("%.0fms"):format(value)
+    end
+
+    return ("%.1fs"):format(value / 1000)
+end
+
+local function packageLines(suites: {any}): string
+    local work: {[string]: number} = {}
+    local names: {string} = {}
+    for _, row in ipairs(suites) do
+        local name = (row.package or ".") as string
+        if work[name] == nil then
+            names[#names + 1] = name
+        end
+        work[name] = (work[name] or 0) + (tonumber(row.durationMs) or 0)
+    end
+    table.sort(names)
+    local out: {string} = {}
+    for _, name in ipairs(names) do
+        if work[name] > PACKAGE_LIMIT_MS then
+            out[#out + 1] = ("  package %s exceeds 60s of suite work (%s)\n"):format(name, seconds(work[name]))
+        end
+    end
+
+    return table.concat(out)
+end
+
+-- One phase's workers beside what the plan said. Close together means the phase is
+-- as short as that much work gets.
+local function phaseLine(label: string, shards: {any}, lane: string, prediction: Prediction?): string
+    local count, spent = 0, 0.0
+    local busiest, idlest = 0.0, math.huge
+    for _, shard in ipairs(shards) do
+        if shard.executionLane == lane then
+            local ms = tonumber(shard.durationMs) or 0
+            count = count + 1
+            spent = spent + ms
+            busiest = math.max(busiest, ms)
+            idlest = math.min(idlest, ms)
+        end
+    end
+    if count == 0 then
+        return ""
+    end
+    local line = (
+        "\n  %d %s: busiest %s, idlest %s, mean %s"
+    ):format(count, label, seconds(busiest), seconds(idlest), seconds(spent / count))
+    if prediction == nil then
+        return line
+    end
+
+    return line .. (
+        ", predicted %s from %s over %d lanes, heaviest piece %s"
+    ):format(seconds(prediction.floor), seconds(prediction.planned), prediction.lanes, seconds(prediction.heaviest))
+end
+
+-- The first `limit` of `rows` as `line` writes them, and how many were left out.
+local function rowLines(rows: {any}, limit: number, width: integer, line: function(row: any): string): string
+    local out: {string} = {}
+    for index, row in ipairs(rows) do
+        if index > limit then
+            out[#out + 1] = ("  %s (%d more)\n"):format((" "):rep(width), #rows - index + 1)
+            break
+        end
+        out[#out + 1] = line(row)
+    end
+
+    return table.concat(out)
+end
+
+local function suiteLine(row: any): string
+    return (
+        "  %-27s %8s %8s %8s %8s %6d\n"
+    ):format(
+        tostring(row.suite):sub(1, SUITE_WIDTH),
+        seconds(row.durationMs),
+        seconds(row.loadMs),
+        seconds(row.hooksMs),
+        seconds(row.casesMs),
+        tonumber(row.tests) or 0
+    )
+end
+
+local function testLine(row: any): string
+    return ("  %-53s %8s\n"):format(("%s / %s"):format(row.suite, row.name):sub(1, TEST_WIDTH), seconds(row.durationMs))
+end
+
+local function slowestFirst(tests: {any}): {any}
+    local slowest: {any} = {}
+    for index, record in ipairs(tests) do
+        slowest[index] = record
+    end
+    table.sort(slowest, function(a: any, b: any): boolean
+        if a.durationMs ~= b.durationMs then
+            return a.durationMs > b.durationMs
+        end
+
+        return a.id < b.id
+    end)
+
+    return slowest
+end
+
+--- The timing report of a finished run, whose suites are sorted costliest first.
+export function timings(tally: Tally, durationMs: number, predictions: Predictions, limit: number): string
+    local work = 0.0
+    for _, row in ipairs(tally.suites) do
+        if row.status ~= "cached" then
+            work = work + (tonumber(row.durationMs) or 0)
+        end
+    end
+    local suiteHeading = (
+        "  %-27s %8s %8s %8s %8s %6s"
+    ):format("slowest suites", "wall", "load", "hooks", "cases", "tests")
+    local testHeading = ("  %-53s %8s"):format("slowest tests", "wall")
+
+    return table.concat({
+        packageLines(tally.suites),
+        (
+            "\n%s %s wall, %s of suite work"
+        ):format(console.paint(HEADING, "Timing:"), seconds(durationMs), seconds(work)),
+        phaseLine("isolated process workers", tally.shards, "isolated", predictions.isolated),
+        phaseLine("shared process workers", tally.shards, "shared", predictions.shared),
+        phaseLine("shell process workers", tally.shards, "shell", predictions.shell),
+        "\n\n",
+        console.paint(HEADING, suiteHeading),
+        "\n",
+        rowLines(tally.suites, limit, SUITE_WIDTH, suiteLine),
+        "\n",
+        console.paint(HEADING, testHeading),
+        "\n",
+        rowLines(slowestFirst(tally.tests), limit, TEST_WIDTH, testLine),
+    })
+end
+
+--- The suites over budget, the furthest over first.
+export function overBudget(found: {Over}, limit: number): string
+    local out: {string} = {("\n%d suites over budget (nupp test --budgets lists every budget)\n"):format(#found)}
+    for index, entry in ipairs(found) do
+        if index > limit then
+            break
+        end
+        out[
+            #out + 1
+        ] = ("  %-36s %7.1fs of %ds\n"):format(entry.suite, entry.ms / 1000, math.floor(entry.budgetMs / 1000 + 0.5))
+    end
+
+    return table.concat(out)
+end

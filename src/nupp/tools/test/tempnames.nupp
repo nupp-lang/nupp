@@ -1,0 +1,96 @@
+--[[
+Temporary names for a test process, and their removal when it ends.
+
+`tmpnam` draws from a sequence that starts again in every process, so two shards
+running at once can be handed the same name, make the same directory, and one
+writes the sample the other is about to compile. A suite that builds a library
+there, loads it and still holds it when another shard clears the directory loses
+it from under a live mapping. So each name carries the shard and process, then a
+count within the process, and a nested runner cannot restart its parent's
+sequence.
+]]
+module nupp.tools.test.tempnames
+
+const files = require("io.internal.files")
+const fs = require("nupp.compiler.fs")
+
+--- This process, for a lock to name its holder by; nil where the host cannot say.
+export const processId: integer? = do
+    local id = fs.processId()
+    yield id ~= nil and math.tointeger(id) or nil
+end
+
+local function processSalt(): string
+    local state = tostring({}):match("0x(%x+)") or tostring(os.clock())
+    if processId ~= nil then
+        return tostring(processId) .. "-" .. state
+    end
+
+    return state .. "-" .. tostring(os.time())
+end
+
+--- What makes a name this process's own: its shard, then the process.
+export const salt: string = ((os.getenv("NUPP_CACHE_DIR") or ""):match("shard%-(%d+)") or "0") .. "-" .. processSalt()
+
+local reserved: {string} = {}
+local handedOut = 0
+local serial = 0
+
+--- A suffix no other call in any test process is given.
+export function unique(): string
+    serial = serial + 1
+
+    return salt .. "-" .. tostring(serial)
+end
+
+--- Removes whatever is still at a name this process handed out, directory or not.
+---
+--- A name is as often made into a directory as used as a file, and `os.remove`
+--- cannot take a directory with anything in it. Left behind, they filled the
+--- temporary directory until `tmpnam` ran out of names.
+export function cleanup(): nil
+    local names = reserved
+    reserved = {}
+    for _, path in ipairs(names) do
+        if not os.remove(path) then
+            pcall(function(): nil
+                if files.exists(path) then
+                    os.remove(path, true)
+                end
+            end)
+        end
+    end
+end
+
+--- Replaces `os.tmpname` with one whose names no other test process is given,
+--- and `os.exit` with one that removes them first.
+---
+--- A name is answered with its file made, as `os.tmpname` answers one: a caller
+--- that opens it for writing is reopening something already its own, and one that
+--- wants a directory removes it first.
+export function install(): nil
+    local system: any = os
+    local exit = system.exit
+    -- One raw name supplies the platform's temporary directory, so a large run
+    -- does not use up libc's finite sequence.
+    local raw = system.tmpname() as string
+    os.remove(raw)
+    local stem = raw:gsub("\\", "/")
+    system.exit = function(code: any, close: any): any
+        cleanup()
+
+        return exit(code, close)
+    end
+    system.tmpname = function(): string
+        handedOut = handedOut + 1
+        local named = ("%s-%s-%d"):format(stem, salt, handedOut)
+        local file, problem = io.open(named, "wb")
+        if file == nil then
+            error(("cannot reserve temporary name %s: %s"):format(named, tostring(problem)), 2)
+        end
+        file:close()
+        reserved[#reserved + 1] = named
+
+        return named
+    end
+end

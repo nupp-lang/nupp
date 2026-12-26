@@ -20,8 +20,8 @@
 -- and emitted word counts to build/pe-tierup-background.txt. Run it alone
 -- on a quiet machine (bench/jit/results.md records the measurements).
 local test = require("assert")
-local paths = require("helpers.paths")
-local coreBridge = require("helpers.corebridge")
+local paths = require("tests.helpers.paths")
+local coreBridge = require("tests.helpers.corebridge")
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local targetlayout = require("nupp.compiler.targetlayout")

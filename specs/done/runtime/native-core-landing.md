@@ -301,7 +301,7 @@ test case it adds.
   covers it.
 - `logtest/everyPathCallRunsFromAModule` declares `module amb` and
   exports its function. On core-dev a fragment without module syntax runs
-  as a body whose results are `...any` (`tests/program.lua`), and a
+  as a body whose results are `...any` (the `tests.program` helper), and a
   function with a self-contained input cannot be erased into `any`.
 
 #### Other compiler and library changes
@@ -380,7 +380,7 @@ under self-contained inputs.
   compiler runs through `scripts/core-cli`, which exports
   `NUPP_CORE_RUNTIME` and `NUPP_CORE_COMPILER`, and `coreArgs` starts a
   checkout's `bin/nupp` on that pair on every platform, so no compiler hands
-  the shell script to `CreateProcess`. Its `bin/`, `tests/run.lua` and
+  the shell script to `CreateProcess`. Its `bin/`, its test runner and
   `clitest` parts belong to `core-main-port-tools`, and its docs and
   `.gitattributes` parts to `core-main-port-platform-ci`.
 - [`f6c480bac`](https://github.com/nupp-lang/nupp/commit/f6c480bacc6cfd1e1dec2321cb4417e9be1d2b6f)
@@ -410,7 +410,7 @@ The platform section below covers the editor, site and platform files.
 |---|---|
 | [`915efea9d`](https://github.com/nupp-lang/nupp/commit/915efea9d6596edee74aed1314288c901f56fc50), [`38f210e11`](https://github.com/nupp-lang/nupp/commit/38f210e119c39b275638f9f1e57eff79dc5ed140), [`880b499ff`](https://github.com/nupp-lang/nupp/commit/880b499ff1151ec1e266cfe1613f509238905505) | Ported the API item badges, annotation groups, and overview borders to the core documentation renderer and theme. |
 | [`596c4e926`](https://github.com/nupp-lang/nupp/commit/596c4e92657182cfb9f76a75b90eab42018b5d2f), [`8f83f7e45`](https://github.com/nupp-lang/nupp/commit/8f83f7e45aa969160f6c28fe3f810b59e7c21ace), [`191d2efc6`](https://github.com/nupp-lang/nupp/commit/191d2efc6547b8f59f0453ce2de81485274b5074) | Ported the theme's font fallbacks, wider content rail, and JetBrains Mono for code. The site assets and editor files belong to the platform, CI and docs phase. |
-| [`3ee7290e1`](https://github.com/nupp-lang/nupp/commit/3ee7290e14fad50d0123c35ea9cb50e463b057f3) | The native build contracts live under `tests/compiler/project/contracts/compilation`. The suite is selected as `projecttest` in `tests/groups.lua`. |
+| [`3ee7290e1`](https://github.com/nupp-lang/nupp/commit/3ee7290e14fad50d0123c35ea9cb50e463b057f3) | The native build contracts live under `tests/compiler/project/contracts/compilation`. The suite is selected as `projecttest` in the test groups file. |
 | [`f77edc0b2`](https://github.com/nupp-lang/nupp/commit/f77edc0b2e184c05f80eb9a3730ff145081c6812) | `checkBatch` in `src/nupp/tools/build/parallelcheckservice.nupp` passes the worker's `session.inc.env.carriedDeclaration` into interface decoding. |
 | [`064e5970d`](https://github.com/nupp-lang/nupp/commit/064e5970d764671d1416e948a2595eca99a0f2a7) | The native core packages a dedicated worker guest. Its test exercises checked array ownership transfers in both directions, including empty arrays and rejected transfers. |
 | [`09a59359b`](https://github.com/nupp-lang/nupp/commit/09a59359b3bbabb1352c7f00f94272a17e0e953a), [`100d7cdf1`](https://github.com/nupp-lang/nupp/commit/100d7cdf115ab30481cc4c5ff90ab9dcdc65f13d), [`e1383a283`](https://github.com/nupp-lang/nupp/commit/e1383a2831744634bc04805919978d1a006906da) | Ported the Windows checkout launcher and the runner's stable Git Bash operations. The old POSIX process assertion belonged to the removed launcher path. The core also checks that `version` and `--version` produce the same output. |

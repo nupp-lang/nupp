@@ -1,12 +1,12 @@
 local testAssert = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local stdlib: any = loader("nupp.compiler.stdlib")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- Check, then lower under the module name a logged line should carry.
@@ -217,7 +217,7 @@ end
 -- Logging is an ordinary module, so the view is reached through `require` and there
 -- is no installer to be ordered against.
 function M.loadingTheLoggerDoesNotInitializeByteIO(): nil
-    local load = loader("helpers.providerstate").instance(
+    local load = loader("tests.helpers.providerstate").instance(
         {["debug.log"] = true},
         nil,
         {

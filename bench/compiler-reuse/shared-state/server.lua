@@ -1,10 +1,10 @@
--- The sharing pilot's server as a process: `tests/helpers/sharedserver.lua`
+-- The sharing pilot's server as a process: `tests/helpers/sharedserver.nupp`
 -- serving the project at SCS_ROOT on the local socket SCS_SOCKET until it is
 -- told to stop. One JSON line per piece of work goes to SCS_LOG, saying where
 -- its time went; "ready" goes to stdout once the socket is listening and the
 -- session is built.
 local checkout = assert(os.getenv("SCS_CHECKOUT"))
-local shared = dofile(checkout .. "/tests/helpers/sharedserver.lua")
+local shared = dofile(checkout .. "/tests/helpers/sharedserver.nupp")
 local json = require("serde.json")
 
 local log = assert(io.open(assert(os.getenv("SCS_LOG")), "ab"))

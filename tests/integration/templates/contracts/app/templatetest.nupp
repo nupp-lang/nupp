@@ -1,6 +1,6 @@
 -- The app template scaffolds a project that checks, builds, tests and runs.
 local loader: any = require
-local fixture: any = loader("helpers.templatefixture")
+local fixture: any = loader("tests.helpers.templatefixture")
 local M = {}
 
 function M.theAppTemplateChecksBuildsTestsAndRuns(): nil

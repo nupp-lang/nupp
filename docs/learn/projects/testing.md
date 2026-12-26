@@ -92,13 +92,17 @@ passing tests stays captured unless `--verbose` is set.
 ## Scopes
 
 A scope states what a suite proves, independently of its execution lane.
-A project can declare scopes in the second value returned by `tests/groups.lua`:
+A project can declare scopes in the second value returned by `tests/groups.nupp`:
 
 ```lua
 return {smoke = {"parsertest"}}, {
    scopes = {parsertest = "component", releasetest = "delivery"},
 }
 ```
+
+The file keeps to the syntax that Lua and Nupp share, because the runner reads it
+without compiling it. A project that has only a `groups.lua` in `tests`, the file's
+earlier name, keeps working.
 
 `unit` covers a module without invoking the compiler, `component` covers a
 compiler or library behavior in process, `integration` covers real projects and

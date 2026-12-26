@@ -9,9 +9,9 @@
 -- Each build is a core binary, minutes apiece. Set NUPP_BUILTIN_CLOSURE_RECORD
 -- to a path prefix to keep each run's package sizes.
 local loader: any = require
-local closure: any = loader("tools.packaging.builtinclosure")
+local closure: any = loader("tests.tools.packaging.builtinclosure")
 
-local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures"
+local FIXTURES: any = loader("tests.helpers.paths").absoluteTests .. "/tools/packaging/fixtures"
 
 local M = {}
 
@@ -59,7 +59,7 @@ function M.aBrowserHostCannotProvideIt(): nil
     if why then
         return require("assert").suite.skip(why)
     end
-    local scratchdir = loader("helpers.scratchdir")
+    local scratchdir = loader("tests.helpers.scratchdir")
     local directory = os.tmpname()
     os.remove(directory)
     scratchdir.copyTree(FIXTURES .. "/builtinyaml/uses", directory)

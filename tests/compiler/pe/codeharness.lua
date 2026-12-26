@@ -11,10 +11,10 @@
 -- task, with the window it left.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
-local bridge = require("helpers.corebridge")
+local paths = require("tests.helpers.paths")
+local bridge = require("tests.helpers.corebridge")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local transport = require("nupp.core.transportbundle")

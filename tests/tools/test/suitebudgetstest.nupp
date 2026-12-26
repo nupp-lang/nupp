@@ -1,4 +1,4 @@
--- The suites' time budgets (tests/budgets.lua), called in process as the runner
+-- The suites' time budgets (tests/budgets.nupp), called in process as the runner
 -- calls them, as the test suite reset's Time budgets section says: every suite
 -- has a budget, a declared one gives its reason within the cap, a run reports
 -- each suite over budget, and on the reference runner a kept suite more than a
@@ -8,8 +8,8 @@ local triage = require("tests.triage")
 local suite = {}
 
 local function budgets(): any
-    local chunk = loadfile("tests/budgets.lua")
-    test(chunk ~= nil, "tests/budgets.lua does not load")
+    local chunk = loadfile("tests/budgets.nupp")
+    test(chunk ~= nil, "tests/budgets.nupp does not load")
 
     return (chunk as function(): any)()
 end

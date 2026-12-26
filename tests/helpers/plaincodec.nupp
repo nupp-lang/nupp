@@ -1,0 +1,15 @@
+module tests.helpers.plaincodec
+
+local loader: any = require
+
+local function find(): any
+    local native = rawget(_G, "__nupp_plain_codec")
+    if native then
+        return native
+    end
+    local loaded, legacy = pcall(loader, "nupp.serde.internal.binarycodec")
+
+    return loaded and legacy or loader("nupp.compiler.project.plaincodec")
+end
+
+export = find()

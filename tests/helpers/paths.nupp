@@ -1,0 +1,12 @@
+--[[Repository paths, independent of a suite's subject directory.]]
+module tests.helpers.paths
+
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local source: string = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("\\", "/")
+
+--- The test directory, as the loader names it.
+export const tests: string = assert(source:match("^(.*)/helpers/paths%.nupp$"))
+
+export const absoluteTests: string = fs.absolute(tests)
+export const root: string = fs.absolute(tests .. "/..")

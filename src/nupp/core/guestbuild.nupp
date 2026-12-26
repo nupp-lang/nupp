@@ -560,11 +560,11 @@ local CASES: {[string]: {
     -- the native-library resolver, which a checking environment loads by name
     -- while bin/nupp names the pinned C libraries (NUPP_ZLIB_LIBRARY).
     testrunner = {
-        fixture = "tests/tools/test/runner/main",
+        fixture = "src/nupp/tools/test/main",
         version = 8,
         follow = true,
         rooted = true,
-        module = "main",
+        module = "nupp.tools.test.main",
         modules = {"src/nupp/compiler/vm/corechunk", "src/nupp/compiler/project/libraries"}
     },
     -- The compiler CLI bin/nupp runs (`check`, `build`): its VM entry and the
@@ -1349,7 +1349,7 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
         -- the repository's, so the runner checks as `main` there.
         local config: any = {
             _guestLibraryRoot = root,
-            include = {"src", "build/core-guest-programs/source", "tests/tools/test/runner"},
+            include = {"src", "build/core-guest-programs/source"},
             build = {outDir = "build/core-guest-programs/out"},
             libraries = {
                 nuppmarkdown = {name = "nupp_markdown", env = "NUPP_MARKDOWN_LIBRARY", search = markdownSearch},
@@ -3000,24 +3000,22 @@ end
 
 --- The kept chunk (nupp.runtime.chunkfiles) for the Lua source file at
 --- `path` under the checkout: its text compiled here as a text chunk
---- (nupp.compiler.vm.corechunk), as `loadfile` would compile it on the core,
---- or with `display`, as `load` would compile the file's text named so; or
---- nil and why it does not compile. Its source, as debug.getinfo answers it,
---- is "@" and the path for `loadfile`, and the name `load` was given. A Nupp
+--- (nupp.compiler.vm.corechunk), as `loadfile` would compile it on the core;
+--- or nil and why it does not compile. Its source, as debug.getinfo answers
+--- it, is "@" and the path. A Nupp
 --- module's source compiles as a module instance, as a require of a module
 --- the image does not carry would compile it on the core (nupp.runtime.luaload).
-export function sourceChunk(path: string, display: string?): (string?, string?)
+export function sourceChunk(path: string): (string?, string?)
     local corechunk: any = require("nupp.compiler.vm.corechunk")
     local chunkfiles: any = require("nupp.runtime.chunkfiles")
     local text = read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. path)
-    if display == nil and path:sub(-#NUPP_SUFFIX) == NUPP_SUFFIX then
+    if path:sub(-#NUPP_SUFFIX) == NUPP_SUFFIX then
         local bytes, problem = corechunk.compileModule(text, path, "@" .. path)
 
         return bytes and chunkfiles.contents(text, bytes as string), problem
     end
-    -- loadfile skips a Unix exec line; load does not.
-    local compiled = display == nil and chunkfiles.execLineSkipped(text) or text
-    local bytes, problem = corechunk.compile(compiled, display or path, display or "@" .. path)
+    -- loadfile skips a Unix exec line.
+    local bytes, problem = corechunk.compile(chunkfiles.execLineSkipped(text), path, "@" .. path)
 
     return bytes and chunkfiles.contents(text, bytes as string), problem
 end

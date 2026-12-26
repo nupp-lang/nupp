@@ -5,8 +5,8 @@
 -- units of this suite's own answer what their source says, worked out here. A unit the
 -- evaluator refuses is an error that names it.
 local test = require("assert")
-local paths = require("helpers.paths")
-local unitanswers = require("helpers.unitanswers")
+local paths = require("tests.helpers.paths")
+local unitanswers = require("tests.helpers.unitanswers")
 local graph = require("nupp.compiler.vm.graph")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")

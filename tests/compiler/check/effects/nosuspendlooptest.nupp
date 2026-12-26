@@ -1,10 +1,10 @@
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local here: any = loader("helpers.paths").tests
+local here: any = loader("tests.helpers.paths").tests
 local sharedEnv = envMod.new(here)
 
 local function diagnose(source: any): (any, any)

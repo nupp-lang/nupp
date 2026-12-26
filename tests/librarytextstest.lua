@@ -2,7 +2,7 @@ local test = require("assert")
 local fs = require("nupp.compiler.fs")
 local coretexts = require("nupp.compiler.vm.coretexts")
 local generator = require("nupp.core.librarytextsgen")
-local ROOT = require("helpers.paths").root
+local ROOT = require("tests.helpers.paths").root
 local PATH = ROOT .. "/src/nupp/runtime/core/librarytexts.nupp"
 local M = {}
 
@@ -16,7 +16,7 @@ function M.generatedModuleFitsTheOrdinaryVmInitializer()
     for _, diagnostic in ipairs(diagnostics) do
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end
-    local program = require("program")
+    local program = require("tests.program")
     local image = program.image(parsed, name, PATH)
     assert(type(image) == "string" and #image > 0, "the full generated module must emit")
 end

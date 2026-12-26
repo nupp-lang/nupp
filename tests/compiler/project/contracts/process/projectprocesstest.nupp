@@ -4,7 +4,7 @@
 local test = require("assert")
 local loader: any = require
 local process: any = loader("nupp.compiler.process")
-local hostSystem = tostring(loader("helpers.projectfixture").hostSystem)
+local hostSystem = tostring(loader("tests.helpers.projectfixture").hostSystem)
 local M = {}
 
 function M.isolatedProcessStopsAtItsWallClockDeadline(): nil

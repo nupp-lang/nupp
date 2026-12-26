@@ -1,7 +1,7 @@
 local loader: any = require
 local byteapi: any = loader("bytes")
 
-local state: any = loader("helpers.providerstate")
+local state: any = loader("tests.helpers.providerstate")
 local M = {}
 
 function M.layoutOnlyLoadingDoesNotInitializeWorkgroupsOrProviders(): nil

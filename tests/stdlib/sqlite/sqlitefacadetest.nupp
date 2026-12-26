@@ -5,8 +5,8 @@
 local loader: any = require
 local json: any = loader("testjson")
 
-local HERE: string = loader("helpers.paths").absoluteTests
-local incli: any = loader("helpers.incli")
+local HERE: string = loader("tests.helpers.paths").absoluteTests
+local incli: any = loader("tests.helpers.incli")
 
 local M = {}
 

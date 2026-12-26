@@ -6,7 +6,7 @@ local program: any = loader("nupp.compiler.vm.programgraph")
 local route: any = loader("nupp.compiler.pe.route")
 local graph: any = loader("nupp.compiler.vm.graph")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
-local recordfactory: any = loader("helpers.recordfactory")
+local recordfactory: any = loader("tests.helpers.recordfactory")
 local M = {}
 local sequence = 0
 local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})

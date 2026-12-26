@@ -12,8 +12,8 @@
 -- nightly run and a dispatch set it, runs every case with no cap. The
 -- report is written to build/differential.md for the job summary.
 local test = require("assert")
-local paths = require("helpers.paths")
-local scratchdir = require("helpers.scratchdir")
+local paths = require("tests.helpers.paths")
+local scratchdir = require("tests.helpers.scratchdir")
 local M = {}
 
 local HERE = paths.tests .. "/compiler/pe/"

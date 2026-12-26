@@ -603,7 +603,7 @@ jobs:
           # Match the compiler inputs in .github/actions/prepare.
           INPUTS: >-
             ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
-            'nupp.lua', 'notices/**', 'tests/run.lua') }}
+            'nupp.lua', 'notices/**') }}
         run: bash .github/scripts/route-mini-compiler.sh
 
       - name: Restore merged suite history
@@ -1104,10 +1104,10 @@ jobs:
           CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
           CORE_INPUTS: >-
             ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
-            'nupp.lua', 'notices/**', 'tests/run.lua') }}
+            'nupp.lua', 'notices/**') }}
           WINDOWS_STAGE_KEY: &windows-stage-key >-
             nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
-            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**', 'tests/run.lua',
+            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**',
             '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
             '.github/actions/windows-arm64-tools/action.yml') }}
         run: |
@@ -1323,7 +1323,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
           CHECK_KEY: &windows-check-key >-
-            nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**',
+            nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**',
             'evals/lib/**', 'nupp.lua', 'scripts/toolchain.pins') }}
         run: |
           set -euo pipefail
@@ -1392,7 +1392,7 @@ jobs:
           path: build/cache
           key: >-
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**', 'evals/lib/**',
+            hashFiles('.nupp/core-cli/current', 'src/**', 'evals/lib/**',
             'nupp.lua', 'scripts/toolchain.pins') }}
           restore-keys: |
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-

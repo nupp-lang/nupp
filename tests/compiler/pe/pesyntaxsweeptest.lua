@@ -10,7 +10,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local M = {}
 
-local sweep = dofile(require("helpers.paths").tests .. "/compiler/pe/syntaxsweep.lua")
+local sweep = dofile(require("tests.helpers.paths").tests .. "/compiler/pe/syntaxsweep.lua")
 local NAME = "main.nupp"
 
 -- What the evaluator does not build yet, by what the refusal says.

@@ -1,5 +1,5 @@
 -- Hold `.github/ci-coverage.json`, `.github/workflows/compiler.yml`,
--- `.github/scripts/classify-changes.lua` and `tests/groups.lua` to the same
+-- `.github/scripts/classify-changes.lua` and `tests/groups.nupp` to the same
 -- account of what CI covers.
 --
 -- Four files describing one thing is how a step came to run a suite the later
@@ -198,17 +198,17 @@ function validator.problems()
         )
     end
 
-    -- Every group a step names must exist. A group renamed in tests/groups.lua and
+    -- Every group a step names must exist. A group renamed in tests/groups.nupp and
     -- not here would leave a step failing at the point it is finally reached, on
     -- whichever platform reaches it first.
-    local groups = dofile(root .. "/tests/groups.lua")
+    local groups = dofile(root .. "/tests/groups.nupp")
     for id, job in pairs(map.jobs) do
         for _, step in ipairs(job.steps or {}) do
             for _, group in ipairs(step.groups or {}) do
                 require_(
                     groups[group] ~= nil,
                     (
-                        "step %q of job %q names group %q, which tests/groups.lua does not define"
+                        "step %q of job %q names group %q, which tests/groups.nupp does not define"
                     ):format(step.name, id, group)
                 )
             end
@@ -216,7 +216,7 @@ function validator.problems()
                 require_(
                     groups[group] ~= nil,
                     (
-                        "step %q of job %q excludes group %q, which tests/groups.lua does not define"
+                        "step %q of job %q excludes group %q, which tests/groups.nupp does not define"
                     ):format(step.name, id, group)
                 )
             end

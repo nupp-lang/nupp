@@ -9,12 +9,12 @@ local testAssert = require("assert")
 -- own declarations under a rule they were not written to. Foreign declarations
 -- can legitimately accept any; strict consumers must still receive their types.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local T: any = loader("nupp.compiler.types")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local ROOT = HERE .. "/.."
 local M = {}
 
@@ -948,7 +948,7 @@ return m
 end
 
 function M.anEmbeddedCompilerDoesNotProbeDiskForMissingDeclarations(): nil
-    local instances = loader("helpers.providerstate")
+    local instances = loader("tests.helpers.providerstate")
     local host = {
         open = function(path)
             error("embedded declaration lookup reached disk: " .. path)
@@ -1129,18 +1129,6 @@ function M.compilerRootDoesNotNeedAProjectToFindTheCheckout(): nil
     end)
     debug.getinfo, os.getenv = getinfo, getenv
     assert(ok, err)
-end
-
-function M.runnerResourceMapsToItsManifestSource(): nil
-    local bundled = loader("nupp.compiler.bundled")
-    local saved = debug.getinfo
-    debug.getinfo = function()
-        return {source = "@" .. ROOT .. "/build/nupp/compiler/bundled.lua"}
-    end
-    local ok, path = pcall(bundled.sourcePathFor, "/nupp/test/runner.lua")
-    debug.getinfo = saved
-    assert(ok, path)
-    testAssert.eq(path, ROOT .. "/tests/run.lua", "the carried runner maps to the manifest source")
 end
 
 -- A file's byte views are affine owners that borrow their file: dropping one, letting

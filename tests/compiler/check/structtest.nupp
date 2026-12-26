@@ -1,13 +1,13 @@
 local loader: any = require
 local testAssert = require("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local targetLayout: any = loader("nupp.compiler.targetlayout")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- Parse and check, keeping the checked tree for running it.
@@ -480,7 +480,7 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
     rawset(package.preload, "structsized", preloaded)
     package.loaded.structsized = nil
-    loader("helpers.scratchdir").remove(root)
+    loader("tests.helpers.scratchdir").remove(root)
     assert(ok, before)
     testAssert.eq(before, 12, "the default reads each field the struct has")
     testAssert.eq(after, 16, "and writes one by name")

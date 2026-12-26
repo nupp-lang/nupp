@@ -2,10 +2,10 @@
 -- behavior; this corpus catches wording, spans, help, and fix titles.
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local ROOT = HERE .. "/.."
 local FIXTURES = HERE .. "/fixtures/diagnostics"
 local env = envMod.new(ROOT)

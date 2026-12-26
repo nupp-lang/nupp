@@ -1,0 +1,108 @@
+module tests.helpers.recordfactory
+
+local loader: any = require
+local program: any = loader("nupp.compiler.vm.programgraph")
+local checked: any = {}
+local M: any = setmetatable({}, {__index = program})
+local factoryName: any = "nupp.runtime.provider.corerecord"
+local providers: any = {
+    "nupp.compiler.floatparts",
+    "nupp.compiler.vm.imagebytes",
+    "nupp.compiler.project.plaincodec",
+    factoryName,
+}
+
+local function provider(name: any): ...any
+    if checked[name] then
+        return checked[name]
+    end
+    local root = loader("tests.helpers.paths").tests .. "/.."
+    local path = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+    local file = assert(io.open(path, "rb"))
+    local parsed = loader("nupp.compiler.syntax.parser").parse(file:read("*a"), path)
+    file:close()
+    assert(#parsed.errors == 0)
+    local env = loader("nupp.compiler.project.env").new(root, {cache = false})
+    local diagnostics = loader("nupp.compiler.check").check(parsed, path, env, {moduleName = name})
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.severity == "warning", diagnostic.msg)
+    end
+    checked[name] = {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
+
+    return checked[name]
+end
+
+-- The factory modules the core calls in place of a function taking owned
+-- captures (ownedcallables) and of own.manage (managedcalls), each after
+-- what it requires, as `nupp build` carries them (guestbuild).
+local ownedcallables: any = loader("nupp.compiler.vm.ownedcallables")
+local managedcalls: any = loader("nupp.compiler.vm.managedcalls")
+local ownershipProviders: any = {
+    callable = {ownedcallables.MODULE},
+    managed = {"nupp.runtime.managed", managedcalls.MODULE},
+}
+
+-- Adds the checked factory without moving existing inputs. Piece fixtures
+-- can put it before their entry, whose initializer must remain last.
+function M.inputs(inputs: any, beforeEntry: any): ...any
+    local records, carried, needs = false, {}, {}
+
+    local function visit(node: any): nil
+        if type(node) ~= "table" or node.kind == "name" and node.text then
+            return
+        end
+        records = records or node.kind == "recordDecl" and node.declKind == "record"
+        needs.callable = needs.callable or ownedcallables.taking(node)
+        needs.managed = needs.managed or managedcalls.managing(node)
+        for _, child in ipairs(node) do
+            visit(child)
+        end
+    end
+
+    for _, input in ipairs(inputs) do
+        carried[input.name] = true
+        visit(input.parsed.root)
+    end
+    local wanted: any = {}
+    if records or carried[factoryName] then
+        for _, name in ipairs(providers) do
+            wanted[#wanted + 1] = name
+        end
+    end
+    for _, kind in ipairs({"callable", "managed"}) do
+        if needs[kind] then
+            for _, name in ipairs(ownershipProviders[kind]) do
+                wanted[#wanted + 1] = name
+            end
+        end
+    end
+    if #wanted > 0 then
+        local expanded: any = {}
+        for _, input in ipairs(inputs) do
+            expanded[#expanded + 1] = input
+        end
+        local index = #expanded + 1
+        for at, input in ipairs(expanded) do
+            if input.name == beforeEntry then
+                index = at
+                break
+            end
+        end
+        for _, name in ipairs(wanted) do
+            if not carried[name] then
+                carried[name] = true
+                table.insert<any>(expanded, index, (provider(name)))
+                index = index + 1
+            end
+        end
+        inputs = expanded
+    end
+
+    return inputs
+end
+
+function M.describe(inputs: any, entry: any, options: any): ...any
+    return program.describe(M.inputs(inputs, entry), entry, options)
+end
+
+export = M

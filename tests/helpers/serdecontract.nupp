@@ -1,0 +1,31 @@
+--[[
+The open-binding prerequisite is a separate project. None of its models can
+reach the compiler's reflection/derive tables or the existing serde schema.
+]]
+module tests.helpers.serdecontract
+
+local loader: any = require
+local json: any = loader("testjson")
+local fs: any = loader("nupp.compiler.fs")
+
+local HERE: any = loader("tests.helpers.paths").tests
+export const PROJECT: any = fs.absolute(HERE .. "/../bench/serde-spike/contracts")
+local project: any = loader("tests.helpers.contractproject").open(PROJECT)
+
+-- `nupp run FILE` and `nupp check --json FILE...` in this process, on one
+-- project environment. A case whose answer needs a process of its own, such as
+-- a cold runtime capability lookup, starts that process itself.
+export function call(args: any): ...any
+    if args[1] == "run" then
+        local ok, problem = pcall(project.run, args[2])
+        return ok and 0 or 1, ok and "" or tostring(problem)
+    elseif args[1] == "check" and args[2] == "--json" then
+        local files: any = {}
+        for i = 3, #args do
+            files[#files + 1] = args[i]
+        end
+        local ok, diagnostics = project.check(files)
+        return ok and 0 or 1, json.encode({ok = ok, diagnostics = diagnostics})
+    end
+    error("tests.helpers.serdecontract runs only `run` and `check --json`: " .. table.concat(args, " "), 2)
+end

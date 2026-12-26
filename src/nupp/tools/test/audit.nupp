@@ -1,0 +1,120 @@
+--[[
+`--audit`: reports the files and environment variables a test package reads that
+its input contract does not name, which is what makes a reused result wrong.
+]]
+module nupp.tools.test.audit
+
+const cacheinputs = require("nupp.tools.test.cacheinputs")
+const fs = require("nupp.compiler.fs")
+const {refuse} = require("nupp.tools.test.options")
+const {type Cache} = require("nupp.tools.test.cache")
+
+-- Whether the code running is a suite's rather than the runner's own.
+local active = false
+
+--- Runs a suite's code, whose reads are the ones to report.
+export function during(body: function(): any): (boolean, any)
+    local previous = active
+    active = true
+    local ok, value = pcall(body)
+    active = previous
+
+    return ok, value
+end
+
+-- The one package the audited suites belong to.
+local function packageOf(cache: Cache): string
+    local directory: string? = nil
+    for _, suite in ipairs(cache.request.selected) do
+        local name = cacheinputs.packageOf(suite.path)
+        if directory ~= nil and directory ~= name then
+            refuse("--audit requires suites from one test package")
+        end
+        directory = name
+    end
+    if directory == nil then
+        refuse("--audit requires a selected test package")
+    end
+
+    return directory as string
+end
+
+local function within(path: string, directory: string): boolean
+    return path == directory or path:sub(1, #directory + 1) == directory .. "/"
+end
+
+-- The package of the deepest suite directory `path` is below.
+local function ownerOf(cache: Cache, path: string): string?
+    local owner: string? = nil
+    for name in pairs(cache.keyer.directories) do
+        local prefix = fs.absolute(cache.keyer.root .. "/" .. name) .. "/"
+        if path:sub(1, #prefix) == prefix and (owner == nil or #name > #(owner as string)) then
+            owner = name
+        end
+    end
+
+    return owner
+end
+
+local function report(findings: {[string]: boolean}): nil
+    local sorted: {string} = {}
+    for finding in pairs(findings) do
+        sorted[#sorted + 1] = finding
+    end
+    table.sort(sorted)
+    for _, finding in ipairs(sorted) do
+        io.stderr:write(finding .. "\n")
+    end
+    io.stderr:write("audit: parent file/environment accesses only; child and native reads are not covered\n")
+end
+
+--- Starts watching the reads of the selected package's suites, and answers what
+--- stops it and writes the findings. Raises when the selection is not one package.
+export function start(cache: Cache): function(): nil
+    local directory = packageOf(cache)
+    local policy = cache.request.policies[directory] or {}
+    local allowed = cacheinputs.keyOf(cache.keyer, directory, policy).paths
+    local declared: {string} = {}
+    for _, inputs in ipairs({policy.inputs or {}, policy.optionalInputs or {}} as {{string}}) do
+        for _, input in ipairs(inputs) do
+            declared[#declared + 1] = fs.absolute(input)
+        end
+    end
+
+    local function known(path: string): boolean
+        if allowed[path] ~= nil then
+            return true
+        end
+        for _, input in ipairs(declared) do
+            if within(path, input) then
+                return true
+            end
+        end
+
+        return ownerOf(cache, path) == directory
+    end
+
+    local findings: {[string]: boolean} = {}
+    local system: any, streams: any = os, io
+    local open, getenv = streams.open, system.getenv
+    streams.open = function(path: any, mode: any, ...: any): ...any
+        local reads = mode == nil or mode:sub(1, 1) == "r" or mode:find("+", 1, true) ~= nil and mode:sub(1, 1) ~= "w"
+        if active and reads and type(path) == "string" and not known(fs.absolute(path as string)) then
+            findings["audit: undeclared file " .. path] = true
+        end
+
+        return open(path, mode, ...)
+    end
+    system.getenv = function(name: any): any
+        if active and not cache.environment[name] then
+            findings["audit: environment lookup " .. tostring(name)] = true
+        end
+
+        return getenv(name)
+    end
+
+    return function(): nil
+        streams.open, system.getenv = open, getenv
+        report(findings)
+    end
+end

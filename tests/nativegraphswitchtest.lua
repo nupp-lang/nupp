@@ -8,7 +8,7 @@ local units = require("nupp.compiler.pe.units")
 local native = require("nupp.compiler.vm.nativegraph")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
-local unitoptions = require("helpers.unitoptions")
+local unitoptions = require("tests.helpers.unitoptions")
 local M = {}
 
 local function checked(text)

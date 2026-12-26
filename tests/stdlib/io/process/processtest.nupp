@@ -61,7 +61,7 @@ function M.popenUsesOneImplementationForLuaAndArgumentVectorCalls(): nil
     local received: any = nil
     local child: any = {}
     local host: any = {}
-    local facade = loader("helpers.providerstate").processIO(host, function()
+    local facade = loader("tests.helpers.providerstate").processIO(host, function()
         loads += 1
         return {
             spawn = function(...)
@@ -83,7 +83,7 @@ function M.popenUsesOneImplementationForLuaAndArgumentVectorCalls(): nil
 end
 
 function M.popenReturnsTheSameFailurePackForBothCommandForms(): nil
-    local facade = loader("helpers.providerstate").processIO({}, function()
+    local facade = loader("tests.helpers.providerstate").processIO({}, function()
         return {
             spawn = function()
                 return nil, "cannot start", 2

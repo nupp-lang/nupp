@@ -9,8 +9,8 @@ local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local envMod: any = loader("nupp.compiler.project.env")
 local fs: any = loader("nupp.compiler.fs")
-local tempProject: any = loader("helpers.tempproject").create
-local remove: any = loader("helpers.scratchdir").remove
+local tempProject: any = loader("tests.helpers.tempproject").create
+local remove: any = loader("tests.helpers.scratchdir").remove
 
 local function diagnostics(src: any, edition: any): (any, any)
     local result = parser.parse(src, "test.nupp")
@@ -205,14 +205,14 @@ local function run(src: any, edition: any): ...any
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local env = envMod.new(dir)
     local errors = {}
-    for _, diag in ipairs(loader("helpers.fragment").check(result, path, env, {})) do
+    for _, diag in ipairs(loader("tests.helpers.fragment").check(result, path, env, {})) do
         if diag.severity == "error" then
             errors[#errors + 1] = diag.code .. " " .. diag.msg
         end
     end
     testAssert.eq(result.edition, edition, "checked by the package's edition")
     testAssert.eq(#errors, 0, "check: " .. table.concat(errors, "; ") .. "\n" .. src)
-    local results: any = table.pack(loader("program").run(result, "main", path))
+    local results: any = table.pack(loader("tests.program").run(result, "main", path))
     remove(dir)
 
     return table.unpack(results, 1, results.n)

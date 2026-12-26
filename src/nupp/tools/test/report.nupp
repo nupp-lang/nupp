@@ -1,0 +1,159 @@
+--[[
+Writes what a run came to: the JSON document, or the text a person reads.
+]]
+module nupp.tools.test.report
+
+const console = require("nupp.tools.test.console")
+const json = require("nupp.tools.test.json")
+const timingreport = require("nupp.tools.test.timingreport")
+const {REPORT_SCHEMA_VERSION} = require("nupp.tools.test.options")
+const {type Over} = require("nupp.tools.test.budgets")
+const {type Predictions} = require("nupp.tools.test.fanout")
+const {type Tally} = require("nupp.tools.test.tally")
+
+--- A finished run.
+export type Finished = {
+    tally: Tally,
+    durationMs: number,
+    predictions: Predictions,
+    overBudget: {Over},
+
+    --- How many rows of each timing table to show.
+    timingRows: number
+}
+
+--- Puts the rows in the order a serial run reports them, so the output does not
+--- depend on which worker finished first, and the suites costliest first.
+export function sort(tally: Tally): nil
+    table.sort(tally.tests, function(a: any, b: any): boolean
+        if a.suite ~= b.suite then
+            return a.suite < b.suite
+        end
+
+        return a.name < b.name
+    end)
+    table.sort(tally.suites, function(a: any, b: any): boolean
+        if a.durationMs ~= b.durationMs then
+            return a.durationMs > b.durationMs
+        end
+
+        return a.suite < b.suite
+    end)
+end
+
+-- Each metric added up over the cases that ran.
+local function metricTotals(tests: {any}): {any}
+    local byKey: {[string]: any} = {}
+    local keys: {string} = {}
+    for _, record in ipairs(tests) do
+        for _, metric in ipairs((record.status ~= "cached" and record.metrics or {}) as {any}) do
+            local key = metric.name .. "\0" .. (metric.unit or "")
+            local total = byKey[key]
+            if total == nil then
+                total = {name = metric.name, value = 0, unit = metric.unit}
+                byKey[key] = total
+                keys[#keys + 1] = key
+            end
+            total.value = total.value + metric.value
+        end
+    end
+    table.sort(keys)
+    local totals: {any} = {}
+    for index, key in ipairs(keys) do
+        totals[index] = byKey[key]
+    end
+
+    return totals
+end
+
+-- What the plan said each phase could not finish under, beside what it did. A
+-- phase far above it was planned from stale timings or starved a worker; one at it
+-- is as short as that much work gets.
+local function predictionDocument(predictions: Predictions): any
+    if predictions.isolated == nil and predictions.shared == nil and predictions.shell == nil then
+        return nil
+    end
+
+    return {processIsolated = predictions.isolated, shared = predictions.shared, shell = predictions.shell}
+end
+
+--- The JSON document of a run.
+export function document(run: Finished): string
+    local tally = run.tally
+    json.utf8Strings(tally.tests)
+
+    return json.encode({
+        schemaVersion = REPORT_SCHEMA_VERSION,
+        ok = tally.failed == 0,
+        total = tally.total,
+        passed = tally.passed,
+        cached = tally.cached,
+        cachedPackages = tally.cachedPackages,
+        skipped = tally.skipped,
+        notExecuted = tally.notExecuted,
+        failed = tally.failed,
+        durationMs = run.durationMs,
+        tests = json.asArray(tally.tests),
+        metrics = json.asArray(metricTotals(tally.tests)),
+        suites = json.asArray(tally.suites),
+        shards = json.asArray(tally.shards),
+        prediction = predictionDocument(run.predictions),
+        claimed = #tally.claimed > 0 and json.asArray(tally.claimed) or nil,
+    }) .. "\n"
+end
+
+local function failuresText(tests: {any}): string
+    local out: {string} = {"\n" .. console.paint("1;31", "Failures:") .. "\n"}
+    for _, record in ipairs(tests) do
+        if record.status == "failed" then
+            out[
+                #out + 1
+            ] = (
+                "\n  %s\n      %s\n"
+            ):format(
+                console.paint("1;31", ("%s / %s"):format(record.suite, record.name)),
+                console.indentContinuation(console.failureText(record), "      ")
+            )
+            out[#out + 1] = console.captured(record)
+        end
+    end
+
+    return table.concat(out)
+end
+
+local function summary(tally: Tally, durationMs: number): string
+    local parts: {
+        string
+    } = {("%d tests"):format(tally.total), ("%d passed"):format(tally.passed), ("%d skipped"):format(tally.skipped)}
+    if tally.notExecuted > 0 then
+        parts[#parts + 1] = ("%d not executed"):format(tally.notExecuted)
+    end
+    parts[#parts + 1] = ("%d failed (%.1fms)"):format(tally.failed, durationMs)
+    if tally.cached > 0 then
+        parts[#parts + 1] = ("%d cached (%d packages)"):format(tally.cached, tally.cachedPackages)
+    end
+
+    return table.concat(parts, ", ")
+end
+
+--- The text report of a run.
+export function text(run: Finished): string
+    local tally = run.tally
+    local out: {string} = {}
+    if tally.failed > 0 then
+        out[#out + 1] = failuresText(tally.tests)
+    end
+    out[
+        #out + 1
+    ] = "\n" .. console.paint(tally.failed == 0 and "1;32" or "1;31", summary(tally, run.durationMs)) .. "\n"
+    if run.timingRows > 0 then
+        if #tally.suites > 0 then
+            out[#out + 1] = timingreport.timings(tally, run.durationMs, run.predictions, run.timingRows)
+        end
+        if #run.overBudget > 0 then
+            out[#out + 1] = timingreport.overBudget(run.overBudget, run.timingRows)
+        end
+    end
+
+    return table.concat(out)
+end

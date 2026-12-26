@@ -11,7 +11,7 @@ loader("nupp.runtime.standardcoroutine")
 -- the test supplies the platform and the module supplies the behaviour.
 
 export function spawnOn(provider: any, options: any): any
-    local instance = loader("helpers.providerstate").load("process", provider)
+    local instance = loader("tests.helpers.providerstate").load("process", provider)
     local given: any = {stdin = "pipe", stdout = "pipe", stderr = "pipe"}
     for key, value in pairs(options) do
         if key ~= "args" then

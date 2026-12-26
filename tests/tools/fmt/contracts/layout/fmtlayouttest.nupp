@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.formatfixture")
+local fixture: any = loader("tests.helpers.formatfixture")
 local testAssert: any = fixture.testAssert
 local fmt1: any = fixture.fmt1
 

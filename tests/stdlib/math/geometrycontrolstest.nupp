@@ -8,8 +8,8 @@ local M = {}
 
 local function project(): any
     return loader(
-        "helpers.contractproject"
-    ).open(loader("helpers.paths").absoluteTests .. "/fixtures/geometry-controls")
+        "tests.helpers.contractproject"
+    ).open(loader("tests.helpers.paths").absoluteTests .. "/fixtures/geometry-controls")
 end
 
 -- Checks `files` in one project and raises with the first diagnostic.

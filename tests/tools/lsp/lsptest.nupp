@@ -5,11 +5,11 @@ local io: any = io
 local json: any = loader("testjson")
 local test = require("assert")
 
-local HERE: any = loader("helpers.paths").tests
-local NUPP: any = loader("helpers.nuppcommand").command
-local incli: any = loader("helpers.incli")
-local inlsp: any = loader("helpers.inlsp")
-local scratchdir: any = loader("helpers.scratchdir")
+local HERE: any = loader("tests.helpers.paths").tests
+local NUPP: any = loader("tests.helpers.nuppcommand").command
+local incli: any = loader("tests.helpers.incli")
+local inlsp: any = loader("tests.helpers.inlsp")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 
 -- The URI the server answers with for a path. RFC 8089 gives a Windows drive
 -- path a leading slash, so `C:/x` is `file:///C:/x`, not `file://C:/x`.
@@ -521,7 +521,7 @@ function M.aLoneCarriageReturnEndsALine(): nil
         },
         dir
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local published = diagnosticsFor(out, uri)
     local last = published[#published] or {}
     local found: any = nil
@@ -592,7 +592,7 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph(): nil
     local pwd = assert(io.popen("pwd")):read("*l")
     local relative = "build/lsp-root-probe"
     local dir = pwd .. "/" .. relative
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     writeInto(dir, "nupp.lua", "return {include = {\"src\"}}\n")
     writeInto(dir, "src/inside.nupp", "local inside = {}\n\nreturn inside\n")
     writeInto(dir, "probe.nupp", "local value = 1\nreturn value\n")
@@ -614,7 +614,7 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph(): nil
         params = {textDocument = {uri = uri}, position = {line = 1, character = 8}}
     })
     local answer = client.answer(2)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(
         answer.result and answer.result.root == relative,
         "the relative root answers for its absolute paths: " .. json.encode(answer)
@@ -672,7 +672,7 @@ function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local hover = responseWithId(out, 10).result
     assertContains(hover.contents.value, "comptime: \"4\"", "comptime result type")
@@ -735,7 +735,7 @@ function M.comptimeTypeIntrinsicsCompleteOnTheirCanonicalNamespaces(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local members = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -793,7 +793,7 @@ function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     assert(responseWithId(out, 10).error.code == -32800, "queued request is answered as cancelled")
 end
 
@@ -830,7 +830,7 @@ function M.compilerWorkStopsAtACheckpointWhenTheRequestIsCancelled(): nil
     local cancelled = references(10)
     host.onPump = nil
     local completed = references(11)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 
     assert(
         cancelled.error and cancelled.error.code == -32800,
@@ -876,7 +876,7 @@ function M.anAnswerOvertakenByAnEditIsDiscarded(): nil
     local overtaken = references(10)
     host.onPump = nil
     local current = references(11)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 
     assert(
         overtaken.error and overtaken.error.code == -32801,
@@ -927,7 +927,7 @@ function M.hoverOnALocalFunctionNameShowsItsSignature(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local signature = "function(name: string): string"
     assertContains(responseWithId(out, 10).result.contents.value, signature, "hover on the declaration")
@@ -982,7 +982,7 @@ function M.hoverAndInspectExposeAutomaticCleanup(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local hover = responseWithId(out, 10).result
     assertContains(hover.contents.value, "handle: Handle", "hover leads with the ordinary representation")
@@ -1069,7 +1069,7 @@ function M.republishesDependentDiagnostics(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local diagnostics = diagnosticsFor(out, consumerUri)
     assert(#diagnostics == 3, "consumer diagnostics published on open and two interface changes")
@@ -1164,7 +1164,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
         input[#input + 1] = frame(message)
     end
     local out = inlsp.serve(".", {table.concat(input)}, {cwd = dir})
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local published = diagnosticsFor(out, uri)
     assert(#published > 0, "diagnostics published for the opened file:\n" .. out)
     assert(#published[#published] == 0, "one folder, no duplicate providers:\n" .. json.encode(published[#published]))
@@ -1223,7 +1223,7 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked(): nil
         {jsonrpc = "2.0", id = 2, method = "shutdown"},
         {jsonrpc = "2.0", method = "exit"},
     })
-    loader("helpers.scratchdir").remove(outside)
+    loader("tests.helpers.scratchdir").remove(outside)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "a document outside the workspace is published at all: " .. tostring(#published))
@@ -1293,7 +1293,7 @@ function M.crossFileDiagnosticsPublishRelatedInformation(): nil
     assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
     local location = responseWithId(out, 10).result
     assert(location and location.uri == modelUri, "the definition is in the file that declares it")
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 end
 
 function M.definitionLocations(): nil
@@ -2170,7 +2170,7 @@ function M.qualifiedMembersNavigateAcrossFiles(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local location = responseWithId(out, 10).result
     assert(location, "qualified member definition missing")
@@ -2223,7 +2223,7 @@ function M.reportsAMissingRequireGentlyWhileEditing(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local published = diagnosticsFor(out, uri)
     local last = published[#published]
@@ -2262,7 +2262,7 @@ function M.renamesTheMemberAndNotItsTable(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result.changes[uri]
     assert(edits and #edits > 0, "rename produced no edits")
@@ -2362,7 +2362,7 @@ function M.refusesARenameThatWouldRebindAName(): nil
     messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
     messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
     local out = runSession(messages, projectDir)
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     for index, case in ipairs(cases) do
         local response = responseWithId(out, 10 + index)
@@ -2443,7 +2443,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local edited = {}
     for uri, edits in pairs(responseWithId(out, 10).result.changes) do
@@ -2500,7 +2500,7 @@ function M.refusesToRenameASymbolTheProjectDoesNotDeclare(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(responseWithId(out, 10).error, "the rename is refused")
     assert(
@@ -2580,7 +2580,7 @@ function M.completionAfterAModuleDotOffersOnlyItsMembers(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local labels, byName = {}, {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2677,7 +2677,7 @@ function M.completionAfterAValueDotOffersItsFields(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local fields = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2728,7 +2728,7 @@ function M.completionFiltersLexicalScopesAndBuildsCallableSnippets(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local byName = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2789,7 +2789,7 @@ function M.completionOffersCdefMembersAndRequirePaths(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local cMembers = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2867,7 +2867,7 @@ function M.completionInATypePositionOffersOnlyTypes(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local labels, seen = {}, {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2909,7 +2909,7 @@ local function withFiles(files: any, callback: any): any
         file:close()
     end
     local ok, result = pcall(callback, projectDir)
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     if not ok then
         error(result, 0)
     end
@@ -3396,7 +3396,7 @@ function M.watchedFileCreationJoinsTheProject(): nil
         },
         rootDir
     )
-    loader("helpers.scratchdir").remove(rootDir)
+    loader("tests.helpers.scratchdir").remove(rootDir)
 
     assert(#responseWithId(out, 10).result == 0, "a file that does not exist yet is nobody's reference")
     assert(#responseWithId(out, 11).result == 1, "and once created it is a file the rename would have to edit")
@@ -3442,7 +3442,7 @@ function M.watchedFileChangeRechecksOpenDependents(): nil
         },
         rootDir
     )
-    loader("helpers.scratchdir").remove(rootDir)
+    loader("tests.helpers.scratchdir").remove(rootDir)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "the open dependent is republished")
@@ -3484,7 +3484,7 @@ function M.watchedFileDeletionLeavesTheProject(): nil
         },
         rootDir
     )
-    loader("helpers.scratchdir").remove(rootDir)
+    loader("tests.helpers.scratchdir").remove(rootDir)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "the open dependent is republished")
@@ -3529,7 +3529,7 @@ function M.watchedFileEventsOutsideTheProjectAreIgnored(): nil
         },
         rootDir
     )
-    loader("helpers.scratchdir").remove(rootDir)
+    loader("tests.helpers.scratchdir").remove(rootDir)
 
     assert(not responseWithId(out, 10).error, "the session survives events it has nothing to do with")
     local published = diagnosticsFor(out, uri)
@@ -3604,7 +3604,7 @@ function M.semanticTokenDeltasDescribeOnlyWhatChanged(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local first = responseWithId(out, 10).result
     assert(first.resultId == "1", "the first answer is a revision to ask about")
@@ -3671,7 +3671,7 @@ function M.semanticTokensForARangeAreEncodedFromTheRange(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local tokens = decodeSemantic(responseWithId(out, 10).result.data)
     assert(#tokens > 0, "the range has tokens in it")
@@ -3726,7 +3726,7 @@ function M.formattingAnswersWithTheLinesThatChanged(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result
     assert(#edits == 2, "two lines changed far apart, so two edits: " .. tostring(#edits))
@@ -3770,7 +3770,7 @@ function M.formattingHonorsAManifestThatTurnsMethodParensOff(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result
     assert(#edits == 0, "the manifest's default leaves the sugar formatted, so nothing to edit")
@@ -3818,7 +3818,7 @@ function M.rangeFormattingRefusesEditsThatReachPastTheSelection(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(#responseWithId(out, 10).result == 0, "a run reaching past the selection is not offered")
     assert(#responseWithId(out, 11).result == 1, "and is offered once the selection covers it")
@@ -3878,7 +3878,7 @@ local function outlineSession(requests: any, drive: any): any
     messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
     messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
     local out = (drive or runSession)(messages, projectDir)
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     return out
 end
@@ -3947,7 +3947,7 @@ function M.workspaceSymbolsFindDeclarationsAcrossTheProject(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local found = {}
     for _, symbol in ipairs(responseWithId(out, 10).result) do
@@ -4217,7 +4217,7 @@ return inspected, kind, fields, shown
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local hoverResponse = responseWithId(out, 10)
     assert(hoverResponse.result, "generated hover failed: " .. json.encode(hoverResponse))
@@ -4417,7 +4417,7 @@ function M.codeActionRewritesElseIf(): nil
         positionOf(source, "else -- try"),
         "write `elseif`"
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "the nested branch has one direct rewrite")
     assert(actions[1].kind == "quickfix", "the rewrite is a diagnostic quick fix")
@@ -4448,7 +4448,7 @@ function M.codeActionImportsInlineModulePaths(): nil
         positionOf(source, "app.files.read(\"b\")"),
         "import module paths"
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1 and actions[1].kind == "quickfix", "one quick fix for the path under the cursor")
     assert(actions[1].diagnostics[1].code == "NUPP2520", "the action carries the lint's diagnostic")
@@ -4475,7 +4475,7 @@ function M.codeActionOffersEveryVisibilityADeclarationCouldHave(): nil
         {line = 3, character = 8},
         "attach it to shapes"
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     local titles = {}
     for _, action in ipairs(actions) do
@@ -4507,7 +4507,7 @@ function M.codeActionDropsTheModifierThatSaysItTwice(): nil
         positionOf(source, "Point"),
         "drop `local`"
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "one fix, and it is not a choice between two programs")
     assert(actions[1].diagnostics[1].code == "NUPP2119", "the fix carries the diagnostic it discharges")
@@ -4535,7 +4535,7 @@ function M.codeActionAddsTheMissingRequire(): nil
         {line = 3, character = 20},
         "require(\"mathutil\")"
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "one module of that name, one fix")
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
@@ -4564,7 +4564,7 @@ function M.codeActionQualifiesATypeThroughItsModule(): nil
         {line = 2, character = 10},
         "use geometry.Point"
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "the module is already required, so there is one fix")
     assert(actions[1].diagnostics[1].code == "NUPP2101", "the fix carries the diagnostic it discharges")
@@ -4588,7 +4588,7 @@ function M.codeActionRequiresAndQualifiesTogether(): nil
         {line = 0, character = 10},
         "require(\"shapes\") and use shapes.Point"
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(
         #actions == 1 and #actions[1].edit.changes[uri] == 2,
@@ -4698,7 +4698,7 @@ function M.codeLensesAreEmptyForAClientThatNamedNoCommand(): nil
         "textDocument/codeLens",
         {}
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     test.eq(capabilities.codeLensProvider, nil)
     test.eq(#lenses, 0)
 end
@@ -4709,7 +4709,7 @@ function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn(): nil
     local result = artifactSession(projectDir, "inspect.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "total = total")
     })
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     local kinds = {}
     for _, entry in ipairs(result.artifacts) do
         kinds[entry.kind] = entry
@@ -4728,7 +4728,7 @@ function M.artifactDiscoveryOutsideAFunctionStillOffersTheFile(): nil
     local result = artifactSession(projectDir, "outside.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "return scale")
     })
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     assert(#result.artifacts > 0, "the file's artifacts are still offered")
     test.eq(result["function"], nil)
 end
@@ -4740,7 +4740,7 @@ function M.theImageArtifactMapsItsRowsToSourceLines(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "lowered.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "image"})
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     assert(result.available, "the file lowers: " .. json.encode(result.unavailable or {}))
     test.eq(result.kind, "image")
     test.eq(result.languageId, "nupp-image")
@@ -4763,7 +4763,7 @@ function M.artifactsLowerTheBufferRatherThanTheFileOnDisk(): nil
     local result = artifactSession(projectDir, "unsaved.nupp", "return \"inBuffer\"\n", "nupp/artifact", {
         kind = "image"
     })
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
     assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was lowered")
@@ -4797,7 +4797,7 @@ function M.anUnresolvableArtifactSaysWhyRatherThanComingBackEmpty(): nil
     local result = artifactSession(projectDir, "broken.nupp", "local value: integer = \n", "nupp/artifact", {
         kind = "image"
     })
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     test.eq(result.available, false)
     test.eq(result.unavailable.reason, "not-lowered")
     assert(result.unavailable.detail, "an unavailable artifact says what stopped it")
@@ -4808,7 +4808,7 @@ function M.anUnknownArtifactKindIsRefusedByName(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "kind.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "wgsl"})
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     test.eq(result.available, false)
     test.eq(result.unavailable.reason, "unknown-kind")
 end
@@ -4826,7 +4826,7 @@ function M.codeLensesOfferOneInspectPerFunction(): nil
     local lenses, _, capabilities = artifactSession(projectDir, "lenses.nupp", source, "textDocument/codeLens", {}, {
         artifacts = {inspectCommand = "demo.inspect"}
     })
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     assert(capabilities.codeLensProvider, "a client that named a command is offered lenses")
     local names = {}
     for _, lens in ipairs(lenses) do
@@ -5011,13 +5011,13 @@ local function playRecording(recording: any, mode: any): (any, any)
             "the server raised while replaying: " .. canonical(message.error)
         )
     end
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
 
     return table.concat(settled, "\n\n"), table.concat(answers, "\n")
 end
 
 local function replayRecording(name: any): any
-    local recording = dofile(HERE .. "/tools/lsp/sessions/" .. name .. ".lua")
+    local recording = loader("tests.tools.lsp.sessions." .. name)
     local burstDiagnostics, burstAnswers = playRecording(recording, "burst")
     local settledDiags, settledAnswers = playRecording(recording, "settled")
     if burstDiagnostics ~= settledDiags then
@@ -5042,7 +5042,7 @@ do
     local listing = assert(io.popen("ls '" .. HERE .. "/tools/lsp/sessions'"), "cannot list the recorded sessions")
     local names = {}
     for entry in listing:lines() do
-        local name = entry:match("^(.*)%.lua$")
+        local name = entry:match("^(.*)%.nupp$")
         if name then
             names[#names + 1] = name
         end
@@ -5050,7 +5050,7 @@ do
     listing:close()
     assert(#names > 0, "no recorded sessions to replay")
     for _, name in ipairs(names) do
-        M["replays_" .. name:gsub("%-", "_")] = function()
+        M["replays_" .. name] = function()
             replayRecording(name)
         end
     end
@@ -5077,7 +5077,7 @@ function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument(): nil
         },
         projectDir
     )
-    loader("helpers.scratchdir").remove(projectDir)
+    loader("tests.helpers.scratchdir").remove(projectDir)
     local result = responseWithId(out, 10).result
     assert(result and result.ok, "migration request failed")
     assert(result.destinationUri:match("legacy%.nupp$"))

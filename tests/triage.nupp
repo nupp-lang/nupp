@@ -17,7 +17,7 @@ The record is one line a suite, `suite | disposition | target | reason`, with
 passes the 64 KiB a string constant holds. It is text rather than constructors
 so the runner can read a suite's disposition without compiling this module: on
 the reference runner it decides which over-budget suites fail
-(`tests/budgets.lua`).
+(`tests/budgets.nupp`).
 `suitetriagetest` holds it to the suites on disk.
 ]]
 module tests.triage
@@ -222,8 +222,6 @@ graphclosuretest              | retire-with | optimizing-tier       | checks clo
 graphguestbranchtest          | retire-with | optimizing-tier       | checks guest branches in the old route's graph, which optimizing-tier deletes
 graphinvoketest               | retire-with | optimizing-tier       | checks invocation in the old route's graph, which optimizing-tier deletes
 guestartifactcallstest        | retire-with | stencil-tier          | holds the current core's generated library call ids, which stencil-tier deletes
-guestrunnerfilestest          | retire-with | test-suite-reset      | a Lua suite the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
-guestrunnerproviderstest      | retire-with | test-suite-reset      | a Lua suite with a helper chunk the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
 guestshardtest                | keep        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
 hashstreamtest                | keep        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys
@@ -458,7 +456,7 @@ stringbuffernamespacetest     | keep        | -                     | the standa
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
-suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.lua` gives it
+suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.nupp` gives it
 suitetriagetest               | keep        | -                     | holds `tests/triage.nupp` to the suites on disk
 susinstallationtest           | keep        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
 sustest                       | keep        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
@@ -485,7 +483,7 @@ templatetest                  | keep        | -                     | the projec
 templatetreetest              | keep        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed
 templatevariabletest          | keep        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase
 testcachetest                 | keep        | -                     | the tools: unchanged passing packages hit and content changes miss; partial failed skipped and recent runs cannot populate the store; keeps the process starts that test exit codes
-testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.lua`
+testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.nupp`
 testrunnertest                | keep        | -                     | the tools: worker command quotes shell metacharacters in the compiler path
 testtimingstest               | keep        | -                     | the tools: Selection and timing persistence, exercised through a real runner in a temporary project rather than against this repository's own suite: what these cases assert is what the file on disk says after a run, and running them here would mean rewriting the timings the rest of this run is packed from; keeps the process starts that test exit codes
 tier2test                     | keep        | -                     | lowering: literal union members assign directly; literal unions remain strings

@@ -11,7 +11,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local writer = require("nupp.compiler.vm.coreartifact")
 local M = {}
 
-local cases = dofile(require("helpers.paths").tests .. "/compiler/pe/differentialcases.lua")
+local cases = dofile(require("tests.helpers.paths").tests .. "/compiler/pe/differentialcases.lua")
 local CHUNKS, MODULES, ran, moduleRan = cases.CHUNKS, cases.MODULES, cases.ran, cases.moduleRan
 
 -- Each chunk runs to its recorded answer.

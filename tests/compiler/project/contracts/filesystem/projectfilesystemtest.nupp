@@ -1,6 +1,6 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
-local providerState: any = loader("helpers.providerstate")
+local fixture: any = loader("tests.helpers.projectfixture")
+local providerState: any = loader("tests.helpers.providerstate")
 local testAssert: any = fixture.testAssert
 local filesystem: any = loader("nupp.runtime.filesystem")
 local fs: any = fixture.fs
@@ -9,7 +9,7 @@ local read: any = fixture.read
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 
 local M = {}
 
