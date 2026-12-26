@@ -214,46 +214,65 @@ conformance.case("typed-bytecode#typed-opcodes", "GETIDX.V and SETIDX.V index an
     test.eq(list[2], "a")
 end)
 
-conformance.case("typed-bytecode#typed-opcodes", "EQ.V compares values and calls an __eq", function(): nil
-    -- Whether the argument's fields 1 and 2 are equal.
-    local body = bodyOf({
-        ENTER,
-        {"KINT", 0, 1},
-        {"BOX.I", 2, 0},
-        {"GETIDX.V", 3, 1, 2},
-        {"KINT", 0, 2},
-        {"BOX.I", 2, 0},
-        {"GETIDX.V", 4, 1, 2},
-        {"EQ.V", 5, 3, 4},
-        {"Ret", 5}
-    })
-    local shared = {}
-    test.eq(body({1, 1.0}), true)
-    test.eq(body({"a", "a"}), true)
-    -- Strings too long to be interned, and integers too wide for a word's payload.
-    local long = ("a"):rep(200)
-    test.eq(body({long .. "b", long .. "b"}), true)
-    test.eq(body({long .. "b", long .. "c"}), false)
-    test.eq(body({1 << 60, 1 << 60}), true)
-    test.eq(body({1 << 60, 2.0 ^ 60}), true)
-    test.eq(body({2.0 ^ 60, (1 << 60) + 1}), false)
-    test.eq(body({0.0, -0.0}), true)
-    test.eq(body({true, 1}), false)
-    test.eq(body({shared, shared}), true)
-    test.eq(body({shared, {}}), false)
-    test.eq(body({1, "1"}), false)
-    test.eq(body({false}), false, "false is not nil")
-    test.eq(body({}), true, "nil is nil")
-    test.eq(body({0.0 / 0.0, 0.0 / 0.0}), false)
-    for _, answer in ipairs({7, false} as {any}) do
-        local meta = {
-            __eq = function(): any
-                collectgarbage("collect")
+-- A struct whose declaration says when two are equal.
+local struct Point
+    x: int64
 
-                return answer
-            end
-        }
-        test.eq(body({legacy.set({}, meta), legacy.set({}, meta)}), answer == 7, "an __eq's answer is a boolean")
+    function __eq(self, other: Point): boolean
+        return self.x == other.x
+    end
+end
+
+conformance.case("typed-bytecode#typed-opcodes", "EQ.V and Eq compare values and call an __eq", function(): nil
+    for _, name in ipairs({"EQ.V", "Eq"}) do
+        -- Whether the argument's fields 1 and 2 are equal.
+        local body = bodyOf({
+            ENTER,
+            {"KINT", 0, 1},
+            {"BOX.I", 2, 0},
+            {"GETIDX.V", 3, 1, 2},
+            {"KINT", 0, 2},
+            {"BOX.I", 2, 0},
+            {"GETIDX.V", 4, 1, 2},
+            {name, 5, 3, 4},
+            {"Ret", 5}
+        })
+        local shared = {}
+        test.eq(body({1, 1.0}), true)
+        test.eq(body({"a", "a"}), true)
+        -- Strings too long to be interned, and integers too wide for a word's payload.
+        local long = ("a"):rep(200)
+        test.eq(body({long .. "b", long .. "b"}), true)
+        test.eq(body({long .. "b", long .. "c"}), false)
+        test.eq(body({1 << 60, 1 << 60}), true)
+        test.eq(body({1 << 60, 2.0 ^ 60}), true)
+        test.eq(body({2.0 ^ 60, (1 << 60) + 1}), false)
+        test.eq(body({0.0, -0.0}), true)
+        test.eq(body({true, 1}), false)
+        test.eq(body({shared, shared}), true)
+        test.eq(body({shared, {}}), false)
+        test.eq(body({1, "1"}), false)
+        test.eq(body({false}), false, "false is not nil")
+        test.eq(body({}), true, "nil is nil")
+        test.eq(body({0.0 / 0.0, 0.0 / 0.0}), false)
+        local itself = bodyOf({ENTER, {name, 2, 1, 1}, {"Ret", 2}})
+        test.eq(itself(0.0 / 0.0), false, name .. " on a NaN and itself")
+        test.eq(itself(0.5), true)
+        test.eq(itself(shared), true)
+        local one: any, same: any, other: any = Point(1), Point(1), Point(2)
+        test.eq(body({one, same}), true, name .. " on equal structs")
+        test.eq(body({one, other}), false)
+        test.eq(body({one}), false, name .. " on a struct and nil")
+        for _, answer in ipairs({7, false} as {any}) do
+            local meta = {
+                __eq = function(): any
+                    collectgarbage("collect")
+
+                    return answer
+                end
+            }
+            test.eq(body({legacy.set({}, meta), legacy.set({}, meta)}), answer == 7, "an __eq's answer is a boolean")
+        end
     end
 end)
 
