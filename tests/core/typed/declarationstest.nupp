@@ -300,6 +300,35 @@ local function handlerBodies(): {[string]: string}
     return out
 end
 
+-- Every opcode is run by the handler its name gives, and declared by the
+-- family constant beside it.
+function M.typedCallsAndReturnsNameTheirHandlers(): nil
+    local expected = {
+        ["CALLT"] = "callt",
+        ["NEW.RESULT"] = "newResult",
+        ["RET.0"] = "ret0",
+        ["RET.F"] = "retF",
+        ["RET.I"] = "retI",
+        ["RET.N"] = "retN",
+        ["RET.V"] = "retV",
+        ["RET.X"] = "retX",
+        ["WMUL.I64"] = "wmulI64",
+        ["WSUB.I64"] = "wsubI64"
+    }
+    local bodies = handlerBodies()
+    for opcode, handler in pairs(expected) do
+        test.eq(declarations.handlerName(opcode), handler)
+        test.eq(bodies[handler] ~= nil, true)
+    end
+    local path = "returns.nupp"
+    local family = families.read("returns", declarations.FAMILY_DIRECTORY .. "/" .. path, repository().families[path])
+    local constants: {string} = {}
+    for _, declaration in ipairs(family.declarations) do
+        constants[#constants + 1] = declaration.constant
+    end
+    test.eq(table.concat(constants, " "), "RET RETX RET0 RETN")
+end
+
 function M.onlyAnycastReadsABoxsTypeId(): nil
     local readers: {string} = {}
     for name, body in pairs(handlerBodies()) do

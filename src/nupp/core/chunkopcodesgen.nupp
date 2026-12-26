@@ -149,9 +149,9 @@ local function shape(description: any): integer
     return bits
 end
 
--- The typed opcodes the runtime names: chunk admission reads ENTER, CALLT and
--- the typed returns, and a checkpoint the YIELD.V a typed frame stopped at or
--- the CALLT one waits on.
+-- The typed opcodes the runtime names: chunk admission reads ENTER, CALLT and the typed
+-- returns, and a checkpoint the YIELD.V a typed frame stopped at or the CALLT one waits
+-- on.
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
 for _, name in ipairs({"CALLT", "RET_I", "RET_F", "RET_V", "RET_X", "RET_0", "RET_N"}) do
     NAMED_TYPED["TYPED_" .. name] = true
@@ -259,7 +259,10 @@ export function source(): string
         "export const RULE_INTEGERS_SHIFT: uint64 = " .. RULE_INTEGERS_SHIFT .. "ULL"
     }
     for code, kind in ipairs(RULE_KINDS) do
-        lines[#lines + 1] = "export const RULE_" .. kind:upper() .. ": uint64 = " .. code .. "ULL"
+        -- A plain opcode keeps none of the rules the check names.
+        if kind ~= "plain" then
+            lines[#lines + 1] = "export const RULE_" .. kind:upper() .. ": uint64 = " .. code .. "ULL"
+        end
     end
     lines[#lines + 1] = ""
     local rows = described()

@@ -610,6 +610,9 @@ export record Checker
     --- Branch-local ownership state used by both statement and expression joins.
     ownershipSnapshot: function(): {any}
 
+    --- Gives an owner back the loans it held before a move released them.
+    restoreSourceLoans: function(state: any, loans: any): nil
+
     ownershipRewind: function(snapshot: {any}, moved: {[any]: boolean}, recordMoves: boolean, join: any?): nil
 
     --- A fresh record of what one branching statement's surviving arms did.

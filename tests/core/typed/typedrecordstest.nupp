@@ -290,8 +290,18 @@ function M.aFieldReadBeforeItIsWrittenKeepsTheTable(): nil
     test.eq(planned(building(), {[2] = made}).count, 0)
 end
 
+-- An affine record goes to its function's caller, or stays, and never needs storage of
+-- its own.
+function M.anOwnedObjectGoesToItsFunctionsCaller(): nil
+    local answer = typedrecords.layout(counter("owned"))
+    local returned = building({kind = "return", values = {2}, edges = {}})
+    local plan = planned(returned, {[2] = counter("owned")}, {}, {params = {}, result = answer})
+    test.eq(plan.at[1][1].object.opcode, "NEW.RESULT")
+    test.eq(planned(returned, {[2] = counter("owned")}).count, 0, "today's calls get a table")
+    test.eq(planned(building(), {[2] = counter("owned")}).at[1][1].object.opcode, "NEW.FRAME")
+end
+
 function M.classesTheLoweringDoesNotWriteKeepTheTable(): nil
-    test.eq(planned(building(), {[2] = counter("owned")}).count, 0)
     local unboxed = counter("frame")
     unboxed.proof = {class = "unboxed", opcode = nil, reason = "a struct", refused = {}}
     test.eq(planned(building(), {[2] = unboxed}).count, 0)

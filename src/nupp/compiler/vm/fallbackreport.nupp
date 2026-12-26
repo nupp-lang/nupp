@@ -13,7 +13,9 @@ A function that builds its result in its caller's storage doesn't fall back by i
 call that gives it no storage does.
 
 What sets a module up runs once and is left out, and so is `BOX.I`: the bytecode writes it for every integer
-kept as a value, and only one too wide for a value's own bits allocates.
+kept as a value, and only one too wide for a value's own bits allocates. The library
+call for integer arithmetic that must not round, `EXACT_INTEGER_CHAIN`, is left out for
+the same reason.
 ]]
 
 const analysis = require("nupp.compiler.analysis")
@@ -21,9 +23,11 @@ const corelibrary = require("nupp.compiler.vm.corelibrary")
 const placement = require("nupp.compiler.placement")
 
 --- One allocation left on the collected heap: the function it is in, named as a listing
---- names it, its line, and why it is there.
+--- names it, the line that function starts on, the allocation's own line, and why it is
+--- there.
 export record Fallback
     name: string
+    firstLine: integer
     line: integer
     reason: string
 end
@@ -134,6 +138,7 @@ for _, name in ipairs({
     "STORAGE_ELEMENTS",
     "STORAGE_ELEMENTKIND",
     "STRUCT_IS",
+    "EXACT_INTEGER_CHAIN",
     "BUFFER_LENGTH",
     "BUFFER_CAPACITY",
     "BUFFER_READ",
@@ -265,6 +270,8 @@ export function of(code: any, catalog: any): {Fallback}
     for _, fn in ipairs(code.functions as {any}) do
         local owner = catalog.owners[(fn.owner as integer) + 1]
         if written(owner) then
+            local defined = fn.defined as {any}?
+            local firstLine = defined and math.tointeger(defined[1]) or 0
             for index, instruction in ipairs(fn.instructions as {any}) do
                 local op = instruction[1] as string
                 local line = math.tointeger(fn.lines[index] or 0) or 0
@@ -291,7 +298,9 @@ export function of(code: any, catalog: any): {Fallback}
                     local key = ("%d %d %s"):format(fn.owner as integer, line, reason)
                     if not seen[key] then
                         seen[key] = true
-                        found[#found + 1] = Fallback(name = owner.name as string, line = line, reason = reason)
+                        found[
+                            #found + 1
+                        ] = Fallback(name = owner.name as string, firstLine = firstLine, line = line, reason = reason)
                     end
                 end
             end

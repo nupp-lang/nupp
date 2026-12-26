@@ -1,0 +1,327 @@
+@!internal
+
+--[[
+Finds where a match could start, much faster than running the program there.
+
+A prefilter is built from [](regex.internal.literals) and answers the next
+position, at or after a given one, where one of its strings occurs. It never
+skips a match, so a search may jump straight to its answer whenever no
+thread is running, but a candidate it answers is only a candidate.
+
+Searching for a string is `string.find` with plain matching, which the
+runtime runs as a vectorized memory search, so every kind here leans on it:
+
+- One string is found directly.
+- A few strings are each found, and the earliest wins. Each one's next
+  occurrence is remembered, so a later search of the same subject finds
+  again only the strings it has passed.
+- Many strings are found through the rarest column of bytes they share, when
+  that column holds only a few different bytes: each byte is found and the
+  bytes beside it are checked against the strings' other columns.
+- Otherwise each byte is looked up in the table of bytes a match can start
+  with, and the same columns are checked.
+
+A prefilter is a plan a compiled pattern keeps; what searches of one subject
+learn, such as where each string occurs next, lives in a cursor that one
+pass over the subject carries from search to search.
+]]
+module regex.internal.prefilter
+
+const literals = require("regex.internal.literals")
+const {type Program} = require("regex.internal.program")
+
+export const NEVER = 1
+export const ONE = 2
+export const FEW = 3
+export const BYTES = 4
+export const SCAN = 5
+
+--- The most strings found one by one.
+export const MAXFEW = 8
+
+-- The most bytes a rare column may hold.
+local MAXRARE = 4
+
+-- The most columns checked behind a candidate.
+local MAXCOLUMNS = 4
+
+export record Prefilter
+    kind: integer
+
+    --- What is found with `string.find`: the strings themselves, or for
+    --- `BYTES` the bytes of the rare column.
+    needles: {string}
+
+    --- Where the rare column sits in each string, from zero.
+    offset: integer = 0
+
+    --- For each checked column, from the first, which bytes may sit there,
+    --- indexed by byte plus one.
+    columns: {{boolean}}
+end
+
+--- What searches of one subject remember between them: where each needle
+--- occurs next and whether asking has paid. A cursor belongs to one pass
+--- over a subject, such as one `each`, so nothing keeps the subject alive
+--- once that pass is dropped.
+export record Cursor
+    --- The subject the remembered occurrences are in.
+    subject: string?
+
+    --- For each needle, where its last search started, or zero, and the
+    --- first occurrence at or after that, or zero for none.
+    from: {integer}
+
+    found: {integer}
+
+    --- How often a search over the subject has asked, how many bytes the
+    --- answers skipped, and whether that proved too few to be worth asking.
+    calls: integer = 0
+
+    skipped: integer = 0
+    useless: boolean = false
+end
+
+-- How common a byte is in typical text, higher for more common.
+local function rank(byte: integer): integer
+    if byte == 32 then
+        return 255
+    end
+    local lower = "etaoinshrdlcumwfgypbvkjxqz"
+    for index = 1, 26 do
+        if string.byte(lower, index) == byte then
+            return 250 - index * 3
+        elseif string.byte(lower, index) - 32 == byte then
+            return 130 - index * 2
+        end
+    end
+    if byte >= 48 and byte <= 57 then
+        return 140
+    elseif byte == 10 or byte == 9 or byte == 13 then
+        return 150
+    elseif byte == 46 or byte == 44 or byte == 39 or byte == 34 or byte == 45 then
+        return 160
+    elseif byte > 32 and byte < 127 then
+        return 100
+    elseif byte >= 0x80 and byte <= 0xbf then
+        return 90
+    elseif byte >= 0xc2 and byte <= 0xf4 then
+        return 70
+    elseif byte < 32 or byte == 127 then
+        return 20
+    end
+
+    return 1
+end
+
+local RANKS: {integer} = {}
+for byte = 0, 255 do
+    RANKS[byte + 1] = rank(byte)
+end
+
+local function make(kind: integer, needles: {string}, columns: {{boolean}}): Prefilter
+    return Prefilter(kind = kind, needles = needles, columns = columns)
+end
+
+--- A cursor for searches with `filter`, remembering nothing yet.
+export function cursor(filter: Prefilter): Cursor
+    local from: {integer} = {}
+    local found: {integer} = {}
+    for index = 1, #filter.needles do
+        from[index] = 0
+        found[index] = 0
+    end
+
+    return Cursor(from = from, found = found)
+end
+
+local function emptycolumn(): {boolean}
+    local column: {boolean} = {}
+    for index = 1, 256 do
+        column[index] = false
+    end
+
+    return column
+end
+
+--- A prefilter that finds `strings` themselves, keeping their order, so
+--- `first` answers which of them occurs at a position first in that order.
+--- At most `MAXFEW` strings.
+export function strings(list: {string}): Prefilter
+    if #list == 0 then
+        return make(NEVER, {}, {})
+    elseif #list == 1 then
+        return make(ONE, list, {})
+    end
+
+    return make(FEW, list, {})
+end
+
+-- A prefilter for many strings, through their columns.
+local function columns(list: {string}): Prefilter?
+    local shortest = math.maxinteger
+    for _, item in ipairs(list) do
+        if #item < shortest then
+            shortest = #item
+        end
+    end
+    local count = math.min(shortest, MAXCOLUMNS)
+    local tables: {{boolean}} = {}
+    local sizes: {integer} = {}
+    local scores: {integer} = {}
+    for column = 1, count do
+        local seen = emptycolumn()
+        local size: integer = 0
+        local score: integer = 0
+        for _, item in ipairs(list) do
+            local byte = string.byte(item, column)
+            if not seen[byte + 1] then
+                seen[byte + 1] = true
+                size += 1
+                score += RANKS[byte + 1]
+            end
+        end
+        tables[column] = seen
+        sizes[column] = size
+        scores[column] = score
+    end
+    local best: integer = 0
+    for column = 1, count do
+        if sizes[column] <= MAXRARE and (best == 0 or scores[column] < scores[best]) then
+            best = column
+        end
+    end
+    if best == 0 then
+        return make(SCAN, {}, tables)
+    end
+    local needles: {string} = {}
+    for byte = 0, 255 do
+        if tables[best][byte + 1] then
+            needles[#needles + 1] = string.char(byte)
+        end
+    end
+    local filter = make(BYTES, needles, tables)
+    filter.offset = best - 1
+
+    return filter
+end
+
+--- The prefilter for a program, or nil when none would skip anything.
+export function build(prog: Program): Prefilter?
+    local list = literals.prefixes(prog)
+    if list ~= nil then
+        if #list <= MAXFEW then
+            return strings(list)
+        end
+
+        return columns(list)
+    end
+    local first = literals.firstbytes(prog)
+    if first == nil then
+        return nil
+    end
+
+    return make(SCAN, {}, {first})
+end
+
+-- The next occurrence of needle `index` at or after `at`, or zero.
+local function occurrence(filter: Prefilter, state: Cursor, s: string, index: integer, at: integer): integer
+    local from = state.from[index]
+    local found = state.found[index]
+    if from == 0 or from > at or (found ~= 0 and found < at) then
+        found = string.find(s, filter.needles[index], at, true) ?? 0
+        state.from[index] = at
+        state.found[index] = found
+    end
+
+    return found
+end
+
+local function forget(state: Cursor, s: string): nil
+    if state.subject ~= s then
+        state.subject = s
+        state.calls = 0
+        state.skipped = 0
+        state.useless = false
+        for index = 1, #state.from do
+            state.from[index] = 0
+        end
+    end
+end
+
+-- The earliest occurrence of any needle at or after `at`, or zero, and the
+-- first needle in order that occurs there.
+local function earliest(filter: Prefilter, state: Cursor, s: string, at: integer): (integer, integer)
+    local best: integer = 0
+    local which: integer = 0
+    for index = 1, #filter.needles do
+        local found = occurrence(filter, state, s, index, at)
+        if found ~= 0 and (best == 0 or found < best) then
+            best = found
+            which = index
+        end
+    end
+
+    return best, which
+end
+
+-- Whether the checked columns admit a candidate at `at`.
+local function admits(filter: Prefilter, s: string, at: integer): boolean
+    for column, allowed in ipairs(filter.columns) do
+        local byte = string.byte(s, at + column - 1)
+        if byte == nil or not allowed[byte + 1] then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- The next position at or after `at` where a match could start, or zero
+--- when no match can start there or later, and for `ONE` and `FEW` which
+--- string occurs there first in order.
+export function first(filter: Prefilter, state: Cursor, s: string, at: integer): (integer, integer)
+    local kind = filter.kind
+    if kind == NEVER then
+        return 0, 0
+    end
+    forget(state, s)
+    if kind == ONE then
+        local found = occurrence(filter, state, s, 1, at)
+        return found, found ~= 0 and 1 or 0
+    elseif kind == FEW then
+        return earliest(filter, state, s, at)
+    elseif kind == BYTES then
+        local offset = filter.offset
+        local position = at
+        while true do
+            local found = earliest(filter, state, s, position + offset)
+            if found == 0 then
+                return 0, 0
+            end
+            local candidate = found - offset
+            if admits(filter, s, candidate) then
+                return candidate, 0
+            end
+            position = candidate + 1
+        end
+    end
+    local starts = filter.columns[1]
+    local n = #s
+    local position = at
+    while position <= n do
+        local byte = string.byte(s, position) ?? 0
+        if starts[byte + 1] and admits(filter, s, position) then
+            return position, 0
+        end
+        position += 1
+    end
+
+    return 0, 0
+end
+
+--- The next position at or after `at` where a match could start, or zero.
+export function find(filter: Prefilter, state: Cursor, s: string, at: integer): integer
+    local position = first(filter, state, s, at)
+    return position
+end

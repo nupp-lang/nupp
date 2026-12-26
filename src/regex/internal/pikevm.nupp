@@ -1,0 +1,264 @@
+@!internal
+
+--[[
+The Pike VM: a breadth-first simulation of the program over the subject.
+
+Every thread at a position is kept in one ordered list, highest priority
+first, and each state appears at most once per position, so a search costs
+at most the program's size per byte and never backtracks. A thread's
+captures travel with it; when it reaches `MATCH` every thread behind it has
+lower priority and is dropped, which makes the result leftmost-first: the
+earliest start, and among matches from it the one the pattern prefers.
+
+Following `SPLIT`, `SAVE`, `LOOK` and `EMPTY` from a state is the epsilon
+closure. It runs on an explicit stack rather than by recursion, and a `SAVE`
+pushes an undo entry, so the working capture array is written in place and
+restored when the walk backs out; only threads that land in the list copy
+it. An unanchored search seeds a new thread at each position where no match
+has been found yet, behind every thread already running, and only where a
+scalar starts, so no match begins inside a scalar.
+]]
+module regex.internal.pikevm
+
+const looks = require("regex.internal.looks")
+const text = require("regex.internal.text")
+const work = require("regex.internal.work")
+const {type Program} = require("regex.internal.program")
+const {type Account} = require("regex.internal.work")
+const prefilter = require("regex.internal.prefilter")
+const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
+const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
+
+export record Threads
+    pcs: {integer}
+    caps: {integer}
+    mark: {integer}
+    n: integer = 0
+    gen: integer = 0
+end
+
+export record Scratch
+    clist: Threads
+    nlist: Threads
+    stackpc: {integer}
+    stackslot: {integer}
+    stackvalue: {integer}
+    cur: {integer}
+    gen: integer = 0
+end
+
+export function scratch(): Scratch
+    return Scratch(
+        clist = Threads(pcs = {}, caps = {}, mark = {}),
+        nlist = Threads(pcs = {}, caps = {}, mark = {}),
+        stackpc = {},
+        stackslot = {},
+        stackvalue = {},
+        cur = {}
+    )
+end
+
+local function reset(sc: Scratch, list: Threads): nil
+    sc.gen += 1
+    list.gen = sc.gen
+    list.n = 0
+end
+
+-- Adds the closure of `pc` at position `at` to `list`, with the captures in
+-- `sc.cur`.
+local function closure(
+    prog: Program,
+    sc: Scratch,
+    list: Threads,
+    entry: integer,
+    at: integer,
+    s: string,
+    slots: integer
+): nil
+    local op = prog.op
+    local a = prog.a
+    local b = prog.b
+    local mark = list.mark
+    local gen = list.gen
+    local stackpc = sc.stackpc
+    local stackslot = sc.stackslot
+    local stackvalue = sc.stackvalue
+    local cur = sc.cur
+    local depth: integer = 1
+    stackpc[1] = entry
+    stackslot[1] = 0
+    while depth > 0 do
+        local pc = stackpc[depth]
+        local slot = stackslot[depth]
+        depth -= 1
+        if slot > 0 then
+            cur[slot] = stackvalue[depth + 1]
+            continue
+        end
+        while true do
+            if mark[pc] == gen then
+                break
+            end
+            mark[pc] = gen
+            local kind = op[pc]
+            if kind == SPLIT then
+                depth += 1
+                stackpc[depth] = b[pc]
+                stackslot[depth] = 0
+                pc = a[pc]
+            elseif kind == SAVE then
+                local target = b[pc]
+                if target <= slots then
+                    depth += 1
+                    stackpc[depth] = 0
+                    stackslot[depth] = target
+                    stackvalue[depth] = cur[target]
+                    cur[target] = at
+                end
+                pc = a[pc]
+            elseif kind == EMPTY then
+                pc = a[pc]
+            elseif kind == LOOK then
+                if not looks.holds(b[pc], s, at) then
+                    break
+                end
+                pc = a[pc]
+            elseif kind == TRANS or kind == MATCH then
+                local n = list.n + 1
+                list.n = n
+                list.pcs[n] = pc
+                if slots > 0 then
+                    local caps = list.caps
+                    local base = (n - 1) * slots
+                    for k = 1, slots do
+                        caps[base + k] = cur[k]
+                    end
+                end
+                break
+            else
+                break
+            end
+        end
+    end
+end
+
+--- Searches `s` from position `start`, answering whether the program
+--- matches. With `slots` above zero the match's captures, positions or -1,
+--- land in `out[1..slots]`: the whole match is `out[1]` to `out[2]`, end
+--- exclusive. With `slots` zero the search stops at the first match it sees,
+--- which answers whether there is one and nothing else. A `filter` lets an
+--- unanchored search jump over bytes where no match can start whenever no
+--- thread is running, remembering what it learns of `s` in `cursor`.
+export function search(
+    prog: Program,
+    sc: Scratch,
+    s: string,
+    start: integer,
+    anchored: boolean,
+    slots: integer,
+    out: {integer},
+    account: Account?,
+    filter: Prefilter?,
+    cursor: Cursor?
+): boolean
+    local n = #s
+    local op = prog.op
+    local first = prog.first
+    local count = prog.count
+    local lo = prog.lo
+    local hi = prog.hi
+    local to = prog.to
+    local cur = sc.cur
+    local clist = sc.clist
+    local nlist = sc.nlist
+    reset(sc, clist)
+    local matched = false
+    local at = start
+    local pending: integer = 0
+    while true do
+        if filter ~= nil and cursor ~= nil and clist.n == 0 and not matched and not anchored then
+            local candidate = prefilter.find(filter, cursor, s, at)
+            if candidate == 0 then
+                break
+            end
+            at = candidate
+        end
+        if not matched and (not anchored or at == start) and text.boundary(s, at) then
+            for k = 1, slots do
+                cur[k] = -1
+            end
+            if slots > 0 then
+                cur[1] = at
+            end
+            closure(prog, sc, clist, prog.start, at, s, slots)
+        end
+        if clist.n == 0 then
+            if matched or anchored or at > n then
+                break
+            end
+            reset(sc, clist)
+            at += 1
+            continue
+        end
+        if account ~= nil then
+            pending += clist.n
+            if pending >= 4096 then
+                work.spend(account, pending)
+                pending = 0
+            end
+        end
+        reset(sc, nlist)
+        local byte = string.byte(s, at)
+        local caps = clist.caps
+        for index = 1, clist.n do
+            local pc = clist.pcs[index]
+            local kind = op[pc]
+            if kind == MATCH then
+                if slots == 0 then
+                    return true
+                end
+                local base = (index - 1) * slots
+                for k = 1, slots do
+                    out[k] = caps[base + k]
+                end
+                out[2] = at
+                matched = true
+                break
+            elseif byte ~= nil then
+                local position = first[pc]
+                local last = position + count[pc] - 1
+                local target: integer = 0
+                while position <= last do
+                    if byte <= hi[position] then
+                        if byte >= lo[position] then
+                            target = to[position]
+                        end
+                        break
+                    end
+                    position += 1
+                end
+                if target ~= 0 then
+                    if slots > 0 then
+                        local base = (index - 1) * slots
+                        for k = 1, slots do
+                            cur[k] = caps[base + k]
+                        end
+                    end
+                    closure(prog, sc, nlist, target, at + 1, s, slots)
+                end
+            end
+        end
+        clist, nlist = nlist, clist
+        if at > n then
+            break
+        end
+        at += 1
+    end
+    sc.clist = clist
+    sc.nlist = nlist
+    if account ~= nil and pending > 0 then
+        work.spend(account, pending)
+    end
+
+    return matched
+end

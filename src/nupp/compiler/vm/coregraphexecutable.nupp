@@ -2,14 +2,15 @@ module nupp.compiler.vm.coregraphexecutable
 
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
+local extents = require("nupp.compiler.vm.coregraphextent")
 local copies = require("nupp.compiler.vm.graphcopies")
 local bytecode = require("nupp.compiler.vm.corebytecode")
-local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
-local objectsignatures = require("nupp.compiler.vm.objectsignatures")
+const {type Entry as TypedEntry} = require("nupp.compiler.vm.typedentries")
+local typedentries = require("nupp.compiler.vm.typedentries")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
@@ -20,7 +21,6 @@ local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
 local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 local issued = metatable.weak("k")
-local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
 local DATA_ARRAY_OPS: {string} = {"DataNew", "DataPut", "DataGet"}
@@ -38,7 +38,8 @@ const CLIBRARY: {
     ["nupp.runtime.luaos"] = true,
     ["nupp.runtime.luaprocess"] = true,
     ["nupp.runtime.luastreams"] = true,
-    ["nupp.runtime.luatime"] = true
+    ["nupp.runtime.luatime"] = true,
+    ["nupp.runtime.stringhelpers"] = true
 }
 
 local function need(ok: any, message: string): any
@@ -550,128 +551,6 @@ local function typedRegisters(g: any, class: {[integer]: string}): Registers?
     return out
 end
 
--- What a function's typed entry takes and gives, a class each: `i`, `f` or
--- `v` (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns). `objects`
--- says which of them are typed objects, when any is
--- (nupp.compiler.vm.objectsignatures).
-local type TypedEntry = {
-    params: {string},
-    result: string,
-    objects: typedrecords.Signature?
-}
-
--- Where ENTER's word says which value parameters are objects, and how many it can.
-const OBJECT_PARAMETERS_SHIFT = 51
-const OBJECT_PARAMETERS = 13
-
--- Whether `g` lands its calls' errors, which keeps it untyped (`derive`).
-local function landsErrors(g: any): boolean
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            if op == "Destroy"
-                or op == "LibCall" and corelibrary.split(block.args[at][1]) == corelibrary.id("LANDED")
-            then
-                return true
-            end
-        end
-    end
-
-    return false
-end
-
--- The typed entry of `g`, whose typed values are `class` and whose signature takes
--- parameters of `kinds`, or nil when only today's calls enter it: it lands errors
--- (`derive`), returns other than one value, or takes a value whose kind each of
--- today's calls checks. One that types nothing takes and gives values alone.
-local function typedEntry(g: any, kinds: {string}, class: {[integer]: string}): TypedEntry?
-    if #kinds ~= g.nparams or landsErrors(g) then
-        return nil
-    end
-    local result: string? = nil
-    for _, block in ipairs(g.blocks) do
-        local term = block.term
-        if term.kind == "return" then
-            if term.spread or term.value == nil or term.values and #term.values ~= 1 then
-                return nil
-            end
-            local returned = class[term.value] or "v"
-            result = (result == nil or result == returned) and returned or "v"
-        end
-    end
-    if result == nil then
-        return nil
-    end
-    local params: {string} = {}
-    for index = 1, g.nparams as integer do
-        params[index] = class[index] or "v"
-        if params[index] == "v" and kinds[index] ~= "value" then
-            return nil
-        end
-    end
-
-    return {params = params, result = result as string}
-end
-
--- The word ENTER gives `entry` in: a byte for how many parameters are values,
--- integers, floats and vectors, then one result and its class
--- (nupp.runtime.core.frames.FunctionInfo). An object result adds a flag and its
--- reference and raw words, and each object among the first value parameters a flag
--- (nupp.runtime.core.objectadmission); the function's pool gives their sizes and
--- names their fields.
-local function signatureWord(entry: TypedEntry): integer
-    local result: integer = entry.result == "i" and 1 or entry.result == "f" and 2 or 0
-    local word: integer = (1 | result << 4) << 32
-    local objects = entry.objects
-    local flag: integer = 1 << OBJECT_PARAMETERS_SHIFT
-    for index, class in ipairs(entry.params) do
-        word += class == "i" and 1 << 8 or class == "f" and 1 << 16 or 1
-        if class == "v" then
-            if objects ~= nil and objects.params[index] ~= nil then
-                word |= flag
-            end
-            flag = flag << 1
-        end
-    end
-    local object = objects ~= nil and objects.result or nil
-    if object ~= nil then
-        word |= 1 << 40 | object.refs << 41 | object.raws << 46
-    end
-
-    return word
-end
-
--- The typed entry invoke `term` calls from a function whose typed values are
--- `class`, when its callee has one of `entries` its arguments fit as they are; any
--- other call is today's.
-local function calleeEntry(
-    catalog: any,
-    entries: {[integer]: TypedEntry},
-    class: {[integer]: string},
-    term: any
-): TypedEntry?
-    local contract = catalog.contracts[term.contract + 1]
-    if term.spread
-        or term.open
-        or term.results and #term.results ~= 1
-        or contract.protected
-        or contract.handled
-        or contract.target == catalog.schema.absent
-    then
-        return nil
-    end
-    local entry = entries[contract.target as integer]
-    if entry == nil or #entry.params ~= #term.args then
-        return nil
-    end
-    for index, wanted in ipairs(entry.params) do
-        if wanted ~= "v" and class[term.args[index]] ~= wanted then
-            return nil
-        end
-    end
-
-    return entry
-end
-
 -- Where a call puts an object result, by the class its caller holds it in, as
 -- `CALLT` names it (nupp.runtime.core.frames.RESULT_HEAP and on).
 const DESTINATIONS: {[string]: integer} = {gc = 0, frame = 1, region = 2, result = 3}
@@ -947,7 +826,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- The typed entry the call that ends `block` takes, if any: one that gives or takes
     -- objects only where this body's plan has them all.
     local function typedCallee(block: any): TypedEntry?
-        local entry = typedValues and calleeEntry(catalog, entries, typedClass, block.term) or nil
+        local entry = typedValues and typedentries.called(catalog, entries, typedClass, block.term) or nil
         if entry ~= nil and (entry as TypedEntry).objects ~= nil and not typedPlan.taken[block.id] then
             return nil
         end
@@ -962,7 +841,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     for _, block in ipairs(g.blocks) do
         local entry = typedValues
             and block.term.kind == "invoke"
-            and calleeEntry(catalog, entries, typedClass, block.term)
+            and typedentries.called(catalog, entries, typedClass, block.term)
             or nil
         if entry ~= nil then
             local ints: integer, floats: integer = 0, 0
@@ -986,15 +865,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- What its typed instructions name, beside today's constants.
     local pool: {sections.Entry} = {}
     if signature ~= nil then
-        if signature.result ~= nil then
-            sections.passed(pool, signature.result.fields, signature.result.refs, signature.result.raws)
-        end
-        for index = 1, g.nparams as integer do
-            local object = signature.params[index]
-            if object ~= nil then
-                sections.passed(pool, object.fields, object.refs, object.raws)
-            end
-        end
+        typedentries.name(pool, signature, g.nparams as integer)
     end
 
     local function integerConstant(value: integer): integer
@@ -1797,7 +1668,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if frameAt ~= nil then
         instructions[
             frameAt as integer
-        ] = {"ENTER", intCount, floatCount, 0, entryAt, own ~= nil and signatureWord(own as TypedEntry) or 0}
+        ] = {"ENTER", intCount, floatCount, 0, entryAt, own ~= nil and typedentries.word(own as TypedEntry) or 0}
     end
     -- The encoder checks the final operands after the branch fixups.
     local encoded = {}
@@ -1854,189 +1725,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     }
 end
 
--- Frames a recursive program may nest: a call past them raises Lua's "stack
--- overflow". The guest catalog admits this bound (guestcatalog.depthbound),
--- and the entry's frame pool is sized for it.
-export const depthbound = 200000
-
--- The deepest stack of frames `successors` admits when no function is on it
--- twice: the longest path through its strongly connected components, each
--- weighing the functions in it (the nodes up to `functions`; a later node is
--- a junction that holds no frame). A stack within a component holds each of
--- its functions once at most, so this bounds every non-recursive stack.
-local function deepest(functions: integer, successors: {{integer}}): integer
-    local order, low, held, component, longest = {}, {}, {}, {}, {}
-    local stack: {integer} = {}
-    local visited: integer, components: integer, result: integer = 0, 0, 0
-    for root = 1, #successors do
-        if order[root] == nil then
-            visited += 1
-            order[root], low[root], held[root] = visited, visited, true
-            stack[#stack + 1] = root
-            local work: {{integer}} = {{root, 1}}
-            while #work > 0 do
-                local top = work[#work]
-                local node, at = top[1], top[2]
-                local edges = successors[node]
-                if at <= #edges then
-                    top[2] = at + 1
-                    local next = edges[at]
-                    if order[next] == nil then
-                        visited += 1
-                        order[next], low[next], held[next] = visited, visited, true
-                        stack[#stack + 1] = next
-                        work[#work + 1] = {next, 1}
-                    elseif held[next] then
-                        low[node] = math.min(low[node], order[next])
-                    end
-                else
-                    work[#work] = nil
-                    if #work > 0 then
-                        local parent = work[#work][1]
-                        low[parent] = math.min(low[parent], low[node])
-                    end
-                    if low[node] == order[node] then
-                        -- Every component it reaches outside itself is done.
-                        components += 1
-                        local members: {integer} = {}
-                        repeat
-                            local member = stack[#stack]
-                            stack[#stack] = nil
-                            held[member] = nil
-                            component[member] = components
-                            members[#members + 1] = member
-                        until member == node
-                        local weight: integer, below: integer = 0, 0
-                        for _, member in ipairs(members) do
-                            if member <= functions then
-                                weight += 1
-                            end
-                            for _, next in ipairs(successors[member]) do
-                                if component[next] ~= components then
-                                    below = math.max(below, longest[component[next]])
-                                end
-                            end
-                        end
-                        longest[components] = weight + below
-                        result = math.max(result, weight + below)
-                    end
-                end
-            end
-        end
-    end
-
-    return result
-end
-
--- What a program's executable functions admit together, from `semantic`'s
--- schema and modules: their instruction total, the instances each module's
--- initializer creates, and how deep frames nest. Calls and requires name
--- functions by their program ids.
-export function bound(functions: {any}, semantic: any): any
-    local version, absent = semantic.schema.version as integer, semantic.schema.absent
-    local total: integer = 0
-    for _, fn in ipairs(functions) do
-        total += fn.instructionCount as integer
-        need(total <= bounds.instructions, "complete executable instruction budget exceeded")
-    end
-    local extents, visiting = {}, {}
-    local recursive = false
-
-    -- v7 creates no instances (its closures are heap objects), so a cycle only
-    -- deepens frames, which the entry bounds with depthbound.
-    local function extent(index: integer): any
-        if extents[index] then
-            return extents[index]
-        end
-        if visiting[index] then
-            need(version >= 7, "recursive executable call graph")
-            recursive = true
-            return {instances = 0, depth = 1}
-        end
-        visiting[index] = true
-        local fn = functions[index]
-        local instances, depth = fn.closureCount, 1
-        -- So does a metamethod an access may call.
-        if fn.metaCalls then
-            recursive = true
-        end
-        for _, call in ipairs(fn.calls) do
-            -- A dynamic call's callee is unknown: bound its depth like recursion.
-            if call.target == absent then
-                recursive = true
-            else
-                local child = extent((call.target as integer) + 1)
-                need(not call.inLoop or child.instances == 0, "call in a loop creates unbounded instances")
-                instances += child.instances
-                depth = math.max(depth, child.depth + 1)
-                need(instances <= 1048576, "entry instance budget exceeded")
-            end
-        end
-        extents[index] = {instances = instances, depth = depth}
-        visiting[index] = nil
-
-        return extents[index]
-    end
-
-    for index = 1, #functions do
-        extent(index)
-    end
-    local initializers, capacity, creations = {}, 1, 0
-    for index, module in ipairs(semantic.modules) do
-        local owner = module.chunk
-        local reach = extents[owner + 1]
-        initializers[index] = owner
-        capacity = math.max(capacity, reach.instances)
-        creations += reach.instances
-        need(creations <= 1048576, "module instance budget exceeded")
-    end
-    -- Frames nest through static calls and, from v8, through requires: a
-    -- module's chunk runs as a call from its first requirer, and a `require`
-    -- of a computed name may start any module (through the junction past the
-    -- functions). A chunk runs once, so a require cycle nests no further than
-    -- its members; before v8 each chunk is its own entry.
-    local successors: {{integer}} = {}
-    local junction = #functions + 1
-    local chunks: {integer} = {}
-    for _, module in ipairs(semantic.modules) do
-        chunks[#chunks + 1] = (module.chunk as integer) + 1
-    end
-    for index, fn in ipairs(functions) do
-        local edges: {integer} = {}
-        for _, call in ipairs(fn.calls) do
-            if call.target ~= absent then
-                edges[#edges + 1] = (call.target as integer) + 1
-            end
-        end
-        if version >= 8 then
-            for _, target in ipairs(fn.requires) do
-                edges[#edges + 1] = (target as integer) + 1
-            end
-            if fn.anyModule then
-                edges[#edges + 1] = junction
-            end
-        end
-        successors[index] = edges
-    end
-    successors[junction] = chunks
-    local depth = math.max(deepest(#functions, successors), 1)
-    if recursive then
-        depth = math.max(depth, depthbound)
-    end
-
-    return {
-        instructionCount = total,
-        initializers = initializers,
-        instanceCapacity = capacity,
-        instanceCreations = creations,
-        frameDepth = depth
-    }
-end
-
 -- The executable whose functions are `functions`, issued from semantic
 -- tables `semantic` (its schema, entry, modules, catalog and signatures).
 local function assemble(semantic: any, functions: {any}): any
-    local extent = bound(functions, semantic)
+    local extent = extents.bound(functions, semantic)
 
     return {
         version = semantic.schema.version >= 3 and semantic.schema.version or 1,
@@ -2077,97 +1769,6 @@ end
 --- NUPP_CORE_TYPED=1 in the environment.
 export function typedRequested(): boolean
     return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
-end
-
--- The parameters of `entry` its signature can say are objects.
-local function objectParameters(entry: TypedEntry?): {[integer]: boolean}
-    local out: {[integer]: boolean} = {}
-    local found: integer = 0
-    for index, class in ipairs(entry ~= nil and entry.params or {}) do
-        if class == "v" and found < OBJECT_PARAMETERS then
-            out[index] = true
-            found += 1
-        end
-    end
-
-    return out
-end
-
--- Gives each function of `entries` the typed objects it gives and takes, and each of
--- `typings` those its calls' functions do. An entry that types nothing goes, unless it
--- has one.
-local function placeObjects(normalized: any, typings: {any}, entries: {[integer]: TypedEntry}): nil
-    local candidates: {[integer]: objectsignatures.Candidate} = {}
-    for index, g in ipairs(normalized.graphs) do
-        local typing = typings[index]
-        local calls: {[integer]: integer} = {}
-        if typing.objects then
-            for _, block in ipairs(g.blocks) do
-                if block.term.kind == "invoke"
-                    and calleeEntry(normalized, entries, typing.classes, block.term) ~= nil
-                then
-                    calls[block.id] = normalized.contracts[block.term.contract + 1].target
-                end
-            end
-        end
-        local entry = entries[g.programOwner as integer]
-        candidates[
-            g.programOwner as integer
-        ] = objectsignatures.Candidate(
-            read = typing.read,
-            constructions = typing.constructions,
-            entered = typing.objects and entry ~= nil,
-            values = objectParameters(entry),
-            calls = calls
-        )
-    end
-    local signatures = objectsignatures.find(candidates)
-    for index, g in ipairs(normalized.graphs) do
-        local owner = g.programOwner as integer
-        local entry = entries[owner]
-        if entry ~= nil then
-            entry.objects = signatures[owner]
-            if entry.objects == nil and next(typings[index].classes) == nil then
-                entries[owner] = nil
-            end
-        end
-        for block, callee in pairs(assert(candidates[owner]).calls) do
-            typings[index].callees[block] = signatures[callee]
-        end
-    end
-end
-
--- Numbers the calls of `functions` in order, as a program's call sites are. One whose
--- function has two bodies is in both. Answers what each was numbered in the graphs,
--- or nil when none moved.
-local function renumberCalls(functions: {any}): {integer}?
-    local origins: {integer} = {}
-    local moved = false
-    for _, fn in ipairs(functions) do
-        for _, call in ipairs(fn.calls) do
-            local id = #origins
-            origins[id + 1] = call.contract
-            moved = moved or call.contract ~= id
-            call.contract = id
-        end
-    end
-    need(#origins <= bounds.calls, "program call budget exceeded")
-
-    return moved and origins or nil
-end
-
--- The rows of `diagnostics`, one for each call the graphs hold, as `origins` numbers
--- the calls emitted.
-local function renumbered(diagnostics: {any}, origins: {integer}?): {any}
-    if origins == nil then
-        return diagnostics
-    end
-    local rows: {any} = {}
-    for index, origin in ipairs(origins as {integer}) do
-        rows[index] = diagnostics[origin + 1]
-    end
-
-    return rows
 end
 
 local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?, listed: boolean?): any
@@ -2217,9 +1818,9 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 entries = entries,
                 read = typedrecords.reader(g, immediateOperands),
                 callees = {},
-                objects = fits and not landsErrors(g)
+                objects = fits and not typedentries.landsErrors(g)
             }
-            local entry = typedEntry(
+            local entry = typedentries.entryOf(
                 g,
                 normalized.signatures[normalized.catalog[(g.programOwner as integer) + 1].signature + 1].params,
                 classes
@@ -2228,13 +1829,13 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 entries[g.programOwner as integer] = entry as TypedEntry
             end
         end
-        placeObjects(normalized, typings, entries)
+        typedentries.place(normalized, typings, entries)
     end
     for index, g in ipairs(normalized.graphs) do
         functions[index] = derive(g, normalized, target, typings[index])
     end
     local result = assemble(normalized, functions)
-    result.callOrigins = renumberCalls(functions)
+    result.callOrigins = extents.numberCalls(functions)
 
     return result
 end
@@ -2321,7 +1922,7 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?, l
     -- debug.getinfo the names calls give the functions they call.
     if chunk == true or diagnosed(diagnostics, normalized.graphs) then
         need(normalized.schema.version == 8, "argument diagnostics require checked source profile 8")
-        result.diagnostics = renumbered(diagnostics, result.callOrigins)
+        result.diagnostics = extents.renumbered(diagnostics, result.callOrigins)
     end
     issued[result] = {compiled = compiled, version = version, snapshot = copy(result)}
 
@@ -2352,7 +1953,7 @@ export function validate(result: any): nil
     need(same(normalized, state.snapshot.semantic), "checked catalog changed")
     if state.snapshot.diagnostics then
         need(
-            same(renumbered(diagnostics, result.callOrigins), state.snapshot.diagnostics),
+            same(extents.renumbered(diagnostics, result.callOrigins), state.snapshot.diagnostics),
             "checked call diagnostics changed"
         )
     end

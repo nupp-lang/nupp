@@ -161,50 +161,46 @@ end
 -- value), and the offset of its frame layout table, a word for each of
 -- nupp.core.bytecode.layout's; a zero offset for none.
 export const TYPED_HEADER_WORDS: uint64 = 3ULL
-export const TYPED_BYTES: uint64 = 0ULL
-export const TYPED_CSIGS: uint64 = 1ULL
+const TYPED_BYTES: uint64 = 0ULL
+const TYPED_CSIGS: uint64 = 1ULL
 export const TYPED_TYPES: uint64 = 2ULL
-export const CSIG_WORDS: uint64 = 4ULL
-export const CSIG_DESCRIPTOR: uint64 = 0ULL
-export const CSIG_PARAMETERS: uint64 = 1ULL
-export const CSIG_RESULTS: uint64 = 2ULL
-export const CSIG_CLASSES: uint64 = 3ULL
+const CSIG_WORDS: uint64 = 4ULL
+const CSIG_DESCRIPTOR: uint64 = 0ULL
+const CSIG_PARAMETERS: uint64 = 1ULL
+const CSIG_RESULTS: uint64 = 2ULL
+const CSIG_CLASSES: uint64 = 3ULL
 export const TYPE_WORDS: uint64 = 3ULL
-export const TYPE_KIND: uint64 = 0ULL
-export const TYPE_DIGEST: uint64 = 1ULL
+const TYPE_KIND: uint64 = 0ULL
+const TYPE_DIGEST: uint64 = 1ULL
 export const TYPE_SYMBOL: uint64 = 2ULL
 export const TYPED_ROW_WORDS: uint64 = 3ULL
 export const TYPED_POOL: uint64 = 0ULL
 export const TYPED_POOL_COUNT: uint64 = 1ULL
-export const TYPED_LAYOUT: uint64 = 2ULL
+const TYPED_LAYOUT: uint64 = 2ULL
 export const POOL_ENTRY_WORDS: uint64 = 2ULL
 
 -- A register class's code in a C signature's classes: `v`, `i`, `f`, `x`.
-export const CLASS_LAST: uint64 = 4ULL
--- A pool entry's kind (nupp.core.bytecode.pool.KINDS): i64, f64, string,
--- type, function, csig.
+const CLASS_LAST: uint64 = 4ULL
+-- A pool entry's kind (nupp.core.bytecode.pool.KINDS), from 1: i64, f64,
+-- string, type, function, csig. The ones checked by name are here.
 export const POOL_I64: uint64 = 1ULL
-export const POOL_F64: uint64 = 2ULL
-export const POOL_STRING: uint64 = 3ULL
+const POOL_STRING: uint64 = 3ULL
 export const POOL_TYPE: uint64 = 4ULL
-export const POOL_FUNCTION: uint64 = 5ULL
-export const POOL_CSIG: uint64 = 6ULL
--- A type row's kind: today's heap kinds for the builtin references, then
--- record and struct.
-export const TYPE_STRING: uint64 = 1ULL
-export const TYPE_TABLE: uint64 = 2ULL
+const POOL_FUNCTION: uint64 = 5ULL
+const POOL_CSIG: uint64 = 6ULL
+-- A type row's kind, from 1: string, table, function, thread and storage,
+-- today's heap kinds, then record and struct. Only those named here are
+-- checked by name.
 export const TYPE_FUNCTION: uint64 = 3ULL
-export const TYPE_THREAD: uint64 = 4ULL
-export const TYPE_STORAGE: uint64 = 5ULL
 export const TYPE_RECORD: uint64 = 6ULL
-export const TYPE_STRUCT: uint64 = 7ULL
+const TYPE_STRUCT: uint64 = 7ULL
 -- A layout's slot kinds (nupp.core.bytecode.layout.KINDS) and cleanup kinds
 -- (CLEANUPS), by code; the kinds pack four to a word, a byte each.
-export const LAYOUT_KIND_LAST: uint64 = 9ULL
-export const LAYOUT_KINDS_PER_WORD: uint64 = 4ULL
-export const LAYOUT_BITS_PER_WORD: uint64 = 32ULL
-export const CLEANUP_DEFER: uint64 = 1ULL
-export const CLEANUP_AFFINE: uint64 = 2ULL
+const LAYOUT_KIND_LAST: uint64 = 9ULL
+const LAYOUT_KINDS_PER_WORD: uint64 = 4ULL
+const LAYOUT_BITS_PER_WORD: uint64 = 32ULL
+const CLEANUP_DEFER: uint64 = 1ULL
+const CLEANUP_AFFINE: uint64 = 2ULL
 
 export struct CallDiagnostic
     -- Format 3 stores a boolean; format 4 also carries CALL_TAIL.
@@ -343,7 +339,7 @@ export const signaturebound: uint64 = 65536ULL
 export const modulebound: uint64 = 65536ULL
 export const callbound: uint64 = 16777216ULL
 export const instructionbound: uint64 = 16777216ULL
--- The frames a recursive program may nest (coregraphexecutable.depthbound),
+-- The frames a recursive program may nest (coregraphextent.depthbound),
 -- past which a call raises "stack overflow". A program that does not recurse
 -- holds each function on its stack at most once, so its depth is at most its
 -- owner count.
@@ -1202,7 +1198,7 @@ end
 
 -- The typed block of the validated artifact at `d`, or zero when it carries
 -- none.
-export function descriptorTyped(d: voidptr): uint64
+local function descriptorTyped(d: voidptr): uint64
     if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
         or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV5>()
     then
@@ -1250,39 +1246,24 @@ export function typedRows(c: voidptr): uint64
     return descriptorTypedRows(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
 end
 
--- Word `part` (TYPED_POOL, TYPED_POOL_COUNT or TYPED_LAYOUT) of function
--- `id`'s typed row, its offsets from `base(c, id)`. 0 when the program
--- carries no typed rows.
-export function typedWord(c: voidptr, id: uint64, part: uint64): uint64
+-- The address of entry `index` of function `id`'s typed pool, whose words
+-- are its kind and its value, or zero past the pool's end.
+export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
     local rows = typedRows(c)
     if rows == 0ULL then
         return 0ULL
     end
-
-    return native.load64(native.pointer(rows), native.index((id * TYPED_ROW_WORDS + part) * 8ULL))
-end
-
--- The address of entry `index` of function `id`'s typed pool, whose words
--- are its kind and its value, or zero past the pool's end.
-export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
-    if index >= typedWord(c, id, TYPED_POOL_COUNT) then
+    local row = native.offset(native.pointer(rows), native.index(id * TYPED_ROW_WORDS * 8ULL))
+    if index >= native.load64(row, native.index(TYPED_POOL_COUNT * 8ULL)) then
         return 0ULL
     end
 
-    return base(c, id) + typedWord(c, id, TYPED_POOL) + index * POOL_ENTRY_WORDS * 8ULL
-end
-
--- The address of the C signature row a typed pool entry of function `id`
--- names by `csig`. Its table is the one of the artifact that holds the
--- function, so a loaded chunk's ids are its own.
-export function csigRow(c: voidptr, id: uint64, csig: uint64): uint64
-    local block = descriptorTyped(native.pointer(base(c, id)))
-
-    return block + (TYPED_HEADER_WORDS + csig * CSIG_WORDS) * 8ULL
+    return base(c, id) + native.load64(row, native.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
 end
 
 -- The address of the type row a typed pool entry of function `id` names by
--- `typeId`, in the same artifact's table.
+-- `typeId`. Its table is the one of the artifact that holds the function, so a
+-- loaded chunk's ids are its own.
 export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
     local block = descriptorTyped(native.pointer(base(c, id)))
     local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))

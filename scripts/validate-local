@@ -120,7 +120,7 @@ local core = has("core") or has("everything") or has("unclassified")
 for _, platform in ipairs(composer.platforms) do
     if platform.key ~= "macos" then
         local legs = groups and composer.changedSuites(platform, suites, groups)
-            or composer.compose(platform, false, core, false)
+            or composer.compose(platform, false, core)
         print(('{"%s":%s}'):format(platform.key, composer.encode(legs)))
     end
 end
@@ -146,7 +146,7 @@ jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
 if $plan; then cat "$work/plan"; exit; fi
 [[ $(git rev-parse HEAD) == "$candidate" && -z $(git status --porcelain) ]] || unavailable "expected a clean candidate"
 git diff --check "$base" "$candidate"
-for check in required-ci merge-suite-timings stage-leg-caches windows-current-compiler trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
+for check in required-ci merge-suite-timings trunk-compiler-keys lens-gate; do
     script=".github/scripts/test-$check"
     found=false
     for interpreter in sh lua mjs py; do
@@ -462,7 +462,7 @@ worker() {
     # Match the merge group for the candidate and the test-strength base.
     # Fixpoint rebuilds the compiler separately. Windows runs its tests
     # with the compiler lowered a second time.
-    export CI=true NUPP_CI_PR_PROFILE=false
+    export CI=true
     case "$target" in
         *-pc-windows-*) export NUPP_CORE_SECOND_STAGE=1 ;;
         *) export NUPP_CORE_SECOND_STAGE=0 ;;

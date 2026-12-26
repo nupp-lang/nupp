@@ -73,15 +73,20 @@ local CANCEL: any = {}
 local cancellation = taskCancellation.create
 local iscancelled = taskCancellation.is
 
-local FailureMT: any = {}
+--- A failure with the cleanups that failed after it.
+local record Failure
+    primary: any
+    suppressed: {any}
+    suppressedCount: integer
 
-FailureMT.__tostring = function(value: any): string
-    local text = tostring(value.primary)
-    for index = 1, value.suppressedCount do
-        text = text .. "\ncleanup: " .. tostring(value.suppressed[index])
+    function __tostring(self): string
+        local text = tostring(self.primary)
+        for index = 1, self.suppressedCount do
+            text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
+        end
+
+        return text
     end
-
-    return text
 end
 
 local function withFailures(primary: any, suppressed: {any}, count: integer): any
@@ -89,7 +94,7 @@ local function withFailures(primary: any, suppressed: {any}, count: integer): an
         return primary
     end
 
-    return metatable.set({primary = primary, suppressed = suppressed, suppressedCount = count}, FailureMT)
+    return Failure(primary = primary, suppressed = suppressed, suppressedCount = count)
 end
 
 ----------------------------------------------------------------------------
@@ -1208,29 +1213,31 @@ local function workerScopeOf(scope: any): any
 end
 
 -- The handle `work` answers: a child's vocabulary over a worker task.
-local WorkMethods: any = {}
-local WorkMT: any = {__index = WorkMethods}
+local record WorkHandle
+    scope: any
+    task: any
+end
 
-WorkMethods.isdone = function(handle: any): boolean
+function WorkHandle.isdone(handle: any): boolean
     return handle.task:isdone()
 end
 
-WorkMethods.status = function(handle: any): string
+function WorkHandle.status(handle: any): string
     return handle.task:status()
 end
 
-WorkMethods.inspect = function(handle: any): inspection.TaskSnapshot
+function WorkHandle.inspect(handle: any): inspection.TaskSnapshot
     const view = handle.task:inspect() as inspection.TaskSnapshot
     view.scope = inspection.identify(handle.scope)
 
     return view
 end
 
-WorkMethods.cancel = function(handle: any, reason: any): boolean
+function WorkHandle.cancel(handle: any, reason: any): boolean
     return handle.task:cancel(reason)
 end
 
-WorkMethods.await = function(handle: any): ...any
+function WorkHandle.await(handle: any): ...any
     local status, values, count, problem = workersProvider().settle(handle.task)
     if status == "failed" or status == "cancelled" then
         error(problem, 0)
@@ -1287,7 +1294,7 @@ local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): a
         lendSlot(scope, lender)
     end
 
-    return metatable.set({scope = scope, task = task}, WorkMT)
+    return WorkHandle(scope = scope, task = task)
 end
 
 -- A failed start cleans up the owners among its arguments, which the

@@ -44,7 +44,6 @@ export const RULE_CLASS_SHIFT: uint64 = 16ULL
 export const RULE_RAW: uint64 = 16777216ULL
 export const RULE_DEFINES_SHIFT: uint64 = 32ULL
 export const RULE_INTEGERS_SHIFT: uint64 = 40ULL
-export const RULE_PLAIN: uint64 = 1ULL
 export const RULE_STAGED: uint64 = 2ULL
 export const RULE_WINDOW: uint64 = 3ULL
 export const RULE_ARRAY: uint64 = 4ULL

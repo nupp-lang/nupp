@@ -62,15 +62,206 @@ where a string lives.
 
 ### Caller-chosen storage
 
-A function whose result is fresh takes a hidden destination: the caller's
-frame, a region or the collected heap. The caller passes the class its own
-proof admits for the result, and the callee's allocations that reach only the
-result go there. A callee compiled once serves every destination. Tier 2's
-[`opt-result-destinations`](optimizing-tier.md#tasks) writes into the same
-destination without the copy.
+This extends [typed calls](core-interpreter.md#design).
+
+A call says where its result goes, in unused bits of `CALLT`. The callee
+allocates its result there with a new opcode, `NEW.RESULT`. Each task gets a
+second values data stack, so a result can outlive the callee's temporaries
+without being copied.
+
+#### The problem
+
+`NEW.FRAME` pushes onto the values data stack, and a return pops that stack to
+the mark taken at the call. A result pushed there disappears with the callee.
+Keeping it would also keep every temporary above and below it until the caller
+returns.
+
+#### Two values stacks
+
+Each task has two values data stacks, 0 and 1, reserved on first use like
+today's. Every frame uses one of them for its own objects: its **own stack**. A
+caller that wants a result in its frame calls with the callee on the other
+stack. The callee's temporaries go on its own stack and are popped at its
+return. Its results go on the caller's stack, which its return never touches.
+
+| Frame | Own stack | Its result goes to |
+| --- | --- | --- |
+| `a` | 0 | the collected heap |
+| `b`, called by `a` for a frame result | 1 | stack 0, in `a`'s storage |
+| `c`, called by `b` for a frame result | 0 | stack 1, in `b`'s storage |
+
+`c`'s temporaries sit on stack 0 above the part of `b`'s result built so far,
+and they are gone before `b` runs again. So two stacks are enough at any depth.
+
+#### The call
+
+`CALLT` uses only the low byte of `d`. The next four bits say where the result
+goes:
+
+| Code | Result goes to | Callee's own stack | Callee's result storage |
+| --- | --- | --- | --- |
+| 0 | The collected heap | The caller's | Heap |
+| 1 | The caller's frame | The other one | The caller's stack, class frame |
+| 2 | The caller's open region | The other one | The caller's stack, class region |
+| 3 | Wherever the caller's own result goes | The caller's | The caller's own result storage |
+
+- **Code 3 is safe.** The caller's own stack is never the one its result goes
+  to, so the callee can share it.
+- **One code covers every result of the call.** When the results need different
+  classes, the call uses the one that lives longest.
+- **Every other call is code 0.** Boxed calls, `pcall`, a coroutine's start, and
+  calls through a function value or an interface behave as they do today.
+
+Only the `CALLT` handler and what it calls decode `d`.
+
+**The signature names the object.** A function that answers a fresh record, or takes
+one as an argument, has a second body for typed calls, and its `ENTER` and typed pool
+say which values are objects and what fields each has
+([objects in a signature](core-interpreter.md#objects-in-a-signature)). A reload
+compares them, so it refuses a body that changed whether its result is an object or
+what the object holds.
+
+#### The frame
+
+`prepareTyped` works out the callee's two stacks and keeps them in
+`Frame.dataMark`, so a frame stays the same size:
+
+| Bits | Holds |
+| --- | --- |
+| 0 to 22 | Depth of the own stack at the call, in 16-byte units |
+| 23 to 45 | Depth of the raw stack at the call, in 16-byte units |
+| 46 | Own stack, 0 or 1 |
+| 47 to 48 | Result storage: 0 heap, 1 frame, 2 region |
+| 49 | The stack the result storage is on |
+
+A 64 MiB stack needs 23 bits, since a full one is 2^22 units deep. A mark of
+zero still means what it does today: stack 0, empty, with results on the heap.
+
+A return pops the own stack and the raw stack. An unwind already drops one frame
+at a time and pops to each one's mark, so it does the same. When a task ends,
+both values stacks go back to empty.
+
+#### The callee
+
+`NEW.RESULT a b c d` takes the operands of `NEW.GC`. It reads the frame's result
+storage, then does what `NEW.FRAME`, `NEW.REGION` or `NEW.GC` does. It can
+collect, so its opcode family is declared as allocating and it is a safepoint.
+Collections' backing stores grow the same way,
+into the storage their collection is in.
+
+The lowering uses it for an allocation that leaves the body only by being
+returned, or by being stored in another object that does. An allocation that
+could leave any other way is `NEW.GC`. One that stays is `NEW.FRAME`.
+
+`NEW.FRAME` and `REGION.OPEN` push on the frame's own stack rather than always
+on stack 0. Frame arrays do the same: `dataarrayaccess.nupp` reserves and pops
+on the frame's own stack. The array an element access reads may be the caller's,
+on the other stack, so the access finds the stack by the address, which lies in
+one of the two reservations.
+
+The raw stack stays shared and is popped at every return, so nothing on it can
+be part of a result. An allocation that needs it and leaves the body in the
+result is `NEW.GC`.
+
+A result called for with code 1 while the caller has a region open lands inside
+the region's extent. `closeRegion` keeps it, as it keeps the caller's own frame
+objects there, and pops only what lies above the last of them.
+
+#### Suspension and snapshots
+
+Both values stacks belong to the task, as its frames do. A coroutine that yields
+inside a callee with a frame result keeps the callee's temporaries on one stack
+and the partial result on the other. Nothing is popped or moved while it is
+parked, and it resumes with the same marks in the same frames. Another task
+pushes only on its own stacks. A coroutine's start is code 0, so no result
+crosses from one task's stacks to another's.
+
+The collector traces both stacks of a parked task. A coroutine that is cancelled
+unwinds frame by frame, and one that is dropped frees both stacks with it. A
+snapshot saves both stacks and each frame's mark, and a restore rebuilds each
+stack at its saved depth and relocates references into either one. That is a new
+version of the task format (`datasnapshot.nupp`). A restore refuses a mark whose
+depth is past the stack it names, or whose frame would share its own stack with
+its result.
+
+#### In tier 2
+
+- **An inlined callee still switches stacks.** Its temporaries go on the stack
+  its result isn't on, and are popped where the callee would have returned. On
+  one stack they would sit above the caller's result and could not be freed
+  early.
+- **An exit rebuilds each inlined frame's mark.** A mark is the two depths at
+  the logical call plus the call's code and the caller's own stack. The code and
+  the stacks are known from the inlining, or read from the outermost frame's
+  mark, so the exit record carries only the depths.
+- **Code 3 can stay a runtime choice.** An inlined call with code 3 reads the
+  outer frame's mark unless the outer call's code is constant too.
+- **`NEW.RESULT` is a call and a safepoint to the optimizer.** It is never
+  merged with another or hoisted. A safepoint map may hold a reference into
+  either values stack.
+
+#### What keeps it safe
+
+Each side proves only its own half:
+
+- **The caller** uses code 1 or 2 when the result doesn't escape its frame or
+  region. That holds whether or not the callee's result is fresh, because an
+  older object only lives longer. Every argument the callee may store in its
+  result must also live at least as long as that storage. The store facts
+  (`storeeffects.nupp`) already say which arguments those are.
+- **The callee** uses `NEW.RESULT` when the allocation leaves only through the
+  result. That holds for every code.
+
+The verifier gets two new slot kinds. `ref.param` is an object lent as an argument: it
+can be read, written and lent again, and never returned or stored. `ref.result` is a
+result being built:
+
+- `NEW.RESULT` makes one, and so does a call with code 3.
+- It can be returned, read, passed to a call that doesn't keep it, or stored in
+  another `ref.result`.
+- It can't be stored in a collected object. It can't be stored in a frame or
+  region object either, since a load from one doesn't say which storage the
+  value is in.
+- A `ref.frame` or `ref.region` can't be stored in it or returned.
+- A call with code 1 gives the caller a `ref.frame`, code 2 a `ref.region` and
+  code 0 a collected reference.
+
+A store into a `ref.result` takes the collected heap's write barrier, because
+the object may be there. The barrier must therefore accept an address on
+either values stack and do nothing with it.
+
+#### Aliases, chains and panics
+
+- **A result that aliases an argument.** `p = move(p)` builds a new object above
+  the old one. Nothing is written in place, so `move` can read `p` until it
+  returns.
+- **A result returned through two calls.** The middle function calls with code
+  3, and the inner function builds straight into the outer caller's storage.
+- **A panic partway through.** The partial result was never written to a slot of
+  the caller's. Its bytes are freed when the caller's frame is popped. `pcall`
+  uses code 0, so a loop that catches panics doesn't pile them up.
 
 Without this, a helper that returns a new value puts it on the collected heap,
-and `@nogc` would refuse most code that calls one.
+and `@nogc` would refuse most code that calls one. Tier 2's
+[`opt-result-destinations`](optimizing-tier.md#tasks) writes into the same
+storage.
+
+### Allocation in a loop
+
+A frame object built in a loop stays until the function returns, so a long loop
+would fill 64 MiB and panic where the collected heap would have been fine.
+Placement has no rule for it yet, and
+[`interp-lower-placement`](core-interpreter.md#tasks) adds this one:
+
+- An allocation that doesn't outlive its iteration goes in a region that the
+  lowering opens and closes around each iteration.
+- One that does outlive it goes on the collected heap, with that as its reason,
+  unless the loop's count is a small constant.
+
+A call's result follows the same rule: code 2 or code 0, never code 1, which
+would grow the caller's frame storage on every pass. This is only the
+lowering's choice, and it doesn't decide whether a loop body is a region in the
+language.
 
 ### Frame storage
 
@@ -96,6 +287,12 @@ file's.
 An integer too wide for a value's own bits is boxed when it is kept as a value.
 The bytecode writes `BOX.I` for every integer it keeps as one, so the report
 leaves `BOX.I` out rather than list every such integer as a fallback.
+
+`NEW.RESULT` isn't a fallback in the callee. When a call uses code 0 and its
+callee can run `NEW.RESULT`, the call is the fallback, and its site is reported
+with the reason the result escapes. A function's summary gains one fact for
+this: whether it builds a result in its caller's storage. If a reload or a
+missing summary leaves the fact unknown, the answer is yes.
 
 ### `@nogc`
 
@@ -139,6 +336,16 @@ behind the whole collector, and needs only placement.
   chain, and a frame's mark would name a page as well as a depth.
 - **A report of record constructions alone.** It would read as clean while
   arrays, strings and closures still fell back.
+- **A hidden parameter holding the destination.** It would change the signature
+  word and every caller's argument run, and a reload could be refused because a
+  body started building its result differently.
+- **A pointer to an object the caller already allocated.** It only works for a
+  result of known size, so not for arrays, strings, or records that hold other
+  new records.
+- **Copying the result down at return.** Every reference inside it would have to
+  be found and rewritten, on every return.
+- **Leaving the callee's temporaries in place.** A loop that calls a helper
+  would keep all of them until it finished.
 
 <!-- task-graph -->
 ```mermaid
@@ -179,11 +386,17 @@ graph TD
   - [ ] `nogc-destinations` Build a fresh result in the caller's storage (R2)
     - Door: one-way: the calling convention and the image format gain a result destination.
     - One compiled function returns its value into the caller's frame and onto the collected heap, by an in-process test that reads the class of each result.
+    - 100,000 calls with code 2 in a loop leave both stacks at the depth they had before it, and a frame object the loop's function built while a region was open is still intact.
+    - A call with code 1 inside an open region keeps its result when the region closes, and frees the region's objects above it.
+    - A callee on one stack reads and writes elements of its caller's array on the other, and of its own.
+    - An allocation on the raw stack that leaves in the result is a `NEW.GC`, with that reason.
+    - A panic after `NEW.RESULT` has allocated, caught in the caller's caller, leaves both stacks at the marks of the frames that are left and no slot holding the partial result.
+    - A coroutine yields inside a callee with a frame result, a collection and other tasks' calls run, and it resumes to the right result.
+    - A snapshot taken with live objects on both stacks restores to the same result, and to the same depths, and one whose mark names an impossible depth or stack is refused.
     - In-process tests cover a destination that aliases an argument, a result returned through two calls, and a panic partway through construction, which leaves no partial result visible.
 - [ ] `nogc-fallbacks` Report and refuse fallbacks (**PHASE**)
-  - [ ] `nogc-report` Report every collected-heap fallback (R4)
+  - [x] `nogc-report` Report every collected-heap fallback (R4)
     - The compiler writes the fallback report for each idiomatic fixture, and `bench/gates/run --gate collector-fallbacks` reports a count in place of `unavailable`.
-    - The report is the same with tier 2 on and off, by an in-process test.
   - [x] `nogc-fact` Infer whether a function can use the collected heap (R5)
     - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
   - [ ] `nogc-annotation` Refuse a fallback under `@nogc` (R5)

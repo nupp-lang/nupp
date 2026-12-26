@@ -60,6 +60,14 @@ The same rule reaches `nupp.lua`: the pinned image reads that manifest, so a
 manifest key it does not know about fails every build before anything is
 compiled.
 
+A command rebuilds the compiler when its sources changed. If that build
+fails, `fmt`, `run`, `lsp` and the like run the last compiler that did build
+and say so. `test`, `check`, `fixpoint` and `--version`, and every command in
+CI, fail instead, since the old compiler's answer says nothing about the
+change. `NUPP_CORE_FALLBACK=1` lets them run on it, for a check of source
+while the compiler is broken. To build as a step of its own, run
+`./bin/nupp --version`: it exits nonzero when the build fails.
+
 ### Worktree setup
 
 Use the repository helper so a new worktree seeds the content-validated
@@ -185,6 +193,8 @@ formatted spelling and `nupp fmt --write` produces it — and the one most worth
 catching here, because several worktrees land on one trunk through one merge
 queue, and a queued run that fails on it holds up the PRs behind it. `git push
 --no-verify` skips it, and then only the nightly run asks.
+The hook never builds. When the compiler isn't built from the current
+sources, as after a merge, it says so and skips the checks that need one.
 
 C is laid out as PUC-Rio Lua's own C is (`.clang-format`): two-space
 indentation, braces on the line that opens them, `else` on the line after the

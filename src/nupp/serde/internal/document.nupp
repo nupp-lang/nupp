@@ -6,7 +6,6 @@ local core = require("nupp.serde.internal.value")
 local plans = require("nupp.serde.internal.json.plan")
 local json = require("nupp.serde.internal.json.values")
 local timestamps = require("nupp.serde.internal.timestamps")
-local metatable = require("nupp.internal.metatable")
 
 -- The member a document reads and writes at; JSON's default policy owns it.
 export record Member is core.Member
@@ -579,7 +578,7 @@ end
 export const memberNames: plans.PolicyFactory = NameFactory(epoch = false)
 
 export function policy<M is core.Member>(member: M, epoch: boolean): plans.Policy<M>?
-    if metatable.get(member) ~= Member then
+    if not (member is Member) then
         return nil
     end
     return Policy<M>(epoch = epoch)

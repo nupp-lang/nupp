@@ -19,8 +19,11 @@
 #
 # A checkout with no compatible stored compiler fetches the pinned core seed.
 # Its first generation remains the builder so edits reuse the same pieces.
-# A rebuild that fails leaves the previous generation selected and says so;
-# with no generation at all, the command fails.
+# A rebuild that fails leaves the previous generation selected. A command that
+# edits or reads source then runs on it and says so. One whose answer speaks for
+# these sources -- `test`, `check`, `fixpoint`, `version` and any command in CI --
+# fails instead, unless NUPP_CORE_FALLBACK=1 allows the older compiler. With no
+# generation at all, every command fails.
 #
 # Every generation built from recorded sources is also kept in a store all the
 # user's checkouts share (STORE), by the digest of the sources it was built
@@ -704,8 +707,29 @@ bootstrap() {
     fi
 }
 
-# The generation to run, built first when there is none and rebuilt when the
-# sources changed since it was.
+# Whether the command `$1` has to run on a compiler built from these sources:
+# an older one would answer for sources it was not built from.
+needs_these_sources() {
+    [ "${NUPP_CORE_FALLBACK:-0}" != 1 ] || return 1
+    case "${CI:-}" in "" | 0 | false) ;; *) return 0 ;; esac
+    case "$1" in test | check | fixpoint | version | --version) return 0 ;; esac
+    return 1
+}
+
+# Every command says so while the build stays broken, not only the one that
+# tried it: the others would pass for a run of these sources.
+fall_back() {
+    if needs_these_sources "$1"; then
+        tail -n 20 "$CLI/build.log" 2>/dev/null | sed 's/^/  /' >&2
+        note "the core compiler did not build from these sources (see $CLI/build.log)"
+        note "to try again without an edit, run scripts/core-cli build"
+        die "to run the last one that did build, set NUPP_CORE_FALLBACK=1"
+    fi
+    note "the core compiler did not build; running the last one that did (see $CLI/build.log)"
+}
+
+# The generation to run, built first when there is none and rebuilt for the
+# command `$2` when the sources changed since it was.
 current() {
     package=$(selected) || package=
     if [ -z "$package" ]; then
@@ -716,18 +740,23 @@ current() {
             package=$(selected)
         fi
         unlock
-    elif [ "${1:-}" = rebuild ] && ! generation_current "$package" && ! failed_unchanged; then
-        lock
-        # The build this command waited for may have been of these same sources.
-        package=$(selected)
-        if ! generation_current "$package" && ! reuse; then
-            note "compiler sources changed, rebuilding the core compiler"
-            if ! rebuild "$package"; then
-                note "the core compiler did not build; running the last one that did (see $CLI/build.log)"
-            fi
+    elif [ "${1:-}" = rebuild ] && ! generation_current "$package"; then
+        fallen=no
+        if failed_unchanged; then
+            fallen=yes
+        else
+            lock
+            # The build this command waited for may have been of these same
+            # sources.
             package=$(selected)
+            if ! generation_current "$package" && ! reuse; then
+                note "compiler sources changed, rebuilding the core compiler"
+                rebuild "$package" || fallen=yes
+                package=$(selected)
+            fi
+            unlock
         fi
-        unlock
+        [ "$fallen" = no ] || fall_back "$2"
     fi
     printf '%s\n' "$package"
 }
@@ -739,7 +768,7 @@ case "${1:-}" in
             "" | -h | --help | help | __*) package=$(current) ;;
             *)
                 if [ "${NUPP_CORE_AUTO_REBUILD:-1}" != 0 ]; then
-                    package=$(current rebuild)
+                    package=$(current rebuild "$1")
                 else
                     package=$(current)
                 fi

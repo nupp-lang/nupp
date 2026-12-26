@@ -18,7 +18,7 @@ methods, which a typed object does without. A call, a return, a store of it
 anywhere, a comparison or any other operation keeps the table. So does a
 field the construction's own block does not write before anything reads the
 object, since a typed object's words start as zeros, which are no value,
-and an owned or unboxed placement, which the lowering does not write yet.
+and an unboxed placement, which the lowering does not write yet.
 
 Some functions give a typed call objects or take them from one
 (nupp.compiler.vm.objectsignatures). A call to one that builds its result makes an
@@ -143,8 +143,10 @@ export function collect(plan: Plan): nil
     plan.regions = loopregions.Regions(count = 0, edges = {})
 end
 
--- The classes the lowering builds typed objects in.
-const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true}
+-- The placement classes the lowering builds typed objects for. An owned one leaves its
+-- body only by being returned, so it goes where its function's caller asks, and one
+-- whose cleanup runs keeps its table, since that call sees it.
+const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true, owned = true}
 
 -- What a typed caller knows of the record declared as `type`: its run-time key, then
 -- each field's name, word and offset. Two functions pass the same object only when
@@ -651,7 +653,7 @@ export function plan(
     end
 
     for _, traced in ipairs(objects.built) do
-        if traced.lent then
+        if traced.lent or traced.object.class == "owned" then
             move(traced.object, "frame")
         end
         take(traced)
