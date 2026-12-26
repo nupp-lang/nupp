@@ -1,0 +1,119 @@
+@!internal
+
+--[[
+Parallel access to one owner's storage: the contract game code is checked
+against.
+
+A job runs a kernel over a writable region that stays its owner's. `each`
+divides one view into chunks, runs a kernel over every chunk and joins before it
+returns. `batch` starts jobs one by one, each a value that keeps its region lent
+until it is joined:
+
+```nupp:fragment
+local batch = jobs.batch()
+local halves = rows:splitat(#rows // 2)
+local left = batch:start(update, halves.left, step)
+local right = batch:start(update, halves.right, step)
+assert(left:wait() == "done" and right:wait() == "done")
+```
+
+Nothing here is a second kind of borrow. A job is an owner whose result
+relation names its batch and its region, so while it is live the checker
+refuses another job over an overlapping region, a use of the region by the
+caller, and a move, drop or reset of what owns the storage. What the shared
+arguments borrow stays lent the same way. A job cannot be stored or returned
+past any of them, and every way out of its block joins it.
+
+Native execution replaces these bodies (`partition-execution` in
+specs/todo/runtime/parallel-game-storage.md), and publishes the module as
+`coroutine.jobs`. Until then a job runs on the calling thread when it starts, which
+is one order the contract allows.
+]]
+module coroutine.internal.jobs
+
+local span = require("bytes.span")
+
+--- How a job ended. A batch's `cancel` cancels the jobs that have not started;
+--- a cancelled job wrote nothing if it never started, and may have written part
+--- of its region if it did.
+export type Status = "done" | "cancelled"
+
+--- What a job's terminal takes, whatever the job's result is.
+export interface JobToken
+end
+
+--- One started job. Its region and its shared arguments stay lent until it is
+--- joined, which leaving its scope does.
+export record Job<R> is JobToken
+    @private @readonly batch: any
+    @private @readonly rows: any
+    @private @readonly status: Status
+    @private @readonly result: R?
+
+    --- Waits for the job and answers how it ended, with the kernel's result when
+    --- it is done. The region stays lent: it comes back when the job is dropped.
+    function wait(borrows self: Job<R>): (Status, R?)
+        return self.status, self.result
+    end
+end
+
+--- Joins a job and gives back what it borrowed.
+export function join<T is JobToken>(takes job: T): nil
+    const _raw = @unsafe own.release(job)
+end
+
+--- A scope for jobs that run together. It outlives every job started in it.
+export record Batch
+    @private cancelled: boolean
+
+    --- Starts `kernel` over `rows`.
+    ---
+    --- The kernel is called with the region first and the remaining arguments
+    --- after it: views it reads, which stay lent until the job is joined, and
+    --- plain values.
+    function start<T, const Layout: string, R, A...>(
+        borrows self: Batch,
+        borrows kernel: @nosuspend function(exclusive rows: span.WriteSpan<T, Layout>, A...): R,
+        exclusive rows: span.WriteSpan<T, Layout>,
+        ...: A...
+    ): affine(Job<R>, join) borrows (self, rows)
+        if self.cancelled then
+            return Job<R>(batch = self, rows = rows, status = "cancelled", result = nil)
+        end
+
+        return Job<R>(batch = self, rows = rows, status = "done", result = kernel(rows, ...))
+    end
+
+    --- Cancels the jobs that have not started. Running jobs finish, and every
+    --- region stays lent until its own job is joined.
+    function cancel(borrows self: Batch): nil
+        self.cancelled = true
+    end
+end
+
+--- Ends a batch, which no live job may still borrow.
+export function finish(takes group: Batch): nil
+    const _raw = @unsafe own.release(group)
+end
+
+--- Opens a scope to start jobs in.
+export function batch(): affine(Batch, finish)
+    return Batch(cancelled = false)
+end
+
+--- Runs `kernel` over consecutive chunks of `rows` and answers their results in
+--- chunk order, once every chunk is done.
+export function each<T, const Layout: string, R, A...>(
+    exclusive rows: span.WriteSpan<T, Layout>,
+    size: span.ChunkSize,
+    borrows kernel: @nosuspend function(exclusive rows: span.WriteSpan<T, Layout>, A...): R,
+    ...: A...
+): {R}
+    const chunks = rows:chunks(size)
+    local results: {R} = {}
+    for index = 1, chunks.count do
+        results[index] = kernel(chunks[index], ...)
+    end
+
+    return results
+end

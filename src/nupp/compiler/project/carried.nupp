@@ -27,6 +27,7 @@ export const implementations: {
     ["bytes.internal.bytestypes"] = "/bytes/internal/bytestypes.nupp",
     ["bytes.span"] = "/bytes/span.nupp",
     ["coroutine.host"] = "/coroutine/host.nupp",
+    ["coroutine.internal.jobs"] = "/coroutine/internal/jobs.nupp",
     ["io.internal.files"] = "/io/internal/files/init.nupp",
     ["io.internal.files.messages"] = "/io/internal/files/messages.nupp",
     ["io.http"] = "/io/http/init.nupp",
