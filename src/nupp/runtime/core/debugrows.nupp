@@ -216,34 +216,96 @@ export function size(block: uint64): uint64
     return word(block, BYTES)
 end
 
---- Whether any class of the block marks a field named by the `count` bytes at
---- `bytes` as one no report may show.
-export function withholds(block: uint64, bytes: uint64, count: uint64): boolean
+--- Lists the names of the fields the block's classes mark as ones no report may
+--- show: writes the address of each, a length word and its bytes, to `into` while
+--- it has `room` for them, and answers how many there are.
+export function withheld(block: uint64, into: uint64, room: uint64): uint64
+    local found: uint64 = 0ULL
     local class: uint64 = 0ULL
     while class < word(block, CLASSES) do
         local row = block + word(block, CLASSES_AT) + class * DEBUG_CLASS_WORDS * 8ULL
         local number: uint64 = 0ULL
         while number < word(row, CLASS_FIELDS) do
             local field = block + word(row, CLASS_FIELDS_AT) + number * DEBUG_FIELD_WORDS * 8ULL
-            local name = word(field, FIELD_NAME)
-            if word(field, FIELD_FLAGS) == WITHHELD and name ~= 0ULL and word(block + name, 0ULL) == count then
-                local index: uint64 = 0ULL
-                while index < count
-                    and native.load8(native.pointer(block + name + 8ULL), native.index(index))
-                    == native.load8(native.pointer(bytes), native.index(index))
-                do
-                    index = index + 1ULL
+            if word(field, FIELD_FLAGS) == WITHHELD and word(field, FIELD_NAME) ~= 0ULL then
+                if found < room then
+                    @unsafe do
+                        native.store64(
+                            native.pointer(into),
+                            native.index(found * 8ULL),
+                            block + word(field, FIELD_NAME)
+                        )
+                    end
                 end
-                if index == count then
-                    return true
-                end
+                found = found + 1ULL
             end
             number = number + 1ULL
         end
         class = class + 1ULL
     end
 
-    return false
+    return found
+end
+
+--- The address of the string at offset `at` of the block, a length word and its
+--- bytes, or 0 for none.
+local function text(block: uint64, at: uint64): uint64
+    if at == 0ULL then
+        return 0ULL
+    end
+
+    return block + at
+end
+
+local function functionRow(block: uint64, owner: uint64): uint64
+    return block + word(block, FUNCTIONS_AT) + owner * DEBUG_FUNCTION_WORDS * 8ULL
+end
+
+local function variableRow(block: uint64, owner: uint64, index: uint64): uint64
+    return block + word(functionRow(block, owner), FUNCTION_VARIABLES_AT) + index * DEBUG_VARIABLE_WORDS * 8ULL
+end
+
+--- Function `owner`'s name and the file it is in, as addresses of strings or 0.
+export function functionName(block: uint64, owner: uint64): uint64
+    return text(block, word(functionRow(block, owner), FUNCTION_NAME))
+end
+
+export function functionPath(block: uint64, owner: uint64): uint64
+    return text(block, word(functionRow(block, owner), FUNCTION_PATH))
+end
+
+--- The source position word of `instruction`, or 0 for none.
+export function position(block: uint64, owner: uint64, instruction: uint64): uint64
+    local row = functionRow(block, owner)
+    if instruction >= word(row, FUNCTION_INSTRUCTIONS) then
+        return 0ULL
+    end
+
+    return word(block + word(row, FUNCTION_POSITIONS), instruction)
+end
+
+--- Variable `index` of function `owner`: its name and type, as addresses of
+--- strings or 0, and whether it is a local, a parameter or a capture.
+export function variableName(block: uint64, owner: uint64, index: uint64): uint64
+    return text(block, word(variableRow(block, owner, index), VARIABLE_NAME))
+end
+
+export function variableType(block: uint64, owner: uint64, index: uint64): uint64
+    return text(block, word(variableRow(block, owner, index), VARIABLE_TYPE))
+end
+
+export function variableKind(block: uint64, owner: uint64, index: uint64): uint64
+    return word(variableRow(block, owner, index), VARIABLE_KIND)
+end
+
+--- The string a constant range stands for, as an address, or 0.
+export function constantText(block: uint64, range: uint64): uint64
+    return text(block, word(range, RANGE_VALUE))
+end
+
+--- The bits of the number a constant range stands for.
+export function constantBits(range: uint64): uint64
+    return word(range, RANGE_VALUE)
 end
 
 --- Where variable `index` of function `owner` is while `instruction` runs: the

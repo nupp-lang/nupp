@@ -672,6 +672,7 @@ for _, resource in ipairs({
     "src/nupp/runtime/processcalls.nupp",
     "src/nupp/runtime/scalarcalls.nupp",
     "src/nupp/runtime/stitchcalls.nupp",
+    "src/nupp/runtime/reportcalls.nupp",
     "src/nupp/runtime/storagecalls.nupp",
     "src/nupp/runtime/taskcalls.nupp",
     "src/nupp/runtime/timecalls.nupp",

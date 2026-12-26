@@ -10,6 +10,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@ typedef struct Reported {
 
 static uv_once_t once = UV_ONCE_INIT;
 static uv_mutex_t lock;
+static atomic_int started; /* 1 once the folder is named, read unlocked. */
 static char *folder;
 static unsigned char *marks;
 static uint64_t marksize;
@@ -71,6 +73,7 @@ int64_t nuppreportstart (const void *path, uint64_t count, const void *given,
       folder[count] = 0;
       memcpy(marks, given, size);
       marksize = size;
+      atomic_store(&started, 1);
     }
   }
 
@@ -80,8 +83,12 @@ int64_t nuppreportstart (const void *path, uint64_t count, const void *given,
 }
 
 int64_t nuppreportcount (void) {
+  if (!atomic_load(&started)) {
+    return -1; /* What every error asks, so it takes no lock. */
+  }
+
   enter();
-  int64_t answer = folder ? written : -1;
+  int64_t answer = written;
 
   uv_mutex_unlock(&lock);
 

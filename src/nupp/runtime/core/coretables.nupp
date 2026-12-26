@@ -229,6 +229,13 @@ export function packedkind(table: uint64): uint64
     end
 end
 
+-- The address of a packed table's elements (`failurereport`).
+export function packedbase(table: uint64): uint64
+    @unsafe do
+        return packedof(native.pointer(table) as heap.Header*).base
+    end
+end
+
 -- Bytes per element of a packed kind, 0 for none.
 local function packedwidth(kind: uint64): uint64
     if kind == PACKED_BOOLEAN then

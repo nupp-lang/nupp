@@ -225,7 +225,7 @@ export function apply(g: any, rewrites: any, flow: Flow?): nil
             end
             replaceTerm(block.term, assert(aliases), boundary.value)
             for from = boundary.at as integer, length do
-                moved[from] = moved[from] + size
+                moved[from] = (moved[from] as integer + size) as integer
             end
         end
         variablerows.move(g, block.id, moved)

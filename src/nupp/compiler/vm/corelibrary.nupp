@@ -932,6 +932,13 @@ local grouprows: {Group} = {
         }
     },
     {
+        -- Where a program's failure reports go (nupp.runtime.core.failurereport).
+        name = "REPORT",
+        call = "HOST_FILES",
+        modules = {"reportcalls"},
+        operations = {{name = "REPORT_START", library = "reportcalls.start", operation = 75, arguments = 2}}
+    },
+    {
         -- The file layer's calls on names rather than descriptors: removing
         -- and renaming a file, making a temporary one, and the calls a
         -- recursive removal walks a tree with: opening a directory below

@@ -4009,6 +4009,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.coretables",
         "nupp.runtime.vm.valuearray",
         "nupp.runtime.core.guestcatalog",
+        "nupp.runtime.core.debugrows",
         "nupp.runtime.core.chunkadmission",
         "nupp.runtime.core.chunkopcodes",
         "nupp.runtime.core.librarylayouts",

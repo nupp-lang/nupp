@@ -1,0 +1,48 @@
+module nupp.runtime.core.hostreports
+
+-- Where a program's failure reports go (native/corebridge/reports.h): a folder
+-- named once for the process, and one buffer its workers take in turns.
+const native = require("nupp.runtime.vm.intrinsics")
+
+cdef function nuppreportstart(borrows folder: voidptr, count: uint64, borrows marks: voidptr, size: uint64): int64
+cdef function nuppreportcount(): int64
+cdef function nuppreportmarks(): voidptr
+cdef function nuppreportmarksize(): uint64
+cdef function nuppreportbegin(value: uint64, digest: uint64): voidptr
+cdef function nuppreportend(size: uint64): int64
+
+--- The most bytes of a report, and of the writer's own tables after it.
+export const REPORT_BYTES: uint64 = 4194304ULL
+export const WORK_BYTES: uint64 = 1048576ULL
+
+--- Reports failures from now on to files in the folder the `count` bytes at
+--- `folder` name, with the `size` bytes at `marks` (nupp.runtime.core.failurereport
+--- says what they hold). Answers 0, or a negated error number.
+export function start(folder: uint64, count: uint64, marks: uint64, size: uint64): int64
+    return nuppreportstart(native.pointer(folder), count, native.pointer(marks), size)
+end
+
+--- Whether failures are reported.
+export function active(): boolean
+    return nuppreportcount() >= 0
+end
+
+--- The marks `start` was given and how many bytes they are.
+export function marks(): uint64
+    return native.address(nuppreportmarks())
+end
+
+export function marksize(): uint64
+    return nuppreportmarksize()
+end
+
+--- The zeroed buffer for the failure `value` and `digest` name, or 0 when none is
+--- to be written. `finish` gives it back.
+export function begin(value: uint64, digest: uint64): uint64
+    return native.address(nuppreportbegin(value, digest))
+end
+
+--- Writes the buffer's first `size` bytes as a report; 0 bytes writes none.
+export function finish(size: uint64): int64
+    return nuppreportend(size)
+end

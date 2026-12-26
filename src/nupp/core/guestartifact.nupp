@@ -9,6 +9,7 @@ local targetLayout = require("nupp.compiler.targetlayout")
 local literal = require("nupp.compiler.backend.literal")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
+local debugsections = require("nupp.compiler.vm.debugsections")
 local writer = require("nupp.compiler.vm.coreartifact")
 const DEFAULT_TARGET = "aarch64-apple-darwin"
 const WORD_BYTES = 8
@@ -131,6 +132,13 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
             "guest element kind " .. row.name .. " differs from corelibrary"
         )
     end
+    -- The debug block's row sizes and kinds are what its writer packs by.
+    for name, expected in pairs(debugsections.constants) do
+        assert(
+            value("nupp.runtime.core.debugrows", name, "debug row constant") == expected,
+            "debug row constant " .. name .. " differs from debugsections"
+        )
+    end
     -- Each catalog record is the writer's fields, a word each, in order.
     for name, fields in pairs(writer.fields) do
         local layout = record(name)
@@ -149,7 +157,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
     for name, owner in pairs(CONSTANT_OWNERS) do
         if loader or not CHUNK_OWNERS[owner] then
             assert(
-                value(owner, name, "guest constant") == (writer.constants as {[string]: integer})[name],
+                value(owner, name, "guest constant") == (writer.constants)[name],
                 "guest constant " .. name .. " differs from the writer's"
             )
         end

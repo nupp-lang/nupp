@@ -17,6 +17,7 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const strings = require("nupp.runtime.core.corestrings")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const failurereport = require("nupp.runtime.core.failurereport")
 const landingchecks = require("nupp.runtime.core.landingchecks")
 
 const BYTE_MASK: uint64 = 255ULL
@@ -710,6 +711,15 @@ export function recoverEntry(ctx: voidptr): uint64
         -- A frame that owns affine values and raised the error itself, or
         -- waits on a call nearer than any protected call, takes it first.
         local closing = native.load64(services, native.fieldOffset<guestscope.Services>("closing")) == 1ULL
+        -- A program run with --debug reports the error here if nothing in it
+        -- takes it, while every frame still holds what it had. One a message
+        -- handler answered was reported when it was raised.
+        if not closing and not answered and value ~= native.load64(
+            services,
+            native.fieldOffset<guestscope.Services>("workerCancellation")
+        ) then
+            failurereport.record(ctx, value, failedOwner, failedIndex, located)
+        end
         local own: uint64 = 0ULL
         if located and not closing then
             own = selfLanding(ctx, state, failedOwner, failedIndex)

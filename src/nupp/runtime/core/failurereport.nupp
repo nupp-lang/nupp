@@ -1,0 +1,1271 @@
+module nupp.runtime.core.failurereport
+
+-- What a program run with `--debug` leaves behind when it fails
+-- (specs/todo/runtime/debugger.md#reports): the frames of the failing thread, their
+-- variables, and the objects those reach, written before anything unwinds
+-- (`guestlanding.recoverEntry`). It runs on the error path only, allocates nothing on
+-- the program's heap, calls none of its functions and raises no error, so what it
+-- finds is what the failure left.
+--
+-- A failure is an error nothing in the program takes: one that no protected call is
+-- waiting for, or only one made by a tool that runs programs (a boundary), such as
+-- the command line's or the test runner's.
+--
+-- The report is a header and then records, each a tag, its bytes and its words, so a
+-- reader (nupp.tools.debug.report) skips what it doesn't know. A string is a length
+-- word and its bytes, padded to a word. Objects are named by their value words.
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const hashes = require("nupp.runtime.vm.objecttable")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const guestscope = require("nupp.runtime.core.guestscope")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const ints = require("nupp.runtime.core.coreintegers")
+const corestorage = require("nupp.runtime.core.corestorage")
+const debugrows = require("nupp.runtime.core.debugrows")
+const hostreports = require("nupp.runtime.core.hostreports")
+
+-- "NUPPFAIL" as a little-endian byte word, and the format's version.
+export const REPORT_MAGIC: uint64 = 0x4c4941465050554eULL
+export const REPORT_FORMAT: uint64 = 1ULL
+-- The header's words: those two, the report's bytes, its CUT_ bits, how many frames
+-- the thread had, how many objects are left out, and the error as a state and a word.
+export const REPORT_HEADER_WORDS: uint64 = 8ULL
+
+-- A record's tag.
+export const RECORD_FRAME: uint64 = 1ULL
+export const RECORD_VARIABLE: uint64 = 2ULL
+export const RECORD_GAP: uint64 = 3ULL
+export const RECORD_OBJECT: uint64 = 4ULL
+
+-- What a value's word is: a value, nothing for a reason, or a register's bits.
+export const STATE_VALUE: uint64 = 1ULL
+export const STATE_WITHHELD: uint64 = 2ULL
+export const STATE_UNAVAILABLE: uint64 = 3ULL
+export const STATE_INTEGER: uint64 = 4ULL
+export const STATE_FLOAT: uint64 = 5ULL
+-- A constant string: a string follows in place of the word.
+export const STATE_TEXT: uint64 = 6ULL
+
+-- A frame's flags: nothing says which instruction it was at, a message handler runs
+-- in it, or its function carries no debug rows.
+export const FRAME_UNPLACED: uint64 = 1ULL
+export const FRAME_HANDLER: uint64 = 2ULL
+export const FRAME_BARE: uint64 = 4ULL
+
+-- What an object is.
+export const OBJECT_STRING: uint64 = 1ULL
+export const OBJECT_TABLE: uint64 = 2ULL
+export const OBJECT_FUNCTION: uint64 = 3ULL
+export const OBJECT_CELL: uint64 = 4ULL
+export const OBJECT_INTEGER: uint64 = 5ULL
+export const OBJECT_STORAGE: uint64 = 6ULL
+export const OBJECT_THREAD: uint64 = 7ULL
+export const OBJECT_OTHER: uint64 = 8ULL
+export const OBJECT_WITHHELD: uint64 = 9ULL
+
+-- What a report left out.
+export const CUT_FRAMES: uint64 = 1ULL
+export const CUT_OBJECTS: uint64 = 2ULL
+export const CUT_ROOM: uint64 = 4ULL
+
+-- What a report keeps (specs/todo/runtime/debugger.md#limits).
+const FRAMES_KEPT: uint64 = 128ULL
+const TEXT_KEPT: uint64 = 4096ULL
+const ENTRIES_KEPT: uint64 = 64ULL
+const STORAGE_KEPT: uint64 = 512ULL
+const NAME_KEPT: uint64 = 256ULL
+-- The bytes frames may take, which leaves the objects a share.
+const FRAMES_ROOM: uint64 = 2097152ULL
+-- Past this many frames or bytes to look through, the walk ends.
+const WALK_LIMIT: uint64 = 16777216ULL
+
+-- The work area after the report: which bytes start a secret, the withheld
+-- names, the objects seen, each its value word and where its record is, and
+-- the queue of the ones to write.
+const STARTS_AT: uint64 = 1024ULL
+const NAMES_AT: uint64 = 2048ULL
+const NAMES_ROOM: uint64 = 1024ULL
+const SEEN_AT: uint64 = 16384ULL
+const SEEN_SLOTS: uint64 = 32768ULL
+const SEEN_BYTES: uint64 = 16ULL
+const QUEUE_AT: uint64 = 540672ULL
+const OBJECTS_KEPT: uint64 = 16384ULL
+
+-- Where a seen object's record is, for one still queued and for one withheld.
+const QUEUED: uint64 = 0ULL
+const HIDDEN: uint64 = 1ULL
+
+-- How a resumer takes what a thread raises (`threads`' MODE_ words).
+const MODE_CALL: uint64 = 2ULL
+const MODE_DRIVE: uint64 = 5ULL
+const MODE_STEP: uint64 = 6ULL
+
+-- "__name" as a little-endian byte word.
+const NAME_WORD: uint64 = 0x656d616e5f5fULL
+const NAME_BYTES: uint64 = 6ULL
+-- EINVAL, negated: what `start` answers for anything but two strings.
+const INVALID: uint64 = 0xffffffffffffffeaULL
+const FNV_OFFSET: uint64 = 0xcbf29ce484222325ULL
+const FNV_PRIME: uint64 = 0x100000001b3ULL
+const CASE_BIT: uint64 = 32ULL
+const SLASH: uint64 = 47ULL
+const BACKSLASH: uint64 = 92ULL
+const LINE_MASK: uint64 = 0xffffffffULL
+const NO_ENTRY: uint64 = 0xffffffffffffffffULL
+
+local struct Writer
+    -- The next free byte, and the end of what may be written now.
+    at: uint64
+    limit: uint64
+    work: uint64
+    heap: uint64
+    catalog: uint64
+    -- The marks (`hostreports.start`): a word each for how many boundary modules,
+    -- withheld names and secrets there are, then those strings.
+    marks: uint64
+    secrets: uint64
+    -- How many withheld names are listed, and 1 when there were more than fit, so
+    -- every field with a name is withheld.
+    names: uint64
+    everything: uint64
+    queued: uint64
+    taken: uint64
+    left: uint64
+    cut: uint64
+    -- The walk: its thread (0 for the main one), frame and ordinal of the thread.
+    thread: uint64
+    frame: uint64
+    ordinal: uint64
+end
+
+local function load(at: uint64): uint64
+    return native.load64(native.pointer(at), 0)
+end
+
+local function byteAt(at: uint64): uint64
+    return native.word(native.load8(native.pointer(at), 0))
+end
+
+local function store(at: uint64, value: uint64): nil
+    @unsafe do
+        native.store64(native.pointer(at), 0, value)
+    end
+end
+
+local function padded(count: uint64): uint64
+    return (count + 7ULL) & ~7ULL
+end
+
+local function least(a: uint64, b: uint64): uint64
+    return native.chooseWord(a < b, a, b)
+end
+
+-- The next string after the one at `at`.
+local function past(at: uint64): uint64
+    return at + 8ULL + padded(load(at))
+end
+
+local function lower(byte: uint64): uint64
+    if byte >= 65ULL and byte <= 90ULL then
+        return byte | CASE_BIT
+    end
+
+    return byte
+end
+
+-- ---- writing ---------------------------------------------------------------
+
+-- Whether `bytes` more fit, saying in the header when they don't.
+local function room(w: Writer*, bytes: uint64): boolean
+    @unsafe do
+        if w.at + bytes <= w.limit then
+            return true
+        end
+        w.cut = w.cut | CUT_ROOM
+        return false
+    end
+end
+
+local function put(w: Writer*, value: uint64): nil
+    @unsafe do
+        store(w.at, value)
+        w.at = w.at + 8ULL
+    end
+end
+
+-- The `count` bytes at `from` as a string. The buffer starts zeroed.
+local function putBytes(w: Writer*, from: uint64, count: uint64): nil
+    put(w, count)
+    @unsafe do
+        local index: uint64 = 0ULL
+        while index < count do
+            native.store8(native.pointer(w.at), native.index(index), byteAt(from + index))
+            index = index + 1ULL
+        end
+        w.at = w.at + padded(count)
+    end
+end
+
+-- The string at `at`, a length word and its bytes, or an empty one for 0.
+local function putName(w: Writer*, at: uint64): nil
+    if at == 0ULL then
+        put(w, 0ULL)
+        return
+    end
+    putBytes(w, at + 8ULL, least(load(at), NAME_KEPT))
+end
+
+-- The bytes `putName` takes at most.
+const NAME_ROOM: uint64 = 264ULL
+
+-- Opens a record of `tag`, answering where it starts, and closes it.
+local function open(w: Writer*, tag: uint64): uint64
+    @unsafe do
+        local start = w.at
+        put(w, tag)
+        put(w, 0ULL)
+        return start
+    end
+end
+
+local function close(w: Writer*, start: uint64): nil
+    @unsafe do
+        store(start + 8ULL, w.at - start)
+    end
+end
+
+-- ---- what no report shows --------------------------------------------------
+
+-- Whether a field named by the `count` bytes at `bytes` is withheld: one a class
+-- marks with `@debug(redact = true)`, or one the marks list, in any case.
+local function withheld(w: Writer*, bytes: uint64, count: uint64): boolean
+    @unsafe do
+        if w.everything ~= 0ULL then
+            return true
+        end
+        local index: uint64 = 0ULL
+        while index < w.names do
+            local name = load(w.work + NAMES_AT + index * 8ULL)
+            if load(name) == count then
+                local at: uint64 = 0ULL
+                while at < count and lower(byteAt(name + 8ULL + at)) == lower(byteAt(bytes + at)) do
+                    at = at + 1ULL
+                end
+                if at == count then
+                    return true
+                end
+            end
+            index = index + 1ULL
+        end
+        return false
+    end
+end
+
+-- Whether the string at `text` is at byte `at` of the `count` bytes at `bytes`.
+local function holds(bytes: uint64, count: uint64, at: uint64, text: uint64): boolean
+    local length = load(text)
+    if length == 0ULL or length > count - at then
+        return false
+    end
+    local index: uint64 = 0ULL
+    while index < length and byteAt(bytes + at + index) == byteAt(text + 8ULL + index) do
+        index = index + 1ULL
+    end
+
+    return index == length
+end
+
+-- Whether a secret starts in the first `kept` of the `count` bytes at `bytes`.
+local function secret(w: Writer*, bytes: uint64, count: uint64, kept: uint64): boolean
+    @unsafe do
+        if w.marks == 0ULL then
+            return false
+        end
+        local total = load(w.marks + 16ULL)
+        if total == 0ULL then
+            return false
+        end
+        local at: uint64 = 0ULL
+        while at < kept do
+            if byteAt(w.work + STARTS_AT + byteAt(bytes + at)) ~= 0ULL then
+                local text = w.secrets
+                local index: uint64 = 0ULL
+                while index < total do
+                    if holds(bytes, count, at, text) then
+                        return true
+                    end
+                    text = past(text)
+                    index = index + 1ULL
+                end
+            end
+            at = at + 1ULL
+        end
+        return false
+    end
+end
+
+-- Where `value` is, or goes, in the table of objects seen.
+local function seenSlot(w: Writer*, value: uint64): uint64
+    @unsafe do
+        local slot = (value * values.HASH_MULTIPLIER >> 40ULL) & (SEEN_SLOTS - 1ULL)
+        local at = w.work + SEEN_AT + slot * SEEN_BYTES
+        -- Half the slots at most are used, so one is empty.
+        while load(at) ~= value and load(at) ~= 0ULL do
+            slot = (slot + 1ULL) & (SEEN_SLOTS - 1ULL)
+            at = w.work + SEEN_AT + slot * SEEN_BYTES
+        end
+        return at
+    end
+end
+
+-- Whether `value` names something with a record of its own.
+local function named(value: uint64): boolean
+    local tag = value & values.TAG_MASK
+
+    return tag == values.TAG_OBJ or tag == values.TAG_FUNC
+end
+
+-- Queues the object `value` names, unless it is seen already or too many are.
+local function reach(w: Writer*, value: uint64): nil
+    if not named(value) then
+        return
+    end
+    @unsafe do
+        local slot = seenSlot(w, value)
+        if load(slot) == value then
+            return
+        end
+        if w.queued >= OBJECTS_KEPT then
+            w.left = w.left + 1ULL
+            w.cut = w.cut | CUT_OBJECTS
+            return
+        end
+        store(slot, value)
+        store(slot + 8ULL, QUEUED)
+        store(w.work + QUEUE_AT + w.queued * 8ULL, value)
+        w.queued = w.queued + 1ULL
+    end
+end
+
+-- Withholds the object `value` names wherever else it is reached: a copy of a
+-- password in a local is the same string as the field that is marked.
+local function hide(w: Writer*, value: uint64): nil
+    if not named(value) then
+        return
+    end
+    @unsafe do
+        reach(w, value)
+        local slot = seenSlot(w, value)
+        if load(slot) ~= value then
+            return
+        end
+        local start = load(slot + 8ULL)
+        if start == QUEUED then
+            store(slot + 8ULL, HIDDEN)
+        elseif start ~= HIDDEN then
+            -- Written already: its record keeps its size and says nothing.
+            local last = start + load(start + 8ULL)
+            store(start + 24ULL, OBJECT_WITHHELD)
+            local at = start + 32ULL
+            while at < last do
+                store(at, 0ULL)
+                at = at + 8ULL
+            end
+        end
+    end
+end
+
+-- A value and what it reaches.
+local function putValue(w: Writer*, value: uint64): nil
+    put(w, STATE_VALUE)
+    put(w, value)
+    reach(w, value)
+end
+
+-- ---- objects ---------------------------------------------------------------
+
+local function kindOf(address: uint64): uint64
+    return native.word(native.load8(native.pointer(address), native.fieldOffset<heap.Header>("kind")))
+end
+
+-- Whether an object value's address is an object of the heap.
+local function live(w: Writer*, value: uint64): boolean
+    @unsafe do
+        return heap.isLiveSlot(native.pointer(w.heap) as heap.Heap*, value & values.PAYLOAD)
+    end
+end
+
+-- The words every object's record starts with after its tag and size: its value word
+-- and its kind.
+local function object(w: Writer*, value: uint64, kind: uint64): uint64
+    local start = open(w, RECORD_OBJECT)
+    put(w, value)
+    put(w, kind)
+
+    return start
+end
+
+-- The pooled string `word` names for function `id`, as an address, or 0.
+local function pooled(w: Writer*, id: uint64, word: uint64): uint64
+    if word == 0ULL then
+        return 0ULL
+    end
+    @unsafe do
+        return catalog.base(native.pointer(w.catalog), id) + (word & values.PAYLOAD)
+    end
+end
+
+local function functionOf(w: Writer*, id: uint64): voidptr
+    @unsafe do
+        return native.pointer(
+            native.load64(
+                native.pointer(w.catalog),
+                native.fieldOffset<catalog.Catalog>("records")
+            ) + id * native.sizeOf<catalog.Function>()
+        )
+    end
+end
+
+local function functions(w: Writer*): uint64
+    @unsafe do
+        return native.load64(native.pointer(w.catalog), native.fieldOffset<catalog.Catalog>("count"))
+    end
+end
+
+-- The debug block that describes function `id`, or 0.
+local function blockOf(w: Writer*, id: uint64): uint64
+    @unsafe do
+        return catalog.descriptorDebug(native.pointer(catalog.base(native.pointer(w.catalog), id)))
+    end
+end
+
+-- Function `id`'s place in its own artifact, which its debug block counts by.
+local function ownerOf(w: Writer*, id: uint64): uint64
+    @unsafe do
+        local c = native.pointer(w.catalog)
+        local base = catalog.base(c, id)
+        local first = id
+        while first > 0ULL and catalog.base(c, first - 1ULL) == base do
+            first = first - 1ULL
+        end
+        return id - first
+    end
+end
+
+-- Function `id`'s name and file, as its debug rows or the program's own tables give
+-- them.
+local function putFunction(w: Writer*, id: uint64): nil
+    @unsafe do
+        local block = blockOf(w, id)
+        if block ~= 0ULL then
+            local owner = ownerOf(w, id)
+            putName(w, debugrows.functionName(block, owner))
+            putName(w, debugrows.functionPath(block, owner))
+            return
+        end
+        putName(w, pooled(w, id, catalog.identityWord(native.pointer(w.catalog), id, catalog.IDENTITY_SYMBOL)))
+        putName(w, pooled(w, id, native.load64(functionOf(w, id), native.fieldOffset<catalog.Function>("chunk"))))
+    end
+end
+
+-- The line of function `id`'s instruction `index`, or 0.
+local function lineOf(w: Writer*, id: uint64, index: uint64): uint64
+    @unsafe do
+        local fn = functionOf(w, id)
+        local lines = native.load64(fn, native.fieldOffset<catalog.Function>("lines"))
+        if lines == 0ULL or index >= native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount")) then
+            return 0ULL
+        end
+        return load(catalog.base(native.pointer(w.catalog), id) + lines + index * 8ULL)
+    end
+end
+
+local function functionObject(w: Writer*, value: uint64, id: uint64): nil
+    if not room(w, 40ULL + 2ULL * NAME_ROOM) then
+        return
+    end
+    local start = object(w, value, OBJECT_FUNCTION)
+    if id < functions(w) then
+        put(w, lineOf(w, id, 0ULL))
+        putFunction(w, id)
+    else
+        put(w, 0ULL)
+        put(w, 0ULL)
+        put(w, 0ULL)
+    end
+    close(w, start)
+end
+
+-- A string: how long it is, then as much as is kept. One that holds a secret keeps
+-- neither.
+local function stringObject(w: Writer*, value: uint64, address: uint64): nil
+    local count = strings.length(address)
+    local bytes = strings.bytes(address)
+    local kept = least(count, TEXT_KEPT)
+    if not room(w, 56ULL + kept) then
+        return
+    end
+    if secret(w, bytes, count, kept) then
+        close(w, object(w, value, OBJECT_WITHHELD))
+        return
+    end
+    local start = object(w, value, OBJECT_STRING)
+    put(w, count)
+    putBytes(w, bytes, kept)
+    close(w, start)
+end
+
+-- Element `index` of a packed array part, as a state and a word.
+local function putElement(w: Writer*, kind: uint64, base: uint64, index: uint64): nil
+    local at = native.pointer(base)
+    if kind == tables.PACKED_BOOLEAN or kind == corestorage.BOOLEAN then
+        put(w, STATE_VALUE)
+        put(w, native.chooseWord(native.word(native.load8(at, native.index(index))) & 255ULL ~= 0ULL, values.TRUE, values.FALSE))
+        return
+    elseif kind == corestorage.FLOAT64 then
+        put(w, STATE_FLOAT)
+        put(w, native.load64(at, native.index(index * 8ULL)))
+        return
+    elseif kind == corestorage.FLOAT32 then
+        put(w, STATE_FLOAT)
+        put(w, native.floatBits(native.loadFloat(at, native.index(index * 4ULL))))
+        return
+    end
+    put(w, STATE_INTEGER)
+    if kind == corestorage.UINT8 then
+        put(w, native.word(native.load8(at, native.index(index))) & 0xffULL)
+    elseif kind == corestorage.INT8 then
+        put(w, ((native.word(native.load8(at, native.index(index))) & 0xffULL) ~ 0x80ULL) - 0x80ULL)
+    elseif kind == corestorage.UINT16 then
+        put(w, native.word(native.load16(at, native.index(index * 2ULL))) & 0xffffULL)
+    elseif kind == corestorage.INT16 then
+        put(w, ((native.word(native.load16(at, native.index(index * 2ULL))) & 0xffffULL) ~ 0x8000ULL) - 0x8000ULL)
+    elseif kind == corestorage.UINT32 then
+        put(w, native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL)
+    elseif kind == corestorage.INT32 then
+        put(
+            w,
+            ((native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL) ~ 0x80000000ULL) - 0x80000000ULL
+        )
+    else
+        put(w, native.load64(at, native.index(index * 8ULL)))
+    end
+end
+
+-- The class name in a table's metatable, read raw: its `__name`'s string address, or
+-- 0. Found by its bytes, since making the key would allocate.
+local function className(w: Writer*, address: uint64): uint64
+    @unsafe do
+        local meta = tables.meta(address)
+        if meta & values.TAG_MASK ~= values.TAG_OBJ or not live(w, meta) then
+            return 0ULL
+        end
+        local owner = meta & values.PAYLOAD
+        if kindOf(owner) ~= heap.KIND_TABLE then
+            return 0ULL
+        end
+        local t = native.pointer(
+            owner + heap.HEADER_BYTES + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
+        ) as heap.ValueTable*
+        if t.ptr == 0ULL then
+            return 0ULL
+        end
+        local position = hashes.tableOwnedNextPosition(t, 0ULL)
+        while position ~= NO_ENTRY do
+            local entry = t.ptr + hashes.tableOwnedEntryBucket(t, position) * 16ULL
+            local key = strings.header(load(entry))
+            if key ~= 0ULL and strings.length(key) == NAME_BYTES then
+                local bytes = strings.bytes(key)
+                local index: uint64 = 0ULL
+                while index < NAME_BYTES and byteAt(bytes + index) == (NAME_WORD >> index * 8ULL) & 255ULL do
+                    index = index + 1ULL
+                end
+                if index == NAME_BYTES then
+                    return strings.header(load(entry + 8ULL))
+                end
+            end
+            position = hashes.tableOwnedNextPosition(t, position + 1ULL)
+        end
+        return 0ULL
+    end
+end
+
+-- A table: its class's name, how many elements and other entries it has, then how
+-- many follow of each: elements from the first, then entries in order, each a key's
+-- state and word and its value's.
+local function tableObject(w: Writer*, value: uint64, address: uint64): nil
+    -- An entry is four words.
+    if not room(w, 88ULL + NAME_ROOM + ENTRIES_KEPT * 48ULL) then
+        return
+    end
+    @unsafe do
+        local start = object(w, value, OBJECT_TABLE)
+        local name = className(w, address)
+        if name == 0ULL then
+            put(w, 0ULL)
+        else
+            putBytes(w, strings.bytes(name), least(strings.length(name), NAME_KEPT))
+        end
+        local body = native.pointer(address + heap.HEADER_BYTES)
+        local t = native.pointer(
+            address + heap.HEADER_BYTES + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
+        ) as heap.ValueTable*
+        local kind = tables.packedkind(address)
+        local elements: uint64 = 0ULL
+        if not tables.isSet(address) then
+            elements = tables.length(address)
+        end
+        local kept = least(elements, ENTRIES_KEPT)
+        put(w, elements)
+        local counts = w.at
+        put(w, 0ULL)
+        put(w, kept)
+        put(w, 0ULL)
+        local index: uint64 = 0ULL
+        local base = native.load64(body, native.fieldOffset<heap.TableBody>("arrayPtr"))
+        if kind ~= 0ULL then
+            base = tables.packedbase(address)
+        end
+        while index < kept do
+            if kind == 0ULL then
+                putValue(w, load(base + index * 8ULL))
+            else
+                putElement(w, kind, base, index)
+            end
+            index = index + 1ULL
+        end
+        local total: uint64 = 0ULL
+        local entries: uint64 = 0ULL
+        if t.ptr ~= 0ULL then
+            local position = hashes.tableOwnedNextPosition(t, 0ULL)
+            while position ~= NO_ENTRY and total < WALK_LIMIT do
+                if kept + entries < ENTRIES_KEPT then
+                    local entry = t.ptr + hashes.tableOwnedEntryBucket(t, position) * 16ULL
+                    local key = load(entry)
+                    local item = load(entry + 8ULL)
+                    putValue(w, key)
+                    local text = strings.header(key)
+                    if text ~= 0ULL and withheld(w, strings.bytes(text), strings.length(text)) then
+                        put(w, STATE_WITHHELD)
+                        put(w, 0ULL)
+                        hide(w, item)
+                    else
+                        putValue(w, item)
+                    end
+                    entries = entries + 1ULL
+                end
+                total = total + 1ULL
+                position = hashes.tableOwnedNextPosition(t, position + 1ULL)
+            end
+        end
+        store(counts, total)
+        store(counts + 16ULL, entries)
+        close(w, start)
+    end
+end
+
+-- Native storage: what its elements are and how many, then its first bytes, which
+-- a buffer may refuse to lend.
+local function storageObject(w: Writer*, value: uint64, address: uint64): nil
+    if not room(w, 64ULL + STORAGE_KEPT) then
+        return
+    end
+    local count = corestorage.bytelength(address)
+    local kept = least(count, STORAGE_KEPT)
+    if not corestorage.readable(address, 0ULL, kept) then
+        kept = 0ULL
+    end
+    local base = corestorage.storagebase(address)
+    if base == 0ULL then
+        kept = 0ULL
+    end
+    if kept ~= 0ULL and secret(w, base, kept, kept) then
+        close(w, object(w, value, OBJECT_WITHHELD))
+        return
+    end
+    local start = object(w, value, OBJECT_STORAGE)
+    put(w, corestorage.elementkind(address))
+    put(w, corestorage.elementcount(address))
+    putBytes(w, base, kept)
+    close(w, start)
+end
+
+-- The value of a cell, or nil for one that has none.
+local function cellValue(address: uint64): uint64
+    local header = native.pointer(address)
+    local slots = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
+    if slots == 0ULL or native.load64(header, native.fieldOffset<heap.Header>("auxLen")) == 0ULL then
+        return values.NIL
+    end
+
+    return load(slots)
+end
+
+-- The record of one object the frames reach.
+local function write(w: Writer*, value: uint64): nil
+    @unsafe do
+        if value & values.TAG_MASK == values.TAG_FUNC then
+            functionObject(w, value, value & values.LOW_WORD)
+            return
+        end
+        local address = value & values.PAYLOAD
+        if not room(w, 48ULL) then
+            return
+        end
+        if not live(w, value) then
+            close(w, object(w, value, OBJECT_OTHER))
+            return
+        end
+        local kind = kindOf(address)
+        if kind == heap.KIND_STR then
+            stringObject(w, value, address)
+        elseif kind == heap.KIND_TABLE then
+            tableObject(w, value, address)
+        elseif kind == heap.KIND_CLOSURE then
+            local slots = native.load64(native.pointer(address), native.fieldOffset<heap.Header>("auxPtr"))
+            functionObject(w, value, load(slots) & values.PAYLOAD)
+        elseif kind == heap.KIND_CELL then
+            local start = object(w, value, OBJECT_CELL)
+            putValue(w, cellValue(address))
+            close(w, start)
+        elseif kind == heap.KIND_INTEGER then
+            local start = object(w, value, OBJECT_INTEGER)
+            put(w, ints.bitsOf(value))
+            close(w, start)
+        elseif kind == heap.KIND_CORE_STORAGE or kind == heap.KIND_CORE_VIEW then
+            storageObject(w, value, address)
+        elseif kind == heap.KIND_THREAD then
+            close(w, object(w, value, OBJECT_THREAD))
+        else
+            close(w, object(w, value, OBJECT_OTHER))
+        end
+    end
+end
+
+-- Every object the frames and other objects reach, nearest first.
+local function objects(w: Writer*): nil
+    @unsafe do
+        while w.taken < w.queued do
+            local value = load(w.work + QUEUE_AT + w.taken * 8ULL)
+            local slot = seenSlot(w, value)
+            local start = w.at
+            if load(slot + 8ULL) == HIDDEN then
+                if room(w, 32ULL) then
+                    close(w, object(w, value, OBJECT_WITHHELD))
+                end
+            else
+                write(w, value)
+            end
+            if w.at == start then
+                w.left = w.left + 1ULL
+                w.cut = w.cut | CUT_OBJECTS
+            elseif load(slot + 8ULL) ~= HIDDEN then
+                store(slot + 8ULL, start)
+            end
+            w.taken = w.taken + 1ULL
+        end
+    end
+end
+
+-- ---- frames ----------------------------------------------------------------
+
+local function word(at: uint64, offset: int64): uint64
+    return native.load64(native.pointer(at), offset)
+end
+
+-- The body of the walk's thread (heap.ThreadBody).
+local function threadBody(thread: uint64): uint64
+    return (thread & values.PAYLOAD) + heap.HEADER_BYTES
+end
+
+-- Moves the walk to the frame beneath, through the call of a wrapped function; false
+-- where the error would stop.
+local function beneath(w: Writer*): boolean
+    @unsafe do
+        if frames.isprotected(native.pointer(w.frame)) then
+            return false
+        end
+        local previous = word(w.frame, native.fieldOffset<frames.Frame>("previous"))
+        if previous ~= 0ULL then
+            w.frame = previous
+            return true
+        end
+        if w.thread == 0ULL then
+            return false
+        end
+        local body = threadBody(w.thread)
+        local waiting = word(body, native.fieldOffset<heap.ThreadBody>("resumerframe"))
+        if word(body, native.fieldOffset<heap.ThreadBody>("mode")) ~= MODE_CALL or waiting == 0ULL then
+            return false
+        end
+        w.thread = word(body, native.fieldOffset<heap.ThreadBody>("resumer"))
+        if w.thread & values.TAG_MASK ~= values.TAG_OBJ then
+            w.thread = 0ULL
+        end
+        w.frame = waiting
+        w.ordinal = w.ordinal + 1ULL
+        return true
+    end
+end
+
+-- Starts the walk at the running thread's nearest frame; false when it has none.
+local function restart(w: Writer*, ctx: voidptr): boolean
+    @unsafe do
+        w.thread = native.load64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("running")
+        )
+        w.frame = native.load64(native.loadPointer(ctx, context.STATE), native.fieldOffset<frames.State>("active"))
+        w.ordinal = 0ULL
+        return w.frame ~= 0ULL
+    end
+end
+
+-- Whether the file named by the string at `path` is the boundary module at `module`,
+-- a path from the source root with forward slashes: the paths agree from the end,
+-- up to a separator, since one may be shortened at its start.
+local function endsWith(path: uint64, module: uint64): boolean
+    local count, wanted = load(path), load(module)
+    if wanted == 0ULL or wanted > count then
+        return false
+    end
+    local index: uint64 = 0ULL
+    while index < wanted do
+        local byte = byteAt(path + 8ULL + count - 1ULL - index)
+        if byte == BACKSLASH then
+            byte = SLASH
+        end
+        if byte ~= byteAt(module + 8ULL + wanted - 1ULL - index) then
+            return false
+        end
+        index = index + 1ULL
+    end
+    if wanted == count then
+        return true
+    end
+    local before = byteAt(path + 8ULL + count - 1ULL - wanted)
+
+    return before == SLASH or before == BACKSLASH
+end
+
+-- Whether the function `frame` runs is one that takes a program's errors for a tool.
+local function boundary(w: Writer*, frame: uint64): boolean
+    if frame == 0ULL then
+        return true
+    end
+    @unsafe do
+        if w.marks == 0ULL then
+            return false
+        end
+        local id = word(frame, native.fieldOffset<frames.Frame>("functionId"))
+        if id >= functions(w) then
+            return false
+        end
+        local path = pooled(w, id, native.load64(functionOf(w, id), native.fieldOffset<catalog.Function>("chunk")))
+        if path == 0ULL then
+            return false
+        end
+        local total = load(w.marks)
+        local at = w.marks + 24ULL
+        local index: uint64 = 0ULL
+        while index < total do
+            if endsWith(path, at) then
+                return true
+            end
+            at = past(at)
+            index = index + 1ULL
+        end
+        return false
+    end
+end
+
+-- Whether nothing in the program takes the error, with the walk at its last frame.
+local function untaken(w: Writer*): boolean
+    @unsafe do
+        if frames.isprotected(native.pointer(w.frame)) then
+            return boundary(w, word(w.frame, native.fieldOffset<frames.Frame>("previous")))
+        end
+        if w.thread == 0ULL then
+            return true
+        end
+        local body = threadBody(w.thread)
+        local mode = word(body, native.fieldOffset<heap.ThreadBody>("mode"))
+        -- A task's error is the scheduler's to hand on.
+        if mode == MODE_DRIVE or mode == MODE_STEP then
+            return true
+        end
+        return boundary(w, word(body, native.fieldOffset<heap.ThreadBody>("resumerframe")))
+    end
+end
+
+-- The value in slot `slot` of the walk's frame, or of its closure, seen through the
+-- cell a captured variable lives in.
+local function putSlot(w: Writer*, base: uint64, count: uint64, slot: uint64, incell: boolean): nil
+    if base == 0ULL or slot >= count then
+        put(w, STATE_UNAVAILABLE)
+        put(w, 0ULL)
+        return
+    end
+    local value = load(base + slot * 8ULL)
+    if value & values.TAG_MASK == values.TAG_OBJ and not live(w, value) then
+        put(w, STATE_UNAVAILABLE)
+        put(w, 0ULL)
+        return
+    end
+    if incell then
+        if value & values.TAG_MASK ~= values.TAG_OBJ or kindOf(value & values.PAYLOAD) ~= heap.KIND_CELL then
+            put(w, STATE_UNAVAILABLE)
+            put(w, 0ULL)
+            return
+        end
+        value = cellValue(value & values.PAYLOAD)
+    end
+    putValue(w, value)
+end
+
+-- A constant, whose string is in the debug rows and not the heap.
+local function putConstant(w: Writer*, block: uint64, range: uint64): nil
+    local kind = debugrows.slot(range)
+    if kind == debugrows.CONSTANT_STRING then
+        local text = debugrows.constantText(block, range)
+        local count = least(load(text), NAME_KEPT)
+        if secret(w, text + 8ULL, load(text), count) then
+            put(w, STATE_WITHHELD)
+            put(w, 0ULL)
+            return
+        end
+        put(w, STATE_TEXT)
+        putBytes(w, text + 8ULL, count)
+        return
+    elseif kind == debugrows.CONSTANT_INTEGER then
+        put(w, STATE_INTEGER)
+        put(w, debugrows.constantBits(range))
+        return
+    elseif kind == debugrows.CONSTANT_FLOAT then
+        put(w, STATE_FLOAT)
+        put(w, debugrows.constantBits(range))
+        return
+    end
+    put(w, STATE_VALUE)
+    if kind == debugrows.CONSTANT_TRUE then
+        put(w, values.TRUE)
+    elseif kind == debugrows.CONSTANT_FALSE then
+        put(w, values.FALSE)
+    else
+        put(w, values.NIL)
+    end
+end
+
+-- One variable in scope: its name, type and kind, and its value where `range` has it.
+local function putVariable(w: Writer*, block: uint64, owner: uint64, index: uint64, range: uint64): nil
+    @unsafe do
+        if not room(w, 48ULL + 3ULL * NAME_ROOM) then
+            return
+        end
+        local start = open(w, RECORD_VARIABLE)
+        put(w, debugrows.variableKind(block, owner, index))
+        local name = debugrows.variableName(block, owner, index)
+        putName(w, name)
+        putName(w, debugrows.variableType(block, owner, index))
+        local frame = native.pointer(w.frame)
+        local place, slot = debugrows.place(range), debugrows.slot(range)
+        local incell = debugrows.incell(block, owner, index)
+        if place == debugrows.IN_VALUE then
+            putSlot(
+                w,
+                native.load64(frame, native.fieldOffset<frames.Frame>("values")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")),
+                slot,
+                incell
+            )
+        elseif place == debugrows.IN_CAPTURE then
+            -- The closure's first slot is its function.
+            local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+            if closure & values.TAG_MASK == values.TAG_OBJ and live(w, closure) then
+                local header = native.pointer(closure & values.PAYLOAD)
+                putSlot(
+                    w,
+                    native.load64(header, native.fieldOffset<heap.Header>("auxPtr")),
+                    native.load64(header, native.fieldOffset<heap.Header>("auxLen")),
+                    slot + 1ULL,
+                    incell
+                )
+            else
+                put(w, STATE_UNAVAILABLE)
+                put(w, 0ULL)
+            end
+        elseif place == debugrows.IN_INTEGER
+            and slot < native.load64(frame, native.fieldOffset<frames.Frame>("integerCount"))
+        then
+            put(w, STATE_INTEGER)
+            put(w, load(native.load64(frame, native.fieldOffset<frames.Frame>("integers")) + slot * 8ULL))
+        elseif place == debugrows.IN_FLOAT
+            and slot < native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
+        then
+            put(w, STATE_FLOAT)
+            put(w, load(native.load64(frame, native.fieldOffset<frames.Frame>("floats")) + slot * 8ULL))
+        elseif place == debugrows.IS_CONSTANT then
+            putConstant(w, block, range)
+        else
+            put(w, STATE_UNAVAILABLE)
+            put(w, 0ULL)
+        end
+        close(w, start)
+    end
+end
+
+-- The walk's frame and its variables. `instruction` is where it is when `placed`.
+local function putFrame(w: Writer*, instruction: uint64, placed: boolean): nil
+    @unsafe do
+        if not room(w, 48ULL + 2ULL * NAME_ROOM) then
+            w.cut = w.cut | CUT_FRAMES
+            return
+        end
+        local id = word(w.frame, native.fieldOffset<frames.Frame>("functionId"))
+        if id >= functions(w) then
+            return
+        end
+        local block = blockOf(w, id)
+        local flags: uint64 = 0ULL
+        if not placed then
+            flags = flags | FRAME_UNPLACED
+        end
+        if frames.ishandler(native.pointer(w.frame)) then
+            flags = flags | FRAME_HANDLER
+        end
+        if block == 0ULL then
+            flags = flags | FRAME_BARE
+        end
+        local start = open(w, RECORD_FRAME)
+        put(w, w.ordinal)
+        put(w, flags)
+        local at: uint64 = 0ULL
+        local owner: uint64 = 0ULL
+        if block ~= 0ULL then
+            owner = ownerOf(w, id)
+        end
+        if placed then
+            if block ~= 0ULL then
+                at = debugrows.position(block, owner, instruction)
+            end
+            if at & LINE_MASK == 0ULL then
+                at = lineOf(w, id, instruction)
+            end
+        end
+        put(w, at)
+        putFunction(w, id)
+        close(w, start)
+        if block == 0ULL or not placed then
+            return
+        end
+        local count = debugrows.count(block, owner)
+        local index: uint64 = 0ULL
+        while index < count do
+            local range = debugrows.rangeAt(block, owner, index, instruction)
+            if range ~= 0ULL then
+                putVariable(w, block, owner, index, range)
+            end
+            index = index + 1ULL
+        end
+    end
+end
+
+-- The thread's frames, nearest first: the innermost, how many are left out, and the
+-- outermost.
+local function putFrames(w: Writer*, ctx: voidptr, total: uint64, owner: uint64, pc: uint64, located: boolean): nil
+    @unsafe do
+        local _ = restart(w, ctx)
+        local index: uint64 = 0ULL
+        while index < total do
+            if index < FRAMES_KEPT or total - index <= FRAMES_KEPT then
+                local resume = word(w.frame, native.fieldOffset<frames.Frame>("resumePC"))
+                if index ~= 0ULL then
+                    putFrame(w, resume - 1ULL, resume ~= 0ULL)
+                else
+                    putFrame(
+                        w,
+                        pc,
+                        located and word(w.frame, native.fieldOffset<frames.Frame>("functionId")) == owner
+                    )
+                end
+            elseif index == FRAMES_KEPT and room(w, 24ULL) then
+                local start = open(w, RECORD_GAP)
+                put(w, total - 2ULL * FRAMES_KEPT)
+                close(w, start)
+                w.cut = w.cut | CUT_FRAMES
+            end
+            local _ = beneath(w)
+            index = index + 1ULL
+        end
+    end
+end
+
+-- ---- the report ------------------------------------------------------------
+
+-- Reads the marks and every loaded debug block for what no report may show.
+local function prepare(w: Writer*): nil
+    @unsafe do
+        if w.marks ~= 0ULL then
+            local at = w.marks + 24ULL
+            local index: uint64 = 0ULL
+            while index < load(w.marks) do
+                at = past(at)
+                index = index + 1ULL
+            end
+            index = 0ULL
+            while index < load(w.marks + 8ULL) do
+                if w.names < NAMES_ROOM then
+                    store(w.work + NAMES_AT + w.names * 8ULL, at)
+                    w.names = w.names + 1ULL
+                else
+                    w.everything = 1ULL
+                end
+                at = past(at)
+                index = index + 1ULL
+            end
+            w.secrets = at
+            index = 0ULL
+            while index < load(w.marks + 16ULL) do
+                if load(at) ~= 0ULL then
+                    native.store8(native.pointer(w.work + STARTS_AT), native.index(byteAt(at + 8ULL)), 1ULL)
+                end
+                at = past(at)
+                index = index + 1ULL
+            end
+        end
+        local id: uint64 = 0ULL
+        local before: uint64 = 0ULL
+        local count = functions(w)
+        while id < count do
+            local base = catalog.base(native.pointer(w.catalog), id)
+            if base ~= before then
+                local block = catalog.descriptorDebug(native.pointer(base))
+                if block ~= 0ULL then
+                    local more = debugrows.withheld(
+                        block,
+                        w.work + NAMES_AT + w.names * 8ULL,
+                        NAMES_ROOM - w.names
+                    )
+                    if more > NAMES_ROOM - w.names then
+                        w.everything = 1ULL
+                        w.names = NAMES_ROOM
+                    else
+                        w.names = w.names + more
+                    end
+                end
+            end
+            before = base
+            id = id + 1ULL
+        end
+    end
+end
+
+-- What tells a string error from another with the same address later.
+local function digest(value: uint64): uint64
+    local text = strings.header(value)
+    if text == 0ULL then
+        return 0ULL
+    end
+    local count = least(strings.length(text), TEXT_KEPT)
+    local bytes = strings.bytes(text)
+    local hash = FNV_OFFSET
+    local index: uint64 = 0ULL
+    while index < count do
+        hash = (hash ~ byteAt(bytes + index)) * FNV_PRIME
+        index = index + 1ULL
+    end
+
+    return hash
+end
+
+--- Reports the error `value` when nothing in the program takes it: one raised by
+--- instruction `pc` of function `owner`, where `located`. Costs one call and a
+--- comparison in a program that is not debugged.
+export function record(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, located: boolean): nil
+    if not hostreports.active() then
+        return
+    end
+    local state = Writer(
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL
+    )
+    @unsafe do
+        local w = state as Writer*
+        w.heap = guestscope.guestHeap(ctx)
+        w.catalog = native.address(native.loadPointer(ctx, context.CATALOG))
+        if hostreports.marksize() >= 24ULL then
+            w.marks = hostreports.marks()
+        end
+        if not restart(w, ctx) then
+            return
+        end
+        local total: uint64 = 1ULL
+        while total < WALK_LIMIT and beneath(w) do
+            total = total + 1ULL
+        end
+        if not untaken(w) then
+            return
+        end
+        local report = hostreports.begin(value, digest(value))
+        if report == 0ULL then
+            return
+        end
+        w.work = report + hostreports.REPORT_BYTES
+        prepare(w)
+        w.at = report + REPORT_HEADER_WORDS * 8ULL
+        w.limit = report + FRAMES_ROOM
+        reach(w, value)
+        putFrames(w, ctx, total, owner, pc, located)
+        w.limit = report + hostreports.REPORT_BYTES
+        objects(w)
+        store(report, REPORT_MAGIC)
+        store(report + 8ULL, REPORT_FORMAT)
+        store(report + 16ULL, w.at - report)
+        store(report + 24ULL, w.cut)
+        store(report + 32ULL, total)
+        store(report + 40ULL, w.left)
+        store(report + 48ULL, STATE_VALUE)
+        store(report + 56ULL, value)
+        -- A folder that can't be written leaves no report, and the program ends as it
+        -- would have.
+        local _ = hostreports.finish(w.at - report)
+    end
+end
+
+--- `reportcalls.start`: 0, or a negated error number.
+export function start(ctx: voidptr, folder: uint64, marks: uint64): uint64
+    local answer = INVALID
+    local path, listed = strings.header(folder), strings.header(marks)
+    if path ~= 0ULL and listed ~= 0ULL and strings.length(listed) >= 24ULL then
+        answer = native.word(
+            hostreports.start(
+                strings.bytes(path),
+                strings.length(path),
+                strings.bytes(listed),
+                strings.length(listed)
+            )
+        )
+    end
+    @unsafe do
+        return ints.make(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, answer)
+    end
+end

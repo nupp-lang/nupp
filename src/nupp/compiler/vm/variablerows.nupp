@@ -162,7 +162,7 @@ export function record(g: any, bound: Bindings, noted: Log): nil
         order[#order + 1] = n
     end
     table.sort(order, function(a: integer, b: integer): boolean
-        local x, y = noted.variables[a].from, noted.variables[b].from
+        local x, y = (noted.variables[a] as Variable).from, (noted.variables[b] as Variable).from
         if x.line ~= y.line then
             return x.line < y.line
         elseif x.column ~= y.column then
@@ -172,7 +172,7 @@ export function record(g: any, bound: Bindings, noted: Log): nil
         return a < b
     end)
     for at, n in ipairs(order) do
-        rows.variables[at] = noted.variables[n]
+        rows.variables[at] = noted.variables[n] as Variable
         index[n] = at
     end
     for _, captured in ipairs(noted.captures) do
@@ -223,7 +223,11 @@ export function record(g: any, bound: Bindings, noted: Log): nil
                         local known = entry as {[integer]: Holding}
                         for n, held in pairs(known) do
                             local other = leaving[n]
-                            known[n] = other ~= nil and met(held, other) or nil
+                            if other ~= nil then
+                                known[n] = met(held, other as Holding)
+                            else
+                                known[n] = nil
+                            end
                         end
                     end
                 end
@@ -272,7 +276,7 @@ export function record(g: any, bound: Bindings, noted: Log): nil
     for id = 1, count do
         local block: Block = {entry = {}, events = {}}
         for n, held in pairs(entries[id] or {}) do
-            block.entry[index[n]] = settled(id, held)
+            block.entry[index[n] as integer] = settled(id, held)
         end
         for _, write in ipairs(writes[id]) do
             block.events[
@@ -347,10 +351,10 @@ export function reuse(g: any, id: integer, at: integer, value: integer): nil
         return
     end
     local events = rows.blocks[id].events
-    local place = #events + 1
+    local before: integer = (#events + 1) as integer
     -- Before what the operation's own result is then given to.
-    while place > 1 and events[place - 1].at >= at do
-        place -= 1
+    while before > 1 and events[before - 1].at >= at do
+        before = (before - 1) as integer
     end
-    table.insert(events, place, {at = at, stale = value})
+    table.insert(events, before, {at = at, stale = value})
 end

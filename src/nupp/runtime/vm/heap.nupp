@@ -231,7 +231,10 @@ export function releaseChunks(chunk: uint64): nil
 end
 
 --- A coroutine's inline payload begins with these words; the runtime that
---- runs it (`nupp.runtime.core.threads`) keeps its control after them. The
+--- runs it (`nupp.runtime.core.threads`) keeps its control after them, the
+--- first of it here for what reads another thread's calls (`failurereport`):
+--- whether it runs, how its resumer takes what it yields or raises, and the
+--- state and frame the resumer waits in. The
 --- first five are traced values, and `segment` addresses the first chunk
 --- of its frame stack (see STACK_CHUNK), each chunk's first and third words
 --- the base and cursor bounding the frame words the walk reads as root
@@ -248,6 +251,10 @@ export struct ThreadBody
     pages: uint64
     pagebytes: uint64
     datastacks: uint64
+    status: uint64
+    mode: uint64
+    resumerstate: uint64
+    resumerframe: uint64
 end
 
 --- A thread's data stacks (the core's `frames.DataStacks`): DATA_STACKS

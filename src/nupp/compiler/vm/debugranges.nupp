@@ -93,7 +93,7 @@ local function writers(): function(string): {{operand: integer, kind: string}}
         local out: {{operand: integer, kind: string}} = {}
         for index, field in ipairs(bytecode.describe(name).fields) do
             if field.mode == "def" and WINDOWS[field.class] ~= nil then
-                out[#out + 1] = {operand = index + 1, kind = WINDOWS[field.class]}
+                out[#out + 1] = {operand = index + 1, kind = WINDOWS[field.class] as string}
             end
         end
         found[name] = out
@@ -149,12 +149,12 @@ export function ranges(lowered: Lowered): {Variable}
         seen: (function(integer, {[integer]: Where}): nil)?
     ): nil
         local events = rows.blocks[emitted.id].events
-        local next = 1
+        local next: integer = 1
 
         local function settle(before: integer): nil
             while next <= #events and (emitted.stops[events[next].at] or emitted.first - 1) < before do
                 local event = events[next]
-                next += 1
+                next = (next + 1) as integer
                 if event.variable ~= nil then
                     state[event.variable as integer] = placed(body, event.holding as variablerows.Holding)
                 elseif event.stale ~= nil then
