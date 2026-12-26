@@ -36,7 +36,7 @@ enum { SERVICE_SCOPE = 15 };
  * frames of the caller and of the function it calls, with the window of each.
  */
 static uint64_t context[STORAGE_WORDS];
-static uint64_t scope[STORAGE_WORDS];
+static uint64_t services[STORAGE_WORDS];
 static uint64_t state[STORAGE_WORDS];
 static uint64_t frames[2][STORAGE_WORDS];
 static uint64_t windows[2][SLOTS];
@@ -61,17 +61,17 @@ static uint64_t word (const void *pointer) {
   return (uint64_t)(uintptr_t)pointer;
 }
 
-uint64_t guestscope_integer (void *ctx, uint64_t bits) {
+uint64_t guestscope_integer (void *ctx, uint64_t bits, void *scope) {
   note("integer");
-  assert(ctx == context);
+  assert(ctx == context && scope == services);
   assert(bits == INT64_MAX);
 
   return 77;
 }
 
-uint64_t guestops_charge (void *ctx, void *frame, void *pc) {
+uint64_t guestops_charge (void *ctx, void *frame, void *pc, void *scope) {
   note("charge");
-  assert(ctx == context);
+  assert(ctx == context && scope == services);
   assert(frame == frames[0]);
   assert(pc == instruction(3));
 
@@ -80,9 +80,9 @@ uint64_t guestops_charge (void *ctx, void *frame, void *pc) {
 
 uint64_t guestops_callTable (void *ctx, void *frame, void *pc, uint64_t base,
                              uint64_t nargs, uint64_t wanted,
-                             uint64_t protected) {
+                             uint64_t protected, void *scope) {
   note("callTable");
-  assert(ctx == context);
+  assert(ctx == context && scope == services);
   assert(frame == frames[0]);
   assert(pc == instruction(3));
   assert(base == 0 && nargs == 1 && wanted == 1 && protected == 0);
@@ -141,9 +141,10 @@ void guesterrors_fault (void *ctx, uint64_t kind, uint64_t culprit,
   assert(ctx == context);
 }
 
-void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status) {
+void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status,
+                    void *scope) {
   note("fail");
-  assert(ctx == context);
+  assert(ctx == context && scope == services);
   assert(frame == frames[0]);
   assert(pc == instruction(4));
   assert(status != 0);
@@ -163,28 +164,44 @@ ABSENT(uint64_t, coreintegers_bitsOf, (uint64_t value))
 ABSENT(uint64_t, coreintegers_floatToBits, (uint64_t fbits))
 ABSENT(bool, coreintegers_integralFloat, (uint64_t fbits))
 ABSENT(bool, coreintegers_isInteger, (uint64_t value))
+ABSENT(bool, frames_istyped, (void *frame))
+ABSENT(uint64_t, frames_publish,
+       (void *at, void *caller, void *child, uint64_t resumed))
+ABSENT(uint64_t, frames_returnTyped,
+       (void *at, void *from, uint64_t value, uint64_t integer, uint64_t number,
+        uint64_t vector))
+ABSENT(void, guestops_checkpoint, (void *ctx, void *frame, void *pc))
+ABSENT(void, guestops_failure, (void *ctx, uint64_t status))
+ABSENT(uint64_t, guestops_prepareTyped,
+       (void *ctx, void *frame, void *pc, uint64_t closure, uint64_t target,
+        void *scope))
+ABSENT(uint64_t, guestops_resume, (void *ctx, void *frame, void *pc))
+ABSENT(void, guestops_typedRefused,
+       (void *ctx, void *frame, void *pc, uint64_t closure, void *scope))
 ABSENT(uint64_t, guestscope_packValues,
-       (void *ctx, void *source, uint64_t count, uint64_t extra))
+       (void *ctx, void *source, uint64_t count, uint64_t extra, void *scope))
 ABSENT(void, guestscope_raise, (void *ctx, uint64_t value, uint64_t level))
 ABSENT(void, guestscope_store,
-       (void *ctx, uint64_t header, uint64_t index, uint64_t value))
+       (void *ctx, uint64_t header, uint64_t index, uint64_t value,
+        void *scope))
 ABSENT(uint64_t, threads_park,
-       (void *ctx, void *frame, void *pc, uint64_t slot))
+       (void *ctx, void *frame, void *pc, uint64_t slot, void *scope))
 ABSENT(uint64_t, threads_yieldValue,
-       (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value))
+       (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value,
+        void *scope))
 ABSENT(uint64_t, typedstorage_closeRegion, (void *ctx, uint64_t start))
 ABSENT(uint64_t, typedstorage_collectedObject,
-       (void *ctx, uint64_t refs, uint64_t raws))
+       (void *ctx, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(uint64_t, typedstorage_frameObject,
-       (void *ctx, uint64_t refs, uint64_t raws))
+       (void *ctx, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(uint64_t, typedstorage_openRegion, (void *ctx))
 ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
 ABSENT(uint64_t, typedstorage_regionObject,
-       (void *ctx, uint64_t refs, uint64_t raws))
+       (void *ctx, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(void, typedstorage_releaseOwned, (void *ctx, uint64_t object))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))
 ABSENT(uint64_t, step_foreignCall,
-       (void *ctx, uint64_t descriptor, uint64_t pack))
+       (void *ctx, uint64_t descriptor, uint64_t pack, void *scope))
 
 #pragma GCC diagnostic pop
 
@@ -267,7 +284,7 @@ int main (void) {
   const unsigned char *code = load();
   struct stitchedexit left;
 
-  context[SERVICE_SCOPE] = word(scope);
+  context[SERVICE_SCOPE] = word(services);
 
   /* The value slots, then the integers: the largest there is, and one. */
   windows[0][2] = INT64_MAX;

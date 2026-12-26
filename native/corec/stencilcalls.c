@@ -10,7 +10,8 @@
 /* clang-format off */
 
 /* Every runtime function a stencil calls: its result, its C name, its Nupp
- * name, its parameters and its arguments. stitchtest holds the list to the
+ * name, its parameters and its arguments. The last is the service scope for a
+ * function the runtime's C declares with one. stitchtest holds the list to the
  * stencil tables. */
 #define STENCIL_CALLS(CALL) \
         CALL(uint64_t, coreintegers_bitsOf, "nupp.runtime.core.coreintegers.bitsOf", \
@@ -43,48 +44,72 @@
         CALL(uint64_t, frameaccess_values, "nupp.runtime.core.frameaccess.values", \
              (void *state, void *frame), \
              (state, frame)) \
+        CALL(bool, frames_istyped, "nupp.runtime.core.frames.istyped", \
+             (void *frame), \
+             (frame)) \
+        CALL(uint64_t, frames_publish, "nupp.runtime.core.frames.publish", \
+             (void *state, void *caller, void *child, uint64_t resumed), \
+             (state, caller, child, resumed)) \
+        CALL(uint64_t, frames_returnTyped, "nupp.runtime.core.frames.returnTyped", \
+             (void *state, void *callee, uint64_t value, uint64_t integer, uint64_t number, uint64_t vector), \
+             (state, callee, value, integer, number, vector)) \
         CALL(void, guesterrors_fault, "nupp.runtime.core.guesterrors.fault", \
              (void *ctx, uint64_t kind, uint64_t culprit, uint64_t other), \
              (ctx, kind, culprit, other)) \
         CALL(uint64_t, guestops_callTable, "nupp.runtime.core.guestops.callTable", \
-             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected), \
-             (ctx, frame, pc, base, nargs, wanted, protected)) \
+             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
+             (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
         CALL(uint64_t, guestops_charge, "nupp.runtime.core.guestops.charge", \
+             (void *ctx, void *frame, void *pc, void *scope), \
+             (ctx, frame, pc, scope)) \
+        CALL(void, guestops_checkpoint, "nupp.runtime.core.guestops.checkpoint", \
              (void *ctx, void *frame, void *pc), \
              (ctx, frame, pc)) \
         CALL(void, guestops_fail, "nupp.runtime.core.guestops.fail", \
-             (void *ctx, void *frame, void *pc, uint64_t status), \
-             (ctx, frame, pc, status)) \
+             (void *ctx, void *frame, void *pc, uint64_t status, void *scope), \
+             (ctx, frame, pc, status, scope)) \
+        CALL(void, guestops_failure, "nupp.runtime.core.guestops.failure", \
+             (void *ctx, uint64_t status), \
+             (ctx, status)) \
+        CALL(uint64_t, guestops_prepareTyped, "nupp.runtime.core.guestops.prepareTyped", \
+             (void *ctx, void *frame, void *pc, uint64_t callee, uint64_t target, void *scope), \
+             (ctx, frame, pc, callee, target, scope)) \
+        CALL(uint64_t, guestops_resume, "nupp.runtime.core.guestops.resume", \
+             (void *ctx, void *frame, void *pc), \
+             (ctx, frame, pc)) \
         CALL(uint64_t, guestops_state, "nupp.runtime.core.guestops.state", \
              (void *ctx), \
              (ctx)) \
+        CALL(void, guestops_typedRefused, "nupp.runtime.core.guestops.typedRefused", \
+             (void *ctx, void *frame, void *pc, uint64_t callee, void *scope), \
+             (ctx, frame, pc, callee, scope)) \
         CALL(uint64_t, guestscope_integer, "nupp.runtime.core.guestscope.integer", \
-             (void *ctx, uint64_t bits), \
-             (ctx, bits)) \
+             (void *ctx, uint64_t bits, void *scope), \
+             (ctx, bits, scope)) \
         CALL(uint64_t, guestscope_packValues, "nupp.runtime.core.guestscope.packValues", \
-             (void *ctx, void *source, uint64_t count, uint64_t extra), \
-             (ctx, source, count, extra)) \
+             (void *ctx, void *source, uint64_t count, uint64_t extra, void *scope), \
+             (ctx, source, count, extra, scope)) \
         CALL(void, guestscope_raise, "nupp.runtime.core.guestscope.raise", \
              (void *ctx, uint64_t value, uint64_t level), \
              (ctx, value, level)) \
         CALL(void, guestscope_store, "nupp.runtime.core.guestscope.store", \
-             (void *ctx, uint64_t header, uint64_t index, uint64_t value), \
-             (ctx, header, index, value)) \
+             (void *ctx, uint64_t header, uint64_t index, uint64_t value, void *scope), \
+             (ctx, header, index, value, scope)) \
         CALL(uint64_t, threads_park, "nupp.runtime.core.threads.park", \
-             (void *ctx, void *frame, void *pc, uint64_t slot), \
-             (ctx, frame, pc, slot)) \
+             (void *ctx, void *frame, void *pc, uint64_t slot, void *scope), \
+             (ctx, frame, pc, slot, scope)) \
         CALL(uint64_t, threads_yieldValue, "nupp.runtime.core.threads.yieldValue", \
-             (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value), \
-             (ctx, frame, pc, slot, value)) \
+             (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value, void *scope), \
+             (ctx, frame, pc, slot, value, scope)) \
         CALL(uint64_t, typedstorage_closeRegion, "nupp.runtime.core.typedstorage.closeRegion", \
              (void *ctx, uint64_t start), \
              (ctx, start)) \
         CALL(uint64_t, typedstorage_collectedObject, "nupp.runtime.core.typedstorage.collectedObject", \
-             (void *ctx, uint64_t refs, uint64_t raws), \
-             (ctx, refs, raws)) \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
         CALL(uint64_t, typedstorage_frameObject, "nupp.runtime.core.typedstorage.frameObject", \
-             (void *ctx, uint64_t refs, uint64_t raws), \
-             (ctx, refs, raws)) \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
         CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
              (void *ctx), \
              (ctx)) \
@@ -92,8 +117,8 @@
              (void *ctx, uint64_t raws), \
              (ctx, raws)) \
         CALL(uint64_t, typedstorage_regionObject, "nupp.runtime.core.typedstorage.regionObject", \
-             (void *ctx, uint64_t refs, uint64_t raws), \
-             (ctx, refs, raws)) \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
         CALL(void, typedstorage_releaseOwned, "nupp.runtime.core.typedstorage.releaseOwned", \
              (void *ctx, uint64_t object), \
              (ctx, object)) \
@@ -101,8 +126,8 @@
              (uint64_t value), \
              (value)) \
         CALL(uint64_t, step_foreignCall, "nupp.runtime.typed.step.foreignCall", \
-             (void *ctx, uint64_t descriptor, uint64_t pack), \
-             (ctx, descriptor, pack))
+             (void *ctx, uint64_t descriptor, uint64_t pack, void *scope), \
+             (ctx, descriptor, pack, scope))
 
 /* clang-format on */
 
