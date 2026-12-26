@@ -1,0 +1,197 @@
+module nupp.compiler.backend.x64.integer
+
+-- Literals, slot addresses and integer arithmetic.
+
+const ir = require("nupp.compiler.backend.ir")
+const encoding = require("nupp.compiler.backend.x64.encode")
+const code = require("nupp.compiler.backend.x64.code")
+const scalar = require("nupp.compiler.backend.x64.scalar")
+const convert = require("nupp.compiler.backend.x64.convert")
+const target = require("nupp.compiler.backend.x64.target")
+const state = require("nupp.compiler.backend.x64.state")
+
+const RAX = target.RAX
+const RCX = target.RCX
+const RDX = target.RDX
+const TMP2 = target.SCRATCH
+const ARENA = target.ARENA
+const JUMP = "\xe9"
+const JNE = "\x0f\x85"
+
+const OP_ICONST: 1 = ir.OP_ICONST as 1
+const OP_FCONST: 2 = ir.OP_FCONST as 2
+const OP_STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
+const OP_IADD: 3 = ir.OP_IADD as 3
+const OP_ISUB: 4 = ir.OP_ISUB as 4
+const OP_IMUL: 5 = ir.OP_IMUL as 5
+const OP_BAND: 12 = ir.OP_BAND as 12
+const OP_BOR: 13 = ir.OP_BOR as 13
+const OP_BXOR: 14 = ir.OP_BXOR as 14
+const OP_UDIV: 6 = ir.OP_UDIV as 6
+const OP_SDIV: 7 = ir.OP_SDIV as 7
+const OP_UREM: 8 = ir.OP_UREM as 8
+const OP_SREM: 9 = ir.OP_SREM as 9
+const OP_UMULHI: 10 = ir.OP_UMULHI as 10
+const OP_SMULHI: 11 = ir.OP_SMULHI as 11
+const OP_BNOT: 15 = ir.OP_BNOT as 15
+const OP_ISHL: 16 = ir.OP_ISHL as 16
+const OP_USHR: 17 = ir.OP_USHR as 17
+const OP_SSHR: 18 = ir.OP_SSHR as 18
+const OP_POPCNT: 19 = ir.OP_POPCNT as 19
+
+local bin: {
+    [integer]: string
+} = {
+    [ir.OP_IADD] = "\x03",
+    [ir.OP_ISUB] = "\x2b",
+    [ir.OP_IMUL] = "\x0f\xaf",
+    [ir.OP_BAND] = "\x23",
+    [ir.OP_BOR] = "\x0b",
+    [ir.OP_BXOR] = "\x33"
+}
+local shifts: {[integer]: integer} = {[ir.OP_ISHL] = 4, [ir.OP_USHR] = 5, [ir.OP_SSHR] = 7}
+
+local function division(s: state.State, op: integer, bits: integer, x: integer, y: integer): nil
+    local b = s.b
+    local signed = op == OP_SDIV or op == OP_SREM
+    local remainder = op == OP_SREM or op == OP_UREM
+    local dst = y
+    local done: integer = 0
+    if signed then
+        dst = TMP2
+        scalar.extendSigned(b, dst, y, bits)
+        scalar.extendSigned(b, RAX, x, bits)
+        if remainder or bits < 64 then
+            local divide = state.label(s)
+            state.emit(s, encoding.registers(64, "\x83", 7, dst) .. "\xff")
+            code.branch(b, JNE, divide)
+            if remainder then
+                done = state.label(s)
+                state.emit(s, "\x31\xc0")
+                code.branch(b, JUMP, done)
+            else
+                state.emit(s, encoding.moveImmediate(RDX, -(1 << (bits - 1))))
+                state.emit(s, encoding.registers(64, "\x3b", RAX, RDX))
+                code.branch(b, JNE, divide)
+                state.emit(s, "\x0f\x0b")
+            end
+            code.label(b, divide)
+        end
+        state.emit(s, "\x48\x99") -- CQO
+    else
+        scalar.moveInteger(b, RAX, x, 64)
+        state.emit(s, "\x31\xd2")
+    end
+    state.emit(s, encoding.registers(64, "\xf7", signed and 7 or 6, dst))
+    if remainder then
+        scalar.moveInteger(b, RAX, RDX, 64)
+    end
+    if done ~= 0 then
+        code.label(b, done)
+    end
+    scalar.narrow(b, RAX, bits)
+end
+
+--- Selects an integer operation or a literal.
+export function integer(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local a = s.a
+    local b = s.b
+    local op, aux, kind, imm, result, bits = i.op, i.aux, i.kind, i.imm, i.result, i.bits
+    local mathWidth, x, y, immediate, dst = i.mathWidth, i.x, i.y, i.immediate, i.dst
+    local _ = switch op do
+        case OP_ICONST, OP_FCONST -> do
+            scalar.constant(b, dst, kind, imm)
+            yield true
+        end
+        case OP_STACK_ADDR -> do
+            assert(imm >= 0 and imm < f.stackBytes[aux], "x64: explicit slot address outside frame")
+            state.emit(s, encoding.memory(64, "\x8d", dst, ARENA, s.slots[aux] + imm))
+            yield true
+        end
+        case OP_IADD, OP_ISUB, OP_IMUL, OP_BAND, OP_BOR, OP_BXOR -> do
+            local selected = a.location[result]
+            if selected > 0 then
+                dst = target.register(selected)
+            end
+            if immediate ~= nil then
+                scalar.moveInteger(b, dst, x, 64)
+                state.emit(s, encoding.integerImmediate(dst, op == OP_IADD and 0 or 5, immediate))
+                yield true
+            end
+            if dst == y and dst ~= x then
+                if op == OP_ISUB then
+                    dst = RAX
+                else
+                    x, y = y, x
+                end
+            end
+            if op == OP_IADD and dst ~= x then
+                state.emit(s, encoding.indexed(mathWidth, "\x8d", dst, x, y, 0, 0))
+            else
+                if dst ~= x then
+                    scalar.moveInteger(b, dst, x, mathWidth)
+                end
+                state.emit(s, encoding.registers(mathWidth, (assert(bin[op])), dst, y))
+            end
+            if bits < 32 then
+                scalar.narrow(b, dst, bits)
+            end
+            yield true
+        end
+        case OP_UDIV, OP_SDIV, OP_UREM, OP_SREM -> do
+            division(s, op, bits, x, y)
+            yield true
+        end
+        case OP_UMULHI, OP_SMULHI -> do
+            local signed = op == OP_SMULHI
+            if bits < 64 then
+                if signed then
+                    scalar.extendSigned(b, dst, x, bits)
+                    scalar.extendSigned(b, TMP2, y, bits)
+                else
+                    scalar.moveInteger(b, dst, x, 64)
+                    scalar.moveInteger(b, TMP2, y, 64)
+                end
+                state.emit(s, encoding.registers(64, "\x0f\xaf", dst, TMP2))
+                state.emit(s, encoding.registers(64, "\xc1", 5, dst) .. string.char(bits))
+                scalar.narrow(b, dst, bits)
+            else
+                scalar.moveInteger(b, dst, x, 64)
+                state.emit(s, encoding.registers(64, "\xf7", signed and 5 or 4, y))
+                scalar.moveInteger(b, dst, RDX, 64)
+            end
+            yield true
+        end
+        case OP_BNOT -> do
+            scalar.moveInteger(b, dst, x, mathWidth)
+            state.emit(s, encoding.registers(mathWidth, "\xf7", 2, dst))
+            if bits < 32 then
+                scalar.narrow(b, dst, bits)
+            end
+            yield true
+        end
+        case OP_ISHL, OP_USHR, OP_SSHR -> do
+            scalar.moveInteger(b, RCX, y, 32)
+            if bits < 32 then
+                state.emit(s, "\x83\xe1" .. string.char(bits - 1))
+            end
+            if op == OP_SSHR then
+                scalar.extendSigned(b, dst, x, bits)
+            else
+                scalar.moveInteger(b, dst, x, mathWidth)
+            end
+            state.emit(s, encoding.registers(mathWidth, "\xd3", (assert(shifts[op])), dst))
+            if bits < 32 then
+                scalar.narrow(b, dst, bits)
+            end
+            yield true
+        end
+        case OP_POPCNT -> do
+            convert.population(b, x)
+            yield true
+        end
+        else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
+    end
+    i.dst = dst
+end

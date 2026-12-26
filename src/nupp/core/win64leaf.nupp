@@ -1,7 +1,7 @@
 module nupp.core.win64leaf
 
 local unit = require("nupp.compiler.vm.nativeunit")
-local sink = require("nupp.compiler.s0.nativegraph")
+local sink = require("nupp.compiler.backend.nativegraph")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 
 const TARGET = "x86_64-pc-windows-msvc"

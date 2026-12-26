@@ -1,0 +1,664 @@
+--[[
+Random tier 2 graphs and what each one means: a generator, and an interpreter
+that runs a graph as it stands, sharing nothing with the passes or the
+backends that `passes.nupp` holds to it.
+
+Every graph takes the same parameters, the address of a small memory and five
+words, and gives a word. Blocks that go back, to themselves above all, count
+down one of their parameters, so every graph ends.
+]]
+module tests.compiler.checks.passgraphs
+
+local loader: any = require
+local ir: any = loader("nupp.compiler.backend.ir")
+local oracle: any = loader("nupp.compiler.backend.oracle")
+local flat: any = loader("nupp.compiler.vm.graphflat")
+
+--- A graph (`nupp.compiler.vm.graphflat`), which is internal to the compiler.
+export type Graph = any
+
+--- The bytes of the memory a graph reads and writes.
+export const MEMORY = 64
+
+--- The function parameters of every graph.
+export const PARAMETERS = {"voidptr", "int64", "int64", "uint64", "uint64", "uint64"}
+
+--- A number from 1 to the one it is given.
+export type Random = function(integer): integer
+
+--- What a run gives and leaves in memory.
+export type Outcome = {
+    answer: integer,
+    memory: {integer}
+}
+
+const SMALLEST = -9223372036854775807 - 1
+const LOW16 = 0xffff
+
+-- How often a run may go back.
+const ROUNDS = 6
+
+-- Words whose edges matter to a mask, a sign or a carry.
+const WORDS = {
+    0,
+    1,
+    2,
+    7,
+    8,
+    127,
+    128,
+    255,
+    256,
+    32768,
+    65535,
+    0x7fffffff,
+    0x80000000,
+    0xffffffff,
+    0x100000000,
+    -1,
+    -2,
+    -128,
+    -256,
+    0x7fffffffffffffff,
+    SMALLEST,
+    0x7ff9000000000000,
+    0x123456789abcdef0
+}
+const COMPARISONS = {"==", "~=", "<", "<=", ">", ">="}
+const INTEGER = {"IAdd", "ISub", "NativeIMul", "IAnd", "IOr", "IXor", "INot"}
+
+-- What the random calls of a tier 2 graph name. `run` gives each its meaning.
+const CALLEES = {
+    {module = "check", name = "mix", params = {"uint64", "uint64"}, result = "uint64", effect = "pure"},
+    {module = "check", name = "log", params = {"voidptr", "uint64"}, result = "nil", effect = "opaque"},
+    {module = "check", name = "take", params = {"voidptr"}, result = "uint64", effect = "opaque"}
+}
+
+--- A generator of its own rather than `math.random`, so a seed means the same
+--- graphs everywhere.
+export function random(seed: integer): Random
+    local state = seed % 2147483647
+    if state <= 0 then
+        state += 2147483646
+    end
+
+    return function(bound: integer): integer
+        state = state * 16807 % 2147483647
+
+        return state % bound + 1
+    end
+end
+
+--- A random word, as often one from an edge as any other.
+export function word(next_: Random): integer
+    if next_(2) == 1 then
+        return WORDS[next_(#WORDS)]
+    end
+
+    return next_(1 << 30) << 34 ~ next_(1 << 30) << 15 ~ next_(1 << 30)
+end
+
+-- One block being filled: its values by kind, the last one defined last.
+local type Filling = {
+    graph: Graph,
+    next_: Random,
+    at: integer,
+    pools: {[string]: {integer}},
+    counter: integer,
+
+    --- Whether the graph may hold operations only tier 2 has.
+    tier: boolean
+}
+
+local function put(f: Filling, kind: string, id: integer): integer
+    local pool = f.pools[kind]
+    if pool == nil then
+        pool = {}
+        f.pools[kind] = pool
+    end
+    pool[#pool + 1] = id
+
+    return id
+end
+
+local function emit(f: Filling, name: string, kind: string, first: any?, second: any?, third: any?): integer
+    return put(f, kind, f.graph.results[flat.append(f.graph, f.at, name, kind, 0, first, second, third)])
+end
+
+local function constant(f: Filling, kind: string, value: integer): integer
+    return emit(f, "NativeConstant", kind, value)
+end
+
+-- A value of `kind` the block holds, made when it holds none.
+local function pick(f: Filling, kind: string): integer
+    local pool = f.pools[kind]
+    if pool ~= nil and #pool > 0 and f.next_(8) > 1 then
+        -- The recent ones twice as often.
+        local index = f.next_(#pool)
+
+        return pool[math.max(index, f.next_(#pool))]
+    end
+    if kind == "voidptr" then
+        return 1
+    elseif kind == "boolean" then
+        return emit(f, "NativeICmp", "boolean", pick(f, "int64"), pick(f, "int64"), COMPARISONS[f.next_(6)])
+    elseif kind == "float64" then
+        local small = emit(f, "IAnd", "int64", pick(f, "int64"), constant(f, "int64", LOW16))
+
+        return emit(f, "NativeIntToFloat", "float64", small)
+    elseif kind == "value" then
+        return emit(f, "ValueOf", "value", pick(f, "uint64"))
+    end
+
+    return constant(f, kind, word(f.next_))
+end
+
+local function integerKind(f: Filling): string
+    return f.next_(2) == 1 and "int64" or "uint64"
+end
+
+-- An offset into memory a `width` byte access may use.
+local function offset(f: Filling, width: integer): integer
+    return constant(f, "int64", (f.next_(MEMORY // width) - 1) * width)
+end
+
+local function integerOperation(f: Filling): nil
+    local kind = integerKind(f)
+    local name = INTEGER[f.next_(#INTEGER)]
+    emit(f, name, kind, pick(f, kind), name ~= "INot" and pick(f, kind) or nil)
+end
+
+local function shift(f: Filling): nil
+    local kind = integerKind(f)
+    local amount = constant(f, kind, f.next_(64) - 1)
+    emit(f, f.next_(2) == 1 and "IShl" or "IShrU", kind, pick(f, kind), amount)
+end
+
+-- A division whose divisor is odd, and small where it is signed, so none is
+-- undefined.
+local function division(f: Filling): nil
+    local remainder = f.next_(2) == 1
+    if f.next_(2) == 1 then
+        local divisor = emit(f, "IOr", "uint64", pick(f, "uint64"), constant(f, "uint64", 1))
+        emit(f, remainder and "NativeURem" or "NativeUDiv", "uint64", pick(f, "uint64"), divisor)
+    else
+        local low = emit(f, "IAnd", "int64", pick(f, "int64"), constant(f, "int64", 255))
+        local divisor = emit(f, "IOr", "int64", low, constant(f, "int64", 1))
+        emit(f, remainder and "NativeSRem" or "NativeSDiv", "int64", pick(f, "int64"), divisor)
+    end
+end
+
+local function comparison(f: Filling): nil
+    local sort = f.next_(4)
+    if sort == 1 then
+        emit(f, "NativeFCmp", "boolean", pick(f, "float64"), pick(f, "float64"), COMPARISONS[f.next_(6)])
+    elseif sort == 2 then
+        emit(f, f.next_(2) == 1 and "IAnd" or "IOr", "boolean", pick(f, "boolean"), pick(f, "boolean"))
+    else
+        local kind = integerKind(f)
+        emit(f, "NativeICmp", "boolean", pick(f, kind), pick(f, kind), COMPARISONS[f.next_(6)])
+    end
+end
+
+local function choice(f: Filling): nil
+    local kind = f.next_(3) == 1 and "float64" or integerKind(f)
+    emit(f, "NativeSelect", kind, pick(f, "boolean"), pick(f, kind), pick(f, kind))
+end
+
+local function conversion(f: Filling): nil
+    local _ = switch f.next_(4) do
+        case 1 -> emit(f, "NativeWordCast", "uint64", pick(f, "int64"))
+        case 2 -> emit(f, "NativeWordCast", "int64", pick(f, "uint64"))
+        case 3 -> emit(f, "NativeAsWord", "uint64", pick(f, "boolean"))
+        else -> emit(f, "NativeFloatBits", "uint64", pick(f, "float64"))
+    end
+end
+
+-- Sums and halves only, so no value grows past what a double holds.
+local function floating(f: Filling): nil
+    local _ = switch f.next_(6) do
+        case 1 -> emit(f, "FAdd", "float64", pick(f, "float64"), pick(f, "float64"))
+        case 2 -> emit(f, "FSub", "float64", pick(f, "float64"), pick(f, "float64"))
+        case 3 -> do
+            local half = emit(f, "NativeFloatFromBits", "float64", constant(f, "uint64", 0x3fe0000000000000))
+            yield emit(f, "FMul", "float64", pick(f, "float64"), half)
+        end
+        case 4 -> emit(f, "FNeg", "float64", pick(f, "float64"))
+        case 5 -> emit(f, "NativeFloor", "float64", pick(f, "float64"))
+        else -> emit(f, "NativeCeil", "float64", pick(f, "float64"))
+    end
+end
+
+-- A word masked to its low bits and sign extended from the top one kept, as
+-- the interpreter's handlers write it. One time in three the word chosen has
+-- bits above the mask, which the extension must keep.
+local function signExtension(f: Filling): nil
+    local bits = ({8, 16, 32})[f.next_(3)]
+    local sign = 1 << bits - 1
+    local whole = pick(f, "uint64")
+    local mask = constant(f, "uint64", (sign << 1) - 1)
+    local low = emit(f, "IAnd", "uint64", whole, mask)
+    if f.next_(3) == 1 then
+        low = whole
+    end
+    local tested = emit(f, "IAnd", "uint64", low, constant(f, "uint64", sign))
+    local negative = emit(f, "NativeICmp", "boolean", tested, constant(f, "uint64", 0), "~=")
+    local extended = emit(f, "IOr", "uint64", low, constant(f, "uint64", -(sign << 1)))
+    emit(f, "NativeSelect", "uint64", negative, extended, low)
+end
+
+-- A kind memory holds in `width` bytes, for a store or a load.
+local function memoryKind(f: Filling, width: integer, write: boolean): string
+    if width == 8 then
+        return integerKind(f)
+    end
+
+    return width < 4 and write and "uint64" or "int64"
+end
+
+local function load(f: Filling): nil
+    local width = 1 << f.next_(4) - 1
+    local kind = memoryKind(f, width, false)
+    emit(f, "NativeLoad", kind, 1, offset(f, width), width)
+end
+
+local function store(f: Filling): nil
+    local width = 1 << f.next_(4) - 1
+    local kind = memoryKind(f, width, true)
+    flat.append(f.graph, f.at, "NativeStore", nil, 0, 1, offset(f, width), pick(f, kind), width)
+end
+
+-- A load, then a store over what it read: the value loaded is still the old
+-- one, wherever it is carried.
+local function loadThenStore(f: Filling): nil
+    local width = 1 << f.next_(4) - 1
+    local kind = memoryKind(f, width, false)
+    local where = offset(f, width)
+    local stored = pick(f, memoryKind(f, width, true))
+    local loaded = emit(f, "NativeLoad", kind, 1, where, width)
+    flat.append(f.graph, f.at, "NativeStore", nil, 0, 1, where, stored, width)
+    put(f, kind, loaded)
+end
+
+const SLOT_KINDS = {"int64", "uint64", "float64", "value"}
+
+local function slot(f: Filling): nil
+    local index = f.next_(MEMORY // 8) - 1
+    -- A float read from a slot could be any, so only the integers are.
+    if f.next_(2) == 1 then
+        local kind = SLOT_KINDS[f.next_(4)]
+        flat.append(f.graph, f.at, "SlotStore", nil, 0, 1, pick(f, kind), index)
+    else
+        emit(f, "SlotLoad", ({"int64", "uint64", "value"})[f.next_(3)], 1, index)
+    end
+end
+
+local function runtimeCall(f: Filling): nil
+    local callee = CALLEES[f.next_(#CALLEES)]
+    local list: {any} = {callee}
+    for index, kind in ipairs(callee.params) do
+        list[index + 1] = pick(f, kind)
+    end
+    local result = callee.result ~= "nil" and callee.result or nil
+    local id = flat.appendList(f.graph, f.at, "RuntimeCall", result, 0, list)
+    if result ~= nil then
+        put(f, result, f.graph.results[id])
+    end
+end
+
+local function boxing(f: Filling): nil
+    if f.next_(2) == 1 then
+        emit(f, "ValueOf", "value", pick(f, "uint64"))
+    else
+        emit(f, "ValueBits", "uint64", pick(f, "value"))
+    end
+end
+
+const COMMON = {
+    integerOperation,
+    integerOperation,
+    shift,
+    division,
+    comparison,
+    choice,
+    conversion,
+    floating,
+    signExtension,
+    load,
+    store,
+    loadThenStore
+}
+const TIER = {slot, slot, runtimeCall, boxing}
+
+-- Where a block goes and what each edge passes. `values` are the
+-- terminator's operands.
+local type Leaving = {
+    name: string,
+    values: {any},
+    targets: {integer}
+}
+
+-- The way out of the block being filled: `last` is the graph's last block.
+local function leaving(f: Filling, last: integer): Leaving
+    local at = f.at
+
+    local function later(): integer
+        return at + f.next_(last - at)
+    end
+
+    if at == last then
+        local first = emit(f, "IXor", "uint64", pick(f, "uint64"), pick(f, "uint64"))
+        local more = emit(f, "NativeWordCast", "uint64", pick(f, "int64"))
+
+        return {name = "return", values = {emit(f, "IXor", "uint64", first, more)}, targets = {}}
+    end
+    local sort = f.next_(10)
+    if f.tier and sort <= 2 then
+        local values: {any} = {1}
+        for index = 2, flat.RESUMED do
+            values[index] = pick(f, PARAMETERS[index])
+        end
+
+        return {name = "leave", values = values, targets = sort == 1 and {later()} or {later(), later()}}
+    elseif sort <= 4 then
+        return {name = "jump", values = {}, targets = {later()}}
+    elseif sort <= 7 and at > 1 then
+        local more = emit(f, "NativeICmp", "boolean", f.counter, constant(f, "int64", 0), ">")
+        local again = emit(f, "IAnd", "boolean", pick(f, "boolean"), more)
+        local back = f.next_(2) == 1 and at or 1 + f.next_(at - 1)
+
+        return {name = "branch", values = {again}, targets = {back, later()}}
+    end
+
+    return {name = "branch", values = {pick(f, "boolean")}, targets = {later(), later()}}
+end
+
+-- Ends the block being filled. `resumed` are the blocks a `leave` reaches,
+-- whose first parameters no edge carries but a `leave`'s dispatch.
+local function finish(f: Filling, out: Leaving, resumed: {boolean}): nil
+    local g = f.graph
+    local passed: {{integer}} = {}
+    for index, target in ipairs(out.targets) do
+        local list: {integer} = {}
+        local first = out.name == "leave" and flat.RESUMED + 1 or 1
+        for place = first, g.parameterCounts[target] do
+            local kind = g.kinds[flat.parameterOf(g, target, place)]
+            local counting = place == (resumed[target] and flat.RESUMED or 0) + 1
+            if counting and target <= f.at then
+                list[#list + 1] = emit(f, "ISub", "int64", f.counter, constant(f, "int64", 1))
+            elseif counting then
+                list[#list + 1] = f.counter
+            else
+                list[#list + 1] = pick(f, kind)
+            end
+        end
+        passed[index] = list
+    end
+    flat.terminate(g, f.at, out.name, out.values, out.targets, 0)
+    for index, list in ipairs(passed) do
+        for _, id in ipairs(list) do
+            flat.carry(g, flat.edgeOf(g, f.at, index), id)
+        end
+    end
+end
+
+--- A random graph. With `tier` it may hold the operations only tier 2's
+--- graph has, which no backend takes yet.
+export function generate(next_: Random, tier: boolean): Graph
+    local g = flat.new(PARAMETERS, "uint64")
+    local last = 1 + next_(6)
+    local kinds = {"int64", "uint64", "uint64", "boolean", "float64", "voidptr"}
+    if tier then
+        kinds[#kinds + 1] = "value"
+    end
+    -- One block in three of a tier 2 graph can be resumed at: it starts with
+    -- what the dispatch gives.
+    local resumed: {boolean} = {}
+    for at = 1, last do
+        flat.block(g)
+        resumed[at] = tier and at > 1 and next_(3) == 1
+        if at > 1 then
+            if resumed[at] then
+                for _, kind in ipairs(PARAMETERS) do
+                    flat.parameter(g, at, kind)
+                end
+            end
+            flat.parameter(g, at, "int64")
+            for _ = 1, next_(5) do
+                flat.parameter(g, at, kinds[next_(#kinds)])
+            end
+        end
+    end
+    for at = 1, last do
+        local f: Filling = {graph = g, next_ = next_, at = at, pools = {}, counter = 0, tier = tier}
+        for id = 1, #PARAMETERS do
+            put(f, PARAMETERS[id], id)
+        end
+        for index = 1, g.parameterCounts[at] do
+            local id = flat.parameterOf(g, at, index)
+            put(f, g.kinds[id], id)
+        end
+        f.counter = at == 1 and constant(f, "int64", ROUNDS)
+            or flat.parameterOf(g, at, (resumed[at] and flat.RESUMED or 0) + 1)
+        for _ = 1, 1 + next_(9) do
+            if tier and next_(3) == 1 then
+                TIER[next_(#TIER)](f)
+            else
+                COMMON[next_(#COMMON)](f)
+            end
+        end
+        local out = leaving(f, last)
+        if out.name == "leave" then
+            for _, target in ipairs(out.targets) do
+                if not resumed[target] then
+                    out = {name = "jump", values = {}, targets = {target}}
+                    break
+                end
+            end
+        end
+        finish(f, out, resumed)
+    end
+
+    return g
+end
+
+local function lessUnsigned(a: integer, b: integer): boolean
+    return a ~ SMALLEST < b ~ SMALLEST
+end
+
+local function divideUnsigned(a: integer, b: integer): integer
+    if b < 0 then
+        return lessUnsigned(a, b) and 0 or 1
+    end
+    local quotient = (a >> 1) // b << 1
+
+    return lessUnsigned(a - quotient * b, b) and quotient or quotient + 1
+end
+
+-- Signed division rounds toward zero.
+local function divideSigned(a: integer, b: integer): integer
+    local quotient = a // b
+    if quotient * b ~= a and (a < 0) ~= (b < 0) then
+        quotient += 1
+    end
+
+    return quotient
+end
+
+local function compare(condition: string, less: boolean, equal: boolean): integer
+    local holds = switch condition do
+        case "==" -> equal
+        case "~=" -> not equal
+        case "<" -> less
+        case "<=" -> less or equal
+        case ">" -> not less and not equal
+        else -> not less
+    end
+
+    return holds and 1 or 0
+end
+
+local function readMemory(memory: {integer}, at: integer, width: integer): integer
+    local value: integer = 0
+    for index = width, 1, -1 do
+        value = value << 8 | memory[at + index]
+    end
+
+    return value
+end
+
+local function writeMemory(memory: {integer}, at: integer, width: integer, value: integer): nil
+    for index = 1, width do
+        memory[at + index] = value >> 8 * (index - 1) & 255
+    end
+end
+
+local function mix(a: integer, b: integer): integer
+    return (a ~ b >> 7) * 0x2545f4914f6cdd1d + b
+end
+
+local function decode(bits: integer): float64
+    return oracle.decode(bits, ir.F64)
+end
+
+local function encode(value: float64): integer
+    return oracle.encode(value, ir.F64)
+end
+
+-- Rounds as the processors do, which keeps the sign of a zero.
+local function rounded(value: float64, up: boolean): float64
+    local whole = (up and math.ceil(value) or math.floor(value)) as float64
+
+    return whole == 0.0 and (value < 0.0 or 1.0 / value < 0.0) and -0.0 or whole
+end
+
+-- What instruction `id` gives, 0 for nothing. Every value is a word, a
+-- float's its bits.
+local function step(g: Graph, id: integer, values: {integer}, memory: {integer}): integer
+    local function operand(index: integer): integer
+        return values[flat.argument(g, id, index) as integer]
+    end
+
+    local name = g.operations[id]
+    local count = g.argumentCounts[id]
+    local kind = g.results[id] ~= 0 and g.kinds[g.results[id]] or "nil"
+    local a: integer = 0
+    local b: integer = 0
+    if name ~= "NativeConstant" and name ~= "RuntimeCall" then
+        a = operand(1)
+        if count > 1 and name ~= "SlotLoad" then
+            b = operand(2)
+        end
+    end
+    local result: integer = switch name do
+        case "NativeConstant" -> flat.argument(g, id, 1) as integer
+        case "IAdd" -> a + b
+        case "ISub" -> a - b
+        case "NativeIMul" -> a * b
+        case "IAnd" -> a & b
+        case "IOr" -> a | b
+        case "IXor" -> a ~ b
+        case "INot" -> ~a
+        case "IShl" -> a << (b & 63)
+        case "IShrU" -> a >> (b & 63)
+        case "NativeUDiv" -> divideUnsigned(a, b)
+        case "NativeURem" -> a - divideUnsigned(a, b) * b
+        case "NativeSDiv" -> divideSigned(a, b)
+        case "NativeSRem" -> a - divideSigned(a, b) * b
+        case "NativeICmp" -> do
+            local signed = g.kinds[flat.argument(g, id, 1) as integer] == "int64"
+            local less = signed and a < b or not signed and lessUnsigned(a, b)
+            yield compare(flat.argument(g, id, 3) as string, less, a == b)
+        end
+        case "NativeFCmp" -> compare(flat.argument(g, id, 3) as string, decode(a) < decode(b), decode(a) == decode(b))
+        case "NativeSelect" -> a ~= 0 and b or operand(3)
+        case "NativeWordCast", "NativeAsWord", "NativeFloatBits", "NativeFloatFromBits", "ValueOf", "ValueBits" -> a
+        case "NativeIntToFloat" -> encode(a as float64)
+        case "FAdd" -> encode(decode(a) + decode(b))
+        case "FSub" -> encode(decode(a) - decode(b))
+        case "FMul" -> encode(decode(a) * decode(b))
+        case "FNeg" -> a ~ SMALLEST
+        case "NativeFloor" -> encode(rounded(decode(a), false))
+        case "NativeCeil" -> encode(rounded(decode(a), true))
+        case "NativeLoad" -> do
+            local width = flat.argument(g, id, 3) as integer
+            local read = readMemory(memory, a + b, width)
+            yield kind == "int64" and width == 4 and (read ~ 0x80000000) - 0x80000000 or read
+        end
+        case "NativeStore" -> do
+            writeMemory(memory, a + b, flat.argument(g, id, 4) as integer, operand(3))
+            yield 0
+        end
+        case "SlotLoad" -> readMemory(memory, a + 8 * (flat.argument(g, id, 2) as integer), 8)
+        case "SlotStore" -> do
+            writeMemory(memory, a + 8 * (flat.argument(g, id, 3) as integer), 8, b)
+            yield 0
+        end
+        case "RuntimeCall" -> do
+            local called = (flat.argument(g, id, 1) as any).name
+            local answered: integer = 0
+            if called == "mix" then
+                answered = mix(operand(2), operand(3))
+            elseif called == "log" then
+                writeMemory(memory, operand(2), 8, mix(readMemory(memory, operand(2), 8), operand(3)))
+            else
+                answered = readMemory(memory, operand(2) + 8, 8)
+                writeMemory(memory, operand(2) + 8, 8, answered + 1)
+            end
+            yield answered
+        end
+        else -> error("no meaning for " .. name, 0)
+    end
+
+    return result
+end
+
+--- Runs `g` on `arguments`, its memory at address 0 and holding `memory`,
+--- which is left as it was.
+--- @raises string when the graph does not end
+export function run(g: Graph, arguments: {integer}, memory: {integer}): Outcome
+    local held: {integer} = {}
+    for index, byte in ipairs(memory) do
+        held[index] = byte
+    end
+    local values: {integer} = {}
+    for index, value in ipairs(arguments) do
+        values[index] = value
+    end
+    local at: integer = 1
+    for _ = 1, (ROUNDS + 1) * (#g.heads + 1) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local given = step(g, id, values, held)
+            if g.results[id] ~= 0 then
+                values[g.results[id]] = given
+            end
+            id = g.nexts[id]
+        end
+        local operands: {integer} = {}
+        for index = 1, g.terminatorCounts[at] do
+            operands[index] = values[g.arguments[g.terminatorStarts[at] + index - 1] as integer]
+        end
+        local name = g.terminators[at]
+        if name == "return" then
+            return {answer = operands[1], memory = held}
+        end
+        local taken: integer = 1
+        if name == "branch" then
+            taken = operands[1] ~= 0 and 1 or 2
+        elseif name == "leave" then
+            taken = operands[2] % (g.edgeCounts[at] as integer) + 1
+        end
+        local edge = flat.edgeOf(g, at, taken)
+        -- What a `leave` resumes with is what the dispatch was given.
+        local passed: {integer} = name == "leave" and operands or {}
+        for index = 1, g.carriedCounts[edge] do
+            passed[#passed + 1] = values[flat.carriedOf(g, edge, index)]
+        end
+        at = g.targets[edge]
+        for index, value in ipairs(passed) do
+            values[flat.parameterOf(g, at, index)] = value
+        end
+    end
+    error("a random graph did not end", 0)
+end
