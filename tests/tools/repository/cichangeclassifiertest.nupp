@@ -236,9 +236,7 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
 end
 
 function M.windowsChecksAreKeyedByEverythingTheyRead(): nil
-    local gate = assert(
-        compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform")
-    )
+    local gate = assert(compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
     local key = assert(gate:match("key: &windows%-check%-key (.-)\n          restore%-keys:"))
     for _, input in ipairs({
         ".nupp/core-cli/current",
