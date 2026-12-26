@@ -211,6 +211,7 @@ fmttreetest                   | keep        | -                     | the tools:
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
 framerootstest                | keep        | -                     | the typed frame layout table: a collection at a safepoint keeps what each live reference kind reaches, by its storage class
+frozenregiontest              | keep        | -                     | the image format: a frozen graph reads back with its sharing, cycles, numbers and sets, and a damaged region is refused
 functioncleanuptest           | keep        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
