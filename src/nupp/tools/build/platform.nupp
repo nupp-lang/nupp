@@ -7,10 +7,8 @@ and archive rules. Keep it smaller than targetLayout.keys().
 ]]
 module nupp.tools.build.platform
 
-local platform = {}
-
 --- The host interface version stored in stub catalogs.
-platform.hostAbiVersion = 1
+export const hostAbiVersion = 1
 
 local ORDERED = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",}
 const WINDOWS_EXECUTABLE_SUFFIX = ".exe"
@@ -21,35 +19,35 @@ local RECORDS = {
     ["x86_64-pc-windows-msvc"] = {executableSuffix = WINDOWS_EXECUTABLE_SUFFIX, posix = false},
 }
 
-function platform.keys(): {string}
-    local keys = {}
+export function keys(): {string}
+    local supported = {}
     for index, key in ipairs(ORDERED) do
-        keys[index] = key
+        supported[index] = key
     end
 
-    return keys
+    return supported
 end
 
-function platform.has(key: string?): boolean
+export function has(key: string?): boolean
     return key ~= nil and RECORDS[key] ~= nil
 end
 
-function platform.executableSuffix(key: string): string
+export function executableSuffix(key: string): string
     return assert(RECORDS[key], "unsupported binary platform").executableSuffix
 end
 
-function platform.isPosix(key: string): boolean
+export function isPosix(key: string): boolean
     return assert(RECORDS[key], "unsupported binary platform").posix
 end
 
-function platform.hostKey(): string?
+export function hostKey(): string?
     local key = require("nupp.compiler.targetlayout").hostKey()
-    return platform.has(key) and key or nil
+    return has(key) and key or nil
 end
 
 --- The operating system the compiler runs on: "darwin", "windows" or "linux".
 --- Read from the host target key, which the VM and LuaJIT both answer.
-function platform.hostSystem(): string
+export function hostSystem(): string
     local key = require("nupp.compiler.targetlayout").hostKey()
     if key == nil then
         return package.config:sub(1, 1) == "\\" and "windows" or "linux"
@@ -63,8 +61,6 @@ function platform.hostSystem(): string
     return "linux"
 end
 
-function platform.hostExecutableSuffix(): string
-    return platform.hostSystem() == "windows" and WINDOWS_EXECUTABLE_SUFFIX or ""
+export function hostExecutableSuffix(): string
+    return hostSystem() == "windows" and WINDOWS_EXECUTABLE_SUFFIX or ""
 end
-
-export = platform

@@ -23,6 +23,17 @@ local function numericOwner(object: uint64): boolean
     end
 end
 
+-- Whether storage or view `object` is one a snapshot keeps: owned numeric
+-- storage, or a view of it or of a string, that is no struct's.
+export function inspectable(object: uint64): boolean
+    local owner = storage.ownerof(object)
+    local ownerKind = guestvalues.objkind(values.TAG_OBJ | owner)
+
+    return scalar(storage.elementkind(object))
+        and storage.typeid(object) == 0ULL
+        and (ownerKind == heap.KIND_STR or (ownerKind == heap.KIND_CORE_STORAGE and numericOwner(owner)))
+end
+
 -- An owned numeric array answers its element kind and byte length. A view
 -- names the storage or string it keeps, its byte offset and its element count.
 export function inspect(ctx: voidptr, value: uint64): uint64
@@ -34,12 +45,8 @@ export function inspect(ctx: voidptr, value: uint64): uint64
     end
     local object = value & values.PAYLOAD
     local owner = storage.ownerof(object)
-    local ownerKind = guestvalues.objkind(values.TAG_OBJ | owner)
     local kind = storage.elementkind(object)
-    if not scalar(kind)
-        or storage.typeid(object) ~= 0ULL
-        or (ownerKind ~= heap.KIND_STR and (ownerKind ~= heap.KIND_CORE_STORAGE or not numericOwner(owner)))
-    then
+    if not inspectable(object) then
         error("snapshot: expected owned numeric storage or its view")
     end
     @unsafe do

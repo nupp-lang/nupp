@@ -292,4 +292,34 @@ local provider: contract.Provider = {
     end,
 }
 
-export = provider
+export const listen = provider.listen
+export const listenpath = provider.listenpath
+export const listenerport = provider.listenerport
+export const accept = provider.accept
+export const closelistener = provider.closelistener
+export const connect = provider.connect
+export const connectpath = provider.connectpath
+export const connectpoll = provider.connectpoll
+export const closeconnect = provider.closeconnect
+export const read = provider.read
+export const readspan = provider.readspan
+export const ended = provider.ended
+export const write = provider.write
+export const pending = provider.pending
+export const writefailed = provider.writefailed
+export const shuttingdown = provider.shuttingdown
+export const shutdownwrite = provider.shutdownwrite
+export const address = provider.address
+export const nodelay = provider.nodelay
+export const keepalive = provider.keepalive
+export const broadcast = provider.broadcast
+export const multicastttl = provider.multicastttl
+export const multicastloop = provider.multicastloop
+export const membership = provider.membership
+export const closestream = provider.closestream
+export const binddatagram = provider.binddatagram
+export const datagramport = provider.datagramport
+export const receive = provider.receive
+export const sendto = provider.sendto
+export const closedatagram = provider.closedatagram
+export const run = provider.run

@@ -5,9 +5,8 @@ local reader = require("nupp.compiler.backend.reader")
 local allocate = require("nupp.compiler.backend.allocate")
 local selector = require("nupp.compiler.backend.arm64.select")
 local arm = require("nupp.compiler.backend.arm64.encode")
-local link = {}
 
-record link.Image
+export record Image
     words: {integer}
     imports: {string}
     entry: integer
@@ -16,7 +15,7 @@ end
 
 -- E1 uses one checked mapping per C entry. The full runtime provider supplies
 -- reusable thread arenas separately; this transport is not its timing path.
-function link.build(functions: {ir.Function}, entry: string, spill: boolean, binding: string?): link.Image
+export function build(functions: {ir.Function}, entry: string, spill: boolean, binding: string?): Image
     local codes: {selector.Code} = {}
     local named: {[string]: integer} = {}
     local offsets: {integer} = {}
@@ -269,10 +268,10 @@ function link.build(functions: {ir.Function}, entry: string, spill: boolean, bin
         end
     end
 
-    return link.Image(words = words, imports = imports, entry = 0, arenaBytes = arenaBytes)
+    return Image(words = words, imports = imports, entry = 0, arenaBytes = arenaBytes)
 end
 
-function link.bundle(
+export function bundle(
     corpus: string,
     entry: string,
     directory: string,
@@ -282,7 +281,7 @@ function link.bundle(
 ): string
     assert(digest:match("^[%da-f]+$") and #digest == 64, "S0 link: invalid layout digest")
     local input = assert(io.open(corpus, "rb"))
-    local image = link.build(reader.read(assert(input:read("*a"))), entry, mode == "spill", binding)
+    local image = build(reader.read(assert(input:read("*a"))), entry, mode == "spill", binding)
     input:close()
     local bytes: {string} = {}
     for _, word in ipairs(image.words) do
@@ -312,5 +311,3 @@ function link.bundle(
 
     return ("%d words; %d arena bytes"):format(#image.words, image.arenaBytes)
 end
-
-export = link

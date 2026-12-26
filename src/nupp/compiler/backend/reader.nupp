@@ -3,7 +3,6 @@ module nupp.compiler.backend.reader
 local ir = require("nupp.compiler.backend.ir")
 local literal = require("nupp.compiler.backend.literal")
 local floatparts = require("nupp.compiler.floatparts")
-local reader = {}
 
 local function trim(text: string): string
     return text:match("^%s*(.-)%s*$") or ""
@@ -58,7 +57,7 @@ local function signature(text: string): ir.Signature
     )
 end
 
-function reader.integer(text: string): int64
+export function integer(text: string): int64
     return literal.integer(text)
 end
 
@@ -83,7 +82,7 @@ local function floatBits(text: string, kind: integer): integer
     local bias: integer = kind == ir.F32 and 127 or 1023
     local sign: int64 = 0
     if value < 0 or value == 0 and 1.0 / value < 0 then
-        sign, value = kind == ir.F32 and 2147483648 or reader.integer("0x8000000000000000"), -value
+        sign, value = kind == ir.F32 and 2147483648 or integer("0x8000000000000000"), -value
     end
     local hidden: int64 = 1 << fractionBits
     if value ~= value then
@@ -128,7 +127,7 @@ local function memoryAddress(text: string): (integer, integer)
     assert(value ~= nil, "S0 reader: address expected")
     offset = trim(offset or "")
 
-    return id(value), offset == "" and 0 or reader.integer(offset)
+    return id(value), offset == "" and 0 or integer(offset)
 end
 
 local function body(header: string, lines: {string}): ir.Function
@@ -215,7 +214,7 @@ local function body(header: string, lines: {string}): ir.Function
             end
             local _ = switch dispatch do
                 case "iconst" -> do
-                    immediate = reader.integer(rest)
+                    immediate = integer(rest)
                     yield nil
                 end
                 case "f64const", "f32const" -> do
@@ -281,7 +280,7 @@ local function body(header: string, lines: {string}): ir.Function
                 case "stack_addr" -> do
                     local slotName, offset = rest:match("^(ss%d+)(.*)$")
                     aux = assert(slots[assert(slotName)], "S0 reader: unknown stack slot")
-                    immediate = trim(offset or "") == "" and 0 or reader.integer(trim(offset or ""))
+                    immediate = trim(offset or "") == "" and 0 or integer(trim(offset or ""))
                     yield nil
                 end
                 case "vload" -> do
@@ -298,7 +297,7 @@ local function body(header: string, lines: {string}): ir.Function
                 end
                 case "vsplat" -> do
                     aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
-                    immediate = reader.integer(rest)
+                    immediate = integer(rest)
                     yield nil
                 end
                 case "vbin", "vreduce" -> do
@@ -353,7 +352,7 @@ local function body(header: string, lines: {string}): ir.Function
     return f
 end
 
-function reader.read(text: string): {ir.Function}
+export function read(text: string): {ir.Function}
     local out: {ir.Function} = {}
     local header: string? = nil
     local lines: {string} = {}
@@ -412,5 +411,3 @@ function reader.read(text: string): {ir.Function}
 
     return out
 end
-
-export = reader

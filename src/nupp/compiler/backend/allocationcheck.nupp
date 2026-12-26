@@ -2,7 +2,6 @@ module nupp.compiler.backend.allocationcheck
 
 local ir = require("nupp.compiler.backend.ir")
 local allocate = require("nupp.compiler.backend.allocate")
-local check = {}
 
 local function slot(location: integer): integer
     assert(location ~= 0, "S0 checker: missing location")
@@ -128,7 +127,7 @@ local function vectorsAvoidCalls(f: ir.Function, read: {boolean}, target: alloca
     end
 end
 
-function check.run(f: ir.Function, target: allocate.Target, a: allocate.Allocation): boolean
+export function run(f: ir.Function, target: allocate.Target, a: allocate.Allocation): boolean
     local read = readParameters(f)
     local live = liveIn(f, read, target)
     if ir.hasVectors(f) then
@@ -269,5 +268,3 @@ function check.run(f: ir.Function, target: allocate.Target, a: allocate.Allocati
 
     return true
 end
-
-export = check

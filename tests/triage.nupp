@@ -40,6 +40,7 @@ local RECORD: {string} = {
     -- a to f
     [==[
 absoluteentrytest             | keep        | -                     | the tools: `nupp run` must derive an entry file's module identity from the project, independently of how the command line spells its path; keeps the process starts that test argument parsing
+allocationsitestest           | keep        | -                     | the compiler: every allocation in a module is found and given a storage class
 allocatorcontracttest         | keep        | -                     | the standard library: growable storage uses both providers; system arena and limit use matching cleanup
 allowtest                     | keep        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
 analysisquerytest             | keep        | -                     | the project model: its cases
@@ -106,6 +107,7 @@ cdeftest                      | keep        | -                     | C interop:
 channelcontracttest           | keep        | -                     | the checker: nil is a message and the tag narrows the result; endpoints enforce payload types and direction
 cheadertest                   | keep        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; keeps the process starts that ask the C compiler
 checktest                     | keep        | -                     | the checker: interning identity; union
+checkpointencodertest         | port        | -                     | integration: the native checkpoint walk writes the bytes the codec writes
 cichangeclassifiertest        | keep        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; keeps the process starts that run the CI scripts' own tests
 cliargtest                    | keep        | -                     | the standard library: the cli library keeps the raw argv separate; the cli module keeps terminal helpers off the io facade
 clibrarypathstest             | keep        | -                     | the tools: `scripts/c-library-paths` and the standard bindings that ask it (`nupp.compiler.project.libraries`) build only the library a program binds; keeps the process starts that test stdout and stderr
@@ -311,6 +313,7 @@ packtest                      | keep        | -                     | the checke
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals
 parsertest                    | keep        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes
+partitionworkloadtest         | port        | -                     | integration: serial and worker-copied game storage kernels produce the same rows
 pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider
 pebackgroundtest              | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The data a compile off the running task is sent and answers as (`nupp.compiler.pe.background`): what `encode` writes, `decode` reads back as it was
 pebuildertest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The partial evaluator's graph builder: on-demand SSA, closed blocks, known values across joins, structured region identities and linear build time
@@ -436,6 +439,7 @@ shellsyntaxtest               | keep        | -                     | the compil
 simdapiidentitytest           | keep        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
 simdfixedlanestest            | keep        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
 simdreducertest               | keep        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
+snapshotpolicytest            | port        | -                     | the checker: captures are held to restore policies, and `prepare` to reversible effects
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
 snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
 snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore
@@ -454,6 +458,7 @@ stdlibbrowsertest             | keep        | -                     | integratio
 stdlibiotest                  | keep        | -                     | integration: URI, path, process and popen types, native features, and public resources that hide their machinery
 stdlibsurfacestest            | keep        | -                     | integration: bundled standard surfaces, pure libraries, bitsets, keysets, open files, buffers and UTF-8
 stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
+storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require

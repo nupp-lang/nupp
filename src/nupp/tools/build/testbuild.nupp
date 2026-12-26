@@ -4,7 +4,6 @@ local fs = require("nupp.compiler.fs")
 local deps = require("nupp.tools.build.deps")
 local stable = require("nupp.compiler.stable")
 local buildLibraries = require("nupp.tools.build.libraries")
-local reuse = {}
 
 --- Prefixes of variables a CI service sets for its own bookkeeping, which it
 --- changes from one step or job to the next: GitHub Actions names each step's
@@ -60,7 +59,7 @@ local function endsComponent(text: string, after: integer): boolean
 end
 
 --- `text` with every occurrence of the absolute `root` written as ROOT_MARK.
-function reuse.portableText(text: string, root: string): string
+export function portableText(text: string, root: string): string
     if root == "" or root == "/" then
         return text
     end
@@ -101,7 +100,7 @@ local function rewriteStrings(value: any, rewrite: function(string): string): an
 end
 
 --- A record as it is kept: every path under `root` written from ROOT_MARK.
-function reuse.portable(record: any, root: string): any
+export function portable(record: any, root: string): any
     local absolute = fs.absolute(root)
     return rewriteStrings(record, function(text: string): string
         if text == absolute then
@@ -116,7 +115,7 @@ function reuse.portable(record: any, root: string): any
 end
 
 --- A kept record with its ROOT_MARK paths resolved under `root`.
-function reuse.located(record: any, root: string): any
+export function located(record: any, root: string): any
     if record == nil then
         return nil
     end
@@ -135,7 +134,7 @@ function reuse.located(record: any, root: string): any
 end
 
 -- The process settings that may affect a compilation.
-function reuse.environment(): string?
+export function environment(): string?
     local pipe = io.popen("env -0", "r")
     if not pipe then
         return nil
@@ -162,7 +161,7 @@ end
 -- This is a completed test build, above the module cache. Dependency resolution
 -- and generators still run before lookup; native providers and the host are
 -- refreshed before accepting a hit. Unknown input surfaces use the normal build.
-function reuse.input(
+export function input(
     root: string,
     outDir: string,
     config: any,
@@ -186,14 +185,14 @@ function reuse.input(
             return nil
         end
     end
-    local environment = reuse.environment()
-    if environment == nil then
+    local environmentKey = environment()
+    if environmentKey == nil then
         return nil
     end
     local absoluteRoot = fs.absolute(root)
 
-    local function portable(text: string): string
-        return reuse.portableText(text, absoluteRoot)
+    local function normalizeText(text: string): string
+        return portableText(text, absoluteRoot)
     end
 
     -- Checking can resolve additional lazy bindings. The manifest settings
@@ -212,8 +211,8 @@ function reuse.input(
         stable(settings),
         stable(state.dependencies),
         stable(state.generators),
-        buildLibraries.input(config._nativeLibraryBindings or {}, state.nativeLibraries or {}, digest, portable),
-        environment,
+        buildLibraries.input(config._nativeLibraryBindings or {}, state.nativeLibraries or {}, digest, normalizeText),
+        environmentKey,
         tostring(host and host.os),
         tostring(host and host.arch)
     }
@@ -312,14 +311,14 @@ function reuse.input(
     -- Paths, configuration and environment all name the checkout; written as
     -- ROOT_MARK they name the same build in every worktree of the same sources.
     for index, part in ipairs(parts) do
-        parts[index] = portable(part)
+        parts[index] = normalizeText(part)
     end
     table.sort(parts)
 
     return digest(table.concat(parts, "\0"))
 end
 
-function reuse.outputs(paths: {string}, digest: function(string): string): {[string]: string}?
+export function outputs(paths: {string}, digest: function(string): string): {[string]: string}?
     local hashes: {[string]: string} = {}
     for _, path in ipairs(paths) do
         local text = fs.readFile(path)
@@ -334,7 +333,7 @@ end
 
 -- The retained program image is the compiled-module availability proof. Native
 -- drivers still validate source/toolchain/SDK inputs before accepting a hit.
-function reuse.refresh(record: any, available: {[string]: boolean}): string?, string?
+export function refresh(record: any, available: {[string]: boolean}): string?, string?
     if record.payload ~= nil and not available[record.payload] then
         return nil, "the completed test build has no retained native image"
     end
@@ -356,7 +355,7 @@ function reuse.refresh(record: any, available: {[string]: boolean}): string?, st
     return native.vmRuntime(record.facilities)
 end
 
-function reuse.intact(record: any, key: string?, digest: function(string): string): boolean
+export function intact(record: any, key: string?, digest: function(string): string): boolean
     if key == nil
         or type(record) ~= "table"
         or record.key ~= key
@@ -435,5 +434,3 @@ function reuse.intact(record: any, key: string?, digest: function(string): strin
 
     return true
 end
-
-export = reuse

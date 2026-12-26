@@ -8,11 +8,10 @@ their manifests.
 module nupp.compiler.native
 
 local apiidentity = require("nupp.compiler.apiidentity")
-local native = {}
 
 --- A compiler-recognized runtime feature: what it is called, where its implementation
 --- comes from, and how a build has to stage it.
-type native.Feature = {
+export type Feature = {
     name: string,
     globals: {string}?,
     module: string?,
@@ -66,7 +65,7 @@ for _, name in ipairs(FILESYSTEM_FUNCTIONS) do
     FILESYSTEM_EXPORTS[#FILESYSTEM_EXPORTS + 1] = "nupp.runtime.standardos." .. name
 end
 
-local FEATURES: {[string]: native.Feature} = {
+local FEATURES: {[string]: Feature} = {
     [
         "runtime.structpool"
     ] = {
@@ -897,7 +896,7 @@ local function modulename(name: string): boolean
     return true
 end
 
-local function backends(features: {[string]: native.Feature}): {[string]: string}
+local function backends(features: {[string]: Feature}): {[string]: string}
     local found: {[string]: string} = {}
     for _, feature in pairs(features) do
         for _, facade in ipairs(feature.facades or {}) do
@@ -946,7 +945,7 @@ end
 --- through it stays as precise as accessing the intrinsic path directly. A facility
 --- that has become a module is reached by requiring it instead, and records its
 --- effect at the require or at the qualified path that selects it.
-function native.decorateGlobals(globals: {[string]: any}, globalTypes: {[string]: any}?): {[any]: {[string]: string}}
+export function decorateGlobals(globals: {[string]: any}, globalTypes: {[string]: any}?): {[any]: {[string]: string}}
     local effects = {}
 
     local function decorate(owner: any, member: string, effect: string): nil
@@ -999,31 +998,31 @@ function native.decorateGlobals(globals: {[string]: any}, globalTypes: {[string]
 end
 
 -- A declared backend prerequisite does not attach a feature effect to imports.
-function native.backend(name: string): string?
+export function backend(name: string): string?
     return byFacade[name]
 end
 
-function native.forModule(name: string): string?
+export function forModule(name: string): string?
     return byModule[name]
 end
 
-function native.forModuleMember(name: string, member: string): string?
+export function forModuleMember(name: string, member: string): string?
     local members = byModuleMember[name]
     return members and members[member] or nil
 end
 
 -- A module can expose a factory separately from its instance contract. Keep
 -- method effects on the canonical declaration through both kinds of aliases.
-function native.forNominalMember(t: any, member: string): string?
+export function forNominalMember(t: any, member: string): string?
     if not t or t.tag ~= "nominal" then
         return nil
     end
     local origin = t.origin or t
 
-    return origin.moduleName and native.forModuleMember(origin.moduleName .. "." .. origin.name, member) or nil
+    return origin.moduleName and forModuleMember(origin.moduleName .. "." .. origin.name, member) or nil
 end
 
-function native.feature(effect: string): native.Feature?
+local function lookupFeature(effect: string): Feature?
     return FEATURES[effect]
 end
 
@@ -1031,7 +1030,7 @@ end
 ---
 --- Exported so a test can hold the whole table to a rule rather than the entries
 --- somebody remembered to list.
-function native.effectNames(): {string}
+export function effectNames(): {string}
     local names = {}
     for effect in pairs(FEATURES) do
         names[#names + 1] = effect
@@ -1041,7 +1040,7 @@ function native.effectNames(): {string}
     return names
 end
 
-function native.featureNames(): {string}
+export function featureNames(): {string}
     local names = {}
     for name in pairs(byName) do
         names[#names + 1] = name
@@ -1057,7 +1056,7 @@ end
 --- that reached the facility said nothing about that. Closing over `requires`
 --- here rather than at the call site keeps one effect recorded per thing a
 --- program actually names, which is what makes a recorded effect explainable.
-function native.expand(effects: {[string]: any}?): {[string]: boolean}
+export function expand(effects: {[string]: any}?): {[string]: boolean}
     local closed = {}
     local pending = {}
     for effect in pairs(effects or {}) do
@@ -1083,7 +1082,7 @@ end
 ---
 --- Overrides settle before requirements do, so forcing a facility out takes what
 --- it needed with it and forcing one in brings what it needs.
-function native.resolve(effects: {[string]: any}?, overrides: {[string]: boolean}?): {[string]: boolean}
+export function resolve(effects: {[string]: any}?, overrides: {[string]: boolean}?): {[string]: boolean}
     local resolved = {}
     for effect in pairs(effects or {}) do
         resolved[effect] = true
@@ -1095,10 +1094,10 @@ function native.resolve(effects: {[string]: any}?, overrides: {[string]: boolean
         end
     end
 
-    return native.expand(resolved)
+    return expand(resolved)
 end
 
-function native.features(effects: {[string]: any}?): {native.Feature}
+export function features(effects: {[string]: any}?): {Feature}
     local out = {}
     for effect in pairs(effects or {}) do
         local feature = FEATURES[effect]
@@ -1115,9 +1114,9 @@ end
 
 --- The host features `effects` need, each named once and in order: what a stub
 --- is acquired with, and what a compiler-owned host is built with.
-function native.hostFeatureNames(effects: {[string]: any}?): {string}
+export function hostFeatureNames(effects: {[string]: any}?): {string}
     local names, included = {}, {}
-    for _, feature in ipairs(native.features(effects)) do
+    for _, feature in ipairs(features(effects)) do
         if feature.host and not included[feature.host] then
             names[#names + 1] = feature.host
             included[feature.host] = true
@@ -1130,9 +1129,9 @@ end
 
 --- The host features a payload cannot run without: `hostFeatureNames` less
 --- the ones a host may lack (the code generator).
-function native.requiredHostFeatureNames(effects: {[string]: any}?): {string}
+export function requiredHostFeatureNames(effects: {[string]: any}?): {string}
     local names, included = {}, {}
-    for _, feature in ipairs(native.features(effects)) do
+    for _, feature in ipairs(features(effects)) do
         if feature.host and not (feature as any).optional and not included[feature.host] then
             names[#names + 1] = feature.host
             included[feature.host] = true
@@ -1143,4 +1142,4 @@ function native.requiredHostFeatureNames(effects: {[string]: any}?): {string}
     return names
 end
 
-export = native
+export const feature = lookupFeature

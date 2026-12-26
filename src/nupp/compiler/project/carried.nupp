@@ -311,6 +311,7 @@ export const implementations: {
     ["nupp.vm.snapshot"] = "/nupp/vm/snapshot.nupp",
     ["nupp.runtime.provider.corefiles"] = "/nupp/runtime/provider/corefiles.nupp",
     ["nupp.runtime.provider.coresnapshot"] = "/nupp/runtime/provider/coresnapshot.nupp",
+    ["nupp.runtime.provider.checkpointencoder"] = "/nupp/runtime/provider/checkpointencoder.nupp",
     ["nupp.runtime.provider.coregames"] = "/nupp/runtime/provider/coregames.nupp",
     ["nupp.runtime.provider.coretemporary"] = "/nupp/runtime/provider/coretemporary.nupp",
     ["nupp.runtime.standardtable"] = "/nupp/runtime/standardtable.nupp",

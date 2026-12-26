@@ -21,7 +21,6 @@ module nupp.runtime.browser.crypto
 local byteapi = require("bytes")
 local contracts = require("nupp.runtime.contracts")
 local response = require("nupp.runtime.browser.response")
-local crypto = {}
 
 local function invalid(kind: string): never
     error("nupp: browser crypto returned invalid " .. kind, 3)
@@ -60,11 +59,11 @@ local function random(count: integer, wallTime: boolean?): any
     return {bytes = bytes, wallTimeMs = timestamp,}
 end
 
-function crypto.randombytes(count: integer): string
+export function randombytes(count: integer): string
     return random(count).bytes
 end
 
-function crypto.sha256(value: string): string
+export function sha256(value: string): string
     local digest = response.await("sha256", {bytesBase64 = byteapi.base64encode(value),})
     if type(digest) ~= "string" or #digest ~= 64 or digest:find("[^0-9a-f]") ~= nil then
         invalid("SHA-256 digest")
@@ -73,7 +72,7 @@ function crypto.sha256(value: string): string
     return digest
 end
 
-function crypto.digest(key: string, message: string): string
+export function digest(key: string, message: string): string
     local value = response.await("hmac-sha256", {
         keyBase64 = byteapi.base64encode(key),
         messageBase64 = byteapi.base64encode(message),
@@ -82,9 +81,9 @@ function crypto.digest(key: string, message: string): string
     return decoded(value, "digestBase64", 32)
 end
 
-function crypto.hex(key: string, message: string): string
-    local digest = crypto.digest(key, message)
-    return (digest:gsub(".", function(byte: string): string
+local function digestHex(key: string, message: string): string
+    local bytes = digest(key, message)
+    return (bytes:gsub(".", function(byte: string): string
         return ("%02x"):format(byte:byte())
     end))
 end
@@ -122,14 +121,14 @@ local function byteTable(raw: string): {integer}
     return bytes
 end
 
-function crypto.uuid4(): string
-    local bytes = byteTable(crypto.randombytes(16))
+export function uuid4(): string
+    local bytes = byteTable(randombytes(16))
     bytes[7] = bytes[7] % 16 + 64
     bytes[9] = bytes[9] % 64 + 128
     return canonical(bytes)
 end
 
-function crypto.uuid7(): string
+export function uuid7(): string
     local generated = random(10, true)
     local timestamp = generated.wallTimeMs as integer
     local bytes: {integer} = {}
@@ -148,5 +147,5 @@ function crypto.uuid7(): string
 end
 
 @allow("unused-binding")
-const ANSWERS_UUID: contracts.UuidProvider = {uuid4 = crypto.uuid4, uuid7 = crypto.uuid7,}
-export = crypto
+const ANSWERS_UUID: contracts.UuidProvider = {uuid4 = uuid4, uuid7 = uuid7,}
+export const hex = digestHex
