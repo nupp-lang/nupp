@@ -250,6 +250,11 @@ export function sweep(c: state.Checker): nil
                     end
                 end
             end
+            -- A builtin root already has its public name, so there is nothing to
+            -- import, and no need to check the module that extends it.
+            if node.standardRoot then
+                return
+            end
             local moduleName, member, count
             local runtime = false
             local path = names(view, node)

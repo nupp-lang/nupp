@@ -3,6 +3,7 @@
 -- with a single change that breaks it, which `load` refuses before it runs.
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
+const typedchunks = require("tests.helpers.typedchunks")
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -29,16 +30,24 @@ local function needsTypedRuntime(): nil
     end
 end
 
+-- Runs `body` in a coroutine: the main thread has no data stacks, where frame
+-- and region objects go.
+const IN_A_COROUTINE = [[
+return coroutine.wrap(function(): any
+    return body(1)
+end)()
+]]
+
 -- Raises unless `code` loads and answers `expected`.
 local function accepted(name: string, code: Code, expected: any): nil
-    local ok, value = pcall(conformance.runCode, code)
+    local ok, value = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
     test(ok, name .. ": " .. tostring(value))
     test.eq(value, expected, name)
 end
 
 -- Raises unless `load` refuses `code`.
 local function refused(name: string, code: Code): nil
-    local ok, problem = pcall(conformance.runCode, code)
+    local ok, problem = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
     test(not ok, name .. " is admitted")
     test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
@@ -226,7 +235,7 @@ end
 -- instruction that makes it does not name.
 function M.noObjectSitsWhereACallIsStaged(): nil
     needsTypedRuntime()
-    local slots = conformance.valueSlots()
+    local slots = conformance.bodyShape(IN_A_COROUTINE, "objects").values
 
     local function parked(slot: integer): Code
         return {ENTER, {"NEW.FRAME", slot, 0, 1, 0}, {"Add", 1, 1, 1}, {"Ret", 1}}
@@ -244,14 +253,12 @@ end
 function M.aHandlersPackIsATable(): nil
     needsTypedRuntime()
     for _, value in ipairs({{"BOX.I", 2, 0}, {"Nil", 2}, {"BOX.F", 2, 0}} as Code) do
-        local ok, problem = pcall(conformance.runCode, {
-            ENTER,
-            {"KINT", 0, 4096},
-            {"KF64", 0, 0},
-            value,
-            {"XPHandle", 2, 1, 0},
-            {"Ret", 1}
-        })
+        local ok, problem = pcall(
+            conformance.runCode,
+            {ENTER, {"KINT", 0, 4096}, {"KF64", 0, 0}, value, {"XPHandle", 2, 1, 0}, {"Ret", 1}},
+            IN_A_COROUTINE,
+            "objects"
+        )
         test(not ok and tostring(problem):find("attempt to index", 1, true) ~= nil, tostring(problem))
     end
 end
@@ -402,6 +409,167 @@ function M.aLoopClosesItsRegionEachPass(): nil
     accepted("an object made each pass", code, 7)
     refused("a store in the last pass's object", changed(code, 10, {"Jmp", -6}))
     refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
+end
+
+-- A loop that closes a region around a typed call which answers a float, with room in
+-- its frame for one result more.
+const AROUND_A_CALL = [[
+local record Pair
+    left: integer
+    right: integer
+end
+
+local function weigh(a: float64): float64
+    return a * 2.0 + 0.5
+end
+
+local function run(count: integer): integer
+    local total: integer = 0
+    local scale: float64 = 1.5
+    for i = 1, count do
+        local pair = Pair(left = i, right = 1)
+        scale = weigh(scale)
+        for _ = 1, 2 do
+            total = total + pair.left * pair.right
+        end
+    end
+    if total < 0 then
+        print(total, count, total)
+    end
+    if scale > 1.0 then
+        total = total + 1
+    end
+    return total
+end
+
+return run
+]]
+
+-- Bytes of a typed instruction: its slots by class, and of ENTER's word the one that
+-- holds how many results there are and the classes of the first two.
+const INTEGER_BYTE = 2
+const FLOAT_BYTE = 3
+const RESULTS_BYTE = 12
+-- The words of an artifact's descriptor, of a function record and of a call-site row
+-- that find a call's row and say how many results it wants (guestcatalog).
+const SITES_WORD = 7
+const FIRST_CALL_WORD = 10
+const CALLS_WORD = 11
+const SITE_WORDS = 11
+const SITE_PC_WORD = 2
+const SITE_WANTED_WORD = 8
+
+-- AROUND_A_CALL with its callee answering the float and then a result of class
+-- `second`, 1 an integer and 2 a float, both from its first slots on; and the chunk's
+-- name. The call names integer slot 0, so an integer lands where the region's start may
+-- be.
+local function answeringTwo(second: integer): (string, string)
+    local chunk, name, functions = typedchunks.typedChunk(AROUND_A_CALL)
+    local ids: any = bytecode.typedIds()
+
+    local function put(at: integer, value: integer): nil
+        chunk = chunk:sub(1, at) .. string.char(value) .. chunk:sub(at + 2)
+    end
+
+    local calls, returns, closes = 0, 0, 0
+    for _, fn in ipairs(functions) do
+        local code: integer, count: integer, record: integer = fn.code, fn.count, fn.record
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["CALLT"] then
+                calls = calls + 1
+                put(at + INTEGER_BYTE, 0)
+                put(code + 2, chunk:byte(code + 3) + 1)
+                local sites = typedchunks.HEADER + typedchunks.word(chunk, typedchunks.HEADER + SITES_WORD * 8)
+                local first = typedchunks.word(chunk, record + FIRST_CALL_WORD * 8)
+                for index = first, first + typedchunks.word(chunk, record + CALLS_WORD * 8) - 1 do
+                    local site = sites + index * SITE_WORDS * 8
+                    if typedchunks.word(chunk, site + SITE_PC_WORD * 8) == pc then
+                        put(site + SITE_WANTED_WORD * 8, 2)
+                    end
+                end
+            elseif op == ids["REGION.CLOSE"] then
+                closes = closes + 1
+            elseif op == ids["RET.F"] then
+                returns = returns + 1
+                local slot = chunk:byte(at + 2)
+                put(at, ids["RET.N"])
+                put(at + 1, 0)
+                put(at + INTEGER_BYTE, 0)
+                put(at + FLOAT_BYTE, slot)
+                put(code + 1, chunk:byte(code + 2) + 1)
+                put(code + 2, chunk:byte(code + 3) + 1)
+                put(code + RESULTS_BYTE, 2 | 2 << 4 | second << 6)
+            end
+        end
+    end
+    test(calls == 1 and returns == 1 and closes > 0, "no typed call in a loop's region to alter")
+
+    return chunk, name
+end
+
+-- A call that answers an integer writes the caller's slot, wherever the integer is
+-- among its results, so a region's start there is known no more.
+function M.aCallsIntegerResultWritesOverARegionsStart(): nil
+    needsTypedRuntime()
+    typedchunks.same((AROUND_A_CALL:gsub("return run\n$", "return run(4)\n")), 21)
+    local kept, name = answeringTwo(2)
+    local value, problem = load(kept, "@" .. name, "b")
+    test.eq(problem, nil, "a second float")
+    test.eq((value as any)(4), 21, "a second float")
+    local lost, other = answeringTwo(1)
+    local refusal: any = nil
+    value, refusal = load(lost, "@" .. other, "b")
+    test.eq(value, nil, "an integer after a float")
+    test(tostring(refusal):find("bad binary format", 1, true) ~= nil, tostring(refusal))
+end
+
+-- A long array a loaded chunk makes is a table, not a reservation on the
+-- values stack: a copy of its slot that outlives the array names no storage a
+-- frame object can be made over, whatever its raw words spell.
+function M.aChunksArrayNamesNoStackStorage(): nil
+    needsTypedRuntime()
+    const LENGTH = 40
+    -- What a reservation's leading word would be: an integer whose second byte
+    -- is the length, here one that reaches past the object it is in.
+    const FORGED = (0x7fff << 48) | (LENGTH << 8)
+    -- Were the arrays reservations, the second's address would be one of the
+    -- raw words of the object made where both were.
+    local code: Code = {
+        ENTER,
+        {"DataNew", 4, LENGTH},
+        {"DataNew", 2, LENGTH},
+        {"Move", 3, 2},
+        {"DataGet", 2, 2, 1, LENGTH, 1},
+        {"DataGet", 4, 4, 1, LENGTH, 1},
+        {"NEW.FRAME", 2, 0, 60, 0},
+        {"KI64", 0, FORGED}
+    }
+    for word = 0, 59 do
+        code[#code + 1] = {"STOREF.I64.FRAME", 2, 0, word}
+    end
+    code[#code + 1] = {"NEW.FRAME", 4, 0, 1, 0}
+    code[#code + 1] = {"KINT", 0, 7}
+    code[#code + 1] = {"STOREF.I64.FRAME", 4, 0, 0}
+    for position = 15, 35 do
+        code[#code + 1] = {"DataPut", 3, 1, position}
+    end
+    code[#code + 1] = {"LOADF.I64", 1, 4, 0}
+    code[#code + 1] = {"BOX.I", 1, 1}
+    code[#code + 1] = {"Ret", 1}
+    accepted("a write through the copy", code, 7)
+
+    local copied: Code = {
+        ENTER,
+        {"DataNew", 2, LENGTH},
+        {"Move", 3, 2},
+        {"DataGet", 4, 2, 1, LENGTH, 1},
+        {"DataPut", 3, 1, 1},
+        {"Len", 4, 3},
+        {"Ret", 4}
+    }
+    accepted("a table's length", copied, 1)
 end
 
 -- An opcode with a value operand states a rule, and a rule names an opcode.

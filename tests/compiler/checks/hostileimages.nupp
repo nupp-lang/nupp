@@ -1,0 +1,803 @@
+-- A compiler check: chunks altered by hand, against what `load` admits.
+--
+-- A chunk is a string any program can make, so `load` holds every instruction
+-- to its bounds before it runs one (nupp.runtime.core.chunkadmission,
+-- nupp.runtime.core.objectadmission). Each case here is one opcode the runtime
+-- admits, read from its own tables, so an opcode added there without an image
+-- here fails by its name. A case loads an image that holds the opcode at each
+-- of its bounds, which must load and run to an answer or an error, with the
+-- values around its frame as they were; then the same image one past each
+-- bound, which must be refused before it runs.
+--
+-- Most opcodes sit in a function written here, instruction by instruction
+-- (`runCode`). One that names a call-site row or another function sits in one
+-- the compiler wrote (`DONOR`), whose altered function is never called: at its
+-- bounds it only has to load.
+--
+-- `hostileimages.json` beside this is the check, run within 60 s and held to its
+-- floor of cases (`budget.nupp`).
+local loader: any = require
+local budget = require("tests.compiler.checks.budget")
+local conformance = require("tests.helpers.conformance")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local objectrules: any = loader("nupp.core.bytecode.objectrules")
+
+local type Code = {{any}}
+
+-- The slots of each class the written function's frame holds beside its values.
+const SLOTS: integer = 3
+
+-- Calls `body` from a frame whose slots of each class, and whose arrays on each
+-- side of the ones it makes, hold known values, and answers whether they still
+-- do. The body may raise or suspend; both leave the frame it was called from.
+const GUARDED = [[
+local function guarded(seed: int64): boolean
+    local a: int64, b: int64, c: int64 = seed * 3, seed * 5, seed * 7
+    local x: float64, y: float64 = 1.5, 2.5
+    local text, list = "kept", {seed, seed + 1, seed + 2}
+    local before: {int64} = {seed, a, b, c}
+    local run = coroutine.wrap(function(): any
+        return body(seed)
+    end)
+    pcall(run)
+    local after: {int64} = {seed, a, b, c}
+    for index = 1, 4 do
+        if before[index] ~= after[index] then
+            return false
+        end
+    end
+
+    return a == seed * 3 and b == seed * 5 and c == seed * 7 and x == 1.5 and y == 2.5
+        and text == "kept" and #list == 3 and list[1] == seed and list[3] == seed + 2
+end
+
+return guarded(11)
+]]
+
+-- A program that holds the opcodes `runCode` cannot write: the ones that name
+-- a call site, a function or a module. It answers without calling `donor`.
+const DONOR = [[
+local function add(a: int64, b: int64): int64
+    return a + b
+end
+local function half(a: float64): float64
+    return a / 2.0
+end
+local function both(a: int64): (int64, float64)
+    return a, 0.5
+end
+local function name(a: int64): string
+    return "n"
+end
+local function uncalled(a: int64): int64
+    return a + 1
+end
+local function nothing(a: int64): nil
+end
+local function many(...: any): ...any
+    return ...
+end
+local function donor(f: any, n: int64, s: any): any
+    local total = add(n, 2)
+    local part = half(1.0)
+    local first, second = both(n)
+    local held = function(): any
+        total = total + 1
+        return s
+    end
+    nothing(n)
+    local ok, problem = pcall(f, n)
+    local all = {many(f(n))}
+    f(many(n))
+    local text = string.format("%d", total)
+    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled)
+end
+
+return donor as any
+]]
+
+-- Where a chunk keeps its functions (nupp.runtime.core.guestcatalog).
+const HEADER = 24
+const WORD = 8
+const INSTRUCTION = 16
+const RELOCATIONS = 2
+const OWNERS = 2
+const ENTRY = 3
+const RECORDS = 4
+const SIGNATURES = 5
+const CONTRACTS = 7
+const RECORD: {
+    words: integer,
+    code: integer,
+    instructions: integer,
+    values: integer,
+    firstCall: integer,
+    calls: integer
+} = {words = 15, code = 5, instructions = 6, values = 7, firstCall = 10, calls = 11}
+const SITE: {
+    words: integer,
+    pc: integer,
+    target: integer,
+    signature: integer,
+    base: integer,
+    arguments: integer,
+    wanted: integer,
+    spread: integer
+} = {words = 11, pc = 2, target = 4, signature = 5, base = 7, arguments = 6, wanted = 8, spread = 10}
+const SIGNATURE: {
+    words: integer,
+    parameters: integer,
+    variadic: integer
+} = {words = 4, parameters = 0, variadic = 3}
+-- A relocation of a module operand, over the offset of what it moves
+-- (nupp.runtime.core.chunkadmission).
+const RELOCATE_MODULE = 2 << 48
+const OFFSET_MASK = 0xffffffffffff
+-- The most results a call or a return moves, and arguments a library call takes.
+const RESULTS = 16
+const LIBRARY_ARGUMENTS = 4
+const ARGUMENTS: integer = bytecode.CALL_ARGUMENTS as integer
+-- The target of a call whose callee is not known.
+const ABSENT = 0xffffffff
+
+local wordAt = conformance.wordAt
+
+local function littleEndian(value: integer, count: integer): string
+    local out: {string} = {}
+    for index = 1, count do
+        out[index] = string.char((value >> ((index - 1) * 8)) & 255)
+    end
+
+    return table.concat(out)
+end
+
+-- Whether the failure of a `load` is a refusal, which happens before any of the
+-- chunk runs.
+local function isRefusal(problem: any): boolean
+    return tostring(problem):find("bad binary format", 1, true) ~= nil
+end
+
+-- Every admitted opcode, by name: those the runtime's own table gives a shape
+-- and no rule refuses.
+local function admitted(): {string}
+    local names: {string} = {}
+    for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+        for name in pairs(ids as {[string]: integer}) do
+            if objectrules.of(name, bytecode.describe(name).fields).kind ~= "refused" then
+                names[#names + 1] = name
+            end
+        end
+    end
+    table.sort(names)
+
+    return names
+end
+
+---------------------------------------------------------------------------
+-- Written images
+---------------------------------------------------------------------------
+
+local body = conformance.bodyShape(GUARDED, "objects")
+local lastValue = body.values - 1
+
+-- An `ENTER` for the slots above and no typed entry.
+local enter: {any} = {"ENTER"}
+for index in ipairs(bytecode.describe("ENTER").fields) do
+    enter[index + 1] = index <= 3 and SLOTS or 0
+end
+
+-- What `prepare` leaves before the instruction, the operands that put it at its
+-- bounds, and each change that puts it one past one: an operand's place and
+-- its value, with what else must change for the instruction to stay itself.
+local type Written = {
+    prepare: Code,
+    operands: {integer},
+    past: {{integer}}
+}
+
+local function limitOf(class: string): integer?
+    if class == "v" then
+        return body.values
+    elseif class == "i" or class == "f" or class == "x" then
+        return SLOTS
+    end
+
+    return nil
+end
+
+-- An object of `class` in value slot 2, with one reference and two raw words.
+local function made(class: string): Code
+    return {{"NEW." .. class, 2, 1, 2, 0}}
+end
+
+-- The most words of a kind an encoded instruction gives an object.
+const MOST_WORDS: integer = (bytecode.REGISTER_CAPACITY as integer) - 1
+
+-- The operands whose bound is not a register window's, by opcode: those at the
+-- bound, by place, and the changes one past it.
+local special: {
+    [string]: Written
+} = {
+    ["REGION.CLOSE"] = {prepare = {{"REGION.OPEN", SLOTS - 1}}, operands = {}, past = {}},
+    K = {prepare = {}, operands = {lastValue, body.constants - 1}, past = {{2, body.constants}}},
+    RetN = {prepare = {}, operands = {body.values - 2, 2}, past = {{2, 3}, {1, body.values - 1}}},
+    DataNew = {prepare = {}, operands = {lastValue, 255}, past = {{2, 0}}},
+    DataPut = {prepare = {{"DataNew", 2, 3}}, operands = {2, lastValue, 3}, past = {{3, 0}}},
+    DataGet = {prepare = {{"DataNew", 2, 3}}, operands = {lastValue, 2, lastValue, 3, 1}, past = {{4, 0}, {5, 2}}},
+    FrameGet = {
+        prepare = {},
+        operands = {lastValue, lastValue, body.values - 5, 1, 1},
+        past = {{4, 2}, {4, 0}, {5, 2}, {3, body.values - 4}}
+    },
+    GetCell = {prepare = {{"NewCell", lastValue, 1}}, operands = {}, past = {}},
+    SetCell = {prepare = {{"NewCell", lastValue, 1}}, operands = {}, past = {}},
+    XPHandle = {prepare = {}, operands = {body.values - 2, lastValue, 0}, past = {{1, lastValue}}}
+}
+for _, class in ipairs(objectrules.CLASSES as {string}) do
+    special[
+        "NEW." .. class
+    ] = {prepare = {}, operands = {lastValue, MOST_WORDS, MOST_WORDS, 0}, past = {{4, body.pool}}}
+    for _, width in ipairs({"I64", "F64", "V"}) do
+        local slot = width == "V" and 1 or SLOTS - 1
+        special[
+            "STOREF." .. width .. "." .. class
+        ] = {
+            prepare = made(class),
+            operands = {2, slot, width == "V" and 0 or 2},
+            past = {{3, width == "V" and 1 or 3}}
+        }
+    end
+end
+for _, width in ipairs({"I64", "F64", "V"}) do
+    special[
+        "LOADF." .. width
+    ] = {
+        prepare = made("FRAME"),
+        operands = {width == "V" and lastValue or SLOTS - 1, 2, width == "V" and 0 or 2},
+        past = {{3, width == "V" and 1 or 3}}
+    }
+end
+
+-- The written image of opcode `name`: `special`'s, or each register its class's
+-- last and each other operand zero. Every register operand is one past its
+-- window in turn.
+local function written(name: string): Written
+    local found: Written = special[name] or {prepare = {}, operands = {}, past = {}}
+    local operands: {integer}, past: {{integer}} = {}, {}
+    for index, change in ipairs(found.past) do
+        past[index] = change
+    end
+    for index, field in ipairs(bytecode.describe(name).fields as {any}) do
+        local limit = limitOf(field.class)
+        operands[index] = found.operands[index] ?? (limit ~= nil and limit - 1 or 0)
+        if limit ~= nil then
+            past[#past + 1] = {index, limit}
+        elseif field.class == "k" and special[name] == nil then -- a typed pool entry
+            past[#past + 1] = {index, body.pool}
+        end
+    end
+
+    return {prepare = found.prepare, operands = operands, past = past}
+end
+
+-- The body that holds `name` with `operands` after what `image` prepares.
+local function codeOf(name: string, image: Written, operands: {integer}): Code
+    local code: Code = {enter}
+    for _, instruction in ipairs(image.prepare) do
+        code[#code + 1] = instruction
+    end
+    local instruction: {any} = {name}
+    for index, operand in ipairs(operands) do
+        instruction[index + 1] = operand
+    end
+    code[#code + 1] = instruction
+    code[#code + 1] = {"Nil", 1}
+    code[#code + 1] = {"Ret", 1}
+
+    return code
+end
+
+-- Raises unless `code` loads and leaves what surrounds its frame as it was.
+local function runs(what: string, code: Code): nil
+    local ok, value = pcall(conformance.runCode, code, GUARDED, "objects")
+    if not ok then
+        error(what .. ": " .. tostring(value), 0)
+    elseif value ~= true then
+        error(what .. " changed a value around its frame", 0)
+    end
+end
+
+local function refused(what: string, code: Code): nil
+    local ok, problem = pcall(conformance.runCode, code, GUARDED, "objects")
+    if ok or not isRefusal(problem) then
+        error(what .. " is not refused: " .. tostring(problem), 0)
+    end
+end
+
+-- Where a jump may land: any instruction of the function, before or after it.
+-- A jump back is put where nothing runs it, since it might not end.
+local function checkJump(name: string, image: Written, place: integer): nil
+    local function at(pc: integer, displacement: integer): Code
+        local operands: {integer} = {}
+        for index, operand in ipairs(image.operands) do
+            operands[index] = index == place and displacement or operand
+        end
+        local code = codeOf(name, image, operands)
+        if pc == 2 then
+            table.insert(code, 2, {"Ret", 1})
+        end
+
+        return code
+    end
+
+    local ends = body.instructions - 2
+    runs(name .. " to the last instruction", at(1, ends - 1))
+    refused(name .. " past the last instruction", at(1, ends))
+    if bytecode.typedIds()[name] ~= nil then
+        -- A typed jump charges no budget, so none goes back.
+        runs(name .. " to the next instruction", at(1, 0))
+        refused(name .. " to itself", at(1, -1))
+        return
+    end
+    runs(name .. " to the first instruction", at(2, -3))
+    refused(name .. " before the first instruction", at(2, -4))
+end
+
+local function checkWritten(name: string): nil
+    local image = written(name)
+    for index, field in ipairs(bytecode.describe(name).fields as {any}) do
+        if field.class == "j" then
+            checkJump(name, image, index)
+        end
+    end
+    runs(name .. " at its bounds", codeOf(name, image, image.operands))
+    for _, change in ipairs(image.past) do
+        local operands: {integer} = {}
+        for index, operand in ipairs(image.operands) do
+            operands[index] = index == change[1] and change[2] or operand
+        end
+        refused(("%s with operand %d of %d"):format(name, change[1], change[2]), codeOf(name, image, operands))
+    end
+end
+
+---------------------------------------------------------------------------
+-- Compiled images
+---------------------------------------------------------------------------
+
+local function donated(): string
+    executable.useTyped(true)
+    local ok, bytes, problem = pcall(
+        corechunk.compileProgram,
+        DONOR,
+        "hostiledonor.nupp",
+        "@hostiledonor.nupp",
+        "hostiledonor"
+    )
+    executable.useTyped(false)
+    assert(ok, bytes)
+
+    return assert(bytes, problem) as string
+end
+
+local donor = donated()
+
+-- One instruction of the donor: where it is, and its function's id.
+local type Place = {
+    at: integer,
+    id: integer
+}
+
+-- The donor's instructions of each opcode, by the opcode's id. The module's own
+-- come last: they run as the donor loads, and the others never do.
+local places: {[integer]: {Place}} = {}
+for owner = 1, wordAt(donor, HEADER + OWNERS * WORD) do
+    local id = owner % wordAt(donor, HEADER + OWNERS * WORD)
+    local record = HEADER + wordAt(donor, HEADER + RECORDS * WORD) + id * RECORD.words * WORD
+    local code = HEADER + wordAt(donor, record + RECORD.code * WORD)
+    for pc = 0, wordAt(donor, record + RECORD.instructions * WORD) - 1 do
+        local at = code + pc * INSTRUCTION
+        local op = donor:byte(at + 1)
+        local held: {Place} = places[op] ?? {}
+        held[#held + 1] = {at = at, id = id}
+        places[op] = held
+    end
+end
+
+-- One change to the donor: the bytes that go at an offset.
+local type Change = {
+    at: integer,
+    bytes: string
+}
+
+local type Changes = {Change}
+
+local function altered(from: string, changes: Changes): string
+    local out = from
+    for _, change in ipairs(changes) do
+        out = out:sub(1, change.at) .. change.bytes .. out:sub(change.at + #change.bytes + 1)
+    end
+
+    return out
+end
+
+-- What a donated opcode's image is altered to: at its bounds, and past one.
+local type Donated = {
+    --- The chunk altered, where it is not the donor as compiled.
+    from: string?,
+    within: {Changes},
+    past: {Changes}
+}
+
+-- The bytes of an instruction: what a call-shaped one keeps in each, and where
+-- its signed word and its function word are.
+const A = 1
+const B = 2
+const C = 3
+const D = 4
+const SIGNED = 4
+const FUNCTION = 8
+
+local function functionWord(id: integer, field: integer): integer
+    return wordAt(donor, HEADER + wordAt(donor, HEADER + RECORDS * WORD) + (id * RECORD.words + field) * WORD)
+end
+
+-- `count` bytes of `value` at byte `offset` of the instruction at `place`.
+local function operand(place: Place, offset: integer, value: integer, count: integer?): Change
+    return {at = place.at + offset, bytes = littleEndian(value, count or 1)}
+end
+
+local function byteOf(place: Place, offset: integer): integer
+    return donor:byte(place.at + offset + 1)
+end
+
+local owners = wordAt(donor, HEADER + OWNERS * WORD)
+
+-- The call-site row of the call at `place`.
+local function siteOf(place: Place): integer
+    local pc = (place.at - HEADER - functionWord(place.id, RECORD.code)) // INSTRUCTION
+    local sites = HEADER + wordAt(donor, HEADER + CONTRACTS * WORD)
+    local first = functionWord(place.id, RECORD.firstCall)
+    for index = first, first + functionWord(place.id, RECORD.calls) - 1 do
+        local site = sites + index * SITE.words * WORD
+        if wordAt(donor, site + SITE.pc * WORD) == pc then
+            return site
+        end
+    end
+
+    error("the call has no call-site row", 0)
+end
+
+-- The value slots of the function at `place`.
+local function valuesOf(place: Place): integer
+    return functionWord(place.id, RECORD.values)
+end
+
+-- A signature that takes any number of arguments, by its row's index: a call the
+-- compiler knows no target of may name it with any count.
+local function anyArguments(): integer
+    local rows = HEADER + wordAt(donor, HEADER + SIGNATURES * WORD)
+    for index = 0, wordAt(donor, HEADER + (SIGNATURES + 1) * WORD) - 1 do
+        local row = rows + index * SIGNATURE.words * WORD
+        if wordAt(donor, row + SIGNATURE.variadic * WORD) == 1
+            and wordAt(donor, row + SIGNATURE.parameters * WORD) == 1
+        then
+            return index
+        end
+    end
+
+    error("the donor has no signature of any number of arguments", 0)
+end
+
+-- An untyped call, with its row saying what its bytes do, so nothing but a bound
+-- refuses it.
+local function untypedCall(place: Place): Donated
+    local site = siteOf(place)
+    local room = valuesOf(place) - byteOf(place, B) - 1
+
+    local function field(offset: integer, row: integer, value: integer): Changes
+        return {operand(place, offset, value), {at = site + row * WORD, bytes = littleEndian(value, WORD)}}
+    end
+
+    local function base(value: integer): Changes
+        local changes = field(B, SITE.base, value)
+        changes[#changes + 1] = operand(place, A, value)
+
+        return changes
+    end
+
+    -- `count` arguments to a callee nobody knows until it runs.
+    local function arguments(count: integer): Changes
+        local changes = field(C, SITE.arguments, count)
+        changes[#changes + 1] = operand(place, FUNCTION, ABSENT, WORD)
+        changes[#changes + 1] = {at = site + SITE.target * WORD, bytes = littleEndian(ABSENT, WORD)}
+        changes[#changes + 1] = {at = site + SITE.signature * WORD, bytes = littleEndian(anyArguments(), WORD)}
+
+        return changes
+    end
+
+    local function target(value: integer): Changes
+        return {
+            operand(place, FUNCTION, value, WORD),
+            {at = site + SITE.target * WORD, bytes = littleEndian(value, WORD)}
+        }
+    end
+
+    return {
+        within = {arguments(math.min(room, ARGUMENTS)), field(D, SITE.wanted, math.min(room, RESULTS))},
+        past = {
+            arguments(math.min(room, ARGUMENTS) + 1),
+            field(D, SITE.wanted, math.min(room, RESULTS) + 1),
+            base(valuesOf(place) - 1),
+            target(owners),
+            {{at = site + SITE.spread * WORD, bytes = littleEndian(1 - wordAt(donor, site + SITE.spread * WORD), WORD)}}
+        }
+    }
+end
+
+-- The fewest captures a closure of function `id` is given.
+local function capturesOf(id: integer): integer
+    local fewest: integer = 256
+    for _, at in ipairs(places[bytecode.opcodeIds()["NewClosure"] as integer] ?? {} as {Place}) do
+        if wordAt(donor, at.at + FUNCTION) == id then
+            fewest = math.min(fewest, byteOf(at, C))
+        end
+    end
+
+    return fewest
+end
+
+-- A typed return of one result or none: the others' opcodes answer another class. The
+-- return is `name`, in `from` where the donor as compiled holds none.
+local function typedReturn(place: Place, name: string?, from: string?): Donated
+    local own = name ~= nil and bytecode.typedIds()[name] as integer or byteOf(place, 0)
+    local past: {Changes} = {}
+    for _, other in ipairs({"RET.I", "RET.F", "RET.V", "RET.X", "RET.0"}) do
+        local id = bytecode.typedIds()[other] as integer
+        if id ~= own then
+            past[#past + 1] = {operand(place, 0, id)}
+        end
+    end
+
+    return {from = from, within = {{}}, past = past}
+end
+
+-- The donor's typed return no typed call of the donor reaches, so its function may
+-- answer something else with every caller left as it is.
+local function spareReturn(): Place
+    local called: {[integer]: boolean} = {}
+    for _, call in ipairs(places[bytecode.typedIds()["CALLT"] as integer] ?? {} as {Place}) do
+        called[wordAt(donor, call.at + FUNCTION)] = true
+    end
+    for _, place in ipairs(places[bytecode.typedIds()["RET.I"] as integer] ?? {} as {Place}) do
+        if not called[place.id] then
+            return place
+        end
+    end
+
+    error("the donor calls every function it has a typed return in", 0)
+end
+
+-- How many slots of each class but values an altered function has.
+const SPARE_SLOTS = 4
+
+-- The donor with the return at `place` made `name`, in a function whose signature says
+-- `results`: a count, then two bits for each one's class. The compiler writes only
+-- returns of one integer, float or value.
+local function returning(place: Place, name: string, results: integer): string
+    local entry = {at = HEADER + functionWord(place.id, RECORD.code), id = place.id}
+
+    return altered(donor, {
+        operand(place, 0, bytecode.typedIds()[name] as integer),
+        operand(place, A, 0, 3),
+        operand(place, SIGNED, 0, 4),
+        operand(entry, A, SPARE_SLOTS),
+        operand(entry, B, SPARE_SLOTS),
+        operand(entry, C, SPARE_SLOTS),
+        operand(entry, FUNCTION + 4, results, 4)
+    })
+end
+
+-- The donor with the constant load at `place` made a `Require` of its own module:
+-- a loaded chunk's compiler writes none, since a chunk is one module. The
+-- operand is relocated, so its relocation joins the others, in the code's order.
+local function requiring(place: Place): string
+    local count = wordAt(donor, RELOCATIONS * WORD)
+    local first = #donor - count * WORD
+    local operandAt = place.at - HEADER + SIGNED
+    local into = first
+    while into < #donor and wordAt(donor, into) & OFFSET_MASK < operandAt do
+        into = into + WORD
+    end
+    local code = altered(donor, {
+        operand(place, 0, bytecode.opcodeIds()["Require"] as integer),
+        operand(place, SIGNED, wordAt(donor, HEADER + ENTRY * WORD), 4),
+        {at = RELOCATIONS * WORD, bytes = littleEndian(count + 1, WORD)}
+    })
+
+    return code:sub(1, into) .. littleEndian(RELOCATE_MODULE | operandAt, WORD) .. code:sub(into + 1)
+end
+
+-- The opcodes that name a call site, a function, a module or the function's
+-- signature, which only the compiler's own code holds, and how each is altered.
+local donations: {[string]: function(Place): Donated} = {
+    CallK = untypedCall,
+    CallV = untypedCall,
+    PCall = untypedCall,
+    LibCall = function(place: Place): Donated
+        local room = valuesOf(place) - byteOf(place, B) - 1
+        local most = math.min(room, LIBRARY_ARGUMENTS)
+
+        return {
+            within = {{operand(place, C, most)}, {operand(place, C, 1)}},
+            past = {{operand(place, C, most + 1)}, {operand(place, C, 0)}}
+        }
+    end,
+    NewClosure = function(place: Place): Donated
+        local room = valuesOf(place) - byteOf(place, B) - 1
+
+        return {
+            within = {{operand(place, C, room)}},
+            past = {
+                {operand(place, C, room + 1)},
+                {operand(place, FUNCTION, owners, WORD)},
+                {operand(place, FUNCTION, place.id, WORD)}
+            }
+        }
+    end,
+    GetUpval = function(place: Place): Donated
+        local held = capturesOf(place.id)
+
+        return {
+            within = {{operand(place, SIGNED, held - 1, 4)}},
+            past = {{operand(place, SIGNED, held, 4)}, {operand(place, SIGNED, -1, 4)}}
+        }
+    end,
+    Require = function(place: Place): Donated
+        return {
+            from = requiring(place),
+            within = {{}},
+            -- No such function, and one that is no module.
+            past = {{operand(place, SIGNED, owners, 4)}, {operand(place, SIGNED, place.id, 4)}}
+        }
+    end,
+    ENTER = function(place: Place): Donated
+        local size = functionWord(place.id, RECORD.instructions)
+        local integers = byteOf(place, A)
+
+        return {
+            within = {{operand(place, SIGNED, size - 1, 4)}},
+            past = {
+                {operand(place, SIGNED, size, 4)},
+                -- One more integer parameter than there are slots.
+                {operand(place, FUNCTION + 1, integers + 1)},
+                -- A signature with no entry to have it.
+                {operand(place, SIGNED, 0, 4)},
+                -- A second one.
+                {{at = place.at + INSTRUCTION, bytes = donor:sub(place.at + 1, place.at + INSTRUCTION)}}
+            }
+        }
+    end,
+    RetV = function(place: Place): Donated
+        local last = valuesOf(place) - RESULTS
+
+        return {
+            within = {{operand(place, A, last)}, {operand(place, B, RESULTS)}},
+            past = {{operand(place, A, last + 1)}, {operand(place, B, RESULTS + 1)}}
+        }
+    end,
+    CALLT = function(place: Place): Donated
+        return {
+            within = {{}},
+            past = {
+                {operand(place, FUNCTION, owners, WORD)},
+                -- The module, which has no typed entry.
+                {operand(place, FUNCTION, 0, WORD)},
+                {operand(place, A, valuesOf(place) - 1)}
+            }
+        }
+    end,
+    ["RET.I"] = typedReturn,
+    ["RET.F"] = typedReturn,
+    ["RET.V"] = typedReturn,
+    ["RET.X"] = function(place: Place): Donated
+        return typedReturn(place, "RET.X", returning(place, "RET.X", 1 | 3 << 4))
+    end,
+    ["RET.0"] = function(place: Place): Donated
+        return typedReturn(place, "RET.0", returning(place, "RET.0", 0))
+    end,
+    ["RET.N"] = function(place: Place): Donated
+        -- Two integers, from the slot its second byte names.
+        return {
+            from = returning(place, "RET.N", 2 | 1 << 4 | 1 << 6),
+            within = {{operand(place, B, SPARE_SLOTS - 2)}},
+            -- Results past the window, and a vector slot past a byte.
+            past = {{operand(place, B, SPARE_SLOTS - 1)}, {operand(place, SIGNED, 256, 4)}}
+        }
+    end
+}
+
+-- Where the donor holds what is made into each opcode the compiler writes none of.
+local converted: {[string]: function(): Place?} = {
+    Require = function(): Place?
+        return (places[bytecode.opcodeIds()["K"] as integer] ?? {} as {Place})[1]
+    end,
+    ["RET.X"] = spareReturn,
+    ["RET.0"] = spareReturn,
+    ["RET.N"] = spareReturn
+}
+
+-- Raises unless the donor loads with `changes`; what they alter never runs.
+local function loads(what: string, from: string, changes: Changes): nil
+    local value, problem = load(altered(from, changes), "@hostiledonor.nupp", "b")
+    if value == nil then
+        error(what .. ": " .. tostring(problem), 0)
+    end
+end
+
+local function refusedDonor(what: string, from: string, changes: Changes): nil
+    local value, problem = load(altered(from, changes), "@hostiledonor.nupp", "b")
+    if value ~= nil or not isRefusal(problem) then
+        error(what .. " is not refused: " .. tostring(problem), 0)
+    end
+end
+
+local function checkDonated(name: string, id: integer, alter: function(Place): Donated): nil
+    local find = converted[name]
+    local place = find ~= nil and find() or (places[id] ?? {} as {Place})[1]
+    if place == nil then
+        error("no image holds " .. name, 0)
+    end
+    local image = alter(place)
+    local from = image.from ?? donor
+    for index, changes in ipairs(image.within) do
+        loads(("%s at bound %d"):format(name, index), from, changes)
+    end
+    for index, changes in ipairs(image.past) do
+        refusedDonor(("%s past bound %d"):format(name, index), from, changes)
+    end
+    -- Its registers against its own function's windows, which ENTER gives.
+    local enters = HEADER + functionWord(place.id, RECORD.code)
+    for index, field in ipairs(bytecode.describe(name).fields as {any}) do
+        local limit: integer? = nil
+        if field.class == "v" then
+            limit = valuesOf(place)
+        elseif field.class == "i" or field.class == "f" or field.class == "x" then
+            limit = from:byte(enters + (field.class == "i" and A or field.class == "f" and B or C) + 1)
+        end
+        if limit ~= nil then
+            refusedDonor(("%s with operand %d of %d"):format(name, index, limit), from, {
+                operand(place, field.offset as integer, limit)
+            })
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- The check
+---------------------------------------------------------------------------
+
+local check = budget.open()
+local names = admitted()
+for _, name in ipairs(names) do
+    budget.plan(check, name)
+end
+local failures: {string} = {}
+for _, name in ipairs(names) do
+    local alter = donations[name]
+    local ok, failure = pcall(budget.run, check, name, function(): nil
+        if alter ~= nil then
+            checkDonated(name, (bytecode.opcodeIds()[name] ?? bytecode.typedIds()[name]) as integer, alter)
+        else
+            checkWritten(name)
+        end
+    end)
+    if not ok then
+        failures[#failures + 1] = tostring(failure)
+    end
+end
+print(("hostile images: %d opcodes held, %d failed"):format(check.completed, #failures))
+if #failures > 0 then
+    error(table.concat(failures, "\n"), 0)
+end

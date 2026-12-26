@@ -672,6 +672,34 @@ return wait(), viaAlias()
     testAssert.eq(number, 42)
 end
 
+-- The prelude types `create` and `wrap`, so a program naming only those checks
+-- none of the task library, and still loads the coroutines that library gives.
+function M.makingACoroutineChecksNoTaskLibrary(): nil
+    local env = envMod.new("/private/tmp/nupp-coroutine-start-consumer", {config = {include = {"src"}}, cache = false})
+    local source = [[
+local made = coroutine.create(function(first: integer): integer
+    return first + (coroutine.yield(first) as integer)
+end)
+local _, first = coroutine.resume(made, 40)
+local _, second = coroutine.resume(made, 2)
+local wrapped = coroutine.wrap(function(): string
+    return "wrapped"
+end)
+return first, second, wrapped()
+]]
+    local parsed = parser.parse(source, "start-consumer.nupp")
+    testAssert.eq(#parsed.errors, 0)
+    for _, diag in ipairs(check.check(parsed, "start-consumer.nupp", env) or {}) do
+        testAssert.ne(diag.severity, "error", diag.msg)
+    end
+    testAssert.eq(legacy.rawget(env.bundled, "nupp.runtime.standardcoroutine"), nil, "the extension was not checked")
+    testAssert.eq(legacy.rawget(env.bundled, "nupp.tasks"), nil, "nor was the task library")
+    local first, second, word = program.run(parsed, "start-consumer")
+    testAssert.eq(first, 40)
+    testAssert.eq(second, 42)
+    testAssert.eq(word, "wrapped")
+end
+
 function M.finalNamespaceHomesKeepCheckedTypesOutsideTheCheckout(): nil
     local env = envMod.new("/private/tmp/nupp-bundled-layout-consumer", {config = {include = {"src"}}, cache = false})
     local source = [[
