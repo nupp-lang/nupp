@@ -238,4 +238,79 @@ function M.overloadFailuresAndAmbiguitiesHaveDedicatedDiagnostics(): nil
     testAssert.eq(codes(prefix .. "\nlocal value = f(1)"), "NUPP2126")
 end
 
+-- A worker makes types in whatever order its modules ask for them, and the order of a
+-- union's members reaches the interface image its module is named by.
+function M.membersOrderByHowTheyAreWrittenNotByWhenTheyWereMade(): nil
+    local later = T.func(
+        {T.string},
+        {T.string},
+        false,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        {"zorder"}
+    )
+    local earlier = T.func(
+        {T.boolean},
+        {T.string},
+        false,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        {"aorder"}
+    )
+    local both = T.intersection({later, earlier})
+    testAssert.eq(both.members[1], earlier)
+    testAssert.eq(both.members[2], later)
+    testAssert.eq(T.union({later, earlier}).members[1], earlier)
+    -- Alike in print, apart in what they take.
+    local takes = T.func({T.boolean}, {T.number}, false, {"takes"})
+    local plain = T.func({T.boolean}, {T.number}, false, {"plain"})
+    testAssert.eq(T.intersection({takes, plain}).members[1], plain)
+end
+
+-- Each level holds the one below twice, so writing the type out would take 2^60 parts.
+function M.orderingMembersThatShareTheirPartsIsCheap(): nil
+    local function deep(leaf: any): any
+        local t = leaf
+        for _ = 1, 60 do
+            t = T.shape({{name = "left", read = t}, {name = "right", read = t}})
+        end
+
+        return t
+    end
+
+    local later, earlier = deep(T.string), deep(T.boolean)
+    testAssert.eq(T.union({later, earlier}).members[1], earlier)
+    -- Two declarations of one name are alike all the way down.
+    local one, other = deep(T.nominal("Same", "record")), deep(T.nominal("Same", "record"))
+    testAssert.eq(#T.union({one, other}).members, 2)
+end
+
 return M

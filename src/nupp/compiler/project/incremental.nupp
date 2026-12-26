@@ -1036,7 +1036,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- A module's types, which only what it reads of other modules' declarations can
     -- change. `checkModule` finishes it, so a function elsewhere that starts to
     -- allocate types none of its callers again.
-    q:define("typedModule", function(self: any, path: any): function(): CheckResult
+    q:defineKept("typedModule", function(self: any, path: any): function(): CheckResult
         return walkParsedModule(self, path, self:get("parse", path), nil)
     end)
 
@@ -1059,7 +1059,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- did.
     local observer = opts.observe as Observer?
     if observer then
-        q:define("checkModule", function(self: any, path: any): CheckResult
+        q:defineKept("checkModule", function(self: any, path: any): CheckResult
             observer.checking(path)
             local result = checkModule(self, path)
             observer.checked(path)
@@ -1067,7 +1067,7 @@ export function new(rootDir: string, opts: table?): Inc
             return result
         end)
     else
-        q:define("checkModule", checkModule)
+        q:defineKept("checkModule", checkModule)
     end
 
     -- Restored interfaces carry the types and exports. Recompute their
@@ -1267,7 +1267,7 @@ export function new(rootDir: string, opts: table?): Inc
 
     -- Bundled declarations share the query graph with project declarations. Their
     -- imports observe overlays and retain the canonical types returned by it.
-    q:define("bundledModule", function(_, name)
+    q:defineKept("bundledModule", function(_, name)
         return env.loadBundledModule and env.loadBundledModule(name) or false
     end)
     env.bundled = metatable.set({}, {

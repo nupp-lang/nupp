@@ -45,6 +45,7 @@ local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local editions = require("nupp.compiler.check.editions")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
+local nogcMod = require("nupp.compiler.check.nogc")
 local aotMod = require("nupp.compiler.check.aot")
 local effectregionsMod = require("nupp.compiler.check.effectregions")
 local falsedefault = require("nupp.compiler.check.falsedefault")
@@ -1282,6 +1283,7 @@ export function check(
     -- The source subset a `@gpu` body may be. See nupp.compiler.check.aot.
     c.aot = aotMod.install(c)
     c.effectRegions = effectregionsMod.install(c)
+    c.nogc = nogcMod.install(c)
     c.falseDefault = falsedefault.install(c)
     c.inlining = inliningMod.install(c)
     c.typeFunctionEvaluator = function(helper, arguments, helpers)
@@ -3775,6 +3777,7 @@ export function check(
         c.discard.sweep(effectQueries)
         c.nosuspend.sweep(effectQueries)
         c.effectRegions.sweep(effectQueries)
+        c.nogc.sweep(effectQueries)
         -- An affine type's identity is its cleanup function, so the binding named has
         -- to be that function wherever the owner is discharged. One assigned anywhere
         -- else in the file is not, however it read where the type was written.

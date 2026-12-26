@@ -1,9 +1,9 @@
 module nupp.core.catalogtaskstackarrays
 
 -- Arrays a block proves its own, twenty elements long, more than a frame's
--- private slots hold. A task's go on its data stack (NUPP_TASK_STACKS) and
--- are popped at their last read; the main thread has no data stacks, and
--- its arrays stay tables. Each check adds a bit, and the result is the same
+-- private slots hold. They go on the running thread's data stack
+-- (NUPP_TASK_STACKS), a coroutine's or the main thread's, and are popped at
+-- their last read. Each check adds a bit, and the result is the same
 -- with the setting on and off. The checkpoint shows where the parked array
 -- lives: on the data stack unless the setting is 0, its default on.
 const hostcalls = require("nupp.runtime.hostcalls")
@@ -33,7 +33,7 @@ local function reads(): boolean
         and pick(nil, 3, 4) == nil
 end
 
--- The main thread's arrays are tables.
+-- The main thread's.
 if reads() then
     score += 1
 end

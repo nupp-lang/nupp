@@ -2229,6 +2229,8 @@ export function install(c: state.Checker): nil
             if definition and valid then
                 if written == "nosuspend" then
                     value = qualifyType(application, value, "noYield", written)
+                elseif written == "nogc" then
+                    value = qualifyType(application, value, "noGc", written)
                 elseif written == "sendable" then
                     value = qualifyType(application, value, "sendable", written)
                 elseif written == "unsafe" then
