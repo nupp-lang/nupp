@@ -1,6 +1,5 @@
 -- The derived command registry and shared terminal policy.
 local loader: any = require
-local records = require("nupp.compiler.diagnostic")
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 const terminal = loader("io.cli")
@@ -1189,7 +1188,7 @@ function M.textAndJsonResolveByteOffsetsInEachSource(): nil
     local note = diagnostic.at(first, 11, 1, "NUPP2107", "missing branch", {
         lint = "exhaustiveness",
         severity = "note",
-        related = {records.Related(span = records.Span(file = other, offset = 4, length = 3), message = "defined here")}
+        related = {{file = other, offset = 4, length = 3, message = "defined here"}}
     })
     local text: any, failed: any
     terminal.withcolormode("never", function()

@@ -4,6 +4,7 @@ module nupp.tools.build.projectgraph
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 const fs = require("nupp.compiler.fs")
+const packagemanifest = require("nupp.compiler.packagemanifest")
 const paths = require("io.internal.path")
 
 export type Failure = diagnosticMod.Diagnostic
@@ -30,17 +31,25 @@ local function missing<Config>(
     target: string,
     reason: string?
 ): Failure
-    local detail = reason and ", whose manifest cannot be used" or ", which has no nupp.lua"
+    local detail = reason and ", whose manifest cannot be used" or ", which has no " .. packagemanifest.FILE
     local notes: {string} = {}
     if reason ~= nil then
-        notes[1] = fs.join(display(root, target), "nupp.lua") .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
+        notes[
+            1
+        ] = fs.join(
+            display(root, target),
+            packagemanifest.named(target)
+        ) .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
     end
 
     return diagnosticMod.about(
-        fs.join(display(root, project.root), "nupp.lua"),
+        fs.join(display(root, project.root), packagemanifest.named(project.root)),
         "NUPP0007",
         ("dependency %q names %s%s"):format(key, display(root, target), detail),
-        {help = "point dependencies." .. key .. ".path at a directory that holds a usable nupp.lua", notes = notes,}
+        {
+            help = "point dependencies." .. key .. ".path at a directory that holds a usable " .. packagemanifest.FILE,
+            notes = notes,
+        }
     )
 end
 
@@ -60,7 +69,12 @@ local function cycle<Config>(root: string, stack: {Project<Config>}, active: int
         help = "remove one of the dependencies in the cycle"
     end
 
-    return diagnosticMod.about(fs.join(display(root, owner.root), "nupp.lua"), "NUPP0008", message, {help = help})
+    return diagnosticMod.about(
+        fs.join(display(root, owner.root), packagemanifest.named(owner.root)),
+        "NUPP0008",
+        message,
+        {help = help}
+    )
 end
 
 export function resolve<Config>(
@@ -98,7 +112,7 @@ export function resolve<Config>(
                 return cycle(canonical, stack, repeated, key)
             end
             if projects[target] == nil then
-                if not fs.exists(fs.join(target, "nupp.lua")) then
+                if packagemanifest.located(target) == nil then
                     return missing(canonical, project, key, target)
                 end
                 local loaded, reason = read(target)

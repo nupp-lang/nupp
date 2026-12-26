@@ -212,6 +212,7 @@ fmttreetest                   | keep        | -                     | the tools:
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
 framerootstest                | keep        | -                     | the typed frame layout table: a collection at a safepoint keeps what each live reference kind reaches, by its storage class
+frozenregiontest              | keep        | -                     | the image format: a frozen graph reads back with its sharing, cycles, numbers and sets, and a damaged region is refused
 functioncleanuptest           | keep        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
@@ -250,6 +251,7 @@ inlinemethodtest              | keep        | -                     | the checke
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
+interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
@@ -314,6 +316,7 @@ ownedcallablestest            | retire-with | optimizing-tier       | checks own
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
 ownershiptest                 | keep        | -                     | the checker: a closeable bound destroys factory results on every exit; a callable bound retains the actual owning result; keeps the process starts its helpers make
+packagemanifesttest           | keep        | -                     | the project model: a package.nupp is data checked where each key is written; which file marks a package root
 packtest                      | keep        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals

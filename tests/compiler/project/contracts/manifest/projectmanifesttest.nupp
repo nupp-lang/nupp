@@ -77,7 +77,7 @@ function M.projectDependencyErrorsNameTheDeclaringManifest(): nil
     local cases: {
         any
     } = {
-        {manifests = {a = missing}, code = "NUPP0007", text = "which has no nupp.lua"},
+        {manifests = {a = missing}, code = "NUPP0007", text = "which has no package.nupp"},
         {
             manifests = {a = missing, b = [[return {notAManifestKey = true}]]},
             code = "NUPP0007",
