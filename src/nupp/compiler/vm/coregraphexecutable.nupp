@@ -664,14 +664,15 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             g.name
         ) .. " in " .. tostring(g.path) .. " needs " .. tostring(highest)
     )
-    -- A function that lands its calls' errors finds the landing by scanning
-    -- the few copies after the failing call (guestlanding.selfLanding), which
-    -- typed copies would hide, so it stays untyped.
+    -- `load` refuses typed objects where errors land (objectadmission).
     if typedValues and (lands or checks) then
         need(not takesObjects, "a function that lands errors takes no typed object")
-        typedClass, intReg, floatReg, intCount, floatCount, typedValues = {}, {}, {}, 0, 0, false
         typedPlan = typedrecords.none()
         bodies = {typedPlan}
+        typedValues = next(typedClass) ~= nil
+        if not typedValues then
+            intCount, floatCount = 0, 0
+        end
     end
     -- A frame array's table is a table, whatever else might build it.
     -- The callers of a function that gives or takes objects, and what it calls with

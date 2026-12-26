@@ -1,0 +1,179 @@
+-- Typed code in functions that own affine values: an error in one lands after the
+-- instruction that failed, its owners are destroyed, and the error goes on
+-- (nupp.runtime.core.guestlanding). Nothing between the two may raise again, so a
+-- number such an instruction leaves tagged is unboxed only once the check has passed.
+local test = require("assert")
+local typedchunks = require("tests.helpers.typedchunks")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+
+const {runtimeRunsTyped, same, typedChunk} = typedchunks
+
+local M = {}
+
+-- `body` after an owner that records the order its values are destroyed in.
+local function owning(body: string): string
+    return [[
+local log = ""
+
+local record File
+    id: integer
+
+    constructor(self, id: integer): affine(File, File.destroy)
+        self.id = id
+    end
+
+    function destroy(takes self): nil
+        log = log .. tostring(self.id)
+    end
+end
+
+-- What `work` answers or raises for each of two arguments, and what was destroyed.
+local function tried(work: any, first: any, second: any): string
+    local out = ""
+    for _, given in ipairs({first, second}) do
+        local ok, answer = pcall(work, given)
+        out = out .. tostring(ok) .. " " .. tostring(answer) .. " [" .. log .. "] "
+        log = ""
+    end
+    return out
+end
+
+]]
+        .. body
+end
+
+function M.anErrorInATypedCallDestroysTheOwners(): nil
+    same(
+        owning(
+            [[
+local function risky(n: integer): integer
+    if n > 2 then
+        error("boom", 0)
+    end
+    return n * 2
+end
+
+local function guarded(n: integer): integer
+    local outer = File(1)
+    local inner = File(2)
+    local answer = risky(n)
+    return answer + outer.id * 10 + inner.id
+end
+
+return tried(guarded, 1, 5)
+]]
+        ),
+        "true 14 [21] false boom [21] "
+    )
+end
+
+function M.aTypedInstructionThatFailsDestroysTheOwners(): nil
+    same(
+        owning(
+            [[
+local function divided(n: integer): boolean
+    local file = File(3)
+    local quotient = 100 // n
+    return quotient + n > file.id
+end
+
+local function failed(n: integer): string
+    local ok = pcall(divided, n)
+    return tostring(ok)
+end
+
+return failed(7) .. log .. failed(0) .. log
+]]
+        ),
+        "true3false33"
+    )
+end
+
+-- The element is unboxed for the sum, which the failed read must not reach.
+function M.aNumberThatWasNeverReadIsNotUnboxed(): nil
+    same(
+        owning(
+            [[
+local function element(values: {integer}): integer
+    local file = File(4)
+    local found: integer = values[1]
+    return found + file.id
+end
+
+local wrong: any = nil
+
+local function reads(values: any): any
+    local ok, answer = pcall(element, values)
+    local seen = tostring(ok) .. " " .. (ok and tostring(answer) or "raised") .. " [" .. log .. "] "
+    log = ""
+    return seen
+end
+
+return reads({6}) .. reads(wrong)
+]]
+        ),
+        "true 10 [4] false raised [4] "
+    )
+end
+
+function M.anErrorInALoopKeepsWhatTheLoopCounted(): nil
+    same(
+        owning(
+            [[
+local function risky(n: integer): integer
+    if n > 20 then
+        error("past " .. tostring(n), 0)
+    end
+    return n
+end
+
+local function summed(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local file = File(i % 10)
+        total = total + risky(i * 7)
+    end
+    return total
+end
+
+return tried(summed, 2, 4)
+]]
+        ),
+        "true 21 [12] false past 21 [123] "
+    )
+end
+
+function M.aFunctionWithAnOwnerIsTyped(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, _, functions = typedChunk(
+        owning(
+            [[
+local function tripled(n: integer): integer
+    local file = File(5)
+    return n * 3 + file.id
+end
+
+return tried(tripled, 1, 2)
+]]
+        )
+    )
+    local multiplies: integer = bytecode.typedIds()["MUL.I64"]
+    local found = 0
+    for _, fn in ipairs(functions) do
+        local code: integer, count: integer = fn.code, fn.count
+        for pc = 1, count - 1 do
+            if chunk:byte(code + pc * 16 + 1) == multiplies then
+                found += 1
+            end
+        end
+    end
+    test(found > 0, "the owner's multiplication is not typed")
+end
+
+return M

@@ -26,8 +26,8 @@ export type Entry = {
 const OBJECT_PARAMETERS_SHIFT = 51
 const OBJECT_PARAMETERS = 13
 
---- Whether `g` lands its calls' errors, which keeps it untyped
---- (nupp.compiler.vm.coregraphexecutable).
+--- Whether `g` lands its calls' errors, which keeps its records tables
+--- (nupp.runtime.core.objectadmission).
 export function landsErrors(g: any): boolean
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
@@ -43,12 +43,11 @@ export function landsErrors(g: any): boolean
 end
 
 --- The typed entry of `g`, whose typed values are `class` and whose signature takes
---- parameters of `kinds`, or nil when only today's calls enter it: it lands errors
---- (nupp.compiler.vm.coregraphexecutable), returns several values, or takes a
---- value whose kind each of today's calls checks. One that types nothing takes and
---- gives values alone.
+--- parameters of `kinds`, or nil when only today's calls enter it: it returns several
+--- values, or takes a value whose kind each of today's calls checks. One that types
+--- nothing takes and gives values alone.
 export function entryOf(g: any, kinds: {string}, class: {[integer]: string}): Entry?
-    if #kinds ~= g.nparams or landsErrors(g) then
+    if #kinds ~= g.nparams then
         return nil
     end
     local result: string? = nil
