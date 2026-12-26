@@ -12,8 +12,10 @@ builds a typed object with `NEW.RESULT`, in the storage the call names, and its
 typed signature carries the layout. A call takes the typed one only when its own
 function reads nothing but the result's fields, or returns it in turn.
 
-Each such function is emitted twice, so one is worth it only when more of the
-calls that name it take the typed body than the other.
+Each such function is emitted twice, and a call that wants its table has to be one of
+today's calls instead of a typed one. So one is worth it only when what its typed calls
+save, an allocation each, is more than what the others lose, their boxed arguments. A
+call in a loop counts for more.
 ]]
 
 const constructionsites = require("nupp.compiler.vm.constructionsites")
@@ -28,6 +30,12 @@ export record Candidate
     entered: boolean
     calls: {[integer]: integer}
 end
+
+-- What a call's typed result saves against what a call for a table loses, and how much
+-- more a call in a loop counts.
+const SAVED = 4
+const LOST = 1
+const LOOPED = 8
 
 -- What a return gives back: a value a construction made, or the answer of the call
 -- that ends a block.
@@ -218,7 +226,11 @@ export function find(candidates: {[integer]: Candidate}): {[integer]: typedrecor
                             object as typedrecords.Object,
                             built[id] ~= nil
                         )
-                        wanted[callee] = (wanted[callee] or 0) + (taken ~= nil and 1 or -1)
+                        local worth: integer = taken ~= nil and SAVED or -LOST
+                        if cycles(each.read.g, block) then
+                            worth *= LOOPED
+                        end
+                        wanted[callee] = (wanted[callee] or 0) + worth
                     end
                 end
             end

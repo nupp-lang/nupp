@@ -659,7 +659,7 @@ return mixed(3, 4)
                 calls = calls + 1
                 refused(at + 1, string.char(values - 1), "a call whose results pass the value window")
                 refused(at + 2, string.char(integers - 1), "a call whose integers pass their window")
-                refused(at + 5, "\1", "a call with bits above its vector window")
+                refused(at + 5, "\1", "a call that names storage for an integer")
                 refused(at + 8, chunk:sub(HEADER + 2 * 8 + 1, HEADER + 3 * 8), "a call of no function")
             elseif entered and op == ids["RET.I"] then
                 returns = returns + 1
@@ -1023,6 +1023,10 @@ end
         )
     )
     test.eq(looped, 0, "one built each pass")
+    -- A loop keeps the records as tables, and one call outside it reads its own.
+    const wanting = "local kept: {Pair} = {}\nfor i = 1, 3 do\n    kept[i] = make(i, 1)\nend\n"
+    local _, wanted = destinations(answering(wanting .. "return make(1, 2).left + kept[1].left\n"))
+    test.eq(wanted, 0, "called for a table in a loop")
 end
 
 -- A typed signature that says its result is an object is held to it.

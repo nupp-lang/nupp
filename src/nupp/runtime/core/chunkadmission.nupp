@@ -404,6 +404,10 @@ local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts:
         return false
     end
     local signature = native.load64(d, native.index(code + FUNCTION_FIELD))
+    -- Only an object has storage for the call to name.
+    if signedAt(d, at) >> DESTINATION_SHIFT ~= 0ULL and objectadmission.resultLayout(signature) == 0ULL then
+        return false
+    end
     local results = (signature >> RESULTS_SHIFT) & RESULT_MASK
     if results == 0ULL then
         results = 1ULL
