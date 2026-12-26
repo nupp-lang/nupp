@@ -722,6 +722,44 @@ return CRC
     end
 end
 
+-- The table a block makes meets the program's own bitwise operators, so both have
+-- to be as wide. This is the example docs/learn/language/comptime.md opens with.
+function M.aTableFromABlockChecksumsAtRunTime(): nil
+    local answer = run(
+        "comptimetest.aTableFromABlockChecksumsAtRunTime",
+        [[
+@comptime
+local function step(acc: integer): integer
+    return acc & 1 ~= 0 and 0xedb88320 ~ (acc >> 1) or acc >> 1
+end
+
+const CRC32 = comptime do
+    const entries = {}
+    for byte = 0, 255 do
+        local acc = byte
+        for _ = 1, 8 do
+            acc = step(acc)
+        end
+        entries[byte + 1] = acc
+    end
+    return entries
+end
+
+local function checksum(text: string): integer
+    local acc = 0xffffffff
+    for index = 1, #text do
+        acc = CRC32[((acc ~ text:byte(index)) & 0xff) + 1] ~ (acc >> 8)
+    end
+
+    return acc ~ 0xffffffff
+end
+
+return checksum("123456789")
+]]
+    )
+    testAssert.eq(answer, 0xcbf43926, "CRC-32's published check value")
+end
+
 function M.staysAName(): nil
     -- `comptime` opens a block only when `do` follows it on the same line. Everywhere
     -- else it is the identifier it always was.
