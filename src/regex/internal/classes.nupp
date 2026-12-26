@@ -1,0 +1,435 @@
+@!internal
+
+--[[
+The regex parser's atoms that name sets: escapes, Unicode properties, the
+Perl and POSIX classes, `.` and bracket classes with their nesting and set
+operators.
+]]
+module regex.internal.classes
+
+const sets = require("regex.internal.sets")
+const unicode = require("regex.internal.unicode")
+const text = require("regex.internal.text")
+const syntax = require("regex.internal.syntax")
+const {type Ranges} = require("regex.internal.sets")
+const {type Parser} = require("regex.internal.scanner")
+const {fail, peek, peekat, folded, skipspace, hexvalue, isdigit, isalnum} = require("regex.internal.scanner")
+
+-- `\x`, `\u` or `\U` with the marker already consumed. `digits` is how many
+-- hex digits the braceless form takes.
+local function hexescape(p: Parser, start: integer, digits: integer): integer
+    local value: integer = 0
+    if peek(p) == 123 then
+        p.at += 1
+        local count = 0
+        while peek(p) ~= 125 do
+            local digit = hexvalue(peek(p))
+            if digit < 0 then
+                if peek(p) == nil then
+                    fail(p, "unclosed hexadecimal escape", start, p.at - 1)
+                end
+                fail(p, "invalid hexadecimal digit", p.at, p.at)
+            end
+            value = value * 16 + digit
+            count += 1
+            if count > 8 then
+                fail(p, "hexadecimal escape has too many digits", start, p.at)
+            end
+            p.at += 1
+        end
+        p.at += 1
+        if count == 0 then
+            fail(p, "empty hexadecimal escape", start, p.at - 1)
+        end
+    else
+        for _ = 1, digits do
+            local digit = hexvalue(peek(p))
+            if digit < 0 then
+                if peek(p) == nil then
+                    fail(p, "incomplete hexadecimal escape", start, p.at - 1)
+                end
+                fail(p, "invalid hexadecimal digit", p.at, p.at)
+            end
+            value = value * 16 + digit
+            p.at += 1
+        end
+    end
+    if value > sets.MAXSCALAR or (value >= sets.SURROGATEFIRST and value <= sets.SURROGATELAST) then
+        fail(p, "escape is not a Unicode scalar value", start, p.at - 1)
+    end
+    if not p.flags.unicode and value > 0x7f then
+        fail(p, "pattern can match invalid UTF-8 with Unicode turned off", start, p.at - 1)
+    end
+
+    return value
+end
+
+local function perlset(p: Parser, letter: integer): Ranges
+    local lower = letter | 32
+    local ranges: Ranges
+    if p.flags.unicode then
+        if lower == 100 then
+            ranges = unicode.digit()
+        elseif lower == 115 then
+            ranges = unicode.space()
+        else
+            ranges = unicode.word()
+        end
+    elseif lower == 100 then
+        ranges = {48, 57}
+    elseif lower == 115 then
+        ranges = {9, 13, 32, 32}
+    else
+        ranges = {48, 57, 65, 90, 95, 95, 97, 122}
+    end
+    if letter ~= lower then
+        ranges = sets.complement(ranges)
+    end
+
+    return ranges
+end
+
+-- `\p` or `\P` with the letter already consumed.
+local function propertyset(p: Parser, start: integer, negated: boolean): Ranges
+    if not p.flags.unicode then
+        fail(p, "Unicode properties need Unicode turned on", start, p.at - 1)
+    end
+    local name: string
+    local byte = peek(p)
+    if byte == nil then
+        fail(p, "incomplete property escape", start, p.at - 1)
+    end
+    if byte == 123 then
+        local close = string.find(p.source, "}", p.at, true)
+        if close == nil then
+            fail(p, "unclosed property escape", start, #p.source)
+        end
+        name = string.sub(p.source, p.at + 1, close - 1)
+        p.at = close + 1
+    else
+        local scalar, length = text.decode(p.source, p.at)
+        if scalar < 0 then
+            fail(p, "pattern is not valid UTF-8", p.at, p.at)
+        end
+        name = string.sub(p.source, p.at, p.at + length - 1)
+        p.at += length
+    end
+    if string.sub(name, 1, 1) == "^" then
+        negated = not negated
+        name = string.sub(name, 2)
+    end
+    local found: Ranges? = nil
+    local equals = string.find(name, "=", 1, true)
+    local notequals = string.find(name, "!=", 1, true)
+    if notequals ~= nil then
+        negated = not negated
+        found = unicode.valued(string.sub(name, 1, notequals - 1), string.sub(name, notequals + 2))
+    elseif equals ~= nil then
+        found = unicode.valued(string.sub(name, 1, equals - 1), string.sub(name, equals + 1))
+    elseif string.find(name, ":", 1, true) ~= nil then
+        local colon = string.find(name, ":", 1, true) as integer
+        found = unicode.valued(string.sub(name, 1, colon - 1), string.sub(name, colon + 1))
+    else
+        found = unicode.named(name)
+    end
+    if found == nil then
+        fail(p, "unknown Unicode property " .. string.format("%q", name), start, p.at - 1)
+    end
+    if negated then
+        return sets.complement(found)
+    end
+
+    return found
+end
+
+-- Escape results: what an escape stands for.
+export const ESCAPESCALAR = 1
+export const ESCAPESET = 2
+export const ESCAPELOOK = 3
+
+-- Parses the escape at `p.at`, a backslash. Answers its kind, the scalar or
+-- assertion it stands for, and the set when it stands for one.
+export function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
+    local start = p.at
+    p.at += 1
+    local byte = peek(p)
+    if byte == nil then
+        fail(p, "incomplete escape at the end of the pattern", start, start)
+    end
+    p.at += 1
+    if byte == 110 then
+        return ESCAPESCALAR, 10, nil
+    elseif byte == 116 then
+        return ESCAPESCALAR, 9, nil
+    elseif byte == 114 then
+        return ESCAPESCALAR, 13, nil
+    elseif byte == 102 then
+        return ESCAPESCALAR, 12, nil
+    elseif byte == 118 then
+        return ESCAPESCALAR, 11, nil
+    elseif byte == 97 then
+        return ESCAPESCALAR, 7, nil
+    elseif byte == 48 and not isdigit(peek(p)) then
+        return ESCAPESCALAR, 0, nil
+    elseif byte == 120 then
+        return ESCAPESCALAR, hexescape(p, start, 2), nil
+    elseif byte == 117 then
+        return ESCAPESCALAR, hexescape(p, start, 4), nil
+    elseif byte == 85 then
+        return ESCAPESCALAR, hexescape(p, start, 8), nil
+    elseif byte == 100 or byte == 68 or byte == 115 or byte == 83 or byte == 119 or byte == 87 then
+        return ESCAPESET, 0, perlset(p, byte)
+    elseif byte == 112 or byte == 80 then
+        return ESCAPESET, 0, propertyset(p, start, byte == 80)
+    elseif byte >= 49 and byte <= 57 or byte == 48 then
+        fail(p, "backreferences are not supported", start, p.at - 1)
+    elseif byte == 107 then
+        fail(p, "backreferences are not supported", start, p.at - 1)
+    end
+    if inclass then
+        if byte < 0x80 and not isalnum(byte) then
+            return ESCAPESCALAR, byte, nil
+        end
+        fail(p, "escape is not valid in a class", start, p.at - 1)
+    end
+    if byte == 98 then
+        if peek(p) == 123 then
+            local close = string.find(p.source, "}", p.at, true)
+            if close == nil then
+                fail(p, "unclosed word boundary", start, #p.source)
+            end
+            local name = string.sub(p.source, p.at + 1, close - 1)
+            p.at = close + 1
+            local ascii = not p.flags.unicode
+            if name == "start" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDSTARTASCII or syntax.LOOKWORDSTART, nil
+            elseif name == "end" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDENDASCII or syntax.LOOKWORDEND, nil
+            elseif name == "start-half" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDSTARTHALFASCII or syntax.LOOKWORDSTARTHALF, nil
+            elseif name == "end-half" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDENDHALFASCII or syntax.LOOKWORDENDHALF, nil
+            end
+            fail(p, "unknown word boundary " .. string.format("%q", name), start, p.at - 1)
+        end
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORD or syntax.LOOKWORDASCII, nil
+    elseif byte == 66 then
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKNOTWORD or syntax.LOOKNOTWORDASCII, nil
+    elseif byte == 65 then
+        return ESCAPELOOK, syntax.LOOKSTART, nil
+    elseif byte == 122 then
+        return ESCAPELOOK, syntax.LOOKEND, nil
+    elseif byte == 60 then
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORDSTART or syntax.LOOKWORDSTARTASCII, nil
+    elseif byte == 62 then
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORDEND or syntax.LOOKWORDENDASCII, nil
+    elseif byte < 0x80 and not isalnum(byte) then
+        return ESCAPESCALAR, byte, nil
+    end
+    if byte >= 0x80 then
+        local _, length = text.decode(p.source, p.at - 1)
+        p.at = p.at - 1 + math.max(length, 1)
+    end
+    fail(p, "unrecognized escape", start, p.at - 1)
+end
+
+-- The literal scalar at `p.at`.
+export function literal(p: Parser): integer
+    local scalar, length = text.decode(p.source, p.at)
+    if scalar < 0 then
+        fail(p, "pattern is not valid UTF-8", p.at, p.at)
+    end
+    p.at += length
+
+    return scalar
+end
+
+const POSIX: {
+    [string]: Ranges
+} = {
+    alnum = {48, 57, 65, 90, 97, 122},
+    alpha = {65, 90, 97, 122},
+    ascii = {0, 127},
+    blank = {9, 9, 32, 32},
+    cntrl = {0, 31, 127, 127},
+    digit = {48, 57},
+    graph = {33, 126},
+    lower = {97, 122},
+    print = {32, 126},
+    punct = {33, 47, 58, 64, 91, 96, 123, 126},
+    space = {9, 13, 32, 32},
+    upper = {65, 90},
+    word = {48, 57, 65, 90, 95, 95, 97, 122},
+    xdigit = {48, 57, 65, 70, 97, 102},
+}
+
+-- A POSIX class `[:name:]` at `p.at`, or nil, leaving `p.at` alone, when
+-- the bracket does not open one.
+local function posix(p: Parser): Ranges?
+    if peekat(p, 1) ~= 58 then
+        return nil
+    end
+    local close = string.find(p.source, ":]", p.at + 2, true)
+    if close == nil then
+        return nil
+    end
+    local name = string.sub(p.source, p.at + 2, close - 1)
+    local negated = false
+    if string.sub(name, 1, 1) == "^" then
+        negated = true
+        name = string.sub(name, 2)
+    end
+    local ranges = POSIX[name]
+    if ranges == nil then
+        return nil
+    end
+    p.at = close + 2
+    if negated then
+        return sets.complement(ranges)
+    end
+
+    return ranges
+end
+
+local parseclass: function(p: Parser, depth: integer): Ranges
+
+-- One class item: a scalar, or a set when the item is a class of its own.
+local function classitem(p: Parser, depth: integer): (integer, Ranges?)
+    local byte = peek(p) as integer
+    if byte == 91 then
+        if found = posix(p) then
+            return -1, found
+        end
+        return -1, parseclass(p, depth + 1)
+    elseif byte == 92 then
+        local kind, value, ranges = escape(p, true)
+        if kind == ESCAPESET then
+            return -1, ranges
+        end
+        return value, nil
+    end
+
+    return literal(p), nil
+end
+
+-- Whether the class operator `&&`, `--` or `~~` starts at `p.at`.
+local function classoperator(p: Parser): integer
+    local byte = peek(p)
+    if (byte == 38 or byte == 45 or byte == 126) and peekat(p, 1) == byte then
+        return byte as integer
+    end
+
+    return 0
+end
+
+-- The union of items up to `]` or a set operator.
+local function classunion(p: Parser, depth: integer, classstart: integer, leading: boolean): Ranges
+    local pieces: Ranges = {}
+    local first = leading
+    while true do
+        skipspace(p)
+        local byte = peek(p)
+        if byte == nil then
+            fail(p, "unclosed class", classstart, #p.source)
+        end
+        if byte == 93 and not first then
+            break
+        end
+        if not first and classoperator(p) ~= 0 then
+            break
+        end
+        local itemstart = p.at
+        local scalar: integer
+        local ranges: Ranges? = nil
+        if byte == 93 then
+            p.at += 1
+            scalar = 93
+        else
+            scalar, ranges = classitem(p, depth)
+        end
+        first = false
+        if ranges ~= nil then
+            if p.flags.ignorecase then
+                ranges = folded(p, ranges)
+            end
+            pieces = sets.union(pieces, ranges)
+        else
+            local last = scalar
+            skipspace(p)
+            if peek(p) == 45 and peekat(p, 1) ~= 93 and peekat(p, 1) ~= nil and peekat(p, 1) ~= 45 then
+                p.at += 1
+                skipspace(p)
+                local endbyte = peek(p)
+                if endbyte == 91 then
+                    fail(p, "a class range cannot end in a class", itemstart, p.at)
+                end
+                local endscalar, endranges = classitem(p, depth)
+                if endranges ~= nil then
+                    fail(p, "a class range must end in a single scalar", itemstart, p.at - 1)
+                end
+                if endscalar < scalar then
+                    fail(p, "class range is out of order", itemstart, p.at - 1)
+                end
+                last = endscalar
+            end
+            pieces = sets.union(pieces, folded(p, sets.range(scalar, last)))
+        end
+    end
+
+    return pieces
+end
+
+parseclass = function(p: Parser, depth: integer): Ranges
+    local start = p.at
+    if depth > p.limits.nesting then
+        fail(p, "pattern nests deeper than its limit", start, start)
+    end
+    p.at += 1
+    local negated = false
+    if peek(p) == 94 then
+        negated = true
+        p.at += 1
+    end
+    local result = classunion(p, depth, start, true)
+    while true do
+        local operator = classoperator(p)
+        if operator == 0 then
+            break
+        end
+        p.at += 2
+        local right = classunion(p, depth, start, false)
+        if operator == 38 then
+            result = sets.intersect(result, right)
+        elseif operator == 45 then
+            result = sets.subtract(result, right)
+        else
+            result = sets.symmetric(result, right)
+        end
+    end
+    -- classunion stops only at `]` or an operator, and the loop above
+    -- consumed every operator.
+    p.at += 1
+    if negated then
+        result = sets.complement(result)
+    end
+
+    return result
+end
+
+export function dotset(p: Parser): Ranges
+    local ranges: Ranges
+    if p.flags.dotall then
+        ranges = sets.full()
+    elseif p.flags.crlf then
+        ranges = sets.subtract(sets.full(), {10, 10, 13, 13})
+    else
+        ranges = sets.subtract(sets.full(), {10, 10})
+    end
+
+    return ranges
+end
+
+--- The bracket class at `p.at`, `[` included.
+export function bracketclass(p: Parser, depth: integer): Ranges
+    return parseclass(p, depth)
+end
