@@ -57,6 +57,14 @@ plan_workers() {
         native_jobs=2
     fi
     export NUPP_CORE_BUILD_JOBS=${NUPP_CORE_BUILD_JOBS-$compiler_jobs}
+    # Stage three shares the work out another way than stage two, so a bundle
+    # that depends on which worker did what is not a fixpoint.
+    if [ "${NUPP_CORE_FEWER_JOBS:-0}" = 1 ]; then
+        case "$NUPP_CORE_BUILD_JOBS" in
+            "" | *[!0-9]* | 0 | 1 | 2) ;;
+            *) NUPP_CORE_BUILD_JOBS=$((NUPP_CORE_BUILD_JOBS - 1)) ;;
+        esac
+    fi
     export NUPP_NATIVE_JOBS=${NUPP_NATIVE_JOBS:-$native_jobs}
     if [ "$available" -gt 0 ] && [ "$available" -lt "$parallel_memory" ]; then
         printf 'core-self-build: %s MiB available, using at most %s compiler workers and %s native jobs\n' \

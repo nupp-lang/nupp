@@ -197,6 +197,26 @@ function M.aGuardedCdefStillDeclares(): nil
     )
 end
 
+-- `ffi.declare` is the name `ffi.cdef` has once `cdef` is a keyword.
+function M.declareReadsABlockAsCdefDoes(): nil
+    const use = "local ffi = require(\"ffi\")\n%s\nlocal n: integer = ffi.C.%s(1)"
+    testAssert.eq(
+        diagsOf(use:format("ffi.declare([[int nuppDeclareProbe(int);]])", "nuppDeclareProbe")),
+        "",
+        "a literal block declares"
+    )
+    testAssert.eq(
+        diagsOf(use:format("pcall(ffi.declare, \"int nuppDeclareGuarded(int);\")", "nuppDeclareGuarded")),
+        "",
+        "a guarded block declares"
+    )
+    testAssert.eq(
+        diagsOf("local ffi = require(\"ffi\")\nffi.declare([[ this is not C ]])"),
+        "NUPP2303",
+        "a block that is not C is refused"
+    )
+end
+
 function M.ffiLoadCarriesTheSameNamespace(): nil
     testAssert.eq(
         diagsOf(

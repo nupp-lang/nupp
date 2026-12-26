@@ -1302,6 +1302,7 @@ export function parse(source: string, filename: string?): ParseResult
                     or qualifier.kind ~= "name"
                     or qualifier.text ~= "comptime"
                     and qualifier.text ~= "nosuspend"
+                    and qualifier.text ~= "nogc"
                     and qualifier.text ~= "sendable"
                     and qualifier.text ~= "unsafe"
                 then
@@ -2920,7 +2921,14 @@ export function parse(source: string, filename: string?): ParseResult
         if negated then
             errAt(n.name, "@!" .. n.name.text .. " is not supported; annotate one statement or expression", "NUPP2112")
         end
-        if typePosition and (n.name.text == "nosuspend" or n.name.text == "sendable" or n.name.text == "comptime") then
+        if typePosition
+            and (
+                n.name.text == "nosuspend"
+                or n.name.text == "nogc"
+                or n.name.text == "sendable"
+                or n.name.text == "comptime"
+            )
+        then
             return n
         elseif n.name.text == "unsafe" then
             if cur().kind == "("

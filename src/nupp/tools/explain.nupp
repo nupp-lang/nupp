@@ -1804,6 +1804,25 @@ ENTRIES[
 ENTRIES[
     #ENTRIES + 1
 ] = {
+    code = "NUPP2712",
+    summary = "A `@nogc` function can reach the collected heap",
+    rule = "A `@nogc` function may allocate only what the compiler can free when the "
+    .. "function returns, and may call only functions that do the same. A call through a "
+    .. "function value or an interface method passes when its type says `@nogc`. Growing "
+    .. "a collection it was given is its caller's to answer for.",
+    wrong = "local record Hit\n    distance: integer\nend\n\n"
+    .. "@nogc\nlocal function nearest(distance: integer): Hit\n"
+    .. "    return Hit(distance = distance)\nend\n",
+    right = "local record Hit\n    distance: integer\nend\n\n"
+    .. "@nogc\nlocal function nearest(distance: integer): integer\n"
+    .. "    local hit = Hit(distance = distance)\n    return hit.distance\nend\n",
+    related = {"NUPP2710"},
+    docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
     code = "NUPP2711",
     summary = "A non-raising region can reach an error path",
     rule = "A `@noraise` region may only call operations whose visible bodies or "
