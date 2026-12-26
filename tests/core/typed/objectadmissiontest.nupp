@@ -223,6 +223,66 @@ function M.nothingElseReadsAnObject(): nil
     refused("a return of several", changed(code, 7, {"RetN", 1, 2}))
 end
 
+-- A table in frame storage is read, written and measured, lent to a library call that
+-- keeps it nowhere, and put nowhere else.
+function M.aTableInFrameStorageStaysThere(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEWTABLE.FRAME", 2, 0, 4, 0},
+        {"NewTable", 3},
+        {"SetIdx", 2, 1, 1},
+        {"SetIdx", 3, 1, 1},
+        {"GetIdx", 1, 2, 1},
+        {"Len", 0, 2},
+        {"Ret", 1}
+    }
+    accepted("a table beside another", code, 1)
+    accepted("its length", changed(code, 8, {"Ret", 0}), 1)
+    refused("a return", changed(code, 8, {"Ret", 2}))
+    refused("a store in another table", changed(code, 5, {"SetIdx", 3, 1, 2}))
+    refused("a store in itself", changed(code, 4, {"SetIdx", 2, 1, 2}))
+    refused("a key", changed(code, 5, {"SetIdx", 3, 2, 1}))
+    refused("a cell", changed(code, 5, {"NewCell", 3, 2}))
+    refused("a comparison", changed(code, 5, {"Eq", 3, 2, 1}))
+    refused("a test", changed(code, 5, {"Not", 3, 2}))
+    refused("a yield", changed(code, 5, {"YIELD.V", 3, 2}))
+    refused("a read as an object", changed(code, 6, {"LOADF.V", 1, 2, 0}))
+end
+
+function M.aLibraryCallMayBorrowATable(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEWTABLE.FRAME", 5, 0, 4, 0},
+        {"SetIdx", 5, 1, 1},
+        {"Move", 2, 5},
+        {"Nil", 3},
+        {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 2, 2},
+        {"GetIdx", 1, 5, 0},
+        {"Ret", 1}
+    }
+    accepted("a step over its keys", code, 1)
+    refused("the slot it was lent in", changed(code, 7, {"GetIdx", 1, 2, 0}))
+    refused("a call that keeps it", changed(code, 6, {"LibCall", 0, corelibrary.id("SETMETATABLE"), 2, 2}))
+    refused("its second argument", changed(changed(code, 4, {"Move", 3, 5}), 5, {"Nil", 2}))
+end
+
+function M.aTableInARegionEndsWithIt(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"REGION.OPEN", 0},
+        {"NEWTABLE.REGION", 2, 0, 1, 0},
+        {"SetIdx", 2, 1, 1},
+        {"GetIdx", 1, 2, 1},
+        {"REGION.CLOSE", 0},
+        {"Ret", 1}
+    }
+    accepted("a table read before its region closes", code, 1)
+    refused("a read after", changed(changed(code, 5, {"REGION.CLOSE", 0}), 6, {"GetIdx", 1, 2, 1}))
+end
+
 -- A metamethod's call is staged in the frame's last slots, which the
 -- instruction that makes it does not name.
 function M.noObjectSitsWhereACallIsStaged(): nil

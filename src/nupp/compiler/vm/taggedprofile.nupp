@@ -1673,40 +1673,13 @@ export function hooks(keepRecords: boolean?): any
         end
     end
 
-    -- A loop over a state table advanced by library step `id`, which
-    -- answers whether it continues and leaves the bound names from key
-    -- `offset + 1` on.
-    local function stepped(stat: any, state: integer, id: integer, offset: integer): any
-        local function step(c: any, node: any, v: any): (integer, boolean)
-            return c.emit(node, "LibCall", {id, v[1]}, "tagged"), false
-        end
-
-        return {
-            values = {state},
-            first = step,
-            test = step,
-            advance = function(c: any, node: any, v: any): (integer, integer?)
-                return v[1], nil
-            end,
-            bind = function(c: any, node: any, v: any): any
-                local bound = {}
-                for index = 1, #stat.names do
-                    local key = c.emit(node, "K", {pool(c, "int64", tostring(offset + index))}, "tagged")
-                    bound[index] = c.emit(node, "GetIdx", {v[1], key}, "tagged")
-                end
-
-                return bound
-            end
-        }
-    end
-
     -- `for i, v in ipairs(t)`: i counts from 1 while t[i] is not nil. The
     -- element is read for the test and again for the body, which only a
     -- metatable could tell apart; the core has none yet.
     profile.genericFor = function(ctx: any, stat: any): any
         local source = stat.exprs[1]
-        -- `for k, v in pairs(t)`: a state table {t, key, k, v} the next
-        -- step advances, leaving the pair at keys 3 and 4.
+        -- `for k, v in pairs(t)`: the key after the last while there is one, and
+        -- what the table holds at it, read before the body can change it.
         if #stat.exprs == 1 and source.kind == "call" and source.resolvedGlobal == "pairs" then
             refuseUnless(#(source.args.exprs or {}) == 1 and #stat.names <= 2, "pairs takes one table")
             local t = ctx.expression(source.args.exprs[1], "tagged")
@@ -1714,17 +1687,33 @@ export function hooks(keepRecords: boolean?): any
                 return nil
             end
             local held = ctx.hold(t)
-            local state = ctx.emit(stat, "NewTable", {}, "tagged")
-            local subjectKey = ctx.emit(
-                stat,
-                "K",
-                {pool(ctx, "int64", tostring(corelibrary.key("PAIRS", "TABLE")))},
-                "tagged"
-            )
-            ctx.emit(stat, "SetIdx", {state, subjectKey, ctx.readHeld(held)}, nil)
+            local none = ctx.emit(stat, "Nil", {}, "tagged")
+            local step = corelibrary.id("NEXT_PAIR")
+            local key = ctx.emit(stat, "LibCall", {step, ctx.readHeld(held), none}, "tagged")
+            t = ctx.readHeld(held)
             ctx.release(held)
 
-            return stepped(stat, state, corelibrary.id("NEXT_STEP"), corelibrary.key("PAIRS", "KEY") - 1)
+            local function past(c: any, node: any, v: any): (integer, boolean)
+                local absent = c.emit(node, "Nil", {}, "tagged")
+                return c.emit(node, "Eq", {v[1], absent}, "tagged"), true
+            end
+
+            return {
+                values = {key, t},
+                first = past,
+                test = past,
+                advance = function(c: any, node: any, v: any): (integer, integer?)
+                    return c.emit(node, "LibCall", {step, v[2], v[1]}, "tagged"), nil
+                end,
+                bind = function(c: any, node: any, v: any): any
+                    local bound = {v[1]}
+                    if #stat.names == 2 then
+                        bound[2] = c.emit(node, "GetIdx", {v[2], v[1]}, "tagged")
+                    end
+
+                    return bound
+                end
+            }
         end
         -- `for names in f, s, c`: f(s, c) each step, as Lua runs any
         -- iterator, a wrapped coroutine's included; the loop leaves at a

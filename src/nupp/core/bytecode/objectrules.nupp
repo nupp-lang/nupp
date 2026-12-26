@@ -16,11 +16,12 @@ accepted and a refused case to `tests/core/typed/objectadmissiontest.nupp`.
 | Rule | What it says |
 | --- | --- |
 | `plain` | reads no object from its value operands, and defines plain values |
-| `staged` | `plain`, and it may call a metamethod through the frame's last slots, so those hold no object |
+| `staged` | `plain`, except that byte `base`, unless 0, may name a slot that holds a table in frame storage, and it may call a metamethod through the frame's last slots, so those hold no object |
 | `window` | `plain`, and it reads and writes from the slot byte `base` names to the frame's end, so those hold no object |
 | `array` | `plain`, and it reads the slots byte `base` starts and the next byte counts |
 | `copy` | defines what the slot it reads holds |
 | `start` | the integer slot it defines holds the region start the one it reads does, if any |
+| `table` | defines a table of `class`, which only its frame and the calls that borrow one (nupp.compiler.vm.corelibrary) may read |
 | `new` | defines an object of `class` with byte 2's references and byte 3's raw words |
 | `load` | reads a field inside the object its operand holds, a reference where `raw` is false |
 | `store` | writes one the same way, into an object of `class`, a plain value |
@@ -37,6 +38,7 @@ export record Rule
         | "array"
         | "copy"
         | "start"
+        | "table"
         | "new"
         | "load"
         | "store"
@@ -62,6 +64,7 @@ local function rule(
     | "array"
     | "copy"
     | "start"
+    | "table"
     | "new"
     | "load"
     | "store"
@@ -89,8 +92,10 @@ each("DataNew DataPut DataGet Ret JmpIf JmpIfNot", rule("plain"))
 each("BOX.I BOX.F UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64 RET.V YIELD.V AWAIT.V", rule("plain"))
 each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
 each("GETCELL.V SETCELL.V GETUPVAL.V KV KSTR JT.V JF.V NOT.V ISNIL.V", rule("plain"))
-each("Add Sub Mul Mod Lt Le Eq GetIdx SetIdx Len Destroy", rule("staged"))
-each("GETKEY.V SETKEY.V GETIDX.V SETIDX.V EQ.V", rule("staged"))
+each("Add Sub Mul Mod Lt Le Eq Destroy", rule("staged"))
+each("SetIdx SETIDX.V SETKEY.V", rule("staged", 1))
+each("GetIdx GETIDX.V GETKEY.V Len", rule("staged", 2))
+each("EQ.V", rule("staged"))
 each("CallK CallV PCall RetN RetV XPHandle", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
 -- `RET.V` and `CALLT` answer an object where the function's typed signature says
@@ -101,6 +106,8 @@ each("Move MOV.V", rule("copy"))
 each("MOV.I", rule("start"))
 each("REGION.OPEN", rule("open"))
 each("REGION.CLOSE", rule("close"))
+each("NEWTABLE.FRAME", rule("table", 0, "FRAME"))
+each("NEWTABLE.REGION", rule("table", 0, "REGION"))
 for _, class in ipairs(CLASSES) do
     each("NEW." .. class, rule("new", 0, class))
 end

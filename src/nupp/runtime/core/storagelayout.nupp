@@ -1,0 +1,73 @@
+module nupp.runtime.core.storagelayout
+
+--[[
+What opens each reservation on a values data stack that is not a data array
+(nupp.runtime.core.dataarrayaccess): a header of heap.HEADER_BYTES whose first
+word, its layout word, says what the reservation is and how long. It is an
+integer, so nothing reads it as a reference, whose low byte, a heap header's kind,
+is heap.KIND_FREED, so anything handed the reservation as a heap object reads a
+freed one.
+]]
+
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+
+--- A typed object its frame's return frees.
+export const CLASS_FRAME: uint64 = 1ULL
+
+--- A typed object the region around it frees.
+export const CLASS_REGION: uint64 = 2ULL
+
+--- A typed object in a host block of its own, on no stack.
+export const CLASS_OWNED: uint64 = 3ULL
+
+--- Backing of a table on the same stack (nupp.runtime.core.framedbacking), freed with
+--- it. Its word count does not fit a layout word, so its header's second word holds
+--- it. Its words are references and values, or raw where it has a raw word.
+export const CLASS_STORE: uint64 = 4ULL
+
+--- A table (nupp.runtime.core.coretables) its frame's return frees: its header is the
+--- owner of the table's backing, and its raw words are the heap header and body.
+export const CLASS_TABLE: uint64 = 5ULL
+
+--- A table the region around it frees.
+export const CLASS_REGION_TABLE: uint64 = 6ULL
+
+-- A layout word: the reference count, the raw count and the class above the
+-- kind byte.
+const REFS_SHIFT: uint64 = 8ULL
+const RAWS_SHIFT: uint64 = 16ULL
+const CLASS_SHIFT: uint64 = 24ULL
+const COUNT_MASK: uint64 = 0xffULL
+const WORD_BYTES: uint64 = 8ULL
+
+--- The layout word of a `class` reservation of `refs` reference and `raws` raw
+--- words.
+export function layoutWord(class: uint64, refs: uint64, raws: uint64): uint64
+    return values.TAG_INTEGER | (refs << REFS_SHIFT) | (raws << RAWS_SHIFT) | (class << CLASS_SHIFT)
+end
+
+--- The class a layout word names, or 0 for any other word.
+export function classOf(word: uint64): uint64
+    if word & values.TAG_MASK ~= values.TAG_INTEGER or word & COUNT_MASK ~= heap.KIND_FREED then
+        return 0ULL
+    end
+
+    return (word >> CLASS_SHIFT) & COUNT_MASK
+end
+
+--- The reference words of the layout word `word`.
+export function refsOf(word: uint64): uint64
+    return (word >> REFS_SHIFT) & COUNT_MASK
+end
+
+--- The raw words of the layout word `word`.
+export function rawsOf(word: uint64): uint64
+    return (word >> RAWS_SHIFT) & COUNT_MASK
+end
+
+--- The bytes a reservation of `words` words past its header takes on a data stack,
+--- which reserves in multiples of 16 (nupp.runtime.core.datastacks.reserveData).
+export function reservedBytes(words: uint64): uint64
+    return (heap.HEADER_BYTES + words * WORD_BYTES + 15ULL) & 0xfffffffffffffff0ULL
+end

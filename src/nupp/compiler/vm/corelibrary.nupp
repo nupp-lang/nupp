@@ -20,6 +20,8 @@ module nupp.compiler.vm.corelibrary
 --            once: no other call runs before every result is read, so
 --            nothing else ever holds it
 --   meta     whether its operands may call a metamethod in its place
+--   borrows  whether its first argument may be a table in frame storage: the
+--            call keeps it nowhere and answers something else
 --
 -- A subject marked `range` keeps its ids consecutive, so the runtime tells
 -- its calls apart by `<SUBJECT>_FIRST` and `<SUBJECT>_LAST`.
@@ -34,7 +36,8 @@ export type Call = {
     packs: string?,
     fills: string?,
     scalar: string?,
-    meta: boolean?
+    meta: boolean?,
+    borrows: boolean?
 }
 
 export type Subject = {
@@ -88,17 +91,18 @@ local subjectrows: {Subject} = {
             {name = "GETMETATABLE", id = 29, text = "NAME_GETMETATABLE"},
             -- Nominal record tests read actual construction metatable identity.
             {name = "RECORD_IS", id = 126, min = 2, max = 2},
-            {name = "RAWGET", id = 30, text = "NAME_RAWGET"},
+            {name = "RAWGET", id = 30, text = "NAME_RAWGET", borrows = true},
             {name = "RAWSET", id = 31, text = "NAME_RAWSET"},
             {name = "RAWEQUAL", id = 88, call = "rawequal", min = 2, max = 2},
-            {name = "TYPE", id = 32, text = "NAME_TYPE"},
+            {name = "TYPE", id = 32, text = "NAME_TYPE", borrows = true},
             -- print(...), its values in a pack.
             {name = "PRINT", id = 55, text = "NAME_PRINT"},
             {name = "ASSERT", id = 87},
             -- next(t [, k]): its key alone, and its key and value as a pack;
             -- and the step of a `for` over pairs.
-            {name = "NEXT", id = 89, text = "NAME_NEXT", call = "next", min = 1, max = 2},
-            {name = "NEXT_ALL", id = 90, text = "NAME_NEXT", packs = "next"},
+            {name = "NEXT", id = 89, text = "NAME_NEXT", call = "next", min = 1, max = 2, borrows = true},
+            {name = "NEXT_ALL", id = 90, text = "NAME_NEXT", packs = "next", borrows = true},
+            -- The step over a state table, which only the pinned compiler emits.
             {name = "NEXT_STEP", id = 8, text = "NAME_NEXT"},
             {name = "COLLECTGARBAGE", id = 118, text = "NAME_COLLECTGARBAGE"}
         }
@@ -176,11 +180,35 @@ local subjectrows: {Subject} = {
         name = "tables",
         range = false,
         calls = {
-            {name = "TABLE_CONCAT", id = 3, text = "NAME_CONCAT"},
-            {name = "TABLE_INSERT", id = 34, text = "NAME_INSERT", call = "table.insert", min = 2, max = 3},
-            {name = "TABLE_REMOVE", id = 35, text = "NAME_REMOVE", call = "table.remove", min = 1, max = 2},
-            {name = "TABLE_UNPACK", id = 36, text = "NAME_UNPACK", call = "table.unpack", min = 1, max = 3},
-            {name = "TABLE_UNPACK_ALL", id = 37, text = "NAME_UNPACK", packs = "table.unpack"},
+            {name = "TABLE_CONCAT", id = 3, text = "NAME_CONCAT", borrows = true},
+            {
+                name = "TABLE_INSERT",
+                id = 34,
+                text = "NAME_INSERT",
+                call = "table.insert",
+                min = 2,
+                max = 3,
+                borrows = true
+            },
+            {
+                name = "TABLE_REMOVE",
+                id = 35,
+                text = "NAME_REMOVE",
+                call = "table.remove",
+                min = 1,
+                max = 2,
+                borrows = true
+            },
+            {
+                name = "TABLE_UNPACK",
+                id = 36,
+                text = "NAME_UNPACK",
+                call = "table.unpack",
+                min = 1,
+                max = 3,
+                borrows = true
+            },
+            {name = "TABLE_UNPACK_ALL", id = 37, text = "NAME_UNPACK", packs = "table.unpack", borrows = true},
             -- table.move(a1, f, e, t), and with a destination a2 its
             -- arguments packed.
             {name = "TABLE_MOVE", id = 67, text = "NAME_MOVE", call = "table.move", min = 4, max = 5},
@@ -192,7 +220,15 @@ local subjectrows: {Subject} = {
             -- table.freeze(t) and table.isfrozen(t), from Luau (runtime
             -- Decision 16).
             {name = "TABLE_FREEZE", id = 114, text = "NAME_FREEZE", call = "table.freeze", min = 1, max = 1},
-            {name = "TABLE_ISFROZEN", id = 115, text = "NAME_ISFROZEN", call = "table.isfrozen", min = 1, max = 1},
+            {
+                name = "TABLE_ISFROZEN",
+                id = 115,
+                text = "NAME_ISFROZEN",
+                call = "table.isfrozen",
+                min = 1,
+                max = 1,
+                borrows = true
+            },
             -- A table constructor for a checked `{T}` whose elements pack: the
             -- fresh table, its array part packed as kind a (coretables), with
             -- room for b. And storagecalls.packedkind(t): that kind, 0 once
@@ -207,15 +243,41 @@ local subjectrows: {Subject} = {
         output = "tablelibrary",
         calls = {
             {name = "TABLE_NEW", id = 222, text = "NAME_NEW", call = "table.new", min = 2, max = 2},
-            {name = "TABLE_CLEAR", id = 223, text = "NAME_CLEAR", call = "table.clear", min = 1, max = 1},
-            {name = "TABLE_CLEAR_ALL", id = 224, text = "NAME_CLEAR", packs = "table.clear"},
-            {name = "TABLE_FILL", id = 256, text = "NAME_FILL", call = "table.fill", min = 2, max = 4},
-            {name = "TABLE_RESERVE", id = 257, text = "NAME_RESERVE", call = "table.reserve", min = 1, max = 3},
-            {name = "TABLE_CAPACITY", id = 258, call = "hostcalls.tablecapacity", min = 2, max = 2},
-            {name = "TABLE_CLONE", id = 225, text = "NAME_CLONE", call = "table.clone", min = 1, max = 1},
-            {name = "TABLE_CONTAINS", id = 209, call = "table.contains", min = 2, max = 2, meta = true},
+            {
+                name = "TABLE_CLEAR",
+                id = 223,
+                text = "NAME_CLEAR",
+                call = "table.clear",
+                min = 1,
+                max = 1,
+                borrows = true
+            },
+            {name = "TABLE_CLEAR_ALL", id = 224, text = "NAME_CLEAR", packs = "table.clear", borrows = true},
+            {name = "TABLE_FILL", id = 256, text = "NAME_FILL", call = "table.fill", min = 2, max = 4, borrows = true},
+            {
+                name = "TABLE_RESERVE",
+                id = 257,
+                text = "NAME_RESERVE",
+                call = "table.reserve",
+                min = 1,
+                max = 3,
+                borrows = true
+            },
+            {name = "TABLE_CAPACITY", id = 258, call = "hostcalls.tablecapacity", min = 2, max = 2, borrows = true},
+            {
+                name = "TABLE_CLONE",
+                id = 225,
+                text = "NAME_CLONE",
+                call = "table.clone",
+                min = 1,
+                max = 1,
+                borrows = true
+            },
+            {name = "TABLE_CONTAINS", id = 209, call = "table.contains", min = 2, max = 2, meta = true, borrows = true},
             {name = "SNAPSHOT_TARGET_GUARD", id = 235, call = "hostcalls.snapshotguard", min = 2, max = 2},
             {name = "SNAPSHOT_METATABLE", id = 237, call = "hostcalls.snapshotmetatable", min = 1, max = 1},
+            -- The step of a `for` over pairs(a): the key after b, nil past the last.
+            {name = "NEXT_PAIR", id = 260, text = "NAME_NEXT", borrows = true},
             {name = "TABLE_CREATESET", id = 208},
             {name = "TABLE_NEWSET", id = 210},
             {name = "SET_BITWISE", id = 212, meta = true},
@@ -1188,6 +1250,7 @@ local scalars: {[string]: Call} = {}
 local packs: {[string]: integer} = {}
 local fills: {[string]: integer} = {}
 local metas: {[integer]: boolean} = {}
+local borrowers: {[integer]: boolean} = {}
 local files: {[string]: Operation} = {}
 -- The call each operation's library function rides.
 local calls: {[string]: integer} = {}
@@ -1229,6 +1292,9 @@ do
             if entry.fills then
                 assert(fills[entry.fills] == nil, "core library fill answered twice: " .. entry.fills)
                 fills[entry.fills] = entry.id
+            end
+            if entry.borrows then
+                borrowers[entry.id] = true
             end
             if entry.meta then
                 metas[entry.id] = true
@@ -1359,6 +1425,11 @@ export function opcall(library: string): integer
     assert(found ~= nil, "no operation " .. library)
 
     return found
+end
+
+-- Whether call `call` may take a table in frame storage as its first argument.
+export function borrows(call: integer): boolean
+    return borrowers[call] == true
 end
 
 -- Whether call `call`'s operands may call a metamethod in its place.

@@ -27,6 +27,11 @@ module nupp.runtime.core.coretables
 -- part holds no positive integer key, and its array part never takes keys
 -- over from the hash part as a general one does.
 --
+-- A table may be on a task's data stack instead of the heap (`createAt`). It is
+-- the same header and body, and only what owns its backing differs: its own prefix
+-- (nupp.runtime.core.framedbacking), which is set from the start, in place of the
+-- heap. So whatever here makes backing asks `ownerOf`.
+--
 -- Set tables store all keys in the hash part, with true as each value. Their
 -- private tail counts live entries rather than insertion ranks.
 const native = require("nupp.runtime.vm.intrinsics")
@@ -36,6 +41,7 @@ const values = require("nupp.runtime.vm.values")
 const arrays = require("nupp.runtime.vm.valuearray")
 const hashes = require("nupp.runtime.vm.objecttable")
 const backing = require("nupp.runtime.vm.backing")
+const framedbacking = require("nupp.runtime.core.framedbacking")
 const ints = require("nupp.runtime.core.coreintegers")
 const corestorage = require("nupp.runtime.core.corestorage")
 const storage = require("nupp.runtime.core.storage")
@@ -56,6 +62,9 @@ export const ABSENT: uint64 = 0xffffffffffffffffULL
 export const PACKED_BOOLEAN: uint64 = 11ULL
 const WORD_BYTES: uint64 = 8ULL
 const MAX_INITIAL_ELEMENTS: uint64 = 0x1000000ULL
+-- The form of a table `createAt` makes a set, past the packed kinds.
+export const FORM_SET: uint64 = 12ULL
+
 const KIND_SHIFT: uint64 = 2ULL
 const KIND_BITS: uint64 = 0x3cULL
 
@@ -238,6 +247,11 @@ local function packedwidth(kind: uint64): uint64
     return corestorage.elementwidth(kind)
 end
 
+--- The bytes of one element of a packed `kind`.
+export function elementBytes(kind: uint64): uint64
+    return packedwidth(kind)
+end
+
 local function isfloat(value: uint64): boolean
     return value & values.QNAN ~= values.QNAN or value == values.QNAN
 end
@@ -308,8 +322,9 @@ local function packedcount(d: storage.Storage*): uint64
 end
 
 -- Growth never collects, preserving the table and all source pointers.
-local function packedreserve(h: heap.Heap*, d: storage.Storage*, wanted: uint64): uint64
+local function packedreserve(o: heap.Header*, d: storage.Storage*, wanted: uint64): uint64
     @unsafe do
+        local owner = native.pointer(packedtail(o).owner) as heap.Heap*
         local width = packedwidth(d.kind)
         if wanted > storage.maximum() // width then
             return storage.INVALID
@@ -319,7 +334,20 @@ local function packedreserve(h: heap.Heap*, d: storage.Storage*, wanted: uint64)
             return storage.OK
         end
 
-        return storage.reserve(h, d, bytes - d.len, native.pointer(0ULL) as storage.CopyStats*)
+        return storage.reserve(owner, d, bytes - d.len, native.pointer(0ULL) as storage.CopyStats*)
+    end
+end
+
+-- What owns the backing of table `o`: heap `h`, or the table's own prefix on a data
+-- stack.
+local function ownerOf(h: heap.Heap*, o: heap.Header*): heap.Heap*
+    @unsafe do
+        local owner = arrayOf(o).owner
+        if framedbacking.framed(owner) then
+            return native.pointer(owner) as heap.Heap*
+        end
+
+        return h
     end
 end
 
@@ -452,6 +480,7 @@ local function reserveGrowing(
     growArray: boolean,
     growHash: boolean
 ): uint64
+    local owner = ownerOf(h, @unsafe native.pointer(table) as heap.Header*)
     local nextArray = heap.ValueArray(0ULL, 0ULL, 0ULL, 0ULL)
     local nextHash = heap.ValueTable(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local oldArray = heap.ValueArray(0ULL, 0ULL, 0ULL, 0ULL)
@@ -462,7 +491,7 @@ local function reserveGrowing(
         local freshArray = nextArray as heap.ValueArray*
         local freshHash = nextHash as heap.ValueTable*
         if growArray then
-            if arrays.arrayInitialize(freshArray, h, sequence) ~= OK
+            if arrays.arrayInitialize(freshArray, owner, sequence) ~= OK
                 or (a.length ~= 0ULL and arrays.arrayExtend(freshArray, native.pointer(a.base), a.length) ~= OK)
             then
                 arrays.arrayRelease(freshArray)
@@ -470,7 +499,7 @@ local function reserveGrowing(
             end
         end
         if growHash then
-            if hashes.coreinitialize(freshHash, h, entries) ~= OK or copyHashEntries(t, freshHash) ~= OK then
+            if hashes.coreinitialize(freshHash, owner, entries) ~= OK or copyHashEntries(t, freshHash) ~= OK then
                 arrays.arrayRelease(freshArray)
                 hashes.tableOwnedRelease(freshHash)
                 return NO_MEMORY
@@ -522,7 +551,7 @@ export function reserve(h: heap.Heap*, table: uint64, sequence: uint64, entries:
         local object = native.pointer(table) as heap.Header*
         -- A packed array holds no keyed entries; only its elements need room.
         if packedkind(table) ~= 0ULL then
-            local status = packedreserve(h, packedof(object), sequence)
+            local status = packedreserve(object, packedof(object), sequence)
             if status == storage.INVALID then
                 return INVALID_CAPACITY
             elseif status ~= storage.OK then
@@ -541,20 +570,13 @@ export function reserve(h: heap.Heap*, table: uint64, sequence: uint64, entries:
     end
 end
 
--- A fresh empty table on `h` whose array part is packed as `kind`, with
--- room for `capacity` elements when backing for them can be had; a kind
--- that is none of the packed ones makes a general table.
-export function createpacked(h: heap.Heap*, kind: uint64, capacity: uint64): uint64
-    if kind == 0ULL or kind > PACKED_BOOLEAN then
-        return create(h)
-    end
+-- Packs the array part of the fresh table `o` as `kind`, its backing `owner`'s. It
+-- stays general when the descriptor cannot be had.
+local function pack(o: heap.Header*, owner: uint64, kind: uint64): nil
     @unsafe do
-        local bytes = native.sizeOf<heap.TableBody>() + native.sizeOf<heap.CoreTableTail>()
-        h.coreTables = 1ULL
-        local o = collector.allocate(h, heap.KIND_TABLE, bytes)
-        initializeTable(o, bytes)
         local tail = packedtail(o)
-        tail.owner = native.address(h as voidptr)
+        tail.owner = owner
+        local h = native.pointer(owner) as heap.Heap*
         local words = (native.sizeOf<storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
         local address = backing.wordBackingTake(h, words)
         if address ~= 0ULL then
@@ -567,14 +589,87 @@ export function createpacked(h: heap.Heap*, kind: uint64, capacity: uint64): uin
                 backing.wordBackingRelease(address)
             end
         end
+    end
+end
+
+-- A fresh empty table on `h` whose array part is packed as `kind`, with
+-- room for `capacity` elements when backing for them can be had; a kind
+-- that is none of the packed ones makes a general table.
+export function createpacked(h: heap.Heap*, kind: uint64, capacity: uint64): uint64
+    if kind == 0ULL or kind > PACKED_BOOLEAN then
+        return create(h)
+    end
+    @unsafe do
+        local bytes = native.sizeOf<heap.TableBody>() + native.sizeOf<heap.CoreTableTail>()
+        h.coreTables = 1ULL
+        local o = collector.allocate(h, heap.KIND_TABLE, bytes)
+        initializeTable(o, bytes)
+        pack(o, native.address(h as voidptr), kind)
         collector.initialized(h, o)
+        local tail = packedtail(o)
         -- Capacity is a hint. Refused descriptor allocation leaves an ordinary
         -- empty table; refused element backing can grow on the first store.
         if tail.storage ~= 0ULL and capacity > 0ULL and capacity <= MAX_INITIAL_ELEMENTS then
-            packedreserve(h, packedof(o), capacity)
+            packedreserve(o, packedof(o), capacity)
         end
 
         return native.address(o as voidptr)
+    end
+end
+
+-- The bytes of a table `createAt` makes, its header included.
+export function bytesAt(): uint64
+    return heap.HEADER_BYTES + native.sizeOf<heap.TableBody>() + native.sizeOf<heap.CoreTableTail>()
+end
+
+-- Makes the `bytesAt` bytes at `address`, on a data stack, an empty table whose
+-- backing is that of the prefix before it: general for a `form` of 0, packed as that
+-- kind for a packed one, and a set for FORM_SET. It has room for `sequence` elements
+-- and `entries` keys where the stack does. The collector never reaches it: it is
+-- white and young, so no store into it is recorded, and what it holds is found as
+-- the stack is.
+export function createAt(h: heap.Heap*, address: uint64, form: uint64, sequence: uint64, entries: uint64): nil
+    @unsafe do
+        h.coreTables = 1ULL
+        local o = native.pointer(address) as heap.Header*
+        local prefix = address - framedbacking.PREFIX_BYTES
+        local bytes = bytesAt() - heap.HEADER_BYTES
+        native.store64(native.pointer(address), 0, 0ULL)
+        o.kind = heap.KIND_TABLE
+        o.size = bytesAt()
+        o.aux = 0ULL
+        initializeTable(o, bytes)
+        local owner = framedbacking.ownerOf(prefix, false)
+        arrayOf(o).owner = owner
+        hashOf(o).owner = owner
+        if form == FORM_SET then
+            o.aux = heap.TABLE_SET
+        elseif form ~= 0ULL and form <= PACKED_BOOLEAN then
+            pack(o, framedbacking.ownerOf(prefix, true), form)
+        end
+        local _ = reserve(h, address, sequence, entries)
+        mirror(o)
+    end
+end
+
+--- Whether the table at `table` is in frame storage (`createAt`).
+export function framed(table: uint64): boolean
+    return framedbacking.framed(@unsafe arrayOf(native.pointer(table) as heap.Header*).owner)
+end
+
+--- Empties the table at `table`, in frame storage, and gives up its backing.
+export function vacate(table: uint64): nil
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        if packedkind(table) ~= 0ULL then
+            packedrelease(o)
+            o.aux = (o.aux as uint64) & ~KIND_BITS
+        elseif isSet(table) then
+            native.store64(heap.tableSetCount(o), 0, 0ULL)
+        end
+        arrays.arrayRelease(arrayOf(o))
+        hashes.tableOwnedRelease(hashOf(o))
+        mirror(o)
     end
 end
 
@@ -645,7 +740,7 @@ export function get(table: uint64, key: uint64): uint64
                 elseif kind == corestorage.FLOAT64 then
                     return native.load64(native.pointer(d.base), native.index((index - 1ULL) * 8ULL))
                 end
-                local h = native.pointer(packedtail(o).owner) as heap.Heap*
+                local h = native.pointer(framedbacking.heapOf(packedtail(o).owner)) as heap.Heap*
                 local value = packedload(h, kind, d.base, index - 1ULL)
                 if value & values.TAG_MASK == values.TAG_OBJ then
                     drain(h)
@@ -721,7 +816,7 @@ local function packedset(h: heap.Heap*, o: heap.Header*, kind: uint64, index: ui
         -- An immediate integer stored or appended in an integer part, in line.
         if kind == corestorage.INT64 and index <= n + 1ULL and value & 0xffff000000000000ULL == values.TAG_INTEGER then
             if index > n then
-                if packedreserve(h, d, index) ~= 0ULL then
+                if packedreserve(o, d, index) ~= 0ULL then
                     return NO_MEMORY
                 end
                 storage.commit(d, packedwidth(kind))
@@ -746,7 +841,7 @@ local function packedset(h: heap.Heap*, o: heap.Header*, kind: uint64, index: ui
             packedstore(kind, d.base, index - 1ULL, value)
             return OK
         elseif index == n + 1ULL and fits(kind, value) then
-            if packedreserve(h, d, index) ~= 0ULL then
+            if packedreserve(o, d, index) ~= 0ULL then
                 return NO_MEMORY
             end
             packedstore(kind, d.base, n, value)
@@ -760,12 +855,14 @@ end
 
 local function storeHash(h: heap.Heap*, o: heap.Header*, t: heap.ValueTable*, key: uint64, value: uint64): uint64
     @unsafe do
-        if t.owner == 0ULL then
+        -- One on a data stack has its owner before it has a part.
+        if t.owner == 0ULL or (t.ptr == 0ULL and framedbacking.framed(t.owner)) then
             if value == values.NIL then
                 return OK
             end
-            if hashes.coreinitialize(t, h, 2ULL) ~= 0ULL then
-                t.owner = 0ULL
+            local before = t.owner
+            if hashes.coreinitialize(t, ownerOf(h, o), 2ULL) ~= 0ULL then
+                t.owner = before
                 return NO_MEMORY
             end
         end
@@ -791,7 +888,7 @@ local function widenSet(h: heap.Heap*, o: heap.Header*, t: heap.ValueTable*, key
             length = length + 1ULL
         end
         local a = arrayOf(o)
-        if length ~= 0ULL and arrays.arrayInitialize(a, h, length) ~= 0ULL then
+        if length ~= 0ULL and arrays.arrayInitialize(a, ownerOf(h, o), length) ~= 0ULL then
             return NO_MEMORY
         end
         local status = storeHash(h, o, t, key, value)

@@ -1,0 +1,173 @@
+module nupp.runtime.core.framedbacking
+
+--[[
+Backing for a table in frame storage: the words a table on a values data stack
+keeps its elements in (specs/todo/compiler/nogc.md#frame-storage).
+
+Such a table is a table like any other, a header and a body, behind a prefix
+that says which task and heap it belongs to. Where a table on the heap names its
+heap as the owner of its backing, this one names its prefix, one bit up, which no
+heap's address has. nupp.runtime.vm.backing asks here for the backing of such an owner
+and for its release, so every operation that grows a table grows this one, on the
+stack the table is on.
+
+A store it outgrew stays, its words cleared, until what holds the table is freed:
+nothing on the stack moves or is freed sooner. A table grows only while the frame
+that made it runs, so its new store is above no other frame's mark. One made
+while a region is open may belong to a table from before it, so each store says
+which table it is of, by the table's depth on the stack, and a region's close
+keeps the ones of tables it does not free.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const frames = require("nupp.runtime.core.frames")
+const datastacks = require("nupp.runtime.core.datastacks")
+const storagelayout = require("nupp.runtime.core.storagelayout")
+
+const WORD_BYTES: uint64 = 8ULL
+
+--- The most words of backing a table keeps on a stack at once.
+export const LARGE: uint64 = 65536ULL
+
+-- What a table leaves free on its stack, for the objects that have nowhere else to go.
+const SPARE: uint64 = 16777216ULL
+
+--- The bytes before a table's header: a layout word, the state of the task whose
+--- stack it is on, its heap, and a word a restored checkpoint counts in.
+export const PREFIX_BYTES: uint64 = heap.HEADER_BYTES
+
+export const STATE: int64 = 8
+export const HEAP: int64 = 16
+export const COUNTED: int64 = 24
+
+--- An owner of backing on a data stack: a table's prefix, and this bit.
+const FRAMED: uint64 = 1ULL
+
+-- In the owner of a packed table's backing, whose words are raw.
+const RAW: uint64 = 2ULL
+const OWNER_BITS: uint64 = 15ULL
+
+-- Where a store's header holds its word count, as an integer.
+const STORE_WORDS: int64 = 8
+
+--- Where it holds its table's depth on the stack, as an integer.
+export const STORE_TABLE: int64 = 24
+
+-- Where it holds what backing on the heap keeps its pool in, just before the
+-- words: no pool's address, so a release tells the two apart.
+const STORE_POOL: int64 = 16
+const POOL_BYTES: uint64 = 16ULL
+const NO_POOL: uint64 = 1ULL
+
+--- The owner of the backing of the table whose prefix is at `address`; `raw` for one
+--- whose words are no values.
+export function ownerOf(address: uint64, raw: boolean): uint64
+    return address | FRAMED | native.chooseWord(raw, RAW, 0ULL)
+end
+
+--- Whether `owner`, of some table's backing, is a table on a data stack.
+export function framed(owner: uint64): boolean
+    return owner & FRAMED ~= 0ULL
+end
+
+--- The heap of the table that names `owner` for its backing's: that heap itself, or
+--- what a table on a data stack says.
+export function heapOf(owner: uint64): uint64
+    if not framed(owner) then
+        return owner
+    end
+
+    return native.load64(native.pointer(owner & ~OWNER_BITS), HEAP)
+end
+
+-- The values stack of `state` (datastacks.VALUES or OTHER) `address` is on below its
+-- cursor, or heap.VALUE_STACKS.
+local function stackHolding(state: voidptr, address: uint64): uint64
+    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    if data == 0ULL then
+        return heap.VALUE_STACKS
+    end
+    local which: uint64 = 0ULL
+    while which < heap.VALUE_STACKS do
+        local stack = native.pointer(data + which * native.sizeOf<frames.DataStack>())
+        local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+        if base ~= 0ULL
+            and address >= base
+            and address < native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+        then
+            return which
+        end
+        which = which + 1ULL
+    end
+
+    return which
+end
+
+--- Backing of `words` words for `owner`, a table on a data stack, there above it; 0
+--- for more than LARGE or when the stack has little room, and the table then moves to
+--- the collected heap (nupp.runtime.core.framedtables).
+export function take(owner: uint64, words: uint64): uint64
+    if words > LARGE then
+        return 0ULL
+    end
+    local table = owner & ~OWNER_BITS
+    local state = native.loadPointer(native.pointer(table), STATE)
+    local which = stackHolding(state, table)
+    if which == heap.VALUE_STACKS then
+        return 0ULL
+    end
+    local stack = native.pointer(
+        native.load64(state, native.fieldOffset<frames.State>("data")) + which * native.sizeOf<frames.DataStack>()
+    )
+    local room = native.load64(
+        stack,
+        native.fieldOffset<frames.DataStack>("limit")
+    ) - native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+    if room < SPARE then
+        return 0ULL
+    end
+    local address = datastacks.reserveData(state, which, storagelayout.reservedBytes(words))
+    if address == 0ULL then
+        return 0ULL
+    end
+    local depth = table - native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+    local raws: uint64 = 0ULL
+    if owner & RAW ~= 0ULL then
+        raws = 1ULL
+    end
+    local store = native.pointer(address)
+    native.store64(store, 0, storagelayout.layoutWord(storagelayout.CLASS_STORE, 0ULL, raws))
+    native.store64(store, STORE_WORDS, values.TAG_INTEGER | words)
+    native.store64(store, STORE_POOL, NO_POOL)
+    native.store64(store, STORE_TABLE, values.TAG_INTEGER | depth)
+
+    return address + heap.HEADER_BYTES
+end
+
+--- Whether the backing whose words start at `base` is on a data stack.
+export function holds(base: uint64): boolean
+    return native.load64(native.pointer(base - POOL_BYTES), 0) == NO_POOL
+end
+
+--- The words of the store whose header is at `store`.
+export function capacity(store: uint64): uint64
+    return native.load64(native.pointer(store), STORE_WORDS) & values.PAYLOAD
+end
+
+--- Clears the words of the store whose header is at `store`, which its table is done
+--- with, so they keep nothing alive.
+export function clear(store: uint64): nil
+    local words = capacity(store)
+    local index: uint64 = 0ULL
+    while index < words do
+        native.store64(native.pointer(store), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
+        index = index + 1ULL
+    end
+end
+
+--- Gives up the backing whose words start at `base`, on a data stack.
+export function release(base: uint64): nil
+    clear(base - heap.HEADER_BYTES)
+end

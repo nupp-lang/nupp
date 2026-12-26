@@ -17,6 +17,7 @@ const values = require("nupp.runtime.vm.values")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
 const tables = require("nupp.runtime.core.coretables")
+const framedtables = require("nupp.runtime.core.framedtables")
 const strings = require("nupp.runtime.core.corestrings")
 const corestorage = require("nupp.runtime.core.corestorage")
 const gueststorage = require("nupp.runtime.core.gueststorage")
@@ -174,6 +175,10 @@ export function write(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64
     local status = guestmeta.META_PENDING
     if header ~= 0ULL then
         status = guestmeta.tableSet(ctx, header, key, value)
+        if status == tables.NO_MEMORY and tables.framed(header) then
+            header = framedtables.moved(ctx, subject) & values.PAYLOAD
+            status = guestmeta.tableSet(ctx, header, key, value)
+        end
     elseif not guestmeta.structset(ctx, subject) then
         -- A struct's field written by name goes through its declaration's
         -- __newindex; nothing else but a table has fields.

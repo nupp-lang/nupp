@@ -8,6 +8,7 @@ local test = require("assert")
 -- by name when it runs.
 local loader: any = require
 local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
+local frametables: any = loader("nupp.compiler.vm.frametables")
 local placement: any = loader("nupp.compiler.placement")
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 
@@ -346,6 +347,89 @@ end
 
 -- An affine record goes to its function's caller, or stays, and never needs storage of
 -- its own.
+-- The tables of `g` that may go in frame storage, but for the ones `taken` names.
+local function tabled(g: any, taken: {[integer]: boolean}?): {any}
+    local read = typedrecords.reader(g, IMMEDIATES, false)
+
+    return frametables.find(g, read.where, read.names, read.immediates, false, typedrecords.aliasesOf, function(
+        _: integer,
+        at: integer
+    ): boolean
+        return taken ~= nil and taken[at] == true
+    end)
+end
+
+-- A function that makes a table, fills its first two elements and a field, does
+-- `use` with it, value 2, and gives its count back.
+local function filling(use: {any}?): any
+    local ops: {
+        any
+    } = {
+        {"NewTable", 2},
+        {"K", 3, 0},
+        {"K", 4, 1},
+        {"K", 5, 2},
+        {"SetIdx", 0, 2, 4, 1},
+        {"SetIdx", 0, 2, 5, 1},
+        {"SetIdx", 0, 2, 3, 1},
+        {"Len", 6, 2}
+    }
+    if use ~= nil then
+        ops[#ops + 1] = use
+    end
+
+    return {
+        nparams = 1,
+        constants = {
+            {kind = "str", value = "count"},
+            {kind = "int64", value = "\1\0\0\0\0\0\0\0"},
+            {kind = "int64", value = "\2\0\0\0\0\0\0\0"}
+        },
+        blocks = {block(1, {}, ops, {kind = "return", values = {6}, edges = {}})}
+    }
+end
+
+function M.aTableOnlyItsFunctionUsesGoesInFrameStorage(): nil
+    local g = filling()
+    local made = tabled(g)
+    test.eq(#made, 1)
+    test.eq(made[1].sequence, 2)
+    test.eq(made[1].entries, 1)
+    local plan = typedrecords.plan(typedrecords.reader(g, IMMEDIATES, false), {}, {}, nil, made)
+    test.eq(plan.tables[1][1].opcode, "NEWTABLE.FRAME")
+    test.eq(plan.tabled[2], true)
+    test.eq(#tabled(g, {[1] = true}), 0, "a table something else keeps")
+end
+
+function M.aTableAnythingElseSeesStaysCollected(): nil
+    const kept: {
+        [string]: {any}
+    } = {
+        ["a call"] = {"LibCall", 7, SETMETATABLE, 2, 1},
+        ["a second argument"] = {"LibCall", 7, corelibrary.id("NEXT_PAIR"), 1, 2},
+        ["a comparison"] = {"Eq", 7, 2, 1},
+        ["a store in another table"] = {"SetIdx", 0, 1, 4, 2},
+        ["a capture"] = {"NewCell", 7, 2}
+    }
+    for what, use in pairs(kept) do
+        test.eq(#tabled(filling(use)), 0, what)
+    end
+    test.eq(#tabled(filling({"LibCall", 7, corelibrary.id("NEXT_PAIR"), 2, 1})), 1, "a call that borrows it")
+    local returned = filling()
+    returned.blocks[1].term.values = {2}
+    test.eq(#tabled(returned), 0, "a return")
+end
+
+function M.aTableMadeInALoopGoesInItsRegion(): nil
+    local g = looping({}, {}, {})
+    g.blocks[2] = block(2, {}, {{"NewTable", 2}, {"Len", 6, 2}}, g.blocks[2].term)
+    local plan = typedrecords.plan(typedrecords.reader(g, IMMEDIATES, false), {}, {}, nil, tabled(g))
+    test.eq(plan.tables[2][1].opcode, "NEWTABLE.REGION")
+    test.eq(plan.regions.count, 1)
+    typedrecords.collect(plan)
+    test(plan.tables[2][1] == nil, "a function with no register for the region makes it collected")
+end
+
 function M.anOwnedObjectGoesToItsFunctionsCaller(): nil
     local answer = typedrecords.layout(counter("owned"))
     local returned = building({kind = "return", values = {2}, edges = {}})

@@ -78,12 +78,7 @@ local function expect(kind: string, source: string, class: string, reason: strin
 end
 
 function M.eachKindThatStaysTakesTheFrame(): nil
-    expect(
-        "array",
-        "local function run(): integer local a: {integer} = {1, 2} a[1] = 3 return #a + sum(a) end",
-        "frame"
-    )
-    expect("array", "local function run(): integer return sum({1, 2}) end", "frame")
+    expect("array", "local function run(): integer local a: {integer} = {1, 2} a[1] = 3 return #a + a[2] end", "frame")
     expect(
         "map",
         [[
@@ -125,7 +120,7 @@ function M.eachKindThatEscapesIsCollected(): nil
     expect("string", [[local function run(a: string): string return a .. "x" end]], "gc", "it is returned")
     expect(
         "string",
-        [[local function run(a: string): integer return sum({tonumber(a .. "x") as integer}) + #type(a) end]],
+        [[local function run(a: string): integer return (tonumber(a .. "x") as integer) + #type(a) end]],
         "frame"
     )
     expect(
@@ -142,6 +137,33 @@ function M.eachKindThatEscapesIsCollected(): nil
     )
     expect("any", "local function run(n: integer): any return n end", "gc", "it is returned")
     expect("any", "local function run(n: integer): nil kept[1] = n end", "gc", "it is used as a value")
+end
+
+-- The lowering keeps a table in its frame only while its own function alone uses it.
+function M.aTableAnotherFunctionOrATestSeesIsCollected(): nil
+    const passed = "it is a collection passed to a call"
+    expect("array", "local function run(): integer return sum({1, 2}) end", "gc", passed)
+    expect("array", "local function run(): integer local a: {integer} = {1} return sum((a)) end", "gc", passed)
+    expect(
+        "array",
+        "local function run(): boolean local a: {integer} = {1} local b = kept return a == b end",
+        "gc",
+        "an operator compares or tests it"
+    )
+    expect(
+        "array",
+        [[
+local function run(): integer
+    local a: {integer} = {1}
+    local total: integer = 0
+    for _, item in ipairs(a) do
+        total += item
+    end
+    return total + #type(a)
+end
+]],
+        "frame"
+    )
 end
 
 function M.whatNeedsNoStorageIsUnboxed(): nil

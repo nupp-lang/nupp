@@ -1,0 +1,171 @@
+module nupp.runtime.core.framedtables
+
+--[[
+Making a table in frame storage (nupp.runtime.core.framedbacking), and moving one
+that outgrows it to the collected heap.
+
+A program that builds one long list, or one that recurses deeply, works on the
+collected heap and must not fail because the compiler proved that no frame needs its
+tables later. So `NEWTABLE` makes an ordinary table once half the stack is in use,
+and one whose growth its stack refuses (framedbacking.take) becomes one instead: a
+store tries again on the copy (`moved`), and a library call, which could stop halfway,
+asks first (`roomy`). Only the frame that made a table holds it, in its own value slots
+(nupp.runtime.core.objectadmission), so moving it is a copy and a pass over those
+slots. The table of a loop's region is freed by the region's close either way.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const collector = require("nupp.runtime.vm.collector")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guestscope = require("nupp.runtime.core.guestscope")
+const tables = require("nupp.runtime.core.coretables")
+const framedbacking = require("nupp.runtime.core.framedbacking")
+const typedstorage = require("nupp.runtime.core.typedstorage")
+
+const WORD: uint64 = 8ULL
+
+-- What a table's next growth may take, at most, over the words it has: the arrays
+-- double, and a hash part is three words an entry in a power of two.
+const GROWTH: uint64 = 4ULL
+const SMALLEST: uint64 = 64ULL
+
+local function stateOf(ctx: voidptr): voidptr
+    return native.pointer(native.load64(ctx, context.STATE))
+end
+
+-- The bytes left on the running frame's values stack in `state`; 0 for a state with
+-- none.
+local function roomIn(state: voidptr): uint64
+    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    if data == 0ULL then
+        return 0ULL
+    end
+    local own = frames.markedOwn(frames.activeMark(state))
+    local stack = native.pointer(data + own * native.sizeOf<frames.DataStack>())
+    if native.load64(stack, native.fieldOffset<frames.DataStack>("base")) == 0ULL then
+        return frames.DATA_BYTES
+    end
+
+    return native.load64(
+        stack,
+        native.fieldOffset<frames.DataStack>("limit")
+    ) - native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+end
+
+-- A table on the collected heap of form `form` (coretables.createAt), with room for
+-- `sequence` elements and `entries` keyed ones.
+local function collected(ctx: voidptr, form: uint64, sequence: uint64, entries: uint64): uint64
+    @unsafe do
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local made: uint64 = 0ULL
+        if form == tables.FORM_SET then
+            made = tables.createSet(h, entries)
+        elseif form ~= 0ULL and form <= tables.PACKED_BOOLEAN then
+            made = tables.createpacked(h, form, sequence)
+        else
+            made = tables.createSized(h, sequence, entries)
+        end
+        tables.drain(h)
+
+        return values.TAG_OBJ | made
+    end
+end
+
+local function make(ctx: voidptr, region: boolean, form: uint64, sequence: uint64, entries: uint64): uint64
+    local state = stateOf(ctx)
+    if sequence <= framedbacking.LARGE
+        and entries <= framedbacking.LARGE // GROWTH
+        and roomIn(state) > frames.DATA_BYTES // 2ULL
+    then
+        local made = typedstorage.tableIn(state, guestscope.guestHeap(ctx), region, form, sequence, entries)
+        if made ~= 0ULL then
+            return made
+        end
+    end
+
+    return collected(ctx, form, sequence, entries)
+end
+
+--- A table for the running frame, freed when it returns (typedstorage.tableIn).
+export function frameTable(ctx: voidptr, form: uint64, sequence: uint64, entries: uint64): uint64
+    return make(ctx, false, form, sequence, entries)
+end
+
+--- A table for the region open in the running frame, freed when it closes.
+export function regionTable(ctx: voidptr, form: uint64, sequence: uint64, entries: uint64): uint64
+    return make(ctx, true, form, sequence, entries)
+end
+
+-- The words of backing the table at `table` has or would need as a general one.
+local function wordsOf(table: uint64): uint64
+    local words = tables.capacityOf(table, false)
+    local length = tables.length(table)
+    if length > words then
+        words = length
+    end
+
+    return words + tables.capacityOf(table, true) * GROWTH
+end
+
+--- Copies table `value`, in frame storage, to the collected heap and gives the copy to
+--- each slot of the running frame that held it.
+export function moved(ctx: voidptr, value: uint64): uint64
+    local from = value & values.PAYLOAD
+    local form = tables.packedkind(from)
+    if tables.isSet(from) then
+        form = tables.FORM_SET
+    end
+    @unsafe do
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local made = collected(ctx, form, tables.capacityOf(from, false), tables.capacityOf(from, true))
+        local into = made & values.PAYLOAD
+        local root = collector.scopeOpen(h)
+        collector.scopePush(h, made)
+        local key = tables.nextKey(from, values.NIL)
+        while key ~= values.NIL do
+            local item = collector.scopeOpen(h)
+            collector.scopePush(h, key)
+            local held = tables.lookup(h, from, key)
+            collector.scopePush(h, held)
+            if tables.set(h, into, key, held) ~= tables.OK then
+                collector.scopeClose(h, root)
+                error("not enough memory")
+            end
+            key = tables.nextKey(from, key)
+            collector.scopeClose(h, item)
+        end
+        local frame = native.pointer(native.load64(stateOf(ctx), native.fieldOffset<frames.State>("active")))
+        local slots = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        local slot: uint64 = 0ULL
+        while slot < count do
+            if native.load64(slots, native.index(slot * WORD)) == value then
+                native.store64(slots, native.index(slot * WORD), made)
+            end
+            slot = slot + 1ULL
+        end
+        tables.vacate(from)
+        tables.drain(h)
+        collector.scopeClose(h, root)
+
+        return made
+    end
+end
+
+--- The table to write to in place of `value`, which may be one in frame storage about
+--- to grow by `more` words of elements: itself, or its copy on the collected heap when
+--- the storage has no room for that.
+export function roomy(ctx: voidptr, value: uint64, more: uint64): uint64
+    if not tables.framed(value & values.PAYLOAD) then
+        return value
+    end
+    local words = wordsOf(value & values.PAYLOAD)
+    if more <= framedbacking.LARGE and (words + more) * GROWTH + SMALLEST <= framedbacking.LARGE then
+        return value
+    end
+
+    return moved(ctx, value)
+end

@@ -11,7 +11,9 @@ freed when the frame returns; a region object there too, above the start
 block `DROP` frees at its cleanup; and a collected object on today's heap.
 `NEW.RESULT` places an object its function returns, in whichever of its caller's
 frame, its caller's region and the collected heap the call asked for
-(specs/todo/compiler/nogc.md#caller-chosen-storage). It and `NEW.GC` may collect,
+(specs/todo/compiler/nogc.md#caller-chosen-storage). `NEWTABLE` places a table
+nothing keeps past its frame or region there, with its backing, and on the collected
+heap when that has little room (nupp.runtime.core.framedtables). Those, `NEW.RESULT` and `NEW.GC` may collect,
 and so are the safepoints. `b` and `c` are the
 object's reference and raw words and `d` its type, whose layout description
 they are until the image carries one.
@@ -28,7 +30,8 @@ const context = require("nupp.runtime.core.context")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestscope = require("nupp.runtime.core.guestscope")
 const typedstorage = require("nupp.runtime.core.typedstorage")
-local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+const framedtables = require("nupp.runtime.core.framedtables")
+local {fieldA, fieldB, fieldC, fieldD, fieldWInteger, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 
 --- Value slot `a` holding a frame object, freed when this frame returns.
 export const NEW_FRAME = declare.family({
@@ -79,6 +82,27 @@ export const NEW_RESULT = declare.family({
     allocates = true,
     suspends = false,
     pool = "type"
+})
+
+--- Value slot `a` holding a table freed when this frame returns, with room for `d`
+--- elements and `w` keyed entries. `b` is its form: 0 for a plain table, a packed
+--- array's kind, or 12 for a set.
+export const NEWTABLE_FRAME = declare.family({
+    name = "NEWTABLE",
+    suffix = "FRAME",
+    operands = {a = "out v", b = "n", d = "n", w = "n"},
+    allocates = true,
+    suspends = false
+})
+
+--- Value slot `a` holding a table freed when the region open around it closes, as
+--- `NEWTABLE.FRAME` makes one.
+export const NEWTABLE_REGION = declare.family({
+    name = "NEWTABLE",
+    suffix = "REGION",
+    operands = {a = "out v", b = "n", d = "n", w = "n"},
+    allocates = true,
+    suspends = false
 })
 
 --- Integer slot `a` holding where the region it opens starts.
@@ -198,6 +222,42 @@ export function newResult(
         return native.fail()
     end
     slots.writeValue(frame, regs, fieldA(pc), object)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newtableFrame(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(
+        frame,
+        regs,
+        fieldA(pc),
+        framedtables.frameTable(ctx, native.word(fieldB(pc)), native.word(fieldD(pc)), native.word(fieldWInteger(pc)))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newtableRegion(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(
+        frame,
+        regs,
+        fieldA(pc),
+        framedtables.regionTable(ctx, native.word(fieldB(pc)), native.word(fieldD(pc)), native.word(fieldWInteger(pc)))
+    )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

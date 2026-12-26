@@ -4,6 +4,7 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local typedtable = require("nupp.core.bytecode.opcodes")
 local typedpool = require("nupp.core.bytecode.pool")
 local objectrules = require("nupp.core.bytecode.objectrules")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -69,6 +70,7 @@ const RULE_KINDS = {
     "array",
     "copy",
     "start",
+    "table",
     "new",
     "load",
     "store",
@@ -224,6 +226,31 @@ local function lookup(name: string, rows: {any}, words: function(any): integer):
     return lines
 end
 
+-- The lines of `borrows`, which answers whether a library call may take a table in
+-- frame storage as its first argument.
+local function borrowers(): {string}
+    local ids: {integer} = {}
+    for _, subject in ipairs(corelibrary.subjects()) do
+        for _, call in ipairs(subject.calls) do
+            if corelibrary.borrows(call.id) then
+                ids[#ids + 1] = call.id
+            end
+        end
+    end
+    table.sort(ids)
+    local lines = {
+        "-- Whether library call `id` may take a table in frame storage as its first",
+        "-- argument (nupp.compiler.vm.corelibrary).",
+        "export function borrows(id: uint64): boolean"
+    }
+    for index, id in ipairs(ids) do
+        lines[#lines + 1] = (index == 1 and "    return id == " or "        or id == ") .. id .. "ULL"
+    end
+    lines[#lines + 1] = "end"
+
+    return lines
+end
+
 -- The runtime's opcode ids and operand shapes for a loaded chunk's
 -- admission (nupp.runtime.core.chunkadmission), from the final-core byte
 -- recipes (nupp.compiler.vm.corebytecode).
@@ -306,6 +333,11 @@ export function source(): string
             return objectWord(row.description)
         end)
     ) do
+        lines[#lines + 1] = line
+    end
+
+    lines[#lines + 1] = ""
+    for _, line in ipairs(borrowers()) do
         lines[#lines + 1] = line
     end
 

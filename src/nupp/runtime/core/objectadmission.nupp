@@ -36,6 +36,11 @@ one, and a plain value for every other. No path from the typed entry
 of such a function gives back a table with one of today's returns, which are for a
 frame today's call entered.
 
+A table `NEWTABLE` places in frame storage is followed the same way, though its words
+are not known here. Only the instructions that read, write or measure a table take one,
+as their table, and the library calls that keep it nowhere (`chunkopcodes.borrows`), as
+their first argument; what such a call leaves in that slot is MIXED.
+
 A function that lands errors goes on after an instruction that failed, whose results
 it never wrote, or after a call that never answered, whose first result slots are then
 nil. So each slot either could have written holds what it does whether or not it ran:
@@ -52,6 +57,7 @@ const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 const landingchecks = require("nupp.runtime.core.landingchecks")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
 const WORD: uint64 = 8ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
@@ -82,6 +88,9 @@ const CLASS_GC: uint64 = 3ULL
 const CLASS_RESULT: uint64 = 4ULL
 -- An object the function's caller lent it, which no opcode makes.
 const CLASS_PARAMETER: uint64 = 5ULL
+-- A table in frame storage, freed with its frame or with the region it is in.
+const CLASS_TABLE: uint64 = 6ULL
+const CLASS_REGION_TABLE: uint64 = 7ULL
 -- A layout: its class's code, its references and its raw words.
 const REFS_SHIFT: uint64 = 8ULL
 const RAWS_SHIFT: uint64 = 16ULL
@@ -418,6 +427,17 @@ local function stateOf(w: voidptr, layout: uint64): uint64
     return OBJECT + count
 end
 
+-- Whether slot `slot` holds a table in frame storage.
+local function holdsTable(w: voidptr, slot: uint64): boolean
+    local state = heldIn(w, slot)
+    if state < OBJECT then
+        return false
+    end
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+
+    return native.load64(layouts, native.index((state - OBJECT) * WORD)) & BYTE_MASK >= CLASS_TABLE
+end
+
 -- Whether slot `slot` holds an object with a field at word `offset`, of raw
 -- bits when `raw` and a reference otherwise, and of `class` unless that is 0.
 local function reaches(w: voidptr, slot: uint64, offset: uint64, raw: boolean, class: uint64): boolean
@@ -444,9 +464,13 @@ local function reaches(w: voidptr, slot: uint64, offset: uint64, raw: boolean, c
 end
 
 -- Whether every value slot the instruction at `at` reads holds a plain value,
--- by its shape's registers and the ones its rule defines.
-local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rule: uint64): boolean
+-- by its shape's registers and the ones its rule defines, but for the one byte `lent`
+-- names, unless that is 0.
+local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rule: uint64, lent: uint64): boolean
     local reads = shape & opcodes.REGISTERS & ~(rule >> opcodes.RULE_DEFINES_SHIFT)
+    if lent ~= 0ULL then
+        reads = reads & ~(1ULL << lent)
+    end
     local field: uint64 = 0ULL
     while field < REGISTER_BYTES do
         if (reads >> field) & 1ULL ~= 0ULL and heldIn(w, byteAt(d, at, field)) ~= PLAIN then
@@ -529,8 +553,16 @@ local function closeRegion(w: voidptr, slot: uint64): boolean
 end
 
 -- Whether the slots the instruction at `at` reaches past its operands, as
--- rule `kind` says, hold plain values.
-local function reachesPlain(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
+-- rule `kind` says, hold plain values, but for the first of a window when `lent`.
+local function reachesPlain(
+    w: voidptr,
+    d: voidptr,
+    at: uint64,
+    op: uint64,
+    rule: uint64,
+    kind: uint64,
+    lent: boolean
+): boolean
     local count = slotCount(w)
     local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
     if kind == opcodes.RULE_STAGED then
@@ -553,10 +585,26 @@ local function reachesPlain(w: voidptr, d: voidptr, at: uint64, op: uint64, rule
             end
         end
 
-        return plainRange(w, byteAt(d, at, base), count)
+        return plainRange(w, byteAt(d, at, base) + native.asWord(lent), count)
     end
 
     return true
+end
+
+-- The byte of the instruction at `at` that names a slot holding a table in frame
+-- storage the instruction may take, or 0 when none does.
+local function lentTable(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): uint64
+    local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
+    if base == 0ULL or not holdsTable(w, byteAt(d, at, base)) then
+        return 0ULL
+    elseif kind == opcodes.RULE_STAGED then
+        return base
+    elseif op ~= librarylayouts.OPCODE_LIBCALL then
+        return 0ULL
+    end
+    local id = native.word(native.load32(d, native.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
+
+    return native.chooseWord(opcodes.borrows(id), base, 0ULL)
 end
 
 -- The function in artifact `d` the typed call at `at` is of.
@@ -596,7 +644,9 @@ local function passes(w: voidptr, slot: uint64, layout: uint64): boolean
     end
     local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
 
-    return state >= OBJECT and sizeOf(native.load64(layouts, native.index((state - OBJECT) * WORD))) == sizeOf(layout)
+    return state >= OBJECT
+        and not holdsTable(w, slot)
+        and sizeOf(native.load64(layouts, native.index((state - OBJECT) * WORD))) == sizeOf(layout)
 end
 
 -- Whether the typed call at `at` passes its callee the objects it takes and nothing
@@ -686,6 +736,17 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
         return true
     elseif kind == opcodes.RULE_CLOSE then
         return closeRegion(w, a)
+    elseif kind == opcodes.RULE_TABLE then
+        local layout = CLASS_TABLE
+        local inside: uint64 = 0ULL
+        if class == CLASS_REGION then
+            layout = CLASS_REGION_TABLE
+            inside = cellAt(w, OPEN_CELL)
+        end
+        local made = stateOf(w, layout)
+        hold(w, a, made, inside)
+
+        return made ~= PLAIN
     elseif kind == opcodes.RULE_NEW then
         local made = stateOf(w, class | (b << REFS_SHIFT) | (c << RAWS_SHIFT))
         local inside: uint64 = 0ULL
@@ -718,13 +779,17 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
         return false
     end
     local reached = false
+    local lent = lentTable(w, d, at, op, rule, kind)
     if op == opcodes.TYPED_CALLT then
         reached = lends(w, d, at)
     else
-        reached = reachesPlain(w, d, at, op, rule, kind)
+        reached = reachesPlain(w, d, at, op, rule, kind, lent ~= 0ULL)
     end
-    if not reached or not readsPlain(w, d, at, opcodes.shape(op), rule) then
+    if not reached or not readsPlain(w, d, at, opcodes.shape(op), rule, lent) then
         return false
+    end
+    if lent ~= 0ULL and kind == opcodes.RULE_WINDOW then
+        hold(w, byteAt(d, at, lent), MIXED, 0ULL)
     end
     definePlain(w, d, at, rule)
     if op == opcodes.TYPED_CALLT then
@@ -797,7 +862,11 @@ end
 
 -- `follows`, for an instruction the function may go on after though it failed.
 local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
-    if kind == opcodes.RULE_NEW or kind == opcodes.RULE_OPEN or kind == opcodes.RULE_CLOSE then
+    if kind == opcodes.RULE_TABLE
+        or kind == opcodes.RULE_NEW
+        or kind == opcodes.RULE_OPEN
+        or kind == opcodes.RULE_CLOSE
+    then
         return false
     end
     local held = occupied(w, d, at, rule)
@@ -914,7 +983,7 @@ local function handles(d: voidptr, code: uint64, size: uint64, first: uint64): b
         local at = code + pc * INSTRUCTION_BYTES
         local op = byteAt(d, at, 0ULL)
         local kind = opcodes.objects(op) & opcodes.RULE_MASK
-        if kind == 0ULL or kind >= opcodes.RULE_NEW then
+        if kind == 0ULL or kind >= opcodes.RULE_TABLE then
             return true
         elseif op == opcodes.TYPED_CALLT and objectCount(signatureOf(d, calleeOf(d, at, first))) ~= 0ULL then
             return true

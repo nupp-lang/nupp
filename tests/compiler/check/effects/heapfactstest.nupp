@@ -195,6 +195,11 @@ end
 local function ownArray(n: integer): integer
     local items: {integer} = {}
     items[1] = n
+    items[2] = n
+    return items[1] + #items
+end
+local function lends(n: integer): integer
+    local items: {integer} = {}
     fill(items, n)
     return items[1]
 end
@@ -202,7 +207,13 @@ local function given(cell: Cell, n: integer): nil
     cell.n = n
 end
 ]],
-        {fill = "grows 1", pass = "grows 2", ownArray = "clear", given = "clear"}
+        {
+            fill = "grows 1",
+            pass = "grows 2",
+            ownArray = "clear",
+            lends = "14: it builds an array and it is a collection passed to a call",
+            given = "clear"
+        }
     )
 end
 
@@ -242,7 +253,9 @@ end
 
 function M.anInterfaceCarriesTheFact(): nil
     local interfaceimage = loader("nupp.compiler.project.interfaceimage")
-    local library = checked("heaplibrary", [[
+    local library = checked(
+        "heaplibrary",
+        [[
 module heaplibrary
 export record Item
     n: integer
@@ -256,10 +269,9 @@ end
 export function push(out: {integer}, n: integer): nil
     out[#out + 1] = n
 end
-]])
-    local image = assert(
-        interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}})
+]]
     )
+    local image = assert(interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}}))
     local restored = assert(interfaceimage.decode(image)).heaplibrary
     local worker = loader("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
     worker.importModules({heaplibrary = restored})

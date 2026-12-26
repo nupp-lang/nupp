@@ -32,6 +32,12 @@ A result object is one of these, wherever the call that made the running frame
 asked for its result: a frame or region object on that caller's own stack,
 which the running frame's return leaves alone, or a collected object.
 
+A table, an array, a map or a set, that placement keeps in the frame or a region is
+on the same stack too, with its backing (nupp.runtime.core.framedbacking), and is a
+table to everything that reads it. Nothing but its frame ever holds one: a value of
+it is TAG_OBJ | its header's address, which the collector skips as it does an
+object's.
+
 Frame and region storage come from one stack, and each class frees only its
 own. A region's close pops the stack back to its start unless the frame that
 opened it allocated a frame object while it was open, which lives until that
@@ -41,7 +47,9 @@ nothing alive, are given back when the frame returns. Every reservation inside
 an open region is the opening frame's own typed object or data array
 (nupp.runtime.core.dataarrayaccess), since a callee's reservations are popped at
 its return before the region can close. One block makes and reads a data array, so
-it is done with by the close, which frees it as a region object. A word the close
+it is done with by the close, which frees it as a region object. A table's backing is
+freed with the table, so what one from before the region grew to while it was open
+stays. A word the close
 cannot read as either stops it popping anything above that word.
 
 A region's start is a depth, not an address: it is kept in an integer register,
@@ -55,70 +63,21 @@ const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
-const stacks = require("nupp.runtime.core.stacks")
+const datastacks = require("nupp.runtime.core.datastacks")
 const guestscope = require("nupp.runtime.core.guestscope")
 const tables = require("nupp.runtime.core.coretables")
+const storagelayout = require("nupp.runtime.core.storagelayout")
+const framedbacking = require("nupp.runtime.core.framedbacking")
 const dataarrayaccess = require("nupp.runtime.core.dataarrayaccess")
 
 cdef function calloc(count: uint64, size: uint64): voidptr
 cdef function free(borrows block: voidptr)
 
---- The storage classes a layout word names.
-export const CLASS_FRAME: uint64 = 1ULL
-
-export const CLASS_REGION: uint64 = 2ULL
-export const CLASS_OWNED: uint64 = 3ULL
-
---- A collection's backing store in frame storage (nupp.runtime.core.framestores).
---- Its word count does not fit a layout word, so its header's second word holds it.
-export const CLASS_STORE: uint64 = 4ULL
-
--- A layout word: the reference count, the raw count and the class above the
--- kind byte.
-const REFS_SHIFT: uint64 = 8ULL
-const RAWS_SHIFT: uint64 = 16ULL
-const CLASS_SHIFT: uint64 = 24ULL
-const COUNT_MASK: uint64 = 0xffULL
-const KIND_MASK: uint64 = 0xffULL
 const WORD_BYTES: uint64 = 8ULL
-
---- The layout word of a `class` object of `refs` reference and `raws` raw
---- words.
-export function layoutWord(class: uint64, refs: uint64, raws: uint64): uint64
-    return values.TAG_INTEGER | (refs << REFS_SHIFT) | (raws << RAWS_SHIFT) | (class << CLASS_SHIFT)
-end
-
---- The class a layout word names, or 0 for a collected object's header.
-export function classOf(word: uint64): uint64
-    if word & values.TAG_MASK ~= values.TAG_INTEGER then
-        return 0ULL
-    end
-
-    return (word >> CLASS_SHIFT) & COUNT_MASK
-end
-
---- The reference words of the layout word `word`.
-export function refsOf(word: uint64): uint64
-    return (word >> REFS_SHIFT) & COUNT_MASK
-end
-
---- The raw words of the layout word `word`.
-export function rawsOf(word: uint64): uint64
-    return (word >> RAWS_SHIFT) & COUNT_MASK
-end
 
 -- The bytes an object of `words` words takes.
 local function objectBytes(words: uint64): uint64
     return heap.HEADER_BYTES + words * WORD_BYTES
-end
-
---- Where a CLASS_STORE header holds its word count, as an integer.
-export const STORE_WORDS: int64 = 8
-
---- The bytes an object of `words` words takes on a data stack, which
---- reserves in multiples of 16 (stacks.reserveData).
-export function reservedBytes(words: uint64): uint64
-    return (objectBytes(words) + 15ULL) & 0xfffffffffffffff0ULL
 end
 
 -- The running frame's own values stack in `state` (frames.DataStack), or 0 for
@@ -139,11 +98,11 @@ end
 -- A `class` object of `refs` and `raws` words on values stack `which` of
 -- `state`; 0 when it has no room.
 local function stacked(state: voidptr, which: uint64, class: uint64, refs: uint64, raws: uint64): uint64
-    local address = stacks.reserveData(state, which, objectBytes(refs + raws))
+    local address = datastacks.reserveData(state, which, objectBytes(refs + raws))
     if address == 0ULL then
         return 0ULL
     end
-    native.store64(native.pointer(address), 0, layoutWord(class, refs, raws))
+    native.store64(native.pointer(address), 0, storagelayout.layoutWord(class, refs, raws))
 
     return values.TAG_OBJ | address
 end
@@ -156,13 +115,44 @@ end
 --- on the values stack of `state`, freed when the running frame returns; 0
 --- when the stack has no room.
 export function frameObjectIn(state: voidptr, refs: uint64, raws: uint64): uint64
-    return stacked(state, frames.markedOwn(frames.activeMark(state)), CLASS_FRAME, refs, raws)
+    return stacked(state, frames.markedOwn(frames.activeMark(state)), storagelayout.CLASS_FRAME, refs, raws)
+end
+
+--- The bytes a table takes on a values stack, without its backing.
+export function tableBytes(): uint64
+    return storagelayout.reservedBytes(tables.bytesAt() // WORD_BYTES)
+end
+
+--- A table on the values stack of `state`, whose heap is `h`, in the frame or, with
+--- `region`, the region open around it; `form`, `sequence` and `entries` are
+--- coretables.createAt's. 0 when the stack has no room.
+export function tableIn(
+    state: voidptr,
+    h: uint64,
+    region: boolean,
+    form: uint64,
+    sequence: uint64,
+    entries: uint64
+): uint64
+    local class = native.chooseWord(region, storagelayout.CLASS_REGION_TABLE, storagelayout.CLASS_TABLE)
+    local made = stacked(state, frames.markedOwn(frames.activeMark(state)), class, 0ULL, tables.bytesAt() // WORD_BYTES)
+    if made == 0ULL then
+        return 0ULL
+    end
+    local prefix = made & values.PAYLOAD
+    native.store64(native.pointer(prefix), framedbacking.STATE, native.address(state))
+    native.store64(native.pointer(prefix), framedbacking.HEAP, h)
+    native.store64(native.pointer(prefix), framedbacking.COUNTED, 0ULL)
+    local table = prefix + framedbacking.PREFIX_BYTES
+    tables.createAt(@unsafe native.pointer(h) as heap.Heap*, table, form, sequence, entries)
+
+    return values.TAG_OBJ | table
 end
 
 --- A region object on the values stack of `state`, freed when the region
 --- open around it closes; 0 when the stack has no room.
 export function regionObjectIn(state: voidptr, refs: uint64, raws: uint64): uint64
-    return stacked(state, frames.markedOwn(frames.activeMark(state)), CLASS_REGION, refs, raws)
+    return stacked(state, frames.markedOwn(frames.activeMark(state)), storagelayout.CLASS_REGION, refs, raws)
 end
 
 --- Opens a region on the values stack of `state`: its start, the stack's depth in
@@ -175,6 +165,65 @@ export function openRegionIn(state: voidptr): uint64
     end
 
     return cursorOf(stack) - native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
+end
+
+--- The bytes of the object, table, backing or data array at `at`, on a values stack
+--- whose cursor is `top`, and at most what the stack holds; 8 for a word that opens
+--- none.
+export function extentAt(at: uint64, top: uint64): uint64
+    local word = native.load64(native.pointer(at), 0)
+    local class = storagelayout.classOf(word)
+    local length = dataarrayaccess.lengthIn(word)
+    local bytes = WORD_BYTES
+    if class == storagelayout.CLASS_STORE then
+        bytes = storagelayout.reservedBytes(framedbacking.capacity(at))
+    elseif class ~= 0ULL then
+        bytes = storagelayout.reservedBytes(storagelayout.refsOf(word) + storagelayout.rawsOf(word))
+    elseif length ~= 0ULL then
+        bytes = dataarrayaccess.reserved(length)
+    end
+    if bytes > top - at then
+        return top - at
+    end
+
+    return bytes
+end
+
+-- Whether closing the region that opened at depth `start` of the stack at `base`
+-- frees what the layout word `word` opens at `at`, whose references it then clears,
+-- since what stays above may keep it on the stack.
+local function freedBy(base: uint64, start: uint64, at: uint64, word: uint64): boolean
+    local class = storagelayout.classOf(word)
+    if class == storagelayout.CLASS_REGION then
+        local refs = storagelayout.refsOf(word)
+        local index: uint64 = 0ULL
+        while index < refs do
+            native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
+            index = index + 1ULL
+        end
+
+        return true
+    elseif class == storagelayout.CLASS_REGION_TABLE then
+        -- Its header reads as a freed object's from here on.
+        native.store64(native.pointer(at), native.index(framedbacking.PREFIX_BYTES), 0ULL)
+
+        return true
+    elseif class == storagelayout.CLASS_STORE then
+        -- It goes when its table does.
+        local table = native.load64(native.pointer(at), framedbacking.STORE_TABLE) & values.PAYLOAD
+        if table < start
+            or storagelayout.classOf(native.load64(native.pointer(base + table), 0)) ~= storagelayout.CLASS_REGION_TABLE
+        then
+            return false
+        end
+        framedbacking.clear(at)
+
+        return true
+    end
+
+    -- A data array, which one block makes and reads, is done with.
+
+    return class == 0ULL
 end
 
 --- Closes the region that opened at `start` on the values stack of `state`,
@@ -191,36 +240,21 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
     if start > cursor - base then
         return 0ULL
     end
-    -- The end of the last frame object, or of the first word that is no
-    -- object of this frame's, above which the close pops.
+    -- The end of the last thing that stays, or of the first word that opens nothing
+    -- this frame placed, above which the close pops.
     local keep = base + start
     local at = base + start
     while at < cursor do
         local word = native.load64(native.pointer(at), 0)
-        local class = classOf(word)
-        local refs = refsOf(word)
-        local bytes = reservedBytes(refs + rawsOf(word))
-        if class == CLASS_REGION then
-            local index: uint64 = 0ULL
-            while index < refs do
-                native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
-                index = index + 1ULL
-            end
-            at = at + bytes
-        elseif class == CLASS_FRAME then
-            at = at + bytes
-            keep = at
-        elseif class == CLASS_STORE then
-            at = at + reservedBytes(native.load64(native.pointer(at), STORE_WORDS) & values.PAYLOAD)
-            keep = at
+        if storagelayout.classOf(word) == 0ULL and dataarrayaccess.lengthIn(word) == 0ULL then
+            keep = cursor
+            at = cursor
         else
-            local words = dataarrayaccess.lengthIn(word)
-            if words ~= 0ULL then
-                at = at + dataarrayaccess.reserved(words)
-            else
-                keep = cursor
-                at = cursor
+            local bytes = extentAt(at, cursor)
+            if not freedBy(base, start, at, word) then
+                keep = at + bytes
             end
+            at = at + bytes
         end
     end
     frames.popStack(native.pointer(stack), keep)
@@ -228,40 +262,17 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
     return 1ULL
 end
 
---- The bytes of the object or data array at `at`, on a values stack whose cursor
---- is `top`, and at most what the stack holds; 8 for a word that opens neither.
-export function extentAt(at: uint64, top: uint64): uint64
-    local word = native.load64(native.pointer(at), 0)
-    local class = classOf(word)
-    local bytes = WORD_BYTES
-    if word & KIND_MASK == heap.KIND_FREED then
-        if class == CLASS_STORE then
-            bytes = reservedBytes(native.load64(native.pointer(at), STORE_WORDS) & values.PAYLOAD)
-        elseif class ~= 0ULL then
-            bytes = reservedBytes(refsOf(word) + rawsOf(word))
-        else
-            local length = dataarrayaccess.lengthIn(word)
-            if length ~= 0ULL then
-                bytes = dataarrayaccess.reserved(length)
-            end
-        end
-    end
-    if bytes > top - at then
-        return top - at
-    end
-
-    return bytes
-end
-
---- The words of the frame or region object at `at` before its raw ones, or 0 for
---- anything else.
+--- The words of what is at `at` before its raw ones, or 0 for what has none.
 export function firstRaw(at: uint64): uint64
     local word = native.load64(native.pointer(at), 0)
-    if word & KIND_MASK ~= heap.KIND_FREED or classOf(word) ~= CLASS_FRAME and classOf(word) ~= CLASS_REGION then
+    local class = storagelayout.classOf(word)
+    if class == storagelayout.CLASS_TABLE or class == storagelayout.CLASS_REGION_TABLE then
+        return 1ULL
+    elseif class == 0ULL or class == storagelayout.CLASS_STORE and storagelayout.rawsOf(word) == 0ULL then
         return 0ULL
     end
 
-    return heap.HEADER_BYTES // WORD_BYTES + refsOf(word)
+    return heap.HEADER_BYTES // WORD_BYTES + storagelayout.refsOf(word)
 end
 
 --- A frame object on the values stack of the task `ctx` runs.
@@ -288,7 +299,7 @@ end
 --- result, which may be on a values stack: only a collected one takes the barrier.
 export function storeReference(ctx: voidptr, object: uint64, word: uint64, value: uint64): nil
     local address = object & values.PAYLOAD
-    if native.word(native.load8(native.pointer(address), 0)) & KIND_MASK == heap.KIND_CELL then
+    if native.word(native.load8(native.pointer(address), 0)) & 0xffULL == heap.KIND_CELL then
         guestscope.store(ctx, address, word, value)
         return
     end
@@ -303,7 +314,7 @@ export function ownedObject(ctx: voidptr, raws: uint64): uint64
         if block == 0ULL then
             return 0ULL
         end
-        native.store64(native.pointer(block), 0, layoutWord(CLASS_OWNED, 0ULL, raws))
+        native.store64(native.pointer(block), 0, storagelayout.layoutWord(storagelayout.CLASS_OWNED, 0ULL, raws))
 
         return values.TAG_OBJ | block
     end
@@ -345,9 +356,9 @@ export function resultObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
     local mark = frames.activeMark(state)
     local storage = frames.markedStorage(mark)
     if storage == frames.RESULT_FRAME then
-        return stacked(state, frames.markedStorageStack(mark), CLASS_FRAME, refs, raws)
+        return stacked(state, frames.markedStorageStack(mark), storagelayout.CLASS_FRAME, refs, raws)
     elseif storage == frames.RESULT_REGION then
-        return stacked(state, frames.markedStorageStack(mark), CLASS_REGION, refs, raws)
+        return stacked(state, frames.markedStorageStack(mark), storagelayout.CLASS_REGION, refs, raws)
     end
 
     return collectedObject(ctx, refs, raws)

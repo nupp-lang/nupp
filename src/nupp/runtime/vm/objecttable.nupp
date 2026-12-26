@@ -6,6 +6,7 @@ const values = require("nupp.runtime.vm.values")
 const heap = require("nupp.runtime.vm.heap")
 const backing = require("nupp.runtime.vm.backing")
 const arena = require("nupp.runtime.vm.arena")
+const framedbacking = require("nupp.runtime.core.framedbacking")
 
 -- One canonical probe for hash tables and record overflow. A deleted value
 -- keeps its key, so only a NIL key terminates the search. The returned bucket
@@ -722,6 +723,10 @@ end
 
 -- Gives back the backing of a list of `entries` taken for heap `owner`.
 local function listedGive(owner: uint64, entries: uint64, base: uint64): nil
+    if framedbacking.framed(owner) then
+        framedbacking.release(base)
+        return
+    end
     local pool = listedPool(owner, entries)
     if pool ~= 0ULL then
         @unsafe do
@@ -732,20 +737,32 @@ local function listedGive(owner: uint64, entries: uint64, base: uint64): nil
     end
 end
 
-local function listedTake(owner: uint64, entries: uint64): uint64
+-- Backing for a list of `entries` of the table or heap `owner`, as whatever had it left
+-- it.
+local function listedRaw(owner: uint64, entries: uint64): uint64
+    if framedbacking.framed(owner) then
+        return framedbacking.take(owner, entries * 2ULL)
+    end
     local pool = listedPool(owner, entries)
     if pool == 0ULL then
         return 0ULL
     end
-    local base: uint64 = 0ULL
     @unsafe do
         local currentPool = native.pointer(pool) as arena.Pool*
         local raw = arena.take(currentPool)
         if raw == nil then
             return 0ULL
         end
-        base = native.address(raw as voidptr)
         heap.accountResize(native.pointer(owner) as heap.Heap*, 0ULL, entries * 16ULL)
+
+        return native.address(raw as voidptr)
+    end
+end
+
+local function listedTake(owner: uint64, entries: uint64): uint64
+    local base = listedRaw(owner, entries)
+    if base == 0ULL then
+        return 0ULL
     end
     local i: uint64 = 0ULL
     while i < entries do
@@ -1182,6 +1199,40 @@ end
 
 export function corenext(t: heap.ValueTable*, key: uint64): uint64
     return ownednext(t, key, true)
+end
+
+-- Places the entries of hashed core part `t` in the buckets their keys hash to now, in
+-- the order they had, a deleted one keeping its place for a traversal that stopped
+-- there. `copy` has room for the buckets. Whether no two keys are equal.
+export function corereplace(t: heap.ValueTable*, copy: voidptr): boolean
+    @unsafe do
+        local index: uint64 = 0ULL
+        while index < t.length do
+            local entry = native.pointer(t.ptr + tableOwnedEntryBucket(t, index) * 16ULL)
+            native.store64(copy, native.index(index * 16ULL), native.load64(entry, 0))
+            native.store64(copy, native.index(index * 16ULL + 8ULL), native.load64(entry, 8))
+            index = index + 1ULL
+        end
+        local count = t.length
+        if count * 4ULL > t.capacity * 3ULL or tableInitialize(native.pointer(t.ptr), t.capacity) ~= 0ULL then
+            return false
+        end
+        t.length = 0ULL
+        index = 0ULL
+        while index < count do
+            local key = native.load64(copy, native.index(index * 16ULL))
+            local bucket = coreprobe(native.pointer(t.ptr), t.capacity, t.mask, key)
+            if bucket == NO_BUCKET
+                or native.load64(native.pointer(t.ptr), native.index(bucket * 16ULL)) ~= values.NIL
+            then
+                return false
+            end
+            tableWriteEntry(t, key, native.load64(copy, native.index(index * 16ULL + 8ULL)), bucket)
+            index = index + 1ULL
+        end
+
+        return true
+    end
 end
 
 -- The bucket that holds `key` in core hash part `t`, for the generational

@@ -14,6 +14,7 @@ local typedentries = require("nupp.compiler.vm.typedentries")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
+local frametables = require("nupp.compiler.vm.frametables")
 local callstaging = require("nupp.compiler.vm.callstaging")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
 local sections = require("nupp.compiler.vm.typedsections")
@@ -159,6 +160,9 @@ local function objectSlots(g: any, bodies: {typedrecords.Plan}, lands: boolean):
         for value in pairs(each.held) do
             objects[value] = true
         end
+        for value in pairs(each.tabled) do
+            objects[value] = true
+        end
     end
     if not lands or next(objects) == nil then
         return slotassignment.assignSlots(g)
@@ -188,12 +192,52 @@ const STORED: {[string]: string} = {frame = ".FRAME", region = ".REGION", gc = "
 -- which leaves the calls' windows and its loops' regions room.
 const OBJECT_REGISTERS = 120
 
+-- The arrays of fixed size graph `g` keeps in its frame: one in the frame's private
+-- slots and one on the running task's data stack, where the profile `allowed` has them.
+local function frameArrays(g: any, allowed: boolean): (FrameArrayLayout?, FrameArrayLayout?)
+    local array: FrameArrayLayout? = nil
+    local stacked: FrameArrayLayout? = nil
+    if not allowed then
+        return array, stacked
+    end
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local packed = op == "LibCall" and corelibrary.split(block.args[at][1]) == framearrays.arrayLibrary
+            if not packed and op ~= "NewTable" then
+                continue
+            end
+            local proven: FrameArrayLayout? = nil
+            if framearrays.enabled and array == nil then
+                proven = framearrays.prove(g, block, at, packed, bytecode.FRAME_ARRAY_LIMIT)
+                array = proven
+            end
+            if proven == nil and framearrays.taskStacks and stacked == nil then
+                local long = framearrays.prove(g, block, at, packed, bytecode.DATA_ARRAY_LIMIT)
+                if long ~= nil and long.size > bytecode.FRAME_ARRAY_LIMIT then
+                    stacked = long
+                end
+            end
+        end
+    end
+
+    return array, stacked
+end
+
+-- Whether `array` is the one operation `at` of block `block` starts.
+local function startsArray(array: FrameArrayLayout?, block: integer, at: integer): boolean
+    return array ~= nil and (array as FrameArrayLayout).block == block and (array as FrameArrayLayout).start == at
+end
+
 -- Graph `g`'s executable function: its instructions, calls and frame plan.
 -- `catalog` answers its contracts and modules by the ids its graph names,
 -- which its instructions carry: a whole program's, or a module piece's
 -- symbols (nupp.compiler.vm.corepiece).
 export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typing: any?): any
     local snapshot = target or coretarget.capture()
+    -- A proven array longer than the frame's private slots hold, or one the
+    -- window has no room for, goes on the running task's data stack, one
+    -- per function.
+    local array, stacked = frameArrays(g, catalog.schema.version == 8)
     -- The values the typed interpreter holds unboxed (nupp.compiler.vm.coretyping),
     -- each in a register of its class, then a scratch register for each
     -- class's parallel copies.
@@ -209,10 +253,20 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local typedPlan = typedrecords.none()
     local bodies: {typedrecords.Plan} = {typedPlan}
     if typing ~= nil then
+        local read = typing.read as typedrecords.Reader
+        local tables = frametables.find(
+            g,
+            read.where,
+            read.names,
+            read.immediates,
+            read.lands,
+            typedrecords.aliasesOf,
+            |block, at| -> startsArray(array, block, at) or startsArray(stacked, block, at)
+        )
         for body = 1, doubled and 2 or 1 do
             bodies[
                 body
-            ] = typedrecords.plan(typing.read, typing.constructions, typing.callees, body == 2 and signature or nil)
+            ] = typedrecords.plan(read, typing.constructions, typing.callees, body == 2 and signature or nil, tables)
         end
         typedPlan = bodies[1]
     end
@@ -236,29 +290,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         intCount, floatCount = intCount + 1, floatCount + 2
     end
     local maximumArguments: integer = 0
-    local array: FrameArrayLayout? = nil
-    -- A proven array longer than the frame's private slots hold, or one the
-    -- window has no room for, goes on the running task's data stack, one
-    -- per function.
-    local stacked: FrameArrayLayout? = nil
-    local frameStorage = catalog.schema.version == 8 and framearrays.enabled
-    local taskStorage = catalog.schema.version == 8 and framearrays.taskStacks
-
-    local function consider(block: any, at: integer, packed: boolean): nil
-        if frameStorage and array == nil then
-            array = framearrays.prove(g, block, at, packed, bytecode.FRAME_ARRAY_LIMIT)
-            if array ~= nil then
-                return
-            end
-        end
-        if taskStorage and stacked == nil then
-            local long = framearrays.prove(g, block, at, packed, bytecode.DATA_ARRAY_LIMIT)
-            if long ~= nil and long.size > bytecode.FRAME_ARRAY_LIMIT then
-                stacked = long
-            end
-        end
-    end
-
     local metaCalls = false
     -- A function that destroys owners lands errors from its calls, and so does
     -- a generic one that keeps its `...` for its caller (TASK_KEEP).
@@ -281,9 +312,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 maximumArguments = math.max(maximumArguments, #block.args[at] - 1) as integer
                 -- .., /, //, tostring and unary minus may call a metamethod.
                 local id = corelibrary.split(block.args[at][1])
-                if id == framearrays.arrayLibrary then
-                    consider(block, at, true)
-                end
                 checks = checks or id == corelibrary.id("LANDED")
                 keeps = keeps or id == corelibrary.id("TASKS")
                 if catalog.schema.version >= 8 and corelibrary.meta(id) then
@@ -298,8 +326,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     -- metamethod print or format reaches.
                     metaCalls = true
                 end
-            elseif op == "NewTable" then
-                consider(block, at, false)
             elseif op == "Destroy" then
                 maximumArguments = math.max(maximumArguments, 3) as integer
                 metaCalls = true
@@ -374,7 +400,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             or not coretarget.supports(snapshot, "FrameGet", frameGet)
         )
     then
-        if taskStorage and stacked == nil then
+        if catalog.schema.version == 8 and framearrays.taskStacks and stacked == nil then
             stacked = array
         end
         array = nil
@@ -977,6 +1003,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local nextBlock = g.blocks[blockIndex + 1]
             local following: integer? = nextBlock and nextBlock.id or nil
             local typedObjects = typedPlan.at[block.id]
+            local tables = typedPlan.tables[block.id]
             local objects = array and array.block == block.id and array or nil
             local data = stacked and stacked.block == block.id and stacked or nil
             -- The test its branch runs as one jump, whose operations it replaces.
@@ -993,6 +1020,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     continue
                 elseif access ~= nil then
                     objectAccess(access, args, dst, position)
+                    continue
+                end
+                local table = tables and tables[at] or nil
+                if table ~= nil then
+                    local made = table.made
+                    emit({table.opcode, physical(dst), made.form, made.sequence, made.entries}, position)
                     continue
                 end
                 if typedOperation(op, args, dst, position) then
@@ -1177,6 +1210,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                             count += corelibrary.COUNT_FORWARD_FORM
                         end
                         emit({"LibCall", physical(dst), id, callBase, count}, position)
+                        -- Only the instructions that borrow a table in frame storage
+                        -- may find one in the call window.
+                        if typedPlan.tabled[args[2]] and physical(dst) ~= callBase then
+                            emit({"Nil", callBase}, position)
+                        end
                         yield nil
                     end
                     else -> error("core executable: unsupported graph operation " .. op, 0)

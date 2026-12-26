@@ -512,8 +512,9 @@ UNITS[#UNITS + 1] = {
     entries = {
         {"typedstorageunits", "regions", 2},
         {"typedstorageunits", "pages", 2},
-        {"typedstorageunits", "growth", 2},
-        {"typedstorageunits", "storeInRegion", 1},
+        {"typedstorageunits", "growth", 3},
+        {"typedstorageunits", "tableInRegion", 1},
+        {"typedstorageunits", "settled", 3},
         {"typedstorageunits", "arrayInRegion", 1}
     },
     cases = function()
@@ -527,10 +528,31 @@ UNITS[#UNITS + 1] = {
             -- 4 MiB of frame objects, given back at every return.
             {"pages", {5000, 1}, 0},
             {"pages", {5000, 1000}, 0},
-            -- An array that outgrows pages, and one collected at every step.
-            {"growth", {20000, 0}, 0},
-            {"growth", {3000, 1}, 0},
-            {"storeInRegion", {1000}, 0},
+            -- A list that outgrows pages, and one collected at every step; then each
+            -- by object keys.
+            {"growth", {20000, 0, 0}, 0},
+            {"growth", {3000, 0, 1}, 0},
+            {"growth", {5000, 1, 0}, 0},
+            {"growth", {300, 1, 1}, 0},
+            {"tableInRegion", {1000}, 0},
+            {"tableInRegion", {3}, 0},
+            -- A list, a packed one (coretables.PACKED_*) and a set, small and
+            -- hashed, from a checkpoint; and one with a wrong header,
+            -- address, size, hash part or metatable.
+            {"settled", {0, 0, 0}, 0},
+            {"settled", {0, 100, 0}, 0},
+            {"settled", {1, 100, 0}, 0},
+            {"settled", {11, 100, 0}, 0},
+            {"settled", {12, 4, 0}, 0},
+            {"settled", {12, 100, 0}, 0},
+            {"settled", {0, 100, 4}, 0},
+            {"settled", {0, 100, 9}, 0},
+            {"settled", {0, 100, 10}, 0},
+            {"settled", {0, 100, 11}, 0},
+            {"settled", {12, 100, 13}, 0},
+            {"settled", {12, 100, 14}, 0},
+            {"settled", {12, 100, 15}, 0},
+            {"settled", {0, 100, 19}, 0},
             {"arrayInRegion", {1}, 0},
             {"arrayInRegion", {250}, 0}
         }

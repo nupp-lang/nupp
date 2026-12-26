@@ -41,6 +41,7 @@ one an earlier pass built.
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 const loopregions = require("nupp.compiler.vm.loopregions")
+const frametables = require("nupp.compiler.vm.frametables")
 const placement = require("nupp.compiler.placement")
 
 --- An object the typed interpreter builds: its record's declaration key, the text
@@ -93,7 +94,8 @@ end
 --- operation that touches one becomes, by block id the object the call that ends it
 --- answers, the calls whose callee gets and gives its objects, what each call offered,
 --- the parameters that are objects, the values an object is in, and the regions loops
---- keep them in.
+--- keep them in. Beside them, by block id and operation index, the tables that go in
+--- frame storage (nupp.compiler.vm.frametables), and the values each of those is in.
 export record Plan
     count: integer
     at: {[integer]: {[integer]: Access}}
@@ -103,6 +105,14 @@ export record Plan
     params: {[integer]: Object}
     held: {[integer]: Traced}
     regions: loopregions.Regions
+    tables: {[integer]: {[integer]: Table}}
+    tabled: {[integer]: boolean}
+end
+
+--- A table in frame storage: what makes it, and the `NEWTABLE` opcode that does.
+export record Table
+    made: frametables.Candidate
+    opcode: string
 end
 
 --- A plan that builds no typed object.
@@ -115,8 +125,31 @@ export function none(): Plan
         offers = {},
         params = {},
         held = {},
-        regions = loopregions.Regions(count = 0, edges = {})
+        regions = loopregions.Regions(count = 0, edges = {}),
+        tables = {},
+        tabled = {}
     )
+end
+
+-- The opcodes that make a table in the frame and in the region open around it.
+const FRAME_TABLE = "NEWTABLE.FRAME"
+const REGION_TABLE = "NEWTABLE.REGION"
+
+-- Puts the tables `made`, where `placed` says each goes from index `first` on, in
+-- `plan`.
+local function place(plan: Plan, made: {frametables.Candidate}, placed: {loopregions.Placing}, first: integer): nil
+    for index, table in ipairs(made) do
+        local where = placed[first + index]
+        if where ~= "kept" then
+            local byBlock = plan.tables[table.block] or {}
+            plan.tables[table.block] = byBlock
+            byBlock[table.at] = Table(made = table, opcode = where == "inside" and REGION_TABLE or FRAME_TABLE)
+            for value in pairs(table.held) do
+                plan.tabled[value] = true
+            end
+            plan.count += 1
+        end
+    end
 end
 
 -- The opcode that builds an object where its function's caller asked for it.
@@ -127,8 +160,8 @@ local function move(object: Object, class: string): nil
     object.class, object.opcode = class, class == "result" and RESULT_OPCODE or assert(placement.OPCODES[class])
 end
 
---- Puts the region objects of `plan` on the collected heap, for a function with no
---- register left for its loops' regions.
+--- Puts the region objects and tables of `plan` on the collected heap, for a function
+--- with no register left for its loops' regions.
 export function collect(plan: Plan): nil
     for _, object in pairs(plan.calls) do
         if object.class == "region" then
@@ -139,6 +172,13 @@ export function collect(plan: Plan): nil
         for _, access in pairs(byBlock) do
             if access.object.class == "region" then
                 move(access.object, "gc")
+            end
+        end
+    end
+    for _, byBlock in pairs(plan.tables) do
+        for at, table in pairs(byBlock) do
+            if table.opcode == REGION_TABLE then
+                byBlock[at] = nil
             end
         end
     end
@@ -894,17 +934,20 @@ local function takenBy(
     end
 end
 
---- The plan for the graph `read` reads, given its constructions and, by block id,
---- the objects the callee of each call that may be typed gives and takes. With `own`,
---- the plan of the body a typed call runs, whose signature it is.
+--- The plan for the graph `read` reads, given its constructions and, by block id, the
+--- objects the callee of each call that may be typed gives and takes. With `own`, the
+--- plan of the body a typed call runs, whose signature it is. `tables` are the graph's
+--- tables that may go in frame storage; one a construction builds typed does not.
 export function plan(
     read: Reader,
     constructions: {[integer]: constructionsites.Construction},
     callees: {[integer]: Signature},
-    own: Signature?
+    own: Signature?,
+    tables: {frametables.Candidate}?
 ): Plan
     local out = none()
-    if next(constructions) == nil and next(callees) == nil and own == nil then
+    local made: {frametables.Candidate} = {}
+    if next(constructions) == nil and next(callees) == nil and own == nil and #(tables or {}) == 0 then
         return out
     end
     local objects: Objects
@@ -950,12 +993,20 @@ export function plan(
         take(traced)
         out.params[index] = traced.object
     end
+    for _, table in ipairs(tables or {}) do
+        local taken = out.at[table.block]
+        if taken == nil or taken[table.at] == nil then
+            made[#made + 1] = table
+            placing[#placing + 1] = {block = table.block, held = table.held}
+        end
+    end
     local placed, regions = loopregions.plan(read.g, placing)
     for index, object in ipairs(framed) do
         if placed[index] ~= "outside" then
             move(object, placed[index] == "inside" and "region" or "gc")
         end
     end
+    place(out, made, placed, #framed)
     out.regions = regions
 
     return out

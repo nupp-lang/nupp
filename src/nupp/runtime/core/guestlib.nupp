@@ -26,9 +26,11 @@ const guestsnapshotencode = require("nupp.runtime.core.guestsnapshotencode")
 const context = require("nupp.runtime.core.context")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
+const heap = require("nupp.runtime.vm.heap")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const gueststrings = require("nupp.runtime.core.gueststrings")
 const guesttables = require("nupp.runtime.core.guesttables")
+const framedtables = require("nupp.runtime.core.framedtables")
 const guestnumbers = require("nupp.runtime.core.guestnumbers")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestlanding = require("nupp.runtime.core.guestlanding")
@@ -67,6 +69,24 @@ local function nextStep(ctx: voidptr, stateValue: uint64): uint64
         tables.set(h, state, values.TAG_INTEGER | librarylayouts.PAIRS_VALUE, tables.get(t, key))
         return values.TRUE
     end
+end
+
+-- The size a library call's argument asks for, when it is one: 0 for no integer.
+local function sizeAsked(value: uint64): uint64
+    return native.chooseWord(value & values.TAG_MASK == values.TAG_INTEGER, value & values.PAYLOAD, 0ULL)
+end
+
+-- The key after `key` in a loop over pairs(`subject`), nil past the last.
+local function nextPair(ctx: voidptr, subject: uint64, key: uint64): uint64
+    if guestvalues.objkind(subject) ~= heap.KIND_TABLE then
+        error("bad argument #1 to 'for iterator' (table expected)")
+    end
+    local following = tables.nextKey(subject & values.PAYLOAD, key)
+    if following == tables.ABSENT then
+        texts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
+    end
+
+    return following
 end
 
 -- os.getenv: the variable's value as a string, nil when it is unset. The
@@ -417,7 +437,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == librarycalls.STRING_GSUB_ALL then
         return gueststrings.gsub(ctx, a, b, c, d, true)
     elseif id == librarycalls.TABLE_INSERT then
-        return guesttables.tableInsert(ctx, count, a, b, c)
+        return guesttables.tableInsert(ctx, count, framedtables.roomy(ctx, a, 1ULL), b, c)
     elseif id == librarycalls.TABLE_REMOVE then
         return guesttables.tableRemove(ctx, count, a, b)
     elseif id == librarycalls.TABLE_UNPACK then
@@ -445,13 +465,15 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == tablelibrary.TABLE_CLEAR or id == tablelibrary.TABLE_CLEAR_ALL then
         return guesttables.tableClear(ctx, a, id == tablelibrary.TABLE_CLEAR_ALL)
     elseif id == tablelibrary.TABLE_FILL then
-        return guesttables.tableFill(ctx, a, b, c, d)
+        return guesttables.tableFill(ctx, framedtables.roomy(ctx, a, sizeAsked(d)), b, c, d)
     elseif id == tablelibrary.TABLE_RESERVE then
-        return guesttables.tableReserve(ctx, a, b, c)
+        return guesttables.tableReserve(ctx, framedtables.roomy(ctx, a, sizeAsked(b) + sizeAsked(c) * 4ULL), b, c)
     elseif id == tablelibrary.TABLE_CAPACITY then
         return guesttables.tableCapacity(ctx, a, b)
     elseif id == tablelibrary.TABLE_CLONE then
         return guesttables.tableClone(ctx, a)
+    elseif id == tablelibrary.NEXT_PAIR then
+        return nextPair(ctx, a, b)
     elseif id == tablelibrary.TABLE_CREATESET then
         return guesttables.tableCreateSet(ctx, a)
     elseif id == tablelibrary.TABLE_NEWSET then

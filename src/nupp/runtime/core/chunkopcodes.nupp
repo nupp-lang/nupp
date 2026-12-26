@@ -49,12 +49,13 @@ export const RULE_WINDOW: uint64 = 3ULL
 export const RULE_ARRAY: uint64 = 4ULL
 export const RULE_COPY: uint64 = 5ULL
 export const RULE_START: uint64 = 6ULL
-export const RULE_NEW: uint64 = 7ULL
-export const RULE_LOAD: uint64 = 8ULL
-export const RULE_STORE: uint64 = 9ULL
-export const RULE_OPEN: uint64 = 10ULL
-export const RULE_CLOSE: uint64 = 11ULL
-export const RULE_REFUSED: uint64 = 12ULL
+export const RULE_TABLE: uint64 = 7ULL
+export const RULE_NEW: uint64 = 8ULL
+export const RULE_LOAD: uint64 = 9ULL
+export const RULE_STORE: uint64 = 10ULL
+export const RULE_OPEN: uint64 = 11ULL
+export const RULE_CLOSE: uint64 = 12ULL
+export const RULE_REFUSED: uint64 = 13ULL
 
 export const K: uint64 = 0ULL
 export const MOVE: uint64 = 1ULL
@@ -531,6 +532,10 @@ export function shape(op: uint64): uint64
         return 0x700EULL
     elseif op == 207ULL then -- TYPED_EQ_V
         return 0x700EULL
+    elseif op == 208ULL then -- TYPED_NEWTABLE_FRAME
+        return 0x7002ULL
+    elseif op == 209ULL then -- TYPED_NEWTABLE_REGION
+        return 0x7002ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -682,87 +687,87 @@ export function objects(op: uint64): uint64
     elseif op == NEW_TABLE then
         return 0x200000001ULL
     elseif op == GET_IDX then
-        return 0x200000002ULL
+        return 0x200000202ULL
     elseif op == SET_IDX then
-        return 0x2ULL
+        return 0x102ULL
     elseif op == 61ULL then -- TYPED_CALL
-        return 0xCULL
+        return 0xDULL
     elseif op == 62ULL then -- TYPED_CALLIMPORT
-        return 0xCULL
+        return 0xDULL
     elseif op == 63ULL then -- TYPED_CALLF
-        return 0xCULL
+        return 0xDULL
     elseif op == 64ULL then -- TYPED_CALLI
-        return 0xCULL
+        return 0xDULL
     elseif op == 65ULL then -- TYPED_CALLC
-        return 0xCULL
+        return 0xDULL
     elseif op == 66ULL then -- TYPED_PANIC
-        return 0xCULL
+        return 0xDULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
         return 0x20000000001ULL
     elseif op == 68ULL then -- TYPED_ANYCAST_F64
         return 0x1ULL
     elseif op == 69ULL then -- TYPED_LOADF_I64
-        return 0x20001000008ULL
+        return 0x20001000009ULL
     elseif op == 70ULL then -- TYPED_LOADF_F64
-        return 0x1000008ULL
+        return 0x1000009ULL
     elseif op == 71ULL then -- TYPED_LOADF_V
-        return 0x200000008ULL
+        return 0x200000009ULL
     elseif op == 72ULL then -- TYPED_STOREF_I64_GC
-        return 0x1030009ULL
+        return 0x103000AULL
     elseif op == 73ULL then -- TYPED_STOREF_F64_GC
-        return 0x1030009ULL
+        return 0x103000AULL
     elseif op == 74ULL then -- TYPED_STOREF_V_GC
-        return 0x30009ULL
+        return 0x3000AULL
     elseif op == 75ULL then -- TYPED_STOREF_I64_FRAME
-        return 0x1010009ULL
+        return 0x101000AULL
     elseif op == 76ULL then -- TYPED_STOREF_F64_FRAME
-        return 0x1010009ULL
+        return 0x101000AULL
     elseif op == 77ULL then -- TYPED_STOREF_V_FRAME
-        return 0x10009ULL
+        return 0x1000AULL
     elseif op == 78ULL then -- TYPED_STOREF_I64_REGION
-        return 0x1020009ULL
+        return 0x102000AULL
     elseif op == 79ULL then -- TYPED_STOREF_F64_REGION
-        return 0x1020009ULL
+        return 0x102000AULL
     elseif op == 80ULL then -- TYPED_STOREF_V_REGION
-        return 0x20009ULL
+        return 0x2000AULL
     elseif op == 81ULL then -- TYPED_STOREF_I64_OWNED
-        return 0xCULL
+        return 0xDULL
     elseif op == 82ULL then -- TYPED_STOREF_F64_OWNED
-        return 0xCULL
+        return 0xDULL
     elseif op == 83ULL then -- TYPED_SPANLEN
-        return 0x2000000000CULL
+        return 0x2000000000DULL
     elseif op == 84ULL then -- TYPED_SPANGET_I64_BOUNDS
-        return 0x2000000000CULL
+        return 0x2000000000DULL
     elseif op == 85ULL then -- TYPED_SPANGET_F64_BOUNDS
-        return 0xCULL
+        return 0xDULL
     elseif op == NOT then
         return 0x200000001ULL
     elseif op == 87ULL then -- TYPED_SPANGET_V_BOUNDS
-        return 0x20000000CULL
+        return 0x20000000DULL
     elseif op == LEN then
-        return 0x200000002ULL
+        return 0x200000202ULL
     elseif op == 89ULL then -- TYPED_SPANSET_I64_BOUNDS
-        return 0xCULL
+        return 0xDULL
     elseif op == 90ULL then -- TYPED_SPANSET_F64_BOUNDS
-        return 0xCULL
+        return 0xDULL
     elseif op == 91ULL then -- TYPED_SPANSET_V_BOUNDS
-        return 0xCULL
+        return 0xDULL
     elseif op == 92ULL then -- TYPED_SPANGET_I64_CITED
-        return 0x2000000000CULL
+        return 0x2000000000DULL
     elseif op == 93ULL then -- TYPED_SPANGET_F64_CITED
-        return 0xCULL
+        return 0xDULL
     elseif op == 94ULL then -- TYPED_SPANGET_V_CITED
-        return 0x20000000CULL
+        return 0x20000000DULL
     elseif op == 95ULL then -- TYPED_SPANSET_I64_CITED
-        return 0xCULL
+        return 0xDULL
     elseif op == 96ULL then -- TYPED_SPANSET_F64_CITED
-        return 0xCULL
+        return 0xDULL
     elseif op == 97ULL then -- TYPED_SPANSET_V_CITED
-        return 0xCULL
+        return 0xDULL
     elseif op == 98ULL then -- TYPED_NEW_FRAME
-        return 0x200010007ULL
+        return 0x200010008ULL
     elseif op == 99ULL then -- TYPED_NEW_REGION
-        return 0x200020007ULL
+        return 0x200020008ULL
     elseif op == NEW_CLOSURE then
         return 0x200000203ULL
     elseif op == NEW_CELL then
@@ -774,15 +779,15 @@ export function objects(op: uint64): uint64
     elseif op == GET_UPVAL then
         return 0x200000001ULL
     elseif op == 105ULL then -- TYPED_NEW_OWNED
-        return 0x20000000CULL
+        return 0x20000000DULL
     elseif op == 106ULL then -- TYPED_NEW_GC
-        return 0x200030007ULL
+        return 0x200030008ULL
     elseif op == 107ULL then -- TYPED_REGION_OPEN
-        return 0x2000000000AULL
+        return 0x2000000000BULL
     elseif op == 108ULL then -- TYPED_REGION_CLOSE
-        return 0xBULL
-    elseif op == 109ULL then -- TYPED_DROP
         return 0xCULL
+    elseif op == 109ULL then -- TYPED_DROP
+        return 0xDULL
     elseif op == 110ULL then -- TYPED_MOV_X
         return 0x1ULL
     elseif op == 111ULL then -- TYPED_SPLAT_I8X16
@@ -950,7 +955,7 @@ export function objects(op: uint64): uint64
     elseif op == TYPED_RET_N then
         return 0x103ULL
     elseif op == 193ULL then -- TYPED_NEW_RESULT
-        return 0x200040007ULL
+        return 0x200040008ULL
     elseif op == 194ULL then -- TYPED_GETCELL_V
         return 0x200000001ULL
     elseif op == 195ULL then -- TYPED_SETCELL_V
@@ -970,15 +975,19 @@ export function objects(op: uint64): uint64
     elseif op == 202ULL then -- TYPED_ISNIL_V
         return 0x200000001ULL
     elseif op == 203ULL then -- TYPED_GETKEY_V
-        return 0x200000002ULL
+        return 0x200000202ULL
     elseif op == 204ULL then -- TYPED_SETKEY_V
-        return 0x2ULL
+        return 0x102ULL
     elseif op == 205ULL then -- TYPED_GETIDX_V
-        return 0x200000002ULL
+        return 0x200000202ULL
     elseif op == 206ULL then -- TYPED_SETIDX_V
-        return 0x2ULL
+        return 0x102ULL
     elseif op == 207ULL then -- TYPED_EQ_V
         return 0x200000002ULL
+    elseif op == 208ULL then -- TYPED_NEWTABLE_FRAME
+        return 0x200010007ULL
+    elseif op == 209ULL then -- TYPED_NEWTABLE_REGION
+        return 0x200020007ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then
@@ -1006,4 +1015,27 @@ export function objects(op: uint64): uint64
     end
 
     return 0ULL
+end
+
+-- Whether library call `id` may take a table in frame storage as its first
+-- argument (nupp.compiler.vm.corelibrary).
+export function borrows(id: uint64): boolean
+    return id == 3ULL
+        or id == 30ULL
+        or id == 32ULL
+        or id == 34ULL
+        or id == 35ULL
+        or id == 36ULL
+        or id == 37ULL
+        or id == 89ULL
+        or id == 90ULL
+        or id == 115ULL
+        or id == 209ULL
+        or id == 223ULL
+        or id == 224ULL
+        or id == 225ULL
+        or id == 256ULL
+        or id == 257ULL
+        or id == 258ULL
+        or id == 260ULL
 end

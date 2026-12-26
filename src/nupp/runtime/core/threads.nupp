@@ -1476,6 +1476,7 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
         end
         local restoredState = native.offset(t, native.fieldOffset<Thread>("state"))
         local problem = datasnapshot.restore(
+            h,
             restoredState,
             native.load64(restoredState, native.fieldOffset<frames.State>("active")),
             depth,

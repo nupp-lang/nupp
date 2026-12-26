@@ -1,11 +1,14 @@
 module nupp.runtime.vm.backing
 
 -- Shared word backing for canonical arrays and hash tables. The owner and its
--- arena outlive every allocation. Growth never collects or calls guest code.
+-- arena outlive every allocation. Growth never collects or calls guest code. An
+-- owner may be a table on a data stack, whose backing is there with it
+-- (nupp.runtime.core.framedbacking).
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const os = require("nupp.runtime.vm.os")
+const framedbacking = require("nupp.runtime.core.framedbacking")
 
 export function wordBackingPrefix(): uint64
     return native.sizeOf<arena.WordBacking>()
@@ -16,12 +19,19 @@ export function wordBackingMaximum(): uint64
 end
 
 export function wordBackingRelease(base: uint64): nil
+    if base ~= 0ULL and framedbacking.holds(base) then
+        framedbacking.release(base)
+        return
+    end
     arena.releaseWordBacking(base)
 end
 
 export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
     if capacity > wordBackingMaximum() then
         return 0ULL
+    end
+    if framedbacking.framed(native.address(owner as voidptr)) then
+        return framedbacking.take(native.address(owner as voidptr), capacity)
     end
     @unsafe do
         local bytes = capacity * 8ULL + wordBackingPrefix()
