@@ -1314,9 +1314,12 @@ function M.aRerunRefusesAReportOfAnotherSchemaVersion(): nil
         {"\"schemaVersion\":0,", "is a test report of schema version 0"},
         {"", "has no schema version"},
     }) do
+        local version = case[1]
         write(
             path,
-            "{" .. case[1] .. "\"tests\":[{\"id\":\"reruntest/fails\",\"suite\":\"reruntest\",\"name\":\"fails\",\"status\":\"failed\"}]}"
+            "{"
+            .. version
+            .. "\"tests\":[{\"id\":\"reruntest/fails\",\"suite\":\"reruntest\",\"name\":\"fails\",\"status\":\"failed\"}]}"
         )
         local output, invocation = runRepositoryRunner(("--rerun=%s --timings=0"):format(path))
         test.eq(invocation.status, 2, "a report of another schema version was rerun" .. evidence(invocation))
