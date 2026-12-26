@@ -111,10 +111,12 @@ end
 -- Programs
 ---------------------------------------------------------------------------
 
---- What cases ran: each program's source, and each function's typed code.
+--- What cases ran: each program's source, and each function's typed code with
+--- the program that calls it.
 export type Ran = {
     programs: {string},
-    codes: {{{any}}}
+    codes: {{{any}}},
+    mains: {string}
 }
 
 -- Where `recording` keeps what runs, while it does.
@@ -126,7 +128,7 @@ local recorded: Ran? = nil
 --- @raises string what `body` raises
 export function recording(body: function(): nil): Ran
     local before = recorded
-    local ran: Ran = {programs = {}, codes = {}}
+    local ran: Ran = {programs = {}, codes = {}, mains = {}}
     recorded = ran
     local passed, failure = pcall(body)
     recorded = before
@@ -155,7 +157,14 @@ local function carried(name: string): any
     return loader(name)
 end
 
+-- Whether it is settled what typed programs run on.
 local tiered = false
+
+--- Has typed programs run in the interpreter whatever NUPP_CORE_JIT says, for a
+--- check that holds compiled code to it.
+export function interpreted(): nil
+    tiered = true
+end
 
 -- Has typed programs run stitched code from their first call when the suites
 -- run for the typed interpreter with NUPP_CORE_JIT=1.
@@ -259,6 +268,9 @@ const CARRIER = (function(): string
     return table.concat(lines, "\n") .. "\n"
 end)()
 
+-- The program after the carrier that calls it with one.
+const CALL_BODY = "return body(1)\n"
+
 -- Where a loaded chunk keeps its functions (nupp.runtime.core.guestcatalog):
 -- after a header of three words, the descriptor's words and each function
 -- record's, by field.
@@ -352,6 +364,7 @@ end
 export function runCode(code: {{any}}, main: string?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
+        recorded.mains[#recorded.mains + 1] = main or CALL_BODY
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
