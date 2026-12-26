@@ -199,6 +199,10 @@ flags() {
         native/corebridge/hostwin64.h | native/corebridge/winpipe.c | native/corebridge/winposix.* | tests/core/*win64*.c | tests/core/units/win64*.c)
             echo skip
             ;;
+        # A stencil's header stands on its own, beside no emitted runtime.
+        native/corec/nuppstencil.h | tests/core/typed/stencils/*)
+            echo "-I$ROOT/native/corec"
+            ;;
         # The C beside the emitted runtime includes its headers, which
         # scripts/core-c writes to build/core-c/src.
         native/corec/*)

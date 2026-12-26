@@ -1,0 +1,561 @@
+--[[
+The C of a handler graph, and of a stencil's.
+
+`emit` writes a handler-ABI native graph as one C function against
+native/corec/nuppcore.h: the C the clang comparison of the owned backend
+compiles (tests/compiler/pe/pegraphstagetest.lua). `stencil` writes a graph
+nupp.core.stencils.specialize made as a stencil, against
+native/corec/nuppstencil.h, with the instruction's operands as holes and each
+failure path a function of its own. Both read the same operations.
+
+Nothing here is generated C (nupp.compiler.cemit), which the optimizing tier
+deletes and the stencils outlive.
+]]
+module nupp.core.stencils.render
+
+const TYPES: {
+    [string]: string
+} = {
+    voidptr = "void *",
+    uint64 = "uint64_t",
+    int64 = "int64_t",
+    boolean = "bool",
+    float64 = "double",
+    int64x2 = "nupp_int64x2"
+}
+
+const VECTOR_TYPE = "typedef uint64_t nupp_int64x2 __attribute__((vector_size(16), aligned(1), may_alias));"
+
+-- The integer operations that wrap, and the ones C computes as written.
+const WRAPPING: {[string]: string} = {IAdd = "+", ISub = "-", NativeIMul = "*", IAnd = "&", IOr = "|", IXor = "^"}
+const BINARY: {
+    [string]: string
+} = {
+    FAdd = "+",
+    FSub = "-",
+    FMul = "*",
+    FDiv = "/",
+    NativeSDiv = "/",
+    NativeUDiv = "/",
+    NativeSRem = "%",
+    NativeURem = "%"
+}
+const RELATION: {
+    [string]: string
+} = {["=="] = "==", ["~="] = "!=", ["<"] = "<", ["<="] = "<=", [">"] = ">", [">="] = ">="}
+const UNARY: {
+    [string]: string
+} = {
+    NativeFloor = "native_floor",
+    NativeCeil = "native_ceil",
+    NativeSqrt = "native_sqrt",
+    NativeFloatBits = "native_bits",
+    NativeFloatFromBits = "native_fromBits"
+}
+const PROGRAM_READER: {
+    [string]: string
+} = {
+    uint8 = "program_readByte",
+    int32 = "program_readSigned32",
+    uint64 = "program_readWord",
+    int64 = "program_readInteger",
+    float64 = "program_readFloat"
+}
+const SLOT_ACCESS: {
+    [string]: string
+} = {["v uint64"] = "Value", ["i uint64"] = "IntegerBits", ["i int64"] = "Integer", ["f float64"] = "Float"}
+const WIDTH: {[integer]: integer} = {[1] = 8, [2] = 16, [4] = 32, [8] = 64}
+
+--- The registers that hold slots between stencils, integers and references
+--- in the first four and floats in the last two.
+export const CACHE: {string} = {"i0", "i1", "i2", "i3", "f0", "f1"}
+
+local function need(ok: any, message: string): any
+    if not ok then
+        error("stencil C: " .. message, 0)
+    end
+
+    return ok
+end
+
+local function ctype(kind: any): string
+    return need(TYPES[tostring(kind)], "no C type for " .. tostring(kind))
+end
+
+local function value(id: integer): string
+    return "v" .. tostring(id)
+end
+
+local function call(name: string, ids: {any}, first: integer?): string
+    local names: {string} = {}
+    for index = first or 1, #ids do
+        names[#names + 1] = value(ids[index])
+    end
+
+    return name .. "(" .. table.concat(names, ", ") .. ")"
+end
+
+local function calleeName(declaration: any): string
+    local module = declaration.moduleName
+    return (module:match("([%w_]+)$") or module) .. "_" .. declaration.name
+end
+
+local function cast(kind: any, expression: string): string
+    return "(" .. ctype(kind) .. ")" .. expression
+end
+
+local function integer(text: string, kind: any): string
+    local macro = text:sub(1, 1) == "-" and "INT64_C" or "UINT64_C"
+    return cast(kind, macro .. "(" .. text .. ")")
+end
+
+local function binary(left: string, symbol: string, right: string): string
+    return left .. " " .. symbol .. " " .. right
+end
+
+local function compare(args: {any}): string
+    return binary(value(args[1]), need(RELATION[args[3]], "comparison " .. tostring(args[3])), value(args[2]))
+end
+
+-- A shift of 64 or more leaves no bits, as Lua's does.
+local function shift(args: {any}, kind: any, symbol: string): string
+    local left, count = cast("uint64", value(args[1])), value(args[2])
+    return cast(kind, "(" .. cast("uint64", count) .. " >= 64 ? 0 : " .. binary(left, symbol, count) .. ")")
+end
+
+local function memory(access: any, write: boolean): string
+    need((access.write == true) == write, "a memory access against its contract")
+    local suffix = access.kind == "voidptr" and "Pointer" or tostring(need(WIDTH[access.width], "memory width"))
+
+    return (write and "native_store" or "native_load") .. suffix
+end
+
+local function slotAccess(access: any, write: boolean): string
+    need((access.write == true) == write, "a slot access against its contract")
+    local key = tostring(access.class) .. " " .. tostring(access.kind)
+
+    return (write and "slots_write" or "slots_read") .. need(SLOT_ACCESS[key], "slot access " .. key)
+end
+
+-- A slot's symbol: the bytes from the window to the slot its field names.
+local function slotHole(class: string, field: string): string
+    return "NUPP_HOLE_SLOT_" .. class:upper() .. "_" .. field:upper()
+end
+
+-- The value of an instruction's field as an operation of the exact kind
+-- `kind`: a byte, `d` signed or `w` whole.
+local function operand(field: string, kind: any): string
+    local hole = "NUPP_HOLE_OPERAND_" .. field:upper()
+    if field == "w" then
+        local word = "NUPP_WORD64(" .. hole .. ")"
+        return kind == "float64" and "native_fromBits(" .. word .. ")" or cast(kind, word)
+    elseif field == "d" then
+        return cast(kind, "(int32_t)NUPP_WORD32(" .. hole .. ")")
+    end
+
+    return cast(kind, "NUPP_BYTE(" .. hole .. ")")
+end
+
+-- A slot's word or register as a value of `kind`.
+local function fromWord(kind: any, word: string): string
+    return kind == "uint64" and word or cast(kind, word)
+end
+
+-- The operations only a stencil's graph has (nupp.core.stencils.specialize),
+-- each of its instruction's operands where the variant puts it.
+local function stencilOperation(op: string, args: {any}, kind: any): string?
+    return switch op do
+        case "StencilOperand" -> operand(args[1], kind)
+        case "StencilConstant" -> cast(
+            kind,
+            "(int64_t)(int32_t)NUPP_WORD32(NUPP_HOLE_CONSTANT_" .. (args[1] as string):upper() .. ")"
+        )
+        case "StencilPC" -> "(void *)(NUPP_WORD64(NUPP_HOLE_PC) + " .. tostring(args[1]) .. ")"
+        case "StencilContext" -> cast(kind, memory(args[2], false) .. "(ctx, " .. tostring(args[1]) .. ")")
+        case "StencilSlotRead" -> do
+            local hole = slotHole(args[1], args[2]) .. ", " .. tostring(args[3])
+            yield args[1] == "f" and "NUPP_SLOT_FLOAT(" .. hole .. ")"
+                or fromWord(kind, "NUPP_SLOT_WORD(" .. hole .. ")")
+        end
+        case "StencilSlotWrite" -> do
+            local hole = slotHole(args[1], args[2]) .. ", " .. tostring(args[3])
+            yield args[1] == "f" and "NUPP_SET_SLOT_FLOAT(" .. hole .. ", " .. value(args[4]) .. ")"
+                or "NUPP_SET_SLOT_WORD(" .. hole .. ", (uint64_t)" .. value(args[4]) .. ")"
+        end
+        case "StencilCacheRead" -> args[1]:sub(1, 1) == "f" and args[1] or fromWord(kind, args[1])
+        case "StencilCacheWrite" -> args[
+            1
+        ] .. " = " .. (args[1]:sub(1, 1) == "f" and "" or "(uint64_t)") .. value(args[2])
+        else -> nil
+    end
+end
+
+-- One operation as a C expression of the exact kind `kind`.
+local function expression(op: string, args: {any}, kind: any): string
+    local wraps = WRAPPING[op]
+    if wraps ~= nil then
+        local left, right = value(args[1]), value(args[2])
+        if kind == "int64" then
+            return cast(kind, "(" .. binary(cast("uint64", left), wraps, cast("uint64", right)) .. ")")
+        end
+
+        return binary(left, wraps, right)
+    end
+    local arithmetic = BINARY[op]
+    if arithmetic ~= nil then
+        return binary(value(args[1]), arithmetic, value(args[2]))
+    end
+    local unary = UNARY[op]
+    if unary ~= nil then
+        return call(unary, {args[1]})
+    end
+
+    return switch op do
+        case "NativeConstant" -> integer(args[1], kind)
+        case "NativeBoolean" -> args[1] and "true" or "false"
+        case "NativeAddress" -> "(uint64_t)(uintptr_t)" .. value(args[1])
+        case "NativePointer" -> "(void *)(uintptr_t)" .. value(args[1])
+        case "NativeWordCast" -> cast(kind, value(args[1]))
+        case "NativeAsWord" -> cast("uint64", value(args[1]))
+        case "IShl" -> shift(args, kind, "<<")
+        case "IShrU" -> shift(args, kind, ">>")
+        case "NativeICmp", "NativeFCmp" -> compare(args)
+        case "NativeSelect" -> value(args[1]) .. " ? " .. value(args[2]) .. " : " .. value(args[3])
+        case "ProgramLoad" -> call(need(PROGRAM_READER[args[3].kind], "program load of " .. tostring(args[3].kind)), {
+            args[1],
+            args[2]
+        })
+        case "FrameSlotRead" -> call(slotAccess(args[4], false), {args[1], args[2], args[3]})
+        case "FrameSlotWrite" -> call(slotAccess(args[5], true), {args[1], args[2], args[3], args[4]})
+        case "PointerOffset" -> "(void *)((uint8_t *)" .. value(args[1]) .. " + " .. value(args[2]) .. ")"
+        case "INot" -> cast(kind, "~" .. cast("uint64", value(args[1])))
+        case "FNeg" -> "-" .. value(args[1])
+        case "NativeIntToFloat" -> cast("float64", value(args[1]))
+        case "NativeFloatToInt" -> call(kind == "uint64" and "native_unsignedInt" or "native_toInt", {args[1]})
+        case "NativeLoad" -> call(memory(args[3], false), {args[1], args[2]})
+        case "NativeStore" -> call(memory(args[4], true), {args[1], args[2], args[3]})
+        case "NativeVLoad" -> "*(const nupp_int64x2 *)((const uint8_t *)" .. value(
+            args[1]
+        ) .. " + " .. value(args[2]) .. ")"
+        case "NativeVSplat" -> do
+            local lane = integer(args[1], "uint64")
+            yield "(nupp_int64x2){" .. lane .. ", " .. lane .. "}"
+        end
+        case "NativeVBinary" -> do
+            need(args[3] == "add", "vector operation " .. tostring(args[3]))
+            yield binary(value(args[1]), "+", value(args[2]))
+        end
+        case "NativeVReduceI" -> do
+            need(args[2] == "add", "vector reduction " .. tostring(args[2]))
+            local vector = value(args[1])
+            yield cast(kind, "(" .. vector .. "[0] + " .. vector .. "[1])")
+        end
+        case "NativeLeafCall", "NativeHelperCall" -> call(calleeName(args[1]), args, 2)
+        else -> need(stencilOperation(op, args, kind), "operation " .. op)
+    end
+end
+
+-- An edge's arguments, saved before the first assignment so that a parameter
+-- one assignment writes is not read by a later one, and its jump.
+local function appendEdge(out: {string}, graph: any, edge: any, indent: string): nil
+    if #edge.args > 0 then
+        local params = graph.blocks[edge.target].params
+        out[#out + 1] = indent .. "{"
+        for index, id in ipairs(edge.args) do
+            out[
+                #out + 1
+            ] = ("%s  %s t%d = %s;"):format(indent, ctype(graph.exactTypes[params[index]]), index, value(id))
+        end
+        for index in ipairs(edge.args) do
+            out[#out + 1] = ("%s  %s = t%d;"):format(indent, value(params[index]), index)
+        end
+        out[#out + 1] = indent .. "}"
+    end
+    out[#out + 1] = indent .. "goto b" .. tostring(edge.target) .. ";"
+end
+
+-- The prototype of each function `graph` calls, in the order first called.
+-- `linked` names each by its place in the runtime, so an object's symbol for
+-- it says which function that is.
+local function appendPrototypes(out: {string}, graph: any, linked: boolean): nil
+    local declared: {[string]: boolean} = {}
+    for _, block in ipairs(graph.blocks) do
+        for index, op in ipairs(block.op) do
+            if op == "NativeLeafCall" or linked and op == "NativeHelperCall" then
+                local declaration = block.args[index][1]
+                local name = calleeName(declaration)
+                if not declared[name] then
+                    declared[name] = true
+                    local params: {string} = {}
+                    for at, kind in ipairs(declaration.params) do
+                        params[at] = ctype(kind)
+                    end
+                    local result = declaration.result == "nil" and "void" or ctype(declaration.result)
+                    local label = linked and " __asm__(\"" .. declaration.moduleName .. "." .. declaration.name .. "\")"
+                        or ""
+                    out[
+                        #out + 1
+                    ] = (
+                        "%s %s (%s)%s;"
+                    ):format(result, name, #params == 0 and "void" or table.concat(params, ", "), label)
+                end
+            end
+        end
+    end
+end
+
+local function appendVectorType(out: {string}, graph: any): nil
+    for _, kind in pairs(graph.exactTypes) do
+        if kind == "int64x2" then
+            out[#out + 1] = VECTOR_TYPE
+            return
+        end
+    end
+end
+
+-- Writes `blocks` of `graph` as a function's body: every value declared
+-- before the first label, then each block, its label only where an edge
+-- reaches it, its operations, and what `terminate` makes of its terminator.
+local function appendBlocks(
+    out: {string},
+    graph: any,
+    blocks: {any},
+    parameters: integer,
+    entry: (function(): nil)?,
+    terminate: function(any): nil
+): nil
+    local declared: {[integer]: boolean} = {[0] = true}
+    for id = 1, parameters do
+        declared[id] = true
+    end
+
+    local function declare(id: integer): nil
+        if not declared[id] then
+            declared[id] = true
+            out[#out + 1] = ("  %s %s __attribute__((unused));"):format(ctype(graph.exactTypes[id]), value(id))
+        end
+    end
+
+    local targets: {[integer]: boolean} = {}
+    for _, block in ipairs(blocks) do
+        for _, id in ipairs(block.params) do
+            declare(id)
+        end
+        for index = 1, #block.op do
+            declare(block.dst[index])
+        end
+        for _, edge in ipairs(need(block.term, "an open block").edges or {}) do
+            targets[edge.target] = true
+        end
+    end
+    if entry ~= nil then
+        entry()
+    end
+    for _, block in ipairs(blocks) do
+        if targets[block.id] then
+            out[#out + 1] = "b" .. tostring(block.id) .. ":;"
+        end
+        for index, op in ipairs(block.op) do
+            local id = block.dst[index]
+            local assignment = id == 0 and "" or value(id) .. " = "
+            out[#out + 1] = "  " .. assignment .. expression(op, block.args[index], graph.exactTypes[id]) .. ";"
+        end
+        terminate(block.term)
+    end
+    out[#out + 1] = "}"
+end
+
+--- The C definition of handler graph `graph` as function `name`, after a
+--- prototype of each function it calls. It needs nuppcore.h, and its dispatch
+--- the context's dispatch table.
+--- @raises string when the graph holds an operation it has no C for
+export function emit(graph: any, name: string): string
+    local abi = graph.native
+    need(abi and abi.abi == "handler" and #abi.params == 6, "a handler graph is required")
+    local out: {string} = {}
+    appendVectorType(out, graph)
+    appendPrototypes(out, graph, false)
+    local params: {string} = {}
+    for id = 1, #abi.params do
+        params[id] = "void *" .. value(id)
+    end
+    out[#out + 1] = ("NUPP_HANDLER uint64_t %s (%s) {"):format(name, table.concat(params, ", "))
+    for id = 1, #abi.params do
+        out[#out + 1] = "  (void)" .. value(id) .. ";"
+    end
+    appendBlocks(out, graph, graph.blocks, #abi.params, nil, function(term: any): nil
+        local kind = term.kind
+        if kind == "dispatch" or kind == "enter" then
+            local macro = kind == "dispatch" and "NUPP_DISPATCH" or "NUPP_ENTER"
+            out[#out + 1] = "  NUPP_MUSTTAIL return " .. call(macro, term.args) .. ";"
+        elseif kind == "return" then
+            out[#out + 1] = "  return " .. value(term.value) .. ";"
+        elseif kind == "nativeFail" then
+            out[#out + 1] = "  return 0;"
+        elseif kind == "jump" then
+            appendEdge(out, graph, term.edges[1], "  ")
+        elseif kind == "branch" then
+            out[#out + 1] = "  if (" .. value(term.value) .. ") {"
+            appendEdge(out, graph, term.edges[1], "    ")
+            out[#out + 1] = "  }"
+            appendEdge(out, graph, term.edges[2], "  ")
+        else
+            need(false, "terminator " .. tostring(kind))
+        end
+    end)
+
+    return table.concat(out, "\n") .. "\n"
+end
+
+-- The handler's six arguments as a stencil has them: the program counter and
+-- the integer and float windows are holes.
+local function appendArguments(out: {string}): nil
+    out[#out + 1] = "  void *v1 __attribute__((unused)) = (void *)NUPP_WORD64(NUPP_HOLE_PC);"
+    out[#out + 1] = "  void *v2 __attribute__((unused)) = regs;"
+    out[#out + 1] = "  void *v3 __attribute__((unused)) = (uint8_t *)regs + NUPP_WORD32(NUPP_HOLE_INTEGERS);"
+    out[#out + 1] = "  void *v4 __attribute__((unused)) = (uint8_t *)regs + NUPP_WORD32(NUPP_HOLE_FLOATS);"
+    out[#out + 1] = "  void *v5 __attribute__((unused)) = ctx;"
+    out[#out + 1] = "  void *v6 __attribute__((unused)) = frame;"
+end
+
+-- The tail call of `callee` with the registers as they are.
+local function transfer(callee: string): string
+    return "NUPP_MUSTTAIL return " .. callee .. "(NUPP_STENCIL_ARGS);"
+end
+
+-- Leaves a stencil: the window, context and frame the handler dispatched
+-- with, then its continuation.
+local function appendContinuation(out: {string}, stencil: any, term: any, written: {[string]: boolean}): nil
+    local args = term.args
+    if args[6] ~= 6 then
+        out[#out + 1] = "  frame = " .. value(args[6]) .. ";"
+    end
+    if args[2] ~= 2 then
+        out[#out + 1] = "  regs = " .. value(args[2]) .. ";"
+    end
+    if args[5] ~= 5 then
+        out[#out + 1] = "  ctx = " .. value(args[5]) .. ";"
+    end
+    if term.to == "EXIT" then
+        out[#out + 1] = "  i0 = (uint64_t)" .. value(args[1]) .. ";"
+        out[#out + 1] = "  i1 = (uint64_t)" .. value(args[3]) .. ";"
+        out[#out + 1] = "  i2 = (uint64_t)" .. value(args[4]) .. ";"
+        written = {i0 = true, i1 = true, i2 = true}
+    end
+    if stencil.clobbers or term.to == "EXIT" then
+        for _, register in ipairs(CACHE) do
+            if not written[register] then
+                local class = register:sub(1, 1) == "f" and "FLOAT" or "WORD"
+                out[#out + 1] = "  NUPP_CLOBBER_" .. class .. "(" .. register .. ");"
+            end
+        end
+    end
+    out[#out + 1] = "  " .. transfer("NUPP_HOLE_" .. term.to)
+end
+
+-- The tail call of failure path `cold` along `edge`, whose arguments cross in
+-- the registers specialize gave them.
+local function appendColdEdge(out: {string}, name: string, cold: any, edge: any, indent: string): nil
+    for index, carrier in ipairs(cold.carriers) do
+        if carrier.register ~= nil then
+            local from = carrier.register:sub(1, 1) == "f" and "" or "(uint64_t)"
+            out[
+                #out + 1
+            ] = (
+                "%s%s t%d = %s%s;"
+            ):format(indent, from == "" and "double" or "uint64_t", index, from, value(edge.args[index]))
+        end
+    end
+    for index, carrier in ipairs(cold.carriers) do
+        if carrier.register ~= nil then
+            out[#out + 1] = ("%s%s = t%d;"):format(indent, carrier.register, index)
+        end
+    end
+    out[#out + 1] = indent .. transfer(name .. "_cold" .. tostring(edge.target))
+end
+
+local function appendStencilEdge(out: {string}, name: string, stencil: any, edge: any, indent: string): nil
+    local cold = stencil.cold[edge.target]
+    if cold ~= nil then
+        appendColdEdge(out, name, cold, edge, indent)
+    else
+        appendEdge(out, stencil.graph, edge, indent)
+    end
+end
+
+-- One function of a stencil: `blocks` with their terminators as the stencil's
+-- exits, `entry` writing what a failure path's parameters start as.
+local function appendStencilBlocks(
+    out: {string},
+    name: string,
+    stencil: any,
+    blocks: {any},
+    entry: (function(): nil)?
+): nil
+    local written: {[string]: boolean} = {}
+    for _, block in ipairs(blocks) do
+        for index, op in ipairs(block.op) do
+            if op == "StencilCacheWrite" then
+                written[block.args[index][1]] = true
+            end
+        end
+    end
+    appendBlocks(out, stencil.graph, blocks, 6, entry, function(term: any): nil
+        local kind = term.kind
+        if kind == "continue" then
+            appendContinuation(out, stencil, term, written)
+        elseif kind == "return" then
+            out[#out + 1] = "  return " .. value(term.value) .. ";"
+        elseif kind == "nativeFail" then
+            out[#out + 1] = "  return 0;"
+        elseif kind == "jump" then
+            appendStencilEdge(out, name, stencil, term.edges[1], "  ")
+        elseif kind == "branch" then
+            local condition = value(term.value)
+            if term.likely ~= nil then
+                condition = "__builtin_expect(" .. condition .. ", " .. (term.likely and "1" or "0") .. ")"
+            end
+            out[#out + 1] = "  if (" .. condition .. ") {"
+            appendStencilEdge(out, name, stencil, term.edges[1], "    ")
+            out[#out + 1] = "  }"
+            out[#out + 1] = "  {"
+            appendStencilEdge(out, name, stencil, term.edges[2], "    ")
+            out[#out + 1] = "  }"
+        else
+            need(false, "stencil terminator " .. tostring(kind))
+        end
+    end)
+end
+
+--- The C of `stencil` (nupp.core.stencils.specialize) as function `name`,
+--- its failure paths before it as `name_coldN`, each after a prototype of
+--- each runtime function it calls. It needs nuppstencil.h.
+--- @raises string when the graph holds an operation it has no C for
+export function stencil(stencil: any, name: string): string
+    local graph = stencil.graph
+    local out: {string} = {}
+    appendVectorType(out, graph)
+    appendPrototypes(out, graph, true)
+    for _, block in ipairs(graph.blocks) do
+        local cold = stencil.cold[block.id]
+        if cold ~= nil then
+            out[#out + 1] = "NUPP_STENCIL_COLD " .. name .. "_cold" .. tostring(block.id) .. " (NUPP_STENCIL_PARAMS) {"
+            appendArguments(out)
+            appendStencilBlocks(out, name, stencil, cold.blocks, function(): nil
+                for index, carrier in ipairs(cold.carriers) do
+                    local param = block.params[index]
+                    local kind = graph.exactTypes[param]
+                    local from = carrier.register ~= nil
+                        and (carrier.register:sub(1, 1) == "f" and carrier.register or cast(kind, carrier.register))
+                        or expression(carrier.op, carrier.args, kind)
+                    out[#out + 1] = "  " .. value(param) .. " = " .. from .. ";"
+                end
+            end)
+        end
+    end
+    out[#out + 1] = "NUPP_STENCIL " .. name .. " (NUPP_STENCIL_PARAMS) {"
+    appendArguments(out)
+    appendStencilBlocks(out, name, stencil, stencil.hot, nil)
+
+    return table.concat(out, "\n") .. "\n"
+end

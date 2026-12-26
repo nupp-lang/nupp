@@ -111,8 +111,7 @@ The owned backend, `src/nupp/compiler/s0/`, is 11,636 lines: x86-64 encoders
 and relocations (`x64code.nupp`'s `Relocation`), arm64 encoders
 (`arm64.nupp`, `arm64target.nupp`), and `nativegraph.nupp`, which lowers a
 graph. It reads no object file. The clang comparison renders a handler graph
-to C with [`tests/compiler/pe/graphc.lua`](../../../tests/compiler/pe/graphc.lua),
-309 lines, against the ABI in `native/corec/nuppcore.h`, which already uses
+to C with `tests/compiler/pe/graphc.lua`, 309 lines, against the ABI in `native/corec/nuppcore.h`, which already uses
 `preserve_none` and `musttail`. `scripts/toolchain.pins` pins clang at
 `BACKEND_CLANG_VERSION=23.1.1`.
 
@@ -142,15 +141,24 @@ static operand at run time is refused with the handler's position.
 
 The result is one graph per variant. The renderer writes it as one C function
 with the stencil convention's signature. A hole is an `extern` symbol whose
-address is the patched value, `NUPP_HOLE_OPERAND0` and the like, and the
-continuation is a `musttail` call to `NUPP_HOLE_NEXT`. A conditional branch
-has `NUPP_HOLE_TARGET` as well. The renderer is a port of `graphc.lua` into
-`src/nupp/core/stencils/render.nupp`, and the clang comparison is moved onto
-it, so the comparison and the stencils read the same C. `graphc.lua` is then
-deleted.
+address is the patched value: a frame slot's offset, `NUPP_HOLE_SLOT_I_A` and
+the like, an operand's value, a constant, or the instruction's address. The
+continuation is a `musttail` call to `NUPP_HOLE_NEXT`, a jump goes to
+`NUPP_HOLE_TARGET`, and a handler that enters another function, returns or
+fails goes to `NUPP_HOLE_EXIT` with the program counter and the integer and
+float windows in its first three integer arguments.
+`native/corec/nuppstencil.h` declares the holes and the accesses through them.
+`src/nupp/core/stencils/render.nupp` renders the clang comparison's graphs as
+well, so the comparison and the stencils read the same C.
 
-Clang compiles every variant of an architecture into one relocatable ELF
-object with `-O2 -fno-asynchronous-unwind-tables -fno-stack-protector`, a
+Blocks that only lead to a failure are rendered as a second function of the
+stencil, so the code that continues ends with the jump to its successor.
+
+Clang compiles every variant of an architecture to assembly. Clang emits a
+conditional tail call as a branch over a jump, so `layout.nupp` threads each
+branch to where it ends up, drops the jumps nothing reaches and puts the block
+that goes on to the next instruction last. The assembler then writes one
+relocatable ELF object. The flags are `-O2 -fno-asynchronous-unwind-tables -fno-stack-protector`, a
 code model that makes every hole a relocation, and `-ffixed-x18` on arm64,
 which Darwin and Windows reserve. ELF serves every operating system because a
 stencil's bytes only call the shims and patched addresses, never the
@@ -161,19 +169,24 @@ to `NUPP_HOLE_NEXT` is recorded as elidable, so a stencil followed by its
 successor falls through.
 
 `nupp task stencils` runs the generator with the pinned clang and writes the
-two tables. Tables are checked in, as the compiler's opcode table is, because
+two tables, each with a digest of the C it was made from. Tables are checked
+in, as the compiler's opcode table is, because
 the pinned seed builds the compiler from its sources alone (R12) and because a
 build host need not have clang. `stencilstest` regenerates them and compares
-bytes when the pinned clang is on `PATH`, and the CI job that runs the clang
-comparison runs it.
+bytes when the pinned clang is on `PATH` or named by `CLANG`. Without it the
+suite still renders the C and compares its digest, so a table left behind by a
+handler change fails on every host.
 
 ### Register convention and variants
 
-Every stencil takes the same arguments under `preserve_none`: the frame base,
-the execution context, four integer or reference cache registers and two
-float cache registers. Clang assigns them to registers, so the convention is
+Every stencil takes the same arguments under `preserve_none`: the frame, its
+first value slot, the execution context, four integer or reference cache
+registers and two float cache registers. The integer and float slots follow the
+value slots in a frame, so the first value slot's address reaches every slot
+but a vector's, which the frame points at. Clang assigns them to registers, so the convention is
 the argument order, and the stencil tables record which machine register
-each landed in for the debugger and the shims.
+each landed in for the debugger and the shims. A stencil that calls the runtime
+does not keep its cache registers, and its table entry says so.
 
 The stitcher walks a function once and keeps a cache map from slot to
 register. An instruction whose operands are cached, or constants, takes the
@@ -376,7 +389,7 @@ graph TD
     - In-process tests read checked-in x86-64 and arm64 fixture objects into code bytes and holes, record elidable trailing jumps, and refuse an object with an unlisted relocation type.
   - [ ] `stencil-tables` Write the stencil tables with the pinned clang (R1, R2)
     - `nupp task stencils` writes `src/nupp/core/stencils/tables/arm64.nupp` and `x64.nupp`, and running it twice gives byte-identical files.
-    - `stencilstest` regenerates both tables with the pinned clang and fails on any byte that differs, and the CI job that runs the clang comparison runs it.
+    - `stencilstest` regenerates both tables with the pinned clang and fails on any byte that differs, and without that clang compares each table's digest with the C the handlers render to.
 - [ ] `stencil-run` Run code loaded at run time on stitched code (**PHASE**)
   - [ ] `stencil-stitcher` Stitch a function from its stencils (R3, R4)
     - An in-process test stitches a summing loop and finds no frame load or store between its add and compare stencils, a fall-through with no jump, and a flushed entry at every block entry, call and safepoint in its position map.

@@ -101,7 +101,7 @@ counts unless `NUPP_CORE_JIT=1`.
 Generated C (`compiler/cemit/`, `nupp __core-c`, `scripts/core-c`) still
 builds the runtime on every target, and the owned backend's code is held to
 `clang -O2` on the same graph through `clang-comparison`'s C rendering
-(`tests/compiler/pe/graphc.lua`), recorded under
+(`src/nupp/core/stencils/render.nupp`), recorded under
 [`docs/evidence/backend-quality/`](../../../docs/evidence/backend-quality/README.md).
 
 The [core interpreter](core-interpreter.md#design) and the stencil tier

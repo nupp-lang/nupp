@@ -69,7 +69,7 @@ code with `x64.place` or arm64 `BL` veneers. `core/x64runtime.nupp`,
 
 [`docs/evidence/backend-quality/`](../../../docs/evidence/backend-quality/README.md)
 records both targets against Clang 23.1.1 at `-O2` through the C rendering
-in `tests/compiler/pe/graphc.lua`, and `BACKEND_CLANG_VERSION` in
+in `src/nupp/core/stencils/render.nupp`, and `BACKEND_CLANG_VERSION` in
 `scripts/toolchain.pins` pins the version.
 
 ### The record

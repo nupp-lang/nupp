@@ -1,0 +1,228 @@
+--[[
+The text of a stencil table, as the generator writes it into
+nupp.core.stencils.tables and the stitcher reads it: a line for each thing,
+its first word saying what. The header names the machine, the clang that
+compiled the stencils, the digest of the C it compiled and the register of
+each argument. Then, for each stencil:
+
+    stencil OPCODE VARIANT [falls] [clobbers]
+    code HEX
+    hole OFFSET KIND SYMBOL ADDEND
+    data HEX
+    cold NAME
+
+`falls` marks code that ends with the jump to the next stencil, which goes
+when that stencil follows, and `clobbers` one that calls the runtime and
+continues, leaving no cache register but the one it defines. `code`, `hole`
+and `data` after a `cold` line are that failure path's, whose code goes out of
+line; a hole names it by NAME.
+]]
+module nupp.core.stencils.format
+
+const {type Hole} = require("nupp.core.stencils.elf")
+
+--- The version of the text.
+export const VERSION: integer = 1
+
+--- Code, its holes and the constants it reads.
+export type Piece = {
+    name: string,
+    code: string,
+    holes: {Hole},
+    data: string
+}
+
+--- One stencil: its code, and its failure paths.
+export type Stencil = {
+    opcode: string,
+    variant: string,
+    falls: boolean,
+    clobbers: boolean,
+    main: Piece,
+    cold: {Piece}
+}
+
+--- One machine's stencils.
+export type Table = {
+    machine: string,
+    clang: string,
+    source: string,
+    registers: {[string]: string},
+    stencils: {Stencil},
+
+    --- Each stencil by `OPCODE VARIANT`.
+    byName: {[string]: Stencil}
+}
+
+-- The code bytes one line holds.
+const LINE_BYTES: integer = 48
+
+local function hex(out: {string}, word: string, bytes: string): nil
+    for at = 1, #bytes, LINE_BYTES do
+        local digits = bytes:sub(at, at + LINE_BYTES - 1):gsub(".", function(char: string): string
+            return ("%02x"):format(char:byte())
+        end)
+        out[#out + 1] = word .. " " .. digits
+    end
+end
+
+local function unhex(digits: string): string
+    return (digits:gsub("%x%x", function(pair: string): string
+        return string.char(tonumber(pair, 16) as integer)
+    end))
+end
+
+local function appendPiece(out: {string}, piece: Piece): nil
+    hex(out, "code", piece.code)
+    for _, hole in ipairs(piece.holes) do
+        out[#out + 1] = ("hole %d %s %s %d"):format(hole.offset, hole.kind, hole.to, hole.addend)
+    end
+    hex(out, "data", piece.data)
+end
+
+--- The text of `contents`, its registers in the order of `arguments`.
+export function encode(contents: Table, arguments: {string}): string
+    local out: {
+        string
+    } = {
+        "format " .. tostring(VERSION),
+        "machine " .. contents.machine,
+        "clang " .. contents.clang,
+        "source " .. contents.source
+    }
+    for _, name in ipairs(arguments) do
+        out[#out + 1] = "register " .. name .. " " .. (contents.registers[name] as string)
+    end
+    for _, stencil in ipairs(contents.stencils) do
+        out[
+            #out + 1
+        ] = "stencil " .. stencil.opcode .. " " .. stencil.variant .. (
+            stencil.falls and " falls" or ""
+        ) .. (stencil.clobbers and " clobbers" or "")
+        appendPiece(out, stencil.main)
+        for _, cold in ipairs(stencil.cold) do
+            out[#out + 1] = "cold " .. cold.name
+            appendPiece(out, cold)
+        end
+    end
+
+    return table.concat(out, "\n") .. "\n"
+end
+
+--- Reads what `encode` wrote.
+--- @raises string at the line that is not of this version's text
+export function decode(text: string): Table
+    local out: Table = {machine = "", clang = "", source = "", registers = {}, stencils = {}, byName = {}}
+    local stencil: Stencil? = nil
+    local piece: Piece? = nil
+    local number = 0
+
+    local function malformed(): never
+        error("stencil table:" .. tostring(number) .. ": malformed", 0)
+    end
+
+    local function current(): Piece
+        if piece == nil then
+            malformed()
+        end
+
+        return piece as Piece
+    end
+
+    for line in text:gmatch("[^\n]+") do
+        number += 1
+        local word, rest = line:match("^(%l+) (.*)$")
+        if word == nil then
+            malformed()
+        end
+        local _ = switch word do
+            case "format" -> do
+                if rest ~= tostring(VERSION) then
+                    malformed()
+                end
+                yield nil
+            end
+            case "machine" -> do
+                out.machine = rest as string
+                yield nil
+            end
+            case "clang" -> do
+                out.clang = rest as string
+                yield nil
+            end
+            case "source" -> do
+                out.source = rest as string
+                yield nil
+            end
+            case "register" -> do
+                local name, register = (rest as string):match("^(%w+) (%w+)$")
+                if name == nil then
+                    malformed()
+                end
+                out.registers[name as string] = register as string
+                yield nil
+            end
+            case "stencil" -> do
+                local opcode, variant, flags = (rest as string):match("^(%S+) (%S+)(.*)$")
+                if opcode == nil then
+                    malformed()
+                end
+                local main: Piece = {name = "main", code = "", holes = {}, data = ""}
+                local entry: Stencil = {
+                    opcode = opcode as string,
+                    variant = variant as string,
+                    falls = (flags as string):find(" falls", 1, true) ~= nil,
+                    clobbers = (flags as string):find(" clobbers", 1, true) ~= nil,
+                    main = main,
+                    cold = {}
+                }
+                stencil, piece = entry, main
+                out.stencils[#out.stencils + 1] = entry
+                out.byName[entry.opcode .. " " .. entry.variant] = entry
+                yield nil
+            end
+            case "cold" -> do
+                if stencil == nil then
+                    malformed()
+                end
+                local cold: Piece = {name = rest as string, code = "", holes = {}, data = ""}
+                local paths = (stencil as Stencil).cold
+                paths[#paths + 1] = cold
+                piece = cold
+                yield nil
+            end
+            case "code" -> do
+                local held = current()
+                held.code = held.code .. unhex(rest as string)
+                yield nil
+            end
+            case "data" -> do
+                local held = current()
+                held.data = held.data .. unhex(rest as string)
+                yield nil
+            end
+            case "hole" -> do
+                local offset, kind, to, addend = (rest as string):match("^(%d+) (%w+) (%S+) (%-?%d+)$")
+                if offset == nil then
+                    malformed()
+                end
+                local holes = current().holes
+                holes[
+                    #holes + 1
+                ] = {
+                    offset = math.tointeger(tonumber(offset)) as integer,
+                    kind = kind as string,
+                    to = to as string,
+                    addend = math.tointeger(tonumber(addend)) as integer
+                }
+                yield nil
+            end
+            else -> do
+                malformed()
+                yield nil
+            end
+        end
+    end
+
+    return out
+end

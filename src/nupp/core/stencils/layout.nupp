@@ -1,0 +1,259 @@
+--[[
+Lays out the assembly clang writes of the stencils so that each ends with the
+jump to the next stencil, which the stitcher leaves out when that stencil
+follows. Clang keeps a jump to another function in a block of its own, after
+the code that continues, so:
+
+- a branch to a block that only jumps elsewhere goes there itself, and the
+  block goes when nothing else reaches it;
+- where the code ends by branching to the next stencil and jumping elsewhere,
+  the branch is inverted and the two change places;
+- otherwise a block that ends with the jump to the next stencil goes last,
+  when it is not the one the function starts with.
+
+This is done to the text rather than to the object, where a branch's length
+depends on its distance. Nothing but branches and the order of blocks changes.
+]]
+module nupp.core.stencils.layout
+
+--- The symbol of the next stencil.
+export const NEXT = "NUPP_HOLE_NEXT"
+
+-- Each machine's unconditional jump, and each condition by its inverse.
+const JUMP: {[string]: string} = {arm64 = "b", x64 = "jmp"}
+const INVERSE: {
+    [string]: string
+} = {
+    ["b.eq"] = "b.ne",
+    ["b.ge"] = "b.lt",
+    ["b.gt"] = "b.le",
+    ["b.hi"] = "b.ls",
+    ["b.hs"] = "b.lo",
+    ["b.mi"] = "b.pl",
+    ["b.vs"] = "b.vc",
+    cbz = "cbnz",
+    ja = "jbe",
+    jae = "jb",
+    je = "jne",
+    jg = "jle",
+    jge = "jl",
+    jo = "jno",
+    jp = "jnp",
+    js = "jns",
+    tbz = "tbnz"
+}
+
+local inverse: {[string]: string} = {}
+for name, other in pairs(INVERSE) do
+    inverse[name], inverse[other] = other, name
+end
+
+-- One line that is an instruction: its name, what comes before its last
+-- operand, and that operand, without the comment clang ends some with.
+local function instruction(line: string): (string?, string, string)
+    local text = line:gsub("%s+# .*$", ""):gsub("%s*//.*$", "")
+    local name, rest = text:match("^\t([%l][%w%.]*)%s*(.-)%s*$")
+    if name == nil then
+        return nil, "", ""
+    end
+    local before, last = (rest as string):match("^(.*,%s*)([^,%s]+)$")
+    if before == nil then
+        return name, "", rest as string
+    end
+
+    return name, before as string, last as string
+end
+
+local function labelOf(line: string): string?
+    return line:match("^(%.LBB[%w_]+):")
+end
+
+-- Whether nothing runs past an instruction named `name`.
+local function ends(machine: string, name: string): boolean
+    return name == JUMP[machine] or name == "ret" or name == "retq"
+end
+
+-- A run of lines that ends where nothing runs past, or with the function.
+local type Chunk = {string}
+
+local function chunksOf(machine: string, lines: {string}): {Chunk}
+    local out: {Chunk} = {{}}
+    for _, line in ipairs(lines) do
+        local chunk = out[#out] as Chunk
+        chunk[#chunk + 1] = line
+        local name = instruction(line)
+        if name ~= nil and ends(machine, name) then
+            out[#out + 1] = {}
+        end
+    end
+    if #(out[#out] as Chunk) == 0 then
+        table.remove(out)
+    end
+
+    return out
+end
+
+-- Where each label that starts a block which only jumps elsewhere leads.
+local function through(machine: string, lines: {string}): {[string]: string}
+    local out: {[string]: string} = {}
+    local open: {string} = {}
+    for _, line in ipairs(lines) do
+        local label = labelOf(line)
+        if label ~= nil then
+            open[#open + 1] = label
+        else
+            local name, _, target = instruction(line)
+            if name ~= nil then
+                if name == JUMP[machine] and target:sub(1, 2) ~= ".L" then
+                    for _, held in ipairs(open) do
+                        out[held] = target
+                    end
+                end
+                open = {}
+            end
+        end
+    end
+
+    return out
+end
+
+-- Whether `chunk` is a jump alone.
+local function onlyJumps(machine: string, chunk: Chunk): boolean
+    local count = 0
+    for _, line in ipairs(chunk) do
+        local name = instruction(line)
+        if name ~= nil then
+            count += 1
+            if name ~= JUMP[machine] then
+                return false
+            end
+        end
+    end
+
+    return count == 1
+end
+
+-- The last instruction of `lines` and its index.
+local function lastInstruction(lines: {string}, before: integer): (integer?, string?, string, string)
+    for index = before, 1, -1 do
+        local name, operands, target = instruction(lines[index] as string)
+        if name ~= nil then
+            return index, name, operands, target
+        end
+    end
+
+    return nil, nil, "", ""
+end
+
+-- Whether `chunk` ends with the jump to the next stencil.
+local function continues(machine: string, chunk: Chunk): boolean
+    local _, name, _, target = lastInstruction(chunk, #chunk)
+    return name == JUMP[machine] and target == NEXT
+end
+
+-- Inverts a branch to the next stencil before a last jump elsewhere.
+local function invertLast(machine: string, chunk: Chunk): nil
+    local jump, name, _, target = lastInstruction(chunk, #chunk)
+    if jump == nil or name ~= JUMP[machine] or target == NEXT then
+        return
+    end
+    for index = jump - 1, 1, -1 do
+        if labelOf(chunk[index] as string) ~= nil then
+            return
+        end
+        local condition, operands, to = instruction(chunk[index] as string)
+        if condition ~= nil then
+            local other = inverse[condition]
+            if other ~= nil and to == NEXT then
+                chunk[index] = "\t" .. other .. "\t" .. operands .. target
+                chunk[jump] = "\t" .. (JUMP[machine] as string) .. "\t" .. NEXT
+            end
+            return
+        end
+    end
+end
+
+-- One function's lines, from its label to its end.
+local function layFunction(machine: string, lines: {string}): {string}
+    local leads = through(machine, lines)
+    for index, line in ipairs(lines) do
+        local name, operands, target = instruction(line)
+        if name ~= nil and leads[target] ~= nil and (inverse[name] ~= nil or name == JUMP[machine]) then
+            lines[index] = "\t" .. name .. "\t" .. operands .. (leads[target] as string)
+        end
+    end
+    local used: {[string]: boolean} = {}
+    for _, line in ipairs(lines) do
+        if labelOf(line) == nil then
+            for label in line:gmatch("%.LBB[%w_]+") do
+                used[label] = true
+            end
+        end
+    end
+    local kept: {Chunk} = {}
+    for index, chunk in ipairs(chunksOf(machine, lines)) do
+        local reached = index == 1 or not onlyJumps(machine, chunk)
+        for _, line in ipairs(chunk) do
+            local label = labelOf(line)
+            reached = reached or label ~= nil and used[label] == true
+        end
+        if reached then
+            kept[#kept + 1] = chunk
+        end
+    end
+    local last = kept[#kept] as Chunk
+    invertLast(machine, last)
+    if not continues(machine, last) then
+        for index = #kept - 1, 2, -1 do
+            if continues(machine, kept[index] as Chunk) then
+                local moved = table.remove(kept, index) as Chunk
+                kept[#kept + 1] = moved
+                break
+            end
+        end
+    end
+    local out: {string} = {}
+    for _, chunk in ipairs(kept) do
+        for _, line in ipairs(chunk) do
+            out[#out + 1] = line
+        end
+    end
+
+    return out
+end
+
+--- `assembly`, what clang writes for `machine`, with every function laid out.
+export function lay(machine: string, assembly: string): string
+    local out: {string} = {}
+    local body: {string}? = nil
+    for line in assembly:gmatch("([^\n]*)\n") do
+        if line:match("^%.Lfunc_end") ~= nil and body ~= nil then
+            for _, laid in ipairs(layFunction(machine, body as {string})) do
+                out[#out + 1] = laid
+            end
+            body = nil
+        end
+        if body ~= nil then
+            local lines = body as {string}
+            lines[#lines + 1] = line
+        else
+            out[#out + 1] = line
+            if line:match("^[%a_][%w_]*:") ~= nil then
+                body = {}
+            end
+        end
+    end
+
+    return table.concat(out, "\n") .. "\n"
+end
+
+--- Whether `fn`, a function of an object of `machine`
+--- (nupp.core.stencils.elf), ends with the jump to the next stencil.
+export function falls(machine: string, fn: any): boolean
+    local last = fn.holes[#fn.holes]
+    if last == nil or last.to ~= NEXT or last.offset ~= #fn.code - 4 then
+        return false
+    end
+
+    return machine == "arm64" and last.kind == "branch26" or fn.code:byte(#fn.code - 4) == 0xe9
+end

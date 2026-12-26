@@ -1,0 +1,101 @@
+--[[
+The registers the stencil convention puts its arguments in. The convention is
+the order of the arguments (native/corec/nuppstencil.h) and clang picks the
+registers, so each is read from what clang compiles: a probe for each argument
+answers it, and the move into the result register names where it was.
+]]
+module nupp.core.stencils.convention
+
+--- The arguments, in order.
+export const ARGUMENTS: {string} = {"frame", "regs", "ctx", "i0", "i1", "i2", "i3", "f0", "f1"}
+
+const PROBE = "probe_"
+
+-- The low 32 bits of `ret` and of the moves into the result register.
+const X64_RET = "\xc3"
+const ARM64_RET: integer = 0xd65f03c0
+const ARM64_MOVE: integer = 0xaa0003e0
+const ARM64_FLOAT_MOVE: integer = 0x1e604000
+
+const X64_REGISTERS: {
+    [integer]: string
+} = {[0] = "rax", [1] = "rcx", [2] = "rdx", [3] = "rbx", [4] = "rsp", [5] = "rbp", [6] = "rsi", [7] = "rdi"}
+
+--- The probes' C, against nuppstencil.h.
+export function source(): string
+    local out: {string} = {}
+    for _, name in ipairs(ARGUMENTS) do
+        local float = name:sub(1, 1) == "f" and #name == 2
+        out[
+            #out + 1
+        ] = (
+            "NUPP_HANDLER %s %s%s (NUPP_STENCIL_PARAMS) {\n  return %s%s;\n}\n"
+        ):format(float and "double" or "uint64_t", PROBE, name, float and "" or "(uint64_t)", name)
+    end
+
+    return table.concat(out)
+end
+
+local function x64(code: string): string?
+    if code == X64_RET then
+        return "xmm0"
+    end
+    local a, b, c = code:byte(1, 3)
+    if #code ~= 4 or code:sub(4) ~= X64_RET then
+        return nil
+    end
+    if a == 0x0f and b == 0x28 then
+        return "xmm" .. tostring((c as integer) & 7)
+    elseif ((a as integer) & 0xfb) == 0x48 and b == 0x89 and (c as integer) & 0xc7 == 0xc0 then
+        local low = (c as integer) >> 3 & 7
+        return a == 0x4c and "r" .. tostring(8 + low) or X64_REGISTERS[low]
+    end
+
+    return nil
+end
+
+local function arm64(code: string): string?
+    local words: {integer} = {}
+    for at = 1, #code, 4 do
+        local a, b, c, d = code:byte(at, at + 3)
+        words[#words + 1] = (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
+    end
+    if #words == 1 and words[1] == ARM64_RET then
+        return "d0"
+    elseif #words ~= 2 or words[2] ~= ARM64_RET then
+        return nil
+    end
+    local move = words[1] as integer
+    if move & 0xffe0ffff == ARM64_MOVE then
+        return "x" .. tostring(move >> 16 & 31)
+    elseif move & 0xfffffc1f == ARM64_FLOAT_MOVE then
+        return "d" .. tostring(move >> 5 & 31)
+    end
+
+    return nil
+end
+
+--- Whether an object's function `name` is a probe.
+export function isProbe(name: string): boolean
+    return name:sub(1, #PROBE) == PROBE
+end
+
+--- The register of each argument in the object `object`
+--- (nupp.core.stencils.elf) of the probes.
+--- @raises string when a probe is not one move
+export function registers(object: any): {[string]: string}
+    local out: {[string]: string} = {}
+    for _, name in ipairs(ARGUMENTS) do
+        local probe = object.byName[PROBE .. name]
+        if probe == nil then
+            error("stencil convention: no probe of " .. name, 0)
+        end
+        local found = object.machine == "arm64" and arm64(probe.code) or object.machine == "x64" and x64(probe.code)
+        if not found then
+            error("stencil convention: the probe of " .. name .. " is not one move", 0)
+        end
+        out[name] = found as string
+    end
+
+    return out
+end

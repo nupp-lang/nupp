@@ -1,0 +1,331 @@
+--[[
+The generator of the stencil tables (specs/todo/compiler/stencil-tier.md,
+"Generating the stencils"): every typed opcode's handler, derived from the
+family files as the interpreter's is (nupp.compiler.pe.handlers), specialized
+under each of its variants, rendered as C, compiled by the pinned clang into
+one ELF object for each machine and read back as code and holes.
+
+The tables under `nupp/core/stencils/tables/` are checked in, so neither a
+build nor a run of the compiler needs clang. Each names the digest of the C
+its code is of, so a test tells a stale one from a current one on a host
+without clang.
+]]
+module nupp.core.stencils
+
+const convention = require("nupp.core.stencils.convention")
+const elf = require("nupp.core.stencils.elf")
+const format = require("nupp.core.stencils.format")
+const layout = require("nupp.core.stencils.layout")
+const render = require("nupp.core.stencils.render")
+const specialize = require("nupp.core.stencils.specialize")
+const variants = require("nupp.core.stencils.variants")
+const opcodes = require("nupp.core.bytecode.opcodes")
+const arm64 = require("nupp.core.stencils.tables.arm64")
+const x64 = require("nupp.core.stencils.tables.x64")
+local fs = require("nupp.compiler.fs")
+local guestbuild = require("nupp.core.guestbuild")
+local handlers = require("nupp.compiler.pe.handlers")
+local hash = require("nupp.compiler.hash")
+local service = require("nupp.compiler.vm.nativeservice")
+
+const {type Piece} = require("nupp.core.stencils.format")
+const {type Table} = require("nupp.core.stencils.format")
+
+--- The machines there is a table for.
+export const MACHINES: {string} = {"arm64", "x64"}
+
+--- Where the generator compiles, from the repository root.
+export const SCRATCH = "build/stencils"
+
+const HEADERS = {"native/corec/nuppcore.h", "native/corec/nuppstencil.h"}
+const PINS = "scripts/toolchain.pins"
+
+-- What clang compiles a stencil with. The code runs with no unwinder, linker
+-- or C library behind it, and on every system of its machine.
+const FLAGS = {
+    "-std=gnu11",
+    "-O2",
+    "-w",
+    "-ffreestanding",
+    "-ffunction-sections",
+    "-ffp-contract=off",
+    "-fomit-frame-pointer",
+    "-fno-addrsig",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-ident",
+    "-fno-jump-tables",
+    "-fno-pic",
+    "-fno-stack-protector",
+    "-fno-unwind-tables"
+}
+
+-- Each machine's own: Darwin and Windows keep x18, and Windows has no red
+-- zone. The tiny model reads an arm64 constant by one instruction.
+const MACHINE_FLAGS: {
+    [string]: {string}
+} = {
+    arm64 = {"--target=aarch64-unknown-linux-gnu", "-ffixed-x18", "-mcmodel=tiny"},
+    x64 = {"--target=x86_64-unknown-linux-gnu", "-mno-red-zone", "-mcmodel=small"}
+}
+
+--- One stencil before it is compiled: its C function's name, and the graph
+--- it is of.
+export type Source = {
+    name: string,
+    stencil: any
+}
+
+local function fail(message: string): never
+    error("stencils: " .. message, 0)
+end
+
+--- Where the table of `machine` is, from the repository root.
+export function tablePath(machine: string): string
+    return "src/nupp/core/stencils/tables/" .. machine .. ".nupp"
+end
+
+--- The runtime of the repository at `root`, whose handlers `sources` reads:
+--- its service catalog and its unit session.
+export function runtime(root: string): any
+    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(fs.absolute(root), false)
+    local units = service.buildUnits(fixtures, roots, handlerRoots)
+
+    return {catalog = units.catalog, session = units.session}
+end
+
+--- Every stencil of `from` (`runtime`), in opcode order, each opcode's
+--- generic one first.
+--- @raises string at the position of a handler a stencil cannot be made of
+export function sources(from: any): {Source}
+    local out: {Source} = {}
+    for _, opcode in ipairs(opcodes.LIST) do
+        local graph = handlers.dispatched(from, opcode.constant)
+        for index, variant in ipairs(variants.of(opcode)) do
+            out[
+                #out + 1
+            ] = {
+                name = opcode.constant .. "__" .. tostring(index - 1),
+                stencil = specialize.specialize(graph, opcode, variant)
+            }
+        end
+    end
+
+    return out
+end
+
+--- The C of `stencils` and of the convention's probes.
+export function source(stencils: {Source}): string
+    local out: {string} = {"#include \"nuppstencil.h\"\n", convention.source()}
+    for _, item in ipairs(stencils) do
+        out[#out + 1] = render.stencil(item.stencil, item.name)
+    end
+
+    return table.concat(out, "\n")
+end
+
+local function readAll(path: string): string
+    local text, problem = fs.readFile(path)
+    if text == nil then
+        fail(problem or "cannot read " .. path)
+    end
+
+    return text as string
+end
+
+--- The digest of what a table is made from: the C, the headers it includes
+--- and how it is compiled for `machine`.
+export function digest(root: string, machine: string, text: string): string
+    local parts: {string} = {text, table.concat(FLAGS, " "), table.concat(MACHINE_FLAGS[machine] as {string}, " ")}
+    for _, header in ipairs(HEADERS) do
+        parts[#parts + 1] = readAll(root .. "/" .. header)
+    end
+
+    return hash.sha256(table.concat(parts, "\0"))
+end
+
+--- The clang version the tables are made with.
+export function pinnedClang(root: string): string
+    local version = readAll(root .. "/" .. PINS):match("\nBACKEND_CLANG_VERSION=([%d.]+)")
+    if version == nil then
+        fail(PINS .. " names no BACKEND_CLANG_VERSION")
+    end
+
+    return version as string
+end
+
+-- Runs `argv` and answers whether it succeeded and what it printed.
+local function run(argv: {string}): (boolean, string)
+    local child = io.popen(argv, {stderr = "stdout"})
+    if child == nil then
+        return false, ""
+    end
+    local text = child:read("a") or ""
+    local ok = child:close()
+
+    return ok == true, text
+end
+
+--- The clang to compile with, `CLANG` or the one on `PATH`, when it is the
+--- pinned version; nil and why when it is not.
+export function findClang(root: string): (string?, string?)
+    local pin = pinnedClang(root)
+    local named = os.getenv("CLANG")
+    local command = named ~= nil and named ~= "" and named or "clang"
+    local ok, banner = run({command, "--version"})
+    if not ok then
+        return nil, "the stencils need clang " .. pin .. " on PATH or in CLANG"
+    end
+    local version = banner:match("clang version ([%d.]+)")
+    if version ~= pin then
+        return nil, "the stencils need clang " .. pin .. ", and " .. command .. " is " .. tostring(version)
+    end
+
+    return command, nil
+end
+
+-- What `clang` makes of `text`, which is `language`, for `machine` with `mode`
+-- (`-S` or `-c`).
+local function runClang(
+    root: string,
+    clang: string,
+    machine: string,
+    mode: string,
+    language: string,
+    text: string
+): string
+    local directory = root .. "/" .. SCRATCH
+    if not fs.mkdir(directory) then
+        fail("cannot make " .. directory)
+    end
+    local base = directory .. "/" .. machine .. fs.stagingSuffix()
+    local input, output = base .. language, base .. ".out"
+    local wrote, problem = fs.writeFile(input, text)
+    if not wrote then
+        fail(problem or "cannot write " .. input)
+    end
+    local argv: {string} = {clang}
+    for _, flag in ipairs(FLAGS) do
+        argv[#argv + 1] = flag
+    end
+    for _, flag in ipairs(MACHINE_FLAGS[machine] as {string}) do
+        argv[#argv + 1] = flag
+    end
+    for _, argument in ipairs({"-I", root .. "/native/corec", mode, input, "-o", output}) do
+        argv[#argv + 1] = argument
+    end
+    local ok, messages = run(argv)
+    if not ok then
+        fail("clang failed on " .. input .. "\n" .. messages)
+    end
+    local made = readAll(output)
+    os.remove(input)
+    os.remove(output)
+
+    return made
+end
+
+--- The object of `text`, a stencil's C, for `machine`, each function laid out
+--- (nupp.core.stencils.layout).
+--- @raises string when clang fails or its object is not one of stencils
+export function compile(root: string, clang: string, machine: string, text: string): elf.Object
+    local assembly = runClang(root, clang, machine, "-S", ".c", text)
+
+    return elf.parse(runClang(root, clang, machine, "-c", ".s", layout.lay(machine, assembly)))
+end
+
+-- Function `name` of `object`, its failure paths named without the name of the
+-- stencil, `owner`.
+local function piece(object: elf.Object, name: string, as: string, owner: string): Piece
+    local fn = object.byName[name]
+    if fn == nil then
+        fail("the object has no " .. name)
+    end
+    local holes: {elf.Hole} = {}
+    for index, hole in ipairs(fn.holes) do
+        local to = hole.to
+        if to:sub(1, #owner + 1) == owner .. "_" then
+            to = to:sub(#owner + 2)
+        elseif to ~= "data" and to:find("^NUPP_HOLE_") == nil and to:find("^nupp%.") == nil then
+            fail(name .. " needs " .. to .. ", which is no hole and no function of the runtime")
+        end
+        holes[index] = {offset = hole.offset, kind = hole.kind, to = to, addend = hole.addend}
+    end
+
+    return {name = as, code = fn.code, holes = holes, data = fn.data}
+end
+
+--- The table of `machine`: `stencils` compiled by `clang`.
+--- @raises string when clang fails or its object is not one of stencils
+export function build(root: string, clang: string, machine: string, stencils: {Source}): Table
+    local text = source(stencils)
+    local object = compile(root, clang, machine, text)
+    if object.machine ~= machine then
+        fail("clang made an object for " .. object.machine .. ", not " .. machine)
+    end
+    local out: Table = {
+        machine = machine,
+        clang = pinnedClang(root),
+        source = digest(root, machine, text),
+        registers = convention.registers(object),
+        stencils = {},
+        byName = {}
+    }
+    for _, item in ipairs(stencils) do
+        local stencil = item.stencil
+        local main = piece(object, item.name, "main", item.name)
+        local entry: format.Stencil = {
+            opcode = stencil.opcode,
+            variant = stencil.variant,
+            falls = layout.falls(machine, main),
+            clobbers = stencil.clobbers,
+            main = main,
+            cold = {}
+        }
+        for _, block in ipairs(stencil.graph.blocks) do
+            if stencil.cold[block.id] ~= nil then
+                local name = "cold" .. tostring(block.id)
+                entry.cold[#entry.cold + 1] = piece(object, item.name .. "_" .. name, name, item.name)
+            end
+        end
+        out.stencils[#out.stencils + 1] = entry
+        out.byName[entry.opcode .. " " .. entry.variant] = entry
+    end
+
+    return out
+end
+
+--- The module `contents` is checked in as: its text in a string for each
+--- opcode, since the compiler bounds how long one string constant is.
+export function moduleText(contents: Table): string
+    local out: {
+        string
+    } = {
+        "module nupp.core.stencils.tables."
+        .. contents.machine
+        .. "\n\n"
+        .. "-- Generated by `nupp task stencils` from the typed handlers. Edit those, not\n"
+        .. "-- this. nupp.core.stencils.format reads it.\n"
+        .. "export const TEXT: {\n    string\n} = {\n    [[\n"
+    }
+    local held = ""
+    for line in format.encode(contents, convention.ARGUMENTS):gmatch("[^\n]*\n") do
+        local opcode = line:match("^stencil (%S+)")
+        if opcode ~= nil and opcode ~= held then
+            held = opcode
+            out[#out + 1] = "]],\n    [[\n"
+        end
+        out[#out + 1] = line
+    end
+    out[#out + 1] = "]]\n}\n"
+
+    return table.concat(out)
+end
+
+--- The checked-in table of `machine`.
+export function shipped(machine: string): Table
+    return switch machine do
+        case "arm64" -> format.decode(table.concat(arm64.TEXT))
+        case "x64" -> format.decode(table.concat(x64.TEXT))
+        else -> fail("there is no table for " .. machine)
+    end
+end
