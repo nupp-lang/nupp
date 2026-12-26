@@ -89,6 +89,9 @@ local function run(options: any): integer
     end
     if values.core == "typed" then
         require("nupp.compiler.vm.coregraphexecutable").useTyped(true)
+        if os.getenv("NUPP_CORE_JIT") == "1" then
+            require("nupp.core.stitch.service").start()
+        end
     end
     local watching = values.watch == true
     if watching and not path:find("%.nupp$") then
