@@ -368,7 +368,8 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         local text = token.definition and written[token.definition]
         local old: string = token.text
         if text and not gone[token] and old ~= text then
-            replace(token.offset, token.offset + #old - 1, text)
+            local first: integer = token.offset
+            replace(first, first + #old - 1, text)
         end
     end
     -- A documentation comment names what it raises or takes as the code does.
