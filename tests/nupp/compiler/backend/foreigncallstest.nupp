@@ -5,12 +5,15 @@
 module nupp.compiler.backend.foreigncallstest
 
 local suite: any = (require as any)("assert").suite
-const allocate = require("nupp.compiler.backend.allocate")
-const arm = require("nupp.compiler.backend.arm64.encode")
-const backends = require("nupp.compiler.backend.list")
-const reader = require("nupp.compiler.backend.reader")
-const targetlayout = require("nupp.compiler.targetlayout")
-const transport = require("nupp.core.transportbundle")
+-- The backend's modules come from the compiler running this, which holds them
+-- compiled. A static import would compile each from its source.
+local loader: any = require
+local allocate: any = loader("nupp.compiler.backend.allocate")
+local arm: any = loader("nupp.compiler.backend.arm64.encode")
+local backends: any = loader("nupp.compiler.backend.list")
+local reader: any = loader("nupp.compiler.backend.reader")
+local targetlayout: any = loader("nupp.compiler.targetlayout")
+local transport: any = loader("nupp.core.transportbundle")
 const {type Options} = require("nupp.compiler.backend.backend")
 
 const FIXTURE = "tests/nupp/compiler/backend/fixtures/foreigncalls.c"
