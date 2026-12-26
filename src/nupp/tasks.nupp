@@ -634,21 +634,28 @@ local function releaseUncalled(child: Child): nil
     end
 end
 
+--- A failure with the cleanups that failed after it.
+local record Failure
+    primary: any
+    suppressed: {any}
+    suppressedCount: integer
+
+    function __tostring(self): string
+        local text = tostring(self.primary)
+        for index = 1, self.suppressedCount do
+            text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
+        end
+
+        return text
+    end
+end
+
 --- Keeps secondary failures beside the primary failure.
 ---
 --- The same shape a block's cleanup gives a cleanup failure: the primary first,
 --- the rest beside it, and text that names both.
 local function withSuppressed(primary: any, suppressed: Packed): any
-    return metatable.set({primary = primary, suppressed = suppressed.values, suppressedCount = suppressed.count,}, {
-        __tostring = function(value: any): string
-            local text = tostring(value.primary)
-            for index = 1, value.suppressedCount do
-                text = text .. "\ncleanup: " .. tostring(value.suppressed[index])
-            end
-
-            return text
-        end,
-    })
+    return Failure(primary = primary, suppressed = suppressed.values, suppressedCount = suppressed.count)
 end
 
 --- Records the first failure the scope owns.
@@ -1181,31 +1188,34 @@ function tasks.Scope.inspect(borrows self: tasks.Scope): inspection.ScopeSnapsho
     return snapshot
 end
 
-local TaskMT: any = {}
-TaskMT.__index = TaskMT
-
-local function newTask(owner: ScopeState, child: Child): any
-    return metatable.set({_owner = owner, _child = child,}, TaskMT)
+--- The handle a `spawn` answers.
+local record TaskHandle
+    _owner: ScopeState
+    _child: Child
 end
 
-function TaskMT.isdone(self: any): boolean
+local function newTask(owner: ScopeState, child: Child): any
+    return TaskHandle(_owner = owner, _child = child)
+end
+
+function TaskHandle.isdone(self: any): boolean
     const status = (self._child as Child).status
 
     return status == "done" or status == "failed" or status == "cancelled"
 end
 
-function TaskMT.status(self: any): string
+function TaskHandle.status(self: any): string
     return (self._child as Child).status
 end
 
-function TaskMT.inspect(self: any): inspection.TaskSnapshot
+function TaskHandle.inspect(self: any): inspection.TaskSnapshot
     return describeChild(self._owner as ScopeState, self._child as Child, inspection.now())
 end
 
-function TaskMT.cancel(self: any, reason: string?): boolean
+function TaskHandle.cancel(self: any, reason: string?): boolean
     const child = self._child as Child
     const owner = self._owner as ScopeState
-    if child.requested or TaskMT.isdone(self) then
+    if child.requested or TaskHandle.isdone(self) then
         return false
     end
     child.requested = true
@@ -1228,15 +1238,15 @@ function TaskMT.cancel(self: any, reason: string?): boolean
     return true
 end
 
-function TaskMT.await(self: any): ...any
+function TaskHandle.await(self: any): ...any
     const owner = self._owner as ScopeState
     const child = self._child as Child
     settleAgainstScope(owner)
-    if not TaskMT.isdone(self) then
+    if not TaskHandle.isdone(self) then
         if drivesScope(owner) then
             -- The frame that opened the scope is waiting, so it owns the driver.
             pump(owner, child.name, function(): boolean
-                return TaskMT.isdone(self) or owner.failed
+                return TaskHandle.isdone(self) or owner.failed
             end)
         else
             -- A child is waiting on a sibling: park, and let whoever owns the driver
@@ -1259,7 +1269,7 @@ function TaskMT.await(self: any): ...any
                 end
             end
 
-            while not TaskMT.isdone(self) and not owner.failed do
+            while not TaskHandle.isdone(self) and not owner.failed do
                 suspension.suspend(child.name, subscribe)
                 waitingChild.waitingFor = nil
                 if waitingChild.requested then
@@ -1545,29 +1555,31 @@ end
 -- worker task: the provider answers settlement without raising, and the task scope
 -- raises in its own terms -- the scope's failure first, at level 0, with no
 -- awaiting-site prefix.
-local ForkMT: any = {}
-ForkMT.__index = ForkMT
+local record ForkHandle
+    _owner: ScopeState
+    _task: any
+end
 
-function ForkMT.isdone(self: any): boolean
+function ForkHandle.isdone(self: any): boolean
     return (self._task as any):isdone()
 end
 
-function ForkMT.status(self: any): string
+function ForkHandle.status(self: any): string
     return (self._task as any):status()
 end
 
-function ForkMT.inspect(self: any): inspection.TaskSnapshot
+function ForkHandle.inspect(self: any): inspection.TaskSnapshot
     const view = self._task:inspect() as inspection.TaskSnapshot
     view.scope = inspection.identify(self._owner)
 
     return view
 end
 
-function ForkMT.cancel(self: any, reason: string?): boolean
+function ForkHandle.cancel(self: any, reason: string?): boolean
     return (self._task as any):cancel(reason)
 end
 
-function ForkMT.await(self: any): ...any
+function ForkHandle.await(self: any): ...any
     const owner = self._owner as ScopeState
     settleAgainstScope(owner)
     const status, values, count, problem = (
@@ -1610,7 +1622,7 @@ local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): a
         lendSlot(owner, "a worker task")
     end
 
-    return metatable.set({_owner = owner, _task = task,}, ForkMT)
+    return ForkHandle(_owner = owner, _task = task)
 end
 
 local function dispatchWorker(scope: any, dedicated: boolean, fn: any, ...: any): any

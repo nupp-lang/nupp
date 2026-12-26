@@ -68,7 +68,10 @@ local record BodyFactory is plans.PolicyFactory
     @readonly routing: routes.Factory
     function policy<M is core.Member>(self, member: M): plans.Policy<M>
         local base = self.base:policy(member)
-        if not (member is api.Property) then
+        -- Asked apart from the branch, so `member` keeps the type `M` that the
+        -- routing policy is made for.
+        local routed = member is api.Property
+        if not routed then
             return base
         end
 

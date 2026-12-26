@@ -21,7 +21,6 @@ module nupp.runtime.provider.gpudevice
 local memory = require("nupp.runtime.provider.wgpumemory")
 local wgpu = require("nupp.runtime.provider.wgpu")
 local costs = require("nupp.runtime.provider.gpucosts")
-local metatable = require("nupp.internal.metatable")
 
 export function pause(milliseconds: integer): nil
     wgpu.pause(milliseconds)
@@ -58,10 +57,12 @@ local function array(values: {any}): {any}
 end
 
 --- The marker a failure raised inside this module carries.
-local FailureMT = {}
+local record Failure
+    message: string
+end
 
 local function fail(message: string): never
-    error(metatable.set({message = message}, FailureMT), 0)
+    error(Failure(message = message), 0)
 end
 
 local function triple(values: {integer}): string
@@ -2182,7 +2183,7 @@ local function guard(body: any, ...: any): (any, string?)
     if ok then
         return value, nil
     end
-    if type(value) == "table" and metatable.get(value) == FailureMT then
+    if value is Failure then
         return nil, "gpu: " .. value.message
     end
     error(value, 0)
