@@ -28,7 +28,15 @@ export const productions: {
         "ExportStmt",
         "exportStmt",
         "`export` applied to a declaration. `export = value` is parsed only to be refused with a fix that writes `return value`.",
-        {token("keyword"), token("equal"), node("value"), node("stat"),}
+        {
+            token("keyword"),
+            token("equal"),
+            node("value"),
+            node("stat"),
+            tokens("publishedPath", "The module path of `export a.b.{x}`."),
+            tokens("publishedNames", "The names `export a.b.{x}` publishes."),
+            nodes("published", "The single exports those names stand for."),
+        }
     ),
     production("IfStmt", "ifStmt", "An `if` and everything that belongs to it.", {
         nodes("clauses", "The `if` clause and any `elseif` clauses, in order."),

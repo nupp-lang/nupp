@@ -31,6 +31,7 @@ local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
 local S = require("nupp.compiler.check.syntaxreads")
 local imports = require("nupp.compiler.check.imports")
+local publish = require("nupp.compiler.check.publish")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 local type View = syntaxview.View
@@ -900,6 +901,7 @@ export function install(c: state.Checker): state.StatHandlers
                 c.unused.declared(nameTok, boundEntry, boundEntry.requiredModule and "require" or "variable")
             end
         end
+        publish.noteAlias(c, stat)
         -- A declaration is one acquisition group: Lua evaluates every initializer
         -- before any of its new names becomes visible. The automatic lowering can
         -- preserve that rule while registering each successful acquisition. A final

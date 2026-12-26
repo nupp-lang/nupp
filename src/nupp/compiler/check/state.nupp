@@ -400,6 +400,9 @@ export record Checker
     --- The module path each of the file's module imports binds, by the name it binds.
     imports: {[string]: string}
 
+    --- The names the file publishes for another module and doesn't bind.
+    published: {[string]: boolean}
+
     --- The numeric literals and negated literals an edition 2 file wrote, held to
     --- the type each meets once the file is typed.
     editionConstants: {any}

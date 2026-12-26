@@ -142,9 +142,9 @@ end
 local function hasChildren(c: state.Checker, path: string): boolean
     local prefix = path .. "."
     local registry = c.env and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env)
-    for _, modules in ipairs({registry and registry.declaredModules or {}, c.env and c.env.bundled or {}}) do
-        for name, declared in pairs(modules as any) do
-            if declared and name:sub(1, #prefix) == prefix then
+    for _, modules in ipairs({registry and registry.modules or {}, c.env and c.env.bundled or {}}) do
+        for name, known in pairs(modules as any) do
+            if known and name:sub(1, #prefix) == prefix then
                 return true
             end
         end

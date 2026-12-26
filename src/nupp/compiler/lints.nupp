@@ -157,6 +157,13 @@ export const all = {
         level = "warning",
         summary = "a save policy overrides what fields of a record save"
     ),
+    Lint(
+        name = "redundant-alias",
+        code = "NUPP2523",
+        category = "style",
+        level = "off",
+        summary = "a local alias that only repeats the name it copies"
+    ),
 }
 
 -- Both spellings reach the same lint: a name is what a person writes, a code is what

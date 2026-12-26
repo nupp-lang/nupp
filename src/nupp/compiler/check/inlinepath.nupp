@@ -252,6 +252,10 @@ export function sweep(c: state.Checker): nil
             local moduleName, member, count
             local runtime = false
             local path = names(view, node)
+            if path[1] and c.imports[path[1].text] then
+                -- The path starts at an import, which is how it is meant to be written.
+                return
+            end
             if node.qualifiedModule then
                 moduleName = node.qualifiedModule
                 local suffix = node.qualifiedMembers or {}

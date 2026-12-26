@@ -3400,6 +3400,58 @@ export function parse(source: string, filename: string?): ParseResult
         return n
     end
 
+    --- `export a.internal.b.{X, y}`, which publishes declarations of another module
+    --- under their own names. Each is also held as the `export const y =
+    --- require("a.internal.b").y` it runs as; the checker drops the ones that are
+    --- types alone.
+    local function parsePublish(): Node
+        local n = cst.ExportStmt(published = {}, publishedNames = {}, kind = "exportStmt")
+        n.keyword = add(n, advance())
+        n.keyword.contextualOp = true
+        local first = add(n, expectName("after 'export'"))
+        local parts = {first.text}
+        n.publishedPath = {first}
+        while cur().kind == "." do
+            add(n, advance())
+            if cur().kind == "{" then
+                break
+            end
+            local segment = add(n, expectName("after '.' in an export"))
+            parts[#parts + 1] = segment.text
+            n.publishedPath[#n.publishedPath + 1] = segment
+        end
+        add(n, expect("{", "to open the names an export publishes"))
+        if cur().kind == "}" then
+            errAt(cur(), "an export's braces need at least one name", "NUPP1002")
+        end
+        while cur().kind ~= "}" do
+            n.publishedNames[#n.publishedNames + 1] = add(n, expectName("in an export's braces"))
+            if cur().kind ~= "," then
+                break
+            end
+            add(n, advance())
+        end
+        add(n, expect("}", "to close an export"))
+        local path = table.concat(parts, ".")
+        for index, name in ipairs(n.publishedNames) do
+            local member = cst.DotIndex(kind = "dotIndex")
+            member.obj = add(member, impliedRequire(path, first))
+            add(member, implied(".", ".", name))
+            member.name = add(member, implied("name", name.text, name))
+            local bound = cst.LocalStmt(names = {name}, types = {}, kind = "localStmt")
+            bound.isConst = true
+            add(bound, implied("name", "const", name))
+            add(bound, implied("=", "=", name))
+            bound.exprs = {add(bound, member)}
+            local exported = cst.ExportStmt(kind = "exportStmt")
+            exported.keyword = add(exported, implied("name", "export", name))
+            exported.stat = add(exported, bound)
+            n.published[index] = add(n, exported)
+        end
+
+        return n
+    end
+
     --- A statement of any kind.
     parseStatement = function(): Node
         local kind = cur().kind
@@ -3476,6 +3528,16 @@ export function parse(source: string, filename: string?): ParseResult
             and tokens[i + 1].kind == "name"
         then
             return parseImport()
+        end
+
+        if nuppRules
+            and isWord(cur(), "export")
+            and tokens[i + 1]
+            and tokens[i + 1].kind == "name"
+            and tokens[i + 2]
+            and tokens[i + 2].kind == "."
+        then
+            return parsePublish()
         end
 
         if isWord(cur(), "export") and startsExport(i) then

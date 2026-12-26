@@ -794,6 +794,16 @@ export record ExportStmt is Hints
     equal: lexer.Token?
     value: Node?
     stat: Node?
+
+    --- The module path of `export a.b.{x}`, which publishes that module's
+    --- declarations.
+    publishedPath: {lexer.Token}?
+
+    --- The names such an export publishes.
+    publishedNames: {lexer.Token}?
+
+    --- The single exports those names stand for, in the same order.
+    published: {ExportStmt}?
 end
 
 --- An `if` and everything that belongs to it.

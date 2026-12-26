@@ -33,6 +33,9 @@ export type Declaration = {
     isAnnotation: boolean?,
     comptimeOnly: boolean?,
 
+    --- The module whose declaration `export a.b.{name}` publishes.
+    publishedFrom: string?,
+
     --- A constant written as a restore policy, `M.policy<T, D>(...)`. The checker
     --- decides whether it is one; the header only says where to look.
     restorePolicy: boolean?,
@@ -236,6 +239,27 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
             local declaration, isAnnotation, deprecated, exported = annotatedDeclaration(stat)
+            if stat.kind == "exportStmt" and stat.published then
+                local parts: {string} = {}
+                for index, token in ipairs(stat.publishedPath) do
+                    parts[index] = token.text
+                end
+                local source = table.concat(parts, ".")
+                for _, name in ipairs(stat.publishedNames) do
+                    produced.declarations[
+                        #produced.declarations + 1
+                    ] = {
+                        name = name.text,
+                        kind = "published",
+                        statKind = "exportStmt",
+                        visibility = "module",
+                        token = declarationToken(name),
+                        signature = source .. "." .. name.text,
+                        isAnnotation = false,
+                        publishedFrom = source,
+                    }
+                end
+            end
             local visibility = declaration
                 and (
                     exported and "module"

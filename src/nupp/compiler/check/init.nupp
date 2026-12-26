@@ -51,6 +51,7 @@ local falsedefault = require("nupp.compiler.check.falsedefault")
 local inliningMod = require("nupp.compiler.check.inlining")
 local redeclare = require("nupp.compiler.check.redeclare")
 local imports = require("nupp.compiler.check.imports")
+local publish = require("nupp.compiler.check.publish")
 local analysis = require("nupp.compiler.analysis")
 local narrow = require("nupp.compiler.check.narrow")
 local fixedWidthCheck = require("nupp.compiler.check.fixedwidth")
@@ -1148,6 +1149,7 @@ export function check(
         retiredNumbers = {},
         untypedTables = {},
         imports = {},
+        published = {},
         editionConstants = {},
         reducerMemo = {},
         comptimeDepth = 0,
@@ -1473,6 +1475,8 @@ export function check(
             if severity == "off" then
                 return
             end
+        elseif details and details.severity then
+            severity = details.severity
         end
         if c.hoisting or isAllowed(lint, lint and lint.code or code) then
             return
@@ -2669,6 +2673,10 @@ export function check(
             end
             return
         end
+        if wrapper.published then
+            publish.publish(c, wrapper, statHandlers.exportStmt)
+            return
+        end
         local stat = S.field(view, wrapper, "stat")
         while stat and S.kind(view, stat) == "pragmaStmt" do
             stat = S.field(view, stat, "stat")
@@ -2682,6 +2690,9 @@ export function check(
             statHandlers[S.kind(view, stat)](stat)
             local t = stat.resolvedType
             c.privateExport.exported(S.field(view, stat, "name"), "types")
+            if S.kind(view, stat) == "typeAlias" then
+                publish.exportedAlias(c, stat)
+            end
             if S.kind(view, stat) == "recordDecl" and t then
                 -- Match the declaration namespaces code generation exports.
                 local carriesValue = stat.declKind == "record"
@@ -2793,6 +2804,9 @@ export function check(
                     constantCallables = initializers
                 end
                 exportValue(nameTok, entry and entry.t, entry and entry.definition, nil, true, not helper)
+                if not (wrapper.keyword and wrapper.keyword.missing) then
+                    publish.exportedConstant(c, nameTok, stat.exprs and stat.exprs[index], entry and entry.t)
+                end
                 c.privateExport.exported(nameTok, "values")
                 c.snapshotPolicy.exported(nameTok, stat.exprs and stat.exprs[index])
             end
@@ -3724,6 +3738,7 @@ export function check(
         c.snapshotCapture.sweep(result.root)
         c.nativeOnly.sweep(result.root)
         inlinepath.sweep(c)
+        publish.sweep(c)
         c.falseDefault.sweep(result.root)
         c.inlining.sweep(result.root)
         -- These needed the whole file before they could answer, so they answer here and

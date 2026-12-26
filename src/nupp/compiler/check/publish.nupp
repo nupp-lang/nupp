@@ -1,0 +1,357 @@
+--[[
+One public name for each declaration.
+
+`export a.internal.b.{X, y}` publishes what an internal module declares, under
+the names it has there. Any other export of a declaration another module made
+gives it a second public name, which is reported. So is a local alias that only
+repeats the name it copies, by the `redundant-alias` lint.
+]]
+
+local T = require("nupp.compiler.types")
+local apiidentity = require("nupp.compiler.apiidentity")
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local lints = require("nupp.compiler.lints")
+local moduleaccess = require("nupp.compiler.check.moduleaccess")
+local state = require("nupp.compiler.check.state")
+
+local type Token = lexer.Token
+
+const LINT = "redundant-alias"
+
+-- Whether code outside a module's package may import it.
+local function isPublic(c: state.Checker, module: string): boolean
+    local env: any = c.env
+
+    return env ~= nil and env.moduleAccess ~= nil and env.moduleAccess(env, nil, module) == nil
+end
+
+-- The module and exported member an expression reads, following locals that only
+-- name one. A module itself has no member.
+local function forwarded(c: state.Checker, node: any): (string?, string?)
+    local env: any = c.env
+    if not env or not env.resolveModuleExports then
+        return nil, nil
+    end
+    local definition = node.kind == "name" and node.token and node.token.definition
+    local path: string? = definition and not definition.reassigned and definition.aliasedPath or nil
+    if not path and node.kind == "dotIndex" and node.name and node.obj then
+        local holder = node.obj
+        local held = holder.kind == "name" and holder.token and holder.token.definition
+        if held and held.aliasedPath then
+            path = held.aliasedPath .. "." .. node.name.text
+        elseif holder.kind == "call" and holder.requiredModule then
+            path = holder.requiredModule .. "." .. node.name.text
+        end
+    elseif node.kind == "call" and node.requiredModule then
+        return node.requiredModule, nil
+    end
+    path = path or apiidentity.sourceExpression(c, node)
+    if not path then
+        return nil, nil
+    end
+    local module, member = path:match("^(.*)%.([^.]+)$")
+    if module then
+        local exports = env.resolveModuleExports(env, module)
+        if exports
+            and (
+                exports.values and exports.values[member as string]
+                or exports.types and exports.types[member as string]
+            )
+        then
+            return module, member
+        end
+    end
+    if env.resolveModuleExports(env, path) then
+        return path, nil
+    end
+
+    return nil, nil
+end
+
+-- Whether exporting a value of this type copies it, so the copy is a constant of
+-- its own rather than another name for one.
+local function copied(t: T.Type?): boolean
+    return t ~= nil
+        and (
+            t.tag == "literal"
+            or t == T.number
+            or t == T.integer
+            or t == T.string
+            or t == T.boolean
+            or t == T.nil_
+        )
+end
+
+--- Remembers which exported declaration a `const` or `local` only names.
+export function noteAlias(c: state.Checker, stat: any): nil
+    if stat.importTok or not stat.exprs or #stat.exprs ~= 1 or #stat.names ~= 1 then
+        return
+    end
+    local value = stat.exprs[1]
+    if value.kind ~= "name" and value.kind ~= "dotIndex" then
+        return
+    end
+    local name = stat.names[1]
+    local definition = name.definition
+    if not definition then
+        return
+    end
+    local module, member = forwarded(c, value)
+    if not module then
+        return
+    end
+    definition.aliasedPath = member and module .. "." .. member or module
+    if value.kind == "dotIndex" and value.name and value.name.text == name.text and not stat.exported then
+        local aliases = (c as any).redundantAliases or {}
+        aliases[#aliases + 1] = {stat = stat, value = value, name = name, allowed = c.suppressed(LINT)}
+        (c as any).redundantAliases = aliases
+    end
+end
+
+-- Reports an export that gives `module.member` a second name.
+local function second(c: state.Checker, at: any, name: string, module: string, member: string?): nil
+    local here = c.result.moduleName or c.result.declaredModuleName
+    if not here or not isPublic(c, here) then
+        return
+    end
+    local mine = here .. "." .. name
+    if not member then
+        c.diag(
+            "NUPP2168",
+            at,
+            ("`%s` would be a second name for the module `%s`"):format(mine, module),
+            nil,
+            {help = ("callers import `%s`"):format(module), severity = c.edition == 2 and "error" or "warning"}
+        )
+        return
+    end
+    local theirs = module .. "." .. member
+    local help = nil
+    if isPublic(c, module) then
+        help = ("callers use `%s`; delete this export"):format(theirs)
+    elseif member == name then
+        help = ("write `export %s.{%s}` to publish it"):format(module, name)
+    else
+        help = ("rename it to `%s` in `%s`, then write `export %s.{%s}`"):format(name, module, module, name)
+    end
+    c.diag(
+        "NUPP2168",
+        at,
+        ("`%s` would be a second name for `%s`"):format(mine, theirs),
+        nil,
+        {help = help, severity = c.edition == 2 and "error" or "warning"}
+    )
+end
+
+--- Reports an `export const` that only names another module's declaration.
+export function exportedConstant(c: state.Checker, name: any, value: any, t: T.Type?): nil
+    if not value or copied(t) then
+        return
+    end
+    local module, member = forwarded(c, value)
+    if module then
+        second(c, name, name.text, module, member)
+    end
+end
+
+--- Reports an `export type` that only names another module's type: one with no
+--- arguments, or with the alias's own parameters in the same order.
+export function exportedAlias(c: state.Checker, stat: any): nil
+    local value = stat.value
+    if not value or value.kind ~= "tname" or not stat.name then
+        return
+    end
+    local parameters = stat.generics and stat.generics.names or {}
+    local arguments = value.typeArgs or {}
+    if #arguments ~= #parameters then
+        return
+    end
+    for index, argument in ipairs(arguments) do
+        if argument.kind ~= "tname" or #argument ~= 1 or argument.base.text ~= parameters[index].text then
+            return
+        end
+    end
+    local parts: {string} = {}
+    local last: any = nil
+    for _, child in ipairs(value) do
+        if not cst.isToken(child) or (child.kind ~= "name" and child.kind ~= ".") then
+            break
+        end
+        if child.kind == "name" then
+            parts[#parts + 1] = child.text
+            last = child
+        end
+    end
+    local definition = last and last.definition
+    if not definition or not definition.filename or definition.filename == c.filename then
+        return
+    end
+    local module: string? = value.qualifiedTypeModule
+    local member = parts[#parts]
+    if not module and #parts > 1 then
+        local holder = c.lookupEntry(parts[1])
+        module = holder and holder.requiredModule or nil
+        if module and #parts > 2 then
+            module = module .. "." .. table.concat(parts, ".", 2, #parts - 1)
+        end
+    elseif not module then
+        local env: any = c.env
+        module = env and env.moduleNameForPath and env.moduleNameForPath(env, definition.filename) or nil
+        member = definition.name or member
+    end
+    if module then
+        second(c, stat.name, stat.name.text, module, member)
+    end
+end
+
+--- Checks `export a.b.{X, y}`, and publishes each name with the type, the value or
+--- both that `a.b` gives it. The names are not bound in the file.
+---
+--- @param wrapper the export statement
+--- @param publishValue checks and publishes one name's value, as `export const` does
+export function publish(c: state.Checker, wrapper: any, publishValue: function(any): nil): nil
+    local parts: {string} = {}
+    for index, token in ipairs(wrapper.publishedPath) do
+        parts[index] = token.text
+    end
+    local path = table.concat(parts, ".")
+    local first: Token = wrapper.publishedPath[1]
+    local env: any = c.env
+    if moduleaccess.refuse(c, path, first) then
+        for _, single in ipairs(wrapper.published) do
+            single.typeOnlyExport = true
+        end
+        return
+    end
+    local exports = env and env.resolveModuleExports and env.resolveModuleExports(env, path) or nil
+    if not exports then
+        c.diag("NUPP2167", first, ("no module is named `%s`"):format(path))
+        for _, single in ipairs(wrapper.published) do
+            single.typeOnlyExport = true
+        end
+        return
+    end
+    local here = c.result.moduleName or c.result.declaredModuleName
+    if isPublic(c, path) and here and isPublic(c, here) then
+        c.diag(
+            "NUPP2168",
+            first,
+            ("`%s` is public, so its declarations already have public names"):format(path),
+            nil,
+            {help = ("callers import `%s`; an export publishes only an internal module's declarations"):format(path)}
+        )
+    end
+    local seen: {[string]: boolean} = {}
+    for index, name in ipairs(wrapper.publishedNames) do
+        local single = wrapper.published[index]
+        local text = name.text
+        local t = exports.types and exports.types[text] or nil
+        local value = exports.values and exports.values[text] or nil
+        if name.missing or seen[text] then
+            if not name.missing then
+                c.diag("NUPP2008", name, ("`%s` is already in this export"):format(text))
+            end
+            single.typeOnlyExport = true
+            continue
+        end
+        seen[text] = true
+        for _, other in ipairs(here and isPublic(c, here) and env.modulesPublishing(env, path, text) or {}) do
+            if other ~= here and isPublic(c, other) then
+                c.diag(
+                    "NUPP2168",
+                    name,
+                    ("`%s.%s` and `%s.%s` publish the same declaration"):format(here, text, other, text),
+                    nil,
+                    {help = "keep one of them", severity = c.edition == 2 and "error" or "warning"}
+                )
+                break
+            end
+        end
+        if not t and value == nil and not (exports.comptimeFunctions and exports.comptimeFunctions[text]) then
+            c.diag("NUPP2004", name, ("module %q has no exported member %q"):format(path, text))
+            single.typeOnlyExport = true
+            continue
+        end
+        if t then
+            c.moduleExports.types[text] = t
+            c.moduleExports.typeDefs[text] = exports.typeDefs and exports.typeDefs[text] or nil
+        end
+        -- An interface with neither defaults nor statics leaves nothing on its
+        -- module's table, and an alias never does.
+        local erased = t ~= nil
+            and (
+                value == nil
+                or t.tag == "nominal"
+                and t.declKind == "interface"
+                and next(t.defaultEntries or {}) == nil
+                and next(t.staticByname or {}) == nil
+            )
+        if erased then
+            single.typeOnlyExport = true
+            c.moduleExports.values[text] = value
+        else
+            local before = c.scope.vars[text]
+            c.scope.vars[text] = nil
+            publishValue(single)
+            c.scope.vars[text] = before
+            if exports.valueDefs and exports.valueDefs[text] then
+                c.moduleExports.valueDefs[text] = exports.valueDefs[text]
+                c.moduleFieldDefs[text] = exports.valueDefs[text]
+            end
+        end
+        if c.scope.vars[text] == nil then
+            c.published[text] = true
+        end
+    end
+end
+
+-- The edits that delete an alias and write what it copies at each use, or nil when
+-- the qualifier means something else somewhere in the file.
+local function inlineFix(c: state.Checker, alias: any): any
+    local source = c.result.source
+    local definition = alias.name.definition
+    local root = cst.firstToken(alias.value) as Token
+    local text = cst.textOf(alias.value):gsub("^%s+", "")
+    local opening = cst.firstToken(alias.stat) as Token
+    local closing = cst.lastToken(alias.stat) as Token
+    local stop = closing.offset + #closing.text
+    if source:sub(stop, stop) == "\n" then
+        stop = stop + 1
+    end
+    local edits: {any} = {{offset = opening.offset, length = stop - opening.offset, newText = ""}}
+    for index, token in ipairs(c.result.tokens) do
+        if token.kind == "name" and token.text == root.text then
+            local previous = c.result.tokens[index - 1]
+            local member = previous and (previous.kind == "." or previous.kind == ":")
+            if not member and token.definition and token.definition ~= root.definition then
+                return nil
+            end
+        end
+        if token.definition == definition and token ~= alias.name and token.offset > closing.offset then
+            edits[#edits + 1] = {offset = token.offset, length = #token.text, newText = text}
+        end
+    end
+
+    return {{title = ("write `%s` at each use"):format(text), edits = edits}}
+end
+
+--- Reports each alias that repeats the name it copies.
+export function sweep(c: state.Checker): nil
+    local lint = lints.get(LINT)
+    if not lint or lints.level(lint, c.lintConfig) == "off" then
+        return
+    end
+    for _, alias in ipairs((c as any).redundantAliases or {}) do
+        if not alias.allowed and not alias.name.definition.reassigned then
+            local text = cst.textOf(alias.value):gsub("^%s+", "")
+            c.diag(
+                LINT,
+                alias.name,
+                ("`%s` only repeats the name of `%s`"):format(alias.name.text, text),
+                inlineFix(c, alias),
+                {help = ("write `%s` where it is used, so a search finds it"):format(text)}
+            )
+        end
+    end
+end

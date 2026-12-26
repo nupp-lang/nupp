@@ -2541,6 +2541,13 @@ local function topLevel(st: any, out: {any}, stat: any): nil
     if graphcalls.erased(stat) then
         -- A compile-time declaration, which nothing runs.
         return
+    elseif kind == "exportStmt" and stat.published ~= nil then
+        -- `export a.b.{x}` stores each value it publishes. A type has none.
+        for _, published in ipairs(stat.published) do
+            if not published.typeOnlyExport then
+                topLevel(st, out, published)
+            end
+        end
     elseif kind == "exportStmt" and stat.stat == nil then
         -- `export = e`: the module's value, which ends the initializer.
         push(out, position(stat, {kind = "exportValue", node = stat, value = expression(st, stat.value)}))
@@ -2689,6 +2696,12 @@ export function desugar(
             if stat and stat.kind == "localStmt" then
                 declareConstant(st, stat)
                 declareState(st, stat)
+            end
+            for _, published in ipairs(item.kind == "exportStmt" and item.published or {}) do
+                if not published.typeOnlyExport then
+                    declareConstant(st, published.stat)
+                    declareState(st, published.stat)
+                end
             end
         end
     end

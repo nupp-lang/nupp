@@ -1396,6 +1396,7 @@ export function install(c: state.Checker): nil
             local entry = c.lookupEntry(nameText)
             local extendedBuiltin = builtinExtensions.read(c, node, nameText, entry)
             if not entry
+                and not c.published[nameText]
                 and c.result.declaredModuleName
                 and c.moduleExports
                 and c.moduleExports.values
