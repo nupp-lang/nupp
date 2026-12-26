@@ -1,0 +1,459 @@
+--[[
+Nupp source compiled while a program runs: what the `compiler` module calls.
+
+The source is one expression, statements that end in a `return`, or a module. It
+is checked strictly, as a module of its own, in an environment that holds the
+prelude and the standard library and no project. Each declared import is a
+constant bound before the source's first statement, and the result is bound to
+the type the caller named, so both go through the checker's ordinary rules.
+
+What is added goes in as pieces of text with no line break before the source's
+own last line. Lines keep their numbers, and a place is moved back over the
+pieces before it is reported.
+]]
+module nupp.compiler.vm.unit
+
+local corechunk = require("nupp.compiler.vm.corechunk")
+local contracts = require("nupp.compiler.vm.unitcontracts")
+local cst = require("nupp.compiler.syntax.cst")
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local members = require("nupp.compiler.types.members")
+local parser = require("nupp.compiler.syntax.parser")
+local recordcallables = require("nupp.compiler.vm.recordcallables")
+local relations = require("nupp.compiler.types.relations")
+local T = require("nupp.compiler.types")
+
+const type
+Diagnostic = diagnosticMod.Diagnostic
+
+-- The module a source with no module statement is compiled as.
+const MODULE = "nupp.unit"
+const SUFFIX = ".nupp"
+const RESULT = "__nupp_result"
+const RESULT_TYPE = "__NuppResult"
+const IMPORT_TYPE = "__NuppImport_"
+
+--- Text put into a source: at which byte, how many bytes it stands in for, and what.
+export type Splice = {
+    at: integer,
+    removed: integer,
+    text: string
+}
+
+--- A source with its pieces in place.
+export type Spliced = {
+    text: string,
+    splices: {Splice}
+}
+
+--- `source` with `splices`, which are in order and do not overlap, put in.
+export function splice(source: string, splices: {Splice}): Spliced
+    local parts: {string} = {}
+    local from: integer = 1
+    for _, piece in ipairs(splices) do
+        parts[#parts + 1] = source:sub(from, piece.at - 1)
+        parts[#parts + 1] = piece.text
+        from = piece.at + piece.removed
+    end
+    parts[#parts + 1] = source:sub(from)
+
+    return {text = table.concat(parts), splices = splices}
+end
+
+--- Where byte `offset` of the spliced text is in the source, and whether the byte
+--- was put there. A place in a piece is where the piece went in.
+export function original(spliced: Spliced, offset: integer): (integer, boolean)
+    local moved: integer = 0
+    for _, piece in ipairs(spliced.splices) do
+        local start = piece.at + moved
+        if offset < start then
+            break
+        elseif offset < start + #piece.text then
+            return piece.at, true
+        end
+        moved = moved + #piece.text - piece.removed
+    end
+
+    return offset - moved, false
+end
+
+--- A spliced source, the file name it was checked under, and the name its places go by.
+local type Origin = {
+    spliced: Spliced,
+    checked: string,
+    named: string
+}
+
+-- `span` in the source, and whether all of it was put there.
+local function moved(origin: Origin, span: diagnosticMod.Span): (diagnosticMod.Span, boolean)
+    if span.file ~= origin.checked then
+        return span, false
+    end
+    if span.offset < 1 then
+        return diagnosticMod.Span(file = origin.named, offset = 0, length = 0), false
+    end
+    local spliced = origin.spliced
+    local first, startAdded = original(spliced, span.offset)
+    local last, endAdded = original(spliced, span.offset + math.max(span.length - 1, 0))
+    local length: integer = span.length > 0 and math.max(last - first + 1, 0) or 0
+
+    return diagnosticMod.Span(file = origin.named, offset = first, length = length), startAdded and endAdded
+end
+
+-- `found` in terms of the source, or nil for a remark about nothing but what was
+-- put in. A fix that would edit a piece is left off.
+local function restored(found: Diagnostic, origin: Origin): Diagnostic?
+    local span, added = moved(origin, found.span)
+    if added and found.severity ~= "error" then
+        return nil
+    end
+    local related: {diagnosticMod.Related} = {}
+    for _, item in ipairs(found.related or {}) do
+        local place, invented = moved(origin, item.span)
+        if not invented then
+            related[#related + 1] = diagnosticMod.Related(span = place, message = item.message)
+        end
+    end
+    local fixes: {diagnosticMod.Fix} = {}
+    for _, fix in ipairs(found.fixes or {}) do
+        local edits: {diagnosticMod.Edit} = {}
+        local whole = true
+        for _, edit in ipairs(fix.edits) do
+            local place, invented = moved(origin, edit.span)
+            whole = whole and not invented
+            edits[#edits + 1] = diagnosticMod.Edit(span = place, newText = edit.newText)
+        end
+        if whole then
+            fixes[#fixes + 1] = diagnosticMod.Fix(title = fix.title, edits = edits)
+        end
+    end
+
+    return diagnosticMod.Diagnostic(
+        severity = found.severity,
+        code = found.code,
+        message = found.message,
+        span = span,
+        help = found.help,
+        notes = found.notes,
+        related = #related > 0 and related or nil,
+        fixes = #fixes > 0 and fixes or nil,
+        lint = found.lint
+    )
+end
+
+-- The first place a parse gave up at.
+local function reached(parsed: any): integer
+    local first = parsed.errors[1]
+
+    return first and first.span.offset or 0
+end
+
+-- `text` as the program it stands for: whether it is one expression, its parse, and
+-- the errors of the reading that got further when neither reading is right.
+local function read(text: string, path: string, named: string): (boolean, any, {Diagnostic}?)
+    local lead = "return "
+    local expression: any = parser.parse(lead .. text, path)
+    local empty = text:match("^%s*$") ~= nil
+    if #expression.errors == 0 and not empty then
+        return true, expression, nil
+    end
+    local program: any = parser.parse(text, path)
+    if #program.errors == 0 then
+        return false, program, nil
+    end
+    local further = reached(expression) - #lead > reached(program)
+    local splices: {Splice} = further and {{at = 1, removed = 0, text = lead}} or {}
+    local origin: Origin = {spliced = splice(text, splices), checked = path, named = named}
+    local errors: {Diagnostic} = {}
+    for _, problem in ipairs(further and expression.errors or program.errors) do
+        local found = restored(problem, origin)
+        if found ~= nil then
+            errors[#errors + 1] = found
+        end
+    end
+
+    return further, further and expression or program, errors
+end
+
+-- The names a declared import type gives, in a fixed order, and each one's type.
+local function importsOf(contract: any): ({string}, {[string]: any})
+    local names: {string} = {}
+    local held: {[string]: any} = {}
+    for _, field in ipairs(contract and members.view(contract).ordered or {}) do
+        if field.readType ~= nil then
+            names[#names + 1] = field.name
+            held[field.name] = field.readType
+        end
+    end
+    table.sort(names)
+
+    return names, held
+end
+
+--- What a unit is made from.
+export type Source = {
+    text: string,
+
+    --- What its places name: the name `compile` was given, or the file's path.
+    name: string,
+
+    --- The bytes of the import type, and of the result type (`unitcontracts.write`).
+    imports: string?,
+    result: string?
+}
+
+--- A source compiled: its chunk and what running it needs, or neither and why.
+export type Compiled = {
+    chunk: string?,
+    diagnostics: {Diagnostic},
+
+    --- The names of the language's own globals, which are all the source can see.
+    builtins: {string},
+
+    --- What is wrong with a table of imports, or nil.
+    refuse: (function(any): string?)?
+}
+
+local function failed(diagnostics: {Diagnostic}): Compiled
+    return {chunk = nil, diagnostics = diagnostics, builtins = {}, refuse = nil}
+end
+
+-- What the program keeps of the record a value is an instance of.
+local function shapeOf(value: any): any
+    local class: any = require("nupp.internal.metatable").get(value)
+
+    return class ~= nil and require("nupp.runtime.provider.corereflection").snapshotShapes()[class] or nil
+end
+
+const INTEGERS: {
+    [string]: boolean
+} = {int8 = true, int16 = true, int32 = true, int64 = true, uint8 = true, uint16 = true, uint32 = true, uint64 = true}
+const KINDS: {
+    [string]: string
+} = {
+    ["nil"] = "nil",
+    boolean = "boolean",
+    string = "string",
+    number = "number",
+    float64 = "number",
+    float32 = "number",
+    table = "table",
+    thread = "thread",
+    userdata = "userdata",
+    func = "function"
+}
+-- How deep in a value its fields are looked at.
+const DEPTH = 8
+
+local function described(value: any): string
+    local shape = type(value) == "table" and shapeOf(value) or nil
+
+    return shape and shape.name or type(value)
+end
+
+--- Why `value` is not a `t`, or nil. It reads what a value shows without calling
+--- into it: a function's signature and a map's entries are taken on trust.
+export function mismatch(value: any, t: any, where: string, depth: integer?): string?
+    local level = depth or 0
+    t = T.unwrapOwnership(t)
+    local tag = t.tag
+
+    local function wrong(): string
+        return ("%s must be %s, but it is %s"):format(where, T.tostring(t), described(value))
+    end
+
+    if tag == "any" or tag == "unknown" or level > DEPTH then
+        return nil
+    elseif INTEGERS[tag] then
+        return math.type(value) ~= "integer" and wrong() or nil
+    elseif KINDS[tag] ~= nil then
+        return type(value) ~= KINDS[tag] and wrong() or nil
+    elseif tag == "literal" then
+        return value ~= t.constant and wrong() or nil
+    elseif tag == "constrained" or tag == "const" then
+        local base = t.base or t.payload
+        return base ~= nil and mismatch(value, base, where, level) or nil
+    elseif tag == "union" then
+        for _, member in ipairs(t.members) do
+            if mismatch(value, member, where, level + 1) == nil then
+                return nil
+            end
+        end
+        return wrong()
+    elseif tag == "array" or tag == "map" or tag == "tuple" then
+        return type(value) ~= "table" and wrong() or nil
+    elseif tag == "shape" or tag == "nominal" then
+        if type(value) ~= "table" then
+            -- A struct and a C value are not tables, and say nothing of themselves.
+            local opaque = tag == "nominal" and t.declKind ~= "record" and type(value) ~= "nil"
+            return not (opaque and KINDS[type(value)] == nil) and wrong() or nil
+        end
+        if tag == "nominal" and t.declKind == "record" then
+            local shape = shapeOf(value)
+            if shape ~= nil and shape.key ~= nil and t.declarationKey ~= nil then
+                return shape.key ~= t.declarationKey and wrong() or nil
+            end
+        end
+        for _, field in ipairs(members.view(t).ordered) do
+            if field.readType ~= nil then
+                local problem = mismatch(value[field.name], field.readType, where .. "." .. field.name, level + 1)
+                if problem ~= nil then
+                    return problem
+                end
+            end
+        end
+    end
+
+    return nil
+end
+
+--- Compiles one source. Nothing in it runs.
+export function compile(source: Source): Compiled
+    local path = source.name
+    -- The checker reads the language's rules off the suffix.
+    local filename = path:sub(-#SUFFIX) == SUFFIX and path or path .. SUFFIX
+
+    local function refused(code: string, message: string, help: string?): Compiled
+        return failed({diagnosticMod.about(path, code, message, {help = help})})
+    end
+
+    local env = corechunk.unitEnvironment()
+    env.unitNominals = env.unitNominals or {}
+    local result: any = T.unknown
+    if source.result ~= nil then
+        local t, problem = contracts.read(source.result, env)
+        if t == nil then
+            return refused("NUPP6002", "the result type cannot be read: " .. tostring(problem))
+        end
+        result = t
+    end
+    local importType: any = nil
+    if source.imports ~= nil then
+        local t, problem = contracts.read(source.imports, env)
+        if t == nil then
+            return refused("NUPP6002", "the import types cannot be read: " .. tostring(problem))
+        end
+        importType = t
+    end
+
+    local expression, parsed, errors = read(source.text, filename, path)
+    if errors ~= nil then
+        return failed(errors)
+    end
+
+    local names, imported = importsOf(importType)
+    local types: {[string]: any} = {[RESULT_TYPE] = result}
+    local opening = corechunk.UNIT_OPENING
+    for _, name in ipairs(names) do
+        types[IMPORT_TYPE .. name] = imported[name]
+        opening = opening .. (
+            "const %s = (%s as any).%s as %s%s "
+        ):format(name, corechunk.ENVIRONMENT, name, IMPORT_TYPE, name)
+    end
+    local factory: string?, factoryName: string? = nil, nil
+    if recordcallables.contains(parsed.root) then
+        factory, factoryName = corechunk.recordFactory(source.text)
+        opening = opening .. (factory as string)
+    end
+    local answer = ("const %s: %s = "):format(RESULT, RESULT_TYPE)
+    local closing = "\nreturn " .. RESULT
+    local splices: {Splice} = {}
+    local declared, statement = nil, nil
+    if not expression then
+        declared, statement = cst.declaredModule(parsed.root)
+    end
+    if expression then
+        splices[1] = {at = 1, removed = 0, text = opening .. answer}
+        splices[2] = {at = #source.text + 1, removed = 0, text = closing}
+    else
+        local last = statement and cst.lastToken(statement)
+        local at: integer = 1
+        if last ~= nil then
+            at = last.offset + #last.text
+            opening = " " .. opening
+        end
+        splices[1] = {at = at, removed = 0, text = opening}
+        -- A module's value is checked against the result type once its exports are
+        -- known. A last `return` is bound to it as an expression's value is.
+        local returned = declared == nil and cst.moduleReturn(parsed.root) or nil
+        if returned ~= nil and #(returned.exprs or {}) == 1 then
+            local token = assert(cst.firstToken(returned))
+            splices[2] = {at = token.offset, removed = #"return", text = answer}
+            splices[3] = {at = #source.text + 1, removed = 0, text = closing}
+        end
+    end
+    local bound = expression or splices[3] ~= nil
+    local spliced = splice(source.text, splices)
+    local origin: Origin = {spliced = spliced, checked = filename, named = path}
+    local tree: any = parser.parse(spliced.text, filename)
+    local found: {Diagnostic} = tree.errors
+    local value: any = nil
+    if #found == 0 then
+        found, value = corechunk.checkUnit(tree, filename, declared or MODULE, types)
+    end
+
+    local diagnostics: {Diagnostic} = {}
+    local fatal = false
+    for _, item in ipairs(found) do
+        local kept = restored(item, origin)
+        if kept ~= nil then
+            fatal = fatal or kept.severity == "error"
+            diagnostics[#diagnostics + 1] = kept
+        end
+    end
+    if not fatal and not bound and source.result ~= nil then
+        local fits, why = relations.isA(value or T.nil_, result)
+        if not fits then
+            local place = statement and cst.firstToken(statement)
+            local message = (
+                "this gives %s, not the %s asked for"
+            ):format(value and T.tostring(value) or "no value", T.tostring(result))
+            fatal = true
+            diagnostics[
+                #diagnostics + 1
+            ] = diagnosticMod.at(path, place and place.offset or 1, place and #place.text or 0, "NUPP6003", message, {
+                help = why
+            })
+        end
+    end
+    if fatal then
+        return failed(diagnostics)
+    end
+
+    local chunk, problem = corechunk.compileUnit({
+        tree = tree,
+        path = filename,
+        module = declared or MODULE,
+        display = path,
+        diagnostics = found,
+        factory = factory,
+        factoryName = factoryName,
+        factoryAt = factory and splices[1].at + #opening - #factory
+    })
+    if chunk == nil then
+        diagnostics[#diagnostics + 1] = diagnosticMod.about(path, "NUPP6004", tostring(problem))
+        return failed(diagnostics)
+    end
+    local builtins: {string} = {}
+    for name in pairs(env.globals) do
+        builtins[#builtins + 1] = name
+    end
+    table.sort(builtins)
+
+    return {
+        chunk = chunk,
+        diagnostics = diagnostics,
+        builtins = builtins,
+        refuse = function(imports: any): string?
+            for _, name in ipairs(names) do
+                local given = type(imports) == "table" and imports[name] or nil
+                local problem = mismatch(given, imported[name], "import " .. name)
+                if problem ~= nil then
+                    return problem
+                end
+            end
+
+            return nil
+        end
+    }
+end

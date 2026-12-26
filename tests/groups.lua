@@ -179,7 +179,7 @@ materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
 gentest loopclosuretest loweringinvarianttest neutralpolicytest optimizetest
 passpermutationtest runtimereflectiontest spanloweringtest switchplantest tableintrinsictest
-tier2test zoneintrinsictest analysisquerytest bundleddeclstest interfacehashtest interfaceimagetest plaincodectest
+tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest interfacehashtest interfaceimagetest plaincodectest
 parallelcheckprotocoltest annotationtest elseiftest lexertest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
@@ -648,6 +648,7 @@ compiler/project/contracts/process
 compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
+compiler/runtime
 compiler/types
 core/guests
 core/typed

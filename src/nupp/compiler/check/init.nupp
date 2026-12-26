@@ -1084,6 +1084,17 @@ local function finalizeNominalEffects(c: state.Checker)
     c.moduleExports.nominalEffectFingerprint = table.concat(parts, "\0")
 end
 
+-- The root scope's own types: those the caller names for this check, copied because
+-- the walk declares into the table.
+local function seededTypes(given: {[string]: Type}?): {[string]: Type}
+    local types: {[string]: Type} = {}
+    for name, t in pairs(given or {}) do
+        types[name] = t
+    end
+
+    return types
+end
+
 ----------------------------------------------------------------------------
 -- The run
 ----------------------------------------------------------------------------
@@ -1100,6 +1111,7 @@ export function check(
     checkpoint.restore(checkedState)
     checkpoint.withdrawSpecialized(checkedState)
     checkedState.optimizationSyntax = nil
+    checkedState.compilerCalls = nil
     opts = opts or {} as state.Options
     if filename and filename:match("%.lua$") then
         require("nupp.compiler.annotatedlua").decorate(result, filename)
@@ -1177,7 +1189,8 @@ export function check(
         seenDefinitions = {},
         scope = state.Scope(
             vars = {},
-            types = {},
+            -- A unit compiled at run time names its import and result types.
+            types = seededTypes(opts.types),
             packTypes = {},
             typeDefs = {},
             pending = {},

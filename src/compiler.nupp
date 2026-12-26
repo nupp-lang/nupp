@@ -1,0 +1,216 @@
+--[[Compile and run checked Nupp while a program runs.
+
+`compiler.compile` takes source text and `compiler.load` a file. Both check it with
+the rules a build uses and return a unit, or `nil` and an error holding every
+diagnostic. Nothing in the source runs until `unit:run`, and each run starts afresh.
+
+The source sees the imports it is given, the language's own globals and the standard
+library. It never sees the program's globals or its modules.
+
+```nupp
+const compiler = require("compiler")
+
+const interfaces = compiler.imports<{i: integer}>()
+local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
+if not unit then
+    print(err)
+    return
+end
+assert(unit:run({i = 32}) == 42)
+```
+]]
+module compiler
+
+const diagnosticMod = require("nupp.compiler.diagnostic")
+const diagnosticsMod = require("nupp.compiler.diagnostics")
+const files = require("nupp.runtime.files")
+const luaload = require("nupp.runtime.luaload")
+
+--- Bytes of a source.
+export type Span = diagnosticMod.Span
+
+--- Another place that explains a diagnostic.
+export type Related = diagnosticMod.Related
+
+--- One replacement a fix makes.
+export type Edit = diagnosticMod.Edit
+
+--- A repair for a diagnostic.
+export type Fix = diagnosticMod.Fix
+
+--- One error, warning or note.
+export type Diagnostic = diagnosticMod.Diagnostic
+
+--- What a compile said, which prints as the text report.
+export type Diagnostics = diagnosticsMod.Diagnostics
+
+--- The checked type of the imports a unit takes. Made by `compiler.imports`.
+export record Interfaces<I>
+    @private contract: string
+end
+
+--- Why no unit was made.
+export record CompileError
+    --- Every error, warning and note.
+    diagnostics: Diagnostics
+
+    --- The text report.
+    function __tostring(self): string
+        return tostring(self.diagnostics)
+    end
+end
+
+--- Source that compiled: something to run, any number of times.
+export record Unit<T, I>
+    --- The warnings and notes. A unit has no errors.
+    diagnostics: Diagnostics
+
+    @private start: function(any): any
+
+    @private refuse: function(any): string?
+
+    --- Runs the source in a fresh instance and returns its value: an expression's or
+    --- a `return`'s, or a module's exports.
+    ---
+    --- What the source raises, this raises.
+    ---
+    --- @param imports a value for each import the interfaces declare
+    --- @raises string when an import is missing or has another type
+    function run(self, imports: I): T
+        local problem = self.refuse(imports)
+        if problem ~= nil then
+            error("cannot run the unit: " .. problem, 2)
+        end
+
+        return self.start(imports) as T
+    end
+end
+
+-- The compiler, which a program can be packaged without.
+const COMPILER = "nupp.compiler.vm.unit"
+local service: any = nil
+
+local function compilerService(): any
+    if service == nil then
+        local loader: any = require
+        local found, carried = pcall(loader, COMPILER)
+        service = found and carried or false
+    end
+
+    return service or nil
+end
+
+local function failure(diagnostics: {Diagnostic}, texts: {[string]: string}): CompileError
+    return CompileError(diagnostics = diagnosticsMod.list(diagnostics, texts))
+end
+
+local function compiled<T, I>(
+    source: string,
+    name: string,
+    interfaces: Interfaces<I>?,
+    contract: string?
+): (Unit<T, I>?, CompileError?)
+    local texts: {[string]: string} = {[name] = source}
+    local carried = compilerService()
+    if carried == nil then
+        return nil, failure(
+            {
+                diagnosticMod.about(name, "NUPP6005", "this program was packaged without the compiler", {
+                    help = "compile the source at build time, or package the compiler with the program"
+                })
+            },
+            texts
+        )
+    end
+    local made: any = carried.compile({
+        text = source,
+        name = name,
+        imports = interfaces and interfaces.contract,
+        result = contract
+    })
+    if made.chunk == nil then
+        return nil, failure(made.diagnostics, texts)
+    end
+
+    return Unit<T, I>(
+        diagnostics = diagnosticsMod.list(made.diagnostics, texts),
+        start = luaload.unitStarter(made.chunk, name, made.builtins),
+        refuse = made.refuse
+    ), nil
+end
+
+--- Names the types of a unit's imports.
+---
+--- `compiler.imports<{i: integer}>()` declares one import, `i`, which the source
+--- reads as a constant.
+---
+--- @param contract filled in by the compiler
+export function imports<I>(contract: string?): Interfaces<I>
+    if contract == nil then
+        error("compiler.imports must be called with a written type", 2)
+    end
+
+    return Interfaces<I>(contract = contract)
+end
+
+--- Compiles source text.
+---
+--- The source is an expression, statements that end in a `return`, or a module.
+--- Its value must be a `T`. Without a type the unit gives `unknown`.
+---
+--- @param source the text
+--- @param name what diagnostics and stack traces call it
+--- @param interfaces the types of its imports, or nil for none
+--- @param contract filled in by the compiler
+export function compile<T = unknown, I = table>(
+    source: string,
+    name: string,
+    interfaces: Interfaces<I>?,
+    contract: string?
+): (Unit<T, I>?, CompileError?)
+    return compiled<T, I>(source, name, interfaces, contract)
+end
+
+const READ_BYTES = 65536
+
+local function contents(path: string): (string?, string?)
+    local opened = files.open(path, files.READING)
+    if opened.code ~= 0 then
+        return nil, files.reason(opened.code)
+    end
+    local descriptor: integer = opened.value
+    local pieces: {string} = {}
+    while true do
+        local done = files.read(descriptor, READ_BYTES)
+        if done.code ~= 0 then
+            files.close(descriptor)
+            return nil, files.reason(done.code)
+        end
+        local piece: string = done.text or ""
+        if piece == "" then
+            break
+        end
+        pieces[#pieces + 1] = piece
+    end
+    files.close(descriptor)
+
+    return table.concat(pieces), nil
+end
+
+--- Compiles a file, as `compile` does its text. Each place names the file's path.
+---
+--- @param path the file
+--- @param interfaces the types of its imports, or nil for none
+--- @param contract filled in by the compiler
+export function load<T = unknown, I = table>(
+    path: string,
+    interfaces: Interfaces<I>?,
+    contract: string?
+): (Unit<T, I>?, CompileError?)
+    local source, reason = contents(path)
+    if source == nil then
+        return nil, failure({diagnosticMod.about(path, "NUPP6006", "cannot read the file: " .. tostring(reason))}, {})
+    end
+
+    return compiled<T, I>(source, path, interfaces, contract)
+end

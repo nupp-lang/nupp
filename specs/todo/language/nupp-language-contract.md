@@ -139,6 +139,7 @@ names `compiler` can be packaged without the compiler.
 | `unit:run(imports)` | Implementations of the declared imports | The expression value, function or module exports of type `T` |
 
 ```nupp
+const interfaces = compiler.imports<{i: integer}>()
 local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
 if not unit then
     print(err.diagnostics)
@@ -152,8 +153,15 @@ assert(unit:run({i = 32}) == 42)
 local plugin = assert(compiler.load<Plugin>(path, interfaces)):run(modules)
 ```
 
-`interfaces` names the checked interface of each import, here `i` as an
-`integer`. The `language-units` task settles its spelling.
+`interfaces` declares each import as a field of a type, here `i` as an
+`integer`. The argument of `unit:run` has that same type, so the caller's
+values are checked when the program is built. `unit:run` also checks them
+as it starts and raises an error naming the import, because a value can
+reach it through `any`. The type arguments are erased from the program, so
+the build passes each to its call as an encoded interface image.
+
+`unit:run` returns only the value. `language-instances` adds cancellation
+and snapshots beside it, so its signature stays as it is.
 
 A unit is the compiled, checked result: a reusable entry with a result
 contract and declared imports. Source text remains a chunk. On success,

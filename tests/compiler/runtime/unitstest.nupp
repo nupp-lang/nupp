@@ -1,0 +1,213 @@
+-- Source compiled while the program runs: what a unit gives, what refuses to become
+-- one, and what running one can reach.
+const compiler = require("compiler")
+
+local loader: any = require
+local testAssert: any = loader("assert")
+local unitcompiler: any = loader("nupp.compiler.vm.unit")
+
+local M = {}
+
+local record Point
+    x: integer
+    y: integer
+end
+
+local function refused(err: compiler.CompileError?): compiler.CompileError
+    return assert(err, "the source compiled")
+end
+
+function M.anExpressionGivesItsValue(): nil
+    local unit = assert(compiler.compile<integer>("6 * 7", "answer"))
+    testAssert.eq(unit:run({}), 42)
+end
+
+function M.aLastReturnGivesItsValue(): nil
+    local unit = assert(compiler.compile<integer>("local n = 6\nreturn n * 7", "answer"))
+    testAssert.eq(unit:run({}), 42)
+end
+
+function M.importsAreConstantsOfTheSource(): nil
+    const interfaces = compiler.imports<{
+        i: integer,
+        twice: function(integer): integer
+    }>()
+    local unit = assert(compiler.compile<integer>("twice(i) + 2", "sum", interfaces))
+    testAssert.eq(
+        unit:run({
+            i = 20,
+            twice = function(n: integer): integer
+                return n * 2
+            end
+        }),
+        42
+    )
+end
+
+function M.aFunctionKeepsWorkingAfterTheRun(): nil
+    local unit = assert(
+        compiler.compile<function(
+            integer
+        ): integer>("local held = 40\nreturn function(n: integer): integer return held + n end", "adder")
+    )
+    testAssert.eq(unit:run({})(2), 42)
+end
+
+function M.aModuleGivesItsExports(): nil
+    local source = "module plugin\n\nexport function area(w: integer, h: integer): integer\n    return w * h\nend\n"
+    local unit = assert(compiler.compile<{area: function(integer, integer): integer}>(source, "plugin"))
+    testAssert.eq(unit:run({}).area(6, 7), 42)
+end
+
+function M.eachRunHasItsOwnState(): nil
+    local source = "module counter\n\nlocal count: integer = 0\n\nexport function bump(): integer\n    count += 1\n    return count\nend\n"
+    local unit = assert(compiler.compile<{bump: function(): integer}>(source, "counter"))
+    local first, second = unit:run({}), unit:run({})
+    testAssert.eq(first.bump(), 1)
+    testAssert.eq(first.bump(), 2)
+    testAssert.eq(second.bump(), 1)
+end
+
+function M.compilingRunsNothing(): nil
+    local ran = false
+    const interfaces = compiler.imports<{mark: function(): nil}>()
+    local unit = assert(compiler.compile("mark()\nreturn 1", "marks", interfaces))
+    testAssert.eq(ran, false)
+    unit:run({
+        mark = function(): nil
+            ran = true
+        end
+    })
+    testAssert.eq(ran, true)
+end
+
+function M.withoutATypeTheResultIsUnknown(): nil
+    local unit = assert(compiler.compile("\"text\"", "text"))
+    local value: unknown = unit:run({})
+    testAssert.eq(value, "text")
+end
+
+function M.aResultOfAnotherTypeIsRefusedInTheSource(): nil
+    local unit, err = compiler.compile<integer>("  \"42\"", "wrong")
+    testAssert.eq(unit, nil)
+    local found = refused(err).diagnostics
+    testAssert.eq(#found, 1)
+    local first = assert(found[1])
+    testAssert.eq(first.code, "NUPP2001")
+    testAssert.eq(first.span.file, "wrong")
+    testAssert.eq(found:text(first.span), "\"42\"")
+    local line, column = found:position(first.span)
+    testAssert.eq(line, 1)
+    testAssert.eq(column, 3)
+end
+
+function M.aModuleOfAnotherTypeIsRefused(): nil
+    local _, err = compiler.compile<{area: function(): integer}>("module plugin\n\nexport const size = 1\n", "plugin")
+    testAssert.eq(assert(refused(err).diagnostics[1]).code, "NUPP6003")
+end
+
+function M.statementsWithNoValueAreRefused(): nil
+    local _, err = compiler.compile<integer>("local n = 1\nprint(n)", "nothing")
+    testAssert.eq(assert(refused(err).diagnostics[1]).code, "NUPP6003")
+end
+
+function M.anUndeclaredNameIsRefused(): nil
+    local _, err = compiler.compile<integer>("10 + missing", "sum")
+    local found = refused(err).diagnostics
+    testAssert.eq(found:text(assert(found[1]).span), "missing")
+end
+
+function M.aSyntaxErrorIsPlacedInTheSource(): nil
+    local _, err = compiler.compile<integer>("local n = 1\nreturn n +", "broken")
+    local found = refused(err).diagnostics
+    local line = found:position(assert(found[1]).span)
+    testAssert.eq(line, 2)
+end
+
+function M.assertRaisesTheWholeReport(): nil
+    local ok, raised = pcall(function(): nil
+        assert(compiler.compile<integer>("\"42\"", "wrong"))
+    end)
+    testAssert.eq(ok, false)
+    local err = raised as compiler.CompileError
+    testAssert.eq(#err.diagnostics, 1)
+    assert(tostring(err):find("wrong:1:1: error: NUPP2001", 1, true), tostring(err))
+end
+
+function M.whatTheSourceRaisesIsRaised(): nil
+    local unit = assert(compiler.compile("error(\"no\", 0)\nreturn 1", "raises"))
+    local ok, raised = pcall(function(): nil
+        unit:run({})
+    end)
+    testAssert.eq(ok, false)
+    testAssert.eq(raised, "no")
+end
+
+function M.aWrongImportIsRefusedBeforeAnythingRuns(): nil
+    local ran = false
+    const interfaces = compiler.imports<{
+        i: integer,
+        mark: function(): nil
+    }>()
+    local unit = assert(compiler.compile<integer>("mark()\nreturn i", "sum", interfaces))
+
+    local function mark(): nil
+        ran = true
+    end
+
+    local wrong: any = {i = "32", mark = mark}
+    local ok, raised = pcall(function(): nil
+        unit:run(wrong)
+    end)
+    testAssert.eq(ok, false)
+    assert(tostring(raised):find("import i must be integer, but it is string", 1, true), tostring(raised))
+    local missing: any = {i = 1}
+    ok, raised = pcall(function(): nil
+        unit:run(missing)
+    end)
+    testAssert.eq(ok, false)
+    assert(tostring(raised):find("import mark must be", 1, true), tostring(raised))
+    testAssert.eq(ran, false)
+end
+
+function M.aRecordImportIsTheProgramsOwn(): nil
+    const interfaces = compiler.imports<{p: Point}>()
+    local unit = assert(compiler.compile<integer>("p.x * p.y", "area", interfaces))
+    testAssert.eq(unit:run({p = Point(x = 6, y = 7)}), 42)
+    local wrong: any = {p = {x = 6, y = 7, z = 1}}
+    testAssert.eq(
+        pcall(function(): nil
+            unit:run({p = wrong.p.z})
+        end),
+        false
+    )
+end
+
+function M.theProgramsGlobalsAreNotSeen(): nil
+    local globals: any = _G
+    globals.unitstestsecret = 1
+    local _, err = compiler.compile("unitstestsecret", "secret")
+    globals.unitstestsecret = nil
+    refused(err)
+end
+
+function M.aFileThatCannotBeReadHasNoPlace(): nil
+    local _, err = compiler.load<integer>("/nonexistent/plugin.nupp")
+    local first = assert(refused(err).diagnostics[1])
+    testAssert.eq(first.code, "NUPP6006")
+    testAssert.eq(first.span.offset, 0)
+end
+
+function M.placesMoveBackOverWhatWasPutIn(): nil
+    local spliced = unitcompiler.splice("a return b", {
+        {at = 1, removed = 0, text = "xx"},
+        {at = 3, removed = 6, text = "let ="}
+    })
+    testAssert.eq(spliced.text, "xxa let = b")
+    testAssert.eq((unitcompiler.original(spliced, 1)), 1)
+    testAssert.eq((unitcompiler.original(spliced, 3)), 1)
+    testAssert.eq((unitcompiler.original(spliced, 6)), 3)
+    testAssert.eq((unitcompiler.original(spliced, 11)), 10)
+end
+
+return M

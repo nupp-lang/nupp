@@ -566,7 +566,7 @@ return found
     local parsed = parser.parse(source, "regex-consumer.nupp")
     testAssert.eq(#parsed.errors, 0)
     for _, diag in ipairs(check.check(parsed, "regex-consumer.nupp", env, {strict = true}) or {}) do
-        testAssert.ne(diag.severity, "error", diag.msg)
+        testAssert.ne(diag.severity, "error", diag.message)
     end
 end
 

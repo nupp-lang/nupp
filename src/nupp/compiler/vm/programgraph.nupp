@@ -989,6 +989,11 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- Function statements' own names, which name the locals they assign.
     local forwardNames: {[any]: any} = {}
     for _, input in ipairs(modules) do
+        if input.parsed.compilerCalls ~= nil then
+            require("nupp.compiler.vm.unitcontracts").attach(input.parsed)
+        end
+    end
+    for _, input in ipairs(modules) do
         if input.path ~= nil then
             sourcePaths[input.path] = input.name
         end

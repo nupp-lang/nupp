@@ -1,0 +1,62 @@
+--[[
+Types carried from a checked program to the compiler running inside it.
+
+A contract is an interface image of one type, as bytes. `attach` puts one on each
+call the checker noted (nupp.compiler.check.compilercalls), and `read` turns one
+back into a type of the environment a unit is checked in.
+]]
+module nupp.compiler.vm.unitcontracts
+
+local cst = require("nupp.compiler.syntax.cst")
+local interfaceimage = require("nupp.compiler.project.interfaceimage")
+local plaincodec = require("nupp.compiler.project.plaincodec")
+local types = require("nupp.compiler.types")
+
+--- The bytes that name `t` to another process.
+---
+--- @raises string when the type cannot be described outside its program
+export function write(t: any): string
+    local image, problem = interfaceimage.encodeType(t)
+    if image == nil then
+        error("cannot pass " .. types.tostring(t) .. " to the running program: " .. tostring(problem), 0)
+    end
+
+    return plaincodec.encode(image, true)
+end
+
+--- The type `bytes` names, made of `env`'s own declarations where it has them.
+export function read(bytes: string, env: any): (any, string?)
+    local ok, image = pcall(plaincodec.decode, bytes)
+    if not ok then
+        return nil, "the type passed by the program is malformed"
+    end
+
+    return interfaceimage.decodeType(image, {nominals = env.unitNominals, carried = env.carriedDeclaration})
+end
+
+-- A value the checker worked out, as an argument of `call`.
+local function argument(call: any, value: string, t: any): any
+    local anchor = cst.firstToken(call)
+
+    return {kind = "comptimeExpr", comptimeValue = value, comptimeResultType = t, inferredType = t, anchor}
+end
+
+--- Passes the contract of each call `parsed` holds, in place. A second time does
+--- nothing, since a module's tree is lowered again after an edit elsewhere.
+export function attach(parsed: any): nil
+    for _, held in ipairs(parsed.compilerCalls or {}) do
+        local arguments = held.node.args
+        local exprs = arguments and arguments.exprs
+        if exprs ~= nil and #exprs < held.position then
+            while #exprs < held.position - 1 do
+                local missing = argument(held.node, "nil", types.nil_)
+                exprs[#exprs + 1], arguments[#arguments + 1] = missing, missing
+            end
+            local written = held.node.typeArgs and held.node.typeArgs[1]
+            local resolved = written and written.resolvedType
+            local value = resolved and ("%q"):format(write(resolved)) or "nil"
+            local contract = argument(held.node, value, resolved and types.string or types.nil_)
+            exprs[#exprs + 1], arguments[#arguments + 1] = contract, contract
+        end
+    end
+end

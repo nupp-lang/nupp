@@ -2,7 +2,22 @@ module nupp.compiler.diagnosticsource
 
 -- Text and JSON reports count bytes from one. LSP converts offsets to
 -- the editor's position encoding separately.
-local fs = require("nupp.compiler.fs")
+
+-- A program that compiles source can be packaged without the compiler, and still
+-- prints diagnostics. What only the compiler carries is asked for by name, so that
+-- such a program does not carry it for this file's sake.
+local function compilerModule(name: string): any
+    local loader: any = require
+    local found, module = pcall(loader, "nupp.compiler." .. name)
+
+    return found and module or nil
+end
+
+local function onDisk(path: string): string?
+    local fs = compilerModule("fs")
+
+    return fs and fs.readFile(path) or nil
+end
 
 --- A source and where each of its lines starts, so that an offset is turned
 --- into a line by searching a list rather than by walking the text again for
@@ -62,11 +77,14 @@ end
 --- The text of a library module, which a diagnostic names by its module, or of a
 --- prelude file, named `nupp:` and its file name. Nil for any other name.
 export function libraryText(name: string): string?
-    local bundled = require("nupp.compiler.bundled")
-    local file = require("nupp.compiler.project.carried").implementations[name]
+    local bundled = compilerModule("bundled")
+    if bundled == nil then
+        return nil
+    end
+    local file = compilerModule("project.carried").implementations[name]
     local prelude = name:match("^nupp:(.+)$")
     if prelude ~= nil then
-        for _, candidate in ipairs(require("nupp.compiler.preludecontracts").files) do
+        for _, candidate in ipairs(compilerModule("preludecontracts").files) do
             if candidate == "/prelude/" .. prelude then
                 file = candidate
             end
@@ -96,7 +114,7 @@ export function sourceReader(texts: {[string]: string}?): function(string?): Sou
             return nil
         end
         if sources[path] == nil then
-            local text = texts and texts[path] or fs.readFile(path)
+            local text = texts and texts[path] or onDisk(path)
             sources[path] = text and indexed(text) or false
         end
 
