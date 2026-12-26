@@ -2,7 +2,8 @@
 --
 -- Returns, for a list of changed paths, the jobs that can observe their effects.
 -- An unclassified path selects the general jobs because its reach is unknown.
--- The C proofs require an explicit match to a covered C input.
+-- The C proofs require an explicit match to a covered C input, or a run with
+-- no paths at all, such as the nightly one.
 --
 -- Plain Lua 5.1 with no dependencies, because this runs in the cheap gate before any
 -- toolchain is provisioned, and because
@@ -335,35 +336,6 @@ local rules = {
     {"^NOTICE%.md$", {"native"}},
     {"^notices/", {"native"}},
 
-    -- The code a Windows runner can answer differently from a Linux one: the
-    -- runtime, the C bridge, child processes and bundles. A pull request that
-    -- touches these keeps a small Windows subset (`classifier.forPullRequest`)
-    -- instead of finding the failure first in the merge queue.
-    {"^native/corebridge/", {"windows-pr"}, except = {"%.md$"}},
-    {"^scripts/core%-bridge", {"windows-pr"}},
-    {"^tests/core/[^/]*%.c$", {"windows-pr"}},
-    {"^tests/core/catalog%-process", {"windows-pr"}},
-    {
-        "^src/nupp/runtime/",
-        {"windows-pr"},
-        {
-            ["src/nupp/runtime/provider/wgpu.nupp"] = true,
-            ["src/nupp/runtime/provider/wgpumemory.nupp"] = true,
-            ["src/nupp/runtime/provider/wgpurender.nupp"] = true,
-            ["src/nupp/runtime/provider/gpudevice.nupp"] = true,
-            ["src/nupp/runtime/provider/gpucosts.nupp"] = true
-        }
-    },
-    {"^src/nupp/core/", {"windows-pr"}},
-    {"^src/io/internal/process/", {"windows-pr"}},
-    {"^src/nupp/compiler/process%.nupp$", {"windows-pr"}},
-    {"^src/nupp/compiler/bundled", {"windows-pr"}},
-    {"^tests/stdlib/io/process/", {"windows-pr"}},
-    {"^tests/processargumenttest%.nupp$", {"windows-pr"}},
-    {"^tests/compiler/project/contracts/process/", {"windows-pr"}},
-    {"^tests/helpers/bundlefixture%.lua$", {"windows-pr"}},
-    {"^tests/tools/packaging/bundle/", {"windows-pr"}},
-
     {"^templates/", {"packaging"}},
     -- Only the manifest and its standalone check have no compiler inputs.
     {"^editors/vscode/package%.json$", {"vscode-manifest"}},
@@ -665,24 +637,6 @@ function classifier.docsOnly(paths)
     return onlySurfaces(paths, {docs = true, specs = true})
 end
 
---- The local validator has its own contract checks in the classifier job.
---- A mixed change still uses the whole queue diff.
-function classifier.queueEntryOnly(paths)
-    return classifier.docsOnly(paths) or onlySurfaces(paths, {["local-validation"] = true})
-end
-
---- Both the merge group and the push must agree on the tip's coverage.
-function classifier.queueEntryFile(name)
-    local paths = {}
-    for line in io.lines(name) do
-        if line ~= "" then
-            paths[#paths + 1] = line
-        end
-    end
-
-    return classifier.queueEntryOnly(paths)
-end
-
 local function select(jobs, name, why, reasons)
     if not jobs[name] then
         jobs[name], reasons[name] = true, why
@@ -750,8 +704,8 @@ function classifier.classify(paths, suites, checks)
 
     local function everything(why)
         for _, name in ipairs(classifier.jobs) do
-            -- Proofs require a matching C path even on an otherwise full run.
-            if name ~= "proofs" and name ~= "macos-smoke" then
+            -- Proofs require a matching C path unless the run has no diff.
+            if (name ~= "proofs" or #paths == 0) and name ~= "macos-smoke" then
                 select(jobs, name, why, reasons)
             end
         end
@@ -765,7 +719,7 @@ function classifier.classify(paths, suites, checks)
     end
 
     local proofs = {}
-    local shared = changedC["native/proofs/proofintrinsics.h"]
+    local shared = #paths == 0 or changedC["native/proofs/proofintrinsics.h"]
     for name, inputs in pairs(proofInputs) do
         local matched = shared
         for _, path in ipairs(inputs) do
@@ -814,9 +768,6 @@ function classifier.classify(paths, suites, checks)
         select(jobs, "macos-integration", why, reasons)
         select(jobs, "windows-integration", why, reasons)
     end
-    if surfaces["windows-pr"] then
-        select(jobs, "windows-integration", "runtime, bridge, process or bundle code changed", reasons)
-    end
     -- The core's regression step runs only on macOS ARM64, the one target the
     -- core runs on before the flip; the macOS leg composer adds it when the
     -- selection names the `core` surface.
@@ -846,28 +797,8 @@ function classifier.classify(paths, suites, checks)
     return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs, checks = selectedChecks}
 end
 
--- The jobs that provision a macOS or Windows runner.
-classifier.nonLinuxJobs = {"macos-integration", "macos-smoke", "windows-integration", "gpu-windows"}
-
---- Drop the macOS and Windows jobs from a selection, in place.
----
---- They are dropped here rather than skipped in the workflow so that the
---- selection `required-ci` reads agrees with what ran: a job that is not
---- selected may be skipped, and a selected one may not.
-function classifier.linuxOnly(selection)
-    selection.linuxOnly = true
-    for _, name in ipairs(classifier.nonLinuxJobs) do
-        if selection.jobs[name] then
-            selection.jobs[name] = nil
-            selection.reasons[name] = "NUPP_LINUX_ONLY leaves out macOS and Windows"
-        end
-    end
-
-    return selection
-end
-
---- Nightly and requested full runs keep the macOS suite.
---- A merge candidate can run a native smoke test on the compiler build runner.
+--- Nightly and requested full runs keep the macOS suite. Any other run can
+--- run a native smoke test on the compiler build runner.
 function classifier.withoutMacos(selection)
     for _, name in ipairs({"macos-integration", "macos-smoke"}) do
         if selection.jobs[name] then
@@ -889,95 +820,6 @@ function classifier.withMacosSmoke(selection, undiffed)
             "the native runtime, toolchain or packaging could change",
             selection.reasons
         )
-    end
-
-    return selection
-end
-
--- The jobs a pull request or a push to a task branch keeps: the Linux checks
--- that catch most mistakes within the first hour. The merge queue runs the
--- whole selection on the commit it would land, so nothing dropped here goes
--- unrun before the trunk has it.
-classifier.pullRequestJobs = {
-    "docs-site",
-    "fast-checks",
-    "compiler-checks",
-    "linux-integration",
-    "linux-x64",
-    "gpu-linux",
-    "proofs",
-}
-
---- Narrow a selection to the pull request profile, in place.
----
---- macOS, Windows and the fixpoint are left to the merge queue, the trunk and
---- the nightly run. The fixpoint is also held locally before a compiler change
---- is pushed (AGENTS.md). `macos` keeps the full macOS suite a `[ci macos]`
---- commit or a `ci:macos` label asked for. `windows` keeps the Windows subset
---- (`prLegs` in compose-integration-matrix.lua) for a change that reaches the
---- `windows-pr` surface or carries the `ci:windows` label (`label`); it is for
---- pull requests, not task-branch pushes. NUPP_LINUX_ONLY wins over the label.
-function classifier.forPullRequest(selection, macos, windows, label)
-    local kept = {}
-    for _, name in ipairs(classifier.pullRequestJobs) do
-        kept[name] = true
-    end
-    if macos then
-        kept["macos-integration"] = true
-    end
-    if windows and label and not selection.linuxOnly then
-        select(
-            selection.jobs,
-            "windows-integration",
-            "the ci:windows label asked for the Windows subset",
-            selection.reasons
-        )
-    end
-    if windows and (label or selection.surfaces["windows-pr"]) then
-        kept["windows-integration"] = true
-    end
-    for _, name in ipairs(classifier.jobs) do
-        if selection.jobs[name] and not kept[name] then
-            selection.jobs[name] = nil
-            selection.reasons[name] = "a pull request runs the Linux checks; the merge queue runs this"
-        end
-    end
-
-    return selection
-end
-
--- The jobs that need each platform's compiler build, which a trunk push still
--- runs when the queue covered it: the build saves the trunk's caches.
-classifier.buildsFor = {
-    linux = {"docs-site", "fast-checks", "compiler-checks", "linux-integration", "gpu-linux", "proofs", "fixpoint"},
-    windows = {"windows-integration", "gpu-windows"},
-}
-
---- Narrow a trunk push to what the merge queue did not already answer, in place.
----
---- The queue lands the commit it tested, so a trunk push of a commit whose
---- queue run passed repeats every check on the same tree. It keeps what saves
---- a trunk cache: the fast checks save the format and check cache, and the
---- fixpoint restores the queue's receipt for this commit and saves it for the
---- trunk. `selection.builds` names the platforms whose compiler build saves
---- the trunk's compiler, its pieces and the legs' caches.
-classifier.queueCoveredJobs = {["fast-checks"] = true, fixpoint = true}
-
-function classifier.forQueueCovered(selection)
-    selection.builds = {}
-    for _, platform in ipairs({"linux", "windows"}) do
-        for _, name in ipairs(classifier.buildsFor[platform]) do
-            if selection.jobs[name] then
-                selection.builds[#selection.builds + 1] = platform
-                break
-            end
-        end
-    end
-    for _, name in ipairs(classifier.jobs) do
-        if selection.jobs[name] and not classifier.queueCoveredJobs[name] then
-            selection.jobs[name] = nil
-            selection.reasons[name] = "the merge queue's run of this commit passed it"
-        end
     end
 
     return selection
@@ -1022,26 +864,9 @@ if invokedDirectly then
         end
     end
 
-    local selection = classifier.classify(paths, os.getenv("NUPP_CI_SUITES"))
-    local macos = os.getenv("NUPP_CI_MACOS_MODE")
-    if macos == "smoke" then
+    local selection = classifier.classify(paths)
+    if os.getenv("NUPP_CI_MACOS_MODE") == "smoke" then
         classifier.withMacosSmoke(selection, #paths == 0)
-    elseif macos == "off" then
-        classifier.withoutMacos(selection)
-    end
-    if os.getenv("NUPP_CI_LINUX_ONLY") == "true" then
-        classifier.linuxOnly(selection)
-    end
-    if os.getenv("NUPP_CI_PR_PROFILE") == "true" then
-        classifier.forPullRequest(
-            selection,
-            macos == "full",
-            os.getenv("NUPP_CI_WINDOWS_PR") == "true",
-            os.getenv("NUPP_CI_WINDOWS_LABEL") == "true"
-        )
-    end
-    if os.getenv("NUPP_CI_QUEUE_COVERED") == "true" then
-        classifier.forQueueCovered(selection)
     end
     io.stdout:write(classifier.encode(selection), "\n")
     for _, name in ipairs(classifier.jobs) do
@@ -1060,7 +885,6 @@ if invokedDirectly then
             legs[index] = ('"%s"'):format(name)
         end
         handle:write("compiler-check-legs=[", table.concat(legs, ","), "]\n")
-        handle:write("queue-builds=", table.concat(selection.builds or {}, " "), "\n")
         handle:write("selection=", classifier.encode(selection), "\n")
         handle:close()
     end
