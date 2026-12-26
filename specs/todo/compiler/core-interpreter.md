@@ -256,13 +256,16 @@ frame, and compiled code may reach all three from `regs`. `frames.describe`
 plans them so and refuses a plan that says otherwise. The frame is the only
 interface between tiers: at a call and at a return every live slot is in it.
 
-**Arguments.** Parameters are numbered per class in declaration order, and
-parameter `n` of a class arrives in slot `n` of the callee's window of that
-class. `CALLT` names function `w`, and `a`, `b`, `c` and the low byte of `d`
-are the caller's first value, integer, float and vector argument slots.
-Arguments of a class are consecutive there. The call copies each run to the
-start of the callee's window. Value slots past the arguments start as nil,
-and raw slots past them hold nothing a function may read.
+**Arguments.** Parameters are numbered per class in declaration order. The first
+integer parameter arrives in integer slot 0, the first float in float slot 0
+and the first vector in vector slot 0. The first value parameter arrives in
+value slot 1, where today's calls put it: slot 0 of a frame's values is never a
+parameter. `CALLT` names function `w`. Value slot `a` holds the callee's
+closure, whose captures the callee reads, and its value arguments follow from
+`a + 1`. `b`, `c` and the low byte of `d` are the caller's first integer, float
+and vector argument slots. Arguments of a class are consecutive there, and the
+call copies each run into the callee's window. Value slots past the arguments
+start as nil, and raw slots past them hold nothing a function may read.
 
 **The callee.** A function's `FunctionInfo` is row `id` of the catalog's
 `infos`, with no lookup by name. A row's address may be kept as a constant: a
@@ -281,7 +284,8 @@ kept from before the array grew names a row nothing publishes to.
 byte of `d` are its first value, integer, float and vector result slots, and
 the results of a class are consecutive there. Entered by `CALLT`, the frame's
 result kind is `TYPED_DESTINATION`, and the results of each class land in the
-caller's window of that class, from the slot `CALLT` named for it. Entered by
+caller's window of that class, from the slot `CALLT` named for its arguments, so values
+land from `a + 1`. Entered by
 any other call, the same instruction boxes its results in order and returns
 them as today's returns do, so no function is compiled twice. A vector has no
 boxed form, so a function with one in its signature is called by `CALLT` alone,
@@ -291,7 +295,10 @@ and using it as a value is refused when it is lowered.
 parameter counts to the windows, every typed return to the declared results, and
 each `CALLT`'s argument and result runs to the caller's windows and its callee
 to one with a typed entry. A function with a typed entry holds none of today's
-returns. The handlers then check nothing about the signature.
+returns. The handlers then check nothing about the signature. `CALLT`
+checks that the closure in slot `a` is of function `w` or a reload of it, as
+today's calls check their hint, and a reload refuses a replacement whose
+parameter counts or result word differ (`guestreload.sameConvention`).
 
 **What does not change.** `Frame`, the window order and the resume point stay
 as they are, so the collector, tracebacks, snapshots and suspension walk a
