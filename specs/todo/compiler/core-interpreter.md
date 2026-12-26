@@ -228,6 +228,87 @@ after `ENTER`, and a typed value is boxed where an instruction without a typed
 form reads it. The conformance runner and comptime enter through it while the compiler
 still runs on today's core.
 
+### Typed calls and returns
+
+A typed function has one body and two entries. Today's calls enter it at
+instruction 0 with its arguments in value slots, and the code after `ENTER`
+unboxes them. A typed call enters it at its **typed entry**, the first
+instruction after that code, with each argument already in the window its
+type names. Both entries run in the same frame, with the same windows.
+
+`ENTER` states the whole signature, so admission, the catalog and a compiled
+tier read it from one place:
+
+| Field | Holds |
+| --- | --- |
+| `a`, `b`, `c` | The integer, float and vector slot counts, as today |
+| `d` | The typed entry's instruction index, or 0 for a function only today's calls enter |
+| `w`, bytes 0 to 3 | How many parameters are values, integers, floats and vectors, a byte each |
+| `w`, bytes 4 to 7 | The results in order: their number in the low 4 bits, then 2 bits each, 0 value, 1 integer, 2 float, 3 vector; at most 14 |
+
+The catalog copies the parameter counts into `FunctionInfo.parameterClass`
+and the result word into `FunctionInfo.resultClass`.
+
+**The frame.** The windows are one block after the frame's header: values, then
+integers, then floats, then vectors at the next multiple of 16. So
+`ints = regs + 8 * values` and `floats = ints + 8 * integers` hold in every
+frame, and compiled code may reach all three from `regs`. `frames.describe`
+plans them so and refuses a plan that says otherwise. The frame is the only
+interface between tiers: at a call and at a return every live slot is in it.
+
+**Arguments.** Parameters are numbered per class in declaration order. The first
+integer parameter arrives in integer slot 0, the first float in float slot 0
+and the first vector in vector slot 0. The first value parameter arrives in
+value slot 1, where today's calls put it: slot 0 of a frame's values is never a
+parameter. `CALLT` names function `w`. Value slot `a` holds the callee's
+closure, whose captures the callee reads, and its value arguments follow from
+`a + 1`. `b`, `c` and the low byte of `d` are the caller's first integer, float
+and vector argument slots. Arguments of a class are consecutive there, and the
+call copies each run into the callee's window. Value slots past the arguments
+start as nil, and raw slots past them hold nothing a function may read.
+
+**The callee.** A function's `FunctionInfo` is row `id` of the catalog's
+`infos`, with no lookup by name. A row's address may be kept as a constant: a
+load that outgrows the array copies it and leaves the earlier mapping in
+place. A reload gives a function a new body under another id
+(`guestreload.body`), so a call reads the body's id first, and a caller that
+keeps an address drops it when the program reloads.
+
+`FunctionInfo.compiledEntry` holds the address of the function's compiled typed
+entry, or 0 when it has none. A code tier publishes it in the catalog's current
+row, so a replacement body, which has a row of its own, starts at 0. An address
+kept from before the array grew names a row nothing publishes to.
+
+**Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names,
+`RET.0` returns nothing, and `RET.N` returns several: `a`, `b`, `c` and the low
+byte of `d` are its first value, integer, float and vector result slots, and
+the results of a class are consecutive there. Entered by `CALLT`, the frame's
+result kind is `TYPED_DESTINATION`, and the results of each class land in the
+caller's window of that class, from the slot `CALLT` named for its arguments, so values
+land from `a + 1`. Entered by
+any other call, the instruction goes on to the next one, where the lowering
+boxes the same results and gives them to today's return. So no function is
+compiled twice, and only today's returns know every way a boxed result is taken
+(`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
+boxed form, so a function with one in its signature is called by `CALLT` alone,
+and using it as a value is refused when it is lowered.
+
+**What is checked.** Admission holds the typed entry inside the function, the
+parameter counts to the windows, every typed return to the declared results, and
+each `CALLT`'s argument and result runs to the caller's windows and its callee
+to one with a typed entry. Today's returns refuse a frame a typed
+call made. A typed call has a call-site row, as today's calls do, so tracebacks
+and checkpoints read it the same way. The handlers then check nothing about the signature. `CALLT`
+checks that the closure in slot `a` is of function `w` or a reload of it, as
+today's calls check their hint, and a reload refuses a replacement whose
+parameter counts or result word differ (`guestreload.sameConvention`).
+
+**What does not change.** `Frame`, the window order and the resume point stay
+as they are, so the collector, tracebacks, snapshots and suspension walk a
+frame a typed call made as they walk any other. Calls through a function value,
+an interface, `pcall` and a coroutine's start stay boxed: the callee is not
+known, so its signature is not either.
+
 ### Typed sections in today's catalog
 
 Until the 32-bit word form replaces today's instructions, a catalog carries
@@ -411,6 +492,7 @@ graph TD
     interp_handlers_calls["interp-handlers-calls Write the call, failure and dynamic-edge handlers (R2)"]
     interp_handlers_suspend["interp-handlers-suspend Write the suspension handlers"]
     interp_handlers_vector["interp-handlers-vector Write the vector handlers"]
+    interp_typed_calls["interp-typed-calls Pass arguments and results in typed slots (R2)"]
     interp_dispatch["interp-dispatch Generate the interpreter and its typed boundary (R1)"]
     interp_new_instruction["interp-new-instruction Add POPCNT through its family file alone (R3)"]
   end
@@ -441,6 +523,7 @@ graph TD
   interp_verifier --> interp_handlers_calls
   interp_verifier --> interp_handlers_suspend
   interp_verifier --> interp_handlers_vector
+  interp_verifier --> interp_typed_calls
   interp_verifier --> interp_dispatch
   interp_verifier --> interp_new_instruction
   interp_handlers_scalar --> interp_conformance_run
@@ -448,6 +531,7 @@ graph TD
   interp_handlers_calls --> interp_conformance_run
   interp_handlers_suspend --> interp_conformance_run
   interp_handlers_vector --> interp_conformance_run
+  interp_typed_calls --> interp_conformance_run
   interp_dispatch --> interp_conformance_run
   interp_new_instruction --> interp_conformance_run
   interp_conformance_run --> interp_specialized
@@ -493,6 +577,8 @@ graph TD
     - A suspended frame is written in the canonical form, resumed by the scheduler, and walked by a snapshot, each in an in-process test.
   - [x] `interp-handlers-vector` Write the vector handlers
     - Every vector declaration has a handler and a conformance case at each width, with masked tails.
+  - [x] `interp-typed-calls` Pass arguments and results in typed slots (R2)
+    - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
@@ -504,7 +590,7 @@ graph TD
     - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized opcode, and a miss rewrites them back, each in an in-process test.
   - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
-    - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a pull request takes its first seed from the head commit and prints it, a merge group runs the committed corpus and seeds 1 to 300, and a failure is shrunk and printed as a corpus file.
+    - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
     - `load` runs the verifier over a typed function of a chunk it is given. Until then admission bounds only its registers, constants and branches, so a crafted chunk can hand `LOADF`, `STOREF` or a span opcode a value of the wrong kind.

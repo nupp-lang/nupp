@@ -1,0 +1,171 @@
+module nupp.compiler.vm.typedsections
+
+--[[
+The typed image's tables beside today's catalog
+(specs/todo/compiler/core-interpreter.md#typed-sections-in-todays-catalog):
+each typed function's pool and frame layout table, as the lowering gathers
+them, and the block of a program's artifact that holds them with its C
+signature and type-id tables (nupp.runtime.core.guestcatalog's `DescriptorV5`).
+
+A function's pool names its types by their declarations, not by ids, so a
+function means the same in every program; the block numbers them.
+]]
+
+local layouts = require("nupp.core.bytecode.layout")
+local pools = require("nupp.core.bytecode.pool")
+
+--- A type a pool entry names: the module digest and the symbol of a record's
+--- identity.
+local type RecordType = {
+    digest: string,
+    symbol: string
+}
+
+--- One entry of a function's typed pool. It, its type and the sections that
+--- hold it are plain tables, since an issued executable is compared and copied
+--- as plain data (nupp.compiler.vm.coregraphexecutable).
+export type Entry = {
+    kind: "type",
+    type: RecordType
+}
+
+--- A function's typed sections.
+export type Sections = {
+    pool: {Entry},
+    layout: layouts.Layout
+}
+
+--- A string a word of a block names: the word's position and its text.
+export record Named
+    at: integer
+    text: string
+end
+
+--- A program's typed block: its words, which of them are offsets from the
+--- block's start, and which name strings.
+export record Block
+    words: {int64}
+    offsets: {integer}
+    strings: {Named}
+end
+
+--- The words the core reads a typed block by
+--- (nupp.runtime.core.guestcatalog).
+export const constants = {TYPED_HEADER_WORDS = 3, TYPE_WORDS = 3, TYPED_ROW_WORDS = 3, TYPE_RECORD = 6}
+
+-- What separates the module of a declaration's run-time key from the rest
+-- (nupp.compiler.reflection.bindRuntimeDeclarations).
+const RUNTIME_KEY = "\0runtime\0"
+const WORD_BYTES = 8
+
+--- The index in `pool` of the type of the record declared with run-time key
+--- `key`, added when it has none.
+export function recordType(pool: {Entry}, key: string): integer
+    for index, entry in ipairs(pool) do
+        if entry.type.symbol == key then
+            return index - 1
+        end
+    end
+    pool[#pool + 1] = {kind = "type", type = {digest = "", symbol = key}}
+
+    return #pool - 1
+end
+
+--- The frame layout table of a function with `values` value slots, then
+--- `integers` integer and `floats` float slots. A value slot is a tagged value
+--- of any kind, as today's instructions share them, and no safepoint's live
+--- slots are known, so it lists none.
+export function layout(values: integer, integers: integer, floats: integer): layouts.Layout
+    local kinds: {string} = {}
+    for slot = 1, values + integers + floats do
+        kinds[slot] = slot <= values and "box" or "raw"
+    end
+
+    return {kinds = kinds, structs = {}, safepoints = {}, cleanups = {}, suspends = true}
+end
+
+--- Gives each type `held` names its module's interface digest, from
+--- `digests` by module name: the empty string where the build records none.
+export function identify(held: Sections, digests: {[string]: string}): nil
+    for _, entry in ipairs(held.pool) do
+        local at = entry.type.symbol:find(RUNTIME_KEY, 1, true)
+        if at ~= nil then
+            entry.type.digest = digests[entry.type.symbol:sub(1, at - 1)] or ""
+        end
+    end
+end
+
+-- The code of pool entry kind `kind`.
+local function poolCode(kind: string): integer
+    for code, name in ipairs(pools.KINDS) do
+        if name == kind then
+            return code
+        end
+    end
+
+    error("typed sections: no pool entry kind " .. kind, 0)
+end
+
+--- The typed block of a program of `functions`, or nil when none is typed.
+export function block(functions: {any}): Block?
+    local types: {RecordType} = {}
+    local ids: {[string]: integer} = {}
+    local typed = false
+    for _, fn in ipairs(functions) do
+        local held = fn.typed as Sections?
+        if held ~= nil then
+            typed = true
+            for _, entry in ipairs(held.pool) do
+                local key = entry.type.digest .. "\0" .. entry.type.symbol
+                if ids[key] == nil then
+                    ids[key] = #types
+                    types[#types + 1] = entry.type
+                end
+            end
+        end
+    end
+    if not typed then
+        return nil
+    end
+
+    -- No C signature is named yet, so its table is empty.
+    local out = Block(words = {0, 0, #types}, offsets = {}, strings = {})
+    local words = out.words
+    for _, named in ipairs(types) do
+        words[#words + 1] = constants.TYPE_RECORD
+        for _, text in ipairs({named.digest, named.symbol}) do
+            words[#words + 1] = 0
+            if text ~= "" then
+                out.strings[#out.strings + 1] = Named(at = #words, text = text)
+            end
+        end
+    end
+    local rows = #words
+    for _ = 1, #functions * constants.TYPED_ROW_WORDS do
+        words[#words + 1] = 0
+    end
+    for index, fn in ipairs(functions) do
+        local held = fn.typed as Sections?
+        if held ~= nil then
+            local row = (rows + (index - 1) * constants.TYPED_ROW_WORDS) as integer
+            if #held.pool > 0 then
+                words[row + 1], words[row + 2] = #words * WORD_BYTES, #held.pool
+                out.offsets[#out.offsets + 1] = row + 1
+                for _, entry in ipairs(held.pool) do
+                    words[#words + 1] = poolCode(entry.kind)
+                    words[#words + 1] = ids[entry.type.digest .. "\0" .. entry.type.symbol] as integer
+                end
+            end
+            words[row + 3] = #words * WORD_BYTES
+            out.offsets[#out.offsets + 1] = row + 3
+            local packed: {integer} = {}
+            layouts.encode(held.layout, packed)
+            for _, word in ipairs(packed) do
+                words[#words + 1] = word
+            end
+        end
+    end
+    words[1] = #words * WORD_BYTES
+
+    return out
+end

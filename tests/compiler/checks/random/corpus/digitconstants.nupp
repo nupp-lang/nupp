@@ -1,0 +1,13 @@
+-- > 3689348814741910322
+-- > 4123106164818064178
+-- Each constant's eight bytes are all ASCII digits.
+local log: {string} = {}
+
+local function say(value: uint64): nil
+    log[#log + 1] = tostring(value)
+end
+
+say(3689348814741910322ULL)
+say(0x3938373635343332ULL)
+
+return table.concat(log, "\n")

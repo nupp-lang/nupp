@@ -1,12 +1,13 @@
 module nupp.runtime.typed.handlers.call
 
 --[[
-Calls. Every call keeps today's calling convention while typed functions run
-in today's frames
+Calls. Every call but `CALLT` keeps today's calling convention while typed
+functions run in today's frames
 (specs/todo/compiler/core-interpreter.md#frames-and-dispatch): value slot `a`
 holds what is called, its `b` arguments follow it in value slots `a + 1` up,
 and its `c` results land from `a + 1`, the boxed boundary every call crosses
-until calls have typed forms. A call wanting no results still writes its
+which a call whose callee is not known by its
+signature crosses. A call wanting no results still writes its
 first argument slot. Where the callee comes from is what tells the opcodes
 apart, and what the verifier (nupp.core.bytecode.verify) checks each by:
 
@@ -23,6 +24,10 @@ as today's instructions load a method, and `d` is the slot the method table
 will name. A C function is called through its descriptor in slot `a`, the C
 signature's run-time form, with its arguments packed as a foreign call packs
 them.
+
+`CALLT` calls function `w` at its typed entry, with each argument and result in
+the window its type names
+(specs/todo/compiler/core-interpreter.md#typed-calls-and-returns).
 ]]
 
 const declare = require("nupp.runtime.typed.declare")
@@ -30,9 +35,17 @@ const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
 const ops = require("nupp.runtime.core.guestops")
 const access = require("nupp.runtime.core.frameaccess")
+const frames = require("nupp.runtime.core.frames")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guestforeign = require("nupp.runtime.core.guestforeign")
-local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {
+    fieldA,
+    fieldB,
+    fieldC,
+    fieldWInteger,
+    nextInstruction,
+    resultCount
+} = require("nupp.runtime.typed.handlers.fields")
 
 --- A call of function `d` of the image.
 export const CALL = declare.family({
@@ -79,17 +92,23 @@ export const CALLC = declare.family({
     role = "callc"
 })
 
--- The results today's call asks for: `c`, and one when `c` wants none,
--- whose slot the call writes anyway.
 -- A C call through its descriptor. It is a helper, not a member call in the
 -- handler, so the generator never reads it as a call of the `call` handler.
 local function foreignCall(ctx: voidptr, descriptor: uint64, pack: uint64): uint64
     return guestforeign.call(ctx, descriptor, pack)
 end
 
-local function resultCount(wanted: int64): uint64
-    return native.chooseWord(wanted == 0, 1ULL, native.word(wanted))
-end
+--- A typed call of function `w`, whose closure is in value slot `a`. Its value
+--- arguments follow from `a + 1` and its integer, float and vector arguments
+--- are from slots `b`, `c` and `d`; each class's results land where its
+--- arguments were.
+export const CALLT = declare.family({
+    name = "CALLT",
+    operands = {a = "v", b = "n", c = "n", d = "n", w = "n"},
+    allocates = true,
+    suspends = false,
+    target = "w"
+})
 
 export function call(
     pc: declare.Static<voidptr>,
@@ -249,4 +268,39 @@ export function callc(
     slots.writeValue(frame, regs, fieldA(pc) + 1, foreignCall(ctx, descriptor, pack))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function callt(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local callee = slots.readValue(frame, regs, fieldA(pc))
+    ops.checkpoint(ctx, frame, pc)
+    local child = ops.prepareTyped(ctx, frame, pc, callee, native.word(fieldWInteger(pc)))
+    if child == 0ULL then
+        ops.typedRefused(ctx, frame, pc, callee)
+
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    if frames.publish(s, frame, native.pointer(child), ops.resume(ctx, frame, pc)) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
+
+        return native.fail()
+    end
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end

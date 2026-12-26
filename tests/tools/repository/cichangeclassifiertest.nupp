@@ -238,9 +238,7 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
 end
 
 function M.windowsChecksAreKeyedByEverythingTheyRead(): nil
-    local gate = assert(
-        compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform")
-    )
+    local gate = assert(compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
     local key = assert(gate:match("key: &windows%-check%-key (.-)\n          restore%-keys:"))
     for _, input in ipairs({
         ".nupp/core-cli/current",
@@ -321,10 +319,10 @@ end
 
 -- The tools moved out of `nupp.compiler` still ship in the compiler's binary and
 -- are verified by its suite, so a change to one has to select what a compiler
--- change does, and nothing less.
+-- change does, and nothing less. A compiler check's own file names the paths
+-- that select it, so `compiler-checks` follows those instead.
 function M.toolChangeSelectsWhatACompilerChangeDoes(): nil
     local compiler = jobsFor("src/nupp/compiler/check/callexpr.nupp")
-    -- Each check in tests/compiler/checks names the paths that select it.
     compiler["compiler-checks"] = nil
     for _, path in ipairs({
         "src/nupp/tools/lsp/init.nupp",

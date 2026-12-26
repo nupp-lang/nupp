@@ -78,7 +78,7 @@ end
 local function summing(): any
     return read(
         {
-            {"ENTER", 4, 0, 0},
+            {"ENTER", 4, 0, 0, 0, 0},
             {"KINT", 0, 0},
             {"KINT", 1, 0},
             {"KINT", 2, 1},
@@ -155,7 +155,14 @@ end
 -- Doubles an integer, then runs `instruction` over the frame.
 local function reaching(instruction: {any}): any
     return read(
-        {{"ENTER", 2, 0, 0}, {"KINT", 0, 5}, {"ADD.I64", 1, 0, 0}, instruction, {"ADD.I64", 1, 1, 0}, {"JMP", -1}},
+        {
+            {"ENTER", 2, 0, 0, 0, 0},
+            {"KINT", 0, 5},
+            {"ADD.I64", 1, 0, 0},
+            instruction,
+            {"ADD.I64", 1, 1, 0},
+            {"JMP", -1}
+        },
         {"box", "box", "box", "raw", "raw"}
     )
 end
@@ -175,7 +182,7 @@ end
 
 function M.aSlotAPointerReachesIsNeverLeftInARegister(): nil
     local kinds = {"raw", "raw", "raw", "raw"}
-    local instructions = {{"ENTER", 4, 0, 0}, {"ADD.I64", 1, 1, 2}, {"ADD.I64", 0, 1, 1}, {"JMP", -1}}
+    local instructions = {{"ENTER", 4, 0, 0, 0, 0}, {"ADD.I64", 1, 1, 2}, {"ADD.I64", 0, 1, 1}, {"JMP", -1}}
     local plain = read(instructions, kinds)
     local pinned = read(instructions, kinds, {structs = {{first = 1, count = 1}}})
     test.eq(pinned.pinned.i1, true)

@@ -1,0 +1,6 @@
+{
+  "about": "The typed interpreter on random programs: owners close once and in reverse on every exit, and unsigned words and narrow fields answer what limb arithmetic says",
+  "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/randomprograms.nupp"],
+  "floor": 30,
+  "paths": ["src/nupp/compiler/vm/", "src/nupp/compiler/pe/", "src/nupp/compiler/check/", "src/nupp/core/bytecode/", "src/nupp/runtime/core/", "src/nupp/runtime/typed/", "tests/compiler/checks/randomprograms.nupp", "tests/compiler/checks/random/"]
+}
