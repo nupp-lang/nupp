@@ -3,6 +3,7 @@
 module nupp.tools.build.projectgraph
 
 const fs = require("nupp.compiler.fs")
+const packagemanifest = require("nupp.compiler.packagemanifest")
 const paths = require("io.internal.path")
 
 export type Failure = {
@@ -35,17 +36,22 @@ local function missing<Config>(
     target: string,
     reason: string?
 ): Failure
-    local detail = reason and ", whose manifest cannot be used" or ", which has no nupp.lua"
+    local detail = reason and ", whose manifest cannot be used" or ", which has no " .. packagemanifest.FILE
     local notes: {string} = {}
     if reason ~= nil then
-        notes[1] = fs.join(display(root, target), "nupp.lua") .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
+        notes[
+            1
+        ] = fs.join(
+            display(root, target),
+            packagemanifest.named(target)
+        ) .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
     end
 
     return {
         code = "NUPP0007",
-        filename = fs.join(display(root, project.root), "nupp.lua"),
+        filename = fs.join(display(root, project.root), packagemanifest.named(project.root)),
         msg = ("dependency %q names %s%s"):format(key, display(root, target), detail),
-        help = "point dependencies." .. key .. ".path at a directory that holds a usable nupp.lua",
+        help = "point dependencies." .. key .. ".path at a directory that holds a usable " .. packagemanifest.FILE,
         notes = notes,
     }
 end
@@ -68,7 +74,7 @@ local function cycle<Config>(root: string, stack: {Project<Config>}, active: int
 
     return {
         code = "NUPP0008",
-        filename = fs.join(display(root, owner.root), "nupp.lua"),
+        filename = fs.join(display(root, owner.root), packagemanifest.named(owner.root)),
         msg = message,
         help = help,
         notes = {},
@@ -110,7 +116,7 @@ export function resolve<Config>(
                 return cycle(canonical, stack, repeated, key)
             end
             if projects[target] == nil then
-                if not fs.exists(fs.join(target, "nupp.lua")) then
+                if packagemanifest.located(target) == nil then
                     return missing(canonical, project, key, target)
                 end
                 local loaded, reason = read(target)

@@ -714,12 +714,12 @@ wants to move a group of them at once.
   default to `off` and a project asks for them as a class.
 
 A category is a grouping, not a level: the default comes from each lint's own
-registry entry, and a category setting in `nupp.lua` moves every member at once.
+registry entry, and a category setting in the manifest moves every member at once.
 That is how a project opts into a whole category without listing it.
 
 ## Project configuration
 
-A project moves levels in `nupp.lua`, by name or by category:
+A project moves levels in the manifest, by name or by category:
 
 ```lua
 return {
@@ -770,7 +770,7 @@ lints.Lint(
 ),
 ```
 
-- `name`: kebab-case, what a person writes in `@allow` and in `nupp.lua`.
+- `name`: kebab-case, what a person writes in `@allow` and in the manifest.
 - `code`: the next free `NUPPxxxx`. It survives the name being reconsidered,
   and is what tooling keys on. Add it to the code list in the file's header
   comment too.
