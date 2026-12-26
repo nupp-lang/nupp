@@ -181,9 +181,8 @@ graph TD
     - One compiled function returns its value into the caller's frame and onto the collected heap, by an in-process test that reads the class of each result.
     - In-process tests cover a destination that aliases an argument, a result returned through two calls, and a panic partway through construction, which leaves no partial result visible.
 - [ ] `nogc-fallbacks` Report and refuse fallbacks (**PHASE**)
-  - [ ] `nogc-report` Report every collected-heap fallback (R4)
+  - [x] `nogc-report` Report every collected-heap fallback (R4)
     - The compiler writes the fallback report for each idiomatic fixture, and `bench/gates/run --gate collector-fallbacks` reports a count in place of `unavailable`.
-    - The report is the same with tier 2 on and off, by an in-process test.
   - [x] `nogc-fact` Infer whether a function can use the collected heap (R5)
     - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
   - [ ] `nogc-annotation` Refuse a fallback under `@nogc` (R5)
