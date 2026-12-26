@@ -993,8 +993,14 @@ jobs:
           fi
           piece_keys > "$RUNNER_TEMP/pieces-before"
           ulimit -c unlimited 2>/dev/null || true
+          # A job that reaches its own limit can lose its log. Stop the
+          # suites before that on Linux, so the steps below say where it stood.
+          limit=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            limit=(timeout --verbose --kill-after=30 "$((${{ matrix.timeout }} - 5))m")
+          fi
           status=0
-          .github/scripts/run-suite-shard.sh \
+          ${limit[@]+"${limit[@]}"} .github/scripts/run-suite-shard.sh \
             ${{ matrix.shard }} ${{ matrix.shards }} ${{ matrix.batch }} ${{ matrix.jobs }} \
             ${{ matrix.select }} || status=$?
           piece_keys > "$RUNNER_TEMP/pieces-after"
@@ -1025,7 +1031,7 @@ jobs:
       # cancellation, so this one lists what the run left running and samples
       # each test process, which names the call it is blocked in.
       - name: Report a stalled run
-        if: (failure() || cancelled()) && runner.os == 'macOS'
+        if: (failure() || cancelled()) && runner.os != 'Windows'
         continue-on-error: true
         shell: bash
         run: |
@@ -1033,6 +1039,7 @@ jobs:
             | grep -E 'nupp-test|tests/run|vm-cli|bin/nupp' | grep -v grep || true
           for pid in $(pgrep -f 'nupp-test|tests/run|internal-runner' || true); do
             echo "=== sample $pid"
+            command -v sample > /dev/null || break
             sample "$pid" 2 -file /dev/stdout 2>/dev/null | head -60 || true
           done
           for report in build/test-runner/.nupp-test-cache/reports-*/worker-*.err; do
