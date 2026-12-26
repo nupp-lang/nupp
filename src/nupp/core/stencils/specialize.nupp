@@ -150,7 +150,8 @@ local function evaluate(op: string, args: {any}, statics: {[integer]: Static}): 
             if field == nil or FIELD_BYTES[field] ~= args[3].width then
                 yield nil
             end
-            yield {pc = false, field = field, scale = 1, add = 0}
+            local loaded = {pc = false, field = field, scale = 1, add = 0}
+            yield loaded
         end
         case "IAdd", "PointerOffset" -> sum(statics[args[1]], statics[args[2]], 1)
         case "ISub" -> sum(statics[args[1]], statics[args[2]], -1)

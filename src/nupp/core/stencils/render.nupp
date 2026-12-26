@@ -239,7 +239,8 @@ local function expression(op: string, args: {any}, kind: any): string
         ) .. " + " .. value(args[2]) .. ")"
         case "NativeVSplat" -> do
             local lane = integer(args[1], "uint64")
-            yield "(nupp_int64x2){" .. lane .. ", " .. lane .. "}"
+            local pair = "(nupp_int64x2){" .. lane .. ", " .. lane .. "}"
+            yield pair
         end
         case "NativeVBinary" -> do
             need(args[3] == "add", "vector operation " .. tostring(args[3]))
