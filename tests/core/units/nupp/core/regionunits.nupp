@@ -16,10 +16,10 @@ local function bit(failed: boolean, value: uint64): uint64
     return native.chooseWord(failed, value, 0ULL)
 end
 
--- The pool of the heap `h`, which has made a region.
-local function poolOf(h: heap.Heap*): regionpages.Pool*
+-- The pool at `address`, that of a heap which has made a region (`programRegions`).
+local function poolAt(address: uint64): regionpages.Pool*
     @unsafe do
-        return native.pointer(h.programRegions) as regionpages.Pool*
+        return native.pointer(address) as regionpages.Pool*
     end
 end
 
@@ -71,7 +71,8 @@ export function chain(count: uint64, raws: uint64): uint64
             answer = answer | bit(last ~= values.NIL, 32ULL)
             answer = answer | bit(regionOf(region).held < count * (raws + 5ULL) * 8ULL, 64ULL)
             typedstorage.releaseOwned(native.pointer(0ULL), region)
-            answer = answer | bit(typedstorage.namedRegion(region) ~= 0ULL or poolOf(h).live ~= 0ULL, 128ULL)
+            answer = answer
+                | bit(typedstorage.namedRegion(region) ~= 0ULL or poolAt(h.programRegions).live ~= 0ULL, 128ULL)
             heap.destroy(h)
         end
     end
@@ -202,7 +203,8 @@ export function nested(first: uint64): uint64
                 answer = answer | bit(typedstorage.namedRegion(three) ~= 0ULL, 64ULL)
             end
             typedstorage.releaseOwned(none, outer)
-            answer = answer | bit(poolOf(h).live ~= 0ULL or poolOf(h).free ~= poolOf(h).mapped, 128ULL)
+            local pool = poolAt(h.programRegions)
+            answer = answer | bit(pool.live ~= 0ULL or pool.free ~= pool.mapped, 128ULL)
             heap.destroy(h)
         end
     end

@@ -993,6 +993,9 @@ export function heldResults(beside: uint64): uint64
             answer = answer | bit(frames.follows(0ULL, frames.activeMark(state)), 8ULL)
             setField(second, 0ULL, NUMBER)
             setField(first, 0ULL, second)
+            -- Where the calls were made, inside a function of one instruction.
+            native.store64(waiting, native.fieldOffset<frames.Frame>("resumePC"), 0ULL)
+            native.store64(bottom, native.fieldOffset<frames.Frame>("resumePC"), 0ULL)
             answer = answer | bit(frames.returnScalar(state, native.pointer(deeper), values.NIL) ~= 1ULL, 16ULL)
             answer = answer | bit(frames.returnScalar(state, native.pointer(middle), values.NIL) ~= 1ULL, 16ULL)
             answer = answer | bit(cursor(state, datastacks.VALUES) ~= kept, 32ULL)
