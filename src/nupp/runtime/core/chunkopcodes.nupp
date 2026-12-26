@@ -464,7 +464,7 @@ export function shape(op: uint64): uint64
         return 0x27000ULL
     elseif op == TYPED_RET_F then
         return 0x2007000ULL
-    elseif op == 189ULL then
+    elseif op == 189ULL then -- TYPED_RET_V
         return 0x7002ULL
     elseif op == TYPED_RET_X then
         return 0x200007000ULL
