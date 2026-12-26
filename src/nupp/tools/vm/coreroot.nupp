@@ -27,6 +27,7 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.graphflatverify
 @requires-dynamically nupp.core.optimize.boundscheck
 @requires-dynamically nupp.core.optimize.construct
+@requires-dynamically nupp.core.optimize.handlercalls
 @requires-dynamically nupp.core.optimize.lower
 @requires-dynamically nupp.core.optimize.passes
 ]]

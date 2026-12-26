@@ -1,7 +1,6 @@
 local guestbuild = require("nupp.core.guestbuild")
 local guestlayout = require("nupp.core.guestlayout")
-local linker = require("nupp.core.link")
-local selector = require("nupp.compiler.backend.arm64.select")
+local backends = require("nupp.compiler.backend.list")
 local service = require("nupp.compiler.vm.nativeservice")
 local sharedcache = require("nupp.core.sharedcache")
 local stepHandlers = require("nupp.compiler.pe.handlers")
@@ -14,6 +13,9 @@ const DARWIN = "aarch64-apple-darwin"
 const LINUX = "aarch64-unknown-linux-gnu"
 const WINDOWS = "aarch64-pc-windows-msvc"
 const SCRATCH = 1048576
+
+local backend = assert(backends.find("aarch64"), "this build has no arm64 backend")
+local guest = assert(backend.guest)
 
 local function layoutHeader(built: any, target: string, spillBytes: integer): string
     local lines = {
@@ -130,7 +132,7 @@ export function emit(
         dispatched
     )
     local codes = chosen.codes as {[string]: any}
-    local linked = linker.assembleTrusted({}, {}, codes, SCRATCH)
+    local linked = guest.link({}, {}, codes, SCRATCH)
     local names: {string} = {}
     local symbols: {[string]: string} = {}
     local prefix = target == DARWIN and "_nupp_arm_" or "nupp_arm_"
@@ -165,20 +167,18 @@ export function emit(
         if public[name] then
             write(".globl " .. symbol .. "\n")
         end
-        local lines: {string} = {symbol .. ":"}
-        local code = codes[name]
-        local branches: {[integer]: string} = {}
-        for index, kind in ipairs(code.fixupKind) do
-            if kind == selector.B26 or kind == selector.BL26 then
-                local callee = assert(symbols[code.fixupName[index]], "ARM64 assembler callee")
-                branches[code.fixupWord[index]] = (kind == selector.B26 and "  b " or "  bl ") .. callee
-            end
-        end
-        local start = (linked.named[name] as integer) // 4
-        for index = 1, #code.words do
-            lines[#lines + 1] = branches[index] or ("  .long 0x%08x"):format(linked.words[start + index])
-        end
-        write(table.concat(lines, "\n") .. "\n")
+        write(
+            backend.runtime.assembly(
+                {
+                    symbol = symbol,
+                    labels = symbols,
+                    code = codes[name],
+                    words = linked.words,
+                    start = (linked.named[name] as integer) // 4
+                },
+                {windows = target == WINDOWS}
+            )
+        )
     end
     local sections: {
         [string]: string

@@ -34,6 +34,12 @@ one, and a plain value for every other. No path from the typed entry
 of such a function gives back a table with one of today's returns, which are for a
 frame today's call entered.
 
+A function that lands errors goes on after an instruction that failed, whose results
+it never wrote, or after a call that never answered, whose first result slots are then
+nil. So each slot either could have written holds what it does whether or not it ran:
+a slot that wasn't plain before is MIXED, no typed call there answers an object, and
+nothing that makes an object or opens or closes a region is one an error lands after.
+
 It runs after chunkadmission has held every register to its window and every
 branch to its function.
 ]]
@@ -43,6 +49,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const landingchecks = require("nupp.runtime.core.landingchecks")
 
 const WORD: uint64 = 8ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
@@ -135,6 +142,8 @@ local struct Work
     layouts: uint64
     layoutCount: uint64
     changed: uint64
+    -- 1 for a function that lands errors.
+    lands: uint64
 end
 
 local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
@@ -727,6 +736,83 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     return true
 end
 
+-- Whether the function may go on after instruction `pc` though it failed: a check
+-- for an error follows it, or it may have waited on a call an error landed at.
+local function resumes(w: voidptr, pc: uint64, op: uint64, kind: uint64): boolean
+    if native.load64(w, native.fieldOffset<Work>("lands")) == 0ULL or landingchecks.copies(op) then
+        return false
+    end
+    if kind == opcodes.RULE_STAGED or kind == opcodes.RULE_WINDOW then
+        return true
+    end
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local code = native.load64(w, native.fieldOffset<Work>("code"))
+    local size = native.load64(w, native.fieldOffset<Work>("size"))
+
+    return landingchecks.follows(native.offset(d, native.index(code)), size, pc)
+end
+
+-- The value slots the instruction at `at` defines that hold more than a plain value
+-- now, as a bit for each of its bytes.
+local function occupied(w: voidptr, d: voidptr, at: uint64, rule: uint64): uint64
+    local defined = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local held: uint64 = 0ULL
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (defined >> field) & 1ULL ~= 0ULL and heldIn(w, byteAt(d, at, field)) ~= PLAIN then
+            held = held | (1ULL << field)
+        end
+        field = field + 1ULL
+    end
+
+    return held
+end
+
+-- After the typed call at `at` in a function that lands errors: its result slots that
+-- still hold an object may be nil instead. Whether what it answers is no object.
+local function forgetResults(w: voidptr, d: voidptr, at: uint64): boolean
+    local signature = signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
+    if resultLayout(signature) ~= 0ULL then
+        return false
+    end
+    local slot = byteAt(d, at, BYTE_A) + 1ULL
+    local stop = slot + ((signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT)
+    if stop == slot then
+        stop = slot + 1ULL
+    end
+    if stop > slotCount(w) then
+        stop = slotCount(w)
+    end
+    while slot < stop do
+        if heldIn(w, slot) ~= PLAIN then
+            hold(w, slot, MIXED, 0ULL)
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+-- `follows`, for an instruction the function may go on after though it failed.
+local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
+    if kind == opcodes.RULE_NEW or kind == opcodes.RULE_OPEN or kind == opcodes.RULE_CLOSE then
+        return false
+    end
+    local held = occupied(w, d, at, rule)
+    if not follows(w, d, at, op) then
+        return false
+    end
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (held >> field) & 1ULL ~= 0ULL then
+            hold(w, byteAt(d, at, field), MIXED, 0ULL)
+        end
+        field = field + 1ULL
+    end
+
+    return op ~= opcodes.TYPED_CALLT or forgetResults(w, d, at)
+end
+
 -- One walk over the function's instructions: whether each keeps its rule.
 local function walk(w: voidptr): boolean
     local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
@@ -745,7 +831,15 @@ local function walk(w: voidptr): boolean
         end
         if reached then
             local op = byteAt(d, at, 0ULL)
-            if not follows(w, d, at, op) then
+            local rule = opcodes.objects(op)
+            local kind = rule & opcodes.RULE_MASK
+            local keeps = false
+            if resumes(w, pc, op, kind) then
+                keeps = followsFailing(w, d, at, op, rule, kind)
+            else
+                keeps = follows(w, d, at, op)
+            end
+            if not keeps then
                 return false
             end
             local shape = opcodes.shape(op)
@@ -855,9 +949,7 @@ local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targe
 end
 
 -- Whether function `owner` of artifact `d`, whose functions join the catalog from
--- `first`, keeps the rules. One that lands errors goes on after the instruction that
--- failed (nupp.runtime.core.guestlanding), whose result then holds no object, so it may
--- have none.
+-- `first`, keeps the rules.
 local function admits(d: voidptr, owner: uint64, first: uint64): boolean
     local fn = catalog.functionRecord(d, owner)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
@@ -869,9 +961,6 @@ local function admits(d: voidptr, owner: uint64, first: uint64): boolean
     end
     if objectCount(signature) == 0ULL and not handles(d, code, size, first) then
         return true
-    end
-    if native.load64(fn, native.fieldOffset<catalog.Function>("lands")) ~= 0ULL then
-        return false
     end
     -- Only a function ENTER opens gets here.
     local entry = signedAt(d, code)
@@ -892,6 +981,11 @@ local function admits(d: voidptr, owner: uint64, first: uint64): boolean
             native.store64(w, native.fieldOffset<Work>("artifact"), native.address(d))
             native.store64(w, native.fieldOffset<Work>("code"), code)
             native.store64(w, native.fieldOffset<Work>("size"), size)
+            native.store64(
+                w,
+                native.fieldOffset<Work>("lands"),
+                native.load64(fn, native.fieldOffset<catalog.Function>("lands"))
+            )
             native.store64(w, native.fieldOffset<Work>("slots"), slots)
             native.store64(w, native.fieldOffset<Work>("integers"), integers)
             native.store64(w, native.fieldOffset<Work>("first"), first)

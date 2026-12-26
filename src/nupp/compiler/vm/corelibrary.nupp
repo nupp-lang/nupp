@@ -620,7 +620,17 @@ local subjectrows: {Subject} = {
             {name = "STRUCT_NEW", id = 231, call = "storagecalls.structure", min = 3, max = 3},
             {name = "STRUCT_TYPED", id = 232, call = "storagecalls.typed", min = 2, max = 2},
             {name = "STRUCT_IS", id = 233},
-            {name = "STRUCT_DECLARE", id = 234, call = "storagecalls.declare", min = 2, max = 2}
+            {name = "STRUCT_DECLARE", id = 234, call = "storagecalls.declare", min = 2, max = 2},
+            -- What a C pointer points at. A pointer is an address, or the
+            -- storage the source gave where C takes one: load(pointer, kind,
+            -- index) and store(pointer, kind, index, value), element `index`
+            -- of `kind`; at(pointer, kind, index), the pointer to that
+            -- element; and block(pointer, kind, count), storage over the
+            -- `count` elements it points at.
+            {name = "POINTER_LOAD", id = 260},
+            {name = "POINTER_STORE", id = 261},
+            {name = "POINTER_AT", id = 262},
+            {name = "POINTER_BLOCK", id = 263}
         }
     },
     {

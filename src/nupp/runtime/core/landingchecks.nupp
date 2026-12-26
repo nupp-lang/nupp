@@ -1,0 +1,41 @@
+-- Where code of a function that owns affine values checks whether an error landed:
+-- the LibCall LANDED after each operation or call that can fail, with only copies
+-- between them. An error resumes the function after the instruction that failed
+-- (nupp.runtime.core.guestlanding), so what that one leaves in its slots then is
+-- followed too (nupp.runtime.core.objectadmission).
+const native = require("nupp.runtime.vm.intrinsics")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+
+-- Whether opcode `op` only copies a slot or register to another, boxed or not, which
+-- runs after an error lands as it would have without one.
+export function copies(op: uint64): boolean
+    return op == opcodes.MOVE
+        or op == opcodes.NIL
+        or op == opcodes.TYPED_MOV_I
+        or op == opcodes.TYPED_MOV_F
+        or op == opcodes.TYPED_MOV_V
+        or op == opcodes.TYPED_BOX_I
+        or op == opcodes.TYPED_BOX_F
+        or op == opcodes.TYPED_UNBOX_I
+        or op == opcodes.TYPED_UNBOX_F
+end
+
+-- Whether an error instruction `index` of the `count` at `code` raises lands at a
+-- check that follows it.
+export function follows(code: voidptr, count: uint64, index: uint64): boolean
+    local check = index + 1ULL
+    while check < count do
+        local at = native.offset(code, native.index(check * librarylayouts.INSTRUCTION_BYTES))
+        local op = native.word(native.load8(at, 0)) & 255ULL
+        if op == librarylayouts.OPCODE_LIBCALL then
+            return native.word(native.load32(at, native.index(librarylayouts.ID_OFFSET))) == librarycalls.LANDED
+        elseif not copies(op) then
+            return false
+        end
+        check = check + 1ULL
+    end
+
+    return false
+end

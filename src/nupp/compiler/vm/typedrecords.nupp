@@ -14,9 +14,10 @@ into which passes that value, is a read or a write of one of the record's
 fields by name, or the `setmetatable` that gives a table its record's
 methods, which a typed object does without. A call, a return, a store of it
 anywhere, a comparison or any other operation keeps the table. So does a
-field the construction's own block does not write before anything reads the
-object, since a typed object's words start as zeros, which are no value,
-and an unboxed placement, which the lowering does not write yet.
+field some path reads, or lends with the object, before writing it, since a typed
+object's words start as zeros, which are no value, and an unboxed placement, which
+the lowering does not write yet. A record's constructor may be what writes them
+(`fillsParameter`): it is a call that takes the new object.
 
 Some functions give a typed call objects or take them from one
 (nupp.compiler.vm.objectsignatures). A call to one that builds its result makes an
@@ -56,20 +57,21 @@ export record Object
 end
 
 --- What one operation of a graph becomes: `new` allocates the object,
---- `store` and `load` write and read field `offset` as a `word`, and `skip`
---- emits nothing.
+--- `store` and `load` write and read field `offset` as a `word`, `release` passes it
+--- to its cleanup by a typed call, and `skip` emits nothing.
 export record Access
-    kind: "new" | "store" | "load" | "skip"
+    kind: "new" | "store" | "load" | "release" | "skip"
     object: Object
     offset: integer
     word: string
 end
 
 --- The objects a typed call gives a function and gets from it: the one it answers,
---- and by parameter the ones it takes.
+--- by parameter the ones it takes, and which of those may come with fields unwritten.
 export record Signature
     result: Object?
     params: {[integer]: Object}
+    fills: {[integer]: boolean}
 end
 
 --- Whether `signature` has no object.
@@ -142,8 +144,8 @@ export function collect(plan: Plan): nil
 end
 
 -- The placement classes the lowering builds typed objects for. An owned one leaves its
--- body only by being returned, so it goes where its function's caller asks, and one
--- whose cleanup runs keeps its table, since that call sees it.
+-- body only by being returned, so it goes where its function's caller asks. One whose
+-- cleanup runs goes there too when that call takes it.
 const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true, owned = true}
 
 -- What a typed caller knows of the record declared as `type`: its run-time key, then
@@ -255,19 +257,151 @@ export function aliasesOf(g: any, value: integer, from: any?): {[integer]: boole
 end
 
 --- What tracing an object through graph `g` reads of it: each value's block and
---- operation, the string each string constant's value holds, the library id of
---- `setmetatable`, and `immediates`, how many leading operands of each operation
---- are not values.
+--- operation, the string each value that is always one string constant holds, the
+--- library id of `setmetatable`, the cleanups it calls (`releasesOf`), `immediates`,
+--- how many leading operands of each operation are not values, and whether the graph
+--- lands errors.
 export record Reader
     g: any
     where: {[integer]: {integer}}
     names: {[integer]: string}
     setmetatable: integer
+    releases: {Release}
     immediates: {[string]: integer}
+    lands: boolean
+end
+
+--- A `Destroy` of a graph whose cleanup is known: the block and operation index it is
+--- at, the program owner id of the function it calls and the value it gives it. A plan
+--- knows it as a call, by the ids after the blocks', which are the calls that end them.
+export record Release
+    block: integer
+    at: integer
+    cleaner: integer
+    value: integer
+end
+
+-- The releases of graph `g`, in order.
+local function releasesOf(g: any): {Release}
+    local out: {Release} = {}
+    local cleaners = constructionsites.cleanupsOf(g)
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local cleaner = op == "Destroy" and cleaners[block.args[at][1]] or nil
+            if cleaner ~= nil then
+                out[
+                    #out + 1
+                ] = Release(block = block.id, at = at, cleaner = cleaner as integer, value = block.args[at][2])
+            end
+        end
+    end
+
+    return out
+end
+
+--- The block call `call` is in and the values it passes.
+export function callAt(read: Reader, call: integer): (integer, {integer})
+    local release = read.releases[call - #read.g.blocks]
+    if release ~= nil then
+        return release.block, {release.value}
+    end
+
+    return call, read.g.blocks[call].term.args
+end
+
+--- The function the release at operation `at` of block `block` calls.
+export function cleanerAt(read: Reader, block: integer, at: integer): integer
+    for _, release in ipairs(read.releases) do
+        if release.block == block and release.at == at then
+            return release.cleaner
+        end
+    end
+    error("no release there", 0)
+end
+
+-- The call the operation at `at` of block `block` is a release by, if it is one.
+local function releaseAt(read: Reader, block: integer, at: integer): integer?
+    for index, release in ipairs(read.releases) do
+        if release.block == block and release.at == at then
+            return #read.g.blocks + index
+        end
+    end
+
+    return nil
+end
+
+-- Whether an access of graph `g` takes its key from a block parameter.
+local function carriesKeys(g: any, where: {[integer]: {integer}}): boolean
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if (op == "SetIdx" or op == "GetIdx") and where[block.args[at][2]] == nil then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- Adds to `names` each block parameter of `g` that every edge brings one string. A
+-- field written with a value that branches gets its key that way, read before the
+-- branch.
+local function nameParameters(g: any, names: {[integer]: string}): nil
+    -- What the edges seen so far bring each parameter, one string or false, and the
+    -- parameters each one's edges bring it to.
+    local found: {[integer]: string | false} = {}
+    local receivers: {[integer]: {integer}} = {}
+    local pending: {integer} = {}
+    for _, block in ipairs(g.blocks) do
+        for _, param in ipairs(block.params) do
+            receivers[param] = {}
+        end
+    end
+
+    local function bring(param: integer, name: string | false): nil
+        local before = found[param]
+        local after: string | false = (before == nil or before == name) and name or false
+        if after ~= before then
+            found[param] = after
+            pending[#pending + 1] = param
+        end
+    end
+
+    for _, param in ipairs(#g.blocks > 0 and g.blocks[1].params or {}) do
+        bring(param, false)
+    end
+    for _, block in ipairs(g.blocks) do
+        for _, edge in ipairs(block.term.edges or {}) do
+            local params = g.blocks[edge.target].params
+            local offset = #params - #edge.args
+            for index, param in ipairs(params) do
+                local arg: integer = index > offset and edge.args[index - offset] or 0
+                if names[arg] ~= nil then
+                    bring(param, assert(names[arg]))
+                elseif receivers[arg] == nil then
+                    bring(param, false)
+                else
+                    local into = assert(receivers[arg])
+                    into[#into + 1] = param
+                end
+            end
+        end
+    end
+    while #pending > 0 do
+        local param = table.remove(pending) as integer
+        for _, receiver in ipairs(receivers[param] or {}) do
+            bring(receiver, found[param] or false)
+        end
+    end
+    for param, name in pairs(found) do
+        if name then
+            names[param] = name as string
+        end
+    end
 end
 
 --- Reads graph `g` for tracing.
-export function reader(g: any, immediates: {[string]: integer}): Reader
+export function reader(g: any, immediates: {[string]: integer}, lands: boolean): Reader
     local names: {[integer]: string} = {}
     local where: {[integer]: {integer}} = {}
     for _, block in ipairs(g.blocks) do
@@ -284,14 +418,59 @@ export function reader(g: any, immediates: {[string]: integer}): Reader
             end
         end
     end
+    if next(names) ~= nil and carriesKeys(g, where) then
+        nameParameters(g, names)
+    end
 
     return Reader(
         g = g,
         where = where,
         names = names,
         setmetatable = corelibrary.id("SETMETATABLE"),
-        immediates = immediates
+        releases = releasesOf(g),
+        immediates = immediates,
+        lands = lands
     )
+end
+
+--- `constructions` by the value that made each. A construction is known by the value
+--- its expression gives, which past a constructor's call is a parameter of the block
+--- after it, brought there from the record's `NewTable`.
+export function madeAt(
+    read: Reader,
+    constructions: {[integer]: constructionsites.Construction}
+): {[integer]: constructionsites.Construction}
+    if next(constructions) == nil then
+        return constructions
+    end
+    -- The one value every edge brings each block parameter, or 0.
+    local brought: {[integer]: integer} = {}
+    for _, block in ipairs(read.g.blocks) do
+        for _, edge in ipairs(block.term.edges or {}) do
+            local params = read.g.blocks[edge.target].params
+            local offset = #params - #edge.args
+            for index, param in ipairs(params) do
+                local arg: integer = index > offset and edge.args[index - offset] or 0
+                if arg ~= param then
+                    brought[param] = (brought[param] == nil or brought[param] == arg) and arg or 0
+                end
+            end
+        end
+    end
+    local out: {[integer]: constructionsites.Construction} = {}
+    for value, made in pairs(constructions) do
+        local origin = value
+        local seen: {[integer]: boolean} = {}
+        while read.where[origin] == nil and (brought[origin] or 0) ~= 0 and not seen[origin] do
+            seen[origin] = true
+            origin = assert(brought[origin])
+        end
+        if read.where[origin] ~= nil then
+            out[origin] = made
+        end
+    end
+
+    return out
 end
 
 --- An object traced through a graph: what each operation that touches it becomes,
@@ -307,10 +486,12 @@ export record Traced
 end
 
 --- What an object may do besides have its fields read and written: be returned, and
---- be argument `index` of the call that ends block `block` when `lends` says so.
+--- be argument `index` of the call that ends block `block` when `lends` says so, before
+--- its fields are written when `fills` does.
 export record Uses
     returning: boolean
     lends: function(block: integer, index: integer, object: Object): boolean
+    fills: function(block: integer, index: integer): boolean
 end
 
 -- Whether terminator `term` of block `block` uses `traced` only as `uses` allows.
@@ -370,6 +551,12 @@ local function trace(read: Reader, object: Object, held: {[integer]: boolean}, b
                     end
                     access = Access(kind = "skip", object = object, offset = 0, word = "")
                     skipped[each.dst[index] or 0] = true
+                elseif op == "Destroy" and not held[args[1]] then
+                    local call = releaseAt(read, each.id, index)
+                    if call ~= nil and uses.lends(call as integer, 1, object) then
+                        access = Access(kind = "release", object = object, offset = 0, word = "")
+                        traced.lent = true
+                    end
                 end
                 if access == nil then
                     return nil
@@ -401,28 +588,111 @@ local function trace(read: Reader, object: Object, held: {[integer]: boolean}, b
     return traced
 end
 
--- Whether block `start` writes every field of `object`, made at its operation `at`
--- and held by `held`, before anything reads one.
-local function writesAll(read: Reader, object: Object, held: {[integer]: boolean}, start: any, at: integer): boolean
-    local written: {[string]: boolean} = {}
-    local missing: integer = 0
-    for _ in pairs(object.offsets) do
-        missing += 1
+-- The most fields of an object `finishes` follows, one to a bit.
+const FOLLOWED = 62
+
+-- Whether nothing reads a field of `object`, held by `held`, before it is written, on
+-- any path from operation `from` of block `block`, where it is new. A cleanup, a call
+-- it is lent to and a return of it read them all, but the call writes them all instead
+-- when `fills` says so. With `returning`, each return comes after they are written too.
+-- A field nothing wrote is nil in a table, and may be looked up in its class, where an
+-- object's is its word's zero.
+local function finishes(
+    read: Reader,
+    object: Object,
+    held: {[integer]: boolean},
+    block: integer,
+    from: integer,
+    fills: function(block: integer, index: integer): boolean,
+    returning: boolean
+): boolean
+    local bits: {[string]: integer} = {}
+    local count: integer = 0
+    for name in pairs(object.offsets) do
+        bits[name] = 1 << count
+        count += 1
     end
-    for index = at + 1, #start.op do
-        local args = start.args[index]
-        local op = start.op[index]
-        if op == "SetIdx" and held[args[1]] then
-            local field = read.names[args[2]] as string
-            if not written[field] then
-                written[field], missing = true, missing - 1
+    if count > FOLLOWED then
+        return false
+    end
+    local all: integer = (1 << count) - 1
+    -- What is written on every path found so far to each block.
+    local written: {[integer]: integer} = {}
+    local pending: {integer} = {}
+
+    -- Follows block `id` from operation `start`, with `done` written: whether
+    -- everything there keeps the rule.
+    local function follow(id: integer, start: integer, done: integer): boolean
+        local each = read.g.blocks[id]
+        for index = start, #each.op do
+            local op, args = each.op[index], each.args[index]
+            if id == block and index == from - 1 then
+                done = 0
+            elseif op == "SetIdx" and held[args[1]] then
+                done = done | (bits[read.names[args[2]] or ""] or 0)
+            elseif op == "GetIdx" and held[args[1]] and done & (bits[read.names[args[2]] or ""] or 0) == 0 then
+                return false
+            elseif op == "Destroy" and held[args[2]] and done ~= all then
+                return false
             end
-        elseif op == "GetIdx" and held[args[1]] then
-            break
+        end
+        local term = each.term
+        local lent: integer = 0
+        local filled = false
+        for index, value in ipairs(term.args or {}) do
+            if held[value] then
+                lent += 1
+                filled = filled or fills(id, index)
+            end
+        end
+        if lent > 0 and done ~= all then
+            if lent > 1 or not filled then
+                return false
+            end
+            done = all
+        end
+        if term.kind == "return" and done ~= all then
+            local gives = returning or held[term.value or 0] == true
+            for _, value in ipairs(term.values or {}) do
+                gives = gives or held[value] == true
+            end
+            if gives then
+                return false
+            end
+        end
+        for _, edge in ipairs(term.edges or {}) do
+            local target: integer = edge.target
+            local before = written[target]
+            local after = before == nil and done or (before as integer) & done
+            if after ~= before then
+                written[target] = after
+                pending[#pending + 1] = target
+            end
+        end
+
+        return true
+    end
+
+    if not follow(block, from, 0) then
+        return false
+    end
+    while #pending > 0 do
+        local id = table.remove(pending) as integer
+        if not follow(id, 1, assert(written[id])) then
+            return false
         end
     end
 
-    return missing == 0
+    return true
+end
+
+--- Whether the graph `read` reads, a function given an object laid out as `object` for
+--- parameter `index`, writes its every field before it reads it or returns: a
+--- constructor's `self` is lent before anything has.
+export function fillsParameter(read: Reader, index: integer, object: Object): boolean
+    local held = aliasesOf(read.g, index)
+
+    return held ~= nil and #read.g.blocks > 0 and finishes(read, object, held, 1, 1, |_, _| -> false, true)
 end
 
 -- The object construction `made` of value `value` builds, traced, or nil when it
@@ -434,12 +704,17 @@ local function built(read: Reader, value: integer, made: constructionsites.Const
     if object == nil or start == nil or start.op[site[2]] ~= "NewTable" then
         return nil
     end
+    -- With no field to write, a check for a landed error could follow the `NEW`, which
+    -- `load` refuses (nupp.runtime.core.objectadmission).
+    if read.lands and object.refs + object.raws == 0 then
+        return nil
+    end
     local held = aliasesOf(read.g, value)
     if held == nil then
         return nil
     end
     local traced = trace(read, object, held, site[1], uses)
-    if traced == nil or not writesAll(read, object, held, start, site[2]) then
+    if traced == nil or not finishes(read, object, held, site[1], site[2] + 1, uses.fills, false) then
         return nil
     end
     traced.accesses[
@@ -451,8 +726,11 @@ end
 
 --- The value that holds the one result of the call that ends block `block` of `g`,
 --- and the edge it lands on; nil for a block that ends otherwise or whose call
---- answers another count.
+--- answers another count, and for a release.
 export function answerOf(g: any, block: integer): (integer?, any?)
+    if block > #g.blocks then
+        return nil, nil
+    end
     local term = g.blocks[block].term
     local count: integer = term.results and #term.results or term.result ~= nil and 1 or 0
     if term.kind ~= "invoke" or term.open or term.spread or count ~= 1 then
@@ -503,7 +781,7 @@ local function lent(read: Reader, index: integer, taken: Object, uses: Uses): Tr
         return nil
     end
 
-    return trace(read, another(taken, LENT), held, 1, Uses(returning = false, lends = uses.lends))
+    return trace(read, another(taken, LENT), held, 1, Uses(returning = false, lends = uses.lends, fills = uses.fills))
 end
 
 -- Every object of a graph, traced: what its constructions build, by block id what
@@ -524,10 +802,14 @@ local function objectsOf(
     own: Signature?,
     taken: {[integer]: boolean}
 ): Objects
-    local uses = Uses(returning = own ~= nil and own.result ~= nil, lends = |block, index, object| -> do
-        local wanted = taken[block] and assert(callees[block]).params[index] or nil
-        return wanted ~= nil and (wanted as Object).fields == object.fields
-    end)
+    local uses = Uses(
+        returning = own ~= nil and own.result ~= nil,
+        lends = |block, index, object| -> do
+            local wanted = taken[block] and assert(callees[block]).params[index] or nil
+            return wanted ~= nil and (wanted as Object).fields == object.fields
+        end,
+        fills = |block, index| -> taken[block] == true and assert(callees[block]).fills[index] == true
+    )
     local out = Objects(built = {}, answers = {}, params = {}, held = {})
 
     local function keep(traced: Traced): nil
@@ -544,7 +826,8 @@ local function objectsOf(
         end
     end
     for block in pairs(taken) do
-        local answer = assert(callees[block]).result
+        -- A call an error landed at answers nil, which no object slot may hold.
+        local answer = not read.lands and assert(callees[block]).result or nil
         local traced = answer ~= nil and answered(read, block, answer as Object, uses) or nil
         if traced ~= nil then
             out.answers[block] = traced
@@ -567,7 +850,7 @@ end
 local function offered(read: Reader, block: integer, callee: Signature, objects: Objects): (Offer, boolean)
     local offer = Offer(result = objects.answers[block] ~= nil, params = {})
     local all = callee.result == nil or offer.result
-    local args = read.g.blocks[block].term.args
+    local _, args = callAt(read, block)
     for index in pairs(callee.params) do
         offer.params[index] = objects.held[args[index]] ~= nil
         all = all and offer.params[index] == true

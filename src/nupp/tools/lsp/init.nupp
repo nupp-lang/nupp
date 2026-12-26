@@ -2032,7 +2032,7 @@ end
 ----------------------------------------------------------------------------
 
 --- Blocking input half of the stdio transport. The server starts this as a child so
---- its own process can poll complete frames while a comptime worker is in flight.
+--- its own process can poll complete frames while a check is in flight.
 export function readerMain(): integer
     io.stdout:setvbuf("no")
     while true do

@@ -1734,6 +1734,14 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             slots.writeValue(frame, regs, dst, gueststorage.loadat(ctx, a, b, c))
         elseif libraryId == storagelibrary.STORAGE_STORE then
             slots.writeValue(frame, regs, dst, gueststorage.storeat(ctx, a, b, c, d))
+        elseif libraryId == storagelibrary.POINTER_LOAD then
+            slots.writeValue(frame, regs, dst, gueststorage.pointerload(ctx, a, b, c))
+        elseif libraryId == storagelibrary.POINTER_STORE then
+            slots.writeValue(frame, regs, dst, gueststorage.pointerstore(ctx, a, b, c, d))
+        elseif libraryId == storagelibrary.POINTER_AT then
+            slots.writeValue(frame, regs, dst, gueststorage.pointerat(ctx, a, b, c))
+        elseif libraryId == storagelibrary.POINTER_BLOCK then
+            slots.writeValue(frame, regs, dst, gueststorage.pointerblock(ctx, a, b, c))
         elseif libraryId == storagelibrary.STRUCT_NEW then
             slots.writeValue(frame, regs, dst, gueststorage.newstruct(ctx, a, b, c))
         elseif libraryId == storagelibrary.STRUCT_TYPED then

@@ -886,6 +886,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- a stored fixed vector field is read and written by, by key
         -- (taggedstructs.vectorSites).
         laneStorage = {},
+        -- The struct elements read through a pointer for a field alone
+        -- (taggedstructs.pointedPlace).
+        pointedPlaces = {},
         -- By struct declaration, the callsite of the struct provider's
         -- `declare` (taggedstructs.declare).
         structDeclares = {},
@@ -1050,7 +1053,19 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         need(input.diagnostics ~= nil and #parsed.errors == 0, "checked diagnostics required")
         -- A chunk compiles whatever its checking found, as Lua's `load` does.
         for _, diagnostic in ipairs(input.diagnostics) do
-            need(p.chunk or diagnostic.severity ~= "error", "module has checker errors")
+            if not p.chunk and diagnostic.severity == "error" then
+                need(
+                    false,
+                    (
+                        "module has checker errors: %s:%s: %s %s"
+                    ):format(
+                        tostring(input.name),
+                        tostring(diagnostic.line),
+                        tostring(diagnostic.code),
+                        tostring(diagnostic.msg)
+                    )
+                )
+            end
         end
         -- A chunk's Lua source, the name Lua's `load` was given; a module's
         -- is "@" and its path.
@@ -1959,6 +1974,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         if lane then
             local item = {id = #p.calls, owner = owner.id, node = lane, lane = node}
             p.calls[#p.calls + 1], p.callByNode[lane], p.laneCalls[node] = item, item, item
+        end
+        if taggedstructs.pointedPlace(node) then
+            p.pointedPlaces[node.obj] = true
         end
         -- A stored fixed vector field is read and written by the lane
         -- runtime, each call at a callsite of its own.

@@ -146,6 +146,13 @@ export function call(s: state.State, i: state.Instruction): nil
             state.restore(s, s.stagedRegisters[p], s.stageBase + (p - 1) * 8)
         end
     end
+    if stackBytes > 0 then
+        for p, home in ipairs(s.abiHomes) do
+            if home ~= 0 and p <= #registers then
+                state.emit(s, arm.ldr(s.abiSizes[p], target.register(home), 31, s.abiOffsets[p]))
+            end
+        end
+    end
     -- LR is stored once on a path, at its first call, and loaded again
     -- only before the function leaves (or joins a path that did not
     -- call): its paths that call nothing touch no memory for it.

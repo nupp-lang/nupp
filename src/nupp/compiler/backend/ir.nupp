@@ -184,7 +184,10 @@ for id, name in ipairs(vectorOperatorNames) do
 end
 
 export record Signature
+    --- A parameter narrower than 32 bits takes a value of its own kind, which C
+    --- reads as unsigned, or an I32 the caller extended by the type's sign.
     params: {integer}
+
     results: {integer}
     convention: integer
     -- A variadic C function's declared parameters; its later arguments

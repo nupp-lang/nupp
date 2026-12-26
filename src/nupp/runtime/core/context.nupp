@@ -32,7 +32,7 @@ export const MODULE_ORDINAL: int64 = 112
 export const SERVICE_SCOPE: int64 = 120
 -- 0 with tier-up off, 1 before a header has been refused, or the address
 -- of the most recently refused header. The bundle's entry sets it
--- (nupp.core.guestshim). The pinned seed stores its template table's
+-- (nupp.compiler.backend.arm64.guestentry). The pinned seed stores its template table's
 -- address here in the runtime of a build's first stage, so the slot keeps
 -- this meaning until the pin moves.
 export const TEMPLATES: int64 = 128

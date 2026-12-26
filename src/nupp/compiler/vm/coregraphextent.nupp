@@ -191,6 +191,9 @@ export function bound(functions: {any}, semantic: any): any
     }
 end
 
+--- What a call of a cleanup is numbered in the graphs, which hold a `Destroy` there.
+export const RELEASE = -1
+
 --- Numbers the calls of `functions` in order, as a program's call sites are. One whose
 --- function has two bodies is in both. Answers what each was numbered in the graphs,
 --- or nil when none moved.
@@ -218,7 +221,7 @@ export function renumbered(diagnostics: {any}, origins: {integer}?): {any}
     end
     local rows: {any} = {}
     for index, origin in ipairs(origins as {integer}) do
-        rows[index] = diagnostics[origin + 1]
+        rows[index] = origin == RELEASE and {method = false, forward = 0} or diagnostics[origin + 1]
     end
 
     return rows

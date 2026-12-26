@@ -543,6 +543,36 @@ export function newstorage(h: heap.Heap*, kind: uint64, n: uint64): uint64
     end
 end
 
+-- Storage over the `n` elements of `kind` at `base`, memory a C pointer names
+-- and something else owns, or zero on backing refusal. Its descriptor is its
+-- own; the bytes are never released, resized or kept alive by it.
+export function newforeign(h: heap.Heap*, kind: uint64, n: uint64, base: uint64): uint64
+    local width = elementwidth(kind)
+    if width == 0ULL or n > MAX_STORAGE_BYTES // width then
+        return 0ULL
+    end
+    @unsafe do
+        local o = collector.allocate(h, heap.KIND_CORE_STORAGE, 0ULL)
+        o.auxPtr = 0ULL
+        local words = (native.sizeOf<storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
+        local address = backing.wordBackingTake(h, words)
+        if address == 0ULL then
+            return 0ULL
+        end
+        local d = native.pointer(address) as storage.Storage*
+        storage.clear(d)
+        d.base = base
+        d.len = n * width
+        d.cap = n * width
+        d.kind = kind
+        d.mode = storage.FOREIGN
+        o.auxPtr = address
+        collector.initialized(h, o)
+
+        return native.address(o as voidptr)
+    end
+end
+
 export function newbuffer(h: heap.Heap*, capacity: uint64): uint64
     @unsafe do
         local o = collector.allocate(h, heap.KIND_CORE_STORAGE, 0ULL)
@@ -608,6 +638,10 @@ export function releasestorage(o: heap.Header*): uint64
                 attempt = attempt + 1ULL
             end
             return storage.INVALID
+        elseif d.mode == storage.FOREIGN then
+            backing.wordBackingRelease(address)
+            o.auxPtr = 0ULL
+            return storage.OK
         elseif d.mode ~= storage.POOLED or d.role ~= storage.GENERIC then
             return storage.INVALID
         end

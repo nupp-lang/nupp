@@ -312,8 +312,13 @@ export const target = arm64.allocator
 
 --- Selects `f` under allocation `a`. `eagerCallSaves` stores a value a call
 --- would clobber where it is defined, not at the call.
-export function run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean?): state.Code
-    local s = state.new(f, a, eagerCallSaves == true)
+export function run(
+    f: ir.Function,
+    a: allocate.Allocation,
+    eagerCallSaves: boolean?,
+    rules: arm64.StackRules?
+): state.Code
+    local s = state.new(f, a, eagerCallSaves == true, rules or arm64.appleRules)
     enter(s)
     for order in ipairs(s.emitted) do
         selectBlock(s, order)

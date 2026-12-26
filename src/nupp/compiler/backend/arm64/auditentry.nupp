@@ -1,5 +1,5 @@
 local arm = require("nupp.compiler.backend.arm64.encode")
-local linker = require("nupp.core.link")
+local linker = require("nupp.compiler.backend.arm64.runtimelink")
 local literal = require("nupp.compiler.backend.literal")
 local context = require("nupp.runtime.core.context")
 

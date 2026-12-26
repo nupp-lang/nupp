@@ -1,3 +1,6 @@
+-- Links the runtime's selected functions: every call, import and foreign cell
+-- bound, behind the words of the entry that runs them.
+
 local arm = require("nupp.compiler.backend.arm64.encode")
 local selector = require("nupp.compiler.backend.arm64.select")
 local nativeos = require("nupp.compiler.vm.nativeos")

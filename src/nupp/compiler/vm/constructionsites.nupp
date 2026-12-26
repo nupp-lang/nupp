@@ -43,6 +43,9 @@ const recorded: {[any]: function(): {[integer]: Construction}} = metatable.weak(
 -- By graph, the constructions once worked out.
 const answered: {[any]: {[integer]: Construction}} = metatable.weak("k")
 
+-- By graph, what the evaluator recorded of its cleanups.
+const cleaned: {[any]: function(): {[integer]: integer}} = metatable.weak("k")
+
 -- By checked program, the proof of each construction its modules hold, by
 -- the construction's checked node.
 const decided: {[any]: {[any]: placement.Proof}} = metatable.weak("k")
@@ -66,12 +69,29 @@ export function of(g: any): {[integer]: Construction}
     return result
 end
 
+--- Records that graph `g`'s cleanups are what `made` answers.
+export function recordCleanups(g: any, made: function(): {[integer]: integer}): nil
+    cleaned[g] = made
+end
+
+--- The functions that clean up what graph `g` owns, as program owner ids, by the value
+--- that holds each. One found only when it runs is left out.
+export function cleanupsOf(g: any): {[integer]: integer}
+    local made = cleaned[g]
+
+    return made ~= nil and made() or {}
+end
+
 --- Gives graph `copy`, a copy of `g` with the same value ids, `g`'s
---- constructions.
+--- constructions and cleanups.
 export function carry(g: any, copy: any): nil
     local made = recorded[g]
     if made ~= nil then
         recorded[copy] = made
+    end
+    local cleanups = cleaned[g]
+    if cleanups ~= nil then
+        cleaned[copy] = cleanups
     end
 end
 

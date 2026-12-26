@@ -190,8 +190,8 @@ stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelisting
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
 cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest builderstest scalarpassestest stencilstest stitchtest firstcalltest typedruntest bytecodeformattest bytecodeverifytest
-framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
+toollayeringtest testrunnertest declarationstest builderstest scalarpassestest stencilstest stitchtest firstcalltest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
+framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -332,7 +332,8 @@ scopes.nativecodecabittest = "integration"
 
 -- The owned native backend's own cases (nupp.compiler.backend).
 for name in (
-    "backendtest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"
+    "backendtest foreigncallstest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest "
+    .. "s0selectiontest"
 ):gmatch("%S+") do
     scopes[name] = "component"
 end
@@ -990,6 +991,7 @@ local processes = {
         cichangeclassifiertest = "stdout and stderr",
         clibrarypathstest = "stdout and stderr",
         fixedwidthtest = "stdout and stderr",
+        foreigncallstest = "stdout and stderr",
         importctest = "stdout and stderr",
         libcurlpintest = "stdout and stderr",
         pedifferentialtest = "stdout and stderr",
@@ -999,7 +1001,6 @@ local processes = {
         uritest = "stdout and stderr",
         windowtest = "stdout and stderr",
         -- A child is killed or times out.
-        comptimetest = "signals",
         parallelchecktest = "signals",
         projectprocesstest = "signals",
     },

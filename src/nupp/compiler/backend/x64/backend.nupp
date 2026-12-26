@@ -1,12 +1,20 @@
 -- The x86-64 backend's record.
 
-const {type Backend, type Call, type Code, type Convention, type Options} = require("nupp.compiler.backend.backend")
+const {
+    type Assembled,
+    type Backend,
+    type Call,
+    type Code,
+    type Convention,
+    type Options
+} = require("nupp.compiler.backend.backend")
 const abi = require("nupp.compiler.backend.x64.abi")
 const allocate = require("nupp.compiler.backend.allocate")
 const code = require("nupp.compiler.backend.x64.code")
 const ir = require("nupp.compiler.backend.ir")
 const select = require("nupp.compiler.backend.x64.select")
 const target = require("nupp.compiler.backend.x64.target")
+const win64stack = require("nupp.compiler.backend.x64.win64stack")
 
 const NAME = "x86_64"
 const WORD_BYTES = 4
@@ -58,6 +66,20 @@ local function extent(emitted: Code, _: integer): integer
     return (code.extent(relocated(emitted)) + WORD_BYTES - 1) & -WORD_BYTES
 end
 
+local function selectRuntime(f: ir.Function, allocation: allocate.Allocation?, options: Options): select.Result
+    return select.run(f, options.windows ~= true, allocation)
+end
+
+local function assembly(item: Assembled, options: Options): string
+    local f = assert(item.machine)
+    local labels: {string} = {}
+    for index, name in ipairs(f.importNames) do
+        labels[index] = assert(item.labels[name], "x64 assembler callee")
+    end
+
+    return win64stack.select(f, item.symbol, labels, options.windows ~= true)
+end
+
 export const backend: Backend = {
     target = {
         name = NAME,
@@ -85,5 +107,6 @@ export const backend: Backend = {
     select = select.families,
     allocate = {target = allocatorTarget, run = allocateRegisters},
     encode = {run = encode},
-    write = {place = place, extent = extent}
+    write = {place = place, extent = extent},
+    runtime = {select = selectRuntime, assembly = assembly}
 }

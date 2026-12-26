@@ -387,9 +387,7 @@ export function install(c: state.Checker): nil
             syntaxview.read(c.view, node, "body"),
             reflections,
             layouts,
-            c.comptimeFunctions,
-            c.env and c.env.host or nil,
-            c.env and c.env.compilerServices or nil
+            c.comptimeFunctions
         )
         if failure then
             c.diag(

@@ -1,16 +1,27 @@
 -- The arm64 backend's record.
 
-const {type Backend, type Call, type Code, type Convention, type Options} = require("nupp.compiler.backend.backend")
+const {
+    type Assembled,
+    type Backend,
+    type Call,
+    type Code,
+    type Convention,
+    type Options
+} = require("nupp.compiler.backend.backend")
 const allocate = require("nupp.compiler.backend.allocate")
+const auditentry = require("nupp.compiler.backend.arm64.auditentry")
+const guestentry = require("nupp.compiler.backend.arm64.guestentry")
 const ir = require("nupp.compiler.backend.ir")
 const placing = require("nupp.compiler.backend.arm64.place")
+const runtimelink = require("nupp.compiler.backend.arm64.runtimelink")
 const select = require("nupp.compiler.backend.arm64.select")
 const target = require("nupp.compiler.backend.arm64.target")
+const unitentry = require("nupp.compiler.backend.arm64.unitentry")
 
 const NAME = "aarch64"
 
--- The three platforms agree on these. They differ in where a variadic
--- argument goes, which selection decides (state.abi).
+-- The three platforms agree on these. They differ in what goes on the stack and
+-- in a variadic function's arguments (target.StackRules).
 local convention: Convention = {
     integerArguments = target.cIntegerArguments,
     floatArguments = target.cFloatArguments,
@@ -26,8 +37,16 @@ local function allocateRegisters(f: ir.Function, options: Options): allocate.All
     return allocate.run(f, allocatorTarget(options))
 end
 
+local function stackRules(options: Options): target.StackRules
+    if options.windows == true then
+        return target.windowsRules
+    end
+
+    return options.darwin == true and target.appleRules or target.standardRules
+end
+
 local function encode(f: ir.Function, allocation: allocate.Allocation, options: Options): Code
-    local code = select.run(f, allocation, options.eagerCallSaves == true)
+    local code = select.run(f, allocation, options.eagerCallSaves == true, stackRules(options))
     local calls: {Call} = {}
     for i, kind in ipairs(code.fixupKind) do
         assert(kind == select.BL26, "arm64: a relocation other than a call")
@@ -35,6 +54,36 @@ local function encode(f: ir.Function, allocation: allocate.Allocation, options: 
     end
 
     return {machine = NAME, words = code.words, calls = calls, frameBytes = code.frameBytes}
+end
+
+-- One bundle of the runtime's functions runs on every platform, so its calls to C
+-- have to be ones the conventions place alike. One they don't goes by Apple's.
+local function selectRuntime(f: ir.Function, allocation: allocate.Allocation?, options: Options): select.Code
+    return select.run(f, allocation or allocateRegisters(f, options), options.eagerCallSaves == true)
+end
+
+local function selectGuest(f: ir.Function, allocation: allocate.Allocation): select.Code
+    return select.run(f, allocation)
+end
+
+-- The linked words of one function, its calls by label: the assembler places each
+-- function where it likes.
+local function assembly(item: Assembled, _: Options): string
+    local code, words = item.code as select.Code, assert(item.words)
+    local lines: {string} = {item.symbol .. ":"}
+    local branches: {[integer]: string} = {}
+    for index, kind in ipairs(code.fixupKind) do
+        if kind == select.B26 or kind == select.BL26 then
+            local callee = assert(item.labels[code.fixupName[index]], "ARM64 assembler callee")
+            branches[code.fixupWord[index]] = (kind == select.B26 and "  b " or "  bl ") .. callee
+        end
+    end
+    local start = assert(item.start)
+    for index = 1, #code.words do
+        lines[#lines + 1] = branches[index] or ("  .long 0x%08x"):format(words[start + index])
+    end
+
+    return table.concat(lines, "\n") .. "\n"
 end
 
 export const backend: Backend = {
@@ -63,5 +112,13 @@ export const backend: Backend = {
     select = select.families,
     allocate = {target = allocatorTarget, run = allocateRegisters},
     encode = {run = encode},
-    write = {place = placing.place, extent = placing.extent}
+    write = {place = placing.place, extent = placing.extent},
+    runtime = {select = selectRuntime, assembly = assembly},
+    guest = {
+        select = selectGuest,
+        link = runtimelink.assembleTrusted,
+        program = guestentry.build,
+        audit = auditentry.build,
+        unit = unitentry.build
+    }
 }

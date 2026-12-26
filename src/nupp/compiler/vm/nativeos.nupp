@@ -74,8 +74,8 @@ export function foreignSlots(): integer
 end
 
 -- The words below this are the linked code's, one per symbol and library
--- (nupp.core.link); the guest's foreign calls cache theirs in the rest
--- (`KERNEL_CELLS` in src/nupp/runtime/core/guestforeign.nupp).
+-- (nupp.compiler.backend.arm64.runtimelink); the guest's foreign calls cache theirs in
+-- the rest (`KERNEL_CELLS` in src/nupp/runtime/core/guestforeign.nupp).
 const KERNEL_CELLS: integer = 512
 
 export function kernelCells(): integer

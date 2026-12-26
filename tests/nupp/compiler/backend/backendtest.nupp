@@ -3,6 +3,7 @@
 
 const {type Backend} = require("nupp.compiler.backend.backend")
 const backends = require("nupp.compiler.backend.list")
+const coverage = require("nupp.compiler.backend.coverage")
 const family = require("nupp.compiler.backend.family")
 const graph = require("nupp.compiler.vm.graph")
 const ir = require("nupp.compiler.backend.ir")
@@ -80,10 +81,44 @@ export function eachBackendSelectsEveryFamily(): string
         assert(family.names[family.of[op]] ~= nil, name .. " is in no family")
     end
     for _, backend in ipairs(backends.backends) do
-        for id, name in ipairs(family.names) do
-            assert(backend.select[id] ~= nil, backend.target.name .. " does not select " .. name)
-        end
+        local missing = coverage.missing(backend)
+        assert(#missing == 0, backend.target.name .. " does not select " .. table.concat(missing, ", "))
     end
 
     return "every family has a selection function in every backend"
+end
+
+-- `backend` with `selected` in place of its function for family `id`.
+local function altered(backend: Backend, id: integer, selected: any): Backend
+    local select: {any} = {}
+    for each = 1, #family.names do
+        select[each] = backend.select[each]
+    end
+    select[id] = selected
+
+    return {
+        target = backend.target,
+        registers = backend.registers,
+        select = select,
+        allocate = backend.allocate,
+        encode = backend.encode,
+        write = backend.write,
+        runtime = backend.runtime
+    }
+end
+
+export function aFamilyIsSelectedOrLeftToHandlerCalls(): string
+    local f = sink.derivedHandler(handler(), "probe", DISPATCH_OFFSET, nil).machine
+    for _, backend in ipairs(backends.backends) do
+        assert(coverage.left(backend, f) == nil)
+        for id, name in ipairs(family.names) do
+            local dropped = coverage.missing(altered(backend, id, nil))
+            assert(#dropped == 1 and dropped[1] == name, "a backend without " .. name .. " is refused")
+            assert(#coverage.missing(altered(backend, id, coverage.handlerCall)) == 0, name .. " may be left")
+        end
+        assert(coverage.left(altered(backend, family.VECTOR, coverage.handlerCall), f) == nil)
+        assert(coverage.left(altered(backend, family.CALL, coverage.handlerCall), f) == "call")
+    end
+
+    return "a dropped family is named, and one left to handler calls is not"
 end

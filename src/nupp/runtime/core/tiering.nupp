@@ -14,7 +14,7 @@ later one enters them. A program that carries no compiler leaves its hot
 headers waiting.
 
 The handlers count only in a context whose context.TEMPLATES is not 0: the
-bundle's entry sets it (nupp.core.guestshim), and the generated-C runtime,
+bundle's entry sets it (nupp.compiler.backend.arm64.guestentry), and the generated-C runtime,
 which this code is not for, leaves it 0. Nothing counts without
 NUPP_CORE_JIT=1: the first back edge asks the bridge, and where it refuses,
 each context's TEMPLATES is cleared so its back edges stop asking.

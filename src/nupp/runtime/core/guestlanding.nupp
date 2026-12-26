@@ -10,12 +10,16 @@ const tables = require("nupp.runtime.core.coretables")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const frames = require("nupp.runtime.core.frames")
 const access = require("nupp.runtime.core.frameaccess")
-const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const strings = require("nupp.runtime.core.corestrings")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const landingchecks = require("nupp.runtime.core.landingchecks")
+
+const BYTE_MASK: uint64 = 255ULL
+-- The byte of a CALLT instruction naming its callee's slot.
+const CALL_BASE_BYTE = 1
 
 -- What recoverEntry answers when the error's xpcall message handler is to
 -- run first, on the failing stack (`guestuncaught` starts it): no pc,
@@ -88,9 +92,8 @@ end
 
 -- A function that owns affine values and raised an error itself, at the
 -- instruction `index` of function `owner` that its code follows with a
--- landing check (the LibCall LANDED, as after a call, its operand made by the
--- Nil or Move before it): the active frame, to resume at that check, or 0
--- when the error does not land there.
+-- landing check (nupp.runtime.core.landingchecks): the active frame, to resume
+-- at that check, or 0 when the error does not land there.
 local function selfLanding(ctx: voidptr, state: voidptr, owner: uint64, index: uint64): uint64
     @unsafe do
         local active = native.load64(state, native.fieldOffset<frames.State>("active"))
@@ -103,22 +106,7 @@ local function selfLanding(ctx: voidptr, state: voidptr, owner: uint64, index: u
         end
         local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
         local code = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("code")))
-        local check = index + 1ULL
-        local found = false
-        while not found and check < count and check <= index + 4ULL do
-            local at = native.offset(code, native.index(check * librarylayouts.INSTRUCTION_BYTES))
-            local op = native.word(native.load8(at, 0))
-            if op == librarylayouts.OPCODE_LIBCALL
-                and native.word(native.load32(at, native.index(librarylayouts.ID_OFFSET))) == librarycalls.LANDED
-            then
-                found = true
-            elseif op == librarylayouts.OPCODE_MOVE or op == librarylayouts.OPCODE_NIL then
-                check = check + 1ULL
-            else
-                return 0ULL
-            end
-        end
-        if not found then
+        if not landingchecks.follows(code, count, index) then
             return 0ULL
         end
         -- A call the failing instruction prepared and never published.
@@ -129,8 +117,16 @@ local function selfLanding(ctx: voidptr, state: voidptr, owner: uint64, index: u
         then
             return 0ULL
         end
+        -- A typed call that never entered its callee leaves what it passed where
+        -- its result goes, which may be an object the code after it doesn't expect.
+        local failed = native.offset(code, native.index(index * librarylayouts.INSTRUCTION_BYTES))
+        if native.word(native.load8(failed, 0)) & BYTE_MASK == opcodes.TYPED_CALLT then
+            local base = native.word(native.load8(failed, CALL_BASE_BYTE)) & BYTE_MASK
+            local slots = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+            native.store64(slots, native.index((base + 1ULL) * 8ULL), values.NIL)
+        end
+        -- The copies before the check run, then the check.
         native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), index + 1ULL)
-        -- From there the Nil or Move runs, then the check.
 
         return active
     end

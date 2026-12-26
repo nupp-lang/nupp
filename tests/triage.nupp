@@ -209,6 +209,7 @@ fmttest                       | keep        | -                     | the tools:
 fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
+foreigncallstest              | keep        | -                     | The arm64 backend's calls to C, by each platform's convention, against a C function of each signature class; keeps the process starts that compile them
 framerootstest                | keep        | -                     | the typed frame layout table: a collection at a safepoint keeps what each live reference kind reaches, by its storage class
 frozenregiontest              | keep        | -                     | the image format: a frozen graph reads back with its sharing, cycles, numbers and sets, and a damaged region is refused
 functioncleanuptest           | keep        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
@@ -361,6 +362,7 @@ pevarargstest                 | retire-with | core-interpreter      | checks the
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
 placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | keep        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps
+pointerindexingtest           | keep        | -                     | pointers: an index reads and writes every scalar width, pointers, structs and nested fields through an address or storage, in typed and ordinary code
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
 portablefiletest              | keep        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
 portableiocontractstest       | keep        | -                     | upload bodies use the shared reader contract; byte readers borrow buffers and spans
@@ -520,6 +522,7 @@ tlstest                       | keep        | -                     | the standa
 toollayeringtest              | keep        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
 typedargumentstest            | keep        | -                     | records typed calls take as arguments: a callee reads and writes its caller's record, a call without one passes tables, altered signatures are refused
+typedownerstest               | keep        | -                     | typed code in functions that own affine values: an error lands, its owners are destroyed, and nothing before the check raises again
 typedrecordstest              | keep        | -                     | the record constructions the typed interpreter builds as typed objects, and the field accesses each lowers to
 typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises

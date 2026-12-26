@@ -4,20 +4,22 @@ require("nupp.compiler.check")
 require("nupp.compiler.project.env")
 require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
-local shim = require("nupp.core.guestshim")
+local backends = require("nupp.compiler.backend.list")
 local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local corelink = require("nupp.compiler.vm.corelink")
-local auditshim = require("nupp.core.guestauditshim")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
 local transport = require("nupp.core.transportbundle")
 const WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY
 
+local backend = assert(backends.find("aarch64"), "this build has no arm64 backend")
+local guest = assert(backend.guest)
+
 -- Wraps a primary selection in the supplemental lifecycle audit entry.
 local function inspect(source: any, selected: any, output: any, scenario: string): nil
-    local audited = auditshim.build(source, selected, output, scenario)
+    local audited = guest.audit(source, selected, output, scenario)
     output.audit = {
         scenario = scenario,
         expectedStatus = audited.expectedStatus,
@@ -102,7 +104,7 @@ export function selectUnits(
     local timings = guestbuild.timings
     local source = guestbuild.guest(caseName, mode, cacheDirectory, scenario ~= nil, nil, runtimeTarget)
     local built = os.clock()
-    local output = shim.build(source, source.selected, capacity)
+    local output = guest.program(source, source.selected, capacity)
     if scenario then
         inspect(source, source.selected, output, scenario)
     end
@@ -169,7 +171,7 @@ local function bundleBytes(source: any, capacity: integer, owners: {integer}?): 
             )
         end
     end
-    local output = shim.build(source, source.selected, capacity, nil, entries)
+    local output = guest.program(source, source.selected, capacity, nil, entries)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
     if output.aotKey then
         guestaot.seal(output, packed)
@@ -286,7 +288,7 @@ export function projectBundle(
             growth = bytes
         end
 
-        local guest = guestbuild.projectGuest(
+        local project = guestbuild.projectGuest(
             entry,
             path,
             inc,
@@ -299,7 +301,7 @@ export function projectBundle(
             producers
         )
         began = trace.phase("compile and link", began, entry)
-        local bytes = catalogBytes(guest, 1048576)
+        local bytes = catalogBytes(project, 1048576)
         began = trace.phase("encode", began, entry)
         if cache ~= nil and carried ~= nil then
             pcall(cache.save, bytes, carried, actualEntry, growth)

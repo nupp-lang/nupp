@@ -311,15 +311,9 @@ export function loadat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint
     end
 end
 
--- A struct field written in place (STORAGE_STORE): `value` as the element
--- of `kind` at byte `offset` of `subject`, a pointer kind storing the
--- address of what it names.
-export function storeat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64, value: uint64): uint64
-    if not ints.isInteger(subject) and not corestorage.iswritable(storageargument(ctx, subject, 1ULL)) then
-        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
-    end
-    local base = fieldaddress(ctx, subject, kind, offset)
-    local code = ints.bitsOf(kind)
+-- Writes `value` as the element of kind `code` at `base`, converted as C
+-- converts it: a pointer kind stores the address of what it names.
+local function storescalar(ctx: voidptr, code: uint64, base: uint64, value: uint64): uint64
     if code == corestorage.POINTER then
         corestorage.storeelement(corestorage.UINT64, base, 0ULL, pointerbits(ctx, value))
         return values.NIL
@@ -333,6 +327,181 @@ export function storeat(ctx: voidptr, subject: uint64, kind: uint64, offset: uin
     corestorage.storeelement(code, base, 0ULL, numberbits(code, value))
 
     return values.NIL
+end
+
+-- A struct field written in place (STORAGE_STORE): `value` as the element
+-- of `kind` at byte `offset` of `subject`, a pointer kind storing the
+-- address of what it names.
+export function storeat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64, value: uint64): uint64
+    if not ints.isInteger(subject) and not corestorage.iswritable(storageargument(ctx, subject, 1ULL)) then
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
+    end
+
+    return storescalar(ctx, ints.bitsOf(kind), fieldaddress(ctx, subject, kind, offset), value)
+end
+
+-- The element index `key` names from a pointer, a whole number that may be
+-- negative, as its two's complement.
+local function pointerindex(ctx: voidptr, key: uint64): uint64
+    if ints.isInteger(key) then
+        return ints.bitsOf(key)
+    elseif key & values.QNAN ~= values.QNAN then
+        local x = native.fromBits(key)
+        local whole = native.toInt(x)
+        if native.toFloat(whole) == x then
+            return native.word(whole)
+        end
+    end
+    error("nupp: a pointer index must be a whole number")
+end
+
+-- The element kind of pointer `subject`: `kind`, or for 0, where the source
+-- does not know it, the storage's own.
+local function pointerkind(ctx: voidptr, subject: uint64, kind: uint64): uint64
+    local given = ints.bitsOf(kind)
+    if given == 0ULL then
+        if ints.isInteger(subject) then
+            error("nupp: the size of what this pointer points at isn't known here")
+        end
+        given = corestorage.elementkind(storageargument(ctx, subject, 1ULL))
+    end
+
+    return given
+end
+
+-- The elements before a view of storage that index `at`, a negative one as
+-- its two's complement, reaches back over, or 0 for an index that is not one.
+-- A pointer moved on through storage (POINTER_AT) may move back, as C's may.
+local function reachesback(object: uint64, at: uint64, width: uint64): uint64
+    local back = 0ULL - at
+    if width == 0ULL or at < back or back > corestorage.viewoffset(object) // width then
+        return 0ULL
+    end
+
+    return back
+end
+
+-- Where element `index` of `kind` elements is from pointer `subject`: its
+-- address, unchecked, when the pointer is one, and bounded by the storage
+-- when it is storage.
+local function pointerplace(ctx: voidptr, subject: uint64, kind: uint64, index: uint64): uint64
+    local at = pointerindex(ctx, index)
+    local width = corestorage.elementwidth(kind)
+    if ints.isInteger(subject) then
+        if ints.bitsOf(subject) == 0ULL then
+            error("nupp: a null pointer was indexed")
+        end
+        return ints.bitsOf(subject) + at * width
+    end
+    local object = storageargument(ctx, subject, 1ULL)
+    if reachesback(object, at, width) ~= 0ULL then
+        return corestorage.storagebase(object) + at * width
+    end
+    if width == 0ULL
+        or at >= corestorage.bytelength(object) // width
+        or not corestorage.readable(object, at * width, width)
+    then
+        error("nupp: pointer index out of range")
+    end
+
+    return corestorage.storagebase(object) + at * width
+end
+
+-- `pointer[index]` read (POINTER_LOAD): the scalar element of `kind`, a
+-- pointer loaded as its address.
+export function pointerload(ctx: voidptr, subject: uint64, kind: uint64, index: uint64): uint64
+    local code = ints.bitsOf(kind)
+    local base = pointerplace(ctx, subject, code, index)
+    if code == corestorage.POINTER then
+        code = corestorage.UINT64
+    end
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local value = corestorage.loadelement(h, code, base, 0ULL)
+        tables.drain(h)
+        return value
+    end
+end
+
+-- `pointer[index] = value` for a scalar element of `kind` (POINTER_STORE).
+export function pointerstore(ctx: voidptr, subject: uint64, kind: uint64, index: uint64, value: uint64): uint64
+    if not ints.isInteger(subject) and not corestorage.iswritable(storageargument(ctx, subject, 1ULL)) then
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
+    end
+    local code = ints.bitsOf(kind)
+
+    return storescalar(ctx, code, pointerplace(ctx, subject, code, index), value)
+end
+
+-- The pointer to element `index` (POINTER_AT): an address, or a view of the
+-- storage from there on, which may start at its end, as C's may.
+export function pointerat(ctx: voidptr, subject: uint64, kind: uint64, index: uint64): uint64
+    local code = pointerkind(ctx, subject, kind)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        if ints.isInteger(subject) then
+            local value = ints.make(h, pointerplace(ctx, subject, code, index))
+            tables.drain(h)
+            return value
+        end
+        local object = storageargument(ctx, subject, 1ULL)
+        local at = pointerindex(ctx, index)
+        local width = corestorage.elementwidth(code)
+        local back = reachesback(object, at, width)
+        if back ~= 0ULL then
+            local owner = corestorage.ownerof(object)
+            local start = corestorage.viewoffset(object) - back * width
+            local reach = corestorage.bytelength(object) // width + back
+            local moved = corestorage.newview(h, owner, code, start, reach)
+            if moved == 0ULL then
+                error("nupp: pointer index out of range")
+            end
+            tables.drain(h)
+            return values.TAG_OBJ | moved
+        end
+        if width == 0ULL or at > corestorage.bytelength(object) // width then
+            error("nupp: pointer index out of range")
+        end
+        local count = corestorage.bytelength(object) // width - at
+        local made = corestorage.newview(h, object, code, at * width, count)
+        if made == 0ULL then
+            error("not enough memory")
+        end
+        tables.drain(h)
+        return values.TAG_OBJ | made
+    end
+end
+
+-- The `count` elements of `kind` a pointer names, as storage over them
+-- (POINTER_BLOCK): how a struct or an array C holds is read and written. The
+-- memory of an address is C's, which must outlive the storage.
+export function pointerblock(ctx: voidptr, subject: uint64, kind: uint64, count: uint64): uint64
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local made: uint64 = 0ULL
+        if ints.isInteger(subject) then
+            if ints.bitsOf(subject) == 0ULL then
+                error("nupp: a null pointer was read or written")
+            end
+            made = corestorage.newforeign(h, ints.bitsOf(kind), ints.bitsOf(count), ints.bitsOf(subject))
+        else
+            made = corestorage.newview(
+                h,
+                storageargument(ctx, subject, 1ULL),
+                ints.bitsOf(kind),
+                0ULL,
+                ints.bitsOf(count)
+            )
+            if made == 0ULL then
+                error("nupp: pointer index out of range")
+            end
+        end
+        if made == 0ULL then
+            error("not enough memory")
+        end
+        tables.drain(h)
+        return values.TAG_OBJ | made
+    end
 end
 
 -- The storage views (`STORAGE_VIEW` through `STORAGE_CAST`),

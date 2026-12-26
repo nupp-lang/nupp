@@ -9,6 +9,7 @@ provider exercises the common path before a public provider depends on it.
 
 local cst = require("nupp.compiler.syntax.cst")
 local hash = require("nupp.compiler.hash")
+local metatable = require("nupp.internal.metatable")
 local fieldcodec = require("nupp.compiler.comptime.materialize.fieldcodec") as {
     installEvaluator: function(any, any, any, any),
     finalize: function(any, any): (any, any),
@@ -62,6 +63,8 @@ end
 local function opaque(state, provider, family, payload, at)
     local handle = {}
     state.opaque[handle] = {provider = provider, family = family, payload = payload, provenance = at,}
+    -- What the evaluated code does with it goes to `index` and `operator`.
+    metatable.set(handle, state.handles)
 
     return handle
 end
@@ -241,7 +244,7 @@ export function operator(state: any, op: string, left: any, right: any, at: any)
             return false, nil
         end
         if op == "==" or op == "~=" then
-            local equal = left == right
+            local equal = rawequal(left, right)
             return op == "==" and equal or not equal, nil
         end
     end
@@ -382,7 +385,7 @@ export function lower(envelope: any, expected: any, env: any): any, Failure?, an
         or type(envelope.schema) ~= "number"
         or type(envelope.fingerprint) ~= "string"
     then
-        return nil, {code = "NUPP2415", message = "the comptime worker returned a malformed blueprint envelope"}
+        return nil, {code = "NUPP2415", message = "comptime evaluation returned a malformed blueprint envelope"}
     end
     if envelope.provider ~= "compiler-test" then
         if envelope.provider == "fieldcodec" then

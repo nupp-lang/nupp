@@ -3,12 +3,10 @@
 
 local graphstage = require("nupp.compiler.pe.graphstage")
 local hash = require("nupp.compiler.hash")
+local guestlayout = require("nupp.core.guestlayout")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 
--- The version binds the entry map and its key to this backend's calling
--- convention. Advance it when the cached native entry contract changes.
-export const VERSION = 3
-export const KEY_WORDS = 8
+const KEY_WORDS = guestlayout.AOT_KEY_WORDS
 
 export type Refusal = {
     owner: integer,
