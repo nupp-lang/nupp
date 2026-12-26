@@ -197,14 +197,16 @@ end
 
 -- By opcode, the operand (counted after the name) that names a constant, and
 -- the one that holds a jump's distance. Require's `k` operand names the
--- required module's function, not a constant (corebytecode.functionOperands).
+-- required module's function, not a constant (corebytecode.functionOperands), and a
+-- typed opcode's an entry of the function's typed pool.
 local constantOperand: {[string]: integer} = {}
 local jumpOperand: {[string]: integer} = {}
 local inspected: {string} = {}
 for name in pairs(bytecode.opcodeIds()) do
     inspected[#inspected + 1] = name
 end
-for name in pairs(bytecode.typedIds()) do
+local typedIds = bytecode.typedIds()
+for name in pairs(typedIds) do
     inspected[#inspected + 1] = name
 end
 for _, name in ipairs(inspected) do
@@ -222,7 +224,11 @@ end
 local function hint(fn: any, pc: integer, instruction: any): string?
     local name = instruction[1]
     local at = constantOperand[name]
-    if at ~= nil then
+    if at ~= nil and typedIds[name] ~= nil then
+        local entry = fn.typed.pool[(instruction[at] as integer) + 1]
+
+        return entry ~= nil and entry.text ~= nil and constantText({kind = "str", value = entry.text}) or nil
+    elseif at ~= nil then
         local constant = fn.constants[(instruction[at] as integer) + 1]
         if constant == nil then
             return nil

@@ -160,6 +160,36 @@ export function all(): {Code}
     }) do
         codes[#codes + 1] = {name = "own " .. make .. " floats", code = moves(make, class), answer = (1 << #MOVED) - 1}
     end
+    -- The value instructions, on the table the carrier captures, whose field its pool
+    -- names first.
+    codes[
+        #codes + 1
+    ] = {
+        name = "own values",
+        code = {
+            {"ENTER", 1, 0, 0, 0, 0},
+            {"GETUPVAL.V", 2, 0},
+            {"GETCELL.V", 3, 2},
+            {"SETKEY.V", 3, 1, 0},
+            {"KSTR", 4, 0},
+            {"GETIDX.V", 5, 3, 4},
+            {"GETKEY.V", 6, 3, 0},
+            {"EQ.V", 7, 5, 6},
+            {"KV", 0, 0},
+            {"JF.V", 7, 9},
+            {"SETIDX.V", 3, 1, 7},
+            {"GETIDX.V", 5, 3, 1},
+            {"NOT.V", 5, 5},
+            {"JT.V", 5, 5},
+            {"ISNIL.V", 6, 0},
+            {"JF.V", 6, 3},
+            {"SETCELL.V", 2, 1},
+            {"GETCELL.V", 0, 2},
+            {"SETCELL.V", 2, 3},
+            {"Ret", 0}
+        },
+        answer = 1
+    }
     add("JMP and MOV.V", {
         {"ENTER", 1, 0, 0, 0, 0},
         {"MOV.V", 2, 1},

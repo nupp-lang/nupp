@@ -234,19 +234,27 @@ export function run(source: string, typed: boolean?): any
     return chunk
 end
 
--- A typed function, `body`, long enough to hold any case's code. Its body is
--- never run: `runCode` writes over it. It holds tables, so its window has value
--- slots free below its last four, where a metamethod's call is staged. With
--- `record_` it makes a record only its fields see, read in a loop, which keeps it
--- from the partial evaluator, so its typed pool's first entry is a type a `NEW` may
--- name. A program reaches it as an `any`, since a typed call needs the typed entry
--- `runCode` writes over.
+--- The string a case's code may name: entry 0 of its function's typed pool, or
+--- entry 1 after the record in a carrier that makes one (`runCode`).
+export const NAME: string = "kept"
+
+-- A typed function, `body`, long enough to hold any case's code. Its body is never run:
+-- `runCode` writes over it. It holds tables, so its window has value slots free below
+-- its last four, where a metamethod's call is staged, and writes field `NAME` of a
+-- table it captures, so its typed pool holds that string and a case may read one
+-- capture, the cell the table is in. It takes and returns any value, since a call from
+-- outside checks the types it declares. With `record_` it makes a record only its
+-- fields see, read in a loop, which keeps it from the partial evaluator, so its typed
+-- pool's first entry is a type a `NEW` may name. A program reaches it as an `any`,
+-- since a typed call needs the typed entry `runCode` writes over.
 local function carrierText(record_: boolean): string
     local lines: {string} = {}
     if record_ then
         lines = {"local record Carried", "    count: int64", "end"}
     end
-    lines[#lines + 1] = "local function typed(a: int64): int64"
+    lines[#lines + 1] = "local captured: any = {}"
+    lines[#lines + 1] = "local function typed(given: unknown): unknown"
+    lines[#lines + 1] = "    local a: int64 = 1"
     lines[#lines + 1] = "    local t: int64 = a"
     if record_ then
         for _, line in ipairs({
@@ -259,6 +267,7 @@ local function carrierText(record_: boolean): string
         end
     end
     for _, line in ipairs({
+        ("    captured.%s = given"):format(NAME),
         "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
         "    first[a], second[a], third[a] = a, a, a",
         "    t = t + #first + #second + #third"
@@ -435,6 +444,11 @@ export function runCode(code: {{any}}, main: string?, lands: boolean?): any
     local path = display()
     local loaded, failure = load(patched, "@" .. path, "b")
     if failure ~= nil then
+        -- What `load` refuses never runs, so a recorder has nothing to compare.
+        if recorded ~= nil and tostring(failure):find("bad binary format", 1, true) ~= nil then
+            recorded.codes[#recorded.codes] = nil
+            recorded.mains[#recorded.mains] = nil
+        end
         error(failure, 0)
     end
 
