@@ -34,8 +34,8 @@ end
 --- The default `method` is: the entry its interface recorded for it, with the member it
 --- is there.
 local function defaultEntry(method: any): (any, string?)
-    local interface = identity(method.ownerDeclaration.resolvedType)
-    for member, entry in pairs(interface and interface.defaultEntries or {}) do
+    local owner = identity(method.ownerDeclaration.resolvedType)
+    for member, entry in pairs(owner and owner.defaultEntries or {}) do
         if entry.entry and entry.entry.declaration == method then
             return entry.entry, member
         end

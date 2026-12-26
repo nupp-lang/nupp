@@ -317,9 +317,9 @@ local function outside(entry: any, owner: Owner, outdent: integer): (string?, st
         return nil, nil, why
     end
     local name = entry.kind == "constructorDecl" and outsidemembers.CONSTRUCTOR or entry.name.text
-    local interface = declaration.declKind == "interface"
+    local isInterface = declaration.declKind == "interface"
     local signature: string? = nil
-    if interface then
+    if isInterface then
         signature, why = listedSignature(body, written, annotations)
         if signature == nil then
             return nil, nil, why
@@ -327,8 +327,8 @@ local function outside(entry: any, owner: Owner, outdent: integer): (string?, st
         signature = name .. ": " .. signature
     end
     local parts: {string} = {}
-    local leading = not interface
-    if interface then
+    local leading = not isInterface
+    if isInterface then
         parts[1] = "@default\n"
     end
     for _, application in ipairs(annotations) do
@@ -402,12 +402,12 @@ function Reading:respell(whole: any, stat: any, owner: Owner, annotations: {any}
     local body, path = stat.body, stat.name
     local token = path.method or path[#path]
     local name = owner.path .. "." .. token.text
-    local interface = owner.declaration.declKind == "interface"
+    local isInterface = owner.declaration.declKind == "interface"
     local written = spelling()
     local implicit = path.method ~= nil and not body.explicitReceiver
     local why = receive(body, owner, written, implicit) or dropRepeated(body, owner, written)
     local signature: string? = nil
-    if why == nil and interface and #outsidemembers.listed(owner.declaration, token.text) == 0 then
+    if why == nil and isInterface and #outsidemembers.listed(owner.declaration, token.text) == 0 then
         signature, why = listedSignature(body, written, annotations)
     end
     if why then
@@ -429,7 +429,7 @@ function Reading:respell(whole: any, stat: any, owner: Owner, annotations: {any}
         local from = triviaStart(first)
         self:edit(from, endOf(last) - from, "")
     end
-    if interface then
+    if isInterface then
         self:edit(firstToken(whole).offset, 0, "@default\n" .. (" "):rep(firstToken(whole).col - 1))
         if signature then
             self:list(owner, token.text .. ": " .. signature)

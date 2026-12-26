@@ -2062,7 +2062,9 @@ export function install(
             -- Every declaration has a private type scope: `self`, generic binders, and
             -- nested type names must not leak beside it.
             c.pushScope()
-            stat.memberScope = c.scope
+            if stat.outsideMembers then
+                stat.memberScope = c.scope
+            end
             n.selfType = c.typevarAt(statName, "self")
             -- Binders are interned by site, and a process can hold several
             -- environments that check one site, each with its own nominal: a test
