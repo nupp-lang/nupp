@@ -1,0 +1,364 @@
+module nupp.compiler.vm.objectsignatures
+
+--[[
+Which functions of a program give typed calls objects, and take them from them
+(specs/todo/compiler/nogc.md#caller-chosen-storage).
+
+One builds its result where its caller asks when every return gives back a record it
+just built, all of one layout: a construction only field accesses and that return see,
+or the answer of another such function. One takes a parameter as an object when only
+field accesses, and calls that take it in turn, see it, and some call has an object to
+give.
+
+Records are tables to everything but a field access, so such a function has two
+bodies. The one today's calls enter builds and takes tables. The one a typed call
+enters builds a typed object with `NEW.RESULT`, in the storage the call names, and reads
+its parameters where the caller has them. Its typed signature says which values are
+objects. A call takes the typed one only when its own function has an object for every
+such parameter, and reads nothing but the result's fields, or returns it in turn.
+
+Each such function is emitted twice, and a call that wants or has a table has to be one
+of today's calls instead of a typed one. So an object is worth it only when what the
+calls that have it save, an allocation each, is more than what the others lose, their
+boxed arguments. A call in a loop counts for more.
+]]
+
+const constructionsites = require("nupp.compiler.vm.constructionsites")
+const typedrecords = require("nupp.compiler.vm.typedrecords")
+
+--- A function to consider: its graph as `typedrecords` reads it, its
+--- constructions, whether typed calls can enter it, the parameters its typed signature
+--- can say are objects, and by block id the function each call that may be typed names.
+export record Candidate
+    read: typedrecords.Reader
+    constructions: {[integer]: constructionsites.Construction}
+    entered: boolean
+    values: {[integer]: boolean}
+    calls: {[integer]: integer}
+end
+
+-- What an object a call passes saves against what a call with a table loses, and how
+-- much more a call in a loop counts.
+const SAVED = 4
+const LOST = 1
+const LOOPED = 8
+
+-- The most reference and raw words a typed signature has room for in a result.
+const RESULT_WORDS = 31
+
+-- The programs' functions as they are worked out: what each is taken to give and take,
+-- each one's plan while nothing it depends on changes, who calls each, and by block
+-- whether a call is in a loop.
+local record Search
+    candidates: {[integer]: Candidate}
+    ids: {integer}
+    signatures: {[integer]: typedrecords.Signature}
+    plans: {[integer]: typedrecords.Plan}
+    callers: {[integer]: {integer}}
+    looped: {[integer]: {[integer]: boolean}}
+end
+
+-- Whether a path leads from block `from` of `g` back to it.
+local function cycles(g: any, from: integer): boolean
+    local seen: {[integer]: boolean} = {}
+    local pending: {integer} = {from}
+    while #pending > 0 do
+        local at = table.remove(pending) as integer
+        for _, edge in ipairs(g.blocks[at].term.edges or {}) do
+            if edge.target == from then
+                return true
+            elseif not seen[edge.target] then
+                seen[edge.target] = true
+                pending[#pending + 1] = edge.target
+            end
+        end
+    end
+
+    return false
+end
+
+-- Whether the call that ends block `block` of function `id` is in a loop.
+local function loops(search: Search, id: integer, block: integer): boolean
+    local known = search.looped[id] or {}
+    search.looped[id] = known
+    if known[block] == nil then
+        known[block] = cycles(assert(search.candidates[id]).read.g, block)
+    end
+
+    return known[block] == true
+end
+
+-- What function `id` is taken to give and take; empty when nothing yet.
+local function signatureOf(search: Search, id: integer): typedrecords.Signature
+    return search.signatures[id] or typedrecords.Signature(result = nil, params = {})
+end
+
+-- The values of `each` that may hold an object, by value the object's layout, given
+-- what every function is taken to give and take.
+local function layoutsOf(search: Search, id: integer, each: Candidate): {[integer]: typedrecords.Object}
+    local g = each.read.g
+    local out: {[integer]: typedrecords.Object} = {}
+
+    local function hold(value: integer, object: typedrecords.Object?, edge: any?): nil
+        if object ~= nil then
+            for held in pairs(typedrecords.aliasesOf(g, value, edge) or {}) do
+                out[held] = object as typedrecords.Object
+            end
+        end
+    end
+
+    for value, made in pairs(each.constructions) do
+        hold(value, typedrecords.layout(made))
+    end
+    for block, callee in pairs(each.calls) do
+        local value, edge = typedrecords.answerOf(g, block)
+        if value ~= nil then
+            hold(value as integer, signatureOf(search, callee).result, edge)
+        end
+    end
+    for index, object in pairs(signatureOf(search, id).params) do
+        hold(index, object)
+    end
+
+    return out
+end
+
+-- The layout of the record each return of `each` gives back, whose values are laid out
+-- as `layouts`, or nil when one gives back anything else.
+local function returned(each: Candidate, layouts: {[integer]: typedrecords.Object}): typedrecords.Object?
+    local found: typedrecords.Object? = nil
+    for _, block in ipairs(each.read.g.blocks) do
+        local term = block.term
+        if term.kind == "return" then
+            local object = term.value ~= nil and layouts[term.value] or nil
+            if object == nil or term.spread or term.values and #term.values ~= 1 then
+                return nil
+            end
+            found = object
+        end
+    end
+
+    return found
+end
+
+-- Takes function `id` to give what its returns could, and the functions it calls to
+-- take what its arguments could be, whatever else sees them, and has `again` called
+-- with each function that may change what one gives or takes.
+local function proposeFrom(search: Search, id: integer, again: function(id: integer): nil): nil
+    local each = assert(search.candidates[id])
+    local layouts = layoutsOf(search, id, each)
+    if next(layouts) == nil then
+        return
+    end
+    local own = signatureOf(search, id)
+    local object = each.entered and own.result == nil and returned(each, layouts) or nil
+    if object ~= nil and object.refs <= RESULT_WORDS and object.raws <= RESULT_WORDS then
+        own.result, search.signatures[id] = object, own
+        for _, caller in ipairs(search.callers[id] or {}) do
+            again(caller)
+        end
+    end
+    for block, callee in pairs(each.calls) do
+        local target = assert(search.candidates[callee])
+        local given = signatureOf(search, callee)
+        for index, value in ipairs(target.entered and each.read.g.blocks[block].term.args or {}) do
+            local passed = layouts[value]
+            if passed ~= nil and target.values[index] ~= nil and given.params[index] == nil then
+                given.params[index], search.signatures[callee] = passed, given
+                again(callee)
+            end
+        end
+    end
+end
+
+-- Takes every function to give and take all it could.
+local function propose(search: Search): nil
+    local pending: {integer} = {}
+    local waits: {[integer]: boolean} = {}
+
+    local function again(id: integer): nil
+        if not waits[id] then
+            pending[#pending + 1], waits[id] = id, true
+        end
+    end
+
+    for at = #search.ids, 1, -1 do
+        again(search.ids[at])
+    end
+    while #pending > 0 do
+        local id = table.remove(pending) as integer
+        waits[id] = nil
+        proposeFrom(search, id, again)
+    end
+end
+
+-- The plan of function `id`, of the body typed calls enter when it has one.
+local function planOf(search: Search, id: integer): typedrecords.Plan
+    local known = search.plans[id]
+    if known ~= nil then
+        return known
+    end
+    local each = assert(search.candidates[id])
+    local callees: {[integer]: typedrecords.Signature} = {}
+    for block, callee in pairs(each.calls) do
+        local wanted = search.signatures[callee]
+        if wanted ~= nil then
+            callees[block] = wanted
+        end
+    end
+    local made = typedrecords.plan(each.read, each.constructions, callees, search.signatures[id])
+    search.plans[id] = made
+
+    return made
+end
+
+-- Function `id` gives or takes less than it was taken to: its plan and its callers'
+-- are to be worked out again.
+local function lessened(search: Search, id: integer): nil
+    if typedrecords.plain(assert(search.signatures[id])) then
+        search.signatures[id] = nil
+    end
+    search.plans[id] = nil
+    for _, caller in ipairs(search.callers[id] or {}) do
+        search.plans[caller] = nil
+    end
+end
+
+-- Whether every return of function `id`, planned as `plan`, gives back an object laid
+-- out as `object` that it builds or has built for it.
+local function builds(search: Search, id: integer, plan: typedrecords.Plan, object: typedrecords.Object): boolean
+    local g = assert(search.candidates[id]).read.g
+    for _, block in ipairs(g.blocks) do
+        if block.term.kind == "return" then
+            local traced = plan.held[block.term.value]
+            -- One built each pass of a loop would pile up in the caller's storage.
+            if traced == nil
+                or not traced.returned
+                or traced.object.fields ~= object.fields
+                or loops(search, id, traced.block)
+            then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- Drops what a function is taken to give and take but its own body doesn't. Whether
+-- anything went.
+local function hold(search: Search): boolean
+    local dropped = false
+    for _, id in ipairs(search.ids) do
+        local own = search.signatures[id]
+        if own ~= nil then
+            local plan = planOf(search, id)
+            local less = false
+            if own.result ~= nil and not builds(search, id, plan, own.result as typedrecords.Object) then
+                own.result, less = nil, true
+            end
+            for index in pairs(assert(search.candidates[id]).values) do
+                if own.params[index] ~= nil and plan.params[index] == nil then
+                    own.params[index], less = nil, true
+                end
+            end
+            if less then
+                lessened(search, id)
+                dropped = true
+            end
+        end
+    end
+
+    return dropped
+end
+
+-- What the calls of one function count for: its result, each parameter, and the calls
+-- that have all it needs against those that don't.
+local record Votes
+    result: integer
+    params: {[integer]: integer}
+    whole: integer
+end
+
+-- What every call counts for the function it calls.
+local function votesOf(search: Search): {[integer]: Votes}
+    local votes: {[integer]: Votes} = {}
+    for _, id in ipairs(search.ids) do
+        for block, callee in pairs(assert(search.candidates[id]).calls) do
+            local wanted = search.signatures[callee]
+            if wanted ~= nil then
+                local plan = planOf(search, id)
+                local offer = assert(plan.offers[block])
+                local times: integer = loops(search, id, block) and LOOPED or 1
+                local made = votes[callee] or Votes(result = 0, params = {}, whole = 0)
+                votes[callee] = made
+                local objects: integer = wanted.result ~= nil and 1 or 0
+                made.result += times * (offer.result and SAVED or -LOST)
+                for index in pairs(wanted.params) do
+                    objects += 1
+                    made.params[index] = (made.params[index] or 0) + times * (offer.params[index] and SAVED or -LOST)
+                end
+                made.whole += times * (plan.taken[block] and SAVED * objects or -LOST)
+            end
+        end
+    end
+
+    return votes
+end
+
+-- Drops what too few calls have an object for. Whether anything went.
+local function elect(search: Search): boolean
+    local dropped = false
+    local votes = votesOf(search)
+    for _, id in ipairs(search.ids) do
+        local own = search.signatures[id]
+        if own ~= nil then
+            local made = votes[id] or Votes(result = 0, params = {}, whole = 0)
+            local less = false
+            if own.result ~= nil and made.result <= 0 then
+                own.result, less = nil, true
+            end
+            for index in pairs(assert(search.candidates[id]).values) do
+                if own.params[index] ~= nil and (made.params[index] or 0) <= 0 then
+                    own.params[index], less = nil, true
+                end
+            end
+            -- Each may be wanted by some call, and all of them by too few.
+            if not less and made.whole <= 0 then
+                own.result, own.params, less = nil, {}, true
+            end
+            if less then
+                lessened(search, id)
+                dropped = true
+            end
+        end
+    end
+
+    return dropped
+end
+
+--- What each function of `candidates` gives and takes, by the function's id; none for
+--- one that has no object.
+export function find(candidates: {[integer]: Candidate}): {[integer]: typedrecords.Signature}
+    local search = Search(candidates = candidates, ids = {}, signatures = {}, plans = {}, callers = {}, looped = {})
+    for id in pairs(candidates) do
+        search.ids[#search.ids + 1] = id
+    end
+    table.sort(search.ids)
+    for _, id in ipairs(search.ids) do
+        for _, callee in pairs(assert(candidates[id]).calls) do
+            local callers = search.callers[callee] or {}
+            callers[#callers + 1] = id
+            search.callers[callee] = callers
+        end
+    end
+    propose(search)
+    -- Every function gives and takes what it could until its own body, or one it
+    -- calls, shows it doesn't, or too few calls want it.
+    local changed = true
+    while changed do
+        changed = hold(search) or elect(search)
+    end
+
+    return search.signatures
+end

@@ -219,7 +219,7 @@ end
 
 -- scripts/core-self-build runs the compiler on the core with the switch's
 -- arguments, and names that pair for the child compilers it starts.
-local function coreSelfBuild(legacy: any): any
+local function coreSelfBuild(legacy: any, fewer: any?): any
     if package.config:sub(1, 1) == "\\" then
         return
     end
@@ -330,6 +330,9 @@ export = Globals
             "NUPP_CORE_BUILD_JOBS",
             "-u",
             "NUPP_NATIVE_JOBS",
+            "NUPP_CORE_FEWER_JOBS=" .. (fewer and "1" or "0"),
+            -- Without a count of its own, the script plans two from the memory.
+            fewer and "NUPP_CORE_BUILD_JOBS=3" or "NUPP_CORE_FEWER_JOBS=0",
             "sh",
             "./scripts/core-self-build",
             "core",
@@ -356,6 +359,11 @@ end
 
 function M.coreSelfBuildRunsTheSwitchOnTheCorePair(): nil
     coreSelfBuild(false)
+end
+
+-- The stand-in core refuses any count but two.
+function M.aStageAskedForFewerWorkersTakesOneAway(): nil
+    coreSelfBuild(false, true)
 end
 
 function M.coreSelfBuildUsesTheNewEmitterForLegacyBindings(): nil

@@ -469,9 +469,11 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("slots"), slots)
         local slot: uint64 = 0ULL
         while slot < slots do
-            collector.registerChain(
+            local storage = slotstorage + slot * stride
+            stacks.root(
                 h,
-                slotstorage + slot * stride + native.word(native.fieldOffset<guestentry.Storage>("segment"))
+                storage + native.word(native.fieldOffset<guestentry.Storage>("segment")),
+                storage + native.word(native.fieldOffset<guestentry.Storage>("stacks"))
             )
             slot = slot + 1ULL
         end
@@ -642,8 +644,8 @@ local function unmapEntry(services: voidptr, field: int64): nil
     end
 end
 
--- Unmaps the chunks the initializers' frame stacks grew into past the pool,
--- and the coroutines' first chunks kept for reuse.
+-- Unmaps the chunks the initializers' frame stacks grew into past the pool and
+-- their data stacks, and the coroutines' first chunks kept for reuse.
 local function releaseStacks(services: voidptr): nil
     local slotstorage = native.load64(services, native.fieldOffset<Services>("stacks"))
     local stride = native.load64(services, native.fieldOffset<Services>("stride"))
@@ -655,6 +657,9 @@ local function releaseStacks(services: voidptr): nil
             native.store64(native.pointer(first), native.fieldOffset<frames.Chunk>("above"), 0ULL)
             heap.releaseChunks(above)
         end
+        heap.releaseDataStacks(
+            slotstorage + slot * stride + native.word(native.fieldOffset<guestentry.Storage>("stacks"))
+        )
         slot = slot + 1ULL
     end
     native.store64(services, native.fieldOffset<Services>("stacks"), 0ULL)

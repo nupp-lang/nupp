@@ -1,0 +1,97 @@
+module nupp.compiler.vm.callstaging
+
+-- Which values a function computes straight into the slots its calls take
+-- them from (nupp.compiler.vm.coregraphexecutable).
+
+local typedbranches = require("nupp.compiler.vm.typedbranches")
+
+-- Operations that may stage a call in the call window as they run: a library
+-- call or a capturing closure stages its operands there, and an operation
+-- that may call a metamethod (__index, __add, __eq, ...), a destructor or a
+-- module's start calls it from there.
+const windowOps: {
+    [string]: boolean
+} = {
+    LibCall = true,
+    Closure = true,
+    GetIdx = true,
+    SetIdx = true,
+    Add = true,
+    Sub = true,
+    Mul = true,
+    Mod = true,
+    Len = true,
+    Lt = true,
+    Le = true,
+    Eq = true,
+    Destroy = true,
+    Require = true
+}
+
+--- The values computed straight into the call window slot a call stages them
+--- in, by value: one a block defines and uses once, as the callee or an
+--- argument of its plain call (CallK) or as an operand a library call or
+--- closure stages, with no operation between that stages in the window too.
+--- Its staging move would copy it from its own slot to that one, and nothing
+--- else reads it. `typed` holds the typed values, and `immediates` how many leading
+--- operands of an operation are not values.
+export function slots(
+    g: any,
+    catalog: any,
+    callBase: integer,
+    typed: {[integer]: string},
+    immediates: {[string]: integer}
+): {[integer]: integer}
+    local staged: {[integer]: integer} = {}
+    local uses = typedbranches.uses(g, immediates)
+    for _, block in ipairs(g.blocks) do
+        local defined: {[integer]: integer} = {}
+        local count = #block.op
+        for at in ipairs(block.op) do
+            local dst = block.dst[at]
+            if dst ~= nil and dst ~= 0 then
+                defined[dst] = at
+            end
+        end
+        local term = block.term
+
+        local function stage(value: integer?, slot: integer, at: integer): nil
+            local from = value and defined[value]
+            if value == nil
+                or from == nil
+                or uses[value] ~= 1
+                or g.types[value] ~= "v"
+                or typed[value] ~= nil
+                or staged[value]
+            then
+                return
+            end
+            for between = from + 1, at - 1 do
+                if windowOps[block.op[between]] then
+                    return
+                end
+            end
+            staged[value] = slot
+        end
+
+        for at, op in ipairs(block.op) do
+            if op == "LibCall" or op == "Closure" and catalog.schema.version >= 7 then
+                local args = block.args[at]
+                for index = 2, #args do
+                    stage(args[index], callBase + index - 1, at)
+                end
+            end
+        end
+        if term.kind == "invoke" and not term.spread then
+            local contract = catalog.contracts[term.contract + 1]
+            if contract and not contract.protected and not contract.handled then
+                stage(term.callee, callBase, count + 1)
+                for index, value in ipairs(term.args) do
+                    stage(value, callBase + index, count + 1)
+                end
+            end
+        end
+    end
+
+    return staged
+end

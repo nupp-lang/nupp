@@ -726,7 +726,8 @@ local RUNTIME = {
     "guestscope",
     "coretables",
     "guestloader",
-    "chunkadmission"
+    "chunkadmission",
+    "objectadmission"
 }
 
 -- One runtime build and selection per mode for the process: every case

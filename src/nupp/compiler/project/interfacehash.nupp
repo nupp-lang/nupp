@@ -149,7 +149,7 @@ local function functionGuarantees(t: any, active: {[Type]: boolean}, binders: Bi
         table.sort(partitions)
         say("partition", table.concat(partitions, ","))
     end
-    for _, name in ipairs({"foreign", "noYield", "noreturn", "sendable", "borrowsSelf", "borrowsParam"}) do
+    for _, name in ipairs({"foreign", "noYield", "noGc", "noreturn", "sendable", "borrowsSelf", "borrowsParam"}) do
         if t[name] then
             say(name, tostring(t[name]))
         end

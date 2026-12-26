@@ -14,7 +14,16 @@ local M = {}
 M.MARKERS = {"fragment", "refused", "norun"}
 -- Seconds one block may run, and how many run at once.
 M.RUN_BOUND = 15
+-- The bound where every page runs, right after a build: the first few start
+-- together and compile what they load, which took 8 s on a fast machine, and
+-- one was killed at 15 s on the hosted runner.
+M.ALL_DOCS_BOUND = 60
 M.JOBS = 4
+
+--- Seconds one block may run in this check.
+function M.bound(ctx)
+    return ctx.allDocs and M.ALL_DOCS_BOUND or M.RUN_BOUND
+end
 
 --- Whether `path` is a page whose examples run.
 function M.isPage(path)
@@ -156,7 +165,7 @@ function M.judge(examples, runs, ctx)
         elseif run == nil then
             ctx.skip(where)
         elseif run.hung then
-            why = ("ran past its %d s bound"):format(M.RUN_BOUND)
+            why = ("ran past its %d s bound"):format(M.bound(ctx))
         elseif run.status ~= 0 then
             local first = (run.err or ""):match("[^\n]*%S[^\n]*") or ""
             why = ("exited %d: %s"):format(run.status, first)
@@ -188,7 +197,7 @@ local function runFiles(ctx, names, killer)
                 "f=$1",
                 "perl -e " .. change.quote(
                     killer
-                ) .. " " .. M.RUN_BOUND .. ' "$root/bin/nupp" run "$root/' .. dir .. '$f" > "$f.out" 2> "$f.err"',
+                ) .. " " .. M.bound(ctx) .. ' "$root/bin/nupp" run "$root/' .. dir .. '$f" > "$f.out" 2> "$f.err"',
                 'echo $? > "$f.status"',
                 "",
             },
