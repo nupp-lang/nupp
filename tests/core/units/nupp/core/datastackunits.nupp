@@ -873,11 +873,11 @@ local function callFor(state: voidptr, thread: voidptr, destination: uint64): ui
 end
 
 -- A context whose running thread is `state`, for what the handlers call.
-local function contextOver(borrows a: arena.Arena*, state: voidptr): voidptr
+local function contextOver(borrows a: arena.Arena*, state: voidptr): uint64
     local ctx = native.pointer(scratch(a, native.word(context.SIZE)))
     native.store64(ctx, context.STATE, native.address(state))
 
-    return ctx
+    return native.address(ctx)
 end
 
 const FIELD: uint64 = 32ULL
@@ -909,7 +909,7 @@ export function destinations(how: uint64): uint64
         local a = arena.open(1048576ULL)
         local state = native.pointer(stateWithStacks(a))
         local thread = native.pointer(began(a, state))
-        local ctx = contextOver(a, state)
+        local ctx = native.pointer(contextOver(a, state))
         local mine = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
         setField(mine, 0ULL, NUMBER)
         local middle = callFor(state, thread, frames.RESULT_FRAME)
@@ -961,7 +961,7 @@ export function regionResults(calls: uint64): uint64
         local a = arena.open(1048576ULL)
         local state = native.pointer(stateWithStacks(a))
         local thread = native.pointer(began(a, state))
-        local ctx = contextOver(a, state)
+        local ctx = native.pointer(contextOver(a, state))
         local start = typedstorage.openRegionIn(state)
         local kept = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
         setField(kept, 0ULL, NUMBER)
@@ -1015,7 +1015,7 @@ export function twoStacks(how: uint64): uint64
             local state = native.pointer(stateWithStacks(a))
             local data = native.load64(state, native.fieldOffset<frames.State>("data"))
             local thread = native.pointer(began(a, state))
-            local ctx = contextOver(a, state)
+            local ctx = native.pointer(contextOver(a, state))
             native.store64(native.pointer(roots), 8, threadOver(h, data))
             local outerArray = dataarrays.reserve(state, 3ULL)
             local top = callFor(state, thread, frames.RESULT_FRAME)
