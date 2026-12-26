@@ -246,8 +246,10 @@ local function bridgePath(): string
     return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
 end
 
-local check = budget.open()
+-- The run that only loads the check builds the bridge too: from nothing, that
+-- takes longer than the check has.
 local bridge = bridgePath()
+local check = budget.open()
 for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.plan(check, "graph " .. seed)
 end

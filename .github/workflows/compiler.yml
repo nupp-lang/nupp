@@ -673,6 +673,10 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
+      # The random pass check runs its machine code in the bridge, which links them.
+      - name: Restore the pinned C libraries
+        uses: ./.github/actions/restore-c-libraries
+
       - name: Run the compiler check within 60 seconds
         shell: bash
         env:
