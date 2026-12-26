@@ -141,24 +141,14 @@ end
 function M.anAnswerOverAnOpenCycleIsNotKept(): nil
     local q = query.new()
     q:setInput("source", "a", 1)
-    q:define(
-        "module",
-        function(self, key)
-            self:get("source", key)
-            self:get("reader", key)
-            return "checked"
-        end,
-        nil,
-        true
-    )
-    q:define(
-        "reader",
-        function(self, key)
-            return self:get("through", key) or "nothing yet"
-        end,
-        nil,
-        true
-    )
+    q:defineKept("module", function(self, key)
+        self:get("source", key)
+        self:get("reader", key)
+        return "checked"
+    end)
+    q:defineKept("reader", function(self, key)
+        return self:get("through", key) or "nothing yet"
+    end)
     q:define("through", function(self, key)
         return self:get("fact", key)
     end)
