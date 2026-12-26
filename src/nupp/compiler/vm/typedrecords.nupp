@@ -16,11 +16,10 @@ into which passes that value, is a read or a write of one of the record's
 fields by name, or the `setmetatable` that gives a table its record's
 methods, which a typed object does without. A call, a return, a store of it
 anywhere, a comparison or any other operation keeps the table. So does a
-field some path does not write before anything reads the
-object, since a typed object's words start as zeros, which are no value,
-and an unboxed placement, which the lowering does not write yet. A record's
-constructor may be what writes them (`fillsParameter`): it is a call that takes the
-new object.
+field some path reads, or lends with the object, before writing it, since a typed
+object's words start as zeros, which are no value, and an unboxed placement, which
+the lowering does not write yet. A record's constructor may be what writes them
+(`fillsParameter`): it is a call that takes the new object.
 
 Some functions give a typed call objects or take them from one
 (nupp.compiler.vm.objectsignatures). A call to one that builds its result makes an
@@ -260,9 +259,10 @@ export function aliasesOf(g: any, value: integer, from: any?): {[integer]: boole
 end
 
 --- What tracing an object through graph `g` reads of it: each value's block and
---- operation, the string each string constant's value holds, the library id of
---- `setmetatable`, the cleanups it calls (`releasesOf`), `immediates`, how many leading
---- operands of each operation are not values, and whether the graph lands errors.
+--- operation, the string each value that is always one string constant holds, the
+--- library id of `setmetatable`, the cleanups it calls (`releasesOf`), `immediates`,
+--- how many leading operands of each operation are not values, and whether the graph
+--- lands errors.
 export record Reader
     g: any
     where: {[integer]: {integer}}
@@ -332,6 +332,76 @@ local function releaseAt(read: Reader, block: integer, at: integer): integer?
     return nil
 end
 
+-- Whether an access of graph `g` takes its key from a block parameter.
+local function carriesKeys(g: any, where: {[integer]: {integer}}): boolean
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if (op == "SetIdx" or op == "GetIdx") and where[block.args[at][2]] == nil then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- Adds to `names` each block parameter of `g` that every edge brings one string. A
+-- field written with a value that branches gets its key that way, read before the
+-- branch.
+local function nameParameters(g: any, names: {[integer]: string}): nil
+    -- What the edges seen so far bring each parameter, one string or false, and the
+    -- parameters each one's edges bring it to.
+    local found: {[integer]: string | false} = {}
+    local receivers: {[integer]: {integer}} = {}
+    local pending: {integer} = {}
+    for _, block in ipairs(g.blocks) do
+        for _, param in ipairs(block.params) do
+            receivers[param] = {}
+        end
+    end
+
+    local function bring(param: integer, name: string | false): nil
+        local before = found[param]
+        local after: string | false = (before == nil or before == name) and name or false
+        if after ~= before then
+            found[param] = after
+            pending[#pending + 1] = param
+        end
+    end
+
+    for _, param in ipairs(#g.blocks > 0 and g.blocks[1].params or {}) do
+        bring(param, false)
+    end
+    for _, block in ipairs(g.blocks) do
+        for _, edge in ipairs(block.term.edges or {}) do
+            local params = g.blocks[edge.target].params
+            local offset = #params - #edge.args
+            for index, param in ipairs(params) do
+                local arg: integer = index > offset and edge.args[index - offset] or 0
+                if names[arg] ~= nil then
+                    bring(param, assert(names[arg]))
+                elseif receivers[arg] == nil then
+                    bring(param, false)
+                else
+                    local into = assert(receivers[arg])
+                    into[#into + 1] = param
+                end
+            end
+        end
+    end
+    while #pending > 0 do
+        local param = table.remove(pending) as integer
+        for _, receiver in ipairs(receivers[param] or {}) do
+            bring(receiver, found[param] or false)
+        end
+    end
+    for param, name in pairs(found) do
+        if name then
+            names[param] = name as string
+        end
+    end
+end
+
 --- Reads graph `g` for tracing.
 export function reader(g: any, immediates: {[string]: integer}, lands: boolean): Reader
     local names: {[integer]: string} = {}
@@ -349,6 +419,9 @@ export function reader(g: any, immediates: {[string]: integer}, lands: boolean):
                 end
             end
         end
+    end
+    if next(names) ~= nil and carriesKeys(g, where) then
+        nameParameters(g, names)
     end
 
     return Reader(
@@ -520,11 +593,12 @@ end
 -- The most fields of an object `finishes` follows, one to a bit.
 const FOLLOWED = 62
 
--- Whether nothing reads `object`, held by `held`, before each of its fields is written,
--- on any path from operation `from` of block `block`, where it is new. A call it is
--- lent to writes them all when `fills` says so. With `returning`, each return comes
--- after they are written too. A field nothing wrote is nil in a table, and may be
--- looked up in its class, where an object's is its word's zero.
+-- Whether nothing reads a field of `object`, held by `held`, before it is written, on
+-- any path from operation `from` of block `block`, where it is new. A cleanup, a call
+-- it is lent to and a return of it read them all, but the call writes them all instead
+-- when `fills` says so. With `returning`, each return comes after they are written too.
+-- A field nothing wrote is nil in a table, and may be looked up in its class, where an
+-- object's is its word's zero.
 local function finishes(
     read: Reader,
     object: Object,
@@ -615,7 +689,7 @@ local function finishes(
 end
 
 --- Whether the graph `read` reads, a function given an object laid out as `object` for
---- parameter `index`, writes its every field before it reads any or returns: a
+--- parameter `index`, writes its every field before it reads it or returns: a
 --- constructor's `self` is lent before anything has.
 export function fillsParameter(read: Reader, index: integer, object: Object): boolean
     local held = aliasesOf(read.g, index)

@@ -747,10 +747,11 @@ local function resumes(w: voidptr, pc: uint64, op: uint64, kind: uint64): boolea
     if kind == opcodes.RULE_STAGED or kind == opcodes.RULE_WINDOW then
         return true
     end
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
     local code = native.load64(w, native.fieldOffset<Work>("code"))
     local size = native.load64(w, native.fieldOffset<Work>("size"))
 
-    return landingchecks.follows(native.pointer(code), size, pc)
+    return landingchecks.follows(native.offset(d, native.index(code)), size, pc)
 end
 
 -- The value slots the instruction at `at` defines that hold more than a plain value
