@@ -108,7 +108,7 @@ function M.missingAndRepeatedSelectionsAreDiagnosed(): nil
                 "\n"
             )
         ),
-        "NUPP2159 NUPP2006"
+        "NUPP2006"
     )
 end
 

@@ -4914,16 +4914,37 @@ if budgetPolicy and #shard == 0 and not queueDir and not embedded then
     end
 end
 
---- The suites over budget, the furthest first, as many as the timing report shows.
+--- The suites over budget, as many of each kind as the timing report shows: the
+--- ones over a budget they declare, the furthest over first, then the slowest of
+--- those over their lane's default, which fail nothing.
 local function budgetReport()
     local out = {("\n%d suites over budget (nupp test --budgets lists every budget)\n"):format(#overBudget)}
-    for index, entry in ipairs(overBudget) do
-        if index > timingRows then
-            break
+
+    local function rows(entries)
+        for index, entry in ipairs(entries) do
+            if index > timingRows then
+                out[#out + 1] = ("  %-36s (%d more)\n"):format("", #entries - timingRows)
+                break
+            end
+            out[
+                #out + 1
+            ] = (
+                "  %-36s %7.1fs of %ds\n"
+            ):format(entry.suite, entry.ms / 1000, math.floor(entry.budgetMs / 1000 + 0.5))
         end
-        out[
-            #out + 1
-        ] = ("  %-36s %7.1fs of %ds\n"):format(entry.suite, entry.ms / 1000, math.floor(entry.budgetMs / 1000 + 0.5))
+    end
+
+    local declared = {}
+    for _, entry in ipairs(overBudget) do
+        if entry.declared then
+            declared[#declared + 1] = entry
+        end
+    end
+    rows(declared)
+    local undeclared = budgetPolicy.undeclared(overBudget)
+    if #undeclared > 0 then
+        out[#out + 1] = ("%d of them declare no budget, the slowest first\n"):format(#undeclared)
+        rows(undeclared)
     end
 
     return table.concat(out)
