@@ -49,8 +49,8 @@ M.DECLARED = {
         reason = "32.5 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     conformancehandlerstest = {
-        seconds = 10,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+        seconds = 56,
+        reason = "34.7 s at most over two hosted Linux arm64 runs on 25 December 2026, loading included: it compiles the programs its cases compile"
     },
     conformanceincrementaltest = {
         seconds = 16,
@@ -77,8 +77,8 @@ M.DECLARED = {
         reason = "6.5 s of CPU for its cases in the dev container on 25 December 2026, loading excluded; each plan checks twice"
     },
     eventstest = {
-        seconds = 37,
-        reason = "22.8 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
+        seconds = 60,
+        reason = "48.1 s at most over five hosted Linux arm64 runs on 25 December 2026, loading included"
     },
     gputest = {
         seconds = 16,
@@ -121,8 +121,8 @@ M.DECLARED = {
         reason = "9.8 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     s0arm64test = {
-        seconds = 21,
-        reason = "12.6 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+        seconds = 58,
+        reason = "36.2 s at most over three hosted Linux arm64 runs on 25 December 2026, 0% of it in its cases"
     },
     s0framepairtest = {
         seconds = 32,
@@ -167,6 +167,10 @@ M.DECLARED = {
     testprocesslinttest = {
         seconds = 57,
         reason = "35.6 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
+    },
+    unsignedtexttest = {
+        seconds = 4,
+        reason = "2.3 s at most over two hosted Linux arm64 runs on 25 December 2026, loading included"
     },
     xmlcodecdecodetest = {
         seconds = 60,

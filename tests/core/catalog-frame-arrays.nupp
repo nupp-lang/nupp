@@ -53,7 +53,7 @@ assert(restored ~= original and coroutine.status(restored) == "suspended")
 assert(coroutine.close(original))
 saved = nil
 collectgarbage("collect")
-local resumed, result = coroutine.resume(restored)
-assert(resumed and result == payload("right") and coroutine.status(restored) == "dead")
+local resumed, answered = coroutine.resume(restored)
+assert(resumed and answered == payload("right") and coroutine.status(restored) == "dead")
 
-export const result = #result
+export const result = #answered

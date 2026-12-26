@@ -473,6 +473,14 @@ export record Func
     --- a binding, field, or parameter can state the same promise.
     sendable: boolean?
 
+    --- Whether calling this needs `@unsafe` at the call.
+    ---
+    --- A negative capability rather than a guarantee: the caller must uphold a
+    --- contract the checker cannot see, as `unsafe fn` says in Rust. It rides on the
+    --- type, so `local f = M.raw` still needs `@unsafe` to call, and a slot that does
+    --- not say `@unsafe function(...)` refuses it.
+    unsafeCall: boolean?
+
     --- Per-parameter ownership mode, "plain" unless stated otherwise.
     paramModes: {string}
 
@@ -1233,13 +1241,13 @@ end
 --- not the branch that builds the closure was taken. Type construction is on every hot
 --- path in the checker, so those aborts were 27% of the ones a cold self-build
 --- recorded. Keep this file's constructors closure-free.
-local function interned(key: string): Type?
+local function internedType(key: string): Type?
     return arena[key]
 end
 
 --- A primitive type, interned under its own tag.
 local function prim(tag: PrimTag): Type
-    local existing = interned(tag)
+    local existing = internedType(tag)
     if existing then
         return existing
     end
@@ -1357,7 +1365,7 @@ export function array(elem: Type, elems: {Type}?, fresh: boolean?): Type
         internKey = internKey .. "!fresh"
     end
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -1381,7 +1389,7 @@ function constructors.indexer(readKey: Type?, readValue: Type?, writeKey: Type?,
         readValue and readValue.id or "-"
     ) .. "," .. (writeKey and writeKey.id or "-") .. ":" .. (writeValue and writeValue.id or "-") .. ")"
 
-    local existing = interned(id)
+    local existing = internedType(id)
     if existing then
         return existing
     end
@@ -1408,7 +1416,7 @@ export function tuple(elems: {Type}): Type
 
     local internKey = "tuple(" .. table.concat(ids, ",") .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -1468,7 +1476,7 @@ export function shape(fields: {Field}, indexer: Indexer?, fresh: boolean?, close
         ","
     ) .. ")" .. (fresh and "!fresh" or "") .. (closed and "!closed" or "")
 
-    local existing = interned(key)
+    local existing = internedType(key)
     if existing then
         return existing
     end
@@ -1564,7 +1572,7 @@ end
 --- The three tables it works on are arguments rather than upvalues, and this sits
 --- beside
 --- `types.union` rather than inside it, because a closure in a constructor costs the
---- whole trace through it. See `interned`.
+--- whole trace through it. See `internedType`.
 local function pushUnionMember(t: Type, seen: {[Type]: boolean}, flat: {Type}, functionByContract: {[string]: integer})
     if t.tag == "union" then
         for _, m in ipairs(t.members) do
@@ -1661,7 +1669,7 @@ local function unionOf(members: {Type}): Type
 
     local internKey = "union(" .. table.concat(ids, "|") .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -1767,7 +1775,7 @@ export function intersection(members: {Type}): Type
 
     local internKey = "intersection(" .. table.concat(ids, "&") .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -1794,7 +1802,7 @@ export const optional = constructors.optional
 export function ptr(t: Type): Type
     local internKey = t.id .. "*"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -1914,7 +1922,7 @@ function constructors.selfContained(t: Type): Type
     end
     local key = "selfcontained(" .. t.id .. ")"
 
-    return interned(key) or intern(key, SelfContained(tag = "selfcontained", inner = t))
+    return internedType(key) or intern(key, SelfContained(tag = "selfcontained", inner = t))
 end
 
 export const selfContained = constructors.selfContained
@@ -2020,7 +2028,7 @@ function constructors.affine(t: Type, cleanups: {Cleanup}?, transferOnly: boolea
         ","
     ) .. ":" .. t.id .. (transferOnly and ":transfer" or "") .. ":" .. obligationId(obligation) .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -2103,7 +2111,7 @@ end
 function constructors.borrowed(t: Type): Type
     local internKey = "borrowed(" .. t.id .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -2119,7 +2127,7 @@ export const borrowed = constructors.borrowed
 function constructors.pinned(t: Type): Type
     local internKey = "pinned(" .. t.id .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -2965,7 +2973,7 @@ end
 
 export function protocolThread(startPack: Pack, resumePack: Pack, yieldPack: Pack, returnPack: Pack): Type
     local key = "thread<" .. startPack.id .. "," .. resumePack.id .. "," .. yieldPack.id .. "," .. returnPack.id .. ">"
-    local existing = interned(key)
+    local existing = internedType(key)
     if existing then
         return existing
     end
@@ -3004,7 +3012,7 @@ export function genericAlias(
     end
     local key = table.concat(parts, "|") .. ")"
 
-    local existing = interned(key)
+    local existing = internedType(key)
     if existing then
         -- Binder identity and body identity make this the same declaration across an
         -- incremental recheck. Its bounds and defaults are declaration metadata, so
@@ -3122,7 +3130,8 @@ export function func(
     explicitPreserves: {[integer]: boolean}?,
     sendable: boolean?,
     borrowsResult: integer?,
-    equalities: {TypeEquality}?
+    equalities: {TypeEquality}?,
+    unsafeCall: boolean?
 ): Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3274,6 +3283,9 @@ export function func(
     if comptimeOnly then
         key = key .. "|comptime"
     end
+    if unsafeCall then
+        key = key .. "|unsafe"
+    end
     if equalities ~= nil and #equalities > 0 then
         local terms: {string} = {}
         for index, equality in ipairs(equalities) do
@@ -3304,7 +3316,7 @@ export function func(
         key = key .. "|names(" .. table.concat(names, ",") .. ")"
     end
 
-    local existing = interned(key)
+    local existing = internedType(key)
     if existing then
         return existing
     end
@@ -3346,7 +3358,8 @@ export function func(
             yieldPack = yieldPack,
             resumePack = resumePack,
             comptimeOnly = comptimeOnly or nil,
-            sendable = sendable or nil
+            sendable = sendable or nil,
+            unsafeCall = unsafeCall or nil
         )
     )
 end
@@ -3387,6 +3400,7 @@ local FUNC_FIELDS: {
     "sendable",
     "borrowsResult",
     "equalities",
+    "unsafeCall",
 }
 
 --- The same names as a set, for refusing a misspelled override.
@@ -3460,7 +3474,8 @@ function constructors.funcWith(fn: Func, overrides: {[string]: any}): Type
         pick(overrides, "explicitPreserves", fn.explicitPreserves),
         pick(overrides, "sendable", fn.sendable),
         pick(overrides, "borrowsResult", fn.borrowsResult),
-        pick(overrides, "equalities", fn.equalities)
+        pick(overrides, "equalities", fn.equalities),
+        pick(overrides, "unsafeCall", fn.unsafeCall)
     )
 end
 
@@ -3551,7 +3566,7 @@ export function literal(value: string | number | boolean, base: Type?): Type
     local of = base or stringType
     local internKey = "lit(" .. of.id .. ":" .. literalText(value) .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3570,7 +3585,7 @@ end
 export function constrained(base: Type, node: any, key: string, label: string?): Type
     local internKey = "con(" .. base.id .. ":" .. key .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3611,7 +3626,7 @@ export function carray(elem: Type, count: integer?, countTerm: ConstTerm?): Type
     local term = countTerm or (count and constructors.constLiteral("integer", count) or nil)
     local internKey = "carray(" .. elem.id .. "," .. (term and term.id or "?") .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3641,7 +3656,7 @@ function constructors.constOf(t: Type): Type
     end
     local internKey = "const(" .. t.id .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3655,7 +3670,7 @@ export const constOf = constructors.constOf
 export function ctype(t: Type): Type
     local internKey = "ctype(" .. t.id .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3671,7 +3686,7 @@ export function typevar(name: string, identity: string?): Type
     -- from this one inherits it in turn. See `inheritedMarks`.
     local internKey = "!ttv(" .. (identity or name) .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3681,7 +3696,7 @@ end
 
 export function typeHandle(bound: Type): Type
     local key = "type<" .. bound.id .. ">"
-    local existing = interned(key)
+    local existing = internedType(key)
     if existing then
         return existing
     end
@@ -3691,7 +3706,7 @@ end
 
 export function packResult(pack: Pack): Type
     local key = "packResult(" .. pack.id .. ")"
-    local existing = interned(key)
+    local existing = internedType(key)
     if existing then
         return existing
     end
@@ -3740,7 +3755,7 @@ export function neutral(
         remap and remap.id or "-"
     ) .. ":" .. (constTerm and constTerm.id or "-") .. ":" .. table.concat(templateIds, ",") .. ")"
 
-    local existing = interned(id)
+    local existing = internedType(id)
     if existing then
         return existing
     end
@@ -3795,7 +3810,7 @@ export function comptimeCall(
     end
     local id = "neutral(comptime:" .. table.concat(ids, ",") .. ")"
 
-    local existing = interned(id)
+    local existing = internedType(id)
     if existing then
         local application = existing as Neutral
         if helper ~= nil and application.comptimeHelper == nil then
@@ -3821,7 +3836,7 @@ end
 export function metatable(t: Type): Type
     local internKey = "metatable(" .. t.id .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3832,7 +3847,7 @@ end
 --- The first-class declaration witness `Type<T>`.
 export function typeObject(t: Type): Type
     local internKey = "Type(" .. t.id .. ")"
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -3844,7 +3859,7 @@ end
 export function projection(of: Type, name: string): Type
     local internKey = "!jproj(" .. of.id .. "," .. name .. ")"
 
-    local existing = interned(internKey)
+    local existing = internedType(internKey)
     if existing then
         return existing
     end
@@ -4397,7 +4412,7 @@ function constructors.tostring(t: Type): string
         -- Printed, where the suspension guarantee is not, because this one is the whole
         -- subject of the message that reports it: two functions of the same shape
         -- differ only in whether another state can reconstruct the value.
-        local sendable = t.sendable and "sendable " or ""
+        local sendable = (t.unsafeCall and "@unsafe " or "") .. (t.sendable and "sendable " or "")
 
         local constraints = ""
         if t.equalities ~= nil and #t.equalities > 0 then

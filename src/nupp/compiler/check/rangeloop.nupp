@@ -1,0 +1,97 @@
+--[[
+Rewrites `for i in range(n)` as the numeric loop it stands for.
+
+`range(n)` counts 0 to n - 1, and `range` is no function: it means something only
+as the whole header of a `for`, where no variable of that name is in scope. A
+loop over it becomes `for i = 0, n - 1` in the tree before either is typed, so the
+checker, every lowering and the vectorizer see the plain counting loop and
+nothing is called.
+]]
+module nupp.compiler.check.rangeloop
+
+local cst = require("nupp.compiler.syntax.cst")
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+local state = require("nupp.compiler.check.state")
+local syntax = require("nupp.compiler.check.editionsyntax")
+
+-- The `range(...)` call `stat` counts over, or nil when it iterates something else.
+local function header(c: state.Checker, stat: any): any
+    local call = stat.exprs and #stat.exprs == 1 and stat.exprs[1] or nil
+    local callee = call and call.kind == "call" and call.obj or nil
+    local token = callee and callee.kind == "name" and callee.token or nil
+    if not token or token.text ~= "range" or c.plainLua() or c.lookupEntry("range") then
+        return nil
+    end
+
+    return call
+end
+
+--- Rewrites `stat` in place when its header is `range(n)`.
+---
+--- @param c the run's state
+--- @param stat the generic `for`
+--- @return whether it is now a numeric `for`
+export function rewrite(c: state.Checker, stat: any): boolean
+    local call = header(c, stat)
+    if not call then
+        return false
+    end
+    local at = call.obj.token
+    local args = call.args and call.args.exprs or {}
+    local limit = args[1]
+    local malformed = #args ~= 1 or limit.kind == "namedArg" or limit.kind == "vararg"
+    if malformed then
+        c.diag("NUPP2002", call, "range takes one count, as in range(n)", nil, {
+            help = "write for i = first, last to start anywhere else"
+        })
+        limit = syntax.numberNode(at, 0)
+    end
+    if #stat.names ~= 1 then
+        c.diag("NUPP2002", stat.names[2], "a loop over range has one variable")
+    end
+    local start = syntax.numberNode(at, 0)
+    local stop = syntax.binop(limit, "-", syntax.numberNode(at, 1), at)
+    for index, child in ipairs(stat) do
+        if child == call then
+            stat[index] = start
+            table.insert(stat, index + 1, stop)
+            break
+        end
+    end
+    -- It is a generic loop's record no more, whose fields are typed.
+    setmetatable(stat, nil)
+    stat.kind = "fornumStmt"
+    stat.var, stat.start, stat.stop = stat.names[1], start, stop
+    stat.names, stat.exprs = nil, nil
+    -- The count is typed with the bound it is part of, and judged after.
+    stat.rangeCount = not malformed and limit or nil
+    c.markToken(at, nil, nil, "function")
+
+    return true
+end
+
+--- Refuses a rewritten loop's count that is a fraction as written, or unsigned: one
+--- less than an unsigned zero is the largest value there is. A `number` bounds the
+--- loop as it does any counting one, and what is no number the subtraction refused.
+---
+--- @param c the run's state
+--- @param stat the numeric `for` it became
+export function checkCount(c: state.Checker, stat: any): nil
+    local count = stat.rangeCount
+    local counted = count and count.inferredType or nil
+    if not counted or counted == T.any then
+        return
+    end
+    local raw = T.unwrapOwnership(counted)
+    local fraction = raw.tag == "literal" and relations.isA(raw, T.number) and not relations.isA(raw, T.integer)
+    if fraction or raw.tag == "uint64" then
+        c.diag(
+            "NUPP2001",
+            cst.firstToken(count),
+            ("range counts to an integer, not %s"):format(T.tostring(counted)),
+            nil,
+            {help = "convert the count to an integer first"}
+        )
+    end
+end

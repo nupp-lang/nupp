@@ -262,6 +262,11 @@ end
 scopes.xmlconformancetest = "integration"
 scopes.jsonfastpathtest = "component"
 scopes.tracebacktest = "component"
+for name in (
+    "inlinefunctiontest inlinemodulestest luatrapstest rangelooptest rangeloopchecktest redeclaretest"
+):gmatch("%S+") do
+    scopes[name] = "component"
+end
 -- The test suite reset's inventory: the triage record, the budgets and the
 -- process-start lint, each read from the tree in process.
 scopes.suitetriagetest = "component"

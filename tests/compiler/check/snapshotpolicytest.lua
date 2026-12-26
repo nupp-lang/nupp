@@ -415,7 +415,7 @@ export function save(cache: Cache): string
 end
 ]]
     project({["game/net.nupp"] = override}, function(dir)
-        local _, found = checked(dir, "game/net.nupp", "NUPP2521")
+        local _, found = checked(dir, "game/net.nupp", "NUPP2522")
         testAssert.eq(#found, 1, "the transient list is reported")
         testAssert.eq(found[1].lint, "snapshot-field-override", "lint name")
         testAssert.eq(found[1].severity, "warning", "default level")

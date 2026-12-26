@@ -135,7 +135,7 @@ local function defaultTarget(module: string, path: string?): string
 end
 
 export function symbolLinkIndex(modules: {Module}, target: Target?, extra: Links?): Links
-    local target = target or defaultTarget
+    local locate = target or defaultTarget
     local links, ambiguous = {}, {}
     -- A namespace can appear both nested in its parent and on its own module page.
     -- Give each repeated path to the most specific module that contains it.
@@ -159,7 +159,7 @@ export function symbolLinkIndex(modules: {Module}, target: Target?, extra: Links
         end
 
         for _, item in ipairs(module.items) do
-            local url = target(module.name, item.path)
+            local url = locate(module.name, item.path)
 
             if owned(item.path) then
                 addSymbolLink(links, ambiguous, item.path, url)
@@ -170,7 +170,7 @@ export function symbolLinkIndex(modules: {Module}, target: Target?, extra: Links
 
             local function members(entries, owner)
                 for _, member in ipairs(entries or {}) do
-                    local memberUrl = target(module.name, member.path)
+                    local memberUrl = locate(module.name, member.path)
                     local name = owner .. "." .. member.name
                     if owned(member.path) then
                         addSymbolLink(links, ambiguous, member.path, memberUrl)
@@ -189,7 +189,7 @@ export function symbolLinkIndex(modules: {Module}, target: Target?, extra: Links
     -- claiming it would drop the declarations sharing it as ambiguous.
     for _, module in ipairs(modules) do
         if links[module.name] == nil and not ambiguous[module.name] then
-            links[module.name] = target(module.name)
+            links[module.name] = locate(module.name)
         end
     end
     -- Generated indexes can own declarations that have no source module page. Feed

@@ -1079,14 +1079,14 @@ return use
         .. "is written rather than compiled. Only what can be settled for certain counts: "
         .. "`any`, a type parameter, and a structural fit the checker could not "
         .. "decide all leave the test alone, and `as` remains the way to say the value is "
-        .. "something its declaration does not admit. `is` sits at the comparison level, "
-        .. "below unary `not`, so `not v is T` is `(not v) is T` -- a boolean tested for "
-        .. "the identity of something else -- and `not (v is T)` is the test that narrows.",
+        .. "something its declaration does not admit. The opposite test "
+        .. "is written `not (v is T)`: `not` alone would apply to `v`, so the parser asks "
+        .. "for the parentheses.",
         wrong = "local record Box\n    value: integer\nend\n\n"
-        .. "local function held(v: Box | string): boolean\n    return not v is Box\nend\n\n"
+        .. "local function held(v: Box | string): boolean\n    return v is number\nend\n\n"
         .. "return held\n",
         right = "local record Box\n    value: integer\nend\n\n"
-        .. "local function held(v: Box | string): boolean\n    return not (v is Box)\nend\n\n"
+        .. "local function held(v: Box | string): boolean\n    return v is string\nend\n\n"
         .. "return held\n",
         related = {"NUPP2110", "NUPP3001"},
         docs = "docs/learn/language/types/narrowing.md#type-tests",
@@ -1593,7 +1593,7 @@ return use
         wrong = "local function wait(): nil\n    coroutine.yield()\nend\n\n" .. "@nosuspend do\n    wait()\nend\n",
         right = "local function finish(): nil\nend\n\n" .. "@nosuspend do\n    finish()\nend\n",
         related = {"NUPP2602", "NUPP2603"},
-        docs = "docs/learn/runtime/concurrency/suspension.md#non-suspending-regions",
+        docs = "docs/learn/runtime/concurrency/suspension.md#non-suspending-functions",
     },
     {
         code = "NUPP2702",
@@ -1753,7 +1753,7 @@ ENTRIES[
     wrong = "local function build(): nil\n    local values = {}\nend\n\n@noalloc do\n    build()\nend\n",
     right = "local function update(): nil\n    local n = 1\nend\n\n@noalloc do\n    update()\nend\n",
     related = {"NUPP2112", "NUPP2711"},
-    docs = "docs/learn/language/effects.md#allocation-and-raising-regions",
+    docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
 }
 
 ENTRIES[
@@ -1768,7 +1768,7 @@ ENTRIES[
     wrong = "local function fail(): nil\n    error(\"failed\")\nend\n\n@noraise do\n    fail()\nend\n",
     right = "local function finish(): nil\nend\n\n@noraise do\n    finish()\nend\n",
     related = {"NUPP2112", "NUPP2710"},
-    docs = "docs/learn/language/effects.md#allocation-and-raising-regions",
+    docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
 }
 
 ENTRIES[#ENTRIES + 1] = {
@@ -2116,7 +2116,7 @@ ENTRIES[
     code = "NUPP2111",
     summary = "An annotation name does not resolve to a definition",
     rule = "An `@name` application resolves `name` against a definition: a compiler built-in, or a project declaration reached with `@annotation`. Applying a name nothing defines, or one a project's own resolution reports an error for, is refused rather than treated as an inert comment.",
-    wrong = "@inline\nlocal function f(): nil\nend\n\nreturn f\n",
+    wrong = "@fastpath\nlocal function f(): nil\nend\n\nreturn f\n",
     right = "local function f(): nil\nend\n\nreturn f\n",
     related = {"NUPP2112", "NUPP2114"},
     docs = "docs/learn/language/annotations.md#defining-an-annotation",
@@ -2541,7 +2541,7 @@ ENTRIES[
 ENTRIES[
     #ENTRIES + 1
 ] = {
-    code = "NUPP2521",
+    code = "NUPP2522",
     summary = "A save policy overrides what fields of a record save",
     rule = "What a field saves follows from its type: plain data saves as it is, and a resource saves through its type's restore policy. The `snapshot-field-override` lint reports a `transient` list in a per-shape save policy, which overrides that for named fields of one shape. Give the resource type a restore policy instead, or suppress the lint where the override is deliberate. Default level is `warning`.",
     wrong = "module demo.cache\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache, {policies = {{shape = \"Cache\", transient = {\"scratch\"}}}})\nend\n",
@@ -2694,6 +2694,42 @@ ENTRIES[
     rule = "Hot reload replaces a watched module's callable bodies in place, but cannot rebind top-level executable statements or initializers, add, remove, rename or move a named declaration, change a callable's signature or capture set, change a record, struct, native or component layout, or repatch a function that took ownership of a cleanup-bearing capture. Loaded FFI declarations, native libraries, and values already built from them are likewise fixed for the life of the process. Any such edit is rejected with NUPP5001 and the previous generation keeps running until the process restarts.",
     related = {},
     docs = "docs/learn/projects/hot-reload.md#changes-that-require-restart",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP2158",
+    summary = "An `@inline` function the compiler cannot inline at every call",
+    rule = "`@inline` promises that every call of a function is expanded where it is made, so the call costs nothing even in the interpreter. That holds only where every call is visible and the expansion ends: an `@inline` function may only be called directly by its name, never used as a value; it may not reach itself again through `@inline` calls; it may not take extra arguments with `...`; and a call of one that gives several results stands where names or a `return` take them. An exported one is copied into the files that call it, so its body may read only its parameters, its own locals, globals, literal constants and other exported `@inline` functions.",
+    wrong = "@inline\nlocal function twice(n: number): number\n    return n * 2\nend\n\nlocal apply = twice\nprint(apply(2))\n",
+    right = "@inline\nlocal function twice(n: number): number\n    return n * 2\nend\n\nprint(twice(2))\n",
+    related = {"NUPP2112"},
+    docs = "docs/learn/language/annotations.md#inline-functions",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP2159",
+    summary = "A local declares a name its own scope already declares",
+    rule = "One scope declares a name once, so a search for the name finds one declaration. A second `local`, `const` or `local function` of a name in the same block is refused, as is one in a function's body that repeats a parameter. Assign to the variable instead, or give the new value its own name. An inner block may still declare a name an outer one holds, and `_` may be declared any number of times.",
+    wrong = "local size = 1\nlocal size = size * 2\nreturn size\n",
+    right = "local size = 1\nlocal doubled = size * 2\nreturn doubled\n",
+    related = {"NUPP2008"},
+    docs = "docs/learn/language/syntax.md#one-declaration-per-scope",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP2521",
+    summary = "An `or` that replaces an explicit false along with nil",
+    rule = "The `false-default` lint reports `x or d` where `x` may be `false` or `nil` and `d` is always truthy, so the result is never `false`, and `c and x or y` where `x` may be `false` and `y` is always truthy, so a false `x` selects `y`. Write `x ?? d` to replace only nil, or `c ? x : y`. A condition, boolean logic whose right side may be falsy, a chain `a and x or b and y or z`, and `(c and x) or y` are not reported. Default level is `error`.",
+    wrong = "local function verbose(enabled: boolean?): boolean\n    return enabled or true\nend\n\nreturn verbose\n",
+    right = "local function verbose(enabled: boolean?): boolean\n    return enabled ?? true\nend\n\nreturn verbose\n",
+    related = {},
+    docs = "docs/reference/lints.md#false-default",
 }
 
 local byCode: {[string]: any} = {}

@@ -341,10 +341,10 @@ local function publishExecutable(path: string, bytes: string): nil
         os.remove(pending)
         error(problem, 0)
     end
-    local published, problem = os.rename(pending, path)
+    local published, renameProblem = os.rename(pending, path)
     if not published then
         os.remove(pending)
-        error(problem, 0)
+        error(renameProblem, 0)
     end
 end
 
@@ -472,7 +472,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         embedded, embeddedSource = path, source
     end
     local closure = require("nupp.core.builtinclosure")
-    local carried: {any} = {}
+    local carriedFindings: {any} = {}
 
     -- A builtin the target goes without, or its host cannot provide, that
     -- the program reaches stops the build here, before it is compiled.
@@ -486,7 +486,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         if #refusals > 0 then
             error({builtinRefusals = refusals}, 0)
         end
-        carried = found
+        carriedFindings = found
     end
 
     -- The library modules the program carries bind their C libraries beside
@@ -720,5 +720,6 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     end
     outputs[output] = true
 
-    return outputs, bundle, host, unreachable or {}, used, builtinReport(carried, bindings, staged, contentByPath)
+    return outputs, bundle, host, unreachable
+        or {}, used, builtinReport(carriedFindings, bindings, staged, contentByPath)
 end

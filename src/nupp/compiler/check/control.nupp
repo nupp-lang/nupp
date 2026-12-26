@@ -20,6 +20,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editions = require("nupp.compiler.check.editions")
+local rangeloop = require("nupp.compiler.check.rangeloop")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -1827,6 +1828,7 @@ export function install(c: state.Checker): state.StatHandlers
         local st = c.infer(from)
         local et = c.infer(to)
         local stepT = stat.step and c.infer(stat.step) or nil
+        rangeloop.checkCount(c, stat)
         c.numericOperand(st, from, "for")
         c.numericOperand(et, to, "for")
         if stepT then
@@ -1972,6 +1974,10 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.forinStmt = function(stat: cst.ForinStmt)
+        if rangeloop.rewrite(c, stat) then
+            handlers.fornumStmt(stat as any)
+            return
+        end
         if c.edition == 2 then
             -- An edition 2 `ipairs` loop counts from 0.
             editionindex.rewriteIpairsLoop(c, stat)

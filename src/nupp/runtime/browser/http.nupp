@@ -376,21 +376,21 @@ record http.Client is contracts.Client
         if type(value) ~= "table" then
             return nil, privateIo.toError("browser HTTP host returned an invalid response value")
         end
-        local body = hostInteger(value.body, 1, MAX_EXACT_INTEGER)
-        if body == nil then
+        local bodyHandle = hostInteger(value.body, 1, MAX_EXACT_INTEGER)
+        if bodyHandle == nil then
             return nil, privateIo.toError("browser HTTP host returned an invalid body handle")
         end
         local bodyBytes = hostInteger(value.bodyBytes, 0, MAX_EXACT_INTEGER)
         local status = hostInteger(value.status, 100, 599)
         local byName, headersProblem = responseHeaders(value.headers)
         if bodyBytes == nil or (descriptor.maxBytes > 0 and bodyBytes > descriptor.maxBytes) then
-            releaseBody(body)
+            releaseBody(bodyHandle)
             return nil, privateIo.toError("browser HTTP host returned an invalid body length")
         elseif status == nil then
-            releaseBody(body)
+            releaseBody(bodyHandle)
             return nil, privateIo.toError("browser HTTP host returned an invalid status")
         elseif byName == nil then
-            releaseBody(body)
+            releaseBody(bodyHandle)
             return nil, privateIo.toError(headersProblem)
         end
         local storage = byteapi.Buffer.create(bodyBytes)
@@ -407,16 +407,16 @@ record http.Client is contracts.Client
                 local token = leaseWrite(pointer, count, true)
                 local copied, result = pcall(response.await, "http", {
                     operation = "read-body",
-                    body = body,
+                    body = bodyHandle,
                     lease = token
                 })
                 memory.releaseLease(token)
                 if not copied then
-                    releaseBody(body)
+                    releaseBody(bodyHandle)
                     error(result, 0)
                 end
                 if type(result) ~= "table" or result.bytes ~= bodyBytes then
-                    releaseBody(body)
+                    releaseBody(bodyHandle)
                     error("nupp: browser HTTP host returned an invalid copied byte count", 0)
                 end
             end

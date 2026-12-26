@@ -236,7 +236,9 @@ imagebytestest                | retire-with | stencil-tier          | checks the
 importctest                   | port        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; drop the process starts a direct call can replace
 incrementaltest               | port        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies; drop the process starts a direct call can replace
 indexedassignmenttest         | port        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
+inlinefunctiontest            | port        | -                     | the compiler: an `@inline` call runs its body once, in order, with its own names, results and cleanups; an error keeps its line
 inlinemethodtest              | port        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
+inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
@@ -257,6 +259,7 @@ logtest                       | port        | -                     | the standa
 lspclitest                    | port        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | port        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
 luaparitytest                 | retire      | -                     | Lua 5.5 behaviours a plain chunk keeps on every runtime: Lua parity the language core gives up
+luatrapstest                  | port        | -                     | the parser: `not a == b` and `;` between table fields are refused with fixes; plain Lua keeps both
 materializeirtest             | port        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line; drop the process starts a direct call can replace
 materializeobservetest        | port        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
 mathnamespacetest             | port        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
@@ -388,7 +391,10 @@ queryenginetest               | keep        | -                     | the query 
 quaterniontest                | port        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
 raisestest                    | port        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
+rangeloopchecktest            | port        | -                     | the checker: `for i in range(n)` is the numeric loop; a misused count is reported
+rangelooptest                 | port        | -                     | the compiler: `for i in range(n)` counts from zero, reads its count once and gives way to a `range` in scope
 recordcallabletest            | retire-with | optimizing-tier       | checks record callables in the old route's graph, which optimizing-tier deletes
+redeclaretest                 | port        | -                     | the checker: one scope declares a name once; inner blocks still shadow
 referencetest                 | port        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples; drop the process starts a direct call can replace
 reflectionnamestest           | port        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | port        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers

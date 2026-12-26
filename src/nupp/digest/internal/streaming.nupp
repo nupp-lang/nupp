@@ -354,7 +354,7 @@ function Sha256.writeDigest(self: Sha256, exclusive destination: span.ByteWriteS
     end
 end
 
-local function sha256(): Sha256
+local function startSha256(): Sha256
     return Sha256()
 end
 
@@ -374,10 +374,10 @@ local record Hmac is Hasher
 
     constructor(self, key: string)
         if #key > 64 then
-            key = sha256():update(key):digest()
+            key = startSha256():update(key):digest()
         end
         key = key .. string.rep("\0", 64 - #key)
-        self.inner = sha256()
+        self.inner = startSha256()
         self.inner:update(xorPad(key, 0x36))
         self.outerPad = xorPad(key, 0x5C)
     end
@@ -394,7 +394,7 @@ function Hmac:update(bytes: string): Hasher
 end
 
 function Hmac:digest(): string
-    local outer = sha256()
+    local outer = startSha256()
     outer:update(self.outerPad)
     outer:update(self.inner:digest())
     return outer:digest()
@@ -405,7 +405,7 @@ function Hmac:hex(): string
 end
 
 function Hmac.writeDigest(self: Hmac, exclusive destination: span.ByteWriteSpan): nil
-    local outer = sha256()
+    local outer = startSha256()
     outer:update(self.outerPad)
     outer:update(self.inner:digest())
     outer:writeDigest(destination)
@@ -414,7 +414,7 @@ end
 --- Starts a streaming SHA-256 digest.
 --- @export
 local function newSha256(): Hasher
-    return sha256()
+    return startSha256()
 end
 
 --- Starts a streaming HMAC-SHA256 digest with `key`.

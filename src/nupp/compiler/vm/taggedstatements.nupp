@@ -740,9 +740,9 @@ export function numericFor(ctx: any, stat: any): any
             values[index] = ctx.readHeld(handle)
             ctx.release(handle)
         end
-        local zero = ctx.emit(stat, "K", {pool(ctx, "int64", "0")}, "tagged")
+        local origin = ctx.emit(stat, "K", {pool(ctx, "int64", "0")}, "tagged")
         values[DIRECTION] = unsigned and ctx.emit(stat, "K", {pool(ctx, "true", "")}, "tagged")
-            or ctx.emit(stat, "Lt", {zero, values[3]}, "tagged")
+            or ctx.emit(stat, "Lt", {origin, values[3]}, "tagged")
     end
     if integerMode then
         checkedLimit()
@@ -897,14 +897,14 @@ export function cleanupProfile(base: any): any
             return {keys = keys}
         end
         local token = need(tokens and declaration and tokens[declaration], "cleanup site lacks its record reference")
-        local methods = {}
+        local cleanups = {}
         for _, item in ipairs(chain) do
-            methods[
-                #methods + 1
+            cleanups[
+                #cleanups + 1
             ] = need(taggedvalues.cleanupMethod(declaration, item.name), "only a record's own method cleans it up")
         end
 
-        return {token = token, methods = methods}
+        return {token = token, methods = cleanups}
     end
     profile.cleanupAllowed = always
     -- Lowers what `run` does as in a function that holds nothing.

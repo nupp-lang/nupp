@@ -8,7 +8,7 @@ classes are flow-insensitive within one body; that loses opportunities after a
 reassignment, but cannot manufacture a proof.
 
 Two surfaces come out of this. `run` computes the facts, once per module. The
-`queries` below are how a pass or a lint asks about them, and exist because the
+`questions` below are how a pass or a lint asks about them, and exist because the
 alternative turned out badly: for a while the only consumer was a prover living
 in this file that decided one question and stamped the answer on a node, so the
 second consumer's cheapest route was a second prover beside it, hand-rolling the
@@ -1071,7 +1071,7 @@ end
 -- Every question answers `true`, or `false` with the reason and the node to point at,
 -- because a pass that declines has to say why: a remark and a lint both need the
 -- sentence and the caret, and a boolean cannot carry either.
-local queries = {}
+local questions = {}
 
 --- Whether a summary describes something the compiler can see all of.
 ---
@@ -1080,7 +1080,7 @@ local queries = {}
 ---
 --- @param summary the callee's summary, or nil when the callee did not resolve
 --- @return true, or false with a reason
-function queries.visible(summary: any): boolean, string?
+function questions.visible(summary: any): boolean, string?
     if not summary then
         return false, "the callee is not known here"
     end
@@ -1104,7 +1104,7 @@ end
 --- @param summary the callee's summary
 --- @param kinds the flag or list names that would disqualify it
 --- @return true when it reaches none of them, or false with the one it reached
-function queries.free(summary: any, kinds: {string}): boolean, string?
+function questions.free(summary: any, kinds: {string}): boolean, string?
     if not summary then
         return false, "the callee is not known here"
     end
@@ -1131,7 +1131,7 @@ end
 --- @param body the block to prepare
 --- @param byDefinition the run's definition-to-summary map
 --- @return a table of questions about this body
-function queries.body(body: any, byDefinition: any): any
+function questions.body(body: any, byDefinition: any): any
     local find = aliasClasses(body, byDefinition)
     local facts = {}
 
@@ -1305,7 +1305,7 @@ function queries.body(body: any, byDefinition: any): any
             elseif kind == "call" or kind == "safeCall" or kind == "methodCall" then
                 local known = knownCall(value, byDefinition)
                 local summary = known and known.summary or nil
-                if not queries.visible(summary) or not queries.free(summary, {"yields", "metatables"}) then
+                if not questions.visible(summary) or not questions.free(summary, {"yields", "metatables"}) then
                     stable, reason, related = false, "a call in the loop may mutate or expose the array", value
                     return
                 end
@@ -1391,8 +1391,8 @@ local function bindQueries(facts: Facts?): Queries?
     end
     local bound = {}
     local prepared = {}
-    bound.visible = queries.visible
-    bound.free = queries.free
+    bound.visible = questions.visible
+    bound.free = questions.free
 
     --- What a name resolves to, or nil when this run never saw its body.
     ---
@@ -1420,7 +1420,7 @@ local function bindQueries(facts: Facts?): Queries?
     --- A body prepared once, however many passes ask about it.
     function bound.body(body: any): any
         if not prepared[body] then
-            prepared[body] = queries.body(body, facts.byDefinition)
+            prepared[body] = questions.body(body, facts.byDefinition)
         end
         return prepared[body]
     end

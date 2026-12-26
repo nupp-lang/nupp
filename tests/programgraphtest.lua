@@ -1132,8 +1132,10 @@ end
 function M.taggedSimultaneousLocalsReadOldBindingsBeforePublication()
     local p = describe([[
 local x = 7
-local x, y = 8, x
-return y
+do
+    local x, y = 8, x
+    return y
+end
 ]])
     local g = program.compile(p, route.profile()).graphs[1]
     local read = defining(g, g.blocks[1].term.value)
@@ -1170,8 +1172,10 @@ end
 function M.taggedFunctionExpressionCapturesPreviousSameNamedDeclaration()
     local p = describe([[
 local f = 9
-local f = function(): any return f end
-return f
+do
+    local f = function(): any return f end
+    return f
+end
 ]])
     local child = p.owners[2]
     test.eq(child.definition, nil)
@@ -1618,8 +1622,10 @@ function M.scalarSimultaneousLocalsKeepExactOldBinding()
         [[
 local function answer(): integer
     local x: integer = 7
-    local x: integer, y: integer = 8, x
-    return y
+    do
+        local x: integer, y: integer = 8, x
+        return y
+    end
 end
 return answer
 ]]

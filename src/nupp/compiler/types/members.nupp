@@ -267,6 +267,7 @@ local function joinedMethod(owner: T.Type, signatures: {T.Type}): T.Type?
             or #one.rets ~= #first.rets
             or one.foreign ~= first.foreign
             or one.comptimeOnly ~= first.comptimeOnly
+            or one.unsafeCall ~= first.unsafeCall
             or not (one.paramNames and one.paramNames[1] == "self")
         then
             return nil

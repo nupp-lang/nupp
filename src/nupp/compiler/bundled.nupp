@@ -24,9 +24,12 @@ module nupp.compiler.bundled
 local lastSource: string? = nil
 local lastDirectory = "."
 
--- Guarded the way `os` is below. An embedded compiler host may omit `debug`; a
--- build carrying declarations inside itself has no checkout path to discover.
-local function moduleDir(): string
+--- The directory the compiled compiler modules were loaded from.
+---
+--- @return the directory, without a trailing separator, or "." when there is none
+export function moduleDir(): string
+    -- Guarded the way `os` is below. An embedded compiler host may omit `debug`; a
+    -- build carrying declarations inside itself has no checkout path to discover.
     local hostDebug: any = debug
     if hostDebug == nil or hostDebug.getinfo == nil then
         return "."
@@ -255,13 +258,6 @@ export function sourceDirectory(prefix: string): string?
     return checkout and (sourcePath(checkout, prefix:gsub("/$", "") .. "/"):gsub("/$", "")) or nil
 end
 
---- The directory the compiled compiler modules were loaded from.
----
---- @return the directory, without a trailing separator, or "." when there is none
-local function bundledDirectory(): string
-    return moduleDir()
-end
-
 --- The carried paths under `prefix` in a bundle's table of files, in the spelling
 --- `source` takes, whichever of the two keys the packager gave them.
 ---
@@ -288,4 +284,3 @@ export function embeddedUnder(files: {[string]: string}, prefix: string): {strin
 end
 
 export const checkout = selectCheckout
-export const moduleDir = bundledDirectory

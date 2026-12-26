@@ -145,8 +145,15 @@ export const all = {
         summary = "a project module reached by its full path instead of an import"
     ),
     Lint(
-        name = "snapshot-field-override",
+        name = "false-default",
         code = "NUPP2521",
+        category = "correctness",
+        level = "error",
+        summary = "an or selection that replaces an explicit false along with nil"
+    ),
+    Lint(
+        name = "snapshot-field-override",
+        code = "NUPP2522",
         category = "style",
         level = "warning",
         summary = "a save policy overrides what fields of a record save"

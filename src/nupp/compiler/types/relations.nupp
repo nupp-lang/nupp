@@ -2007,6 +2007,11 @@ local function check(a: Type, b: Type): boolean, string?
         if b.noYield and not a.noYield then
             return false, ("%s is not a %s (it may suspend)"):format(T.tostring(a), T.tostring(b))
         end
+        -- Needing `@unsafe` to call is the reverse: a slot that does not ask for it
+        -- would let a caller reach the function without writing `@unsafe`.
+        if a.unsafeCall and not b.unsafeCall then
+            return false, ("%s is not a %s (calling it requires @unsafe)"):format(T.tostring(a), T.tostring(b))
+        end
         -- Reproducibility is a guarantee on the same footing. A module member or an
         -- outlined closure satisfies an ordinary function slot; a local-only closure
         -- cannot satisfy a slot another Lua state must be able to reconstruct.
