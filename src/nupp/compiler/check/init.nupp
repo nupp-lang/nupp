@@ -3062,6 +3062,8 @@ export function check(
                 -- bounds in the ordinary lexical scope.
                 if S.field(view, decl, "generics") then
                     local typeParams, packParams, constParams, paramKinds = {}, {}, {}, {}
+                    local written = S.field(view, S.field(view, decl, "generics"), "defaults") or {}
+                    local paramDefaults = {}
                     for position, nameTok in ipairs(S.field(view, S.field(view, decl, "generics"), "names") or {}) do
                         local isPack = S.field(view, S.field(view, decl, "generics"), "packs")
                             and S.field(view, S.field(view, decl, "generics"), "packs")[position]
@@ -3081,9 +3083,13 @@ export function check(
                             typeParams[#typeParams + 1] = c.typevarAt(nameTok, "nominal")
                             paramKinds[position] = "type"
                         end
+                        -- `Later<T>` may leave out what the declaration defaults.
+                        if not isPack and written[position] then
+                            paramDefaults[position] = written[position]
+                        end
                     end
                     n.typeParams, n.packParams, n.constParams = typeParams, packParams, constParams
-                    n.paramKinds = paramKinds
+                    n.paramKinds, n.paramDefaults = paramKinds, paramDefaults
                 end
                 local visible: {[string]: string | false} = {}
                 for name, module in pairs(bound) do

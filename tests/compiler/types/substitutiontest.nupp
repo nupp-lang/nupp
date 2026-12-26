@@ -784,6 +784,36 @@ function M.aContainerElementFixesTheBinder(): nil
     clean(body .. "local either: integer | string = first(ints, \"none\")\nreturn either\n")
 end
 
+-- A function called above where it is written has the signature it writes, and the type
+-- it names is not checked yet. Leaving out a defaulted argument there named the
+-- declaration's own parameter, which no other use of the type matched.
+function M.aCallAboveADeclarationReadsTheTypesDefaults(): nil
+    clean(
+        [[
+module defaults
+export sealed interface List<T, const Layout: string = "packed">
+    @readonly count: integer
+    @readonly layout: Layout
+    @readonly first: T
+end
+local record Impl<T, const Kind: string> is List<T, Kind>
+    @readonly count: integer
+    @readonly layout: Kind
+    @readonly first: T
+end
+local function maker(): function(integer): List<number>
+    return function(count: integer): List<number>
+        return made(count)
+    end
+end
+export function made(count: integer): List<number>
+    return Impl(count = count, layout = "packed", first = 1.5) as List<number>
+end
+export const make = maker()
+]]
+    )
+end
+
 -- An application writes as many arguments as the declaration binds parameters. Left
 -- unchecked, a short one produced a type whose remaining parameters nothing had bound,
 -- which fits no value the program can build and surfaced only as a mismatch between
