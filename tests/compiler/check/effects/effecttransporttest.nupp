@@ -355,11 +355,10 @@ function M.overloadedNominalMethodsKeepTheRightGuarantee(): nil
     testAssert.eq(found[T.string].noYield, true, "the string overload keeps the quiet body's guarantee")
     testAssert.eq(found[T.integer].noYield, nil, "the integer overload keeps the yielding body's effect")
 
-    local reversed = source:gsub(
-        "        return text\n    end\n    function decode%(self, value",
-        "        coroutine.yield()\n        return text\n    end\n    function decode(self, value"
-    )
-        :gsub("        coroutine.yield%(%)\n        return tostring%(value%)", "        return tostring(value)")
+    -- The other overload yields instead, and says so.
+    local reversed = source:gsub("%) yields%(%) resumes%(%): string", "): string")
+        :gsub("text: string%): string\n", "text: string) yields() resumes(): string\n        coroutine.yield()\n")
+        :gsub("        coroutine.yield%(%)\n        return tostring", "        return tostring")
     local _, _, reversedExports = moduleTypeOf(reversed)
     assert(
         exports.nominalEffectFingerprint ~= reversedExports.nominalEffectFingerprint,
