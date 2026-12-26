@@ -202,6 +202,23 @@ function M.noObjectSitsWhereACallIsStaged(): nil
     accepted("the last slot, with no call", {ENTER, {"NEW.FRAME", slots - 1, 0, 1, 0}, {"Ret", 1}}, 1)
 end
 
+-- A handler's step reads every result as one pack, which only its protected
+-- call makes: given another value it raises, as a spread of one does.
+function M.aHandlersPackIsATable(): nil
+    needsTypedRuntime()
+    for _, value in ipairs({{"BOX.I", 2, 0}, {"Nil", 2}, {"BOX.F", 2, 0}} as Code) do
+        local ok, problem = pcall(conformance.runCode, {
+            ENTER,
+            {"KINT", 0, 4096},
+            {"KF64", 0, 0},
+            value,
+            {"XPHandle", 2, 1, 0},
+            {"Ret", 1}
+        })
+        test(not ok and tostring(problem):find("attempt to index", 1, true) ~= nil, tostring(problem))
+    end
+end
+
 -- An opcode with a value operand states a rule, and a rule names an opcode.
 function M.everyOpcodeHasARule(): nil
     local known: {[string]: boolean} = {}

@@ -2754,7 +2754,12 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         local failed = result == values.FALSE
         local problem = slots.readValue(frame, regs, status + 1)
         if wanted == 0 then
-            local pack = result & values.PAYLOAD
+            local pack = tableHeader(result)
+            if pack == 0ULL then
+                guesterrors.fault(ctx, guestscope.FAULT_INDEX, result, values.NIL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
             failed = tables.get(pack, values.TAG_INTEGER | 1ULL) == values.FALSE
             problem = tables.get(pack, values.TAG_INTEGER | 2ULL)
         end
