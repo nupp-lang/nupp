@@ -438,14 +438,19 @@ export function install(c: state.Checker): Ops
                 )
             end
         end
+        -- A list of this sweep's own: the walk's stands for the next one.
+        local judged: {any} = {}
+        for index, candidate in ipairs(candidates) do
+            judged[index] = candidate
+        end
         for _, region in ipairs(callbackRegions) do
             local found: {any} = {}
             callsWithin(region.body, found)
             for _, call in ipairs(found) do
-                candidates[#candidates + 1] = {call = call, code = "NUPP2702", where = region.where}
+                judged[#judged + 1] = {call = call, code = "NUPP2702", where = region.where}
             end
         end
-        for _, candidate in ipairs(candidates) do
+        for _, candidate in ipairs(judged) do
             local call = candidate.call
             local callee = field(view, call, "obj")
             local token = callee and (field(view, callee, "token") or field(view, callee, "name")) or nil
