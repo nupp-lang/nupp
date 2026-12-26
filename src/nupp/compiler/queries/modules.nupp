@@ -5,13 +5,8 @@ The check cache still decides what is checked and holds what checking found;
 these kinds account for it in the engine's terms, so a run's counts are the
 engine's, until per-declaration queries replace the module as the unit.
 
-- `source`, an input keyed by module name: the module's source hash.
-- `checkCache`, an input keyed by module name: `held` when the check cache
-  reused the module's record and `rechecked` when it checked the module again,
-  for whatever reason it had. A previous session is always restored as `held`.
-- `module`, keyed by module name: the module's interface hash. It reads the
-  module's `source` and `checkCache` and the `module` of each dependency this
-  run also asks for, so an equal interface stops invalidation there.
+The kinds are `kinds/source.nupp`, `kinds/checkcache.nupp` and
+`kinds/module.nupp`.
 
 The previous session is restored from the check cache's own records, each
 require cycle among them as one recursive group.
@@ -19,14 +14,11 @@ require cycle among them as one recursive group.
 module nupp.compiler.queries.modules
 
 const engine = require("nupp.compiler.queries.engine")
+const dispatch = require("nupp.compiler.queries.dispatch")
+const numbers = require("nupp.compiler.queries.kindnumbers")
+const {HELD, RECHECKED} = require("nupp.compiler.queries.kinds.checkcache")
 const {type Engine, type KindCount, type Request} = require("nupp.compiler.queries.engine")
-
---- What the check cache keeps about a module that these kinds read.
-export type ModuleState = {
-    sourceHash: string?,
-    interfaceHash: string?,
-    dependencies: {string}?
-}
+const {type ModuleState} = require("nupp.compiler.queries.kinds.module")
 
 --- One run, in the engine's terms.
 export record Account
@@ -43,11 +35,8 @@ export record Account
     reran: {[string]: boolean}
 end
 
-local HELD = "held"
-local RECHECKED = "rechecked"
-
-local function request(name: string, key: string): Request
-    return engine.Request(name = name, key = key)
+local function request(kind: integer, key: string): Request
+    return engine.Request(kind = kind, key = key)
 end
 
 local function sortedNames(states: {[string]: ModuleState}): {string}
@@ -117,54 +106,27 @@ local function cycles(states: {[string]: ModuleState}, names: {string}): {{strin
     return out
 end
 
-local function define(e: Engine, current: {[string]: ModuleState}, asked: {[string]: boolean}): nil
-    engine.define(e, engine.KindSpec(name = "source"))
-    engine.define(e, engine.KindSpec(name = "checkCache"))
-    engine.define(
-        e,
-        engine.KindSpec(
-            name = "module",
-            compute = function(q: any, name: string): any
-                const session = q as Engine
-                engine.get(session, "source", name)
-                engine.get(session, "checkCache", name)
-                const state = current[name]
-                for _, dep in ipairs(state and state.dependencies or {}) do
-                    if asked[dep] then
-                        engine.get(session, "module", dep)
-                    end
-                end
-
-                return state and state.interfaceHash or ""
-            end,
-            initial = function(name: string): any
-                return ""
-            end
-        )
-    )
-end
-
 local function restore(e: Engine, previous: {[string]: ModuleState}): nil
     const names = sortedNames(previous)
     for _, name in ipairs(names) do
         const state = assert(previous[name])
-        engine.restore(e, "source", name, state.sourceHash or "", {})
-        engine.restore(e, "checkCache", name, HELD, {})
+        engine.restore(e, numbers.SOURCE, name, state.sourceHash or "", {})
+        engine.restore(e, numbers.CHECKCACHE, name, HELD, {})
     end
     for _, name in ipairs(names) do
         const state = assert(previous[name])
-        const reads: {Request} = {request("source", name), request("checkCache", name)}
+        const reads: {Request} = {request(numbers.SOURCE, name), request(numbers.CHECKCACHE, name)}
         for _, dep in ipairs(state.dependencies or {}) do
             if previous[dep] ~= nil then
-                reads[#reads + 1] = request("module", dep)
+                reads[#reads + 1] = request(numbers.MODULE, dep)
             end
         end
-        engine.restore(e, "module", name, state.interfaceHash or "", reads)
+        engine.restore(e, numbers.MODULE, name, state.interfaceHash or "", reads)
     end
     for _, members in ipairs(cycles(previous, names)) do
         const group: {Request} = {}
         for _, name in ipairs(members) do
-            group[#group + 1] = request("module", name)
+            group[#group + 1] = request(numbers.MODULE, name)
         end
         engine.restoreGroup(e, group)
     end
@@ -183,22 +145,21 @@ export function account(
     for _, name in ipairs(order) do
         asked[name] = true
     end
-    const e = engine.new()
-    define(e, current, asked)
+    const e = engine.new(dispatch.KINDS, {current = current, asked = asked})
     restore(e, previous)
     const since = engine.revision(e)
     for _, name in ipairs(order) do
         const state = current[name]
-        engine.setInput(e, "source", name, state and state.sourceHash or "")
-        engine.setInput(e, "checkCache", name, rechecked[name] and RECHECKED or HELD)
+        engine.setInput(e, numbers.SOURCE, name, state and state.sourceHash or "")
+        engine.setInput(e, numbers.CHECKCACHE, name, rechecked[name] and RECHECKED or HELD)
     end
     for _, name in ipairs(order) do
-        engine.get(e, "module", name)
+        engine.get(e, numbers.MODULE, name)
     end
     const reran: {[string]: boolean} = {}
     local compiled: integer, reused: integer = 0, 0
     for _, name in ipairs(order) do
-        if engine.reran(e, "module", name, since) then
+        if engine.reran(e, numbers.MODULE, name, since) then
             reran[name] = true
             compiled = compiled + 1
         else

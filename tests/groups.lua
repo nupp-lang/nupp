@@ -339,6 +339,7 @@ end
 
 -- The query engine the incremental core is built on (nupp.compiler.queries).
 scopes.queryenginetest = "unit"
+scopes.querykindstest = "unit"
 
 -- Independent packages retain the original suite obligations.
 scopes.derivemanifesttest = "component"
