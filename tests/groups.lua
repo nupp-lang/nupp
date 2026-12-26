@@ -341,6 +341,7 @@ end
 scopes.queryenginetest = "unit"
 scopes.querykindstest = "unit"
 scopes.mappedfiletest = "unit"
+scopes.bodyrecordstest = "component"
 
 -- Independent packages retain the original suite obligations.
 scopes.derivemanifesttest = "component"
