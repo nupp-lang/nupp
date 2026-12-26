@@ -1169,6 +1169,21 @@ export function install(c: state.Checker): state.StatHandlers
             and not (rets and rets[1] and S.kind(view, rets[1]) == "tborrows")
     end
 
+    -- Whether a body is one other modules call: a function the module exports, or one
+    -- of a type it does.
+    local function published(by: any): boolean
+        if type(by) ~= "table" then
+            return by == true
+        end
+        for _, t in pairs(c.moduleExports.types) do
+            if t == by then
+                return true
+            end
+        end
+
+        return false
+    end
+
     c.checkFuncbody = function(body, selfType)
         local savedBlockYields = c.blockYieldStack
         c.blockYieldStack = {}
@@ -1928,7 +1943,7 @@ export function install(c: state.Checker): state.StatHandlers
         end
         if not yieldPack and #protocolContext.yieldPacks > 0 then
             yieldPack = T.packUnion(protocolContext.yieldPacks)
-            if body.publishesSignature then
+            if published(body.publishedBy) then
                 -- Its callers are checked against what is written here, whether or not
                 -- this body has been checked yet, so what it yields is not the body's
                 -- to add.
@@ -2122,8 +2137,6 @@ export function install(c: state.Checker): state.StatHandlers
     -- to publish a method before its own statement is reached, so two methods may call
     -- each other.
     c.signatureOf = function(body, selfType)
-        -- Callers read this one, so the body is held to it.
-        body.publishesSignature = true
         local params, modes, paramNames = {}, {}, {}
         local inferredModes, declaredModes = inferredParameterModes(body or {})
         local scopedCandidates = scopedCallbackParameters(body or {}, false)
@@ -2381,7 +2394,7 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         local diagnosticsBefore = #c.diags
-        body.publishesSignature = stat.exported == true
+        body.publishedBy = stat.exported == true
         local ft = c.checkFuncbody(body)
         local checkedBody: any = body
         local borrowed = checkedBody.borrowCaptures or {}
@@ -2526,7 +2539,7 @@ export function install(c: state.Checker): state.StatHandlers
             c.nosuspend.region({body = (body as cst.Funcbody).body})
             c.noSuspendDepth = c.noSuspendDepth + 1
         end
-        body.publishesSignature = stat.exported == true or owner ~= nil or ownerKey == c.moduleLocal
+        body.publishedBy = owner or stat.exported == true or ownerKey == c.moduleLocal
         local ft = c.checkFuncbody(body, selfType)
         if noSuspendContract then
             c.noSuspendDepth = c.noSuspendDepth - 1

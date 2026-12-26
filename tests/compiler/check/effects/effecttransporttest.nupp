@@ -259,7 +259,7 @@ function M.nominalMethodsCarryTheirOwnGuarantees(): nil
                 "end",
                 "function M.Thing:quiet(): nil",
                 "end",
-                "function M.Thing:waits(): nil",
+                "function M.Thing:waits() yields() resumes(): nil",
                 "    coroutine.yield()",
                 "end",
                 "function M.plain(): nil",
@@ -284,10 +284,10 @@ function M.forwardModuleCallsCarryTheirCalleeEffect(): nil
         table.concat(
             {
                 "local M = {}",
-                "function M.waits(): nil",
+                "function M.waits() yields() resumes(): nil",
                 "    M.later()",
                 "end",
-                "function M.later(): nil",
+                "function M.later() yields() resumes(): nil",
                 "    coroutine.yield()",
                 "end",
                 "return M",
@@ -309,7 +309,7 @@ function M.inlineNominalMethodsCarryTheirOwnGuarantees(): nil
                 "    n: integer",
                 "    function quiet(self): nil",
                 "    end",
-                "    function waits(self): nil",
+                "    function waits(self) yields() resumes(): nil",
                 "        coroutine.yield()",
                 "    end",
                 "end",
@@ -332,7 +332,7 @@ function M.overloadedNominalMethodsKeepTheRightGuarantee(): nil
             "    function decode(self, text: string): string",
             "        return text",
             "    end",
-            "    function decode(self, value: integer): string",
+            "    function decode(self, value: integer) yields() resumes(): string",
             "        coroutine.yield()",
             "        return tostring(value)",
             "    end",
@@ -655,6 +655,16 @@ function M.aPublishedYieldThroughALocalFunctionIsReportedOnce(): nil
             "local function g(): nil\n    coroutine.yield(\"x\")\nend\n" .. "export function f(): nil\n    g()\nend\n"
         ),
         "NUPP2160"
+    )
+end
+
+function M.aMethodOfAnUnexportedRecordHasItsYieldInferred(): nil
+    testAssert.eq(
+        codes(
+            "local record R\n    x: integer\n    function f(self): nil\n"
+            .. "        coroutine.yield(self.x)\n    end\nend\nlocal _ = R(x = 1)\n"
+        ),
+        ""
     )
 end
 
