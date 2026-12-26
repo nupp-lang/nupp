@@ -81,7 +81,8 @@ conformance.case("typed-bytecode#typed-opcodes", "GETUPVAL.V reads what the runn
     local code: Code = {ENTER, {"GETUPVAL.V", 2, 0}, {"GETCELL.V", 3, 2}, {"Ret", 3}}
     local held: any = conformance.runCode(code, "return {body = " .. BODY .. ", captured = captured as table}\n")
     test.eq(held.body(7), held.captured)
-    refused({ENTER, {"GETUPVAL.V", 2, 1}, {"Ret", 2}}, "a capture the closure lacks")
+    -- The carrier with a record captures its type too.
+    refused({ENTER, {"GETUPVAL.V", 2, 2}, {"Ret", 2}}, "a capture the closure lacks")
     refused({ENTER, {"GETUPVAL.V", 2, -1}, {"Ret", 2}}, "a negative capture")
 end)
 
@@ -160,6 +161,8 @@ conformance.case(
             })
             raises(body, failing, "from the metamethod")
         end
+        refused({ENTER, {"GETKEY.V", 2, 1, 0}, {"Ret", 2}}, "a type read as a field's name")
+        refused({ENTER, {"GETKEY.V", 2, 1, 99}, {"Ret", 2}}, "a name past the pool")
     end
 )
 
@@ -186,6 +189,8 @@ conformance.case(
             test.eq(legacy.rawget(called, conformance.NAME), nil, name)
             raises(body, nil, "attempt to index")
         end
+        refused({ENTER, {"SETKEY.V", 1, 1, 0}, {"Ret", 1}}, "a type written as a field's name")
+        refused({ENTER, {"SETKEY.V", 1, 1, 99}, {"Ret", 1}}, "a name past the pool")
         -- A key that is no field's name.
         raises(bodyOf({ENTER, {"KV", 2, 0}, {"SETIDX.V", 1, 2, 1}, {"Ret", 1}}), {}, "index is nil")
     end
