@@ -74,6 +74,99 @@ return fib(20)
     )
 end
 
+-- One body answers typed calls and every way today's calls enter it.
+function M.typedCallsAndTodaysShareABody(): nil
+    same(
+        [[
+local scale: integer = 3
+local function mixed(name: string, n: integer, other: string, x: float64, m: integer): float64
+    if n == 0 then
+        error("stopped " .. name .. other)
+    end
+    return x * (n - m) + scale
+end
+
+local function label(name: string, n: integer): string
+    local doubled = n * 2
+    return name .. doubled
+end
+
+local function direct(k: integer): string
+    local total: float64 = 0.0
+    for i = 1, k do
+        total = total + mixed("a", i, "b", 0.5, i - 2)
+    end
+    return tostring(total) .. label("x", k + 1)
+end
+
+local value: any = mixed
+local ok, answer = pcall(value, "a", 4, "b", 2.0, 1)
+local bad, why = pcall(value, "a", 0, "b", 2.0, 1)
+local resumed, fromThread = coroutine.resume(coroutine.create(value), "a", 5, "b", 1.5, 1)
+return table.concat(
+    {direct(4), tostring(ok), tostring(answer), tostring(bad), tostring(why):match("stopped.*"), tostring(resumed), tostring(fromThread)},
+    " "
+)
+]],
+        "16.0x10 true 9.0 false stopped ab true 9.0"
+    )
+end
+
+function M.anErrorCrossesTypedCalls(): nil
+    same(
+        [[
+local function down(n: integer): integer
+    if n == 0 then
+        error("bottom")
+    end
+    return down(n - 1) + 1
+end
+
+local ok, why = pcall(function(): integer
+    return down(50)
+end)
+return tostring(ok) .. " " .. tostring(why):match("bottom")
+]],
+        "false bottom"
+    )
+end
+
+function M.typedRecursionOverflowsAsTodays(): nil
+    same(
+        [[
+local function forever(n: integer): integer
+    return forever(n + 1) + 1
+end
+
+local ok, why = pcall(function(): integer
+    return forever(0)
+end)
+return tostring(ok) .. " " .. tostring(tostring(why):match("stack overflow"))
+]],
+        "false stack overflow"
+    )
+end
+
+function M.aCoroutineYieldsUnderTypedCalls(): nil
+    same(
+        [[
+local function pause(n: integer): integer
+    local got: any = coroutine.yield(n * 2)
+    return n + (got as integer)
+end
+
+local thread = coroutine.create(function(): integer
+    return pause(20) + pause(1)
+end)
+local _, first = coroutine.resume(thread)
+local _, second = coroutine.resume(thread, 5)
+local _, last = coroutine.resume(thread, 7)
+return tostring(first) .. " " .. tostring(second) .. " " .. tostring(last)
+]],
+        "40 2 33"
+    )
+end
+
 -- What the compiler folds keeps the 32 bits the operation keeps when it runs.
 function M.foldedFixedWidthArithmeticKeepsItsWidth(): nil
     same(
