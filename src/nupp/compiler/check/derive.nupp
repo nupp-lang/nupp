@@ -21,6 +21,7 @@ local comptime = require(
 ) as {evaluateDeriveProvider: function(any, any, any, any, string?): (any, any)}
 local standardSurface = require("nupp.compiler.standardsurface")
 local state = require("nupp.compiler.check.state")
+local hostOs: any = rawget(_G, "os")
 local clock = hostOs and hostOs.clock or function(): number
     return 0
 end
