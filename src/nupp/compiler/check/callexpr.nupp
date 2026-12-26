@@ -1228,7 +1228,7 @@ export function install(c: state.Checker): state.ExprHandlers
             local globals = c.env and c.env.globals or nil
             local library = globals and globals.math or nil
             if library ~= nil and c.lookupEntry("math") == library then
-                local vector = rawType(c.infer(argExprs[1]))
+                local vector = rawType(repeated.peek(c, argExprs[1]))
                 if floatingVector(vector) then
                     (node as any).simdMath = memberName
                     return vector
@@ -1508,7 +1508,7 @@ export function install(c: state.Checker): state.ExprHandlers
             and c.env.globals[calleeName]
             or nil
         if collectionGlobal and c.lookupEntry(calleeName) == collectionGlobal and #argExprs == 1 then
-            local at = knownAts and knownAts[1] or c.infer(argExprs[1])
+            local at = knownAts and knownAts[1] or repeated.peek(c, argExprs[1])
             local raw = rawType(at)
             if raw.tag == "const" then
                 knownAts = {syntaxview.read(c.view, raw, "inner")}
@@ -1528,7 +1528,7 @@ export function install(c: state.Checker): state.ExprHandlers
             and apiidentity.canonical(selectedExport.module) == "simd"
             and selectedExport.member:match("^horizontal%.") ~= nil
         then
-            local vector = argExprs[1] and rawType(c.infer(argExprs[1])) or nil
+            local vector = argExprs[1] and rawType(argExprs[1].inferredType or c.infer(argExprs[1])) or nil
             local nominal: T.Nominal? = nil
             if vector and vector.tag == "nominal" then
                 nominal = vector

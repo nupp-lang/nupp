@@ -112,6 +112,7 @@ function M.anExpressionMovesAnOwnerOnce(): nil
         "print((\"%s\"):format(take(item)))",
         "print(string.format(\"%d %s\", 1, take(item)))",
         "table.sort(items(take(item)))",
+        "print(math.floor(take(item)))",
         "for _, x in ipairs(items(take(item))) do print(x) end",
         "for x in each(take(item)) do print(x) end",
         "local made: List<integer> = {take(item)}\nprint(made[1])",
