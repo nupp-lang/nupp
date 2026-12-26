@@ -50,7 +50,8 @@ Arm64 was the owned backend's first target
 ([E1](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e1-arm64-encoding-and-execution))
 and x86-64 its second
 ([E4](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e4-x86-64)).
-Both live in `src/nupp/compiler/s0/`:
+Both lived in `src/nupp/compiler/s0/`, which `arm64-directory` split into
+[the directories below](#layout):
 
 | Part | Arm64 | x86-64 | Shared |
 | --- | --- | --- | --- |
@@ -61,15 +62,15 @@ Both live in `src/nupp/compiler/s0/`:
 | Allocation | | | `allocate.nupp`, `allocationcheck.nupp` |
 | Lowering and machine IR | | | `nativegraph.nupp`, `ir.nupp`, `reader.nupp`, `literal.nupp`, `oracle.nupp`, `link.nupp` |
 
-There is no record. `pe/graphstage.nupp` branches on `forX64`, calling
+There was no record. `pe/graphstage.nupp` branched on `forX64`, calling
 `x64select.allocateRegisters` and `x64select.run` on one side and
-`allocate.run(…, select.target())` and `select.run` on the other, and places
+`allocate.run(…, select.target())` and `select.run` on the other, and placed
 code with `x64.place` or arm64 `BL` veneers. `core/x64runtime.nupp`,
 `core/armruntime.nupp` and their neighbours require target modules directly.
 
 [`docs/evidence/backend-quality/`](../../../docs/evidence/backend-quality/README.md)
 records both targets against Clang 23.1.1 at `-O2` through the C rendering
-in `tests/compiler/pe/graphc.lua`, and `BACKEND_CLANG_VERSION` in
+in `src/nupp/core/stencils/render.nupp`, and `BACKEND_CLANG_VERSION` in
 `scripts/toolchain.pins` pins the version.
 
 ### The record
@@ -101,8 +102,9 @@ placed by the bridge or the image loader.
 | `src/nupp/compiler/backend/arm64/` | The arm64 target, selection split by operation family into files under a thousand lines, the encoder and veneer placement |
 | `src/nupp/compiler/backend/x64/` | The x86-64 target, selection, scalar and conversion forms, the encoder and the System V and Win64 C boundaries |
 
-`src/nupp/compiler/s0/` is removed once both have moved. Callers in `pe/` and
-`core/` reach a target only through the list.
+`src/nupp/compiler/s0/` is gone. Callers in `pe/` reach a target only through
+the list. Those in `core/`, such as `core/link.nupp` and `core/x64runtime.nupp`,
+still require target modules until `arm64-x64-moved`.
 
 ### Selection and the handler call
 
@@ -148,9 +150,10 @@ gate fixtures' hot functions once tier 2 builds them.
 - **A target-independent selector with per-target patterns.** Each target's
   machine-level work (immediates, fused compares, addressing) is where its
   speed comes from, and a shared matcher would carry both targets' cases.
-- **Moving the backends while the stencil tier still changes them.** The
-  stencil tier lowers handlers through these modules, so this spec starts once
-  it has landed.
+- **Waiting for the stencil tier before moving the backends.** The stencil tier
+  copies code the C compiler built and lowers nothing through these modules, so
+  the record and the directories landed before it. The tasks from
+  `arm64-x64-moved` on still wait.
 
 <!-- task-graph -->
 ```mermaid
@@ -184,9 +187,9 @@ graph TD
 - [ ] `arm64-record` Put both backends behind the `Backend` record (**PHASE**)
   - [ ] `arm64-stencils-landed` Wait for stencil-tier on main (**MANUAL**)
     - `specs/done/compiler/stencil-tier.md` exists on `main`.
-  - [ ] `arm64-backend-record` Define the `Backend` record and the backend list (R1)
+  - [x] `arm64-backend-record` Define the `Backend` record and the backend list (R1)
     - `src/nupp/compiler/backend/backend.nupp` declares the record's six fields and `list.nupp` lists the backends the build includes as a constant, and an in-process test lowers one graph through each listed backend by the record alone.
-  - [ ] `arm64-directory` Move the arm64 backend into its own directory (R1, R2)
+  - [x] `arm64-directory` Move the arm64 backend into its own directory (R1, R2)
     - `src/nupp/compiler/backend/arm64/` implements the record with no file over a thousand lines, the shared modules are in `src/nupp/compiler/backend/`, and `s0arm64test`, `s0selectiontest` and `nativegraphcontracttest` pass with the assembler cases' golden data unchanged.
   - [ ] `arm64-x64-moved` Move the x86-64 backend onto the same record (R2, R4)
     - `src/nupp/compiler/backend/x64/` implements the record, every x86-64 golden encoding and the System V and Win64 boundary tests pass byte for byte, `src/nupp/compiler/s0/` is gone, and no module outside `src/nupp/compiler/backend/` requires a target's modules.

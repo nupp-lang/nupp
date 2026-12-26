@@ -185,7 +185,7 @@ end
 
 -- base-passes: it tests the differential's own order, which lives in tests/
 function M.theCapRunsTouchedAreasFirstAndListsWhatItDidNotReach()
-    test.eq(next(differential.touched({"src/nupp/compiler/s0/nativegraph.nupp"})), "graphstage")
+    test.eq(next(differential.touched({"src/nupp/compiler/backend/nativegraph.nupp"})), "graphstage")
     local touched = differential.touched({"src/nupp/compiler/vm/taggedprofile.nupp", "docs/x.md"})
     test(touched.chunk and touched.module and not touched.graphstage)
     local all = fakes({"graphstage:a:1", "graphstage:a:2", "chunk:x", "module:y", "graphstage:a:3"})

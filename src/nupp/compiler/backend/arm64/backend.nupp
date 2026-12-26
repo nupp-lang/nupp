@@ -1,0 +1,68 @@
+-- The arm64 backend's record.
+module nupp.compiler.backend.arm64.backend
+
+const {type Backend, type Call, type Code, type Convention, type Options} = require("nupp.compiler.backend.backend")
+const allocate = require("nupp.compiler.backend.allocate")
+const ir = require("nupp.compiler.backend.ir")
+const placing = require("nupp.compiler.backend.arm64.place")
+const select = require("nupp.compiler.backend.arm64.select")
+const target = require("nupp.compiler.backend.arm64.target")
+
+const NAME = "aarch64"
+
+-- The three platforms agree on these. They differ in where a variadic
+-- argument goes, which selection decides (state.abi).
+local convention: Convention = {
+    integerArguments = target.cIntegerArguments,
+    floatArguments = target.cFloatArguments,
+    integerPreserved = target.cIntegerPreserved,
+    floatPreserved = target.cFloatPreserved
+}
+
+local function allocatorTarget(_: Options): allocate.Target
+    return target.allocator()
+end
+
+local function allocateRegisters(f: ir.Function, options: Options): allocate.Allocation
+    return allocate.run(f, allocatorTarget(options))
+end
+
+local function encode(f: ir.Function, allocation: allocate.Allocation, options: Options): Code
+    local code = select.run(f, allocation, options.eagerCallSaves == true)
+    local calls: {Call} = {}
+    for i, kind in ipairs(code.fixupKind) do
+        assert(kind == select.BL26, "arm64: a relocation other than a call")
+        calls[i] = {word = code.fixupWord[i], name = code.fixupName[i]}
+    end
+
+    return {machine = NAME, words = code.words, calls = calls, frameBytes = code.frameBytes}
+end
+
+export const backend: Backend = {
+    target = {
+        name = NAME,
+        triples = {"aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc"},
+        pointerBytes = 8,
+        vectorBytes = 16,
+        features = {}
+    },
+    registers = {
+        integers = target.integerRegisters,
+        floats = target.floatRegisters,
+        context = target.CONTEXT + 1,
+        frame = target.FRAME + 1,
+        dispatch = target.DISPATCH + 1,
+        image = target.IMAGE + 1,
+        spill = target.SPILL + 1,
+        preserved = target.internalIntegerPreserved,
+        conventions = {
+            ["aarch64-apple-darwin"] = convention,
+            ["aarch64-unknown-linux-gnu"] = convention,
+            ["aarch64-pc-windows-msvc"] = convention
+        }
+    },
+    select = select.families,
+    allocate = {target = allocatorTarget, run = allocateRegisters},
+    encode = {run = encode},
+    write = {place = placing.place, extent = placing.extent}
+}

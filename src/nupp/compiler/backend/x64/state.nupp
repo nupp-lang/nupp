@@ -1,0 +1,310 @@
+module nupp.compiler.backend.x64.state
+
+--[[
+What selecting one function on x86-64 keeps as it goes, and the operations every
+family of instructions selects through.
+]]
+
+const allocate = require("nupp.compiler.backend.allocate")
+const ir = require("nupp.compiler.backend.ir")
+const abi = require("nupp.compiler.backend.x64.abi")
+const encoding = require("nupp.compiler.backend.x64.encode")
+const code = require("nupp.compiler.backend.x64.code")
+const scalar = require("nupp.compiler.backend.x64.scalar")
+const target = require("nupp.compiler.backend.x64.target")
+
+const RETURN_ADDRESS = 0
+const FIRST_ARGUMENT = 16
+const WORD = 8
+const RAX = target.RAX
+const RDX = target.RDX
+const ARENA = target.ARENA
+const JUMP = "\xe9"
+const JE = "\x0f\x84"
+const JNE = "\x0f\x85"
+const SIGNED_DWORD_LIMIT = 1 << 31
+
+const OP_ICONST: 1 = ir.OP_ICONST as 1
+const OP_IADD: 3 = ir.OP_IADD as 3
+const OP_ISUB: 4 = ir.OP_ISUB as 4
+const OP_ICMP: 20 = ir.OP_ICMP as 20
+const OP_RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
+const OP_RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
+
+--- One selected function.
+export type Result = {
+    bytes: string,
+    calls: {code.Relocation},
+    frameBytes: integer
+}
+
+--- The selection of one function `f` under allocation `a`, into `b`.
+export type State = {
+    f: ir.Function,
+    a: allocate.Allocation,
+    b: code.Buffer,
+
+    --- Whether C calls follow System V, rather than Win64.
+    systemV: boolean,
+    registers: allocate.Target,
+
+    --- Where the function's own arguments arrive, and in the arena frame:
+    --- the spill slots, the explicit stack slots, the preserved registers
+    --- (by allocator ID), a tail call's staged arguments and the frame's end.
+    incoming: abi.Arguments,
+    spill: integer,
+    slots: {integer},
+    saved: {[integer]: integer},
+    tailStage: integer,
+    frame: integer,
+
+    --- How many times each value is read, and the literal an instruction
+    --- encodes in place of its second operand.
+    uses: {[integer]: integer},
+    immediates: {[integer]: integer},
+    nextLabel: integer,
+    moveWorkspace: any,
+    block: Block,
+    instruction: Instruction
+}
+
+--- How the block being selected ends: the block after it, and whether its
+--- branch reads the flags of a comparison (at `compareAt`) or of the subtract
+--- before that. `taken` and `missed` are the branch opcodes.
+export type Block = {
+    next: integer,
+    compareAt: integer,
+    fused: boolean,
+    arithmeticFlags: boolean,
+    taken: string,
+    missed: string
+}
+
+--- One instruction as its family's selection function takes it.
+export type Instruction = {
+    at: integer,
+    op: integer,
+    aux: integer,
+    kind: integer,
+    imm: integer,
+    result: integer,
+    first: integer,
+    n: integer,
+
+    --- The widths of its result, of its first operand, and of its arithmetic.
+    bits: integer,
+    srcKind: integer,
+    srcBits: integer,
+    mathWidth: integer,
+
+    --- The registers of its first two operands, the literal in place of the
+    --- second, and the register its result is left in.
+    x: integer,
+    y: integer,
+    immediate: integer?,
+    dst: integer
+}
+
+--- `bytes` up to the next multiple of `boundary`.
+export function align(bytes: integer, boundary: integer): integer
+    return (bytes + boundary - 1) & -boundary
+end
+
+--- The width of a value of `kind`; a boolean-like kind 0 is a word.
+export function bitsOf(kind: integer): integer
+    return kind == 0 and 64 or ir.isVector(kind) and 128 or scalar.width(kind)
+end
+
+--- The register result `index` of `kind` is returned in.
+export function resultRegister(kind: integer, index: integer): integer
+    return ir.isFloat(kind) and 65 or (index == 1 and RAX + 1 or RDX + 1)
+end
+
+--- The state selection of `f` starts from: its arena frame laid out, its
+--- preserved registers stored and its literals folded.
+export function new(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): State
+    assert(f.signature.convention == ir.INTERNAL and f.signature.fixed == nil, "x64: expected internal entry")
+    local registers = target.allocator(systemV)
+    local a = allocation or allocate.run(f, registers)
+    local b = code.new()
+    local incoming = abi.arguments(f.signature.params, true)
+    local spill = FIRST_ARGUMENT + incoming.stackBytes
+    local cursor = spill + a.spillSlots * WORD
+    local slots: {integer} = {}
+    for slot, bytes in ipairs(f.stackBytes) do
+        assert(f.stackAlign[slot] <= 16, "x64: unsupported arena alignment")
+        cursor = align(cursor, f.stackAlign[slot])
+        slots[slot], cursor = cursor, cursor + bytes
+    end
+    local saved: {integer} = {}
+    if f.chained ~= true then
+        for _, location in ipairs(a.location) do
+            if registers.preservedInternal[location] == true then
+                saved[location] = 0
+            end
+        end
+        for _, location in ipairs(target.integerPreserved) do
+            if saved[location] ~= nil then
+                saved[location], cursor = cursor, cursor + WORD
+                scalar.store(b, target.register(location), ARENA, saved[location], ir.I64, 0)
+            end
+        end
+    end
+    local tailStage = cursor
+    for at, op in ipairs(f.op) do
+        if op == OP_RETURN_CALL or op == OP_RETURN_CALL_INDIRECT then
+            local index = op == OP_RETURN_CALL and f.importSignatures[f.aux[at]] or f.aux[at]
+            local signature = f.signatures[index]
+            if signature.convention == ir.INTERNAL then
+                local outgoing = abi.arguments(signature.params, true)
+                cursor = math.max(cursor, tailStage + outgoing.stackBytes)
+            end
+        end
+    end
+    local frame = align(cursor, 16)
+    assert(frame < 1 << 31, "x64: arena frame outside displacement range")
+    local nextLabel = #f.blockStart
+    local moveWorkspace = allocate.workspace()
+    local uses: {[integer]: integer} = {}
+    for _, value in ipairs(f.args) do
+        uses[value] = (uses[value] or 0) + 1
+    end
+    for _, value in ipairs(f.edgeArgs) do
+        uses[value] = (uses[value] or 0) + 1
+    end
+    local immediates: {[integer]: integer} = {}
+    for at, op in ipairs(f.op) do
+        if op == OP_IADD or op == OP_ISUB or op == OP_ICMP then
+            local first = f.firstArg[at]
+            local left, right = f.args[first], f.args[first + 1]
+            local definition = f.definitions[right]
+            if f.valueKinds[left] == ir.I64 and f.op[definition] == OP_ICONST then
+                local value = f.imm[definition]
+                if value >= -SIGNED_DWORD_LIMIT and value < SIGNED_DWORD_LIMIT then
+                    immediates[at] = value
+                    uses[right] = (assert(uses[right])) - 1
+                end
+            end
+        end
+    end
+
+    return {
+        f = f,
+        a = a,
+        b = b,
+        systemV = systemV,
+        registers = registers,
+        incoming = incoming,
+        spill = spill,
+        slots = slots,
+        saved = saved,
+        tailStage = tailStage,
+        frame = frame,
+        uses = uses,
+        immediates = immediates,
+        nextLabel = nextLabel,
+        moveWorkspace = moveWorkspace,
+        block = {next = 0, compareAt = 0, fused = false, arithmeticFlags = false, taken = JNE, missed = JE},
+        instruction = {
+            at = 0,
+            op = 0,
+            aux = 0,
+            kind = 0,
+            imm = 0,
+            result = 0,
+            first = 0,
+            n = 0,
+            bits = 0,
+            srcKind = 0,
+            srcBits = 0,
+            mathWidth = 0,
+            x = 0,
+            y = 0,
+            immediate = nil,
+            dst = 0
+        }
+    }
+end
+
+--- A new label.
+export function label(s: State): integer
+    s.nextLabel = s.nextLabel + 1
+    return s.nextLabel
+end
+
+export function emit(s: State, bytes: string): nil
+    code.write(s.b, bytes)
+end
+
+--- The register `value` is in, loaded into a temporary when it is spilled.
+export function read(s: State, value: integer, integerTemp: integer, floatTemp: integer): integer
+    local f = s.f
+    local a = s.a
+    local b = s.b
+    local kind = f.valueKinds[value]
+
+    return scalar.read(b, a.location[value], kind, ir.floatBank(kind) and floatTemp or integerTemp, s.spill)
+end
+
+--- Leaves `value`, which is in `src`, where the allocator put it.
+export function write(s: State, value: integer, src: integer): nil
+    local f = s.f
+    local a = s.a
+    local b = s.b
+    scalar.write(b, src, a.location[value], f.valueKinds[value], s.spill)
+end
+
+export function copy(s: State, src: integer, dst: integer, kind: integer): nil
+    local b = s.b
+    if src ~= dst then
+        scalar.copy(b, src, dst, kind, s.spill)
+    end
+end
+
+--- Moves values in parallel, given by their locations.
+export function move(s: State, sources: {integer}, destinations: {integer}, kinds: {integer}): nil
+    local a = s.a
+    local first = #a.moveSource + 1
+    allocate.parallel(sources, destinations, kinds, s.registers, a, s.moveWorkspace)
+    for i = first, #a.moveSource do
+        copy(s, a.moveSource[i], a.moveTarget[i], a.moveKind[i])
+    end
+    for i = #a.moveSource, first, -1 do
+        a.moveSource[i], a.moveTarget[i], a.moveKind[i], a.moveLiteral[i] = nil, nil, nil, nil
+    end
+end
+
+--- Loads the preserved registers this function stored.
+export function restore(s: State): nil
+    local b = s.b
+    for _, location in ipairs(target.integerPreserved) do
+        local offset = s.saved[location]
+        if offset ~= nil then
+            scalar.load(b, target.register(location), ARENA, offset, ir.I64, 0, false)
+        end
+    end
+end
+
+--- Returns to the internal caller.
+export function resume(s: State): nil
+    restore(s)
+    emit(s, encoding.memory(32, "\xff", 4, ARENA, RETURN_ADDRESS))
+end
+
+--- Edge `e`'s moves, then a branch unless its block comes next.
+export function edge(s: State, e: integer, fallthrough: integer): nil
+    local f = s.f
+    local a = s.a
+    local b = s.b
+    local first = a.firstMove[e]
+    for i = first, first + a.nmoves[e] - 1 do
+        copy(s, a.moveSource[i], a.moveTarget[i], a.moveKind[i])
+    end
+    if f.edgeTarget[e] ~= fallthrough then
+        code.branch(b, JUMP, f.edgeTarget[e])
+    end
+end
+
+export function testRegister(s: State, reg: integer): nil
+    emit(s, encoding.registers(64, "\x85", reg, reg))
+end

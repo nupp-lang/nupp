@@ -1,0 +1,119 @@
+--[[
+What the compiler knows of one processor. Code past the machine IR
+(nupp.compiler.backend.ir) reaches a processor through its record, and the
+records a build includes are in nupp.compiler.backend.list.
+]]
+module nupp.compiler.backend.backend
+
+const allocate = require("nupp.compiler.backend.allocate")
+const ir = require("nupp.compiler.backend.ir")
+
+--- What a compile chooses for itself.
+export type Options = {
+    --- The code runs on Windows, whose C convention may be its own.
+    windows: boolean?,
+
+    --- Store a value a call would clobber where it is defined, so that its
+    --- slot is current on every path to the call.
+    eagerCallSaves: boolean?
+}
+
+--- The processor, as a caller names it.
+export type Target = {
+    name: string,
+    triples: {string},
+    pointerBytes: integer,
+
+    --- The widest vector an operation holds.
+    vectorBytes: integer,
+
+    --- The instruction set extensions selection may use, past those every
+    --- processor it serves has.
+    features: {string}
+}
+
+--- Where one C convention passes arguments, and what a call preserves, as
+--- allocator IDs.
+export type Convention = {
+    integerArguments: {integer},
+    floatArguments: {integer},
+    integerPreserved: {integer},
+    floatPreserved: {integer}
+}
+
+--- The registers, as allocator IDs: a general register's number plus 1, a
+--- float register's plus 65.
+export type Registers = {
+    integers: {integer},
+    floats: {integer},
+
+    --- What Nupp code keeps in one register throughout. A processor that
+    --- reaches one of them through another has 0 for it.
+    context: integer,
+    frame: integer,
+    dispatch: integer,
+    image: integer,
+    spill: integer,
+
+    --- What a Nupp function leaves as it found it.
+    preserved: {integer},
+
+    --- The C conventions, by the triple they are of.
+    conventions: {[string]: Convention}
+}
+
+--- Selects one instruction of a family (nupp.compiler.backend.family), given
+--- the backend's own state of the selection and the instruction.
+export type Family = function(state: any, instruction: any): nil
+
+--- Which allocator runs, and what it is told of the processor.
+export type Allocate = {
+    target: function(options: Options): allocate.Target,
+    run: function(f: ir.Function, options: Options): allocate.Allocation
+}
+
+--- A call left for `Write.place` to bind: where, in the backend's own units,
+--- and the function it reaches.
+export type Call = {
+    name: string,
+    word: integer?,
+    offset: integer?
+}
+
+--- One function's machine code: `words` where instructions are words, and
+--- `bytes` where they are not.
+export type Code = {
+    machine: string,
+    words: {integer}?,
+    bytes: string?,
+    calls: {Call},
+
+    --- The arena frame the code spills in.
+    frameBytes: integer
+}
+
+export type Encode = {run: function(f: ir.Function, allocation: allocate.Allocation, options: Options): Code}
+
+--- Puts code where it runs.
+export type Write = {
+    --- The code as 32-bit words, least significant byte first, its calls
+    --- bound to the addresses `symbols` gives by name. The code runs at
+    --- `address`, and a callee its calls cannot reach goes through a veneer
+    --- after the code.
+    place: function(code: Code, address: integer, symbols: {[string]: integer}): {integer},
+
+    --- The most bytes `place` takes for `code`, which calls `callees`
+    --- different functions.
+    extent: function(code: Code, callees: integer): integer
+}
+
+export type Backend = {
+    target: Target,
+    registers: Registers,
+
+    --- One selection function per operation family.
+    select: {Family},
+    allocate: Allocate,
+    encode: Encode,
+    write: Write
+}

@@ -1,12 +1,12 @@
 -- The owned backend's sequencing of independent frame copies on block edges.
 module nupp.compiler.s0.s0framepairtest
 
-local reader = require("nupp.compiler.s0.reader")
-local allocate = require("nupp.compiler.s0.allocate")
-local selector = require("nupp.compiler.s0.select")
+local reader = require("nupp.compiler.backend.reader")
+local allocate = require("nupp.compiler.backend.allocate")
+local selector = require("nupp.compiler.backend.arm64.select")
 
 export function cases(): string
-    local ir = require("nupp.compiler.s0.ir")
+    local ir = require("nupp.compiler.backend.ir")
     local text = [[function %copies(i64) -> i64 tail {
 block0(v0: i64):
     jump block1(v0)
