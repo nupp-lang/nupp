@@ -104,7 +104,7 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     -- the step module's own function, ahead of the arms.
     test(step:find("native.dispatch((pc), regs", 1, true) ~= nil)
     test(step:find("local function nextWord", 1, true) == nil)
-    test(step:find("local function chosen", 1, true) ~= nil)
+    test(step:find("export function chosen", 1, true) ~= nil)
     -- `Static<T>` is the generator's to check; the step holds `T`.
     test(step:find("Static<", 1, true) == nil)
 end
