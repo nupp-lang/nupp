@@ -16,7 +16,8 @@ module nupp.runtime.core.stacks
 -- Beside its frame stack a task has data stacks (`frames.DataStacks`): bump
 -- storage for what its frames hold that their windows do not, each
 -- reserved on first use with a guard gap past it, committed as its cursor
--- reaches it, and popped as frames return.
+-- reaches it, popped as frames return and given back past what the next
+-- calls are likely to use (`frames.DATA_KEPT`).
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const heap = require("nupp.runtime.vm.heap")
