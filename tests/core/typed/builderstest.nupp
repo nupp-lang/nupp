@@ -1,38 +1,52 @@
 -- Tier 2's graph builders, generated from the interpreter's handlers
 -- (nupp.build.declarations.builders), and the walk that calls them
 -- (nupp.core.optimize.construct): one builder call for each instruction under
--- each set of facts, over every function the conformance suite runs.
+-- each set of facts. The tier 2 check holds every function the conformance
+-- suite runs to the same (tests/compiler/checks/tiers.nupp).
 local test = require("assert")
-local conformance = require("tests.helpers.conformance")
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
 local loader: any = require
+local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
-local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
 local passes: any = loader("nupp.core.optimize.passes")
-local program: any = loader("nupp.compiler.vm.programgraph")
-local route: any = loader("nupp.compiler.pe.route")
 local staged: any = loader("nupp.core.optimize.builder")
 
 local M = {}
 
--- The schema an executable is issued under (nupp.compiler.vm.coreinspect).
-const VERSION = 8
+-- The opcodes with a builder that the functions here hold.
+const HELD = {
+    "ENTER",
+    "KINT",
+    "UNBOX.I",
+    "BOX.I",
+    "JLE.I64",
+    "ADD.I64",
+    "LT.I64X2",
+    "JMP",
+    "PANIC",
+    "LOADF.F64",
+    "STOREF.F64.FRAME"
+}
 
-local generated: {[string]: string} = declarations.generate(declarations.sourcesAt("."))
+local sources: any = declarations.sourcesAt(".")
 local builders: any = nil
 
--- The generated builders, compiled the first time a case needs them.
+-- The builders of `HELD`, compiled the first time a case needs them.
 local function built(): any
     if builders == nil then
-        local bytes, problem = corechunk.compileModule(generated[declarations.BUILDERS_PATH], "builders.nupp")
+        local only: {[string]: boolean} = {}
+        for _, name in ipairs(HELD) do
+            only[name] = true
+        end
+        local bytes, problem = corechunk.compileModule(declarations.buildersFor(sources, only), "builders.nupp")
         assert(bytes ~= nil, problem)
         local module, failure = load(bytes, "@builders.nupp", "b")
         assert(failure == nil, failure)
@@ -72,49 +86,16 @@ local function requireOneCallEach(code: any): any
     test.eq(result.built, calls, "one builder call for each instruction reached")
     passes.run(result.graph)
     flatverify.verify(result.graph)
+    boundscheck.check(result.graph)
 
     return result
 end
 
--- The typed code of each function `source` compiles to.
-local function codeOf(source: string): any
-    local catalog, problem = corechunk.describeModule(
-        source,
-        "builders.nupp",
-        "@builders.nupp",
-        "builders",
-        nil,
-        nil,
-        nil,
-        true
-    )
-    assert(catalog ~= nil, problem)
-    local compiled = program.compile(catalog, route.profile())
-    local codes: {any} = {}
-    for index, fn in ipairs(executable.fromChecked(compiled, VERSION, true, true).functions as {any}) do
-        codes[index] = fn.instructions
-    end
-
-    return codes
-end
-
--- What the conformance suite runs. Its cases answer for themselves in their
--- own suites, so one that fails here is passed over.
-local function conformanceRuns(): any
-    return conformance.recording(function(): nil
-        for _, path in ipairs(os.glob("tests/conformance/*/*test.nupp") or {}) do
-            local suite: any = loader((tostring(path):gsub("%.nupp$", ""):gsub("/", ".")))
-            for _, body in pairs(suite) do
-                pcall(body)
-            end
-        end
-    end)
-end
-
 function M.everyHandlerHasABuilder(): nil
+    local text: string = declarations.buildersFor(sources)
     local missing: {string} = {}
     for name in pairs(opcodes.BY_NAME) do
-        if built()[name] == nil then
+        if text:find(("BY_NAME[%q] = function"):format(name), 1, true) == nil then
             missing[#missing + 1] = name
         end
     end
@@ -122,38 +103,51 @@ function M.everyHandlerHasABuilder(): nil
     test.eq(table.concat(missing, " "), "")
 end
 
-function M.everyConformanceFunctionBuildsOnceForEachInstruction(): nil
-    local ran = conformanceRuns()
-    local functions, typed = 0, 0
-
-    local function hold(code: any, what: string): nil
-        local ok, problem = pcall(function(): nil
-            local result = requireOneCallEach(code)
-            typed += result.built
-        end)
-        if not ok then
-            error(what .. ": " .. tostring(problem), 0)
-        end
-        functions += 1
-    end
-
-    for _, code in ipairs(ran.codes) do
-        hold(code, "a function given as code")
-    end
-    for _, source in ipairs(ran.programs) do
-        -- A program the compiler refuses is one of the suite's own cases.
-        local compiled, codes = pcall(codeOf, source)
-        for _, code in ipairs(compiled and codes or {}) do
-            hold(code, source)
+-- A comparison's handler stores a lane's mask in both arms of an `if`.
+function M.bothArmsOfABranchAreBuilt(): nil
+    local result = requireOneCallEach({
+        {"ENTER", 1, 0, 3, 0, 0},
+        {"LT.I64X2", 2, 0, 1},
+        {"KINT", 0, 0},
+        {"BOX.I", 0, 0},
+        {"PANIC", 0}
+    })
+    local g = result.graph
+    local stores = 0
+    for id = 1, #g.operations do
+        if g.operations[id] == "NativeStore" then
+            stores += 1
         end
     end
-    test(#ran.codes > 0 and #ran.programs > 0, "the suites run code and programs")
-    test(functions > 50 and typed > 500, ("%d functions, %d builder calls"):format(functions, typed))
+    test.eq(stores, 4, "a store for each lane in each arm")
+end
+
+-- A float in a record moves with every bit, as a float or as a word holding its
+-- bits: converted to an integer, 1.5 would come back as 1.0 and -2.5 as 0.0.
+function M.aFloatFieldKeepsItsBits(): nil
+    local g = requireOneCallEach({
+        {"ENTER", 0, 1, 0, 0, 0},
+        {"LOADF.F64", 0, 0, 0},
+        {"STOREF.F64.FRAME", 0, 0, 1},
+        {"PANIC", 0}
+    }).graph
+    local loaded, stored = 0, 0
+    for id = 1, #g.operations do
+        local name = g.operations[id]
+        test(name ~= "NativeIntToFloat" and name ~= "NativeFloatToInt", name)
+        if name == "NativeLoad" and g.kinds[g.results[id]] == "float64" or name == "NativeFloatFromBits" then
+            loaded += 1
+        elseif name == "NativeStore" and g.kinds[flat.argument(g, id, 3)] == "float64" or name == "NativeFloatBits" then
+            stored += 1
+        end
+    end
+    test.eq(loaded, 1)
+    test.eq(stored, 1)
 end
 
 -- Sums the integers below the first argument.
 const LOOP = {
-    {"ENTER", 4, 0, 0},
+    {"ENTER", 4, 0, 0, 0, 0},
     {"UNBOX.I", 0, 0},
     {"KINT", 1, 0},
     {"KINT", 2, 0},
@@ -181,9 +175,19 @@ function M.aLoopOverDynamicDataIsNotUnrolled(): nil
     test.eq(ways, 2)
 end
 
+-- What unboxes the arguments of an untyped call is ahead of the typed entry,
+-- and only the interpreter runs it.
+function M.aGraphStartsAtTheTypedEntry(): nil
+    local result = requireOneCallEach({{"ENTER", 1, 0, 0, 2, 0}, {"UNBOX.I", 0, 1}, {"BOX.I", 0, 0}, {"PANIC", 0}})
+    test.eq(result.entry, 2 * staged.INSTRUCTION_BYTES)
+    test.eq(result.built, 2)
+    test.eq(#result.blocks[1], 0)
+    test.eq(#result.blocks[2], 0)
+end
+
 -- `ways` tests that each go to the last instruction, under a fact of its own.
 local function merging(ways: integer): (any, any)
-    local code: {any} = {{"ENTER", 2, 0, 0}, {"KINT", 0, 1}, {"KINT", 1, 2}}
+    local code: {any} = {{"ENTER", 2, 0, 0, 0, 0}, {"KINT", 0, 1}, {"KINT", 1, 2}}
     local first = #code + 1
     for way = 1, ways do
         code[#code + 1] = {"JLE.I64", 0, 1, ways - way + 1}

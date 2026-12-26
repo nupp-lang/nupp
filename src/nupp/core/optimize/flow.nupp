@@ -1,0 +1,322 @@
+module nupp.core.optimize.flow
+
+--[[
+What a graph's blocks say of where control goes: which are reached, which
+dominate which, and the loops they make.
+
+A dispatch may resume at a block a `leave` names from anywhere, and brings
+nothing the code before it held. Such a block is entered from outside, as the
+first block is, so nothing ahead of the `leave` dominates it.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+--- A set of blocks that reach one another.
+export type Loop = {
+    --- The loop around it, 0 for none, and how many are around it with it.
+    parent: integer,
+    depth: integer,
+
+    --- The one block it is entered at, or 0 when there are several.
+    header: integer,
+
+    --- Its blocks, those of the loops in it among them, in the flow's order.
+    blocks: {integer}
+}
+
+export type Flow = {
+    --- The blocks something reaches, each ahead of those it dominates.
+    order: {integer},
+
+    --- By block, its place in `order`, 0 for one nothing reaches.
+    places: {integer},
+
+    --- By block, the edges from reached blocks that reach it and the block
+    --- each leaves.
+    edges: {{integer}},
+    sources: {{integer}},
+
+    --- By block, whether a `leave` resumes there.
+    resumed: {boolean},
+
+    --- By block, the closest block that dominates it, 0 for none, and how
+    --- many do.
+    dominators: {integer},
+    depths: {integer},
+
+    --- Every loop, each ahead of those in it, and by block the innermost one
+    --- it is in, 0 for none.
+    loops: {Loop},
+    innermost: {integer}
+}
+
+-- The blocks reached from the first, in reverse postorder.
+local function ordered(g: Graph): {integer}
+    local seen: {[integer]: boolean} = {[1] = true}
+    local stack: {integer}, nexts: {integer} = {1}, {1}
+    local finished: {integer} = {}
+    while #stack > 0 do
+        local at, index = stack[#stack], nexts[#stack]
+        if index > g.edgeCounts[at] then
+            finished[#finished + 1] = at
+            stack[#stack], nexts[#nexts] = nil, nil
+        else
+            nexts[#nexts] = index + 1
+            local target = g.targets[flat.edgeOf(g, at, index)]
+            if not seen[target] then
+                seen[target] = true
+                stack[#stack + 1], nexts[#nexts + 1] = target, 1
+            end
+        end
+    end
+    local order: {integer} = {}
+    for index = #finished, 1, -1 do
+        order[#order + 1] = finished[index]
+    end
+
+    return order
+end
+
+-- The closest block that dominates both `a` and `b`, 0 for none, by the
+-- dominators found so far.
+local function meet(flow: Flow, a: integer, b: integer): integer
+    while a ~= b do
+        if a == 0 or b == 0 then
+            return 0
+        elseif flow.places[a] > flow.places[b] then
+            a = flow.dominators[a]
+        else
+            b = flow.dominators[b]
+        end
+    end
+
+    return a
+end
+
+-- Cooper, Harvey and Kennedy's iteration.
+local function dominate(flow: Flow): nil
+    local known: {[integer]: boolean} = {}
+    local settled = false
+    while not settled do
+        settled = true
+        for index, at in ipairs(flow.order) do
+            local closest: integer = 0
+            local found = index == 1 or flow.resumed[at]
+            if not found then
+                for _, from in ipairs(flow.sources[at]) do
+                    if known[from] then
+                        closest = found and meet(flow, closest, from) or from
+                        found = true
+                    end
+                end
+            end
+            if not known[at] or flow.dominators[at] ~= closest then
+                known[at], flow.dominators[at] = true, closest
+                settled = false
+            end
+        end
+    end
+    for _, at in ipairs(flow.order) do
+        local above = flow.dominators[at]
+        flow.depths[at] = above == 0 and 1 or flow.depths[above] + 1
+    end
+end
+
+-- The sets of two or more of `members` that reach one another, and those that
+-- reach themselves. `region` gives each member the number `mark`, and an edge
+-- to a block of any other goes outside (Tarjan).
+local function components(g: Graph, members: {integer}, region: {integer}, mark: integer): {{integer}}
+    local found: {{integer}} = {}
+    local numbers: {[integer]: integer}, lowest: {[integer]: integer} = {}, {}
+    local held: {integer}, holding: {[integer]: boolean} = {}, {}
+    local count: integer = 0
+
+    local function open(at: integer): nil
+        count += 1
+        numbers[at], lowest[at] = count, count
+        held[#held + 1], holding[at] = at, true
+    end
+
+    -- Takes the component `at` closes off the held blocks.
+    local function close(at: integer): nil
+        local blocks: {integer} = {}
+        repeat
+            local last = held[#held]
+            held[#held], holding[last] = nil, false
+            blocks[#blocks + 1] = last
+        until last == at
+        local again = #blocks > 1
+        for index = 1, g.edgeCounts[at] do
+            again = again or g.targets[flat.edgeOf(g, at, index)] == at
+        end
+        if again then
+            found[#found + 1] = blocks
+        end
+    end
+
+    for _, root in ipairs(members) do
+        if region[root] == mark and numbers[root] == nil then
+            open(root)
+            local stack: {integer}, nexts: {integer} = {root}, {1}
+            while #stack > 0 do
+                local at, index = stack[#stack], nexts[#stack]
+                if index <= g.edgeCounts[at] then
+                    nexts[#nexts] = index + 1
+                    local target = g.targets[flat.edgeOf(g, at, index)]
+                    if region[target] == mark then
+                        if numbers[target] == nil then
+                            open(target)
+                            stack[#stack + 1], nexts[#nexts + 1] = target, 1
+                        elseif holding[target] then
+                            lowest[at] = math.min(lowest[at] as integer, numbers[target] as integer)
+                        end
+                    end
+                else
+                    if lowest[at] == numbers[at] then
+                        close(at)
+                    end
+                    stack[#stack], nexts[#nexts] = nil, nil
+                    local above = stack[#stack]
+                    if above ~= nil then
+                        lowest[above] = math.min(lowest[above] as integer, lowest[at] as integer)
+                    end
+                end
+            end
+        end
+    end
+
+    return found
+end
+
+-- The blocks numbered `mark`, to look for the loops in loop `parent` among.
+local type Region = {
+    members: {integer},
+    mark: integer,
+    parent: integer
+}
+
+-- Finds the loops: the components of the graph, then those left of each once
+-- the blocks it is entered at are taken out of it.
+local function findLoops(g: Graph, flow: Flow): nil
+    local region: {integer} = {}
+    for at = 1, #g.heads do
+        region[at] = flow.places[at] > 0 and 1 or 0
+    end
+    local marks: integer = 1
+
+    local function byPlace(a: integer, b: integer): boolean
+        return flow.places[a] < flow.places[b]
+    end
+
+    local work: {Region} = {{members = flow.order, mark = 1, parent = 0}}
+    while #work > 0 do
+        local task = table.remove(work) as Region
+        for _, blocks in ipairs(components(g, task.members, region, task.mark)) do
+            table.sort(blocks, byPlace)
+            marks += 1
+            for _, at in ipairs(blocks) do
+                region[at] = marks
+            end
+            local number = #flow.loops + 1
+            local entries: {integer} = {}
+            for _, at in ipairs(blocks) do
+                local outside = flow.resumed[at]
+                for _, from in ipairs(flow.sources[at]) do
+                    outside = outside or region[from] ~= marks
+                end
+                if outside then
+                    entries[#entries + 1] = at
+                end
+                flow.innermost[at] = number
+            end
+            flow.loops[
+                number
+            ] = {
+                parent = task.parent,
+                depth = task.parent == 0 and 1 or flow.loops[task.parent].depth + 1,
+                header = #entries == 1 and not flow.resumed[entries[1]] and entries[1] or 0,
+                blocks = blocks
+            }
+            for _, at in ipairs(entries) do
+                region[at] = 0
+            end
+            work[#work + 1] = {members = blocks, mark = marks, parent = number}
+        end
+        -- What was looked through here is outside every loop found in it.
+        for _, at in ipairs(task.members) do
+            if region[at] == task.mark then
+                region[at] = 0
+            end
+        end
+    end
+end
+
+--- The flow of `g`.
+export function of(g: Graph): Flow
+    local flow: Flow = {
+        order = ordered(g),
+        places = {},
+        edges = {},
+        sources = {},
+        resumed = {},
+        dominators = {},
+        depths = {},
+        loops = {},
+        innermost = {}
+    }
+    for at = 1, #g.heads do
+        flow.places[at], flow.resumed[at], flow.innermost[at] = 0, false, 0
+        flow.dominators[at], flow.depths[at] = 0, 0
+        flow.edges[at], flow.sources[at] = {}, {}
+    end
+    for place, at in ipairs(flow.order) do
+        flow.places[at] = place
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            local target = g.targets[edge]
+            flow.edges[target][#flow.edges[target] + 1] = edge
+            flow.sources[target][#flow.sources[target] + 1] = at
+            if g.terminators[at] == "leave" then
+                flow.resumed[target] = true
+            end
+        end
+    end
+    dominate(flow)
+    findLoops(g, flow)
+
+    return flow
+end
+
+--- The closest block that dominates blocks `a` and `b`, 0 for none.
+export function common(flow: Flow, a: integer, b: integer): integer
+    return meet(flow, a, b)
+end
+
+--- Whether every way to block `b` passes block `a`.
+export function dominates(flow: Flow, a: integer, b: integer): boolean
+    while flow.depths[b] > flow.depths[a] do
+        b = flow.dominators[b]
+    end
+
+    return a == b
+end
+
+--- How many loops block `at` is in.
+export function depthOf(flow: Flow, at: integer): integer
+    local loop = flow.innermost[at]
+
+    return loop == 0 and 0 or flow.loops[loop].depth
+end
+
+--- Whether block `at` is in no loop that block `other` is not in too, so that
+--- control passing `other` once passes `at` at most once.
+export function noDeeper(flow: Flow, at: integer, other: integer): boolean
+    local wanted = flow.innermost[at]
+    local loop = flow.innermost[other]
+    while loop ~= 0 and loop ~= wanted do
+        loop = flow.loops[loop].parent
+    end
+
+    return loop == wanted
+end
