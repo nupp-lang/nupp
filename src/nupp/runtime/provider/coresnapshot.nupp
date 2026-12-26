@@ -1307,8 +1307,9 @@ local function scratchPayload(bytes: string, carried: ResourceDescriptors): any
         objects: {[integer]: any}
     ): nil
         registerCopiedShapes(root, objects)
-        coveredvalues.dressStandins()
     end)
+    -- Setting a metatable freezes it, so this waits until each owner has its own.
+    coveredvalues.dressStandins()
 
     return value
 end

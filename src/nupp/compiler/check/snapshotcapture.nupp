@@ -66,7 +66,7 @@ local type Refusal = {
 local function outsideHeap(t: T.Type): boolean
     local tag = t.tag
 
-    return tag == "userdata" or tag == "voidptr" or tag == "ptr"
+    return tag == "userdata" or tag == "voidptr" or tag == "ptr" or tag == "cstring"
 end
 
 --- The scalars a struct stores.

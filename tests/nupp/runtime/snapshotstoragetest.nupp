@@ -1,7 +1,6 @@
 local snapshot = require("nupp.snapshot")
 local storage = require("nupp.runtime.storage")
 local bytes = require("bytes")
-local ffi = require("ffi")
 local M = {}
 
 local struct Point

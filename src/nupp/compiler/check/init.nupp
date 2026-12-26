@@ -42,6 +42,7 @@ local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
 local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
+local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
 local editions = require("nupp.compiler.check.editions")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
@@ -771,7 +772,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
         elseif S.kind(view, value) == "name" and S.field(view, value, "token") and queries then
             local known = queries.known(S.field(view, value, "token"))
             return known and known.summary
-                or nil, known and {summary = known.summary, paramNames = known.paramNames}
+                or nil, known and {summary = known.summary, paramNames = known.paramNames, reopens = known.reopens}
                 or nil, known and known.relations
                 or nil
         end
@@ -3779,6 +3780,7 @@ export function check(
         -- that guarantee only after effect analysis, so close deferred terminal bounds
         -- here.
         own.finalizeCleanupBounds()
+        snapshotprepare.publishReopening(c, effectQueries, analysisFacts.functions or {})
         finalizeCallGuarantees(c, effectQueries, constantCallables)
         finalizeBoundary(c)
         c.privateExport.sweep()
