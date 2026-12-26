@@ -15,9 +15,13 @@ const NAME: integer = 0
 
 const ENTER: {any} = {"ENTER", 1, 0, 0, 0, 0}
 
+-- The carrier's function as its program may return it, since a program exports no
+-- `any`.
+const BODY = "body as function(value: unknown): unknown"
+
 -- The function `code` is the body of. Value slot 1 holds its argument.
 local function bodyOf(code: Code): any
-    return conformance.runCode(code, "return body\n")
+    return conformance.runCode(code, "return " .. BODY .. "\n")
 end
 
 -- What `code` answers for `argument`.
@@ -74,7 +78,7 @@ end)
 
 conformance.case("typed-bytecode#typed-opcodes", "GETUPVAL.V reads what the running closure captured", function(): nil
     local code: Code = {ENTER, {"GETUPVAL.V", 2, 0}, {"Ret", 2}}
-    local held: any = conformance.runCode(code, "return {body = body, captured = captured}\n")
+    local held: any = conformance.runCode(code, "return {body = " .. BODY .. ", captured = captured as table}\n")
     test.eq(held.body(7), held.captured)
     refused({ENTER, {"GETUPVAL.V", 2, 1}, {"Ret", 2}}, "a capture the closure lacks")
     refused({ENTER, {"GETUPVAL.V", 2, -1}, {"Ret", 2}}, "a negative capture")
