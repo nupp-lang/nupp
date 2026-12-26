@@ -1584,9 +1584,9 @@ because a single named suite runs in one.
 List, inspect, or run project tasks from the manifest.
 
 With `--list`, lists build targets plus configured actions, or inspects NAME.
-Otherwise runs `tasks.<name>` from the manifest: builds `tasks.<name>.build` first when
-it names one, then executes `tasks.<name>.argv` from `tasks.<name>.cwd`
-(the project root by default) with every trailing argument appended.
+Otherwise runs `tasks.<name>` from the manifest: builds `tasks.<name>.build` first
+when it names one, then executes `tasks.<name>.argv` from `tasks.<name>.cwd` (the
+project root by default) with every trailing argument appended.
 
 Examples:
 

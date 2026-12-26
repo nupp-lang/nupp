@@ -56,6 +56,9 @@ These libraries are available by name.
 - [](serde.json) and [](bytes) encode and decode
   representations. [](serde.valuebuilder) supports codec authors.
 - [](utf8) validates and walks UTF-8 text.
+- `regex.compile` builds a reusable pattern using the syntax of Rust's
+  `regex` crate. Use `pattern:find(text)` for the first match or
+  `pattern:each(text)` for all non-overlapping matches.
 - [](serde) binds application types to reusable serialization schemas.
 - `table.createset` builds a counted set. See
   [sets.md](../../language/types/sets.md) for membership, operators, and
@@ -176,6 +179,36 @@ In [edition 2](../../projects/build.md#editions), every position starts at
 
 Edition 2 checks UTF-8 when creating strings from bytes, files or C.
 Use `bytes.Buffer` or `bytes.SharedBytes` for binary data.
+
+## Strings
+
+The `string` table's helpers work on plain text, with no pattern syntax, and
+each is also a method of every string. An `init` argument reads as
+`string.sub`'s start does: a negative one counts from the end.
+
+```nupp
+local path = "src/main.nupp"
+local name, isnupp = path:cutsuffix(".nupp")
+print(name, isnupp, path:index("/"), path:rindex("/"), path:has("main"))
+print(table.concat(("a,,b"):split(","), "|"), #(" a  b "):fields(), (" x "):trim())
+print(("a.b.c"):replace(".", "/"), ("banana"):count("an"))
+for offset, code in ("h\u{e9}"):codes() do
+    print(offset, code)
+end
+```
+
+`index` and `rindex` answer where text starts, or nil; `has`, `startswith` and
+`endswith` test for it; `cutprefix` and `cutsuffix` answer the rest and whether
+the affix was there. `replace` and `count` read non-overlapping occurrences left
+to right, and `split` keeps the empty piece between adjacent separators: none of
+`replace`, `count` and `split` takes empty text to look for. `fields` and the
+trims use Unicode white space unless a trim is given the set of scalars to
+remove. `lines` yields each line without its `"\n"` or one `"\r"` before it,
+and `fromcodes` encodes scalars as UTF-8.
+
+An edition 1 string may hold bytes that are not UTF-8. `codes` yields a byte
+that starts no valid sequence on its own, negated, so `"\xff"` yields `-255`;
+the trims treat such a byte as a unit of its own.
 
 ## Errors and ownership
 

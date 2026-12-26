@@ -222,9 +222,9 @@ eval = function(f: any, e: any): any
         end
         return require(e.name)
     elseif kind == "unop" then
-        return numeric.unary(e.op, eval(f, e.operand))
+        return numeric.established(e.node, numeric.unary(e.op, eval(f, e.operand)))
     elseif kind == "binop" then
-        return numeric.binary(e.op, eval(f, e.lhs), eval(f, e.rhs))
+        return numeric.established(e.node, numeric.binary(e.op, eval(f, e.lhs), eval(f, e.rhs)))
     elseif kind == "cond" then
         if numeric.truthy(eval(f, e.test)) then
             return eval(f, e.yes)

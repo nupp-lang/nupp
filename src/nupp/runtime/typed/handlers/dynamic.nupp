@@ -19,6 +19,7 @@ const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestscope = require("nupp.runtime.core.guestscope")
 const integers = require("nupp.runtime.core.coreintegers")
 local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {floatBits} = require("nupp.runtime.typed.handlers.objects")
 
 --- Typed slot `a` holding the `any` in value slot `b`, narrowed to type `d`.
 --- An integer narrows only to an integer type and a float only to a float
@@ -41,7 +42,7 @@ const BOXED_F64: uint64 = 2ULL
 local function boxedType(value: uint64): uint64
     if integers.isInteger(value) then
         return BOXED_I64
-    elseif value & values.QNAN ~= values.QNAN or value == values.QNAN then
+    elseif floatBits(value) then
         return BOXED_F64
     end
 

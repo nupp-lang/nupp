@@ -4,6 +4,7 @@ local loader: any = require
 local test = require("assert")
 local fs: any = loader("nupp.compiler.fs")
 local editionmigrate: any = loader("nupp.tools.editionmigrate")
+local incli: any = loader("helpers.incli")
 local manifest: any = loader("nupp.tools.build.manifest")
 local packagemanifest: any = loader("nupp.compiler.packagemanifest")
 local projectenv: any = loader("nupp.compiler.project.env")
@@ -143,6 +144,19 @@ function suite.theManifestMarksItsPackageRootAndIsNoModuleOfIt(): nil
         test(listed["main.nupp"] and listed["tools/package.nupp"], "the package's own modules are listed")
         test(not listed["package.nupp"], "its manifest is not a module")
         test(not listed["nested/inner.nupp"], "a package below it keeps its own files")
+    end)
+end
+
+function suite.checkingAPackagesOwnManifestReadsItAsOne(): nil
+    local files = {
+        ["package.nupp"] = "return Manifest(name = \"p\", include = {\"src\"})\n",
+        ["src/main.nupp"] = "local one = 1\n",
+    }
+    inDirectory(files, function(directory: string): nil
+        for _, argv in ipairs({{"check", "package.nupp"}, {"check", "package.nupp", "src/main.nupp"}}) do
+            local code, _, _, output = incli.run(argv, {cwd = directory})
+            test.eq(code, 0, output)
+        end
     end)
 end
 
