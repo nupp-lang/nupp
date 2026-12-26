@@ -180,6 +180,29 @@ function M.everyNamedResourceIsInTheTree(): nil
     assert(#missing == 0, "resources the tree does not have: " .. table.concat(missing, ", "))
 end
 
+-- A packaged compiler has no checkout to fall back on: a library module it can't
+-- read becomes an unknown type in every program that reaches it.
+function M.aPackagedCompilerCarriesEveryLibraryModule(): nil
+    local targets = assert(loadfile(ROOT .. "/nupp.lua"))().build.targets
+    local carried: any = loader("nupp.compiler.project.carried")
+    for _, name in ipairs({"dist", "testRunner"}) do
+        local outputs: {[string]: boolean} = {}
+        for _, resource in ipairs(targets[name].resources) do
+            outputs[resource.output] = true
+        end
+        local missing: {string} = {}
+        for module, file in pairs(carried.implementations) do
+            local other = file:match("/init%.nupp$") and file:gsub("/init%.nupp$", ".nupp")
+                or file:gsub("%.nupp$", "/init.nupp")
+            if not outputs["nupp/compiler" .. file] and not outputs["nupp/compiler" .. other] then
+                missing[#missing + 1] = module
+            end
+        end
+        table.sort(missing)
+        assert(#missing == 0, name .. " carries no source for: " .. table.concat(missing, ", "))
+    end
+end
+
 function M.nativeCompilerResourcesCarryTheCliTestHarness(): nil
     local targets = assert(loadfile(ROOT .. "/nupp.lua"))().build.targets
     for _, name in ipairs({"dist", "testRunner"}) do

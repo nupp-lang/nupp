@@ -691,6 +691,11 @@ for _, resource in ipairs({
     "src/nupp/runtime/tableprotocol.nupp",
     "src/nupp/runtime/storage.nupp",
     "src/nupp/runtime/managed.nupp",
+    "src/nupp/runtime/provider/zstd.nupp",
+    "src/nupp/runtime/schedulerinspection.nupp",
+    "src/nupp/runtime/stringhelpers.nupp",
+    "src/nupp/workers/inspection.nupp",
+    "src/nupp/workers/progress.nupp",
     "src/nupp/runtime/vendor/lunajson/decoder.lua",
     "src/nupp/runtime/vendor/lunajson/encoder.lua",
 }) do
