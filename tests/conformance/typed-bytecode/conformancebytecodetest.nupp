@@ -213,7 +213,7 @@ conformance.case("typed-bytecode#verification-and-trust", "the loader verifies e
         local fn = {
             name = "boxing",
             code = words.encodeAll(codes, {
-                {"ENTER", 1, 1, 0},
+                {"ENTER", 1, 1, 0, 0, 0},
                 {"KINT", 0, 5},
                 {"I2F", 0, 0},
                 {"BOX.I", 0, 0},

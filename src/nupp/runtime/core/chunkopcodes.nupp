@@ -63,6 +63,13 @@ export const GET_CELL: uint64 = 102ULL
 export const SET_CELL: uint64 = 103ULL
 export const GET_UPVAL: uint64 = 104ULL
 export const TYPED_YIELD_V: uint64 = 182ULL
+export const TYPED_CALLT: uint64 = 186ULL
+export const TYPED_RET_I: uint64 = 187ULL
+export const TYPED_RET_F: uint64 = 188ULL
+export const TYPED_RET_V: uint64 = 189ULL
+export const TYPED_RET_X: uint64 = 190ULL
+export const TYPED_RET_0: uint64 = 191ULL
+export const TYPED_RET_N: uint64 = 192ULL
 export const DATA_GET: uint64 = 244ULL
 export const DATA_PUT: uint64 = 245ULL
 export const DATA_NEW: uint64 = 246ULL
@@ -450,6 +457,20 @@ export function shape(op: uint64): uint64
         return 0xE3000ULL
     elseif op == 185ULL then -- TYPED_WMUL_I64
         return 0xE3000ULL
+    elseif op == TYPED_CALLT then
+        return 0x3102ULL
+    elseif op == TYPED_RET_I then
+        return 0x23000ULL
+    elseif op == TYPED_RET_F then
+        return 0x2003000ULL
+    elseif op == TYPED_RET_V then
+        return 0x3002ULL
+    elseif op == TYPED_RET_X then
+        return 0x200003000ULL
+    elseif op == TYPED_RET_0 then
+        return 0x3000ULL
+    elseif op == TYPED_RET_N then
+        return 0x3000ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then

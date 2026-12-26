@@ -268,6 +268,165 @@ local function operands(
     return true
 end
 
+-- A typed signature (ENTER's word): a byte for how many parameters are of
+-- each class, then the results, a count and two bits for each one's class.
+const PARAMETER_BITS: uint64 = 8ULL
+const RESULTS_SHIFT: uint64 = 32ULL
+const RESULT_MASK: uint64 = 15ULL
+const RESULT_LIMIT: uint64 = 14ULL
+const RESULT_BITS: uint64 = 2ULL
+const CLASS_MASK: uint64 = 3ULL
+-- The register classes a signature numbers.
+const VALUE_CLASS: uint64 = 0ULL
+const CLASSES: uint64 = 4ULL
+
+-- How many of `signature`'s results are of `class`.
+local function resultsOf(signature: uint64, class: uint64): uint64
+    local results = signature >> RESULTS_SHIFT
+    local left = results & RESULT_MASK
+    local classes = results >> 4ULL
+    local found: uint64 = 0ULL
+    while left > 0ULL do
+        if classes & CLASS_MASK == class then
+            found = found + 1ULL
+        end
+        classes = classes >> RESULT_BITS
+        left = left - 1ULL
+    end
+
+    return found
+end
+
+-- The slots of `class` in a frame of `nv` values and `counts` others.
+local function windowOf(nv: uint64, counts: uint64, class: uint64): uint64
+    if class == VALUE_CLASS then
+        return nv
+    end
+
+    return (counts >> ((class - 1ULL) * COUNT_SHIFT)) & COUNT_MASK
+end
+
+-- Whether a function of `size` instructions opens (ENTER, at `code`) with no
+-- typed entry, or with one inside it whose parameters its windows hold.
+local function entered(d: voidptr, code: uint64, size: uint64, nv: uint64, counts: uint64): boolean
+    local entry = signedAt(d, code)
+    local signature = native.load64(d, native.index(code + FUNCTION_FIELD))
+    if entry == 0ULL then
+        return signature == 0ULL
+    end
+    if entry >= size or signature >> RESULTS_SHIFT & RESULT_MASK > RESULT_LIMIT then
+        return false
+    end
+    local class: uint64 = 0ULL
+    while class < CLASSES do
+        local first: uint64 = 0ULL
+        if class == VALUE_CLASS then
+            first = 1ULL
+        end
+        if first + ((signature >> (class * PARAMETER_BITS)) & BYTE_MASK) > windowOf(nv, counts, class) then
+            return false
+        end
+        class = class + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the first slots the instruction at `at` names, of values, integers,
+-- floats and vectors, leave its windows room for what `signature` passes
+-- (`parameters`) and answers.
+local function runs(d: voidptr, at: uint64, nv: uint64, counts: uint64, signature: uint64, parameters: boolean): boolean
+    local class: uint64 = 0ULL
+    while class < CLASSES do
+        local first = byteAt(d, at, BYTE_A + class)
+        local count = resultsOf(signature, class)
+        if parameters then
+            -- A call's values follow its callee.
+            if class == VALUE_CLASS then
+                first = first + 1ULL
+            end
+            local passed = (signature >> (class * PARAMETER_BITS)) & BYTE_MASK
+            if passed > count then
+                count = passed
+            end
+        end
+        if count > 0ULL and first + count > windowOf(nv, counts, class) then
+            return false
+        end
+        class = class + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the typed call at `at`, the `pc`th instruction, is of a function
+-- with a typed entry whose arguments and results fit the caller's windows,
+-- and call-site row `site` describes it.
+local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts: uint64, site: voidptr): boolean
+    local target = native.load64(d, native.index(at + FUNCTION_FIELD))
+    if target >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
+        or signedAt(d, at) > BYTE_MASK
+    then
+        return false
+    end
+    local fn = catalog.functionRecord(d, target)
+    local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
+    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
+        or byteAt(d, code, 0ULL) ~= opcodes.TYPED_ENTER
+        or signedAt(d, code) == 0ULL
+    then
+        return false
+    end
+    local signature = native.load64(d, native.index(code + FUNCTION_FIELD))
+    local results = (signature >> RESULTS_SHIFT) & RESULT_MASK
+    if results == 0ULL then
+        results = 1ULL
+    end
+
+    -- An error landing in the caller clears a value slot for each result.
+
+    return byteAt(d, at, BYTE_A) + results < nv
+        and runs(d, at, nv, counts, signature, true)
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("pc")) == pc
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == target
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentBase")) == byteAt(d, at, BYTE_A)
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) == results
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == 0ULL
+end
+
+-- Whether the typed return `op` at `at` gives the results `signature` names,
+-- from slots its windows hold: `RET.N` any, and the others the one, or none,
+-- they are for. A function without a typed entry holds none.
+local function typedReturn(
+    d: voidptr,
+    op: uint64,
+    at: uint64,
+    nv: uint64,
+    counts: uint64,
+    entry: uint64,
+    signature: uint64
+): boolean
+    if entry == 0ULL then
+        return false
+    end
+    local results = signature >> RESULTS_SHIFT
+    if op == opcodes.TYPED_RET_N then
+        return signedAt(d, at) <= BYTE_MASK and runs(d, at, nv, counts, signature, false)
+    elseif op == opcodes.TYPED_RET_0 then
+        return results == 0ULL
+    end
+    local class: uint64 = VALUE_CLASS
+    if op == opcodes.TYPED_RET_I then
+        class = 1ULL
+    elseif op == opcodes.TYPED_RET_F then
+        class = 2ULL
+    elseif op == opcodes.TYPED_RET_X then
+        class = 3ULL
+    end
+
+    return results == 1ULL | class << 4ULL
+end
+
 -- Whether relocation word `word` moves the operand of the instruction at
 -- `at` that `shape` marks: its module, else its function word.
 local function relocates(word: uint64, shape: uint64, at: uint64): boolean
@@ -312,10 +471,17 @@ local function scan(
     -- A typed function's first instruction gives its integer, float and
     -- vector slots (ENTER); no other instruction is one.
     local counts: uint64 = 0ULL
+    local entry: uint64 = 0ULL
+    local signature: uint64 = 0ULL
     if size > 0ULL and byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
         counts = byteAt(d, code, BYTE_A)
             | (byteAt(d, code, BYTE_B) << COUNT_SHIFT)
             | (byteAt(d, code, BYTE_C) << (COUNT_SHIFT + COUNT_SHIFT))
+        entry = signedAt(d, code)
+        signature = native.load64(d, native.index(code + FUNCTION_FIELD))
+        if not entered(d, code, size, nv, counts) then
+            return 0ULL
+        end
     end
     local pc: uint64 = 0ULL
     while pc < size do
@@ -353,6 +519,16 @@ local function scan(
                     return 0ULL
                 end
                 site = site + 1ULL
+            elseif op == opcodes.TYPED_CALLT then
+                local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
+                if site >= last or not typedCall(d, at, pc, nv, counts, row) then
+                    return 0ULL
+                end
+                site = site + 1ULL
+            elseif op >= opcodes.TYPED_RET_I and op <= opcodes.TYPED_RET_N then
+                if not typedReturn(d, op, at, nv, counts, entry, signature) then
+                    return 0ULL
+                end
             elseif op == opcodes.GET_UPVAL then
                 -- A module's chunk runs with no closure to read.
                 if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) ~= catalog.FUNCTION then

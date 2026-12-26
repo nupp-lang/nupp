@@ -286,16 +286,19 @@ the results of a class are consecutive there. Entered by `CALLT`, the frame's
 result kind is `TYPED_DESTINATION`, and the results of each class land in the
 caller's window of that class, from the slot `CALLT` named for its arguments, so values
 land from `a + 1`. Entered by
-any other call, the same instruction boxes its results in order and returns
-them as today's returns do, so no function is compiled twice. A vector has no
+any other call, the instruction goes on to the next one, where the lowering
+boxes the same results and gives them to today's return. So no function is
+compiled twice, and only today's returns know every way a boxed result is taken
+(`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
 boxed form, so a function with one in its signature is called by `CALLT` alone,
 and using it as a value is refused when it is lowered.
 
 **What is checked.** Admission holds the typed entry inside the function, the
 parameter counts to the windows, every typed return to the declared results, and
 each `CALLT`'s argument and result runs to the caller's windows and its callee
-to one with a typed entry. A function with a typed entry holds none of today's
-returns. The handlers then check nothing about the signature. `CALLT`
+to one with a typed entry. Today's returns refuse a frame a typed
+call made. A typed call has a call-site row, as today's calls do, so tracebacks
+and checkpoints read it the same way. The handlers then check nothing about the signature. `CALLT`
 checks that the closure in slot `a` is of function `w` or a reload of it, as
 today's calls check their hint, and a reload refuses a replacement whose
 parameter counts or result word differ (`guestreload.sameConvention`).

@@ -103,9 +103,9 @@ const TYPE_CLASSES: {
     F64X2 = "x"
 }
 
---- One operand of an encoded instruction: a register of class `i`, `f`,
---- `v` or `x` it defines (`def`) or reads (`use`), or a jump (`j`), number (`n`)
---- or constant index (`k`) it reads, at byte `offset`, `bytes` wide.
+--- One operand of an encoded instruction: a register of class `i`, `f`, `v` or `x` it
+--- defines (`def`) or reads (`use`), or a jump (`j`), number (`n`), constant index
+--- (`k`) or function of the program (`fn`) it reads, at byte `offset`, `bytes` wide.
 export type Field = {
     class: string,
     mode: string,
@@ -177,7 +177,8 @@ local function operandFields(
     line: integer,
     name: string,
     operands: {[string]: string},
-    vectors: {[string]: string}
+    vectors: {[string]: string},
+    target: string?
 ): {Field}
     local typeName = name:match("^[^%.]+%.([^%.]+)")
     local all: {[string]: string} = {}
@@ -220,7 +221,16 @@ local function operandFields(
         if not valid or defines and not register then
             fail(("%s:%d: %s operand %s cannot hold `%s`"):format(path, line, name, place, text))
         end
+        if place == target then
+            if class ~= "n" or place ~= "w" then
+                fail(("%s:%d: %s names a function in operand %s, not a number in w"):format(path, line, name, place))
+            end
+            class = "fn"
+        end
         out[#out + 1] = {class = class, mode = defines and "def" or "use", offset = at[1], bytes = at[2]}
+    end
+    if target ~= nil and all[target as string] == nil then
+        fail(("%s:%d: %s names a function in operand %s, which it does not declare"):format(path, line, name, target))
     end
     table.sort(out, function(left: Field, right: Field): boolean
         return left.offset < right.offset
@@ -317,7 +327,8 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                         declaration.line,
                         name,
                         fields.operands or {},
-                        fields.vectors or {}
+                        fields.vectors or {},
+                        fields.target
                     ),
                     allocates = fields.allocates == true,
                     suspends = fields.suspends == true,

@@ -801,6 +801,7 @@ local function resumableResult(kind: uint64): boolean
     return kind == frames.CALLER_DESTINATION
         or kind == frames.PROTECTED_DESTINATION
         or kind == frames.PROTECTED_PACK_DESTINATION
+        or kind == frames.TYPED_DESTINATION
 end
 
 -- Whether the instruction before `resume` yields into `slot`: the library
@@ -1280,7 +1281,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             if slot ~= 0ULL or wanted ~= 1ULL or kind ~= frames.THREAD_DESTINATION then
                 error("snapshot: invalid coroutine root result")
             end
-        elseif kind ~= frames.CALLER_DESTINATION then
+        elseif kind ~= frames.CALLER_DESTINATION and kind ~= frames.TYPED_DESTINATION then
             -- A pcall: the parent waits after its PCall, whose admitted
             -- instruction names the base; the results land past its status.
             local site = native.pointer(
@@ -1325,10 +1326,22 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             end
             local site = native.pointer(contract)
             local expected = native.load64(site, native.fieldOffset<catalog.Callsite>("target"))
+            local typedCall = native.word(
+                native.load8(
+                    native.pointer(
+                        native.load64(
+                            parent,
+                            native.fieldOffset<frames.FunctionInfo>("code")
+                        ) + (parentResume - 1ULL) * INSTRUCTION
+                    ),
+                    0
+                )
+            ) == opcodes.TYPED_CALLT
             if (expected ~= 0xffffffffULL and expected ~= id)
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("resumePC")) ~= parentResume
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("resultSlot")) ~= slot
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) ~= wanted
+                or (kind == frames.TYPED_DESTINATION) ~= typedCall
             then
                 error("snapshot: coroutine return destination changed")
             end
@@ -1389,6 +1402,7 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
                 frames.wantResults(state, child, wordAt(image, SAVED_RESULT_COUNT)) ~= 1ULL
                 or (kind == frames.PROTECTED_DESTINATION and frames.protect(state, child) ~= 1ULL)
                 or (kind == frames.PROTECTED_PACK_DESTINATION and frames.protectpack(state, child) ~= 1ULL)
+                or (kind == frames.TYPED_DESTINATION and frames.typedresult(state, child) ~= 1ULL)
                 or frames.publish(state, parent, child, parentResume) ~= 1ULL
             )
         then

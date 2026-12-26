@@ -125,6 +125,16 @@ export const DATA_BYTES: uint64 = 1048576ULL
 const DATA_SHIFT: uint64 = 32ULL
 const DATA_LOW: uint64 = 0xffffffffULL
 
+-- A result word's count and the bits that give each result's class after it
+-- (`FunctionInfo.resultClass`).
+const RESULT_COUNT: uint64 = 15ULL
+const RESULT_FIRST: uint64 = 4ULL
+const RESULT_BITS: uint64 = 2ULL
+const RESULT_CLASS: uint64 = 3ULL
+const INTEGER_RESULT: uint64 = 1ULL
+const FLOAT_RESULT: uint64 = 2ULL
+const VECTOR_RESULT: uint64 = 3ULL
+
 local function depth(stack: voidptr): uint64
     return native.load64(
         stack,
@@ -242,6 +252,9 @@ export const PROTECTED_PACK_DESTINATION: uint64 = 10ULL
 -- (`guestlanding.handled`): its first result is what the protected call
 -- answers in the error's place.
 export const HANDLER_DESTINATION: uint64 = 11ULL
+-- A typed call's (CALLT): its results land unboxed in the caller's window of
+-- each class, where the call instruction names them (`typedTarget`).
+export const TYPED_DESTINATION: uint64 = 12ULL
 
 export function isprotected(frame: voidptr): boolean
     local kind = native.load64(frame, native.fieldOffset<Frame>("resultKind"))
@@ -279,7 +292,7 @@ export function fixedBytes(nv: uint64, ni: uint64, nf: uint64, nx: uint64): uint
     -- Every typed parameter has a slot in its class's window.
     local typed = native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass"))
     if typed > 0xffffffffULL
-        or (typed & 0xffULL) > nv
+        or (typed & 0xffULL) >= nv
         or ((typed >> 8ULL) & 0xffULL) > ni
         or ((typed >> 16ULL) & 0xffULL) > nf
         or (typed >> 24ULL) > nx
@@ -858,6 +871,104 @@ export function prepareFixed(
     return payload
 end
 
+-- One class's `count` words from `from` to `to`, eight bytes each.
+local function copyWords(to: voidptr, from: voidptr, count: uint64): nil
+    local i: uint64 = 0ULL
+    while i < count do
+        native.store64(to, native.index(i * 8ULL), native.load64(from, native.index(i * 8ULL)))
+        i = i + 1ULL
+    end
+end
+
+-- Slot `slot` of `window`, whose slots take `bytes` each.
+local function slotAt(window: voidptr, slot: uint64, bytes: uint64): voidptr
+    return native.offset(window, native.index(slot * bytes))
+end
+
+const VECTOR_BYTES: uint64 = 16ULL
+const BYTE: uint64 = 0xffULL
+-- Where in an instruction a typed call names its value, integer, float and
+-- vector slots, and what each instruction takes.
+const FIELD_A: uint64 = 1ULL
+const FIELD_B: uint64 = 2ULL
+const FIELD_C: uint64 = 3ULL
+const FIELD_D: uint64 = 4ULL
+const INSTRUCTION_BYTES: uint64 = 16ULL
+
+local function byteAt(pc: voidptr, field: uint64): uint64
+    return native.word(native.load8(pc, native.index(field))) & BYTE
+end
+
+-- The child a typed call at `pc` in `caller` starts: a frame of the function
+-- `info` and `plan` describe, with the call's arguments in the slots its
+-- typed entry reads and its first instruction the typed entry `entry`.
+-- Admission has held the call's runs to the caller's windows and the callee's
+-- counts to its own. Answers the unpublished child, or 0 with nothing kept.
+export function prepareTyped(
+    state: voidptr,
+    caller: voidptr,
+    info: voidptr,
+    plan: voidptr,
+    closure: uint64,
+    pc: voidptr,
+    entry: uint64
+): uint64
+    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(caller)
+        or native.load64(caller, native.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or native.load64(caller, native.fieldOffset<Frame>("child")) ~= 0ULL
+        or native.load64(
+            state,
+            native.fieldOffset<State>("depth")
+        ) >= native.load64(state, native.fieldOffset<State>("limit"))
+    then
+        return 0ULL
+    end
+    local mark = native.offset(caller, native.fieldOffset<Frame>("childMark"))
+    if reserveChild(state, native.load64(plan, native.fieldOffset<WindowPlan>("bytes")), mark) == 0ULL then
+        return 0ULL
+    end
+    local base = byteAt(pc, FIELD_A)
+    local payload = initializeFrame(caller, info, plan, mark, closure, base + 1ULL)
+    local child = native.pointer(payload)
+    local parameters = native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass"))
+    copyWords(
+        slotAt(native.loadPointer(child, native.fieldOffset<Frame>("values")), 1ULL, 8ULL),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("values")), base + 1ULL, 8ULL),
+        parameters & BYTE
+    )
+    copyWords(
+        native.loadPointer(child, native.fieldOffset<Frame>("integers")),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("integers")), byteAt(pc, FIELD_B), 8ULL),
+        (parameters >> 8ULL) & BYTE
+    )
+    copyWords(
+        native.loadPointer(child, native.fieldOffset<Frame>("floats")),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("floats")), byteAt(pc, FIELD_C), 8ULL),
+        (parameters >> 16ULL) & BYTE
+    )
+    copyWords(
+        native.loadPointer(child, native.fieldOffset<Frame>("vectors")),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("vectors")), byteAt(pc, FIELD_D), VECTOR_BYTES),
+        (parameters >> 24ULL) * 2ULL
+    )
+    native.store64(child, native.fieldOffset<Frame>("resumePC"), entry)
+    native.store64(child, native.fieldOffset<Frame>("resultKind"), TYPED_DESTINATION)
+    -- What an error landing in the caller clears (`land`): a value slot for
+    -- each result, as today's call of the function would have.
+    local results = native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) & RESULT_COUNT
+    native.store64(child, native.fieldOffset<Frame>("resultCount"), native.chooseWord(results == 0ULL, 1ULL, results))
+    native.store64(
+        child,
+        native.fieldOffset<Frame>("liveValues"),
+        native.load64(child, native.fieldOffset<Frame>("valueCount"))
+    )
+    native.store64(child, native.fieldOffset<Frame>("dataMark"), dataMark(state))
+    native.store64(child, native.fieldOffset<Frame>("phase"), PREPARED)
+    native.store64(caller, native.fieldOffset<Frame>("child"), payload)
+
+    return payload
+end
+
 -- Frames are made only by these services from admitted catalog rows, so a
 -- transition checks how they are linked, not their layout.
 local function linked(state: voidptr, parent: voidptr, child: voidptr): uint64
@@ -1044,7 +1155,7 @@ end
 -- A caller that wanted more results gets nil for the rest.
 export function returnScalar(state: voidptr, callee: voidptr, value: uint64): uint64
     local parent = returnTarget(state, callee)
-    if parent == 0ULL then
+    if parent == 0ULL or native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION then
         return 0ULL
     end
     -- All fallible metadata/mark checks precede the caller's observable result.
@@ -1079,7 +1190,10 @@ end
 -- missing ones are nil.
 export function returnValues(state: voidptr, callee: voidptr, source: voidptr, count: uint64): uint64
     local parent = returnTarget(state, callee)
-    if parent == 0ULL or count > MAX_RESULTS then
+    if parent == 0ULL
+        or count > MAX_RESULTS
+        or native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
+    then
         return 0ULL
     end
     local slots = native.loadPointer(native.pointer(parent), native.fieldOffset<Frame>("values"))
@@ -1105,6 +1219,80 @@ export function returnValues(state: voidptr, callee: voidptr, source: voidptr, c
     end
 
     return retire(state, native.pointer(parent), count)
+end
+
+-- Whether a typed call made `frame`, whose results it returns unboxed.
+export function istyped(frame: voidptr): boolean
+    return native.load64(frame, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
+end
+
+-- Returns `callee`'s results to the typed call that made it: each class's
+-- from its slot of `callee`'s window given here, consecutive from there, into
+-- the caller's window of that class at the slot the call names. Answers 1, or
+-- 0 with nothing written when the frames are not as expected.
+export function returnTyped(
+    state: voidptr,
+    callee: voidptr,
+    value: uint64,
+    integer: uint64,
+    float: uint64,
+    vector: uint64
+): uint64
+    local target = returnTarget(state, callee)
+    if target == 0ULL or not istyped(callee) then
+        return 0ULL
+    end
+    local parent = native.pointer(target)
+    local call = native.pointer(
+        native.load64(
+            parent,
+            native.fieldOffset<Frame>("code")
+        ) + (native.load64(parent, native.fieldOffset<Frame>("resumePC")) - 1ULL) * INSTRUCTION_BYTES
+    )
+    local info = native.loadPointer(callee, native.fieldOffset<Frame>("functionInfo"))
+    local results = native.load64(info, native.fieldOffset<FunctionInfo>("resultClass"))
+    local count = results & RESULT_COUNT
+    local classes = results >> RESULT_FIRST
+    local vs, is, fs, xs: uint64, uint64, uint64, uint64 = value, integer, float, vector
+    local toValue, toInteger = byteAt(call, FIELD_A) + 1ULL, byteAt(call, FIELD_B)
+    local toFloat, toVector = byteAt(call, FIELD_C), byteAt(call, FIELD_D)
+    local i: uint64 = 0ULL
+    while i < count do
+        local class = classes & RESULT_CLASS
+        if class == INTEGER_RESULT then
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("integers")), toInteger, 8ULL),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("integers")), is, 8ULL),
+                1ULL
+            )
+            toInteger, is = toInteger + 1ULL, is + 1ULL
+        elseif class == FLOAT_RESULT then
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("floats")), toFloat, 8ULL),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("floats")), fs, 8ULL),
+                1ULL
+            )
+            toFloat, fs = toFloat + 1ULL, fs + 1ULL
+        elseif class == VECTOR_RESULT then
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("vectors")), toVector, VECTOR_BYTES),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("vectors")), xs, VECTOR_BYTES),
+                2ULL
+            )
+            toVector, xs = toVector + 1ULL, xs + 1ULL
+        else
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("values")), toValue, 8ULL),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("values")), vs, 8ULL),
+                1ULL
+            )
+            toValue, vs = toValue + 1ULL, vs + 1ULL
+        end
+        classes = classes >> RESULT_BITS
+        i = i + 1ULL
+    end
+
+    return retire(state, parent, count)
 end
 
 -- How many results a prepared child's caller wants; one unless set.
@@ -1736,6 +1924,16 @@ export function packResults(state: voidptr, child: voidptr): uint64
         return 0ULL
     end
     native.store64(child, native.fieldOffset<Frame>("resultKind"), PACK_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as a typed call's, as its checkpoint kept it.
+export function typedresult(state: voidptr, child: voidptr): uint64
+    if prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    native.store64(child, native.fieldOffset<Frame>("resultKind"), TYPED_DESTINATION)
 
     return 1ULL
 end

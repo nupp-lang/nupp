@@ -21,7 +21,7 @@ local loader: any = require
 -- the function in slot 0, as a thread's first frame has them. The carrier
 -- answers an integer, so only slot 1 may be returned: a value of another
 -- kind fails the return's check.
-const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 2, 1}, {"YIELD.V", 3, 2}, {"Ret", 1}}
+const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"YIELD.V", 3, 2}, {"Ret", 1}}
 
 -- Calls `body` only on the main thread, where nothing can be suspended: a
 -- runner that ran the case on another thread would be suspended with it.
@@ -73,7 +73,7 @@ end)
 conformance.case("typed-bytecode#suspension", "YIELD.V in a task gives up its turn to the next task", function(): nil
     -- The yielding task answers its argument once its scheduler runs it again,
     -- after the task queued behind it.
-    local code: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+    local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
     test.eq(
         conformance.runCode(
             code,
@@ -109,7 +109,14 @@ conformance.case(
         -- the restored copy runs.
         local code: {
             {any}
-        } = {{"ENTER", 1, 0, 0}, {"KINT", 0, 40}, {"YIELD.V", 2, 1}, {"BOX.I", 1, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+        } = {
+            {"ENTER", 1, 0, 0, 0, 0},
+            {"KINT", 0, 40},
+            {"YIELD.V", 2, 1},
+            {"BOX.I", 1, 0},
+            {"YIELD.V", 2, 1},
+            {"Ret", 1}
+        }
         test.eq(
             conformance.runCode(
                 code,
@@ -140,7 +147,7 @@ conformance.case(
         local code: {
             {any}
         } = {
-            {"ENTER", 2, 0, 1},
+            {"ENTER", 2, 0, 1, 0, 0},
             {"KINT", 0, 40},
             {"KINT", 1, 2},
             {"SPLAT.I64X2", 0, 0},
@@ -303,7 +310,9 @@ conformance.case(
         -- The typed frame holds 40 in an integer slot and its caller holds
         -- the table twice. Collecting before the copy runs shows the copy
         -- alone holds what it restored.
-        local code: {{any}} = {{"ENTER", 1, 0, 0}, {"KINT", 0, 40}, {"YIELD.V", 2, 1}, {"BOX.I", 1, 0}, {"Ret", 1}}
+        local code: {
+            {any}
+        } = {{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 40}, {"YIELD.V", 2, 1}, {"BOX.I", 1, 0}, {"Ret", 1}}
         test.eq(
             conformance.runCode(
                 code,
@@ -338,7 +347,7 @@ conformance.case("typed-bytecode#suspension", "AWAIT.V parks a task until its dr
     -- AWAIT's slot, which the body answers.
     test.eq(
         conformance.runCode(
-            {{"ENTER", 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}},
+            {{"ENTER", 0, 0, 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}},
             [[
 const taskcalls = require("nupp.runtime.taskcalls")
 local task = taskcalls.new(body, {[0] = 1, 7})

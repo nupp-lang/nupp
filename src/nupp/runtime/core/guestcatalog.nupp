@@ -1275,6 +1275,16 @@ export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
     return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + typeId * TYPE_WORDS) * 8ULL
 end
 
+-- The instruction index of the typed entry of the function whose code is at
+-- `code`, which its ENTER names, or 0 for a function without one.
+export function typedEntry(code: voidptr): uint64
+    if native.word(native.load8(code, 0)) ~= opcodes.TYPED_ENTER then
+        return 0ULL
+    end
+
+    return native.word(native.load32(code, 4)) & 0xffffffffULL
+end
+
 -- Fills fresh `info` and `plan` for function `id` from its record at
 -- `record`, whose code is at `code` and whose signature takes `nparams`.
 -- Answers 1, or 0 when the plan refuses the function.
@@ -1322,6 +1332,13 @@ export function describe(
             native.fieldOffset<frames.FunctionInfo>("vectorCount"),
             native.word(native.load8(native.pointer(code), 3))
         )
+        -- One with a typed entry says what typed calls pass it and what it
+        -- answers them.
+        local signature = native.load64(native.pointer(code), 8)
+        if typedEntry(native.pointer(code)) ~= 0ULL then
+            native.store64(info, native.fieldOffset<frames.FunctionInfo>("parameterClass"), signature & 0xffffffffULL)
+            native.store64(info, native.fieldOffset<frames.FunctionInfo>("resultClass"), signature >> 32ULL)
+        end
     end
 
     return frames.planFixed(info, plan)
