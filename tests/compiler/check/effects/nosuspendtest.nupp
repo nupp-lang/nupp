@@ -259,7 +259,7 @@ function M.judgesADispatchedMetamethod(): nil
                 "    x: integer",
                 "    function __add(self, other: V): V " .. body .. " return other end",
                 "end",
-                "local a, b: V, V = V(x = 1), V(x = 2)",
+                "local a: V, b: V = V(x = 1), V(x = 2)",
                 "@nosuspend do",
                 "    local c = a + b",
                 "end",

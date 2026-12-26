@@ -1452,7 +1452,7 @@ function M.operatorContracts(): nil
                     "local record Left",
                     ("   metamethod %s: function(left: Left, right: Right): Result"):format(metamethod),
                     "end",
-                    "local left, right: Left, Right = Left(), Right()",
+                    "local left: Left, right: Right = Left(), Right()",
                     ("local result: Result = left %s right"):format(operator),
                 },
                 "\n"
@@ -1511,7 +1511,7 @@ function M.operatorContracts(): nil
                 {
                     left,
                     right,
-                    "local left, right: Left, Right = Left(), Right()",
+                    "local left: Left, right: Right = Left(), Right()",
                     ("local result: boolean = left %s right"):format(operator),
                 },
                 "\n"
