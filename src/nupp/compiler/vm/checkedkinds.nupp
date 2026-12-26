@@ -23,6 +23,9 @@ misreads, and never assumed.
 -- so a kind lives exactly as long as the graph it describes.
 const recorded: {[any]: function(): {[integer]: string}} = setmetatable({}, {__mode = "k"})
 
+-- By graph, the function that answers which of its values wrap.
+const wrapping: {[any]: function(): {[integer]: boolean}} = setmetatable({}, {__mode = "k"})
+
 -- By graph, the kinds once worked out.
 const answered: {[any]: {[integer]: string}} = setmetatable({}, {__mode = "k"})
 
@@ -44,10 +47,31 @@ export function of(g: any): {[integer]: string}
     return result
 end
 
---- Gives graph `copy`, a copy of `g` with the same value ids, `g`'s kinds.
+--- Records that graph `g`'s values `wraps` answers are sums, differences and
+--- products the checker typed `uint64`: they wrap at 64 bits, where an `int64`
+--- one traps on overflow. A word is no kind of its own above, since its slot
+--- stays tagged unless both its operands are known integers.
+export function recordWraps(g: any, wraps: function(): {[integer]: boolean}): nil
+    wrapping[g] = wraps
+end
+
+--- The values of graph `g` that wrap, by value id: empty when none were
+--- recorded.
+export function wrapsOf(g: any): {[integer]: boolean}
+    local wraps = wrapping[g]
+
+    return wraps ~= nil and wraps() or {}
+end
+
+--- Gives graph `copy`, a copy of `g` with the same value ids, `g`'s kinds and
+--- wrapping values.
 export function carry(g: any, copy: any): nil
     local kinds = recorded[g]
     if kinds ~= nil then
         recorded[copy] = kinds
+    end
+    local wraps = wrapping[g]
+    if wraps ~= nil then
+        wrapping[copy] = wraps
     end
 end

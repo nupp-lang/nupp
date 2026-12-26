@@ -121,7 +121,7 @@ end
 -- what its failures say. Such a failure is counted and is not one of the
 -- check's. The file fails the check once it passes, which asks for its row to
 -- be removed.
-const PENDING: {[string]: string} = {["uint64arithmetic.nupp"] = "integer overflow"}
+const PENDING: {[string]: string} = {}
 
 local refusals: integer = 0
 local waiting: integer = 0

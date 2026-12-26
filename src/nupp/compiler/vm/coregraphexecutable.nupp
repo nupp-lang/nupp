@@ -551,7 +551,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
     local typedValues = next(typedClass) ~= nil or typedPlan.count > 0
-    local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g) or {}
+    local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g, typing and typing.wraps) or {}
     -- One scratch register of each class for parallel copies; the float one
     -- and the next also hold the converted operands of a float operation.
     local intScratch, floatScratch = intCount, floatCount
@@ -930,8 +930,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             -- which the operation makes tagged and `unboxMade` unboxes.
             return false
         end
-        if name == "ADD.I64" and dst ~= nil and wrapping[dst as integer] then
-            name = "WADD.I64"
+        if dst ~= nil and wrapping[dst as integer] then
+            name = coretyping.WRAPPING[name as string] or name
         end
         local operands: {integer} = {}
         local converted: integer = 0
@@ -1461,9 +1461,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         anyModule = anyModule,
         lands = lands or checks and keeps,
         closureCount = closureCount,
-        typed = typedValues
-        and sections.Sections(pool = pool, layout = sections.layout(highest + 1, intCount, floatCount))
-        or nil
+        typed = typedValues and {pool = pool, layout = sections.layout(highest + 1, intCount, floatCount)} or nil
     }
 end
 
@@ -1705,6 +1703,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
             local owner = checked[(g.programOwner as integer) + 1]
             typing = {
                 constructions = constructionsites.of(g),
+                wraps = checkedkinds.wrapsOf(g),
                 classes = coretyping.classes(
                     g,
                     owner,

@@ -2127,6 +2127,14 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
         end
     end
     local value = guest.lower(ev, "binary", node, {[node.lhs] = lift(ev, e, a), [node.rhs] = lift(ev, e, b)}, nil)
+    if ev.words ~= nil
+        and (op == "+" or op == "-" or op == "*")
+        and type(value) == "number"
+        and ev.types[value] == nil
+        and typeKind(node.inferredType) == "uint64"
+    then
+        ev.words[value] = true
+    end
 
     return guestTyped(ev, value, node.inferredType)
 end
@@ -4652,7 +4660,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
-    ev.constructions = {}
+    ev.constructions, ev.words = {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(_: any): string
@@ -4767,6 +4775,17 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         end
 
         return kinds
+    end)
+    local words = ev.words
+    checkedkinds.recordWraps(g, function(): {[integer]: boolean}
+        local wraps: {[integer]: boolean} = {}
+        for value in pairs(words) do
+            for _, id in ipairs(finalIds(value as integer)) do
+                wraps[id] = true
+            end
+        end
+
+        return wraps
     end)
     local constructions = ev.constructions
     constructionsites.record(g, function(): {[integer]: constructionsites.Construction}

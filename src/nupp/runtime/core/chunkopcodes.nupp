@@ -446,6 +446,10 @@ export function shape(op: uint64): uint64
         return 0x3006ULL
     elseif op == 183ULL then -- TYPED_AWAIT_V
         return 0x3002ULL
+    elseif op == 184ULL then -- TYPED_WSUB_I64
+        return 0xE3000ULL
+    elseif op == 185ULL then -- TYPED_WMUL_I64
+        return 0xE3000ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then

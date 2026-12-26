@@ -16,22 +16,24 @@ local pools = require("nupp.core.bytecode.pool")
 
 --- A type a pool entry names: the module digest and the symbol of a record's
 --- identity.
-export record RecordType
-    digest: string
+export type RecordType = {
+    digest: string,
     symbol: string
-end
+}
 
---- One entry of a function's typed pool.
-export record Entry
-    kind: "type"
+--- One entry of a function's typed pool. It, its type and the sections that
+--- hold it are plain tables, since an issued executable is compared and copied
+--- as plain data (nupp.compiler.vm.coregraphexecutable).
+export type Entry = {
+    kind: "type",
     type: RecordType
-end
+}
 
 --- A function's typed sections.
-export record Sections
-    pool: {Entry}
+export type Sections = {
+    pool: {Entry},
     layout: layouts.Layout
-end
+}
 
 --- A string a word of a block names: the word's position and its text.
 export record Named
@@ -64,7 +66,7 @@ export function recordType(pool: {Entry}, key: string): integer
             return index - 1
         end
     end
-    pool[#pool + 1] = Entry(kind = "type", type = RecordType(digest = "", symbol = key))
+    pool[#pool + 1] = {kind = "type", type = {digest = "", symbol = key}}
 
     return #pool - 1
 end
