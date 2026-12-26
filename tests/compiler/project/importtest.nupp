@@ -7,6 +7,7 @@ local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local envMod: any = loader("nupp.compiler.project.env")
 local header: any = loader("nupp.compiler.project.header")
 local fmt: any = loader("nupp.tools.fmt")
+local migrate: any = loader("nupp.tools.migrate")
 local fs: any = loader("nupp.compiler.fs")
 local scratchdir: any = loader("helpers.scratchdir")
 
@@ -424,6 +425,68 @@ end
         testAssert.eq(#diags[1].fixes[1].edits, 2)
         testAssert.eq(diags[1].fixes[1].edits[2].newText, "shapes.origin")
     end)
+end
+
+--- `source` moved to imports, formatted, beside the shapes module.
+local function migrated(source: string): (string, any)
+    local text, warnings = "", nil
+    withProject({["src/geom/shapes.nupp"] = SHAPES, ["src/app.nupp"] = source}, function(dir: string): nil
+        local path = dir .. "/src/app.nupp"
+        local plan, why = migrate.plan(source, path, "imports", envOf(dir))
+        testAssert.eq(why, nil)
+        text, warnings = fmt.format(plan.text, "app.nupp"), plan.warnings
+        local again = migrate.plan(text, path, "imports", envOf(dir))
+        testAssert.eq(again.text, text, "a second run changes nothing")
+    end)
+
+    return text, warnings
+end
+
+function M.requiresBecomeImports(): nil
+    local cases = {
+        {
+            "const shapes = require(\"geom.shapes\")\n\nexport const SIZE = shapes.LIMIT + 1\n",
+            "import geom.shapes\n\nexport const SIZE = shapes.LIMIT + 1\n"
+        },
+        {
+            "local sh = require(\"geom.shapes\")\n\nexport function at(p: sh.Point): integer\n    return sh.LIMIT + p.x\nend\n",
+            "import geom.shapes\n\nexport function at(p: shapes.Point): integer\n    return shapes.LIMIT + p.x\nend\n"
+        },
+        {
+            "const {type Point as Spot, type Count} = require(\"geom.shapes\")\n\nexport function at(p: Spot): Count\n    return p.x\nend\n",
+            "import geom.shapes.{Count, Point}\n\nexport function at(p: Point): Count\n    return p.x\nend\n"
+        },
+        {
+            "const {origin, Point} = require(\"geom.shapes\")\n\nexport function at(): integer\n    return origin().x + Point(x = 1).x\nend\n",
+            "import geom.shapes\nimport geom.shapes.{Point}\n\nexport function at(): integer\n    return shapes.origin().x + Point(x = 1).x\nend\n"
+        },
+        {
+            "export function at(): integer\n    local sh = require(\"geom.shapes\")\n\n    return sh.LIMIT + require(\"geom.shapes\").LIMIT\nend\n",
+            "import geom.shapes\n\nexport function at(): integer\n    return shapes.LIMIT + shapes.LIMIT\nend\n"
+        },
+        {
+            "local sh = require(\"geom.shapes\")\n\nexport function at(shapes: integer): integer\n    return sh.LIMIT + shapes\nend\n",
+            "import geom\n\nexport function at(shapes: integer): integer\n    return geom.shapes.LIMIT + shapes\nend\n"
+        },
+    }
+    for _, case in ipairs(cases) do
+        local text, warnings = migrated(case[1])
+        testAssert.eq(text, case[2])
+        testAssert.eq(#warnings, 0, warnings[1] and warnings[1].msg)
+    end
+end
+
+function M.aRequireNoImportCanSayIsLeftAndReported(): nil
+    local cases = {
+        "export function load(name: string): unknown\n    return require(name)\nend\n",
+        "local sh = require(\"geom.shapes\")\n\nexport function at(shapes: integer, geom: integer): integer\n    return sh.LIMIT + shapes + geom\nend\n",
+        "local shapes: any = require(\"geom.shapes\")\n\nexport function at(): any\n    return shapes.LIMIT\nend\n",
+    }
+    for _, source in ipairs(cases) do
+        local text, warnings = migrated(source)
+        testAssert.eq(text, source)
+        testAssert.eq(#warnings, 1, source)
+    end
 end
 
 function M.aFunctionIsDeclaredRatherThanAssignedToALocal(): nil

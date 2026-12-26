@@ -1,0 +1,382 @@
+--[[
+Rewrites a file's `require` calls as imports.
+
+An import binds the last part of its path and never renames, stands above every
+other statement and lists only types in braces. So a name the file gave a module
+becomes the module's own, a function or constant taken out of a module is read
+through it, and a call inside a function moves to the top.
+
+The rewrite follows the definitions the checker put on the file's tokens, never
+spelling alone. Where the name an import would bind is already used for something
+else, the module's parent is imported and the path written from there. A call it
+cannot rewrite is reported and left as it is.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local importplan = require("nupp.compiler.check.importplan")
+local lexer = require("nupp.compiler.syntax.lexer")
+local migrate = require("nupp.tools.migrate")
+local parser = require("nupp.compiler.syntax.parser")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+local type Token = lexer.Token
+
+-- One name a statement bound to a module, or to a member of one.
+local type Binding = {
+    path: string,
+
+    --- The member of the module the name held, or nil when it held the module.
+    member: string?,
+    isType: boolean,
+    token: Token
+}
+
+local function lastPart(path: string): string
+    return path:match("[^.]+$") or path
+end
+
+local function parentOf(path: string): string?
+    return path:match("^(.*)%.[^.]+$")
+end
+
+-- The literal path `node` requires, `false` when it chooses one while running, and
+-- nil when it is no call of the global `require`.
+local function required(node: any): string | false | nil
+    if node == nil
+        or node.kind ~= "call"
+        or node.obj.kind ~= "name"
+        or node.obj.token.text ~= "require"
+        or node.obj.token.missing
+        or node.obj.token.definition and node.obj.token.definition.lexical
+    then
+        return nil
+    end
+    local argument = node.args and node.args.exprs and #node.args.exprs == 1 and node.args.exprs[1]
+    if argument and argument.kind == "string" then
+        return argument.token.text:match("^[\"']([%w_.]+)[\"']$") or false
+    end
+
+    return false
+end
+
+--- Plans the rewrite of one Nupp file.
+---
+--- @param env the project environment its modules resolve in
+--- @return the plan, whose warnings are the calls it left
+--- @return why there is none, as a line
+--- @return the same reason as a diagnostic
+export function plan(source: string, path: string, env: any): (migrate.Plan?, string?, any)
+    local result: any = parser.parse(source, path)
+    if #result.errors > 0 then
+        return nil, result.errors[1].msg, result.errors[1]
+    end
+    require("nupp.compiler.check").check(result, path, env)
+    local warnings: {any} = {}
+    local edits: {migrate.Edit} = {}
+
+    local function leave(token: Token, why: string): nil
+        warnings[#warnings + 1] = {line = token.line, col = token.col, code = "NUPP2157", msg = why}
+    end
+
+    local function replace(first: integer, last: integer, text: string): nil
+        edits[#edits + 1] = migrate.Edit(offset = first, length = last - first + 1, newText = text)
+    end
+
+    local bindings: {Binding} = {}
+    local inPlace: {{node: any, path: string}} = {}
+    local removed: {any} = {}
+    local ours: {[any]: boolean} = {}
+    -- Modules and types the file's own imports already bind, by path and name.
+    local modules: {[string]: string} = {}
+    local types: {[string]: {[string]: boolean}} = {}
+    local taken: {[string]: boolean} = {}
+
+    local function bind(token: Token, module: string, member: string?, typeOnly: boolean): nil
+        local exports = member and env.resolveModuleExports(env, module) or nil
+        local isType = typeOnly or exports ~= nil and exports.types ~= nil and exports.types[member as string] ~= nil
+        bindings[#bindings + 1] = {path = module, member = member, isType = isType, token = token}
+        if token.definition then
+            ours[token.definition] = true
+        end
+    end
+
+    local function reassigned(token: Token): boolean
+        local definition: any = token.definition
+
+        return definition ~= nil and definition.reassigned == true
+    end
+
+    -- Whether the statement was read whole, so it goes.
+    local function readLocal(stat: any): boolean
+        if stat.importTok then
+            local parts: {string} = {}
+            for index, token in ipairs(stat.importPath) do
+                parts[index] = token.text
+            end
+            local module = table.concat(parts, ".")
+            for _, entry in ipairs(stat.pattern or {}) do
+                types[module] = types[module] or {}
+                types[module][entry.sourceName.text] = true
+                taken[entry.sourceName.text] = true
+            end
+            if not stat.pattern then
+                modules[module] = stat.names[1].text
+                taken[stat.names[1].text] = true
+            end
+            return true
+        end
+        if stat.pattern then
+            local module = required(stat.patternSource)
+            if not module then
+                return false
+            end
+            for _, entry in ipairs(stat.pattern) do
+                if entry.type or reassigned(entry.alias or entry.sourceName) then
+                    leave(entry.sourceName, "the name is assigned again or has a type of its own")
+                    return true
+                end
+            end
+            for _, entry in ipairs(stat.pattern) do
+                bind(entry.alias or entry.sourceName, module, entry.sourceName.text, entry.typeOnly ~= nil)
+            end
+            removed[#removed + 1] = stat
+            return true
+        end
+        if #stat.names ~= 1 or not stat.exprs or #stat.exprs ~= 1 then
+            return false
+        end
+        local value = stat.exprs[1]
+        local member = value.kind == "dotIndex" and value.name.text or nil
+        local module = required(member and value.obj or value)
+        if not module then
+            return false
+        end
+        if stat.types and stat.types[1] or reassigned(stat.names[1]) then
+            leave(stat.names[1], "the name is assigned again or has a type of its own")
+            return true
+        end
+        bind(stat.names[1], module, member, false)
+        removed[#removed + 1] = stat
+
+        return true
+    end
+
+    local function walk(node: any, parent: any): nil
+        if type(node) ~= "table" or cst.isToken(node) then
+            return
+        end
+        if node.kind == "localStmt" and (parent == nil or parent.kind ~= "exportStmt") and readLocal(node) then
+            return
+        end
+        if node.kind == "exportStmt" and node.published then
+            return
+        end
+        local module = required(node)
+        if module == false then
+            leave(node.obj.token, "the module is chosen while the program runs, which no import can say")
+        elseif module then
+            local statement = parent ~= nil and parent.kind == "callStmt"
+            if statement then
+                leave(node.obj.token, "the module is loaded for what loading it does, and no import says that")
+            else
+                inPlace[#inPlace + 1] = {node = node, path = module}
+            end
+            return
+        end
+        for _, child in ipairs(node) do
+            walk(child, node)
+        end
+    end
+
+    walk(result.root, nil)
+
+    -- Every other name the file declares or reads from outside itself.
+    local previous: any = nil
+    for _, token in ipairs(result.tokens) do
+        local definition: any = token.definition
+        if token.kind == "name" and not (previous and (previous.kind == "." or previous.kind == ":")) then
+            if definition ~= nil and definition.lexical and not ours[definition] then
+                taken[token.text] = true
+            end
+        end
+        previous = token
+    end
+
+    local function globals(node: any): nil
+        if type(node) ~= "table" or cst.isToken(node) then
+            return
+        end
+        if node.kind == "name" and node.token and not node.token.missing and not ours[node.token.definition] then
+            taken[node.token.text] = taken[node.token.text] or node.token.text ~= "require"
+        end
+        for _, child in ipairs(node) do
+            globals(child)
+        end
+    end
+
+    globals(result.root)
+
+    local lines: {string} = {}
+    local introducedTypes: {[string]: {string}} = {}
+    local typeOrder: {string} = {}
+
+    -- What the file writes for `module`, importing it or its parent when it must.
+    local function spell(module: string): string?
+        if modules[module] then
+            return modules[module]
+        end
+        local name = lastPart(module)
+        if not taken[name] then
+            taken[name] = true
+            modules[module] = name
+            lines[#lines + 1] = "import " .. module
+            return name
+        end
+        local parent = parentOf(module)
+        if not parent then
+            return nil
+        end
+        if modules[parent] then
+            return modules[parent] .. "." .. name
+        end
+        local outer = lastPart(parent)
+        if taken[outer] then
+            return nil
+        end
+        taken[outer] = true
+        modules[parent] = outer
+        lines[#lines + 1] = "import " .. parent
+
+        return outer .. "." .. name
+    end
+
+    -- A module the file already calls by its own name keeps it.
+    for _, binding in ipairs(bindings) do
+        if not binding.member and binding.token.text == lastPart(binding.path) then
+            spell(binding.path)
+        end
+    end
+    local written: {[any]: string} = {}
+    local renamed: {[string]: string} = {}
+    local kept: {[any]: boolean} = {}
+    for _, binding in ipairs(bindings) do
+        local text: string? = nil
+        local member = binding.member
+        if member and binding.isType and (types[binding.path] and types[binding.path][member] or not taken[member]) then
+            if not (types[binding.path] and types[binding.path][member]) then
+                types[binding.path] = types[binding.path] or {}
+                types[binding.path][member] = true
+                taken[member] = true
+                if not introducedTypes[binding.path] then
+                    introducedTypes[binding.path] = {}
+                    typeOrder[#typeOrder + 1] = binding.path
+                end
+                local names = introducedTypes[binding.path]
+                names[#names + 1] = member
+            end
+            text = member
+        else
+            local module = spell(binding.path)
+            text = module and (member and module .. "." .. member or module)
+        end
+        if not text then
+            leave(
+                binding.token,
+                ("`%s` and the name of its parent are both used for something else here"):format(lastPart(binding.path))
+            )
+            kept[binding.token] = true
+        else
+            if binding.token.definition then
+                written[binding.token.definition] = text
+            end
+            if binding.token.text ~= text then
+                renamed[binding.token.text] = text
+            end
+        end
+    end
+    for _, use in ipairs(inPlace) do
+        local text = spell(use.path)
+        if text then
+            local first, last = cst.firstToken(use.node) as Token, cst.lastToken(use.node) as Token
+            replace(first.offset, last.offset + #last.text - 1, text)
+        else
+            leave(
+                use.node.obj.token,
+                ("`%s` and the name of its parent are both used for something else here"):format(lastPart(use.path))
+            )
+        end
+    end
+
+    -- A statement goes whole or, when one of its names stayed, not at all.
+    local gone: {[Token]: boolean} = {}
+    for _, stat in ipairs(removed) do
+        local stays = false
+        local tokens: {Token} = {}
+        for _, entry in ipairs(stat.pattern or {}) do
+            tokens[#tokens + 1] = entry.alias or entry.sourceName
+        end
+        if not stat.pattern then
+            tokens[1] = stat.names[1]
+        end
+        for _, token in ipairs(tokens) do
+            stays = stays or kept[token] == true
+        end
+        if stays then
+            for _, token in ipairs(tokens) do
+                if token.definition then
+                    written[token.definition] = nil
+                end
+            end
+        else
+            for _, token in ipairs(tokens) do
+                gone[token] = true
+            end
+            local first, last = cst.firstToken(stat) as Token, cst.lastToken(stat) as Token
+            local from: integer = first.offset
+            local to: integer = last.offset + #last.text - 1
+            local indent = source:sub(1, from - 1):match("[ \t]*$") or ""
+            local ending = source:match("^[ \t]*\n()", to + 1)
+            if ending then
+                from = from - #indent
+                to = (ending as integer) - 1
+            end
+            replace(from, to, "")
+        end
+    end
+    for _, token in ipairs(result.tokens) do
+        local text = token.definition and written[token.definition]
+        if text and not gone[token] and token.text ~= text then
+            replace(token.offset, token.offset + #token.text - 1, text)
+        end
+    end
+    -- A documentation comment names what it raises or takes as the code does.
+    for _, token in ipairs(result.tokens) do
+        for index = 1, token.triviaCount do
+            local kind, text, offset = lexer.triviaFields(token, index)
+            if kind == "comment" and text:sub(1, 3) == "---" then
+                local tag, name = text:match("^(%-%-%-%s*@raises%s+)([%a_][%w_]*)")
+                if name and renamed[name] then
+                    replace(offset + #tag, offset + #tag + #name - 1, renamed[name])
+                end
+            end
+        end
+    end
+    for _, module in ipairs(typeOrder) do
+        local names = introducedTypes[module]
+        table.sort(names)
+        lines[#lines + 1] = "import " .. module .. ".{" .. table.concat(names, ", ") .. "}"
+    end
+    if #lines > 0 then
+        local edit = importplan.insertion(syntaxview.begin(result), result.root, source, result.tokens, lines)
+        edits[#edits + 1] = migrate.Edit(offset = edit.offset, length = edit.length, newText = edit.newText)
+    end
+
+    return migrate.Plan(
+        source = path,
+        destination = path,
+        text = migrate.apply(source, edits),
+        edits = edits,
+        warnings = warnings,
+        dialect = "imports"
+    ), nil
+end

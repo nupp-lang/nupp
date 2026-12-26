@@ -314,6 +314,13 @@ local function insertionEdit(source: string, insertion: integer, afterModule: bo
     return {offset = insertion, length = stop - insertion, newText = "\n" .. text .. "\n\n"}
 end
 
+--- The edit that adds `lines`, each an import, to the top of a file.
+export function insertion(view: View, root: any, source: string, tokens: {any}, lines: {string}): any
+    local at, afterModule = insertionPoint(view, source, tokens, root)
+
+    return insertionEdit(source, at or 1, afterModule, lines)
+end
+
 --- Plans the imports `uses` need, sorted by offset. Fills each use's `text`, and its
 --- `declaration` when a new import introduced its binding.
 ---

@@ -108,7 +108,8 @@ local function collectSemantic(node: any, edits: {Edit})
     end
 end
 
-local function apply(source: string, edits: {Edit}): string
+--- `source` with `edits` made, none of which may overlap.
+export function apply(source: string, edits: {Edit}): string
     table.sort(edits, function(a, b)
         if a.offset == b.offset then
             if a.length ~= b.length then
@@ -636,8 +637,12 @@ end
 ---   its position
 export function plan(source: string, path: string, dialect: string?, env: table?): (Plan?, string?, any)
     if path:match("%.nupp$") then
+        if dialect == "imports" then
+            local env = env or require("nupp.compiler.project.env").new(".", {cache = false})
+            return require("nupp.tools.importmigrate").plan(source, path, env)
+        end
         if dialect ~= nil and dialect ~= "auto" and dialect ~= "serde" then
-            local message = "a Nupp source migration requires the serde dialect"
+            local message = "a Nupp source migration requires the serde or imports dialect"
             return nil, message, {filename = path, code = "NUPP0003", msg = message}
         end
         return serdePlan(source, path, env)
