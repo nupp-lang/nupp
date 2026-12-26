@@ -1,12 +1,19 @@
--- Closed checked code lowered to the all-known interpreter. Only the compiler
--- supplies host operations. The source never reaches the host's globals.
+--[[
+Runs compile-time code on the interpreter, in the compiler's own process.
+
+`render` writes a checked body as a chunk, the chunk compiler lowers it as it
+lowers any program's, and this supplies what the chunk reaches: the
+environment it reads names from, and the host its calls go through. The host
+holds the limits, which count calls and loop iterations and never time, and
+sites every failure on the checked tree.
+]]
 module nupp.compiler.comptime.execute
 
 local cst = require("nupp.compiler.syntax.cst")
-local bit = require("nupp.compiler.bitops")
 local materializeProviders = require("nupp.compiler.comptime.materialize.providers")
-local interpret = require("nupp.compiler.pe.interpret")
+local metatable = require("nupp.internal.metatable")
 local policy = require("nupp.compiler.pe.policy")
+local renderer = require("nupp.compiler.comptime.render")
 
 local isToken = cst.isToken
 
@@ -21,6 +28,10 @@ export function fail(code: string, node: any, message: string, help: string?): n
     error({[FAILURE] = true, code = code, node = node, message = message, help = help}, 0)
 end
 
+export function isFailure(problem: any): boolean
+    return type(problem) == "table" and problem[FAILURE] == true
+end
+
 export function boundedString(value: any, what: string): any
     if type(value) == "string" and #value > MAX_RESULT_BYTES then
         error(("%s exceeds the %d-byte comptime value limit"):format(what, MAX_RESULT_BYTES), 0)
@@ -29,62 +40,7 @@ export function boundedString(value: any, what: string): any
     return value
 end
 
-----------------------------------------------------------------------------
--- Evaluation state
-----------------------------------------------------------------------------
-
--- Expression exits and yield unwind through checked host operations. Closed
--- statements return the interpreter's own signals.
-local BREAK = {}
-local RETURN = {}
-
---- An evaluation in progress: the scopes, the budget, and the answer.
-export function start(): any
-    return {
-        env = {},
-        libraries = {},
-        callableValues = {},
-        result = nil,
-        scope = {names = {}},
-        budget = policy.start(policy.COMPTIME, fail),
-        expressions = {},
-        nextTemporary = 0,
-        blocks = {},
-        opaque = {},
-        intrinsics = {},
-        reflections = {},
-        layouts = {},
-        layoutIntrinsics = {},
-        comptimeFunctions = {},
-        callDepth = 0,
-    }
-end
-
-local function step(state, node)
-    policy.spend(state.budget, 1, node)
-end
-
-local function scope(parent)
-    return {parent = parent, names = {}}
-end
-
-local function lookup(current, name)
-    while current do
-        local slot = current.names[name]
-        if slot ~= nil then
-            return slot
-        end
-        current = current.parent
-    end
-
-    return nil
-end
-
-local function declare(current, name, value)
-    current.names[name] = {value = value}
-end
-
-local unsupported = function(node, what)
+local function unsupported(node: any, what: string): nil
     fail(
         "NUPP2411",
         node,
@@ -93,126 +49,170 @@ local unsupported = function(node, what)
     )
 end
 
-local evalExpr, execBlock, evalMulti
+-- A failure raised where only the chunk's line says where it stands: a read
+-- of a missing name, or an operator of an opaque value. The chunk's error is
+-- `MARK` after its position, and `state.pending` what to report.
+const MARK: string = "\1comptime failure"
 
-local ORDERING = {["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
-local BITWISE = {["&"] = true, ["|"] = true, ["~"] = true, ["<<"] = true, [">>"] = true, ["~>>"] = true}
-local ARITHMETIC = {["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["%"] = true, ["^"] = true, ["//"] = true}
-
---- Whether a value is one an arithmetic operator is defined over. Lua coerces a
---- numeric string, so accepting one keeps a block's answer the same as the runtime's
---- rather than making comptime the stricter of the two.
-local function numberLike(value)
-    local kind = type(value)
-    return kind == "number" or (kind == "string" and tonumber(value) ~= nil)
-end
-
---- Whether a value concatenates. Lua renders a number as a string here, and `..`
---- may assume no representation for anything else.
-local function concatenable(value)
-    local kind = type(value)
-    return kind == "string" or kind == "number"
-end
-
---- Refuses an operand the operator has no meaning for, naming the operator and the
---- side it came from.
----
---- Without this the host Lua raises instead, and that error escapes as a `NUPP2415`
---- quoting a line in the generated compiler -- a location in Nupp's own sources
---- rather than in the program that caused it. The operand kinds are part of what
---- comptime is defined over, so a value outside them is `NUPP2412` like every other
---- unsupported use.
-local function operandIs(ok, op, value, side, node, wanted)
-    if ok then
-        return
-    end
-    fail(
-        "NUPP2412",
-        node,
-        (
-            "the %soperand of '%s' is %s, and '%s' needs %s"
-        ):format(side and (side .. " ") or "", op, type(value), op, wanted),
-        "give the operator a value of the kind it is defined over, or move this to run time"
-    )
-end
-
---- An ordering operator reads both sides at once: Lua orders two numbers or two
---- strings and raises on any other pair, a mismatched one included. Neither side is
---- at fault on its own when they simply disagree, so this names the pair.
-local function orderable(op, left, right, node)
-    if (type(left) == "number" and type(right) == "number") or (type(left) == "string" and type(right) == "string") then
-        return
-    end
-    fail(
-        "NUPP2412",
-        node,
-        ("'%s' orders two numbers or two strings, and these are %s and %s"):format(op, type(left), type(right)),
-        "give the operator a value of the kind it is defined over, or move this to run time"
-    )
-end
-
---- Both operands of one operator, checked in source order so the leftmost problem is
---- the one reported.
-local function operandsAre(test, op, left, right, node, wanted)
-    operandIs(test(left), op, left, "left", node, wanted)
-    operandIs(test(right), op, right, "right", node, wanted)
-end
-
---- The arithmetic and concatenation a binary operator and its compound assignment
---- share, so `a // b` and `a //= b` cannot disagree.
----
---- @return the answer, and whether `op` was one of these at all
-local function arith(op, left, right, node)
-    if ARITHMETIC[op] then
-        operandsAre(numberLike, op, left, right, node, "numbers")
-        -- A numeric string converts as Lua converts an arithmetic operand,
-        -- here rather than by the host, which may not coerce (the core).
-        left = type(left) == "string" and tonumber(left) or left
-        right = type(right) == "string" and tonumber(right) or right
-    elseif op == ".." then
-        operandsAre(concatenable, op, left, right, node, "strings or numbers")
-    end
-    if op == "+" then
-        return left + right, true
-    elseif op == "-" then
-        return left - right, true
-    elseif op == "*" then
-        return left * right, true
-    elseif op == "/" then
-        return left / right, true
-    elseif op == "%" then
-        return left % right, true
-    elseif op == "^" then
-        return left ^ right, true
-    elseif op == "//" then
-        -- The same expression `gen` lowers `//` to, so a block and the runtime cannot
-        -- disagree about a quotient no double holds exactly.
-        return math.floor(left / right), true
-    elseif op == ".." then
-        if #tostring(left) + #tostring(right) > MAX_RESULT_BYTES then
-            fail("NUPP2416", node, "concatenated comptime value exceeds 524288 bytes")
-        end
-        return left .. right, true
-    end
-
-    return nil, false
-end
-
---- Packs a value sequence with its exact length, so a trailing nil is not lost the way
---- `{...}` loses it. Lua's adjustment rules are about lengths, so the length has to be
---- carried rather than recovered.
-local function pack(...)
-    return {n = select("#", ...), ...}
+local function failWhereItStands(state: any, code: string, message: string, help: string?, name: any?): nil
+    state.pending = {code = code, message = message, help = help, name = name}
+    error(MARK, 3)
 end
 
 ----------------------------------------------------------------------------
--- Calls and expressions
+-- Siting an error a chunk raised
+----------------------------------------------------------------------------
+
+-- The node of `root` on `line` an error is reported at: the one that names
+-- `name`, where the error is about a name, or else the first to start there.
+local function nodeAt(root: any, line: integer, name: any): any
+    local start: any = nil
+    local named: any = nil
+
+    local function visit(node: any): nil
+        if named ~= nil or isToken(node) then
+            return
+        end
+        local token = cst.firstToken(node)
+        local ending = cst.lastToken(node)
+        if token == nil or token.line > line or ending == nil or ending.line < line then
+            return
+        end
+        if start == nil and token.line == line and node.kind ~= "block" then
+            start = node
+        end
+        if name ~= nil
+            and (
+                node.kind == "name" and node.token and node.token.text == name
+                or (node.kind == "dotIndex" or node.kind == "safeIndex") and node.name and node.name.text == name
+            )
+        then
+            local written = node.kind == "name" and node.token or node.name
+            if written.line == line then
+                named = node
+                return
+            end
+        end
+        for _, child in ipairs(node) do
+            visit(child)
+        end
+    end
+
+    visit(root)
+
+    return named or start or root
+end
+
+----------------------------------------------------------------------------
+-- Bodies as functions
+----------------------------------------------------------------------------
+
+-- A compiled body: the function that makes an instance of it, and how its
+-- chunk's lines and nodes read.
+local type Compiled = {
+    make: any,
+    root: any,
+    nodes: {any},
+    line: integer
+}
+
+const CHUNK: string = "comptime"
+const POSITION: string = "^" .. CHUNK .. ":(%d+): (.*)$"
+
+-- What a body compiled to, for as long as its tree lives.
+local compiledBodies: {[any]: Compiled} = metatable.weak("k")
+
+local function compiled(node: any, params: {any}, body: any): Compiled
+    local key = body or node
+    local found = compiledBodies[key]
+    if found ~= nil then
+        return found
+    end
+    local rendered = renderer.render(params, body, cst.firstToken(key))
+    -- The chunk compiler checks what it compiles, and the checker is what
+    -- evaluates, so it is loaded when a body first runs.
+    local chunks = require(
+        "nupp.compiler.vm.corechunk"
+    ) as {compileClosed: function(string, string): (string?, string?)}
+    local bytes, problem = chunks.compileClosed(rendered.text, CHUNK)
+    if bytes == nil then
+        fail("NUPP2412", node, "a comptime body does not compile: " .. tostring(problem))
+    end
+    local make, refused = load(bytes as string, "=" .. CHUNK, "b")
+    if make == nil then
+        fail("NUPP2412", node, "a comptime body does not load: " .. tostring(refused))
+    end
+    found = {make = make, root = key, nodes = rendered.nodes, line = rendered.line}
+    compiledBodies[key] = found as Compiled
+
+    return found as Compiled
+end
+
+-- The failure `problem`, raised as `body` ran, is.
+local function failureOf(state: any, body: Compiled, node: any, problem: any): any
+    if isFailure(problem) then
+        return problem
+    elseif policy.diagnostic(problem) ~= nil then
+        return {[FAILURE] = true, code = problem.code, node = node, message = problem.message, help = problem.help}
+    elseif type(problem) ~= "string" then
+        return {[FAILURE] = true, code = "NUPP2412", node = node, message = tostring(problem)}
+    end
+    local written, message = (problem as string):match(POSITION)
+    if written == nil and state.pending == nil and state.at ~= nil then
+        -- An operator the host applied raised, at a line of the host's.
+        local raised = (problem as string):match("%.nupp:%d+: (.*)$")
+        return {[FAILURE] = true, code = "NUPP2412", node = state.at, message = raised or problem}
+    end
+    local line = written and (tonumber(written) as integer) + body.line - 1 or nil
+    local pending = state.pending
+    state.pending = nil
+    if pending ~= nil and (message or problem) == MARK then
+        return {
+            [FAILURE] = true,
+            code = pending.code,
+            node = line and nodeAt(body.root, line, pending.name) or state.at or node,
+            message = pending.message,
+            help = pending.help
+        }
+    end
+
+    return {
+        [FAILURE] = true,
+        code = "NUPP2412",
+        node = line and nodeAt(body.root, line, nil) or node,
+        message = message or problem
+    }
+end
+
+-- Runs `body` with `args` and answers its one value, or raises the failure
+-- that stopped it. `missing` says what a body that returns nothing is.
+local host: function(any): any
+
+local function run(state: any, node: any, body: Compiled, args: any): (integer, any)
+    local instance = state.started[body]
+    if instance == nil then
+        if state.host == nil then
+            state.host = host(state)
+        end
+        instance = body.make(state.env, state.host, body.nodes)
+        state.started[body] = instance
+    end
+    local produced = table.pack(pcall(instance, table.unpack(args, 1, args.n)))
+    if not produced[1] then
+        error(failureOf(state, body, node, produced[2]), 0)
+    end
+
+    return produced.n - 1, produced[2]
+end
+
+----------------------------------------------------------------------------
+-- Calls
 ----------------------------------------------------------------------------
 
 --- Whether a parameter written with `annotation` accepts being left out of a call,
 --- which is the same question the checker answered when it admitted the call: an
 --- omitted argument supplies nil, so the annotation has to admit nil.
-local function admitsOmission(annotation)
+local function admitsOmission(annotation: any): boolean
     if not annotation or isToken(annotation) then
         return true
     end
@@ -233,63 +233,69 @@ local function admitsOmission(annotation)
     return false
 end
 
-export function call(state: any, node: any, callee: any, args: any): any
-    local helper = state.comptimeFunctions[callee]
-    if helper then
-        local body = helper.node and helper.node.body or nil
-        local params = body and body.params or {}
-        local variadic = #params > 0 and params[#params].vararg
-        local missing
-        for index = args.n + 1, #params do
-            local param = params[index]
-            if not param.vararg and not admitsOmission(param.type) then
-                missing = index
-                break
-            end
+-- Calls comptime function `helper` from `node`.
+local function callHelper(state: any, node: any, helper: any, args: any): any
+    local body = helper.node and helper.node.body or nil
+    local params = body and body.params or {}
+    local variadic = #params > 0 and params[#params].vararg
+    local missing = false
+    for index = args.n + 1, #params do
+        local param = params[index]
+        if not param.vararg and not admitsOmission(param.type) then
+            missing = true
+            break
         end
-        if (args.n > #params and not variadic) or missing then
-            fail(
-                "NUPP2412",
-                node,
-                (
-                    "comptime function %s expects %d argument%s, got %d"
-                ):format(helper.name, #params, #params == 1 and "" or "s", args.n)
+    end
+    if (args.n > #params and not variadic) or missing then
+        fail(
+            "NUPP2412",
+            node,
+            (
+                "comptime function %s expects %d argument%s, got %d"
+            ):format(helper.name, #params, #params == 1 and "" or "s", args.n)
+        )
+    end
+    policy.enter(state.budget, (state.callDepth + 1) as integer, node)
+    local entry = compiled(helper.node, params, body and body.body)
+    state.callDepth = state.callDepth + 1
+    local ok, count, result = pcall(run, state, helper.node, entry, args)
+    state.callDepth = state.callDepth - 1
+    if not ok then
+        local problem: any = count
+        if isFailure(problem) then
+            local at = cst.firstToken(node)
+            local origin = helper.origin or cst.firstToken(helper.node)
+            problem.message = tostring(
+                problem.message
+            ) .. (
+                "\n  called %s at %d:%d; defined at %d:%d"
+            ):format(
+                helper.name,
+                at and at.line or 1,
+                at and at.col or 1,
+                origin and origin.line or helper.line or 1,
+                origin and origin.col or helper.column or 1
             )
         end
-        policy.enter(state.budget, (state.callDepth + 1) as integer, node)
-        local savedScope, savedResult, savedReturned = state.scope, state.result, state.returned
-        state.scope, state.result, state.returned = scope(nil), nil, false
-        for index, param in ipairs(params) do
-            declare(state.scope, param.name and param.name.text or "", args[index])
-        end
-        state.callDepth = state.callDepth + 1
-        local ok, err = pcall(execBlock, state, body and body.body)
-        state.callDepth = state.callDepth - 1
-        local result, returned = state.result, state.returned
-        state.scope, state.result, state.returned = savedScope, savedResult, savedReturned
-        if not ok and err ~= RETURN then
-            if type(err) == "table" and err[FAILURE] then
-                local at = cst.firstToken(node)
-                local origin = helper.origin or cst.firstToken(helper.node)
-                err.message = tostring(
-                    err.message
-                ) .. (
-                    "\n  called %s at %d:%d; defined at %d:%d"
-                ):format(
-                    helper.name,
-                    at and at.line or 1,
-                    at and at.col or 1,
-                    origin and origin.line or helper.line or 1,
-                    origin and origin.col or helper.column or 1
-                )
-            end
-            error(err, 0)
-        end
-        if not returned then
-            fail("NUPP2412", node, ("comptime function %s completed without returning"):format(helper.name))
-        end
+        error(problem, 0)
+    end
+    if count == 0 then
+        fail("NUPP2412", node, ("comptime function %s completed without returning"):format(helper.name))
+    end
 
-        return {n = 1, result}
+    return {n = 1, result}
+end
+
+--- Calls `callee`, a comptime function, a provider's operation or a function
+--- the environment allows, from `node`.
+---
+--- @return what it answered, with its count
+export function call(state: any, node: any, callee: any, args: any): any
+    policy.spend(state.budget, 1, node)
+    state.at = node
+    local helper = state.comptimeFunctions[callee]
+    if helper then
+        return callHelper(state, node, helper, args)
     end
     local intrinsic = state.intrinsics[callee]
     if intrinsic then
@@ -307,12 +313,12 @@ export function call(state: any, node: any, callee: any, args: any): any
         end
         callable = callee
     end
-    local produced = pack(pcall(callable, table.unpack(args, 1, args.n)))
+    local produced = table.pack(pcall(callable, table.unpack(args, 1, args.n)))
     if not produced[1] then
         local message = produced[2]
         fail("NUPP2412", node, type(message) == "string" and message or "the call failed")
     end
-    local values = {n = produced.n - 1}
+    local values: any = {n = produced.n - 1}
     for index = 2, produced.n do
         values[index - 1] = produced[index]
         boundedString(values[index - 1], "comptime call result")
@@ -321,544 +327,13 @@ export function call(state: any, node: any, callee: any, args: any): any
     return values
 end
 
---- Whether an expression yields a whole value sequence rather than one value, which is
---- what decides whether the last entry of a list expands.
-local function expands(node)
-    if not node or isToken(node) then
-        return false
-    end
-    local kind = node.kind
-
-    return kind == "call" or kind == "safeCall" or kind == "methodCall"
-end
-
--- Host operations in a closed form are supplied by the compiler. Only the
--- allowlisted operations in callValues can receive a user-selected callee.
-local function constant(value)
-    return {kind = "const", value = value}
-end
-
-local function operation(run, args, checksSize)
-    return {kind = "call", callee = constant(run), args = args or {}, single = true, checksSize = checksSize}
-end
-
-local function effect(run, args)
-    return {kind = "eval", value = operation(run, args)}
-end
-
-local function test(condition, yes, no)
-    return {kind = "if", test = condition, yes = yes, no = no or {}}
-end
-
-local function choose(condition, yes, no)
-    return {kind = "cond", test = condition, yes = yes, no = no}
-end
-
-local expression
-
-local function evalList(state, exprs)
-    local values = {}
-    local count = #(exprs or {})
-    for index = 1, count do
-        local node = exprs[index]
-        if index == count and expands(node) then
-            local value = operation(function()
-                local results = evalMulti(state, node)
-                return table.unpack(results, 1, results.n)
-            end)
-            value.single = false
-            values[index] = value
-        else
-            values[index] = expression(state, node)
-        end
-    end
-
-    return interpret.closedValues(state.frame, values)
-end
-
-local function evalArgs(state, argsNode)
-    if argsNode and argsNode.table then
-        return {n = 1, evalExpr(state, argsNode.table)}
-    end
-    if argsNode and argsNode.str then
-        local text = argsNode.str.text or ""
-        local chunk = loadstring("return " .. text)
-        if not chunk then
-            fail("NUPP2412", argsNode, "invalid string call argument")
-        end
-        local ok, value = pcall(chunk)
-        if not ok then
-            fail("NUPP2412", argsNode, "invalid string call argument")
-        end
-        return {n = 1, value}
-    end
-
-    local expressions = argsNode and argsNode.exprs or {}
-    if argsNode and argsNode.ordinaryTypeArg then
-        local ordinary = {}
-        for index, expression in ipairs(expressions) do
-            ordinary[index] = index == 1 and argsNode.ordinaryTypeArg or expression
-        end
-        expressions = ordinary
-    end
-
-    return evalList(state, expressions)
-end
-
-local function checkSize(node, value)
-    if type(value) == "string" and #value > MAX_RESULT_BYTES then
-        fail("NUPP2416", node, "comptime value exceeds the 524288-byte result limit")
-    end
-
-    return value
-end
-
--- Values returned directly by a provider can be inspected before they are
--- quoted. The ordinary results of these operations still get the size check.
-local function unary(state, node, operand)
-    local answer
-    if materializeProviders.isOpaque(state, operand) then
-        local value, operatorFailure = materializeProviders.operator(
-            state,
-            "unary" .. tostring(node.op and node.op.kind),
-            operand,
-            nil,
-            node.op or node
-        )
-        if operatorFailure then
-            fail(operatorFailure.code, node, operatorFailure.message, operatorFailure.help)
-        end
-
-        return value
-    end
-    local op = node.op and node.op.kind
-    if op == "not" then
-        answer = not operand
-    elseif op == "-" then
-        operandIs(numberLike(operand), op, operand, nil, node, "a number")
-        answer = -operand
-    elseif op == "#" then
-        operandIs(type(operand) == "string" or type(operand) == "table", op, operand, nil, node, "a string or a table")
-        answer = #operand
-    elseif op == "~" then
-        operandIs(numberLike(operand), op, operand, nil, node, "a number")
-        answer = bit.bnot(operand)
-    else
-        unsupported(node, ("the %s operator"):format(tostring(op)))
-    end
-
-    return checkSize(node, answer)
-end
-
-local function binary(state, node, op, left, right)
-    local answer
-    if materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
-        local value, operatorFailure = materializeProviders.operator(state, op, left, right, node.op or node)
-        if operatorFailure then
-            fail(operatorFailure.code, node, operatorFailure.message, operatorFailure.help)
-        end
-
-        return value
-    end
-    local arithmetic, handled = arith(op, left, right, node)
-    if handled then
-        answer = arithmetic
-    elseif op == "==" then
-        answer = left == right
-    elseif op == "~=" then
-        answer = left ~= right
-    elseif ORDERING[op] then
-        orderable(op, left, right, node)
-        if op == "<" then
-            answer = left < right
-        elseif op == "<=" then
-            answer = left <= right
-        elseif op == ">" then
-            answer = left > right
-        else
-            answer = left >= right
-        end
-    elseif BITWISE[op] then
-        operandsAre(numberLike, op, left, right, node, "numbers")
-        if op == "&" then
-            answer = bit.band(left, right)
-        elseif op == "|" then
-            answer = bit.bor(left, right)
-        elseif op == "~" then
-            answer = bit.bxor(left, right)
-        elseif op == "<<" then
-            answer = bit.lshift(left, right)
-        elseif op == ">>" then
-            answer = bit.rshift(left, right)
-        else
-            answer = bit.arshift(left, right)
-        end
-    else
-        unsupported(node, ("the %s operator"):format(tostring(op)))
-    end
-
-    return checkSize(node, answer)
-end
-
-local function orExit(state, node)
-    -- The same branch the generator lowers: the operand runs once, and a falsy
-    -- first result takes the exit. A comptime block returns exactly one value,
-    -- so a wider operand is refused here rather than forwarded and truncated.
-    local value, succeeded
-    if node.orExitProtected then
-        local results = evalMulti(state, node.operand)
-        succeeded, value = results[1], results[2]
-    else
-        value = evalExpr(state, node.operand)
-        succeeded = value ~= nil and value ~= false
-    end
-    if succeeded then
-        return value
-    elseif node.exitKind == "break" then
-        error(BREAK, 0)
-    elseif node.exitKind == "continue" then
-        unsupported(node, "continue")
-    elseif (node.orExitWidth or 1) > 1 then
-        fail(
-            "NUPP2411",
-            node,
-            "a comptime block returns exactly one value",
-            "return a table holding them, until multi-value results are specified"
-        )
-    else
-        state.result = value
-        state.returned = true
-        error(RETURN, 0)
-    end
-end
-
-local function doValue(state, node)
-    local ok, completion = pcall(execBlock, state, node.body)
-    if not ok then
-        if type(completion) == "table" and completion.doYield then
-            return completion.value
-        else
-            error(completion, 0)
-        end
-    else
-        fail("NUPP2412", node, "a do expression finished without yielding")
-    end
-end
-
-local function temporary(state)
-    state.nextTemporary = state.nextTemporary + 1
-
-    return {kind = "var", var = state.nextTemporary}
-end
-
-local function switchArm(state, node, arm)
-    if arm == nil then
-        return operation(function()
-            fail("NUPP2412", node, "a comptime switch selected no arm")
-        end)
-    elseif arm.body then
-        return operation(function()
-            unsupported(arm, "a block switch arm at comptime")
-        end)
-    end
-
-    return expression(state, arm.expr)
-end
-
-local function switchForm(state, node)
-    local subject = temporary(state)
-    local value = expression(state, node.selector)
-    local nextArm = switchArm(state, node, node.elseCase)
-    local cases = node.cases or {}
-    for index = #cases, 1, -1 do
-        local arm = cases[index]
-        if arm.patternKind ~= "static" then
-            nextArm = operation(function()
-                unsupported(arm, "a switch type case at comptime")
-            end)
-        else
-            local selected = switchArm(state, node, arm)
-            local values = arm.values or {}
-            for position = #values, 1, -1 do
-                local matches = {kind = "binop", op = "==", lhs = subject, rhs = expression(state, values[position])}
-                nextArm = choose(matches, selected, nextArm)
-            end
-        end
-    end
-
-    return {kind = "let", var = subject.var, value = value, body = nextArm}
-end
-
-local function interpolation(state, node)
-    local pieces: {string} = {}
-    for _, child in ipairs(node) do
-        if isToken(child) then
-            local text = child.text
-            local chunk
-            if child.kind == "istringOpen" or child.kind == "istringMid" then
-                chunk = text:sub(2, -3)
-            elseif child.kind == "istringClose" then
-                chunk = text:sub(2, -2)
-            end
-            if chunk and #chunk > 0 then
-                pieces[#pieces + 1] = chunk
-            end
-        else
-            pieces[#pieces + 1] = state.env.tostring(evalExpr(state, child))
-        end
-    end
-    local bytes = 0
-    for _, piece in ipairs(pieces) do
-        bytes = bytes + #piece
-    end
-    if bytes > MAX_RESULT_BYTES then
-        fail("NUPP2416", node, "interpolated comptime value exceeds 524288 bytes")
-    end
-
-    return table.concat(pieces)
-end
-
-local function indexValue(state, node, object)
-    local kind = node.kind
-    if object == nil and (kind == "safeIndex" or kind == "safeBracket") then
-        return nil
-    end
-    local opaque = materializeProviders.isOpaque(state, object)
-    if not opaque and type(object) ~= "table" then
-        fail("NUPP2412", node, ("a %s cannot be indexed"):format(type(object)))
-    end
-    local dotted = kind == "dotIndex" or kind == "safeIndex"
-    local key
-    if dotted then
-        key = node.name and node.name.text or ""
-    else
-        key = evalExpr(state, node.expr)
-    end
-    if opaque then
-        local value, failure = materializeProviders.index(state, object, key, node)
-        if failure then
-            fail(failure.code, node, failure.message, failure.help)
-        end
-
-        return value
-    end
-    local value = object[key]
-    local library = dotted and state.libraries[object]
-    if value == nil and library then
-        fail(
-            "NUPP2411",
-            node,
-            ("%s.%s is unavailable at comptime"):format(library, key),
-            "the comptime library surface is an allowlist; see docs/learn/language/comptime.md"
-        )
-    end
-
-    return checkSize(node, value)
-end
-
-local function readName(state, node)
-    local name = node.token and node.token.text or ""
-    local slot = lookup(state.scope, name)
-    if slot then
-        return slot.value
-    end
-    local value = state.env[name]
-    if value == nil then
-        fail(
-            "NUPP2410",
-            node,
-            ("%q is not available at comptime"):format(name),
-            "a comptime block reads only its own locals and the compile-time environment"
-        )
-    end
-
-    return value
-end
-
-local function logical(state, node, op)
-    local left = operation(
-        function(value)
-            if materializeProviders.isOpaque(state, value) then
-                local kind = op == "??" and "nil coalescing" or "logical operators"
-                fail("NUPP2411", node, kind .. " cannot observe an opaque comptime value")
-            end
-
-            return value
-        end,
-        {expression(state, node.lhs)}
-    )
-    -- Save the checked left operand before the core conditional tests it.
-    local slot = temporary(state)
-    local right = expression(state, node.rhs)
-    local body
-    if op == "and" then
-        body = choose(slot, right, slot)
-    elseif op == "or" then
-        body = choose(slot, slot, right)
-    else
-        body = choose({kind = "binop", op = "==", lhs = slot, rhs = constant(nil)}, right, slot)
-    end
-
-    return {kind = "let", var = slot.var, value = left, body = body}
-end
-
-local function tableForm(state, node)
-    local items = {}
-    for index, field in ipairs(node.fields or {}) do
-        local key
-        if field.kind == "fieldNamed" then
-            key = constant(field.name and field.name.text or "")
-        elseif field.kind ~= "fieldItem" then
-            key = operation(
-                function(value)
-                    if value == nil then
-                        fail("NUPP2412", field, "a table key evaluated to nil")
-                    end
-
-                    return value
-                end,
-                {expression(state, field.key)}
-            )
-        end
-        items[index] = {key = key, value = expression(state, field.value)}
-    end
-
-    return {kind = "table", items = items}
-end
-
-local EXPRESSION_REFUSALS = {
-    funcExpr = "defining a function inside a comptime block",
-    shortfn = "defining a function inside a comptime block",
-    isExpr = "an `is` test",
-    vararg = "varargs",
-    comptimeExpr = "a nested comptime block",
-}
-
-local function numberForm(node)
-    local text = node.token and node.token.text or "0"
-    local lower = text:lower()
-    if lower:find("ll", 1, true) or lower:sub(-1) == "i" then
-        return operation(function()
-            unsupported(node, "a boxed integer literal")
-        end)
-    end
-
-    return constant(tonumber((text:gsub("_", ""))))
-end
-
-local function binaryForm(state, node)
-    local op = node.op and node.op.kind
-    if op == "and" or op == "or" or op == "??" then
-        return logical(state, node, op)
-    end
-
-    return operation(
-        function(left, right)
-            return binary(state, node, op, left, right)
-        end,
-        {expression(state, node.lhs), expression(state, node.rhs)},
-        true
-    )
-end
-
-local function expressionForm(state, node)
-    local kind = node.kind
-    return switch kind do
-        case "number" -> numberForm(node)
-        case "string" -> operation(function()
-            local chunk = loadstring("return " .. (node.token and node.token.text or "\"\""))
-            return chunk and chunk() or ""
-        end)
-        case "nilExpr" -> constant(nil)
-        case "trueExpr" -> constant(true)
-        case "falseExpr" -> constant(false)
-        case "paren", "castExpr" -> expression(state, node.expr)
-        case "name" -> operation(function()
-            return readName(state, node)
-        end)
-        case "unop" -> operation(
-            function(operand)
-                return unary(state, node, operand)
-            end,
-            {expression(state, node.operand)},
-            true
-        )
-        case "binop" -> binaryForm(state, node)
-        case "ternary" -> choose(
-            expression(state, node.cond),
-            expression(state, node.ifTrue),
-            expression(state, node.ifFalse)
-        )
-        case "orExitExpr" -> operation(function()
-            return orExit(state, node)
-        end)
-        case "doExpr" -> operation(function()
-            return doValue(state, node)
-        end)
-        case "switchExpr" -> switchForm(state, node)
-        case "tableExpr" -> tableForm(state, node)
-        case "istring" -> operation(function()
-            return interpolation(state, node)
-        end)
-        case "dotIndex", "safeIndex", "bracketIndex", "safeBracket" -> operation(
-            function(object)
-                return indexValue(state, node, object)
-            end,
-            {expression(state, node.obj)},
-            true
-        )
-        case "call", "safeCall", "methodCall" -> operation(function()
-            return evalMulti(state, node)[1]
-        end)
-        else -> operation(function()
-            unsupported(node, EXPRESSION_REFUSALS[kind] or ("a %s expression"):format(tostring(kind)))
-        end)
-    end
-end
-
--- Charge only a reached construct, before evaluating it. The sequence also
--- adjusts the expression to one value when it ends an expression list.
-expression = function(state, node)
-    if not node or isToken(node) then
-        return constant(nil)
-    end
-    local form = state.expressions[node]
-    if form == nil then
-        local value = expressionForm(state, node)
-        if not value.checksSize then
-            value = operation(
-                function(result)
-                    return checkSize(node, result)
-                end,
-                {value}
-            )
-        end
-        form = {
-            kind = "seq",
-            stats = {
-                effect(function()
-                    step(state, node)
-                end)
-            },
-            value = value
-        }
-        state.expressions[node] = form
-    end
-
-    return form
-end
-
-evalExpr = function(state, node)
-    return interpret.closedValue(state.frame, expression(state, node))
-end
-
 --- The dotted source path a type argument names, which keys the reflection and
 --- layout tables the checker prepared.
-local function typePath(value)
+local function typePath(value: any): string?
     if not value then
         return nil
     elseif value.kind and value.kind:sub(1, 1) == "t" then
-        return cst.textOf(value):gsub("%s+", "")
+        return (cst.textOf(value):gsub("%s+", ""))
     elseif value.kind == "name" then
         return value.token and value.token.text or nil
     elseif value.kind == "dotIndex" then
@@ -870,455 +345,471 @@ local function typePath(value)
     return nil
 end
 
---- The whole value sequence a call produces, which the single-value paths then
---- truncate.
-evalMulti = function(state, node)
-    if node.construction then
-        unsupported(node, "a construction")
+-- A call whose first argument may be a type: `arguments` evaluates them all,
+-- for a callee that takes values after all, and `second` the second alone.
+local function typed(state: any, node: any, callee: any, arguments: any, second: any): ...any
+    local written = node.args and node.args.exprs or {}
+    if callee ~= nil and rawequal(callee, state.reflectionIntrinsic) then
+        local key = #written == 1 and typePath(written[1]) or nil
+        local descriptor = key and state.reflections[key] or nil
+        if not descriptor then
+            fail("NUPP2418", node, "types.reflect type information is unavailable in this comptime evaluation")
+        end
+
+        return materializeProviders.reflect(state, descriptor, node)
     end
-    local kind = node.kind
-    local values
-    local comptimeIntrinsic, intrinsicQualified = nil, false
-    local simpleCallee = kind == "call" and node.obj and (node.obj.kind == "name" or node.obj.kind == "dotIndex")
-    local intrinsicValue = simpleCallee and evalExpr(state, node.obj) or nil
-    local layoutIntrinsic = intrinsicValue ~= nil and state.layoutIntrinsics[intrinsicValue] or nil
-    if layoutIntrinsic then
-        comptimeIntrinsic, intrinsicQualified = layoutIntrinsic, true
+    local layoutOf = callee ~= nil and state.layoutIntrinsics[callee] or nil
+    if layoutOf ~= nil then
+        local key = typePath(written[1])
+        -- The checker owns validation. A missing entry means it already diagnosed the
+        -- call; use a harmless recovery value so the evaluation does not add a second,
+        -- less useful failure on top of it.
+        local layout = key and state.layouts[key] or {size = 0, alignment = 1, offsets = {}}
+        if layoutOf == "sizeof" then
+            return layout.size
+        elseif layoutOf == "alignof" then
+            return layout.alignment
+        end
+        local field = second()
+
+        return type(field) == "string" and layout.offsets[field] or 0
     end
-    local deriveHelper = intrinsicValue ~= nil and intrinsicValue == state.deriveHelperIntrinsic
-    if intrinsicValue ~= nil and intrinsicValue == state.reflectionIntrinsic then
-        comptimeIntrinsic, intrinsicQualified = "reflect", true
-    end
-    if deriveHelper then
-        local arguments = node.args and node.args.exprs or {}
-        if #arguments ~= 2 or not state.deriveProviderModule then
+    if callee ~= nil and rawequal(callee, state.deriveHelperIntrinsic) then
+        if #written ~= 2 or not state.deriveProviderModule then
             fail("NUPP2810", node, "derive.helper needs the provider module and one exported helper name")
         end
-        local callee = evalExpr(state, node.obj)
-        local modulePath = cst.textOf(arguments[1]):gsub("%s+", "")
-        local member = evalExpr(state, arguments[2])
+        local modulePath = cst.textOf(written[1]):gsub("%s+", "")
+        local member = second()
         local descriptor = state.deriveHelpers and state.deriveHelpers[modulePath .. "." .. tostring(member)] or nil
-        values = call(state, node, callee, {
+
+        return call(state, node, callee, {
             n = 2,
             descriptor and descriptor.module or state.deriveProviderModule,
             descriptor and descriptor.member or member,
-        })
-    elseif kind == "call" and intrinsicQualified and comptimeIntrinsic == "reflect" then
-        local args = node.args and node.args.exprs or {}
-        local argument = args[1]
-        local key = #args == 1 and typePath(argument) or nil
-        local descriptor = key and state.reflections[key] or nil
-        if not descriptor then
-            fail("NUPP2418", node, "types.reflect type information is unavailable in this comptime worker")
-        end
-        values = {n = 1, materializeProviders.reflect(state, descriptor, node)}
-    elseif kind == "call" and intrinsicQualified and comptimeIntrinsic then
-        local name = comptimeIntrinsic
-        local args = node.args and node.args.exprs or {}
-        local key = typePath(args[1])
-        -- The checker owns validation. A missing entry means it already diagnosed the
-        -- call; use a harmless recovery value so the worker does not add a second,
-        -- less useful failure on top of it.
-        local layout = key and state.layouts[key] or nil
-        layout = layout or {size = 0, alignment = 1, offsets = {}}
-        local answer
-        if name == "sizeof" then
-            answer = layout.size
-        elseif name == "alignof" then
-            answer = layout.alignment
-        else
-            local field = evalExpr(state, args[2])
-            answer = type(field) == "string" and layout.offsets[field] or nil
-            answer = answer or 0
-        end
-        values = {n = 1, answer}
-    elseif kind == "methodCall" then
-        local object = evalExpr(state, node.obj)
-        if object == nil and node.safeObj then
-            values = {n = 0}
-        elseif materializeProviders.isOpaque(state, object) then
-            local args = evalArgs(state, node.args)
-            local value, failure = materializeProviders.method(
-                state,
-                object,
-                node.name and node.name.text or "",
-                args,
-                node
-            )
-            if failure then
-                fail(failure.code, node, failure.message, failure.help)
-            end
-            values = {n = 1, value}
-        else
-            if type(object) ~= "table" and type(object) ~= "string" then
-                fail("NUPP2412", node, ("a %s has no methods at comptime"):format(type(object)))
-            end
-            -- A string's methods are the allowlisted `string` table's, not whatever the
-            -- host has installed on the string metatable.
-            local from = type(object) == "string" and state.env.string or object
-            local method = from[node.name and node.name.text or ""]
-            local args = evalArgs(state, node.args)
-            for index = args.n, 1, -1 do
-                args[index + 1] = args[index]
-            end
-            args[1] = object
-            args.n = args.n + 1
-            values = call(state, node, method, args)
-        end
-    else
-        local callee = evalExpr(state, node.obj)
-        if callee == nil and kind == "safeCall" then
-            values = {n = 0}
-        else
-            values = call(state, node, callee, evalArgs(state, node.args))
-        end
+        })[1]
     end
+    local values = call(state, node, callee, table.pack(arguments()))
 
-    return values
+    return table.unpack(values, 1, values.n)
+end
+
+local function method(state: any, node: any, object: any, name: string, args: any): any
+    if materializeProviders.isOpaque(state, object) then
+        policy.spend(state.budget, 1, node)
+        state.at = node
+        local value, failure = materializeProviders.method(state, object, name, args, node)
+        if failure then
+            fail(failure.code, node, failure.message, failure.help)
+        end
+
+        return {n = 1, value}
+    end
+    if type(object) ~= "table" and type(object) ~= "string" then
+        fail("NUPP2412", node, ("a %s has no methods at comptime"):format(type(object)))
+    end
+    -- A string's methods are the allowlisted `string` table's, not whatever the
+    -- host has installed on the string metatable.
+    local from: any = type(object) == "string" and state.env.string or object
+
+    return call(state, node, from[name], table.pack(object, table.unpack(args, 1, args.n)))
 end
 
 ----------------------------------------------------------------------------
--- Statements
+-- What a chunk reaches
 ----------------------------------------------------------------------------
 
---- Assigns to one already-declared target.
-local function assign(state, target, value)
-    if isToken(target) then
-        return
+local function operated(state: any, op: string, left: any, right: any, node: any): any
+    local value, failure = materializeProviders.operator(state, op, left, right, node or state.at)
+    if failure then
+        if node ~= nil then
+            fail(failure.code, node, failure.message, failure.help)
+        end
+        failWhereItStands(state, failure.code, failure.message, failure.help)
     end
-    if target.kind == "name" then
-        local name = target.token and target.token.text or ""
-        local slot = lookup(state.scope, name)
-        if not slot then
+
+    return value
+end
+
+local OPERATORS: {
+    [string]: string
+} = {
+    __add = "+",
+    __sub = "-",
+    __mul = "*",
+    __div = "/",
+    __mod = "%",
+    __pow = "^",
+    __idiv = "//",
+    __band = "&",
+    __bor = "|",
+    __bxor = "~",
+    __shl = "<<",
+    __shr = ">>",
+    __eq = "==",
+    __lt = "<",
+    __le = "<="
+}
+
+-- What an opaque value does where code indexes it or operates on it.
+local function handleBehavior(state: any): any
+    local behavior: any = {
+        __index = function(handle: any, key: any): any
+            local value, failure = materializeProviders.index(state, handle, key, state.at)
+            if failure then
+                failWhereItStands(state, failure.code, failure.message, failure.help)
+            end
+
+            return value
+        end,
+        __newindex = function(): nil
+            failWhereItStands(state, "NUPP2411", "an opaque comptime value cannot be assigned through")
+        end,
+        __len = function(handle: any): any
+            return operated(state, "unary#", handle, nil, nil)
+        end,
+        __unm = function(handle: any): any
+            return operated(state, "unary-", handle, nil, nil)
+        end,
+        __bnot = function(handle: any): any
+            return operated(state, "unary~", handle, nil, nil)
+        end
+    }
+    for event, op in pairs(OPERATORS) do
+        behavior[event] = function(left: any, right: any): any
+            return operated(state, op, left, right, nil)
+        end
+    end
+
+    return behavior
+end
+
+----------------------------------------------------------------------------
+-- Evaluation state
+----------------------------------------------------------------------------
+
+--- An evaluation in progress: the environment, the budget, and the answer.
+export function start(): any
+    local state: any = {
+        env = {},
+        libraries = {},
+        callableValues = {},
+        result = nil,
+        budget = policy.start(policy.COMPTIME, fail),
+        started = {},
+        at = nil,
+        opaque = {},
+        intrinsics = {},
+        reflections = {},
+        layouts = {},
+        layoutIntrinsics = {},
+        comptimeFunctions = {},
+        callDepth = 0,
+    }
+    state.handles = handleBehavior(state)
+
+    return state
+end
+
+--- Makes `env` the environment `state`'s bodies read, whose allowlisted
+--- libraries are `libraries`: a name or a member neither has says so.
+export function enclose(state: any, env: any, libraries: any): nil
+    state.env, state.libraries = env, libraries
+    metatable.set(env, {
+        __index = function(_: any, name: any): any
+            failWhereItStands(
+                state,
+                "NUPP2410",
+                ("%q is not available at comptime"):format(tostring(name)),
+                "a comptime block reads only its own locals and the compile-time environment",
+                name
+            )
+
+            return nil
+        end
+    })
+    for library, named in pairs(libraries) do
+        metatable.set(library, {
+            __index = function(_: any, member: any): any
+                failWhereItStands(
+                    state,
+                    "NUPP2411",
+                    ("%s.%s is unavailable at comptime"):format(named, tostring(member)),
+                    "the comptime library surface is an allowlist; see docs/learn/language/comptime.md",
+                    member
+                )
+
+                return nil
+            end
+        })
+    end
+end
+
+local function sized(node: any, value: any): any
+    if type(value) == "string" and #value > MAX_RESULT_BYTES then
+        fail("NUPP2416", node, "comptime value exceeds the 524288-byte result limit")
+    end
+
+    return value
+end
+
+const OPERAND_HELP: string = "give the operator a value of the kind it is defined over, or move this to run time"
+
+local function numeric(value: any): boolean
+    return type(value) == "number"
+end
+
+local function concatenable(value: any): boolean
+    return type(value) == "string" or type(value) == "number"
+end
+
+-- The host's function for binary operator `op`: `apply`, once both operands
+-- are ones `admits` takes, which are `wanted`. Reports the leftmost that is not.
+local function operation(
+    state: any,
+    op: string,
+    admits: function(any): boolean,
+    wanted: string,
+    apply: function(any, any): any
+): any
+    return function(node: any, left: any, right: any): any
+        if admits(left) and admits(right) then
+            state.at = node
+            return apply(left, right)
+        elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
+            return operated(state, op, left, right, node)
+        end
+        local side, refused = "left", left
+        if admits(left) then
+            side, refused = "right", right
+        end
+        fail(
+            "NUPP2412",
+            node,
+            ("the %s operand of '%s' is %s, and '%s' needs %s"):format(side, op, type(refused), op, wanted),
+            OPERAND_HELP
+        )
+    end
+end
+
+-- As `operation`, for an ordering, which reads both sides at once: neither is
+-- at fault on its own when they disagree, so this names the pair.
+local function ordering(state: any, op: string, apply: function(any, any): any): any
+    return function(node: any, left: any, right: any): any
+        local kind = type(left)
+        if kind == type(right) and (kind == "number" or kind == "string") then
+            return apply(left, right)
+        elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
+            return operated(state, op, left, right, node)
+        end
+        fail(
+            "NUPP2412",
+            node,
+            ("'%s' orders two numbers or two strings, and these are %s and %s"):format(op, type(left), type(right)),
+            OPERAND_HELP
+        )
+    end
+end
+
+-- As `operation`, for an operator of one operand.
+local function unary(
+    state: any,
+    op: string,
+    admits: function(any): boolean,
+    wanted: string,
+    apply: function(any): any
+): any
+    return function(node: any, operand: any): any
+        if materializeProviders.isOpaque(state, operand) then
+            return operated(state, "unary" .. op, operand, nil, node)
+        elseif not admits(operand) then
+            fail(
+                "NUPP2412",
+                node,
+                ("the operand of '%s' is %s, and '%s' needs %s"):format(op, type(operand), op, wanted),
+                OPERAND_HELP
+            )
+        end
+        state.at = node
+
+        return apply(operand)
+    end
+end
+
+-- Adds the operators to `found`, a host, as the renderer names them.
+local function operators(state: any, found: any): nil
+    local arithmetic: {[string]: function(any, any): any} = {
+        ["+"] = function(left: any, right: any): any
+            return left + right
+        end,
+        ["-"] = function(left: any, right: any): any
+            return left - right
+        end,
+        ["*"] = function(left: any, right: any): any
+            return left * right
+        end,
+        ["/"] = function(left: any, right: any): any
+            return left / right
+        end,
+        ["//"] = function(left: any, right: any): any
+            return left // right
+        end,
+        ["%"] = function(left: any, right: any): any
+            return left % right
+        end,
+        ["^"] = function(left: any, right: any): any
+            return left ^ right
+        end,
+        ["&"] = function(left: any, right: any): any
+            return left & right
+        end,
+        ["|"] = function(left: any, right: any): any
+            return left | right
+        end,
+        ["~"] = function(left: any, right: any): any
+            return left ~ right
+        end,
+        ["<<"] = function(left: any, right: any): any
+            return left << right
+        end,
+        [">>"] = function(left: any, right: any): any
+            return left >> right
+        end,
+        ["~>>"] = function(left: any, right: any): any
+            return left ~>> right
+        end
+    }
+    for op, apply in pairs(arithmetic) do
+        found[renderer.OPERATIONS[op]] = operation(state, op, numeric, "numbers", apply)
+    end
+    local orders: {[string]: function(any, any): any} = {
+        ["<"] = function(left: any, right: any): any
+            return left < right
+        end,
+        ["<="] = function(left: any, right: any): any
+            return left <= right
+        end,
+        [">"] = function(left: any, right: any): any
+            return left > right
+        end,
+        [">="] = function(left: any, right: any): any
+            return left >= right
+        end
+    }
+    for op, apply in pairs(orders) do
+        found[renderer.OPERATIONS[op]] = ordering(state, op, apply)
+    end
+    local joined = operation(state, "..", concatenable, "strings or numbers", function(left: any, right: any): any
+        return left .. right
+    end)
+    found[renderer.OPERATIONS[".."]] = function(node: any, left: any, right: any): any
+        return sized(node, joined(node, left, right))
+    end
+    found[renderer.UNARY_OPERATIONS["-"]] = unary(state, "-", numeric, "a number", function(operand: any): any
+        return -operand
+    end)
+    found[renderer.UNARY_OPERATIONS["~"]] = unary(state, "~", numeric, "a number", function(operand: any): any
+        return ~operand
+    end)
+    found[renderer.UNARY_OPERATIONS["#"]] = unary(
+        state,
+        "#",
+        function(value: any): boolean
+            return type(value) == "string" or type(value) == "table"
+        end,
+        "a string or a table",
+        function(operand: any): any
+            return #operand
+        end
+    )
+end
+
+host = function(state: any): any
+    local isOpaque = materializeProviders.isOpaque
+    local found: any = {
+        step = function(node: any): nil
+            policy.spend(state.budget, 1, node)
+        end,
+        call = function(node: any, callee: any, ...: any): ...any
+            local values = call(state, node, callee, table.pack(...))
+
+            return table.unpack(values, 1, values.n)
+        end,
+        method = function(node: any, object: any, name: string, ...: any): ...any
+            local values = method(state, node, object, name, table.pack(...))
+
+            return table.unpack(values, 1, values.n)
+        end,
+        typed = function(node: any, callee: any, arguments: any, second: any): ...any
+            return typed(state, node, callee, arguments, second)
+        end,
+        sized = sized,
+        observed = function(node: any, value: any, what: string): any
+            if isOpaque(state, value) then
+                fail("NUPP2411", node, what .. " cannot observe an opaque comptime value")
+            end
+
+            return value
+        end,
+        key = function(node: any, value: any): any
+            if value == nil then
+                fail("NUPP2412", node, "a table key evaluated to nil")
+            end
+
+            return value
+        end,
+        iterated = function(node: any, iterator: any, invariant: any, control: any): (any, any, any)
+            if type(iterator) ~= "function" then
+                fail(
+                    "NUPP2411",
+                    node,
+                    "a generic for needs an iterator comptime can call",
+                    "`ipairs`, `pairs` and `string.gmatch` are available"
+                )
+            end
+
+            return iterator, invariant, control
+        end,
+        bindable = function(node: any, value: any): any
+            if type(value) ~= "table" then
+                fail("NUPP2412", node, ("a binding pattern needs a table, got %s"):format(type(value)))
+            end
+
+            return value
+        end,
+        refuse = unsupported,
+        several = function(node: any): nil
+            fail(
+                "NUPP2411",
+                node,
+                "a comptime block returns exactly one value",
+                "return a table holding them, until multi-value results are specified"
+            )
+        end,
+        unmatched = function(node: any): nil
+            fail("NUPP2412", node, "a comptime switch selected no arm")
+        end,
+        undeclared = function(node: any, name: string): nil
             fail(
                 "NUPP2410",
-                target,
+                node,
                 ("%q is not a comptime local, so it cannot be assigned"):format(name),
                 "a comptime block may not write to anything declared outside it"
             )
         end
-        slot.value = value
-    elseif target.kind == "dotIndex" then
-        local object = evalExpr(state, target.obj)
-        if materializeProviders.isOpaque(state, object) then
-            fail("NUPP2411", target, "an opaque comptime value cannot be assigned through")
-        end
-        if type(object) ~= "table" then
-            fail("NUPP2412", target, ("a %s cannot be assigned through"):format(type(object)))
-        end
-        object[target.name and target.name.text or ""] = value
-    elseif target.kind == "bracketIndex" then
-        local object = evalExpr(state, target.obj)
-        if materializeProviders.isOpaque(state, object) then
-            fail("NUPP2411", target, "an opaque comptime value cannot be assigned through")
-        end
-        if type(object) ~= "table" then
-            fail("NUPP2412", target, ("a %s cannot be assigned through"):format(type(object)))
-        end
-        local key = evalExpr(state, target.expr)
-        if key == nil then
-            fail("NUPP2412", target, "a table key evaluated to nil")
-        end
-        object[key] = value
-    else
-        unsupported(target, ("assigning to a %s"):format(tostring(target.kind)))
-    end
-end
-
-local function bindPattern(state, stat, source)
-    -- `local {x, y as z} = source` reads each field of one source value; the
-    -- parser fills `names` with the bound spellings, so only the values are
-    -- pattern-specific.
-    local opaque = materializeProviders.isOpaque(state, source)
-    if not opaque and type(source) ~= "table" then
-        fail("NUPP2412", stat.patternSource or stat, ("a binding pattern needs a table, got %s"):format(type(source)))
-    end
-    for _, entry in ipairs(stat.pattern) do
-        if entry.typeOnly then
-            unsupported(entry, "a type selection in a binding pattern")
-        end
-        local field = entry.sourceName.text
-        local value
-        if opaque then
-            local indexFailure
-            value, indexFailure = materializeProviders.index(state, source, field, entry)
-            if indexFailure then
-                fail(indexFailure.code, entry, indexFailure.message, indexFailure.help)
-            end
-        else
-            value = source[field]
-        end
-        declare(state.scope, (entry.alias or entry.sourceName).text, value)
-    end
-end
-
-local function compoundAssign(state, stat, current, operand)
-    local op = stat.op and stat.op.kind or ""
-    local base = op:sub(1, -2)
-    local answer, handled = arith(base, current, operand, stat)
-    if not handled then
-        if base == "??" then
-            answer = current == nil and operand or current
-        else
-            unsupported(stat, ("the %s operator"):format(op))
-        end
-    end
-    assign(state, stat.target, answer)
-end
-
-local blockForm
-
-local function scoped(state, body, catchesBreak, prepare)
-    return {
-        kind = "scope",
-        body = body,
-        catchesBreak = catchesBreak,
-        enter = function()
-            local saved = state.scope
-            local inner = scope(saved)
-            if prepare then
-                prepare(inner)
-            end
-            state.scope = inner
-
-            return function()
-                state.scope = saved
-            end
-        end,
     }
+    operators(state, found)
+
+    return found
 end
 
-local function loop(body, advance)
-    return {kind = "loop", body = body, step = advance or {}}
-end
-
-local STOP = {{kind = "break"}}
-
-local function branch(state, stat)
-    local otherwise = stat.elseClause and {scoped(state, blockForm(state, stat.elseClause.body))} or {}
-    local clauses = stat.clauses or {}
-    for index = #clauses, 1, -1 do
-        local clause = clauses[index]
-        otherwise = {test(expression(state, clause.cond), {scoped(state, blockForm(state, clause.body))}, otherwise)}
-    end
-
-    return otherwise[1]
-end
-
-local function repeatLoop(state, stat, body)
-    -- The test sees the body's locals. An expression exit from the test is
-    -- outside the body, so only the body converts an or-break to a loop signal.
-    local iteration = {{kind = "scope", body = body, catchesBreak = true}, test(expression(state, stat.cond), STOP),}
-
-    return loop({scoped(state, iteration)})
-end
-
-local function numericLoop(state, stat, body)
-    local bounds = {expression(state, stat.start), expression(state, stat.stop), expression(state, stat.step)}
-    local initialize = effect(
-        function(first, last, stride)
-            local by = stride or 1
-            if type(first) ~= "number" or type(last) ~= "number" or type(by) ~= "number" then
-                fail("NUPP2412", stat, "a numeric loop needs numeric bounds")
-            end
-            if by == 0 then
-                fail("NUPP2412", stat, "a numeric loop with a zero step does not terminate")
-            end
-            declare(state.scope, stat, {index = first, last = last, by = by})
-        end,
-        bounds
-    )
-    local inRange = operation(function()
-        local control = lookup(state.scope, stat).value
-        return (control.by > 0 and control.index <= control.last) or (control.by < 0 and control.index >= control.last)
-    end)
-    local iteration = scoped(state, body, true, function(inner)
-        step(state, stat)
-        if stat.var then
-            declare(inner, stat.var.text, lookup(state.scope, stat).value.index)
-        end
-    end)
-    local advance = effect(function()
-        local control = lookup(state.scope, stat).value
-        control.index = control.index + control.by
-    end)
-
-    return scoped(state, {initialize, loop({test(inRange, {iteration}, STOP)}, {advance})})
-end
-
-local function genericLoop(state, stat, body)
-    local initialize = effect(function()
-        local values = evalList(state, stat.exprs)
-        if type(values[1]) ~= "function" then
-            fail(
-                "NUPP2411",
-                stat,
-                "a generic for needs an iterator comptime can call",
-                "`ipairs`, `pairs` and `string.gmatch` are available"
-            )
-        end
-        declare(state.scope, stat, {iterator = values[1], invariant = values[2], key = values[3]})
-    end)
-    -- The iterator comes from the closed environment. Its ordering is part of
-    -- that environment, so the same loop core can use ordinary runtime pairs.
-    local advance = operation(function()
-        step(state, stat)
-        local control = lookup(state.scope, stat).value
-        local values = call(state, stat, control.iterator, {n = 2, control.invariant, control.key})
-        control.key, control.values = values[1], values
-
-        return control.key ~= nil
-    end)
-    local iteration = scoped(state, body, true, function(inner)
-        local values = lookup(state.scope, stat).value.values
-        for index, name in ipairs(stat.names or {}) do
-            declare(inner, name.text, values[index])
-        end
-    end)
-
-    return scoped(state, {initialize, loop({test(advance, {iteration}, STOP)})})
-end
-
-local STATEMENT_REFUSALS = {
-    localFuncStmt = "declaring a function inside a comptime block",
-    funcStmt = "declaring a function inside a comptime block",
-    gotoStmt = "goto",
-    labelStmt = "goto",
-    continueStmt = "continue",
-}
-
-local statement
-
-local function returnForm(state, stat)
-    local exprs = stat.exprs or {}
-    if #exprs > 1 then
-        return effect(function()
-            fail(
-                "NUPP2411",
-                stat,
-                "a comptime block returns exactly one value",
-                "return a table holding them, until multi-value results are specified"
-            )
-        end)
-    end
-
-    return {kind = "return", values = {expression(state, exprs[1])}}
-end
-
-local function statementForm(state, stat)
-    local kind = stat.kind
-    if kind == "localStmt" and stat.pattern then
-        return effect(
-            function(source)
-                bindPattern(state, stat, source)
-            end,
-            {expression(state, stat.patternSource)}
-        )
-    end
-
-    return switch kind do
-        case "localStmt" -> effect(function()
-            local values = evalList(state, stat.exprs)
-            for index, name in ipairs(stat.names or {}) do
-                declare(state.scope, name.text, values[index])
-            end
-        end)
-        case "assignStmt" -> effect(function()
-            local values = evalList(state, stat.exprs)
-            for index, target in ipairs(stat.targets or {}) do
-                assign(state, target, values[index])
-            end
-        end)
-        case "compoundAssign" -> effect(
-            function(current, operand)
-                compoundAssign(state, stat, current, operand)
-            end,
-            {expression(state, stat.target), expression(state, stat.value)}
-        )
-        case "yieldStmt" -> effect(
-            function(value)
-                error({doYield = true, value = value}, 0)
-            end,
-            {expression(state, stat.value)}
-        )
-        case "returnStmt" -> returnForm(state, stat)
-        case "breakStmt" -> STOP[1]
-        case "callStmt" -> {kind = "eval", value = expression(state, stat.expr)}
-        case "doStmt" -> scoped(state, blockForm(state, stat.body))
-        case "ifStmt" -> branch(state, stat)
-        case "whileStmt" -> do
-            local body = scoped(state, blockForm(state, stat.body), true)
-            yield loop({test(expression(state, stat.cond), {body}, STOP)})
-        end
-        case "repeatStmt" -> repeatLoop(state, stat, blockForm(state, stat.body))
-        case "fornumStmt" -> numericLoop(state, stat, blockForm(state, stat.body))
-        case "forinStmt" -> genericLoop(state, stat, blockForm(state, stat.body))
-        case "emptyStmt" -> nil
-        case "pragmaStmt" -> {kind = "region", body = statement(state, stat.stat)}
-        else -> effect(function()
-            unsupported(stat, STATEMENT_REFUSALS[kind] or ("a %s statement"):format(tostring(kind)))
-        end)
-    end
-end
-
-statement = function(state, stat)
-    if stat == nil or isToken(stat) then
-        return {}
-    end
-
-    return {
-        effect(function()
-            step(state, stat)
-        end),
-        statementForm(state, stat)
-    }
-end
-
-blockForm = function(state, block)
-    if block == nil then
-        return {}
-    end
-    local body = state.blocks[block]
-    if body == nil then
-        body = {}
-        for _, stat in ipairs(block.stats or {}) do
-            for _, instruction in ipairs(statement(state, stat)) do
-                body[#body + 1] = instruction
-            end
-        end
-        state.blocks[block] = body
-    end
-
-    return body
-end
-
-execBlock = function(state, block)
-    if not block then
+--- Runs the block `node`, and leaves whether it returned and its value in
+--- `state`.
+--- @raises table the failure that stopped it (`isFailure`)
+export function block(state: any, node: cst.Node?): nil
+    if node == nil then
         return
     end
-    local body = {scoped(state, blockForm(state, block))}
-    local saved = state.frame
-    state.frame = interpret.closedFrame(BREAK)
-    local ok, results = pcall(interpret.closedBlock, state.frame, body)
-    state.frame = saved
-    if not ok then
-        error(results, 0)
-    end
-    if results ~= nil then
-        state.result = results[1]
-        state.returned = true
-        error(RETURN, 0)
-    end
-end
-
---- Runs the main block. Checked calls use the same closed forms as the main block.
-export function block(state: any, node: cst.Node?): nil
-    local ok, problem = pcall(execBlock, state, node)
-    if not ok and problem ~= RETURN then
-        error(problem, 0)
-    end
-end
-
-export function isFailure(problem: any): boolean
-    return type(problem) == "table" and problem[FAILURE] == true
+    local count, result = run(state, node, compiled(node, {}, node), {n = 0})
+    state.returned = count > 0
+    state.result = result
 end

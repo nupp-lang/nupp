@@ -137,9 +137,11 @@ There is no `io`, `os`, `require`, `ffi`, `debug`, `load`, clock, or randomness.
 
 Evaluation is deterministic: `pairs` is sorted, platform-varying libm functions
 are excluded, and `tostring` of a table address is not available. Each block
-runs in an isolated cancellable worker under step, call-depth, time, memory,
-result, and protocol limits, so a crash or an oversized result fails that block
-and leaves the rest of the file to be checked.
+runs under step, call-depth, and result limits. The step limit counts calls and
+loop iterations, never time, so a block that runs too long fails at the same
+point on every machine. A failure or an oversized result fails that block and
+leaves the rest of the file to be checked. An operator gives the answer it gives
+at run time: `integer` arithmetic is 64 bits wide.
 
 ## Type functions
 

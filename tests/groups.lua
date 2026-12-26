@@ -999,7 +999,6 @@ local processes = {
         uritest = "stdout and stderr",
         windowtest = "stdout and stderr",
         -- A child is killed or times out.
-        comptimetest = "signals",
         parallelchecktest = "signals",
         projectprocesstest = "signals",
     },
