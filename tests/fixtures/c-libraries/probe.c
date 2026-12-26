@@ -7,7 +7,8 @@
  * library it is linked against and the version scripts/toolchain.pins names,
  * curl must carry exactly the features the runtime relies on, and each
  * library must do real work: compress and inflate, digest and sign, refuse a
- * protocol it was built without.
+ * protocol it was built without. OpenSSL must read a config file only when a
+ * program names one.
  *
  * .github/scripts/test-c-libraries.sh builds it with CMakeLists.txt beside
  * it and reads the one line of JSON it prints: the versions found, and the
@@ -17,8 +18,10 @@
  */
 
 #include <curl/curl.h>
+#include <openssl/conf.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
+#include <openssl/objects.h>
 #include <openssl/params.h>
 #include <openssl/ssl.h>
 #include <zlib.h>
@@ -27,6 +30,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The versions scripts/toolchain.pins pins; a pin bump changes these too. */
@@ -133,6 +137,30 @@ static void cryptography (void) {
   SSL_CTX_free(context);
 }
 
+/* Names openssl.cnf beside this file as OpenSSL's default config. It has to
+ * come before the first call to OpenSSL or curl. */
+static void offerconfig (void) {
+#if defined(_WIN32)
+  assert(!_putenv_s("OPENSSL_CONF", NUPP_PROBE_CONFIG));
+#else
+  assert(!setenv("OPENSSL_CONF", NUPP_PROBE_CONFIG, 1));
+#endif
+}
+
+/* The object that config adds is absent once curl and OpenSSL have both
+ * started, and present after the program loads the file itself. */
+static void configuration (void) {
+  assert(OBJ_sn2nid("nuppConfigProbe") == NID_undef);
+#if defined(_WIN32)
+  assert(!OPENSSL_info(OPENSSL_INFO_CONFIG_DIR));
+  assert(!OPENSSL_info(OPENSSL_INFO_ENGINES_DIR));
+  assert(!OPENSSL_info(OPENSSL_INFO_MODULES_DIR));
+#endif
+  OPENSSL_load_builtin_modules();
+  assert(CONF_modules_load_file(NUPP_PROBE_CONFIG, NULL, 0) == 1);
+  assert(OBJ_sn2nid("nuppConfigProbe") != NID_undef);
+}
+
 /* The target this program was compiled for, in the spelling the build
  * passes as NUPP_EXPECT_TARGET. */
 static const char *compiledtarget (void) {
@@ -183,6 +211,7 @@ static void report (const char *target, const curl_version_info_data *version) {
 int main (void) {
   const char *target = compiledtarget();
   assert(!strcmp(target, NUPP_EXPECT_TARGET));
+  offerconfig();
   assert(!strcmp(zlibVersion(), ZLIB_VERSION) &&
          !strcmp(ZLIB_VERSION, EXPECTED_ZLIB_VERSION));
   assert(OpenSSL_version_num() == OPENSSL_VERSION_NUMBER);
@@ -216,6 +245,7 @@ int main (void) {
   curl_easy_cleanup(easy);
   codecs();
   cryptography();
+  configuration();
   report(target, version);
   curl_global_cleanup();
 

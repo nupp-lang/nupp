@@ -71,7 +71,9 @@ runs:
         echo "receipt=$key-stage-${NUPP_CORE_SECOND_STAGE:-self}" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
-    - name: Install the Linux core SDK
+    # The pinned seed was linked with this ICU. A seed built from these sources
+    # carries its own, so this goes once the pin moves to one.
+    - name: Install the ICU the pinned seed runs on
       if: runner.os == 'Linux'
       shell: bash
       run: |

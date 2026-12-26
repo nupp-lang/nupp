@@ -25,7 +25,7 @@ ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
 # The C-library driver validates each component's dependency closure.
 case "${1:-}" in
-    zlib|zstd|openssl|libcurl|libffi|libuv|isal|cmark|libyaml|sqlite) exec sh "$ROOT/scripts/native-libraries" "$@" ;;
+    zlib|zstd|openssl|libcurl|icu|libffi|libuv|isal|cmark|libyaml|sqlite) exec sh "$ROOT/scripts/native-libraries" "$@" ;;
 esac
 
 # A pin's URL and directory are templates over its own version, so a bump moves
@@ -433,7 +433,8 @@ core_seed_sidecar() {
     case "$1" in
         notices/libuv-LICENSE.txt | notices/libuv-LICENSE-extra.txt | \
         notices/libuv-inet-LICENSE.txt | notices/libuv-tree-LICENSE.txt | \
-        notices/libcurl-LICENSE.txt | notices/OpenSSL-LICENSE.txt | notices/zlib-LICENSE.txt) ;;
+        notices/libcurl-LICENSE.txt | notices/OpenSSL-LICENSE.txt | notices/zlib-LICENSE.txt | \
+        notices/ICU-LICENSE.txt) ;;
         lib/*/* | lib/.* | lib/) return 1 ;;
         lib/*) case "${1#lib/}" in *[!A-Za-z0-9._-]*) return 1 ;; esac ;;
         *) return 1 ;;
