@@ -254,19 +254,19 @@ function M.aLibraryCallMayBorrowATable(): nil
     needsTypedRuntime()
     local code: Code = {
         ENTER,
-        {"NEWTABLE.FRAME", 5, 0, 4, 0},
-        {"SetIdx", 5, 1, 1},
-        {"Move", 3, 5},
-        {"Nil", 4},
-        {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 2, 2},
-        {"GetIdx", 1, 5, 0},
+        {"NEWTABLE.FRAME", 2, 0, 4, 0},
+        {"SetIdx", 2, 1, 1},
+        {"Move", 7, 2},
+        {"Nil", 8},
+        {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 6, 2},
+        {"GetIdx", 1, 2, 0},
         {"Ret", 1}
     }
     accepted("a step over its keys", code, 1)
-    refused("the slot it was lent in", changed(code, 7, {"GetIdx", 1, 3, 0}))
-    refused("a call that keeps it", changed(code, 6, {"LibCall", 0, corelibrary.id("SETMETATABLE"), 2, 2}))
-    refused("its second argument", changed(changed(code, 4, {"Move", 4, 5}), 5, {"Nil", 3}))
-    refused("the slot before its arguments", changed(code, 6, {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 3, 2}))
+    refused("the slot it was lent in", changed(code, 7, {"GetIdx", 1, 7, 0}))
+    refused("a call that keeps it", changed(code, 6, {"LibCall", 0, corelibrary.id("SETMETATABLE"), 6, 2}))
+    refused("its second argument", changed(changed(code, 4, {"Move", 8, 2}), 5, {"Nil", 7}))
+    refused("the slot before its arguments", changed(code, 6, {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 7, 2}))
 end
 
 function M.aTableInARegionEndsWithIt(): nil
