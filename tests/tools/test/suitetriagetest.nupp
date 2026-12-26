@@ -133,6 +133,8 @@ function suite.theRunnerRefusesALuaSuiteTheRecordKeeps(): nil
     local refusal: any = problem
     test.matches(refusal.usage, "suitetriagetest")
     test.matches(refusal.usage, "retire%-with")
+    local example = refusal.usage:match("as (tests/%S+%.nupp) is")
+    test(catalog.byName[example:match("([^/]+)%.nupp$")], "the suite it names to copy is not on disk")
 end
 
 return suite

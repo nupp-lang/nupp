@@ -57,6 +57,9 @@ const GROUPS_FILES: {string} = {"groups.nupp", "groups.lua"}
 const BUDGETS_FILE = "budgets.nupp"
 const TRIAGE_FILE = "triage.nupp"
 
+-- A short suite to copy, for whoever is told theirs must be in Nupp.
+const EXAMPLE_SUITE = "tests/nupp/io/cache/boundedcachetest.nupp"
+
 local refuse = options.refuse
 
 --- The directory a suite's package is, below the test directory.
@@ -262,8 +265,9 @@ local function checkLuaSuites(catalog: Catalog): nil
         if suite.extension == "lua" and dispositions[suite.name] ~= "retire-with" then
             refuse(
                 (
-                    "test suite %s is Lua, and tests/triage.nupp does not mark it retire-with: write it in Nupp"
-                ):format(suite.path)
+                    "test suite %s is Lua, and tests/triage.nupp does not mark it retire-with: "
+                    .. "write it in Nupp, as %s is"
+                ):format(suite.path, EXAMPLE_SUITE)
             )
         end
     end
