@@ -596,29 +596,19 @@ export function new(rootDir: string, opts: table?): Inc
         sameStable
     )
 
-    q:define(
-        "projectModuleBasenames",
-        function(self, short)
-            return self:get("projectIndex", "root").moduleBasenames[short]
-        end,
-        sameStable
-    )
-
-    q:define(
-        "projectRestorePolicies",
-        function(self, package)
-            return (self:get("projectIndex", "root").restorePolicies or {})[package]
-        end,
-        sameStable
-    )
-
-    q:define(
-        "projectCycle",
-        function(self, module)
-            return (self:get("projectIndex", "root").cycles or {})[module]
-        end,
-        sameStable
-    )
+    for name, field in pairs({
+        projectModuleBasenames = "moduleBasenames",
+        projectRestorePolicies = "restorePolicies",
+        projectCycle = "cycles"
+    }) do
+        q:define(
+            name,
+            function(self, key)
+                return (self:get("projectIndex", "root")[field] or {})[key]
+            end,
+            sameStable
+        )
+    end
 
     q:define(
         "projectAnnotations",

@@ -1295,7 +1295,7 @@ const FIXTURE_MODULES: {
 --- hyphens, so `tests/core/catalog-calls-deep.nupp` is `nupp.core.catalogcallsdeep`.
 --- Its path can't name it, since a module name holds no hyphen. The runner stages the
 --- module it generates as `one` under `nupp.core.catalogone`.
-export function fixtureModule(name: string): string
+local function fixtureModule(name: string): string
     local base = (name:match("([^/\\]*)$") as string):gsub("%.nupp$", "")
 
     if name:find("/build/core-guests/generated/", 1, true) and not base:find("^generated%d+$") then

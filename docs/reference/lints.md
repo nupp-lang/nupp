@@ -572,7 +572,7 @@ help: open one growable arena per function and fixed arenas (arena.open) beside 
 A module that exports, or a type it exports, can be named by its whole dotted path
 anywhere in a file. That is valid source, and it hides what the file depends on
 inside an expression, so the lint asks for an import at the top instead. This
-project also contains `src/app/files.nupp`, the module `app.files`.
+project also has a module `app.files`.
 
 ::: code-group
 ```nupp:fragment [src/inline-module-path.nupp]
