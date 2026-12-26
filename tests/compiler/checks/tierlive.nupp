@@ -162,7 +162,7 @@ end
 
 local structs: {[string]: {[string]: integer}} = {}
 
-const FIELD_BYTES: {[string]: integer} = {uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD}
+const FIELD_BYTES: {[string]: integer} = {boolean = 1, uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD, int64 = WORD}
 
 -- The byte of `field_` in struct `name` of the runtime module `moduleName`, read
 -- from its source.
@@ -175,10 +175,11 @@ local function offsetOf(moduleName: string, name: string, field_: string): integ
         local found: {[string]: integer} = {}
         local offset: integer = 0
         for line in (body .. "\n"):gmatch("([^\n]*)\n") do
-            local declared, kind = line:match("^    ([%w_]+): (%w+)$")
+            local declared, kind = line:match("^    ([%w_]+): ([%w.]+%*?)%??$")
             if declared ~= nil then
                 -- One of another type leaves those after it unknown.
-                local bytes = FIELD_BYTES[kind as string] or 1 << 40
+                local pointer = (kind as string):sub(-1) == "*"
+                local bytes = pointer and WORD or FIELD_BYTES[kind as string] or 1 << 40
                 offset = (offset + bytes - 1) // bytes * bytes
                 found[declared as string] = offset
                 offset += bytes
@@ -207,6 +208,7 @@ local type Runtime = {
 }
 
 local FRAMES = "nupp.runtime.core.frames"
+const HEAP = "nupp.runtime.vm.heap"
 local CATALOG = "nupp.runtime.core.guestcatalog"
 
 -- The address in what `tostring` says of `object`.
@@ -690,6 +692,20 @@ export function install(live: Live, made: Function): integer
     end
 
     return #bytes
+end
+
+-- The bytes of the scope the runtime's services start with.
+const SCOPE_BYTES = 7 * WORD
+
+--- Has every allocation from here on collect, or only those that are due.
+export function collectAlways(live: Live, always: boolean): nil
+    local heap = peek(peek(live.runtime.context + (context.SERVICE_SCOPE as integer)) + SCOPE_BYTES)
+    local automatic = offsetOf(HEAP, "Heap", "automatic")
+    local at = offsetOf(HEAP, "Heap", "stress")
+    -- `automatic` and its three neighbors past `stress`, as a program has them.
+    local modes = bytesAt(heap + automatic, at - automatic + 4)
+    assert(modes == (always and "\1\0\0\0\0" or "\1\1\0\0\0"), "the heap is not laid out as its source is")
+    poke(heap + at, always and "\1" or "\0")
 end
 
 --- Gives every marked instruction its opcode back.

@@ -11,6 +11,9 @@
 -- processor's first backend would run it, which selects neither: each such
 -- instruction runs by handler call (nupp.core.optimize.handlercalls).
 --
+-- Each is also run once with a collection at every allocation, so that a reference
+-- the compiled code alone holds is freed before it is read.
+--
 -- One with a site the interpreter keeps a profile of is run once more with a guess
 -- at each, a guard that holds for one function and fails for any other, and once
 -- for each site with a guess there that is always wrong. One more program is guessed
@@ -325,9 +328,9 @@ local function requireOneCallEach(built: any, instructions: {any}, own: any): ni
 end
 
 -- How a case's functions are compiled: as built, after the passes, for a backend
--- that leaves families to handler calls, with a guess at each profile site, or with
--- one of those wrong.
-local type Form = "built" | "passed" | "partial" | "guessed" | "mistaken"
+-- that leaves families to handler calls, with a guess at each profile site, with
+-- one of those wrong, or after the passes with a collection at every allocation.
+local type Form = "built" | "passed" | "collecting" | "partial" | "guessed" | "mistaken"
 
 -- What no call site ever calls.
 const NOTHING = 1 << 40
@@ -479,9 +482,13 @@ end
 -- whether the passes ran: many cases share one, and only their code differs.
 local around: {[string]: boolean} = {}
 
+-- Whether every allocation collects now.
+local collects = false
+
 -- What `case_` answers or raises. `prepare` is given the id of each function of
--- its program before the program's first statement runs.
-local function answer(case_: Case, whole: boolean, prepare: (function(integer): nil)?): string
+-- its program before the program's first statement runs. A program runs `collecting`
+-- at every allocation from there on.
+local function answer(case_: Case, whole: boolean, prepare: (function(integer): nil)?, collecting: boolean?): string
     local problem: any = nil
     globals[HOOK] = function(probe: any): nil
         if prepare ~= nil then
@@ -497,6 +504,10 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
                 problem = problem or not ok and why or nil
             end
         end
+        if collecting == true then
+            live.collectAlways(entry, true)
+            collects = true
+        end
     end
     local ok, value = pcall(function(): any
         if case_.code ~= nil then
@@ -509,6 +520,10 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
 
         return result
     end)
+    if collects then
+        live.collectAlways(entry, false)
+        collects = false
+    end
     live.clear(entry)
     globals[HOOK] = nil
     if problem ~= nil then
@@ -523,9 +538,14 @@ local function compareForm(case_: Case, form: Form, expected: string): nil
     local shared = form .. mistaken .. case_.source
     held, refused = 0, 0
     local count = compiledCount
-    local actual = answer(case_, not around[shared], function(id: integer): nil
-        install(id, form)
-    end)
+    local actual = answer(
+        case_,
+        not around[shared],
+        function(id: integer): nil
+            install(id, form)
+        end,
+        form == "collecting"
+    )
     local optional = form == "partial" or form == "guessed" or form == "mistaken"
     assert(compiledCount > count or optional, case_.name .. " compiled nothing: " .. actual)
     around[shared] = true
@@ -560,7 +580,7 @@ local function compare(case_: Case): nil
         error(("%s\ninterpreted: %s\nexpected:    %s"):format(case_.name, expected, case_.answers as string), 0)
     end
     mistaken, mostSites = 1, 0
-    for _, form in ipairs({"built", "passed", "partial", "guessed"} as {Form}) do
+    for _, form in ipairs({"built", "passed", "collecting", "partial", "guessed"} as {Form}) do
         compareForm(case_, form, expected)
     end
     while mistaken <= mostSites do
