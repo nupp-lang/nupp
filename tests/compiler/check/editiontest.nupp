@@ -328,11 +328,44 @@ function M.unpackMatchAndDecodingCountFromZeroInEditionTwo(): nil
     testAssert.eq(at, 1, "reports where the scalar starts, from 0")
 end
 
+function M.stringHelperPositionsCountFromZeroInEditionTwo(): nil
+    local cases: {{any}} = {
+        -- What to run, then the answers in edition 1 and in edition 2.
+        {"return string.index(\"hello\", \"l\")\n", 3, 2},
+        {"return (\"hello\"):index(\"l\", 3)\n", 3, 3},
+        {"return (\"hello\"):index(\"l\", 4)\n", 4, nil},
+        {"return (\"hello\"):index(\"l\", -2)\n", 4, 3},
+        {"return (\"hello\"):index(\"z\")\n", nil, nil},
+        {"return (\"hello\"):rindex(\"l\")\n", 4, 3},
+        {"return string.rindex(\"hello\", \"l\", 3)\n", 3, 3},
+        {"return string.rindex(\"hello\", \"l\", 2)\n", nil, 2},
+        {"return utf8.offset(\"A\\u{20AC}B\", 3)\n", 5, 4},
+        {"return utf8.offset(\"A\\u{20AC}B\", -2)\n", 2, 1},
+        {"return utf8.offset(\"A\\u{20AC}B\", 1, 2)\n", 2, 2},
+        {"return utf8.offset(\"A\\u{20AC}B\", 0, 3)\n", 2, 1},
+        {"return utf8.offset(\"A\", 3)\n", nil, nil},
+    }
+    for _, case in ipairs(cases) do
+        testAssert.eq(run(case[1], 1), case[2], "edition 1\n" .. case[1])
+        testAssert.eq(run(case[1], 2), case[3], "edition 2\n" .. case[1])
+    end
+    local walk = "local out = \"\"\nfor at, code in (\"A\\u{20AC}B\"):codes() do\n"
+        .. "    out = out .. at .. \":\" .. code .. \" \"\nend\nreturn out\n"
+    testAssert.eq(run(walk, 1), "1:65 2:8364 5:66 ", "codes counts from 1 in edition 1")
+    testAssert.eq(run(walk, 2), "0:65 1:8364 4:66 ", "and from 0 in edition 2")
+    local from = "local out = \"\"\nfor at, code in string.codes(\"abc\", 1) do\n"
+        .. "    out = out .. at .. \":\" .. code .. \" \"\nend\nreturn out\n"
+    testAssert.eq(run(from, 1), "1:97 2:98 3:99 ", "codes starts at 1 in edition 1")
+    testAssert.eq(run(from, 2), "1:98 2:99 ", "and at the second byte in edition 2")
+    local slice = "local s = \"key=value\"\nlocal at = s:index(\"=\")\nif at then\n    return s:sub(at)\nend\nreturn nil\n"
+    testAssert.eq(run(slice, 1), "=value", "what index reports is what sub reads")
+    testAssert.eq(run(slice, 2), "=value", "in either edition")
+end
+
 function M.aPositionTheLibraryCannotMoveIsRefusedInEditionTwo(): nil
     for _, src in ipairs({
         "local at = string.find(\"ab\", \"()b\")\nreturn at\n",
         "local at = (\"ab\"):find(\"(b)()\")\nreturn at\n",
-        "local at = string.index(\"ab\", \"b\")\nreturn at\n",
     }) do
         testAssert.eq(#withCode(src, 2, "NUPP2156"), 1, "refused\n" .. src)
         testAssert.eq(#withCode(src, 1, "NUPP2156"), 0, "edition 1 reads 1-based positions\n" .. src)

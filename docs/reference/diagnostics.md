@@ -158,7 +158,7 @@ that page:
 | Sets | [sets.md](../learn/language/types/sets.md) | `NUPP2001`, `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2118` |
 | Snapshot restore policies | [snapshot-policies.md](../learn/runtime/data/snapshot-policies.md) | `NUPP2522`, `NUPP2830` through `NUPP2836` |
 | Structure-of-arrays storage | [structure-of-arrays.md](../learn/runtime/data/structure-of-arrays.md) | `NUPP2009`, `NUPP2403` |
-| Suspension | [suspension.md](../learn/runtime/concurrency/suspension.md) | `NUPP2603`, `NUPP2701`, `NUPP2702` |
+| Suspension | [suspension.md](../learn/runtime/concurrency/suspension.md) | `NUPP2163`, `NUPP2603`, `NUPP2701`, `NUPP2702` |
 | Do expressions | [do-expressions.md](../learn/language/do-expressions.md) | `NUPP2141`, `NUPP2142` |
 | Exit suffixes | [exit-suffixes.md](../learn/language/exit-suffixes.md) | `NUPP2002`, `NUPP2149`, `NUPP2517`, `NUPP2605` |
 | Switch expressions | [switch-expressions.md](../learn/language/switch-expressions.md) | `NUPP2137` through `NUPP2142`, `NUPP3001` |

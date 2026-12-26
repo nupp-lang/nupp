@@ -15,15 +15,18 @@ end
 
 --- Reaches a suspension through a helper, so it carries no coroutine protocol of its
 --- own and its signature is the one `safe` has.
-function M.waits(): nil
+function M.waits() yields() resumes(): nil
     helper()
 end
 
 --- Callable leaves inside an exported table, one of each.
-const M.ops = {reader = function(): nil
-end, waiter = function(): nil
-    helper()
-end,}
+const M.ops = {
+    reader = function(): nil
+    end,
+    waiter = function(): nil
+        helper()
+    end,
+}
 
 --- Takes a callback. The parameter is another definition's callable and must not be
 --- stamped with this function's own effect.
