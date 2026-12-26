@@ -78,30 +78,30 @@ graph TD
         - Each entry in the [export inventory](../../design/direct-module-export-inventory.md) is marked either remaining or retained, and each retained entry names its kind (true alias, mutable or callable value, or dynamic registry), its consumers and the test that protects its identity.
   - [x] `direct-export-record-containers` Convert record-shaped namespace containers
     - Separate namespace containers from public instantiated types and constructors. Validate nominal identity and checked callers.
-- [ ] `direct-export-conversion` Convert the module families and guard new exports (**PHASE**)
-  - [ ] `direct-module-export-batches` Convert independently validated module families (**PARALLEL**)
-    - [ ] `direct-export-compiler` Reconcile compiler namespaces
-      - [ ] `direct-export-compiler-checker` Reconcile the checker, type, comptime and syntax namespaces
+- [x] `direct-export-conversion` Convert the module families and guard new exports (**PHASE**)
+  - [x] `direct-module-export-batches` Convert independently validated module families (**PARALLEL**)
+    - [x] `direct-export-compiler` Reconcile compiler namespaces
+      - [x] `direct-export-compiler-checker` Reconcile the checker, type, comptime and syntax namespaces
         - No file under `src/nupp/compiler/check/`, `src/nupp/compiler/types/`, `src/nupp/compiler/comptime/` or `src/nupp/compiler/syntax/` has a line beginning with `export =` unless the inventory marks it retained.
         - Binder, type and retained interface identity are preserved, and the checker and compiler build and pass their tests.
-      - [ ] `direct-export-compiler-rest` Reconcile the other compiler namespaces
+      - [x] `direct-export-compiler-rest` Reconcile the other compiler namespaces
         - No file under `src/nupp/compiler/` has a line beginning with `export =` unless the inventory marks it retained.
         - Binder, type and retained interface identity are preserved, and the checker and compiler build and pass their tests.
-    - [ ] `direct-export-tools` Reconcile CLI and tool namespaces
+    - [x] `direct-export-tools` Reconcile CLI and tool namespaces
       - [x] `direct-export-cli` Reconcile CLI command namespaces
         - No file under `src/nupp/tools/cli/` has a line beginning with `export =` unless the inventory marks it retained.
         - Command descriptors and discovery are preserved, and `tests/tools/cli/clitest.lua` passes.
-      - [ ] `direct-export-tools-rest` Reconcile the other tool namespaces
+      - [x] `direct-export-tools-rest` Reconcile the other tool namespaces
         - No file under `src/nupp/tools/` outside `src/nupp/tools/cli/` has a line beginning with `export =` unless the inventory marks it retained.
         - LSP, doc, build and tool initialization are preserved, and the tests under `tests/tools/` pass.
-    - [ ] `direct-export-runtime` Reconcile library, runtime and provider namespaces
-      - [ ] `direct-export-runtime-core` Reconcile the runtime namespaces
+    - [x] `direct-export-runtime` Reconcile library, runtime and provider namespaces
+      - [x] `direct-export-runtime-core` Reconcile the runtime namespaces
         - No file under `src/nupp/runtime/` has a line beginning with `export =` unless the inventory marks it retained.
         - Nominal, callable and target provider identity are preserved, and the native, browser and library tests for the changed modules pass.
-      - [ ] `direct-export-runtime-rest` Reconcile the library and other namespaces
+      - [x] `direct-export-runtime-rest` Reconcile the library and other namespaces
         - No file under `src/` outside `src/nupp/compiler/` and `src/nupp/tools/` has a line beginning with `export =` unless the inventory marks it retained.
         - Nominal, callable and target provider identity are preserved, and the native, browser and library tests for the changed modules pass.
-  - [ ] `direct-export-guard` Add a guard for new assembled namespace exports
+  - [x] `direct-export-guard` Add a guard for new assembled namespace exports
     - The inventory lists only files that still use `export =`, each marked as retained.
     - A check that CI runs fails when a file not marked retained in the inventory has a line beginning with `export =`, and passes on the current tree.
 

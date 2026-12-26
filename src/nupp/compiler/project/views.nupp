@@ -238,6 +238,16 @@ export function union(left: Reads, right: Reads): Reads
     return reads
 end
 
+--- Has the module at `path` typed again when it is next asked for, although nothing
+--- it read changed: it was typed against an interface still being worked out.
+export function retype(q: query.Q, path: string): nil
+    local byPath = q.memo.typedModule
+    local memo = byPath and byPath[path]
+    if memo then
+        memo.stale = true
+    end
+end
+
 --- Every query the check of the module at `path` read, in typing it and in working
 --- out what its functions do.
 export function checkDeps(q: query.Q, path: string): {query.Dep}

@@ -16,6 +16,7 @@ local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
 local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
+local encoder = require("nupp.runtime.provider.checkpointencoder")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -158,7 +159,35 @@ local options: codec.Options = {
     end
 }
 
-export function saveData(value: any): string
+-- How a graph is written (saveThread, saveData): by the native walk,
+-- falling back to the codec for a graph it cannot write; by it alone; or by
+-- the codec.
+local type CheckpointMode = "native" | "only" | "reference"
+
+-- What the native walk may decide for plain data itself: nothing but that a
+-- tracked table is the codec's to refuse.
+local plainAccelerator: encoder.Accelerator = {
+    bound = {},
+    boundKind = "",
+    asks = {tracked},
+    askMetatables = {},
+    recordFields = function(_: any): ({string}?, {any}?)
+        return nil, nil
+    end
+}
+
+--- Plain `value` as the codec writes it. `mode` is for tests that compare
+--- the native walk's bytes with the codec's, as saveThread's is.
+export function saveData(value: any, mode: CheckpointMode?): string
+    if mode == "reference" then
+        return codec.encode(value, false, options)
+    end
+    local bytes = encoder.encode(value, options, plainAccelerator)
+    if bytes ~= nil then
+        return bytes
+    end
+    assert(mode ~= "only", "snapshot: the native walk cannot write this data")
+
     return codec.encode(value, false, options)
 end
 
@@ -259,6 +288,28 @@ end
 
 local CHECKPOINT_RECORD_PREFIX = "declaration:"
 
+-- The native walk's check of a field of `tag` (checkpointencoder), or nil
+-- for one only the guest's check makes.
+local function nativeCheck(tag: string, target: any): any
+    if tag == "any" then
+        return encoder.CHECK_ANY
+    elseif target ~= nil then
+        -- The walk compares the field's own metatable, which getmetatable
+        -- answers only while the owner hides none behind __metatable.
+        return rawget(target, "__metatable") == nil and target or nil
+    end
+    local kind = primitive[tag]
+    if kind == "number" then
+        return encoder.CHECK_NUMBER
+    elseif kind == "string" then
+        return encoder.CHECK_STRING
+    elseif kind == "boolean" then
+        return encoder.CHECK_BOOLEAN
+    end
+
+    return nil
+end
+
 local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolean?): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
@@ -348,6 +399,24 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
     end
 
     return {
+        -- The field names and checks the native walk saves a record of
+        -- `owner` with, when its saving runs no policy.
+        recordFields = function(owner: any): ({string}?, {any}?)
+            if shapes[owner] == nil or byOwner[owner] ~= nil or rawget(owner, "__metatable") ~= nil then
+                return nil, nil
+            end
+            local schema = schemaFor(owner)
+            local specs: {any} = {}
+            for index, _ in ipairs(schema.fields) do
+                local spec = nativeCheck(schema.types[index], targets[owner][index])
+                if spec == nil then
+                    return nil, nil
+                end
+                specs[index] = spec
+            end
+
+            return schema.fields, specs
+        end,
         expectedOwner = function(name: string): any
             return namedRecord(shapes, name, nil) or ownerNamed(name)
         end,
@@ -465,6 +534,80 @@ end
 -- named by its function id, when no other closure has that id, and every
 -- variable by the least (id, capture) of such closures capturing it, so a
 -- fresh process names them alike whatever order it finds them in.
+-- The binding names made so far, by function id and by id and slot: the
+-- runtime names the same closures and cells every capture.
+local closureNames: {[integer]: string} = {}
+local cellNames: {[integer]: {[integer]: string}} = {}
+
+local function closureName(id: integer): string
+    local name = closureNames[id]
+    if name == nil then
+        name = "f" .. tostring(id)
+        closureNames[id] = name
+    end
+
+    return name
+end
+
+local function cellName(id: integer, slot: integer): string
+    local byId = cellNames[id]
+    if byId == nil then
+        byId = {}
+        cellNames[id] = byId
+    end
+    local name = byId[slot]
+    if name == nil then
+        name = "f" .. tostring(id) .. "." .. tostring(slot)
+        byId[slot] = name
+    end
+
+    return name
+end
+
+-- What never changes of a runtime closure or cell, kept across captures:
+-- its function id (-1 for a cell, false for neither) and a closure's
+-- captured values, whose cells keep their identity.
+local type Captures = {
+    count: integer,
+    items: {[integer]: any}
+}
+
+local knownIds = setmetatable({}, {__mode = "k"}) as {[any]: integer | false}
+local knownCaptures = setmetatable({}, {__mode = "k"}) as {[any]: Captures}
+
+local function functionIdOf(value: any): integer?
+    local kind = type(value)
+    if kind ~= "function" and kind ~= "userdata" then
+        return nil
+    end
+    local known = knownIds[value]
+    if known ~= nil then
+        return known ~= false and known as integer or nil
+    end
+    local found, id = pcall(callables.functionId, value)
+    if not found then
+        return nil
+    end
+    knownIds[value] = id ~= nil and id as integer or false
+
+    return id as integer?
+end
+
+local function capturesOf(closure: any): Captures
+    local known = knownCaptures[closure]
+    if known == nil then
+        local count = callables.capture(closure, 0) as integer
+        local items: {[integer]: any} = {}
+        for slot = 1, count do
+            items[slot] = callables.capture(closure, slot)
+        end
+        known = {count = count, items = items}
+        knownCaptures[closure] = known
+    end
+
+    return known
+end
+
 local function runtimeBindings(): ({[any]: string}, {[string]: any})
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
@@ -473,21 +616,31 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
     local idCount: {[integer]: integer} = {}
     local owners: {[any]: {integer}} = {}
     local cells: {any} = {}
+    local depths: {[any]: integer} = {}
 
     local function visit(value: any, depth: integer): nil
         if type(value) == "function" then
             if ids[value] ~= nil then
                 return
             end
-            local found, id = pcall(callables.functionId, value)
-            if found and id ~= nil and (id as integer) >= 0 then
+            local id = functionIdOf(value)
+            if id ~= nil and id >= 0 then
                 ids[value] = id as integer
                 idCount[id as integer] = (idCount[id as integer] or 0) + 1
                 closures[#closures + 1] = value
             end
-        elseif depth <= 3 and functionTable(value, depth) then
-            for _, item in next, value do
-                visit(item, depth + 1)
+        elseif depth <= 3 and type(value) == "table" then
+            -- A table met again no shallower reaches nothing new: a function
+            -- table is one at any lesser depth too.
+            local least = depths[value]
+            if least ~= nil and least <= depth then
+                return
+            end
+            depths[value] = depth
+            if functionTable(value, depth) then
+                for _, item in next, value do
+                    visit(item, depth + 1)
+                end
             end
         end
     end
@@ -513,19 +666,20 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
         local closure = closures[index]
         index += 1
         local id = ids[closure] as integer
-        for slot = 1, callables.capture(closure, 0) as integer do
-            local item = callables.capture(closure, slot)
-            local known, itemId = pcall(callables.functionId, item)
-            if known and itemId == -1 then
+        local captured = capturesOf(closure)
+        for slot = 1, captured.count do
+            local item = captured.items[slot]
+            if functionIdOf(item) == -1 then
                 local seen = owners[item]
                 if seen == nil then
                     seen = {}
                     owners[item] = seen
                     cells[#cells + 1] = item
+                    -- Its value is the same for every closure that shares it.
+                    visit(callables.capture(item, 1), 1)
                 end
                 seen[#seen + 1] = id
                 seen[#seen + 1] = slot
-                visit(callables.capture(item, 1), 1)
             else
                 visit(item, 1)
             end
@@ -536,13 +690,13 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
     for _, closure in ipairs(closures) do
         local id = ids[closure] as integer
         if idCount[id] == 1 then
-            local name = "f" .. tostring(id)
+            local name = closureName(id)
             bindings[closure], objects[name] = name, closure
         end
     end
     for _, cell in ipairs(cells) do
         local seen = owners[cell] as {integer}
-        local bestId, bestSlot = -1, -1
+        local bestId: integer, bestSlot: integer = -1, -1
         for at = 1, #seen, 2 do
             local id, slot = seen[at], seen[at + 1]
             if idCount[id] == 1 and (bestId < 0 or id < bestId or (id == bestId and slot < bestSlot)) then
@@ -550,7 +704,7 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
             end
         end
         if bestId >= 0 then
-            local name = "f" .. tostring(bestId) .. "." .. tostring(bestSlot)
+            local name = cellName(bestId, bestSlot)
             bindings[cell], objects[name] = name, cell
         end
     end
@@ -609,6 +763,42 @@ local function bindCheckpointResource(kind: string, descriptor: string): any
     return nil
 end
 
+local checkpointMode: CheckpointMode = "native"
+
+-- The checkpoint graph under `value`, written by the native walk where it
+-- can (checkpointencoder): the scheduler's bindings it saves by name, and
+-- the tables of channels, tasks and tracked resources it leaves to the hooks.
+local function encodeCheckpoint(value: any, graphOptions: codec.Options, record: any): string
+    local active = checkpointing
+    if checkpointMode == "reference" or active == nil then
+        return codec.encode(value, false, graphOptions)
+    end
+    local checked = active.checked
+    local reached = active.reached
+    local found = reached ~= nil and #reached or 0
+    local endpoints, states = channels.checkpointMaps()
+    local bytes = encoder.encode(value, graphOptions, {
+        bound = active.bindings,
+        boundKind = RUNTIME_BINDING,
+        asks = {tracked, endpoints, states},
+        askMetatables = {[workers.taskMetatable()] = true},
+        recordFields = record.recordFields
+    })
+    if bytes ~= nil then
+        return bytes
+    end
+    assert(checkpointMode ~= "only", "snapshot: the native walk cannot write this checkpoint")
+    -- The hooks run again for the codec, as for the first time.
+    active.checked = checked
+    if reached ~= nil then
+        for index = #reached, found + 1, -1 do
+            reached[index] = nil
+        end
+    end
+
+    return codec.encode(value, false, graphOptions)
+end
+
 local function saveGraph(
     value: any,
     policies: any,
@@ -620,8 +810,7 @@ local function saveGraph(
 ): string
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
     local byKind = registrations(resources)
-
-    return codec.encode(value, false, {
+    local graphOptions: codec.Options = {
         strict = true,
         checksum = options.checksum,
         recordSchema = record and record.recordSchema,
@@ -635,7 +824,7 @@ local function saveGraph(
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
-        capture = function(object: any): (string?, string?)
+        capture = function(object: any): (string | false | nil, string?)
             local kind = tracked[object]
             if kind == nil then
                 return nil, nil
@@ -646,13 +835,21 @@ local function saveGraph(
 
                 return kind, descriptor
             end
-            local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no capture codec")
+            local resource = byKind[kind]
+            if resource == nil then
+                return false, "snapshot: resource " .. kind .. " has no capture codec"
+            end
             local descriptor = resource.capture(object)
             assert(type(descriptor) == "string", "snapshot: resource capture must return a string")
 
             return kind, descriptor
         end
-    })
+    }
+    if checkpoint and record ~= nil then
+        return encodeCheckpoint(value, graphOptions, record)
+    end
+
+    return codec.encode(value, false, graphOptions)
 end
 
 export function save(value: any, policies: any, resources: any): string
@@ -783,12 +980,16 @@ export function prepare(
     return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false)
 end
 
--- A portable continuation for the supervised checkpoint provider.
-export function saveThread(value: thread): string
+-- A portable continuation for the supervised checkpoint provider. `mode`
+-- is for tests that compare the native walk's bytes with the codec's:
+-- "only" refuses the codec's fallback, "reference" writes with it alone.
+export function saveThread(value: thread, mode: CheckpointMode?): string
     local status = coroutine.status(value) as string
     assert(status ~= "normal" and status ~= "running", "snapshot: capture a stopped chain driver")
     local bindings, objects = runtimeBindings()
     local previous = checkpointing
+    local previousMode = checkpointMode
+    checkpointMode = mode or "native"
     checkpointing = {
         root = value,
         bindings = bindings,
@@ -801,15 +1002,18 @@ export function saveThread(value: thread): string
     -- The dedicated workers the checkpoint reaches stop for the capture, so
     -- their continuations and the channels between them describe one moment.
     -- A first pass, which checks nothing it captures, finds them.
-    -- shortcut: walks the graph twice; one walk would need the workers
-    -- stopped as the walk first meets each.
+    -- shortcut: walks the graph twice when a worker runs; one walk would need
+    -- the workers stopped as the walk first meets each. With none running
+    -- there is nothing to find.
     local active = checkpointing as Checkpointing
     local reached: {any} = {}
-    active.reached = reached
-    active.checked = true
-    pcall(saveGraph, value, nil, nil, true, nil, nil, true)
-    active.reached = nil
-    active.checked = false
+    if workers.anyLive() then
+        active.reached = reached
+        active.checked = true
+        pcall(saveGraph, value, nil, nil, true, nil, nil, true)
+        active.reached = nil
+        active.checked = false
+    end
     local saved, bytes = pcall(function(): string
         workers.pauseAll(reached)
 
@@ -817,6 +1021,7 @@ export function saveThread(value: thread): string
     end)
     workers.resumeAll()
     checkpointing = previous
+    checkpointMode = previousMode
     if not saved then
         error(bytes, 0)
     end

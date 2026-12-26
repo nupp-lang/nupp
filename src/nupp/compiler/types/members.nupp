@@ -16,18 +16,16 @@ module nupp.compiler.types.members
 
 local T = require("nupp.compiler.types")
 
-local members = {}
-
 --- What a read through a const view yields. A table-shaped member is itself a
 --- const view, which is what carries the promise to the whole value: `o.inner.n
 --- = 5` through a `const Outer` is a write through `const Inner`. A scalar, a
 --- callable, or an owner is what it was.
-function members.constRead(t: T.Type): T.Type
+export function constRead(t: T.Type): T.Type
     local tag = t.tag
     if tag == "union" then
         local wrapped: {T.Type} = {}
         for j, member in ipairs((t as T.Union).members) do
-            wrapped[j] = members.constRead(member)
+            wrapped[j] = constRead(member)
         end
         return T.union(wrapped)
     end
@@ -38,7 +36,7 @@ function members.constRead(t: T.Type): T.Type
     return t
 end
 
-type members.Entry = {
+export type Entry = {
     name: string,
     readType: T.Type?,
     writeType: T.Type?,
@@ -48,23 +46,23 @@ type members.Entry = {
     annotations: {any}
 }
 
-type members.Indexer = {
+export type Indexer = {
     keyType: T.Type,
     valueType: T.Type
 }
 
-type members.View = {
-    ordered: {members.Entry},
-    byname: {[string]: members.Entry},
-    readIndexer: members.Indexer?,
-    writeIndexer: members.Indexer?
+export type View = {
+    ordered: {Entry},
+    byname: {[string]: Entry},
+    readIndexer: Indexer?,
+    writeIndexer: Indexer?
 }
 
-local function empty(): members.View
+local function empty(): View
     return {ordered = {}, byname = {}}
 end
 
-local function definitions(entry: members.Entry): {any}
+local function definitions(entry: Entry): {any}
     if entry.definitions then
         local out = {}
         for j, definition in ipairs(entry.definitions) do
@@ -105,7 +103,7 @@ local function orderedNames(byname: {[string]: T.Type}, writeByname: {[string]: 
     return names
 end
 
-local type ViewMemo = {[T.Type]: members.View}
+local type ViewMemo = {[T.Type]: View}
 
 local build
 
@@ -124,11 +122,11 @@ local build
 ---
 --- Nothing is cached. A nominal's members are filled in while its declaration is
 --- checked, and this reads the live tables, which is exactly what `direct` does.
-local lookup: function(t: T.Type, name: string): members.Entry?
+local lookupEntry: function(t: T.Type, name: string): Entry?
 
 --- The entry a shape or nominal has under `name`, or nil when it has none. The name
 --- test matches `orderedNames`: present in either table is present.
-local function directEntry(t: T.Shape | T.Nominal, name: string): members.Entry?
+local function directEntry(t: T.Shape | T.Nominal, name: string): Entry?
     local readType = t.byname and t.byname[name] or nil
     local writeType = t.writeByname and t.writeByname[name] or nil
     if not readType and not writeType then
@@ -162,11 +160,11 @@ end
 
 --- Readable types compose covariantly and writable types contravariantly, the same way
 --- `mergeIntersection` composes them for every name at once.
-local function intersectionEntry(t: T.Intersection, name: string): members.Entry?
+local function intersectionEntry(t: T.Intersection, name: string): Entry?
     local reads, writes, defs = {}, {}, {}
     local present = false
     for _, part in ipairs(t.members) do
-        local one = lookup(part, name)
+        local one = lookupEntry(part, name)
         if one then
             present = true
             if one.readType then
@@ -315,14 +313,14 @@ end
 --- reading it safe. `mergeUnion` takes its candidates from the first alternative, so a
 --- name the first one lacks is not a member however the rest are spelled; that is
 --- preserved here.
-local function unionEntry(t: T.Union, name: string): members.Entry?
-    if not t.members[1] or not lookup(t.members[1], name) then
+local function unionEntry(t: T.Union, name: string): Entry?
+    if not t.members[1] or not lookupEntry(t.members[1], name) then
         return nil
     end
     local reads, writes, defs = {}, {}, {}
     local allRead, allWrite = true, true
     for _, part in ipairs(t.members) do
-        local one = lookup(part, name)
+        local one = lookupEntry(part, name)
         if not one or not one.readType then
             allRead = false
         else
@@ -356,7 +354,7 @@ local function unionEntry(t: T.Union, name: string): members.Entry?
     }
 end
 
-local function direct(t: T.Shape | T.Nominal): members.View
+local function direct(t: T.Shape | T.Nominal): View
     local out = empty()
     local preferred = {}
     if t.tag == "nominal" then
@@ -383,7 +381,7 @@ local function direct(t: T.Shape | T.Nominal): members.View
     return out
 end
 
-local function mergeIntersection(t: T.Intersection, memo: ViewMemo): members.View
+local function mergeIntersection(t: T.Intersection, memo: ViewMemo): View
     local out = empty()
     local present: {[string]: boolean} = {}
     local readKeys, readValues, writeKeys, writeValues = {}, {}, {}, {}
@@ -423,7 +421,7 @@ local function mergeIntersection(t: T.Intersection, memo: ViewMemo): members.Vie
     return out
 end
 
-local function mergeUnion(t: T.Union, memo: ViewMemo): members.View
+local function mergeUnion(t: T.Union, memo: ViewMemo): View
     local out = empty()
     local first = t.members[1] and build(t.members[1], memo) or empty()
     for _, candidate in ipairs(first.ordered) do
@@ -460,7 +458,7 @@ local function mergeUnion(t: T.Union, memo: ViewMemo): members.View
     return out
 end
 
-build = function(t: T.Type, memo: ViewMemo): members.View
+build = function(t: T.Type, memo: ViewMemo): View
     local cached = memo[t]
     if cached then
         return cached
@@ -470,7 +468,7 @@ build = function(t: T.Type, memo: ViewMemo): members.View
     if cached then
         return cached
     end
-    local out: members.View
+    local out: View
     if t.tag == "ptr" then
         out = build(t.elem, memo)
     elseif t.tag == "literal" then
@@ -489,9 +487,9 @@ build = function(t: T.Type, memo: ViewMemo): members.View
         local inner = build(t.inner, memo)
         out = empty()
         for _, source in ipairs(inner.ordered) do
-            local entry: members.Entry = {
+            local entry: Entry = {
                 name = source.name,
-                readType = source.readType and members.constRead(source.readType) or nil,
+                readType = source.readType and constRead(source.readType) or nil,
                 declarationKind = source.declarationKind,
                 definition = source.definition,
                 definitions = source.definitions,
@@ -501,10 +499,7 @@ build = function(t: T.Type, memo: ViewMemo): members.View
             out.byname[entry.name] = entry
         end
         if inner.readIndexer then
-            out.readIndexer = {
-                keyType = inner.readIndexer.keyType,
-                valueType = members.constRead(inner.readIndexer.valueType),
-            }
+            out.readIndexer = {keyType = inner.readIndexer.keyType, valueType = constRead(inner.readIndexer.valueType),}
         end
     elseif t.tag == "map" then
         out = empty()
@@ -522,21 +517,21 @@ build = function(t: T.Type, memo: ViewMemo): members.View
     return out
 end
 
-function members.view(t: T.Type): members.View
+export function view(t: T.Type): View
     return build(t, {})
 end
 
-lookup = function(t: T.Type, name: string): members.Entry?
+lookupEntry = function(t: T.Type, name: string): Entry?
     t = T.unwrapOwnership(t)
     local tag = t.tag
     if tag == "ptr" then
-        return lookup((t as T.Ptr).elem, name)
+        return lookupEntry((t as T.Ptr).elem, name)
     elseif tag == "literal" then
-        return lookup((t as T.Literal).base, name)
+        return lookupEntry((t as T.Literal).base, name)
     elseif tag == "typevar" and (t as T.TypeVar).bound then
-        return lookup((t as T.TypeVar).bound as T.Type, name)
+        return lookupEntry((t as T.TypeVar).bound as T.Type, name)
     elseif tag == "neutral" and (t as T.Neutral).op == "comptimeCall" and (t as T.Neutral).comptimeBound then
-        return lookup((t as T.Neutral).comptimeBound as T.Type, name)
+        return lookupEntry((t as T.Neutral).comptimeBound as T.Type, name)
     elseif tag == "shape" or tag == "nominal" then
         return directEntry(t as T.Shape | T.Nominal, name)
     elseif tag == "intersection" then
@@ -545,14 +540,14 @@ lookup = function(t: T.Type, name: string): members.Entry?
         return unionEntry(t as T.Union, name)
     elseif tag == "const" then
         -- `const` publishes what its inner type reads and nothing it writes.
-        local inner = lookup((t as T.Const).inner, name)
+        local inner = lookupEntry((t as T.Const).inner, name)
         if not inner then
             return nil
         end
 
         return {
             name = inner.name,
-            readType = inner.readType and members.constRead(inner.readType) or nil,
+            readType = inner.readType and constRead(inner.readType) or nil,
             declarationKind = inner.declarationKind,
             definition = inner.definition,
             definitions = inner.definitions,
@@ -565,13 +560,13 @@ lookup = function(t: T.Type, name: string): members.Entry?
     return nil
 end
 
-members.lookup = lookup
+export const lookup = lookupEntry
 
 --- A stable description of a member view.  The caller supplies the canonical type
 --- fingerprint it already uses, keeping this vocabulary independent of build-cache
 --- serialization and of the future public reflection schema.
-function members.fingerprint(t: T.Type, typeFingerprint: function(T.Type): string): string
-    local one = members.view(t)
+export function fingerprint(t: T.Type, typeFingerprint: function(T.Type): string): string
+    local one = view(t)
     local parts = {}
     for _, entry in ipairs(one.ordered) do
         parts[
@@ -597,5 +592,3 @@ function members.fingerprint(t: T.Type, typeFingerprint: function(T.Type): strin
 
     return table.concat(parts, ",")
 end
-
-export = members

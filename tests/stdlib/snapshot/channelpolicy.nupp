@@ -1,0 +1,32 @@
+-- A resource type and its restore policy, for snapshotrecordtest: the policy is
+-- declared apart from the type, and its descriptor is ordinary data.
+
+module tests.stdlib.snapshot.channelpolicy
+
+local snapshot = require("nupp.snapshot")
+
+--- Stands in for a handle on something outside the heap.
+export record Channel
+    name: string
+    volume: number
+    open: boolean
+end
+
+--- What a capture saves of a channel.
+export record ChannelState
+    name: string
+    volume: number
+end
+
+export const policy = snapshot.policy<Channel, ChannelState>({
+    capture = function(value: Channel): ChannelState
+        return ChannelState(name = value.name, volume = value.volume)
+    end,
+    prepare = function(state: ChannelState, context: snapshot.RestoreContext): Channel
+        assert(context.mode == "resume" or context.mode == "fork", "a restore resumes or forks")
+        return Channel(name = state.name, volume = state.volume, open = true)
+    end,
+    discard = function(value: Channel): nil
+        value.open = false
+    end,
+})

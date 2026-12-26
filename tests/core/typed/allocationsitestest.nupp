@@ -1,0 +1,203 @@
+-- The storage class of every kind of allocation, one that stays in its function and
+-- one that escapes it (nupp.compiler.allocationsites, nupp.compiler.placement).
+local test = require("assert")
+
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local env: any = loader("nupp.compiler.project.env")
+local analysis: any = loader("nupp.compiler.analysis")
+local allocationsites: any = loader("nupp.compiler.allocationsites")
+local placement: any = loader("nupp.compiler.placement")
+
+local M = {}
+
+local shared: any = nil
+
+local PRELUDE = [[
+local record Node
+    value: integer
+end
+local record Set
+    count: integer
+end
+local kept: {any} = {}
+local function sum(items: {integer}): integer
+    local total: integer = 0
+    for _, item in ipairs(items) do
+        total += item
+    end
+    return total
+end
+local function apply(f: function(): integer): integer
+    return f()
+end
+local function sameAs(value: any): boolean
+    return value == 3
+end
+]]
+
+-- The root and queries of `source`, checked after the prelude.
+local function analyzed(source: string): (any, any)
+    shared = shared or env.new(".")
+    local result = parser.parse(PRELUDE .. source, "test.nupp")
+    test.eq(#result.errors, 0, "the source parses")
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", shared, {})) do
+        test(diagnostic.severity ~= "error", tostring(diagnostic.msg))
+    end
+
+    return result.root, analysis.queries(result.analysis)
+end
+
+-- The proofs of the sites of `kind` in the function `run` that `source` declares.
+local function proofs(source: string, kind: string): {any}
+    local root, queries = analyzed(source)
+    local decided = placement.decisions(queries, root)
+    local out: {any} = {}
+    for _, site in ipairs(allocationsites.of(root).sites) do
+        local name = site.body.name and site.body.name.text
+        if site.kind == kind and name == "run" then
+            out[#out + 1] = placement.decisionOf(decided, site.node, kind)
+        end
+    end
+
+    return out
+end
+
+-- Holds every site of `kind` in `run` to `class`, and to `reason` for refusing the
+-- frame.
+local function expect(kind: string, source: string, class: string, reason: string?): nil
+    local found = proofs(source, kind)
+    test(#found > 0, "a " .. kind .. " in " .. source)
+    for _, proof in ipairs(found) do
+        test.eq(proof.class, class, source .. ": " .. tostring((proof.refused[2] or proof).reason))
+        if reason ~= nil then
+            test.eq(proof.refused[2].reason, reason, source)
+        end
+    end
+end
+
+function M.eachKindThatStaysTakesTheFrame(): nil
+    expect(
+        "array",
+        "local function run(): integer local a: {integer} = {1, 2} a[1] = 3 return #a + sum(a) end",
+        "frame"
+    )
+    expect("array", "local function run(): integer return sum({1, 2}) end", "frame")
+    expect(
+        "map",
+        [[
+local function run(key: string): integer
+    local m: {[string]: integer} = {}
+    m[key] = 1
+    local total: integer = 0
+    for _, value in pairs(m) do
+        total += value
+    end
+    return total
+end
+]],
+        "frame"
+    )
+    expect("set", "local function run(): integer local s = Set(count = 1) return s.count end", "frame")
+    expect("table", "local function run(): integer local t = {x = 1} return t.x end", "frame")
+    expect("string", [[local function run(a: string): boolean local s = a .. "x" return s == "yx" end]], "frame")
+    expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "frame")
+    expect(
+        "closure",
+        "local function run(n: integer): integer local f = function(): integer return n end return f() end",
+        "frame"
+    )
+    expect(
+        "closure",
+        "local function run(n: integer): integer return apply(function(): integer return n end) end",
+        "frame"
+    )
+    expect("any", "local function run(n: integer): boolean return sameAs(n) end", "frame")
+    expect("any", "local function run(n: integer): boolean local value: any = n return value == 3 end", "frame")
+end
+
+function M.eachKindThatEscapesIsCollected(): nil
+    expect("array", "local function run(): {integer} local a: {integer} = {1} return a end", "gc", "it is returned")
+    expect("map", "local function run(): {[string]: integer} return {x = 1} end", "gc", "it is returned")
+    expect("set", "local function run(): nil local s = Set(count = 1) kept[1] = s end", "gc", "it is used as a value")
+    expect("table", "local function run(): nil kept[1] = {x = 1} end", "gc", "it is used as a value")
+    expect("string", [[local function run(a: string): string return a .. "x" end]], "gc", "it is returned")
+    expect(
+        "string",
+        [[local function run(a: string): integer return sum({tonumber(a .. "x") as integer}) + #type(a) end]],
+        "frame"
+    )
+    expect(
+        "string",
+        [[local function run(a: string): string local s = a .. "x" s ..= "y" return "" end]],
+        "gc",
+        "it is assigned again"
+    )
+    expect(
+        "closure",
+        "local function run(n: integer): function(): integer return function(): integer return n end end",
+        "gc",
+        "it is returned"
+    )
+    expect("any", "local function run(n: integer): any return n end", "gc", "it is returned")
+    expect("any", "local function run(n: integer): nil kept[1] = n end", "gc", "it is used as a value")
+end
+
+function M.whatNeedsNoStorageIsUnboxed(): nil
+    expect(
+        "closure",
+        "local function run(): function(): integer return function(): integer return 1 end end",
+        "unboxed"
+    )
+    expect(
+        "closure",
+        "local function run(): function(): integer return function(): integer return #kept end end",
+        "unboxed"
+    )
+    expect("any", "local function run(): boolean return sameAs(3) end", "unboxed")
+end
+
+function M.aClosureOverALoopLocalIsNew(): nil
+    local root, queries = analyzed("for i = 1, 3 do kept[i] = function(): integer return i end end")
+    local decided = placement.decisions(queries, root)
+    for _, site in ipairs(allocationsites.of(root).sites) do
+        if site.kind == "closure" and site.node.kind == "funcExpr" then
+            test.eq(placement.decisionOf(decided, site.node, "closure").class, "gc")
+        end
+    end
+end
+
+function M.aConditionalReturnIsAReturn(): nil
+    expect(
+        "record",
+        [[
+local function choose(node: Node, other: Node, first: boolean): Node
+    return first and node or other
+end
+local function run(other: Node): integer
+    local node = Node(value = 1)
+    return choose(node, other, true).value
+end
+]],
+        "gc",
+        "the callee returns its parameter node"
+    )
+end
+
+function M.aKindWithNoRuleIsAnError(): nil
+    local root, queries = analyzed([[local function run(a: string): integer return #(a .. "x") end]])
+    local rule = placement.RULES.string
+    placement.RULES.string = nil
+    local ok, message = pcall(placement.decisions, queries, root)
+    placement.RULES.string = rule
+    test.eq(ok, false)
+    test(tostring(message):find("no rule places the string a binop builds", 1, true) ~= nil, tostring(message))
+
+    local decided = placement.decisions(queries, root)
+    ok, message = pcall(placement.decisionOf, decided, root, "string")
+    test.eq(ok, false)
+    test(tostring(message):find("no storage class was decided for the string", 1, true) ~= nil, tostring(message))
+end
+
+return M
