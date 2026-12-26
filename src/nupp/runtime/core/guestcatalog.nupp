@@ -200,7 +200,7 @@ export const TYPE_RECORD: uint64 = 6ULL
 export const TYPE_STRUCT: uint64 = 7ULL
 -- A layout's slot kinds (nupp.core.bytecode.layout.KINDS) and cleanup kinds
 -- (CLEANUPS), by code; the kinds pack four to a word, a byte each.
-export const LAYOUT_KIND_LAST: uint64 = 7ULL
+export const LAYOUT_KIND_LAST: uint64 = 9ULL
 export const LAYOUT_KINDS_PER_WORD: uint64 = 4ULL
 export const LAYOUT_BITS_PER_WORD: uint64 = 32ULL
 export const CLEANUP_DEFER: uint64 = 1ULL
@@ -1223,6 +1223,21 @@ export function descriptorTypedRows(d: voidptr): uint64
     local types = native.load64(native.pointer(block), native.index(TYPED_TYPES * 8ULL))
 
     return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + types * TYPE_WORDS) * 8ULL
+end
+
+-- The offset of entry `index` of function `owner`'s typed pool in the artifact at `d`,
+-- whose words are its kind and its value, or zero past the pool's end.
+export function descriptorPoolEntry(d: voidptr, owner: uint64, index: uint64): uint64
+    local rows = descriptorTypedRows(d)
+    if rows == 0ULL then
+        return 0ULL
+    end
+    local row = native.offset(native.pointer(rows), native.index(owner * TYPED_ROW_WORDS * 8ULL))
+    if index >= native.load64(row, native.index(TYPED_POOL_COUNT * 8ULL)) then
+        return 0ULL
+    end
+
+    return native.load64(row, native.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
 end
 
 -- The program's typed rows by function id, or zero when it carries none.

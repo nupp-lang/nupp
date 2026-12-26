@@ -418,8 +418,16 @@ UNITS[#UNITS + 1] = {
     entries = {{"reloadfieldsunits", "fields", 1}},
     cases = function()
         -- Equal; two fields that trade places; one more field; no entry; an
-        -- entry that is no type.
-        return {{"fields", {0}, 1}, {"fields", {1}, 0}, {"fields", {2}, 0}, {"fields", {3}, 0}, {"fields", {4}, 0}}
+        -- entry that is no type; another size; no size.
+        return {
+            {"fields", {0}, 1},
+            {"fields", {1}, 0},
+            {"fields", {2}, 0},
+            {"fields", {3}, 0},
+            {"fields", {4}, 0},
+            {"fields", {5}, 0},
+            {"fields", {6}, 0}
+        }
     end
 }
 
