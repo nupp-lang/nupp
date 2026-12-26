@@ -439,7 +439,7 @@ graph TD
   - [x] `language-diagnostics` Report every diagnostic as one offset record
     - Door: one-way: `compiler.Diagnostic` becomes the public record embedded programs and tools read.
     - The checker, lints, text report, `--json` and language server produce and render the record in [diagnostics](#diagnostics). No raise site stores a line or column. In-process tests cover positions from offsets across multibyte text, rangeless diagnostics, related spans in another file, fix edits applied as byte splices, `__tostring` of one diagnostic and of a list, and a cached diagnostic read back unchanged. Compare the text report and the `diagnostics` array in `--json` byte for byte before and after. Exclude timing data. Cover `NUPP2107` configured as `note` in both renderers.
-  - [ ] `language-units` Compile text and files to reusable units
+  - [x] `language-units` Compile text and files to reusable units
     - Door: one-way: the public compiler entry points define the result and diagnostic contracts for embedded programs.
     - In-process tests cover expression and function results, module exports, unknown results, wrong imports and results, source positions, permission refusal and a package without the compiler. Compilation runs no application initializer.
     - A successful unit carries warnings and notes in `unit.diagnostics`. A failure returns `nil, err` with errors, warnings and notes in `err.diagnostics`, and `assert` on that pair raises the rendered report with every diagnostic still readable from the caught error. A raise inside `unit:run` stays a raised error.
