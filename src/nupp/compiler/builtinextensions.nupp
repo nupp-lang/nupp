@@ -38,6 +38,9 @@ local ROOTS = {
     },
     coroutine = {
         module = "nupp.runtime.standardcoroutine",
+        -- The prelude types these, so reading one alone needs no check of the
+        -- module and everything it requires.
+        ambient = {create = true, wrap = true},
         members = {
             Context = true,
             Source = true,
@@ -126,6 +129,12 @@ export function member(root: string, name: string): boolean
     return specification ~= nil and (specification.direct == true or specification.members[name] == true)
 end
 
+--- Whether the prelude already holds the type of the added member `root.name`.
+export function ambient(root: string, name: string): boolean
+    local specification = ROOTS[root]
+    return specification ~= nil and specification.ambient ~= nil and specification.ambient[name] == true
+end
+
 --- The module whose loading adds `root.name` to the host table, for code no
 --- checker saw. A nil name stands for any other read of the root, which may
 --- reach every member. A direct root is its module rather than a table one
@@ -153,26 +162,49 @@ local function firstUse(c: any, root: string): boolean
     return true
 end
 
+-- Whether the project declares `name`, or leaves it to the copy the compiler
+-- carries. Nil where a file of the project's takes the name undeclared.
+local function origin(env: any, name: string): string?
+    local index = env.ensureProjectIndex and env.ensureProjectIndex(env)
+    if index and index.declaredModules[name] then
+        return "project"
+    end
+    local path = env.findModulePath and env.findModulePath(env, name)
+    if path and not (env.isStagedBundledSource and env.isStagedBundledSource(env, name, path)) then
+        return nil
+    end
+
+    return "carried"
+end
+
 -- Select a declared implementation without loading it or mutating builtin maps.
 export function implementation(env: any, root: string): string?
     local specification = ROOTS[root]
     if not specification or not env or env.bootstrapping then
         return nil
     end
-    local index = env.ensureProjectIndex and env.ensureProjectIndex(env)
-    local declared = index and index.declaredModules[specification.module]
-    if not declared then
-        local path = env.findModulePath and env.findModulePath(env, specification.module)
-        if path and not (env.isStagedBundledSource and env.isStagedBundledSource(env, specification.module, path)) then
-            return nil
-        end
+    local from = origin(env, specification.module)
+    if from == "carried" then
         local bundled = env.bundled and env.bundled[specification.module]
         if not bundled or bundled.declared ~= true then
             return nil
         end
     end
 
-    return specification.module
+    return from and specification.module
+end
+
+-- Whether a read of an ambient member may load the extension: the module is
+-- there, and is not the one being checked now. Nothing is checked to answer.
+local function present(env: any, root: string): boolean
+    if not env or env.bootstrapping or env.builtinExtensions and env.builtinExtensions[root] == false then
+        return false
+    end
+    local name = ROOTS[root].module
+    local from = origin(env, name)
+
+    return from == "project"
+        or from == "carried" and env.bundledImplementation ~= nil and env.bundledImplementation(name) ~= nil
 end
 
 -- Compile an extension at most once per environment, outside the prelude and
@@ -344,6 +376,9 @@ end
 -- Shapes carry types rather than declaration identities. Builtin views retain
 -- their source module's definitions separately for diagnostics and navigation.
 export function definition(c: any, node: any, name: string): any
+    if node.ambientBuiltinMember then
+        return nil
+    end
     local tokenDefinition = node.kind == "name" and node.token and node.token.definition or nil
     local root = node.standardRoot or node.namespacePath or tokenDefinition and tokenDefinition.namespacePath
     local published = root and c.env and c.env.builtinExtensionExports
@@ -368,6 +403,13 @@ export function read(c: any, node: any, root: string, entry: any): any
     end
     local builtin = c.env and c.env.globals and c.env.globals[root]
     if not builtin or not entry or entry.definition ~= builtin.definition then
+        return nil
+    end
+    if node.ambientBuiltinMember then
+        if present(c.env, root) then
+            project(node, root)
+        end
+
         return nil
     end
     local t = type(c, root)
