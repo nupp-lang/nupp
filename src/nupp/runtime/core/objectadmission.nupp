@@ -1,0 +1,456 @@
+module nupp.runtime.core.objectadmission
+
+--[[
+Which value slots hold a typed object, through every function of a loaded
+chunk (specs/todo/compiler/core-interpreter.md#checking-objects). `LOADF` and
+`STOREF` trust the object they are given, so a chunk is admitted only when
+every one of them reaches an object `NEW` made in the same function, inside
+its words, and nothing else reads one. What each opcode may do is
+nupp.core.bytecode.objectrules' table; this follows it.
+
+A slot holds a plain value, an object of one layout, or either (MIXED), which
+nothing may read. The check walks a function's instructions in order, keeping
+what the slots hold at each instruction a branch reaches, and walks it again
+until nothing kept changes. A slot only ever moves toward MIXED, so that
+ends, and what one walk refuses a later one would.
+
+It runs after chunkadmission has held every register to its window and every
+branch to its function.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+
+const WORD: uint64 = 8ULL
+const INSTRUCTION_BYTES: uint64 = 16ULL
+const BYTE_MASK: uint64 = 255ULL
+const SIGNED_FIELD: uint64 = 4ULL
+const SIGNED_MASK: uint64 = 0xffffffffULL
+const NEGATIVE: uint64 = 0x80000000ULL
+const BYTE_A: uint64 = 1ULL
+const BYTE_B: uint64 = 2ULL
+const BYTE_C: uint64 = 3ULL
+const BYTE_E: uint64 = 5ULL
+-- The bytes of an instruction that may name a register.
+const REGISTER_BYTES: uint64 = 8ULL
+-- The slots at a frame's end a metamethod call is staged in (gueststep).
+const STAGED_SLOTS: uint64 = 4ULL
+
+-- What a slot holds: these, or OBJECT and up, an object whose layout is
+-- `layouts` entry less OBJECT.
+const PLAIN: uint64 = 0ULL
+const MIXED: uint64 = 1ULL
+const OBJECT: uint64 = 2ULL
+-- The layouts one function may use, which leaves a byte for a slot's state.
+const LAYOUTS: uint64 = 254ULL
+-- A layout: its class's code, its references and its raw words.
+const REFS_SHIFT: uint64 = 8ULL
+const RAWS_SHIFT: uint64 = 16ULL
+
+-- The most bytes the kept states of one function take, and the most walks
+-- before it is refused: a walk past the depth of its loops changes nothing.
+const STATES_LIMIT: uint64 = 67108864ULL
+const WALKS: uint64 = 256ULL
+
+-- One function's check, at the start of its scratch memory.
+local struct Work
+    artifact: uint64
+    code: uint64
+    size: uint64
+    slots: uint64
+    -- By instruction, one more than the kept state a branch to it uses, or 0.
+    targets: uint64
+    -- Each kept state: whether a path reaches it, then a byte for each slot.
+    states: uint64
+    -- What each slot holds at the instruction being walked.
+    current: uint64
+    layouts: uint64
+    layoutCount: uint64
+    changed: uint64
+end
+
+local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
+    return native.word(native.load8(d, native.index(at + field))) & BYTE_MASK
+end
+
+local function signedAt(d: voidptr, at: uint64): uint64
+    return native.word(native.load32(d, native.index(at + SIGNED_FIELD))) & SIGNED_MASK
+end
+
+-- Where the branch at instruction `pc` goes (guestops.branch).
+local function targetOf(d: voidptr, at: uint64, pc: uint64): uint64
+    local displacement = signedAt(d, at)
+    if displacement < NEGATIVE then
+        return pc + 1ULL + displacement
+    end
+
+    return pc - (SIGNED_MASK - displacement)
+end
+
+local function heldIn(w: voidptr, slot: uint64): uint64
+    local current = native.pointer(native.load64(w, native.fieldOffset<Work>("current")))
+
+    return native.word(native.load8(current, native.index(slot))) & BYTE_MASK
+end
+
+local function hold(w: voidptr, slot: uint64, state: uint64): nil
+    native.store8(native.pointer(native.load64(w, native.fieldOffset<Work>("current"))), native.index(slot), state)
+end
+
+-- Whether slots `first` up to `stop` all hold plain values.
+local function plainRange(w: voidptr, first: uint64, stop: uint64): boolean
+    local slot = first
+    while slot < stop do
+        if heldIn(w, slot) ~= PLAIN then
+            return false
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+-- The kept state of instruction `pc`: its reached byte's address, or 0 when no
+-- branch goes there.
+local function keptAt(w: voidptr, pc: uint64): uint64
+    local targets = native.pointer(native.load64(w, native.fieldOffset<Work>("targets")))
+    local index = native.load64(targets, native.index(pc * WORD))
+    if index == 0ULL then
+        return 0ULL
+    end
+    local stride = native.load64(w, native.fieldOffset<Work>("slots")) + 1ULL
+
+    return native.load64(w, native.fieldOffset<Work>("states")) + (index - 1ULL) * stride
+end
+
+-- Joins what the slots hold now into the kept state at `kept`.
+local function join(w: voidptr, kept: uint64): nil
+    local state = native.pointer(kept)
+    local count = native.load64(w, native.fieldOffset<Work>("slots"))
+    local first = native.word(native.load8(state, 0)) & BYTE_MASK == 0ULL
+    local changed = first
+    local slot: uint64 = 0ULL
+    while slot < count do
+        local held = heldIn(w, slot)
+        local before = native.word(native.load8(state, native.index(slot + 1ULL))) & BYTE_MASK
+        local after = held
+        if not first and held ~= before then
+            after = MIXED
+        end
+        if after ~= before then
+            native.store8(state, native.index(slot + 1ULL), after)
+            changed = true
+        end
+        slot = slot + 1ULL
+    end
+    native.store8(state, 0, 1ULL)
+    if changed then
+        native.store64(w, native.fieldOffset<Work>("changed"), 1ULL)
+    end
+end
+
+-- Takes up the kept state at `kept`, when a path reaches it.
+local function resume(w: voidptr, kept: uint64): boolean
+    local state = native.pointer(kept)
+    if native.word(native.load8(state, 0)) & BYTE_MASK == 0ULL then
+        return false
+    end
+    local count = native.load64(w, native.fieldOffset<Work>("slots"))
+    local slot: uint64 = 0ULL
+    while slot < count do
+        hold(w, slot, native.word(native.load8(state, native.index(slot + 1ULL))) & BYTE_MASK)
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+-- The state of an object laid out as `layout`, or PLAIN when the function uses
+-- more layouts than there are states for.
+local function stateOf(w: voidptr, layout: uint64): uint64
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+    local count = native.load64(w, native.fieldOffset<Work>("layoutCount"))
+    local index: uint64 = 0ULL
+    while index < count do
+        if native.load64(layouts, native.index(index * WORD)) == layout then
+            return OBJECT + index
+        end
+        index = index + 1ULL
+    end
+    if count == LAYOUTS then
+        return PLAIN
+    end
+    native.store64(layouts, native.index(count * WORD), layout)
+    native.store64(w, native.fieldOffset<Work>("layoutCount"), count + 1ULL)
+
+    return OBJECT + count
+end
+
+-- Whether slot `slot` holds an object with a field at word `offset`, of raw
+-- bits when `raw` and a reference otherwise, and of `class` unless that is 0.
+local function reaches(w: voidptr, slot: uint64, offset: uint64, raw: boolean, class: uint64): boolean
+    local state = heldIn(w, slot)
+    if state < OBJECT then
+        return false
+    end
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+    local layout = native.load64(layouts, native.index((state - OBJECT) * WORD))
+    if class ~= 0ULL and layout & BYTE_MASK ~= class then
+        return false
+    end
+    local refs = (layout >> REFS_SHIFT) & BYTE_MASK
+    if raw then
+        return offset >= refs and offset < refs + ((layout >> RAWS_SHIFT) & BYTE_MASK)
+    end
+
+    return offset < refs
+end
+
+-- Whether every value slot the instruction at `at` reads holds a plain value,
+-- by its shape's registers and the ones its rule defines.
+local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rule: uint64): boolean
+    local reads = shape & opcodes.REGISTERS & ~(rule >> opcodes.RULE_DEFINES_SHIFT)
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (reads >> field) & 1ULL ~= 0ULL and heldIn(w, byteAt(d, at, field)) ~= PLAIN then
+            return false
+        end
+        field = field + 1ULL
+    end
+
+    return true
+end
+
+-- Each value slot the instruction at `at` defines now holds a plain value.
+local function definePlain(w: voidptr, d: voidptr, at: uint64, rule: uint64): nil
+    local defines = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local field: uint64 = 0ULL
+    while field < REGISTER_BYTES do
+        if (defines >> field) & 1ULL ~= 0ULL then
+            hold(w, byteAt(d, at, field), PLAIN)
+        end
+        field = field + 1ULL
+    end
+end
+
+-- Whether the slots the instruction at `at` reaches past its operands, as
+-- rule `kind` says, hold plain values.
+local function reachesPlain(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
+    local count = native.load64(w, native.fieldOffset<Work>("slots"))
+    local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
+    if kind == opcodes.RULE_STAGED then
+        local first: uint64 = 0ULL
+        if count > STAGED_SLOTS then
+            first = count - STAGED_SLOTS
+        end
+
+        return plainRange(w, first, count)
+    elseif kind == opcodes.RULE_ARRAY then
+        local first = byteAt(d, at, base)
+
+        return plainRange(w, first, first + byteAt(d, at, base + 1ULL))
+    elseif kind == opcodes.RULE_WINDOW then
+        -- A protected call names its pack's slot from one.
+        if op == opcodes.P_CALL then
+            local packed = byteAt(d, at, BYTE_E)
+            if packed ~= 0ULL and heldIn(w, packed - 1ULL) ~= PLAIN then
+                return false
+            end
+        end
+
+        return plainRange(w, byteAt(d, at, base), count)
+    end
+
+    return true
+end
+
+-- Whether the instruction at `at` keeps its opcode's rule, leaving in the
+-- slots what it leaves there.
+local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
+    local rule = opcodes.objects(op)
+    local kind = rule & opcodes.RULE_MASK
+    local class = (rule >> opcodes.RULE_CLASS_SHIFT) & BYTE_MASK
+    local raw = rule & opcodes.RULE_RAW ~= 0ULL
+    local a = byteAt(d, at, BYTE_A)
+    local b = byteAt(d, at, BYTE_B)
+    local c = byteAt(d, at, BYTE_C)
+    if kind == opcodes.RULE_COPY then
+        local held = heldIn(w, b)
+        hold(w, a, held)
+
+        return held ~= MIXED
+    elseif kind == opcodes.RULE_NEW then
+        local made = stateOf(w, class | (b << REFS_SHIFT) | (c << RAWS_SHIFT))
+        hold(w, a, made)
+
+        return made ~= PLAIN
+    elseif kind == opcodes.RULE_LOAD then
+        if not reaches(w, b, c, raw, 0ULL) then
+            return false
+        end
+        definePlain(w, d, at, rule)
+
+        return true
+    elseif kind == opcodes.RULE_STORE then
+        return reaches(w, a, c, raw, class) and (raw or heldIn(w, b) == PLAIN)
+    elseif kind == 0ULL or kind >= opcodes.RULE_REFUSED then
+        return false
+    end
+    if not readsPlain(w, d, at, opcodes.shape(op), rule) or not reachesPlain(w, d, at, op, rule, kind) then
+        return false
+    end
+    definePlain(w, d, at, rule)
+
+    return true
+end
+
+-- One walk over the function's instructions: whether each keeps its rule.
+local function walk(w: voidptr): boolean
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local code = native.load64(w, native.fieldOffset<Work>("code"))
+    local size = native.load64(w, native.fieldOffset<Work>("size"))
+    local reached = false
+    local pc: uint64 = 0ULL
+    while pc < size do
+        local at = code + pc * INSTRUCTION_BYTES
+        local kept = keptAt(w, pc)
+        if kept ~= 0ULL then
+            if reached then
+                join(w, kept)
+            end
+            reached = resume(w, kept)
+        end
+        if reached then
+            local op = byteAt(d, at, 0ULL)
+            if not follows(w, d, at, op) then
+                return false
+            end
+            local shape = opcodes.shape(op)
+            if shape & opcodes.BRANCH_OPERAND ~= 0ULL then
+                join(w, keptAt(w, targetOf(d, at, pc)))
+            end
+            reached = shape & opcodes.FALLS ~= 0ULL
+        end
+        pc = pc + 1ULL
+    end
+
+    return true
+end
+
+-- Walks the function until what its branches keep stops changing: whether
+-- every walk kept the rules. Its first instruction, and the typed entry ENTER
+-- names, start with plain values: a frame's slots begin nil.
+local function settles(w: voidptr, entry: uint64): boolean
+    join(w, keptAt(w, 0ULL))
+    join(w, keptAt(w, entry))
+    local walks: uint64 = 0ULL
+    while walks < WALKS do
+        native.store64(w, native.fieldOffset<Work>("changed"), 0ULL)
+        if not walk(w) then
+            return false
+        end
+        if native.load64(w, native.fieldOffset<Work>("changed")) == 0ULL then
+            return true
+        end
+        walks = walks + 1ULL
+    end
+
+    return false
+end
+
+-- Whether any instruction of the `size` at `code` has a rule only the full
+-- check can hold it to.
+local function handles(d: voidptr, code: uint64, size: uint64): boolean
+    local pc: uint64 = 0ULL
+    while pc < size do
+        local kind = opcodes.objects(byteAt(d, code + pc * INSTRUCTION_BYTES, 0ULL)) & opcodes.RULE_MASK
+        if kind == 0ULL or kind >= opcodes.RULE_NEW then
+            return true
+        end
+        pc = pc + 1ULL
+    end
+
+    return false
+end
+
+-- Marks in `targets` the instructions a path starts at or branches to, each
+-- one more than its kept state's index, and answers how many there are.
+local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targets: voidptr): uint64
+    native.store64(targets, 0, 1ULL)
+    local count: uint64 = 1ULL
+    if entry ~= 0ULL then
+        count = 2ULL
+        native.store64(targets, native.index(entry * WORD), count)
+    end
+    local pc: uint64 = 0ULL
+    while pc < size do
+        local at = code + pc * INSTRUCTION_BYTES
+        if opcodes.shape(byteAt(d, at, 0ULL)) & opcodes.BRANCH_OPERAND ~= 0ULL then
+            local target = native.index(targetOf(d, at, pc) * WORD)
+            if native.load64(targets, target) == 0ULL then
+                count = count + 1ULL
+                native.store64(targets, target, count)
+            end
+        end
+        pc = pc + 1ULL
+    end
+
+    return count
+end
+
+-- Whether function `owner` of artifact `d` keeps the rules.
+local function admits(d: voidptr, owner: uint64): boolean
+    local fn = catalog.functionRecord(d, owner)
+    local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
+    local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
+    local count = native.load64(fn, native.fieldOffset<catalog.Function>("valueCount"))
+    if not handles(d, code, size) then
+        return true
+    end
+    -- Only a function ENTER opens holds an instruction `handles` finds.
+    local entry = signedAt(d, code)
+    local fixed = native.sizeOf<Work>() + (size + LAYOUTS + count) * WORD
+    local mapped = os.mapPages(fixed)
+    if mapped == nil then
+        return false
+    end
+    local w = mapped as voidptr
+    local targets = native.address(w) + native.sizeOf<Work>()
+    local kept = mark(d, code, size, entry, native.pointer(targets)) * (count + 1ULL)
+    local admitted = false
+    if kept <= STATES_LIMIT then
+        local states = os.mapPages(kept)
+        if states ~= nil then
+            native.store64(w, native.fieldOffset<Work>("artifact"), native.address(d))
+            native.store64(w, native.fieldOffset<Work>("code"), code)
+            native.store64(w, native.fieldOffset<Work>("size"), size)
+            native.store64(w, native.fieldOffset<Work>("slots"), count)
+            native.store64(w, native.fieldOffset<Work>("targets"), targets)
+            native.store64(w, native.fieldOffset<Work>("states"), native.address(states as voidptr))
+            native.store64(w, native.fieldOffset<Work>("layouts"), targets + size * WORD)
+            native.store64(w, native.fieldOffset<Work>("current"), targets + (size + LAYOUTS) * WORD)
+            admitted = settles(w, entry)
+            os.unmapPages(states as voidptr, kept)
+        end
+    end
+    os.unmapPages(w, fixed)
+
+    return admitted
+end
+
+-- Whether every function of the admitted chunk artifact `d` uses typed
+-- objects only as nupp.core.bytecode.objectrules allows.
+export function admitsObjects(d: voidptr): boolean
+    local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
+    local owner: uint64 = 0ULL
+    while owner < owners do
+        if not admits(d, owner) then
+            return false
+        end
+        owner = owner + 1ULL
+    end
+
+    return true
+end

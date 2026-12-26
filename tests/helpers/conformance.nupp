@@ -192,10 +192,25 @@ export function run(source: string): any
 end
 
 -- A typed function, `body`, long enough to hold any case's code. Its body is
--- never run: `runCode` writes over it. A program reaches it as an `any`, since
--- a typed call needs the typed entry `runCode` writes over.
+-- never run: `runCode` writes over it. It makes a record only its fields see,
+-- so its typed pool's first entry is a type a `NEW` may name, and it holds
+-- tables, so its window has value slots free below its last four, where a
+-- metamethod's call is staged. A program reaches it as an `any`, since a
+-- typed call needs the typed entry `runCode` writes over.
 const CARRIER = (function(): string
-    local lines: {string} = {"local function typed(a: int64): int64", "    local t: int64 = a"}
+    local lines: {
+        string
+    } = {
+        "local record Carried",
+        "    count: int64",
+        "end",
+        "local function typed(a: int64): int64",
+        "    local made = Carried(count = a)",
+        "    local t: int64 = made.count",
+        "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
+        "    first[a], second[a], third[a] = a, a, a",
+        "    t = t + #first + #second + #third"
+    }
     for _ = 1, 160 do
         lines[#lines + 1] = "    t = t + a"
     end
@@ -219,8 +234,9 @@ const DESCRIPTOR: {
 const RECORD: {
     words: integer,
     code: integer,
-    instructions: integer
-} = {words = 15, code = 5, instructions = 6}
+    instructions: integer,
+    values: integer
+} = {words = 15, code = 5, instructions = 6, values = 7}
 
 -- The little-endian word at byte `at` (from zero) of `bytes`.
 local function wordAt(bytes: string, at: integer): integer
@@ -261,6 +277,37 @@ local function carrier(main: string): string
     return bytes as string
 end
 
+const BODY_OF_ONE = "return body(1)\n"
+
+-- Where `body`'s instructions start in `chunk`, how many it has and how many
+-- value slots its frame holds.
+local function bodyOf(chunk: string): (integer, integer, integer)
+    local enter = carried("nupp.compiler.vm.corebytecode").typedIds()["ENTER"] as integer
+    local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
+    local start: integer, count: integer, values: integer = -1, 0, 0
+    for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
+        local record = records + id * RECORD.words * WORD
+        local at = CHUNK_HEADER + wordAt(chunk, record + RECORD.code * WORD)
+        local instructions = wordAt(chunk, record + RECORD.instructions * WORD)
+        -- The carrier is the longest typed function: `main`'s may be typed too.
+        if chunk:byte(at + 1) == enter and instructions > count then
+            start, count, values = at, instructions, wordAt(chunk, record + RECORD.values * WORD)
+        end
+    end
+    if start < 0 then
+        error("the carrier has no typed function", 0)
+    end
+
+    return start, count, values
+end
+
+--- How many value slots the frame `runCode` runs its code in holds.
+export function valueSlots(): integer
+    local _, _, values = bodyOf(carrier(BODY_OF_ONE))
+
+    return values
+end
+
 --- Runs `code` as the body of a typed function, `body`, and answers what the
 --- program `main` after it returns, by default what `body(1)` does: how a
 --- case reaches an opcode no source lowers to yet. Each instruction is one
@@ -276,22 +323,8 @@ export function runCode(code: {{any}}, main: string?): any
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
-    local chunk = carrier(main or "return body(1)\n")
-    local enter = bytecode.typedIds()["ENTER"] as integer
-    local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
-    local start, count = -1, 0
-    for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
-        local record = records + id * RECORD.words * WORD
-        local at = CHUNK_HEADER + wordAt(chunk, record + RECORD.code * WORD)
-        local instructions = wordAt(chunk, record + RECORD.instructions * WORD)
-        -- The carrier is the longest typed function: `main`'s may be typed too.
-        if chunk:byte(at + 1) == enter and instructions > count then
-            start, count = at, instructions
-        end
-    end
-    if start < 0 then
-        error("the carrier has no typed function", 0)
-    end
+    local chunk = carrier(main or BODY_OF_ONE)
+    local start, count = bodyOf(chunk)
     if #code > count then
         error(("%d instructions do not fit the carrier's %d"):format(#code, count), 0)
     end
