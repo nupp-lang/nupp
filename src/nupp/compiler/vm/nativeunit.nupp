@@ -304,9 +304,56 @@ local function validate(state: any, source: boolean): nil
     end
 end
 
+-- The files of `requested` and of every module they require, transitively, under
+-- `roots`: all that a check of them reads by its name.
+local function closureOf(projectRoot: string, roots: {string}, requested: any): {string}
+    local files: {string} = {}
+    local texts: {string} = {}
+    local seen: {[string]: boolean} = {}
+
+    local function add(path: string): boolean
+        local text = not seen[path] and read(path) or nil
+        if text ~= nil then
+            seen[path] = true
+            files[#files + 1], texts[#texts + 1] = path, text as string
+        end
+
+        return seen[path] == true
+    end
+
+    for _, request in ipairs(requested) do
+        add(request.path)
+    end
+    local at: integer = 1
+    while at <= #files do
+        for name in texts[at]:gmatch("require%(\"([%w_%.]+)\"%)") do
+            local relative = name:gsub("%.", "/")
+            for _, root in ipairs(roots) do
+                local base = (root:sub(1, 1) == "/" or root:match("^%a:")) and root or projectRoot .. "/" .. root
+                if add(base .. "/" .. relative .. ".nupp") or add(base .. "/" .. relative .. "/init.nupp") then
+                    break
+                end
+            end
+        end
+        at += 1
+    end
+
+    return files
+end
+
 -- The incremental project stays private. Its import/update/overlay APIs never
--- escape this constructor; every file must exist before checking starts.
-export function session(projectRoot: string, requested: any, target: string, include: any?, tested: boolean?): any
+-- escape this constructor; every file must exist before checking starts. A `closed`
+-- session indexes the requested modules and what they require, and not the whole
+-- project, whose every file it would parse first: more than half the time a small
+-- unit takes.
+export function session(
+    projectRoot: string,
+    requested: any,
+    target: string,
+    include: any?,
+    tested: boolean?,
+    closed: boolean?
+): any
     -- Lazy imports avoid native profile -> unit -> checker -> profile loading.
     local incremental = require("nupp.compiler.project.incremental")
     local trivia = require("nupp.compiler.syntax.triviaarena")
@@ -321,6 +368,7 @@ export function session(projectRoot: string, requested: any, target: string, inc
     local project = incremental.new(projectRoot, {
         cache = false,
         nativeCompilerServices = false,
+        files = closed and closureOf(projectRoot, roots, requested) or nil,
         config = {include = roots}
     })
     local state: any = {
