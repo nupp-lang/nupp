@@ -49,6 +49,7 @@ const INSTRUCTIONS: integer = 1
 const VALUES: integer = 2
 const INTEGERS: integer = 3
 const STOPPED: integer = 4
+const CLOSURE: integer = 5
 
 --- What stitching has done so far in this program.
 export type Counts = {
@@ -144,9 +145,9 @@ local function place(source: Code, made: Stitched): (integer, integer)
     return at, at + start
 end
 
--- The function whose first instruction called the stitcher, as Lua names it.
+-- The function the stitcher was called for, as Lua names it.
 local function called(): string
-    local info = debug.getinfo(3, "S")
+    local info = debug.getinfo(calls.request(CLOSURE), "S")
 
     return ("%s:%d"):format(info.short_src, info.linedefined)
 end

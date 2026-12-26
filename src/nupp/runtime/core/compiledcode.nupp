@@ -335,7 +335,7 @@ end
 
 --- The interpreter's handler that looks for stitched code, by where it stands:
 --- 0 at a typed function's first instruction, 1 at a jump, 2 at any
---- instruction while there are breakpoints, and from 256 on the
+--- instruction while there are breakpoints, 3 at a typed call, and from 256 on the
 --- interpreter's own handler of each opcode. 0 when this runtime runs none.
 export function stitchingHandler(site: uint64): uint64
     return nupp_core_code(HANDLER, native.pointer(0ULL), site)

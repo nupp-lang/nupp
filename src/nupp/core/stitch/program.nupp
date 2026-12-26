@@ -5,7 +5,9 @@ interleave with today's there, so one that is not typed is where stitched code
 leaves for the interpreter. Forward jumps are the exception: today's `Jmp` is
 stitched as `JMP`, and one that tests what a typed comparison left is stitched
 as the comparison that jumps. A jump back stays the interpreter's, since that
-is where it stops a cancelled program and runs finalizers.
+is where it stops a cancelled program and runs finalizers. A typed call also
+leaves: the runtime makes it (nupp.runtime.core.stitching), since that is
+where the function it calls is stitched.
 ]]
 module nupp.core.stitch.program
 
@@ -162,6 +164,7 @@ export function read(
     local lands = false
     local tests: {[integer]: Test} = {}
     local joins: {[integer]: boolean} = {}
+    local entries: {[integer]: boolean} = {}
     for index = 1, count do
         local address = base + (index - 1) * INSTRUCTION_BYTES
         local low, high = load(address), load(address + WORD_BYTES)
@@ -170,6 +173,10 @@ export function read(
         local onward = index + 1 + signed(low)
         if number == JMP and onward > index then
             opcode = byName.JMP
+        elseif opcode == byName.CALLT then
+            opcode = nil
+        elseif opcode == byName.ENTER and signed(low) ~= 0 then
+            entries[signed(low) + 1] = true
         end
         local operands: {[string]: integer} = {}
         local target: integer? = nil
@@ -190,6 +197,9 @@ export function read(
         ] = {opcode = opcode or variants.LEAVE, operands = operands, target = target, address = address}
         if number == JMP or number == JMP_IF or number == JMP_IF_NOT then
             joins[onward] = true
+            if onward <= index then
+                entries[onward] = true
+            end
         elseif target ~= nil then
             joins[target as integer] = true
         end
@@ -206,7 +216,14 @@ export function read(
         end
     end
 
-    return {instructions = instructions, values = values, integers = integers, pinned = {}, lands = lands}
+    return {
+        instructions = instructions,
+        values = values,
+        integers = integers,
+        pinned = {},
+        entries = entries,
+        lands = lands
+    }
 end
 
 --- Has `code` leave for the interpreter at each instruction `at` answers true

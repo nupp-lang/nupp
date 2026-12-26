@@ -4,16 +4,17 @@ module nupp.runtime.stitchcalls
 --- The first compiled tier's calls (nupp.core.stitch.service). A call of one
 --- is the core's own library call, and requiring this module loads nothing.
 local record stitchcalls
-    --- Makes `stitch` the function the runtime calls the first time it enters
-    --- a typed function, or none for nil. Answers false, and changes nothing,
+    --- Makes `stitch` the function the runtime calls before it first
+    --- runs a typed function, or none for nil. Answers false, and changes nothing,
     --- where the runtime runs no stitched code.
     install: function(stitch: (function(): any)?): boolean
 
     --- What the function being stitched has: 0 asks for the address of its
     --- first instruction, 1 for how many it has, 2 for its frame's value
     --- slots and 3 for its integer slots. 4 asks for the address of the
-    --- instruction the running call was made from.
-    request: function(which: integer): integer?
+    --- instruction the running call was made from, and 5 for a closure of the
+    --- function.
+    request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an
     --- instruction with a breakpoint, or none for nil. Answers false, and

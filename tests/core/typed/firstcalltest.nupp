@@ -129,6 +129,72 @@ return fib(20)
     )
 end
 
+-- Each class of argument and result crosses typed calls between stitched
+-- functions, today's calls enter the same functions, and an error and a
+-- coroutine leave them.
+function M.typedCallsGoOnInStitchedCode(): nil
+    same(
+        [[
+local function mixed(name: string, n: integer, x: float64, m: integer): float64
+    if n == 0 then
+        error("stopped " .. name)
+    end
+    return x * (n - m)
+end
+
+local function pause(n: integer): integer
+    local got: any = coroutine.yield(n * 2)
+    return n + (got as integer)
+end
+
+local function direct(k: integer): string
+    local total: float64 = 0.0
+    for i = 1, k do
+        total = total + mixed("a", i, 0.5, i - 2)
+    end
+    return tostring(total)
+end
+
+local function failing(k: integer): float64
+    return mixed("typed", k, 1.0, 1) + 1.0
+end
+
+local value: any = mixed
+local ok, answer = pcall(value, "a", 4, 2.0, 1)
+local bad, why = pcall(failing, 0)
+local thread = coroutine.create(function(): integer
+    return pause(20) + pause(1)
+end)
+local _, first = coroutine.resume(thread)
+local _, second = coroutine.resume(thread, 5)
+local _, last = coroutine.resume(thread, 7)
+return table.concat(
+    {direct(40), tostring(ok), tostring(answer), tostring(bad), tostring(why):match("stopped.*"), tostring(first), tostring(second), tostring(last)},
+    " "
+)
+]],
+        "40.0 true 6.0 false stopped typed 40 2 33",
+        5
+    )
+end
+
+function M.recursionOverflowsAsTheInterpretersDoes(): nil
+    same(
+        [[
+local function forever(n: integer): integer
+    return forever(n + 1) + 1
+end
+
+local ok, why = pcall(function(): integer
+    return forever(0)
+end)
+return tostring(ok) .. " " .. tostring(tostring(why):match("stack overflow"))
+]],
+        "false stack overflow",
+        2
+    )
+end
+
 function M.loopsRunInStitchedCode(): nil
     same(
         [[

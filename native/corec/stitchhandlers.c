@@ -28,45 +28,47 @@ static void enterframe (void *ctx, struct stitchedexit *next) {
   next->floats = (void *)(uintptr_t)frameaccess_floats(state, frame);
 }
 
-/* Does what `answer`, from stitching_enter or stitching_backEdge, says, and
- * leaves in `next` where the interpreter goes on: from the frame of the
- * stitcher's call, or where stitched code left for an instruction without
- * code. `next->pc` is null when the run ended, with the word answered. */
-static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
-                                                  struct stitchedexit *next) {
-  if (answer == STITCHING_FAILED) {
-    next->pc = NULL;
-
-    return 0;
-  }
-
-  if (answer == STITCHING_STARTED) {
-    enterframe(ctx, next);
-
-    return 0;
-  }
-
-  uint64_t result = 0;
-
-  while (answer != STITCHING_INTERPRET) {
-    result = nuppstitchedenter((const void *)(uintptr_t)answer, next->frame,
-                               next->regs, ctx, next);
-
-    if (!next->pc) {
-      break;
-    }
-
-    answer = stitching_resume(ctx, next->frame, next->pc);
-  }
-
-  return result;
-}
-
 /* What `answer` is once the call that made it raised nothing in the scope: a
  * failure otherwise, as in the interpreter's own handlers. */
 static uint64_t checked (const servicescope_ServiceScope *scope,
                          uint64_t answer) {
   return scope->error ? STITCHING_FAILED : answer;
+}
+
+/* Does what `answer`, from one of stitching's functions for a site, says, and
+ * leaves in `next` where the interpreter goes on: in the frame of a call it
+ * made whose function has no code, or where stitched code left for an
+ * instruction without any. `next->pc` is null when the run ended, with the
+ * word answered. */
+static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
+                                                  struct stitchedexit *next) {
+  servicescope_ServiceScope *scope =
+      native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+
+  while (answer != STITCHING_INTERPRET) {
+    if (answer == STITCHING_FAILED) {
+      next->pc = NULL;
+
+      return 0;
+    }
+
+    if (answer == STITCHING_STARTED) {
+      enterframe(ctx, next);
+    }
+    else {
+      uint64_t result = nuppstitchedenter((const void *)(uintptr_t)answer,
+                                          next->frame, next->regs, ctx, next);
+
+      if (!next->pc) {
+        return result;
+      }
+    }
+
+    answer =
+        checked(scope, stitching_resume(ctx, next->frame, next->pc, scope));
+  }
+
+  return 0;
 }
 
 /* Goes on in the interpreter as `follow` leaves it. */
@@ -120,6 +122,16 @@ static NUPP_HANDLER uint64_t jump (void *pc, void *regs, void *ints,
   FOLLOW(answer);
 }
 
+/* A typed call. */
+static NUPP_HANDLER uint64_t calltyped (void *pc, void *regs, void *ints,
+                                        void *floats, void *ctx, void *frame) {
+  servicescope_ServiceScope *scope =
+      native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+  uint64_t answer = checked(scope, stitching_typedCall(ctx, frame, pc, scope));
+
+  FOLLOW(answer);
+}
+
 /* Any instruction, while there are breakpoints. */
 static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
                                      void *floats, void *ctx, void *frame) {
@@ -133,6 +145,8 @@ static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
         NUPP_MUSTTAIL return enterfunction(pc, regs, ints, floats, ctx, frame);
       case STITCHING_JUMP:
         NUPP_MUSTTAIL return jump(pc, regs, ints, floats, ctx, frame);
+      case STITCHING_CALL:
+        NUPP_MUSTTAIL return calltyped(pc, regs, ints, floats, ctx, frame);
       default:
         NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
             pc, regs, ints, floats, ctx, frame);
@@ -152,6 +166,8 @@ uint64_t nuppstitchhandler (uint64_t site) {
       return (uint64_t)(uintptr_t)enterfunction;
     case STITCHING_JUMP:
       return (uint64_t)(uintptr_t)jump;
+    case STITCHING_CALL:
+      return (uint64_t)(uintptr_t)calltyped;
     case STITCHING_ANY:
       return (uint64_t)(uintptr_t)stopat;
     default:

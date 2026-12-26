@@ -46,6 +46,11 @@ export type Code = {
     integers: integer,
     pinned: {[string]: boolean},
 
+    --- The instructions the interpreter goes on in stitched code at that no
+    --- instruction here jumps to: the headers of loops it closes, and where a
+    --- typed call enters.
+    entries: {[integer]: boolean},
+
     --- Whether the frame must hold every slot when an instruction fails,
     --- because the function goes on after its own failures.
     lands: boolean
@@ -570,6 +575,9 @@ export function stitch(stencils: Table, source: Code, resolve: function(string):
         first = {},
         positions = {}
     }
+    for index in pairs(source.entries) do
+        state.starts[index] = true
+    end
     for index, instruction in ipairs(source.instructions) do
         if instruction.target ~= nil then
             state.starts[instruction.target as integer] = true

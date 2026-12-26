@@ -222,13 +222,14 @@ reach, and it stays in the interpreter.
 
 At run time the stitcher is Nupp code the program carries
 (`src/nupp/core/stitch/service.nupp`), which installs itself in the runtime
-(`src/nupp/runtime/core/stitching.nupp`). Installing it puts two handlers in
-the entry's dispatch table, one for `ENTER` and one for jumps. The
-interpreter's own handlers don't change, so a program without the stitcher
+(`src/nupp/runtime/core/stitching.nupp`). Installing it puts three handlers in
+the entry's dispatch table, for `ENTER`, `CALLT` and jumps. The interpreter's own handlers don't change, so a program without the stitcher
 pays nothing for it.
 
 `ENTER` calls the stitcher the first time a function is entered and then runs
-the code it made. A function already running then has its backward jumps
+the code it made. `CALLT` enters a function past its `ENTER`, so its handler
+has the function stitched before it makes the call. Stitched code leaves at a
+`CALLT`, and the runtime makes the call and goes on in the function's code. A function already running then has its backward jumps
 counted, and past the threshold it is stitched and goes on at the header's
 flushed entry with the frame as it is. Each function's state is a word in a
 table by its id: a count, its code's address, or that it stays interpreted.
