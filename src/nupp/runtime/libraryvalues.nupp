@@ -804,6 +804,21 @@ end
 mathmembers.u64.trailingzeros = function(a: uint64): uint32
     return scalarcalls.u64trailingzeros(a)
 end
+mathmembers.u64.popcount = function(a: uint64): uint32
+    return scalarcalls.u64popcount(a)
+end
+mathmembers.u64.leadingzeros = function(a: uint64): uint32
+    return scalarcalls.u64leadingzeros(a)
+end
+mathmembers.u64.rotateleft = function(a: uint64, count: integer): uint64
+    return scalarcalls.u64rotateleft(a, count)
+end
+mathmembers.u64.rotateright = function(a: uint64, count: integer): uint64
+    return scalarcalls.u64rotateright(a, count)
+end
+mathmembers.u64.prefixxor = function(a: uint64): uint64
+    return scalarcalls.u64prefixxor(a)
+end
 local float32Members: {[string]: any} = {
     narrow = function(value: number): float32
         return scalarcalls.f32narrow(value)

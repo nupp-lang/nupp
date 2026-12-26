@@ -14,6 +14,7 @@ module nupp.tools.cli.fmt
 
 local usageError = require("nupp.tools.cli.error").forCommand("fmt")
 local cliModule = require("io.cli")
+local packagemanifest = require("nupp.compiler.packagemanifest")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -150,7 +151,9 @@ local function run(options: any): integer
         if #paths == 0 then
             local message = "no source files found under the project's include roots"
             if asJson then
-                problems[#problems + 1] = reportMod.runDiagnostic(reportMod.MANIFEST, message, nil, "nupp.lua")
+                problems[
+                    #problems + 1
+                ] = reportMod.runDiagnostic(reportMod.MANIFEST, message, nil, packagemanifest.named(directory))
             else
                 io.stderr:write("nupp: " .. message .. "\n")
             end
