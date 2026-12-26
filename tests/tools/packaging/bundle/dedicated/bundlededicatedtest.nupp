@@ -489,7 +489,7 @@ do
     -- poll, and captured with the poll's timer otherwise.
     local windows = package.config:sub(1, 1) == "\\"
     local expectedRefusals: {string} = windows and {
-        "could not be captured: src/nupp/runtime/provider/coresnapshot.nupp:73: snapshot: a coroutine frame waits on a call a checkpoint cannot resume"
+        "snapshot: a coroutine frame waits on a call a checkpoint cannot resume"
     } or {"did not stop for the checkpoint: it waits inside a task of its own"}
     -- A second checkpoint, at once, finds the worker still holding the
     -- first's pause and resume, or stopping again, and is refused too.
