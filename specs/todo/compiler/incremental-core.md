@@ -332,7 +332,7 @@ graph TD
 - [ ] `incr-memory` Free working sets and map the cache (**PHASE**)
   - [ ] `incr-scratch` Keep each function's working set in scratch arrays (R4)
     - A function's checked form lives in its worker's scratch arrays, which are truncated once its outputs are kept, and the phase PR records the self-check's peak RSS against the baseline.
-  - [ ] `incr-mapped-file` Map files read-only in the runtime (R5)
+  - [x] `incr-mapped-file` Map files read-only in the runtime (R5)
     - One interface maps a file read-only with POSIX `mmap` and Windows `MapViewOfFile`, its contracts pass under `scripts/core-bridge --sanitize --test`, and the suites that cover it pass on macOS, Linux and Windows.
   - [ ] `incr-disk-cache` Write the engine's tables in their in-memory layout (R5)
     - A warm `nupp check` of one file in the self-build reads only the entries its requests reach, as `timing.queries` reports.

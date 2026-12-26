@@ -1539,6 +1539,85 @@ int64_t nuppwinexecutablepath (char *out, uint64_t room) {
   }
 }
 
+int32_t nuppwinunmapfile (struct nuppmapping *mapping) {
+  int unmapped =
+      !mapping || !mapping->address || UnmapViewOfFile(mapping->address);
+
+  free(mapping);
+
+  return unmapped ? 0 : failwin32();
+}
+
+struct nuppmapping *nuppwinmapfile (const char *path) {
+  wchar_t *full = resolve(-1, path);
+
+  if (!full) {
+    return NULL;
+  }
+
+  /* Shared for deletion too, so a mapped file can still be replaced. */
+  HANDLE file = CreateFileW(
+      full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+
+  if (file == INVALID_HANDLE_VALUE) {
+    failpath(full);
+    free(full);
+
+    return NULL;
+  }
+
+  free(full);
+
+  LARGE_INTEGER size;
+  struct nuppmapping *mapping = calloc(1, sizeof(*mapping));
+  int mapped = mapping && GetFileSizeEx(file, &size);
+
+  if (!mapping) {
+    errno = ENOMEM;
+  }
+  else if (!mapped) {
+    failwin32();
+  }
+  else if (size.QuadPart > 0) {
+    HANDLE section = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+    mapping->address =
+        section ? MapViewOfFile(section, FILE_MAP_READ, 0, 0, 0) : NULL;
+
+    if (mapping->address) {
+      mapping->bytes = (uint64_t)size.QuadPart;
+    }
+    else {
+      failwin32();
+      mapped = 0;
+    }
+
+    /* The view holds the file without either handle. */
+    if (section) {
+      CloseHandle(section);
+    }
+  }
+
+  CloseHandle(file);
+
+  if (!mapped) {
+    free(mapping);
+
+    return NULL;
+  }
+
+  return mapping;
+}
+
+int64_t nuppwinmappedbytes (const struct nuppmapping *mapping) {
+  return mapping ? (int64_t)mapping->bytes : -EINVAL;
+}
+
+int64_t nuppwinmappedcopy (const struct nuppmapping *mapping, uint64_t offset,
+                           void *out, uint64_t room) {
+  return nuppmappingcopy(mapping, offset, out, room);
+}
+
 /* getentropy's own limit, which POSIX fixes. */
 enum { ENTROPY_MOST = 256 };
 
