@@ -1,6 +1,7 @@
 -- `@inline` as the program graph sees it: no call of an inlined function is left,
 -- in its own file or in one that imports it, and an importer is compiled from the
 -- body its module's interface names.
+local places = require("helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -57,7 +58,7 @@ local function checked(sources)
     for index, source in ipairs(sources) do
         local path = "=" .. source[1] .. ".nupp"
         local parsed = parser.parse(source[2], path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local diagnostics, moduleType = checker.check(parsed, path, env, {
             moduleName = source[1],
             strict = false,
@@ -66,7 +67,7 @@ local function checked(sources)
         messages = {}
         for _, diagnostic in ipairs(diagnostics) do
             if diagnostic.severity == "error" then
-                messages[#messages + 1] = diagnostic.line .. " " .. diagnostic.code .. ": " .. diagnostic.msg
+                messages[#messages + 1] = places.line(diagnostic, source[2]) .. " " .. diagnostic.code .. ": " .. diagnostic.message
             end
         end
         declared[source[1]] = true

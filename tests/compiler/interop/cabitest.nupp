@@ -21,7 +21,7 @@ local function checked(source: any): (any, any)
     local diagnostics, _, exports = check.check(result, "src/game.nupp", env, {moduleName = "game"})
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            error(diagnostic.code .. ": " .. diagnostic.msg, 2)
+            error(diagnostic.code .. ": " .. diagnostic.message, 2)
         end
     end
 
@@ -195,7 +195,7 @@ return game
     )
     testAssert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2201")
     assert(
-        diagnostics[1].msg:find("contain itself", 1, true),
+        diagnostics[1].message:find("contain itself", 1, true),
         "the source diagnostic explains why the layout is impossible"
     )
 end

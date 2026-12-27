@@ -19,14 +19,14 @@ function M.ordinaryTecsShapedSourceRuns(): nil
     end
     local parsed = parser.parse(input:read("*a"), path)
     input:close()
-    test.eq(#parsed.errors, 0, tostring(parsed.errors[1] and parsed.errors[1].msg))
+    test.eq(#parsed.errors, 0, tostring(parsed.errors[1] and parsed.errors[1].message))
     local env = envMod.new(HERE .. "/..", {cache = false})
     for _, diagnostic in ipairs(
         fragment.check(parsed, path, env, {
             moduleName = "tests.fixtures.native_foundations"
         })
     ) do
-        test(diagnostic.severity ~= "error", tostring(diagnostic.code) .. ": " .. tostring(diagnostic.msg))
+        test(diagnostic.severity ~= "error", tostring(diagnostic.code) .. ": " .. tostring(diagnostic.message))
     end
     local module = program.run(parsed, "tests.fixtures.native_foundations", path)
 

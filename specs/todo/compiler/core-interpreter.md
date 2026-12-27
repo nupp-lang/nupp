@@ -211,6 +211,22 @@ numbering skips them. So a function can hold both kinds of instruction, and
 typed coverage grows a function at a time while today's instructions carry
 what has no typed form yet.
 
+Copies, constants, captured variables, truth and nil tests, indexing and equality
+have typed forms on value slots (`handlers/value.nupp` and `handlers/index.nupp`),
+which `compiler/vm/typedvalues.nupp` picks. Each means what today's instruction
+does. A string constant is an entry of the function's typed pool, and `GETKEY.V`
+and `SETKEY.V` index by one directly. `JT.V` and `JF.V` only jump forward, which
+`load` and the verifier hold them to, since a jump back is where the budget is
+charged and a cancelled program stops. Today's jumps stay for that.
+
+Indexing and equality share one copy of what they do with today's handlers
+(`runtime/core/guestindex.nupp`). It answers a value, or that the program failed or
+that a metamethod's call started, whose result lands in the instruction's slot.
+None of these instructions takes a typed object, since a table, a cell or a
+metamethod could keep it. A task paused inside a metamethod one of them called has
+no callsite for a checkpoint to record, so the checkpoint is refused, as it is for
+today's.
+
 While both kinds share a function, a typed instruction takes the 16 bytes
 today's instructions do: the opcode is byte 0, the byte `native.dispatch`
 indexes by, registers are bytes 1 to 3, `d` is the signed word at 4 and `w`
@@ -489,6 +505,11 @@ object:
   always has both to compare. A signature with a flag past its value parameters is
   refused too.
 
+A table `NEWTABLE.FRAME` or `NEWTABLE.REGION` makes is followed the same way, though
+its words are not known. The instructions that read, write or measure a table take
+one as their table, and a library call marked `borrows` in `vm/corelibrary.nupp` takes
+one as its first argument. Nothing else does.
+
 A function that owns affine values goes on after an instruction that raised, to
 destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they
 were, so there:
@@ -717,10 +738,10 @@ graph TD
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
-    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects); the rest of what the verifier holds a function to is still to do.
+    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects) too.
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
-    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and three timed runs, at least one of them on Linux arm64, each take at most 60 s.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
   - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
     - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.

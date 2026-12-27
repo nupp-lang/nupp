@@ -65,7 +65,7 @@ local function requiredModules(state: any, start: {string}): {string}
 end
 
 -- The handler each of the 256 opcodes dispatches to, by name, as the guest
--- shim's table has it (nupp.core.guestshim).
+-- shim's table has it (nupp.compiler.backend.arm64.guestentry).
 export const dispatchTable = guestlayout.dispatchNames
 
 -- The dispatched handlers, each derived from the step function it is an

@@ -50,7 +50,7 @@ print(range)
     )
     local text = {}
     for _, diagnostic in ipairs(diagnostics or {}) do
-        text[#text + 1] = diagnostic.msg or diagnostic.message
+        text[#text + 1] = diagnostic.message or diagnostic.message
     end
     text = table.concat(text, "\n")
     assert(text:find("standard Span or SoA view", 1, true), text)
@@ -114,7 +114,7 @@ end
 return Probe
 ]]
     local result, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local probe = program.run(result, "nan-probe")
     for _, bad in ipairs({0 / 0, 1.5}) do
         for _, name in ipairs({"writeTail", "writeSlice", "split", "readTail", "sliceFirst", "sliceLast"}) do
@@ -205,7 +205,7 @@ function M.bufferLengthUsesItsCheckedCount(): nil
 buffer:put("abc")
 return #buffer
 ]])
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(program.run(result, "buffer-length"), 3)
 end
 
@@ -219,7 +219,7 @@ for index = 1, #bytes do total += bytes[index] as integer end
 return total
 ]]
     )
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(program.run(result, "buffer-readable-span"), 294)
 end
 
@@ -237,7 +237,7 @@ for index = 1, #rows do total += rows[index] as integer end
 return total
 ]]
     )
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(program.run(result, "array-shared-span"), 6)
 end
 

@@ -16,6 +16,7 @@ declaration site, so a recheck preserves their identity.
 ]]
 module nupp.compiler.project.incremental
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local query = require("nupp.compiler.project.query")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
@@ -1009,17 +1010,14 @@ export function new(rootDir: string, opts: table?): Inc
                 local token = diagnostic.token or {}
                 diags[
                     #diags + 1
-                ] = {
-                    code = "NUPP1002",
-                    msg = diagnostic.msg,
-                    filename = path,
-                    severity = "error",
-                    line = token.line or 0,
-                    col = token.col or 0,
-                    offset = token.offset or 0,
-                    length = token.text and #token.text or 0,
-                    related = diagnostic.related,
-                }
+                ] = diagnosticMod.at(
+                    path,
+                    token.offset or 0,
+                    token.text and #token.text or 0,
+                    "NUPP1002",
+                    diagnostic.message,
+                    {related = diagnostic.related}
+                )
             end
 
             return {
@@ -1933,7 +1931,7 @@ export function new(rootDir: string, opts: table?): Inc
             local surface = {}
             for _, diagnostic in ipairs(q:get(name, key)) do
                 local token = diagnostic.token or {}
-                surface[#surface + 1] = {diagnostic.msg, token.line, token.col}
+                surface[#surface + 1] = {diagnostic.message, token.line, token.col}
             end
 
             return digest(stable(surface))

@@ -366,7 +366,8 @@ local rules = {
     {"^src/nupp/compiler/backend/nativegraph%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"tier-up"}},
     {"^native/corebridge/main%.c$", {"tier-up"}},
-    {"^src/nupp/core/guestshim%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/backend/arm64/guestentry%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/backend/arm64/runtimelink%.nupp$", {"tier-up"}},
     {"^src/nupp/core/x64runtime%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/guestscope%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/tiering%.nupp$", {"tier-up"}},
@@ -387,6 +388,7 @@ local rules = {
         {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
             ["tests/stdlib/io/gpu/gpudevicetest.nupp"] = true,
+            ["tests/stdlib/io/gpu/gpusnapshottest.nupp"] = true,
             ["tests/stdlib/io/gpu/gpuspirvtest.nupp"] = true,
             ["tests/stdlib/io/gpu/gpusupport.nupp"] = true,
             ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
@@ -461,6 +463,7 @@ local rules = {
         }
     },
     {"^nupp%.lua$", {"everything"}},
+    {"^package%.nupp$", {"everything"}},
 }
 
 -- Every job `required-ci` can wait on. Adding one here without adding it to the

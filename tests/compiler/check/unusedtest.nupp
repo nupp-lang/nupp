@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local testAssert = require("assert")
 -- unused-binding: a `local` this file introduces that nothing reads. The
 -- interesting half is what it declines to say -- a parameter, a loop variable,
@@ -15,7 +16,7 @@ local envMod: any = loader("nupp.compiler.project.env")
 local function diagnostics(src: any, config: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
-    return check.check(result, "test.nupp", envMod.new("."), config or {})
+    return places.seen(check.check(result, "test.nupp", envMod.new("."), config or {}), src)
 end
 
 local function lint(src: any, config: any): any
@@ -42,7 +43,7 @@ local function assertQuiet(src: any, label: any): any
         error(
             (
                 "%s: reported at line %d -- %s\n%s"
-            ):format(label or "expected no report", found[1].line, found[1].msg, src),
+            ):format(label or "expected no report", found[1].line, found[1].message, src),
             2
         )
     end
@@ -64,7 +65,7 @@ return shout
     testAssert.eq(at.line, 2, "reported at the binding")
     testAssert.eq(at.col, 10, "and at the name, not the statement")
     testAssert.eq(at.severity, "warning", "suspicious lints warn by default")
-    testAssert.eq(at.msg, "nothing uses prefix")
+    testAssert.eq(at.message, "nothing uses prefix")
 end
 
 -- The other half of missing-require: that lint says a module name is used
@@ -75,7 +76,7 @@ local strutil = require("strutil")
 
 return 1
 ]])
-    testAssert.eq(at.msg, "nothing reads strutil after requiring \"strutil\"")
+    testAssert.eq(at.message, "nothing reads strutil after requiring \"strutil\"")
     testAssert.eq(
         at.help,
         "delete the require, or call require without binding its result when loading it is intentional",
@@ -91,7 +92,7 @@ end
 
 return 2
 ]])
-    testAssert.eq(at.msg, "nothing uses helper")
+    testAssert.eq(at.message, "nothing uses helper")
     testAssert.eq(at.help, "delete it, or return it from the module")
 end
 
@@ -202,7 +203,7 @@ end
 function M.retiredFilesCannotSuppressChecking(): nil
     local result = parser.parse("local helper: number\n", "iface.d.nupp")
     testAssert.eq(result.errors[1].code, "NUPP1002")
-    assert(result.errors[1].msg:find("iface.nupp", 1, true))
+    assert(result.errors[1].message:find("iface.nupp", 1, true))
     assert(check.strictByDefault("iface.d.nupp"))
 end
 

@@ -9,6 +9,33 @@ that can compile hot functions as they run. Nupp also supports
 [SIMD](docs/learn/performance/ahead-of-time/simd-programming.md) and
 [GPU compute](docs/learn/performance/ahead-of-time/gpu.md).
 
+## Goals
+
+This is what Nupp is being built to do. Some of it works today and some,
+such as rewind, regions and windowing, is still being built.
+
+1. **Proofs that make code safer and faster.** You write ordinary typed code.
+   What the compiler proves about it catches mistakes and removes checks at
+   run time.
+2. **Rewind.** Save a whole running program, including its coroutines and
+   native resources, then restore it or step it back exactly. That gives
+   games save states and rollback netcode, and makes bugs replayable.
+3. **Control over memory without lifetimes.** Garbage collection is the
+   default. `@nogc` guarantees that a hot path never uses the collector, and
+   regions free memory in bulk. You never write a lifetime.
+4. **One language at every speed.** The same source runs at once as a script,
+   speeds up through the JIT, or compiles ahead of time to match C, with SIMD
+   and GPU code included.
+5. **Graphics, windowing and input built in.** Open a window, draw with the
+   GPU and read the keyboard, pointer, touch and gamepads from the standard
+   library, with one API on macOS, Windows, Linux and the browser.
+6. **Open while it runs.** Load plugins and reload code in a live program,
+   and the JIT adapts to the new code.
+7. **Instant feedback.** After an edit, see the first error in 0.1 seconds
+   and run the program in 0.5, even in a large project.
+
+## Example
+
 ```nupp
 local type Percent = types.range(integer, 0, 100)
 

@@ -18,6 +18,7 @@ const span = require("bytes.span")
 const messages = require("io.internal.files.messages")
 const appPaths = require("io.internal.files.path")
 const temporaryHooks = require("nupp.runtime.temporaryhooks")
+const restorepolicies = require("nupp.runtime.restorepolicies")
 
 export type FileKind = messages.FileKind
 export type Mode = messages.Mode
@@ -221,6 +222,28 @@ function File.close(takes self: File): nil
     state._closed = true
     host.fileClose(state._handle)
 end
+
+--- What a snapshot saves of a file: where it was, in what mode, and what its
+--- contents must still be.
+export record FileState
+    closed: boolean
+    saved: any
+end
+
+export const fileRestore = restorepolicies.policy<File, FileState>({
+    capture = function(value: File): FileState
+        return FileState(closed = value._closed, saved = not value._closed and host.describeFile(value._handle) or nil)
+    end,
+    prepare = function(state: FileState, _: restorepolicies.Context): File
+        return File(_handle = state.closed and 0 or host.reopenFile(state.saved), _closed = state.closed)
+    end,
+    discard = function(value: File): nil
+        if not value._closed then
+            value._closed = true
+            host.fileClose(value._handle)
+        end
+    end,
+})
 
 export record TemporaryPath is own.Closeable
     @private _text: string

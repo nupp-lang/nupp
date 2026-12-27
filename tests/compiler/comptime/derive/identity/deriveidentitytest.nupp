@@ -26,7 +26,7 @@ return Stable()
         local diagnostics = check.check(parsed, "derive_recheck.nupp", env)
         for _, diagnostic in ipairs(diagnostics) do
             if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
-                error(("pass %d unexpectedly reported %s: %s"):format(pass, diagnostic.code, diagnostic.msg))
+                error(("pass %d unexpectedly reported %s: %s"):format(pass, diagnostic.code, diagnostic.message))
             end
         end
     end
