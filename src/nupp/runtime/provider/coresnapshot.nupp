@@ -25,6 +25,8 @@ local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
 local metatable = require("nupp.internal.metatable")
 local encoder = require("nupp.runtime.provider.checkpointencoder")
+const chains = require("nupp.runtime.snapshotchain")
+const snapshotwrites = require("nupp.runtime.provider.snapshotwrites")
 local coveredvalues = require("nupp.runtime.provider.corecovered")
 local layouts = require("nupp.runtime.provider.corelayouts")
 local tracked = metatable.weak("k") as {[any]: string}
@@ -76,16 +78,51 @@ local type Checkpointing = {
     restored: {{any}},
     channels: channels.Rebuilt,
     tasks: {any},
-    reached: {any}?
+    reached: {any}?,
+
+    --- For a recording's capture, what the last ones said of each coroutine.
+    described: {[thread]: any}?
 }
 
 local checkpointing: Checkpointing? = nil
 const RUNTIME_STATE = "nupp.runtime"
 
+-- The state of `value` for a recording's capture: what its last one was given unless
+-- the coroutine ran since, so that only the coroutines that ran are described again.
+local function recordedState(value: thread, described: {[thread]: any}): any
+    local state = described[value]
+    if state == nil or encoder.Recording.changed(value) then
+        state = hostcalls.snapshotthreadstate(value)
+        described[value] = state
+    end
+
+    return state
+end
+
+-- Whether `left` and `right`, what the scheduler keeps for a coroutine or nil, are one.
+local function sameRuntimeState(left: any, right: any): boolean
+    if left == nil or right == nil then
+        return left == right
+    end
+    for _, name in ipairs({"scopes", "installed", "queue", "timers", "defaults", "drained"}) do
+        if left[name] ~= right[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
 local threadBindings: codec.ThreadBindings = {
     describe = function(value: thread): any
-        local state = hostcalls.snapshotthreadstate(value)
         local active = checkpointing
+        local described = active ~= nil and active.described or nil
+        local state: any = nil
+        if described ~= nil then
+            state = recordedState(value, described)
+        else
+            state = hostcalls.snapshotthreadstate(value)
+        end
         if state == nil or active == nil then
             return state
         end
@@ -110,10 +147,9 @@ local threadBindings: codec.ThreadBindings = {
         local queue = root and scheduler.captureQueue() or nil
         local defaults = root and files.captureDefaults() or nil
         local drained = root and scheduler.captureDrained() or nil
+        local carried: any = nil
         if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil or drained ~= nil then
-            state[
-                RUNTIME_STATE
-            ] = {
+            carried = {
                 scopes = scopes,
                 installed = installation,
                 queue = queue,
@@ -121,6 +157,12 @@ local threadBindings: codec.ThreadBindings = {
                 defaults = defaults,
                 drained = drained
             }
+        end
+        if not sameRuntimeState(state[RUNTIME_STATE], carried) then
+            state[RUNTIME_STATE] = carried
+            if described ~= nil then
+                encoder.Recording.touch(state)
+            end
         end
 
         return state
@@ -177,12 +219,15 @@ local setBindings: codec.SetBindings = {
     end
 }
 
+--- What `encode` and a chain check a graph's bytes by.
+export function checksum(bytes: string): integer
+    return crc32_z(0ULL, bytes, #bytes as uint64)
+end
+
 local options: codec.Options = {
     strict = true,
     sets = setBindings,
-    checksum = function(bytes: string): integer
-        return crc32_z(0ULL, bytes, #bytes as uint64)
-    end,
+    checksum = checksum,
     capture = function(object: any): (string?, string?)
         assert(tracked[object] == nil, "plain data cannot contain resources")
 
@@ -881,9 +926,23 @@ end
 
 local checkpointMode: CheckpointMode = "native"
 
+-- What the native walk may decide of a checkpoint's graph itself: the scheduler's
+-- bindings it saves by name, and the tables of channels, tasks and tracked resources
+-- are the hooks'.
+local function checkpointAccelerator(active: Checkpointing, record: any): encoder.Accelerator
+    local endpoints, states = channels.checkpointMaps()
+
+    return {
+        bound = active.bindings,
+        boundKind = RUNTIME_BINDING,
+        asks = {tracked, endpoints, states, require("nupp.runtime.scheduler").snapshotTables()},
+        askMetatables = {[workers.taskMetatable()] = true},
+        recordFields = record.recordFields
+    }
+end
+
 -- The checkpoint graph under `value`, written by the native walk where it
--- can (checkpointencoder): the scheduler's bindings it saves by name, and
--- the tables of channels, tasks and tracked resources it leaves to the hooks.
+-- can (checkpointencoder).
 local function encodeCheckpoint(value: any, graphOptions: codec.Options, record: any): string
     local active = checkpointing
     if checkpointMode == "reference" or active == nil then
@@ -892,14 +951,7 @@ local function encodeCheckpoint(value: any, graphOptions: codec.Options, record:
     local checked = active.checked
     local reached = active.reached
     local found = reached ~= nil and #reached or 0
-    local endpoints, states = channels.checkpointMaps()
-    local bytes = encoder.encode(value, graphOptions, {
-        bound = active.bindings,
-        boundKind = RUNTIME_BINDING,
-        asks = {tracked, endpoints, states, require("nupp.runtime.scheduler").snapshotTables()},
-        askMetatables = {[workers.taskMetatable()] = true},
-        recordFields = record.recordFields
-    })
+    local bytes = encoder.encode(value, graphOptions, checkpointAccelerator(active, record))
     if bytes ~= nil then
         return bytes
     end
@@ -915,15 +967,15 @@ local function encodeCheckpoint(value: any, graphOptions: codec.Options, record:
     return codec.encode(value, false, graphOptions)
 end
 
-local function saveGraph(
-    value: any,
+-- How a graph of these is written, and the program's records as the codec sees them.
+local function savingOptions(
     policies: any,
     resources: any,
     executable: boolean,
     carried: ResourceDescriptors?,
     copyTableField: (function(any): (any, any))?,
     checkpoint: boolean?
-): string
+): (codec.Options, any)
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
     local byKind = registrations(resources)
     local covering = coveredvalues.capturer(runHook, copyTableField ~= nil)
@@ -970,6 +1022,20 @@ local function saveGraph(
             return kind, descriptor
         end
     }
+
+    return graphOptions, record
+end
+
+local function saveGraph(
+    value: any,
+    policies: any,
+    resources: any,
+    executable: boolean,
+    carried: ResourceDescriptors?,
+    copyTableField: (function(any): (any, any))?,
+    checkpoint: boolean?
+): string
+    local graphOptions, record = savingOptions(policies, resources, executable, carried, copyTableField, checkpoint)
     if checkpoint and record ~= nil then
         return encodeCheckpoint(value, graphOptions, record)
     end
@@ -1126,32 +1192,33 @@ export function prepare(
     return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false, nil, nil, nil, mode)
 end
 
--- A portable continuation for the supervised checkpoint provider. `mode`
--- is for tests that compare the native walk's bytes with the codec's:
--- "only" refuses the codec's fallback, "reference" writes with it alone.
-export function saveThread(value: thread, mode: CheckpointMode?): string
-    local status = coroutine.status(value) as string
-    assert(status ~= "normal" and status ~= "running", "snapshot: capture a stopped chain driver")
+local function startCheckpoint(value: any, given: {[integer]: integer}): Checkpointing
     local bindings, objects = runtimeBindings()
-    local previous = checkpointing
-    local previousMode = checkpointMode
-    checkpointMode = mode or "native"
-    checkpointing = {
+
+    return {
         root = value,
         bindings = bindings,
         objects = objects,
         checked = false,
         restored = {},
-        channels = {keys = {}, made = {}, given = {}},
+        channels = {keys = {}, made = {}, given = given},
         tasks = {}
     }
+end
+
+-- Runs `write` as the capture `active` of the stopped `value`, with every dedicated
+-- worker it reaches stopped, and answers what it did.
+local function capturing(value: thread, active: Checkpointing, write: function(): any): any
+    local status = coroutine.status(value) as string
+    assert(status ~= "normal" and status ~= "running", "snapshot: capture a stopped chain driver")
+    local previous = checkpointing
+    checkpointing = active
     -- The dedicated workers the checkpoint reaches stop for the capture, so
     -- their continuations and the channels between them describe one moment.
     -- A first pass, which checks nothing it captures, finds them.
     -- shortcut: walks the graph twice when a worker runs; one walk would need
     -- the workers stopped as the walk first meets each. With none running
     -- there is nothing to find.
-    local active = checkpointing as Checkpointing
     local reached: {any} = {}
     if workers.anyLive() then
         active.reached = reached
@@ -1161,19 +1228,146 @@ export function saveThread(value: thread, mode: CheckpointMode?): string
         active.checked = false
         active.timers = nil
     end
-    local saved, bytes = pcall(function(): string
+    local saved, written = pcall(function(): any
         workers.pauseAll(reached)
 
-        return saveGraph(value, nil, nil, true, nil, nil, true)
+        return write()
     end)
     workers.resumeAll()
     checkpointing = previous
+    if not saved then
+        error(written, 0)
+    end
+
+    return written
+end
+
+-- A portable continuation for the supervised checkpoint provider. `mode`
+-- is for tests that compare the native walk's bytes with the codec's:
+-- "only" refuses the codec's fallback, "reference" writes with it alone.
+export function saveThread(value: thread, mode: CheckpointMode?): string
+    local previousMode = checkpointMode
+    checkpointMode = mode or "native"
+    local saved, bytes = pcall(capturing, value, startCheckpoint(value, {}), function(): string
+        return saveGraph(value, nil, nil, true, nil, nil, true)
+    end)
     checkpointMode = previousMode
     if not saved then
         error(bytes, 0)
     end
 
     return bytes as string
+end
+
+-- What `track` and `untrack` changed since the running recording's last capture, which
+-- no store into the table itself says.
+local retracked: {any}? = nil
+
+-- The objects whose binding's name in `after` is not the one in `before`.
+local function rebound(before: {[any]: string}, after: {[any]: string}): {any}
+    local changed: {any} = {}
+    for object, name in pairs(after) do
+        if before[object] ~= name then
+            changed[#changed + 1] = object
+        end
+    end
+    for object, _ in pairs(before) do
+        if after[object] == nil then
+            changed[#changed + 1] = object
+        end
+    end
+
+    return changed
+end
+
+--- Captures of one stopped chain driver, each of what changed since the last
+--- (nupp.runtime.snapshotchain puts them together). It has every store mark what it
+--- changes until it closes, and an instance has one at a time.
+export record Recorder is own.Closeable
+    @private _thread: thread
+    @private _recording: encoder.Recording
+    @private _record: any
+
+    -- What the last capture found bound, by object.
+    @private _bindings: {[any]: string}
+    @private _described: {[thread]: any}
+
+    -- Whether the next capture has to stand alone.
+    @private _alone: boolean
+
+    --- @raises string when this runtime has no stores that mark, or one is open
+    function of(value: thread): affine(Recorder)
+        assert(retracked == nil, "snapshot: this program is recorded already")
+        snapshotwrites.mark(true)
+        retracked = {}
+        local options, record = savingOptions(nil, nil, true, nil, nil, true)
+
+        return Recorder(
+            _thread = value,
+            _recording = encoder.Recording.of(value, options),
+            _record = record,
+            _bindings = {},
+            _described = metatable.weak("k") as {[thread]: any},
+            _alone = true
+        )
+    end
+
+    function close(takes self): nil
+        local _ = @unsafe own.release(self)
+        retracked = nil
+        snapshotwrites.mark(false)
+    end
+
+    --- The next capture. The first, one after a capture that could not be recorded
+    --- and one asked for with `full` need none before them.
+    function capture(borrows self, full: boolean?): chains.Capture
+        local thread, recording, record = self._thread, self._recording, self._record
+        local active = startCheckpoint(thread, {})
+        active.described = self._described
+        local touched = rebound(self._bindings, active.bindings)
+        for _, object in ipairs(assert(retracked)) do
+            touched[#touched + 1] = object
+        end
+
+        local function attempt(alone: boolean): chains.Capture?
+            local accelerator = checkpointAccelerator(active, record)
+
+            return recording:capture(thread, accelerator, touched, alone)
+        end
+
+        local alone = self._alone or full == true
+        self._alone = true
+        local goesOn = false
+        local written = capturing(thread, active, function(): chains.Capture
+            local result: chains.Capture? = nil
+            -- A worker's own capture is a whole one, and so is the one that holds it.
+            if not workers.anyLive() then
+                local ok, answer = pcall(attempt, alone)
+                if not ok and not alone then
+                    -- What a hook refused may be something nothing reaches any more.
+                    active.checked, active.timers = false, nil
+                    ok, answer = pcall(attempt, true)
+                end
+                if not ok then
+                    error(answer, 0)
+                end
+                result = answer as chains.Capture?
+            end
+            if result ~= nil then
+                goesOn = true
+
+                return result
+            end
+            active.checked, active.timers, active.described = false, nil, nil
+
+            return {graph = saveGraph(thread, nil, nil, true, nil, nil, true)}
+        end)
+        self._alone = not goesOn
+        self._bindings = active.bindings
+        retracked = {}
+
+        return written as chains.Capture
+    end
 end
 
 --- The state of `math.random`'s sequence, or with one, continues it from there.
@@ -1191,24 +1385,41 @@ export function stepThread(value: thread, instructions: integer): {[integer]: an
     return hostcalls.snapshotstepthread(value, instructions)
 end
 
+--- The identities of a chain's checkpoint, in its objects' order, and what a restore
+--- finds with them.
+export type Recorded = {
+    identities: string,
+    objects: {[any]: string}
+}
+
+local function identify(recorded: Recorded, values: {[integer]: any}): nil
+    const BYTES = chains.IDENTITY_BYTES
+    for index = 1, #recorded.identities // BYTES do
+        local value = values[index]
+        local kind = type(value)
+        if kind ~= "nil" and kind ~= "string" and kind ~= "number" then
+            recorded.objects[value] = recorded.identities:sub((index - 1) * BYTES + 1, index * BYTES)
+        end
+    end
+end
+
 --- The stopped chain driver checkpoint `bytes` holds, made again: its
 --- channels under new identities, or those `keys` gives for the channels a
 --- coordinated restore made already, and its live dedicated workers
 --- started again. Restore policies are told `mode`, `"resume"` by default.
-export function loadThread(bytes: string, keys: {[integer]: integer}?, mode: restorepolicies.Mode?): thread
+---
+--- `recorded` is given each restored object that is not a string or a number, with the
+--- identity it had in the program that was recorded.
+export function loadThread(
+    bytes: string,
+    keys: {[integer]: integer}?,
+    mode: restorepolicies.Mode?,
+    recorded: Recorded?
+): thread
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
-    local bindings, objects = runtimeBindings()
     local previous = checkpointing
-    local active: Checkpointing = {
-        root = nil,
-        bindings = bindings,
-        objects = objects,
-        checked = false,
-        restored = {},
-        channels = {keys = {}, made = {}, given = keys or {}},
-        tasks = {}
-    }
+    local active = startCheckpoint(nil, keys or {})
     checkpointing = active
 
     -- Restored scopes take back the channels their endpoints made again,
@@ -1217,6 +1428,9 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?, mode: res
         workers.rebuildChannels(active.tasks, active.channels)
         channels.adoptScopes(values, active.channels)
         workers.adoptTasks(values, active.tasks, channels.identities(active.channels))
+        if recorded ~= nil then
+            identify(recorded, values)
+        end
     end
 
     local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true, mode)
@@ -1307,12 +1521,18 @@ export function track(object: any, requested: string): nil
     else
         assert(metatable.get(object) == nil, "snapshot: a tracked resource must start as a plain table")
         tracked[object] = kind
+        if retracked ~= nil then
+            retracked[#retracked + 1] = object
+        end
     end
 end
 
 export function untrack(object: any): nil
     assert(type(object) == "table", "snapshot: a tracked resource must be a table")
     tracked[object] = nil
+    if retracked ~= nil then
+        retracked[#retracked + 1] = object
+    end
 end
 
 export function fileStrategy(path: string?, strategy: string?): nil

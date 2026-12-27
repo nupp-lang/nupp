@@ -15,7 +15,8 @@ key; nupp.runtime.snapshotchain puts captures together into a checkpoint that do
 A capture is a short protocol, every step one call:
 
   RECORD (root, configuration)  takes the marks; answers true when this capture
-                                has to write every object
+                                has to write every object, which the
+                                configuration's key 9 asks for
   TOUCH (object)                has the object written though no store marked it
   WALK (answer or nil)          writes what is left, from the object it stopped at
                                 as the guest's answer says; answers as an encoding
@@ -59,6 +60,7 @@ const FORM_NEW: uint64 = 1ULL
 const FORM_PATCH: uint64 = 2ULL
 const FORM_FREED: uint64 = 3ULL
 
+const CONFIG_FULL: uint64 = 9ULL
 const FULL: uint64 = 1ULL
 const ROOT_OBJECT: uint64 = 2ULL
 const HEADER_BYTES: uint64 = 16ULL
@@ -212,7 +214,10 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     scratch.setRunLength(body, HEADER_BYTES)
     local taken = take(h)
     local known = native.load64(e, native.fieldOffset<scratch.Encoder>("known"))
-    local full = taken & 1ULL ~= 0ULL or known == 0ULL or known ~= epochOf(h)
+    local full = taken & 1ULL ~= 0ULL
+        or known == 0ULL
+        or known ~= epochOf(h)
+        or tables.get(config & values.PAYLOAD, values.TAG_INTEGER | CONFIG_FULL) == values.TRUE
     native.store64(e, native.fieldOffset<scratch.Encoder>("known"), 0ULL)
     if full then
         forget(e)

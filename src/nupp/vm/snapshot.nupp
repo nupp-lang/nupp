@@ -5,6 +5,8 @@ const provider = require("nupp.runtime.provider.coresnapshot")
 
 export const saveThread = provider.saveThread
 export const loadThread = provider.loadThread
+export const Recorder = provider.Recorder
+export const checksum = provider.checksum
 export const stepThread = provider.stepThread
 export const save = provider.save
 export const atomic = provider.atomic
