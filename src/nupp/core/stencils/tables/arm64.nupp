@@ -7,7 +7,7 @@ export const TEXT: {
 format 1
 machine arm64
 clang 23.1.1
-source 47534e63dbb06c456592ae720735ab76824dcc769c40c9fbad7d69fd6c03aea9
+source 816fe53b956445d1ed958d1599f7b2b99935a21522e27bd2f16213ceb9681aea
 register frame x20
 register regs x21
 register ctx x22
@@ -3917,12 +3917,16 @@ hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
 hole 60 branch26 nupp.runtime.core.guestops.fail 0
 ]],
     [[
-stencil DROP generic falls clobbers
-code fe0f1ff8a10240f9e00316aa0000009428ffefd2a80200f9f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 12 branch26 nupp.runtime.core.typedstorage.releaseOwned 0
-hole 20 slot NUPP_HOLE_SLOT_V_A 0
-hole 44 branch26 NUPP_HOLE_NEXT 0
+stencil DROP generic clobbers
+code fe0f1ff8d33e40f9a10240f9e00316aae20313aa00000094680640f9280100b528ffefd2a80200f9f80317aaf90317aa
+code fa0317aa0140601efe0741f800000014fe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 20 branch26 nupp.runtime.core.typedstorage.releaseOwned 0
+hole 36 slot NUPP_HOLE_SLOT_V_A 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 68 branch26 cold2 0
+cold cold2
+code e0031faac0035fd6
 ]],
     [[
 stencil MOV.X generic falls
@@ -6062,6 +6066,34 @@ hole 88 branch26 NUPP_HOLE_NEXT 0
 hole 96 branch26 cold2 0
 cold cold2
 code e0031faac0035fd6
+]],
+    [[
+stencil NEW.HELD generic clobbers
+code fe0f1ff8d73e40f9a00240f908008052e103082a020080d20200a0f20200c0f20200e0f2e30317aa00000094e80640f9
+code 280100b5400100b4a00200f9f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014fe0741f8
+code 00000014
+hole 8 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_C 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 40 branch26 nupp.runtime.core.typedstorage.heldObject 0
+hole 56 slot NUPP_HOLE_SLOT_V_A 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 96 branch26 cold4 0
+cold cold2
+code e0031faac0035fd6
+cold cold4
+code fe0f1ff8e00316aa0102805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
+code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
+hole 20 mov0 NUPP_HOLE_PC 0
+hole 24 mov1 NUPP_HOLE_PC 0
+hole 28 mov2 NUPP_HOLE_PC 0
+hole 32 mov3 NUPP_HOLE_PC 0
+hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
+hole 60 branch26 nupp.runtime.core.guestops.fail 0
 ]],
     [[
 stencil LEAVE generic

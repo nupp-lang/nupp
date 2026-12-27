@@ -179,7 +179,7 @@ local function objectSlots(g: any, bodies: {typedrecords.Plan}, lands: boolean):
 end
 
 -- Where a call puts an object result, by the class its caller holds it in, as
--- `CALLT` names it (nupp.runtime.core.frames.RESULT_HEAP and on).
+-- `CALLT` names it (nupp.runtime.core.datamarks.RESULT_HEAP and on).
 const DESTINATIONS: {[string]: integer} = {gc = 0, frame = 1, region = 2, result = 3}
 -- The bit of `CALLT`'s signed operand the destination starts at.
 const DESTINATION_SHIFT = 8

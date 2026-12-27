@@ -384,7 +384,10 @@ export const RULES: {[string]: Unboxing} = {
         return nil, "its bytes are built at run time"
     end,
     closure = |site| -> do
-        return nil, site.captures and "it captures a local" or "each use makes a new one"
+        if site.captures == nil then
+            return "it captures nothing, so it is made once", ""
+        end
+        return nil, site.captures == "local" and "it captures a local" or "each use makes a new one"
     end,
     any = |site| -> do
         if site.constant then

@@ -278,7 +278,10 @@ export function of(code: any, catalog: any): {Fallback}
                 local line = math.tointeger(fn.lines[index] or 0) or 0
                 local builds = BUILDS[op]
                 local reason: string? = nil
-                if builds ~= nil then
+                if op == "NewClosure" and instruction[5] == 0 then
+                    -- It captures nothing, so it is made once.
+                    reason = nil
+                elseif builds ~= nil then
                     reason = reasonFor(proofs, line, builds)
                 elseif op == "CALLT" then
                     reason = answerOf(instruction, functions, catalog)

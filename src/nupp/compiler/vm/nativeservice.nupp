@@ -3785,6 +3785,7 @@ local provedPaths = {
     {"nupp.runtime.vm.weakindex", "src/nupp/runtime/vm/weakindex.nupp"},
     {"nupp.runtime.vm.objectweak", "src/nupp/runtime/vm/objectweak.nupp"},
     {"nupp.runtime.vm.objecthash", "src/nupp/runtime/vm/objecthash.nupp"},
+    {"nupp.runtime.vm.regionpages", "src/nupp/runtime/vm/regionpages.nupp"},
     {"nupp.runtime.vm.objecttable", "src/nupp/runtime/vm/objecttable.nupp"},
     {"nupp.runtime.vm.values", "src/nupp/runtime/vm/values.nupp"},
     {"nupp.runtime.core.pagemappings", "src/nupp/runtime/core/pagemappings.nupp"},
@@ -3794,6 +3795,7 @@ local provedPaths = {
     {"nupp.runtime.core.heapentry", "src/nupp/runtime/core/heapentry.nupp"},
     {"nupp.runtime.core.rootentry", "src/nupp/runtime/core/rootentry.nupp"},
     {"nupp.runtime.core.frameroots", "src/nupp/runtime/core/frameroots.nupp"},
+    {"nupp.runtime.core.datamarks", "src/nupp/runtime/core/datamarks.nupp"},
     {"nupp.runtime.core.frames", "src/nupp/runtime/core/frames.nupp"},
     {"nupp.runtime.core.arena", "src/nupp/runtime/core/arena.nupp"}
 }
@@ -3980,6 +3982,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.vm.heap",
         "nupp.runtime.vm.values",
         "nupp.runtime.vm.objecthash",
+        "nupp.runtime.vm.regionpages",
         "nupp.runtime.vm.collector",
         "nupp.runtime.vm.gcweak",
         "nupp.runtime.vm.weakindex",
@@ -4015,6 +4018,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.chunkadmission",
         "nupp.runtime.core.chunkopcodes",
         "nupp.runtime.core.librarylayouts",
+        "nupp.runtime.core.datamarks",
         "nupp.runtime.core.frames",
         "nupp.runtime.core.arena",
         "nupp.runtime.core.guestentry",

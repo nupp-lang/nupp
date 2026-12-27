@@ -2905,6 +2905,24 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "NEW.HELD",
+        constant = "NEW_HELD",
+        number = 210,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = "type"
     }
 }
 

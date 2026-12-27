@@ -13,7 +13,8 @@ it. What a live slot's kind makes of it:
 | `ref.result` | The object it holds, wherever the call asked for it | `trace`: marked when it is collected, and scanned with its stack when it is not |
 | `ref.param` | The object a caller lent, wherever it is | `trace`, as a result's |
 | `ref.frame`, `ref.region` | The reference words of the object it holds | `scan`: each is a root, the object itself never collected |
-| `ref.owned` | None: owned storage holds raw words alone | `skip` |
+| `ref.held` | None: the region it is in is scanned whole, as long as the program holds it | `skip` |
+| `ref.owned` | None: owned storage holds raw words alone, and a region its handle names is scanned as above | `skip` |
 
 A slot that is not live at the safepoint is no root, whatever it still holds:
 its value is never read again, so what it refers to may be collected.
@@ -27,7 +28,8 @@ export const TRACE = "trace"
 --- A frame or region object, whose reference words are roots.
 export const SCAN = "scan"
 
---- An owned object, which holds no references.
+--- An owned object, which holds no references, or one in a region the program holds,
+--- whose references are roots already.
 export const SKIP = "skip"
 
 --- One live slot at a safepoint and how a collection walks it.
@@ -45,6 +47,7 @@ const WALKS: {
     ["ref.frame"] = SCAN,
     ["ref.region"] = SCAN,
     ["ref.owned"] = SKIP,
+    ["ref.held"] = SKIP,
     ["ref.result"] = TRACE,
     ["ref.param"] = TRACE
 }

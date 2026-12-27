@@ -1,0 +1,347 @@
+module nupp.core.regionunits
+
+-- The pages of the regions a program holds (nupp.runtime.vm.regionpages) and the
+-- objects typed storage places in them (nupp.runtime.core.typedstorage), on the owned
+-- backend. Each answers 0, or the bits of the checks that failed.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const os = require("nupp.runtime.vm.os")
+const collector = require("nupp.runtime.vm.collector")
+const regionpages = require("nupp.runtime.vm.regionpages")
+const typedstorage = require("nupp.runtime.core.typedstorage")
+
+local function bit(failed: boolean, value: uint64): uint64
+    return native.chooseWord(failed, value, 0ULL)
+end
+
+-- The pool at `address`, that of a heap which has made a region (`programRegions`).
+local function poolAt(address: uint64): regionpages.Pool*
+    @unsafe do
+        return native.pointer(address) as regionpages.Pool*
+    end
+end
+
+local function regionOf(handle: uint64): regionpages.Region*
+    @unsafe do
+        return native.pointer(handle & values.PAYLOAD) as regionpages.Region*
+    end
+end
+
+-- Word `word` of the object `object` past its header.
+local function fieldAt(object: uint64, word: uint64): uint64
+    return native.load64(native.pointer(object & values.PAYLOAD), native.index(heap.HEADER_BYTES + word * 8ULL))
+end
+
+local function setField(object: uint64, word: uint64, value: uint64): nil
+    native.store64(native.pointer(object & values.PAYLOAD), native.index(heap.HEADER_BYTES + word * 8ULL), value)
+end
+
+-- A chain of `count` objects in one region, each naming the one before it and holding
+-- its own number, `raws` raw words long. Walked from the last, every object is where it
+-- was made, with what was written, in the region whose handle made it, and an object
+-- made beside one is in the same region.
+export function chain(count: uint64, raws: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local region = typedstorage.regionIn(native.address(h as voidptr), 0ULL)
+            answer = answer | bit(region == 0ULL, 1ULL)
+            local last = values.NIL
+            local index: uint64 = 0ULL
+            while index < count do
+                local named = native.chooseWord(index & 1ULL == 0ULL or last == values.NIL, region, last)
+                local made = typedstorage.heldObject(named, 1ULL, raws)
+                answer = answer | bit(made == 0ULL, 2ULL)
+                answer = answer | bit(fieldAt(made, 0ULL) ~= values.NIL or fieldAt(made, raws) ~= 0ULL, 4ULL)
+                setField(made, 0ULL, last)
+                setField(made, 1ULL, index)
+                last = made
+                index = index + 1ULL
+            end
+            while index > 0ULL do
+                index = index - 1ULL
+                answer = answer | bit(fieldAt(last, 1ULL) ~= index, 8ULL)
+                answer = answer | bit(typedstorage.namedRegion(last) ~= region & values.PAYLOAD, 16ULL)
+                last = fieldAt(last, 0ULL)
+            end
+            answer = answer | bit(last ~= values.NIL, 32ULL)
+            answer = answer | bit(regionOf(region).held < count * (raws + 5ULL) * 8ULL, 64ULL)
+            typedstorage.releaseOwned(native.pointer(0ULL), region)
+            answer = answer
+                | bit(typedstorage.namedRegion(region) ~= 0ULL or poolAt(h.programRegions).live ~= 0ULL, 128ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Allocations at each power of two up to a system page, `bytes` long, in traced blocks
+-- (`traced` 1) and raw ones: each is aligned, overlaps none before it and belongs to
+-- its region. Sizes and alignments a region does not take are refused.
+export function aligned(bytes: uint64, traced: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local pool = regionpages.open()
+        local region = regionpages.create(pool, 0ULL, 0ULL)
+        answer = answer | bit(pool == 0ULL or region == 0ULL, 1ULL)
+        local alignment: uint64 = 1ULL
+        while alignment <= os.pageSize() do
+            local first = regionpages.allocate(region, 24ULL, 1ULL, traced == 1ULL)
+            local at = regionpages.allocate(region, bytes, alignment, traced == 1ULL)
+            answer = answer | bit(first == 0ULL or at == 0ULL or at & (alignment - 1ULL) ~= 0ULL, 2ULL)
+            answer = answer | bit(at < first + 32ULL and first < at + bytes, 4ULL)
+            answer = answer | bit(regionpages.owner(at) ~= region or regionpages.owner(first) ~= region, 8ULL)
+            native.store64(native.pointer(at), 0, values.NIL)
+            native.store64(native.pointer(at), native.index(bytes - 8ULL), values.NIL)
+            alignment = alignment * 2ULL
+        end
+        answer = answer | bit(regionpages.allocate(region, 8ULL, os.pageSize() * 2ULL, false) ~= 0ULL, 16ULL)
+        answer = answer | bit(regionpages.allocate(region, 8ULL, 24ULL, false) ~= 0ULL, 32ULL)
+        answer = answer | bit(regionpages.allocate(region, 0ULL, 8ULL, false) ~= 0ULL, 64ULL)
+        answer = answer | bit(regionpages.allocate(region, 0xffffffffffffffffULL, 8ULL, false) ~= 0ULL, 128ULL)
+        regionpages.close(pool)
+    end
+
+    return answer
+end
+
+-- `count` regions made and dropped one after another, each with `objects` objects and
+-- one of 200,000 bytes: they use the pages the first did, and no serial repeats.
+export function reused(count: uint64, objects: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local pool = regionpages.open()
+        local p = @unsafe native.pointer(pool) as regionpages.Pool*
+        local mapped: uint64 = 0ULL
+        local index: uint64 = 0ULL
+        while index < count do
+            local region = regionpages.create(pool, 0ULL, 0ULL)
+            answer = answer | bit(region == 0ULL, 1ULL)
+            local made: uint64 = 0ULL
+            while made < objects do
+                local at = regionpages.allocate(region, 64ULL, 16ULL, made & 1ULL == 0ULL)
+                answer = answer | bit(at == 0ULL, 2ULL)
+                native.store64(native.pointer(at), 0, values.NIL)
+                made = made + 1ULL
+            end
+            answer = answer | bit(regionpages.allocate(region, 200000ULL, 16ULL, false) == 0ULL, 4ULL)
+            @unsafe do
+                answer = answer | bit((native.pointer(region) as regionpages.Region*).serial ~= index + 1ULL, 8ULL)
+                if index == 0ULL then
+                    mapped = p.mapped
+                end
+                answer = answer | bit(p.mapped ~= mapped, 16ULL)
+            end
+            regionpages.drop(region)
+            answer = answer | bit(@unsafe p.free ~= mapped, 32ULL)
+            index = index + 1ULL
+        end
+        regionpages.close(pool)
+    end
+
+    return answer
+end
+
+-- A region of `size` bytes in one allocation, dropped: past what is kept for the next,
+-- its pages go back to the system.
+export function returned(size: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local pool = regionpages.open()
+        local region = regionpages.create(pool, 0ULL, 0ULL)
+        answer = answer | bit(regionpages.allocate(region, size, 16ULL, false) == 0ULL, 1ULL)
+        regionpages.drop(region)
+        @unsafe do
+            local p = native.pointer(pool) as regionpages.Pool*
+            answer = answer | bit(p.free > regionpages.KEPT_BYTES or p.mapped ~= p.free, 2ULL)
+        end
+        regionpages.close(pool)
+    end
+
+    return answer
+end
+
+-- A region that owns two, the second of which owns a third. Dropping one of them takes
+-- it from its owner, and dropping the outermost drops the rest. None may own a region
+-- that owns it, or one that has an owner.
+export function nested(first: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local address = native.address(h as voidptr)
+            local none = native.pointer(0ULL)
+            local outer = typedstorage.regionIn(address, 0ULL)
+            local one = typedstorage.regionIn(address, 0ULL)
+            local two = typedstorage.regionIn(address, 0ULL)
+            local three = typedstorage.regionIn(address, 0ULL)
+            local inside = typedstorage.heldObject(outer, 1ULL, 0ULL)
+            typedstorage.heldObject(three, 1ULL, 40ULL)
+            answer = answer | bit(typedstorage.adoptRegion(two, three) ~= 1ULL, 1ULL)
+            answer = answer | bit(typedstorage.adoptRegion(outer, one) ~= 1ULL, 1ULL)
+            -- Named by an object in it.
+            answer = answer | bit(typedstorage.adoptRegion(inside, two) ~= 1ULL, 1ULL)
+            local held = regionOf(outer).held
+            answer = answer | bit(held ~= 6ULL * regionpages.BLOCK_BYTES, 2ULL)
+            answer = answer | bit(typedstorage.adoptRegion(three, outer) ~= 0ULL, 4ULL)
+            answer = answer | bit(typedstorage.adoptRegion(outer, outer) ~= 0ULL, 4ULL)
+            answer = answer | bit(typedstorage.adoptRegion(outer, three) ~= 0ULL, 8ULL)
+            answer = answer | bit(typedstorage.adoptRegion(outer, inside) ~= 0ULL, 16ULL)
+            answer = answer | bit(regionOf(outer).held ~= held, 32ULL)
+            if first == 1ULL then
+                typedstorage.releaseOwned(none, one)
+                answer = answer | bit(regionOf(outer).held ~= held - regionpages.BLOCK_BYTES, 64ULL)
+                answer = answer | bit(typedstorage.namedRegion(one) ~= 0ULL, 64ULL)
+            elseif first == 2ULL then
+                typedstorage.releaseOwned(none, two)
+                answer = answer | bit(typedstorage.namedRegion(three) ~= 0ULL, 64ULL)
+            end
+            typedstorage.releaseOwned(none, outer)
+            local pool = poolAt(h.programRegions)
+            answer = answer | bit(pool.live ~= 0ULL or pool.free ~= pool.mapped, 128ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A region limited to `blocks` blocks, its own first one among them: an allocation past
+-- that is refused with the region as it was, and so is one in a region it owns, and
+-- taking a region that would pass it.
+export function limited(blocks: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local pool = regionpages.open()
+        const block = regionpages.BLOCK_BYTES
+        answer = answer | bit(regionpages.create(pool, block - 1ULL, 0ULL) ~= 0ULL, 1ULL)
+        local region = regionpages.create(pool, blocks * block, 0ULL)
+        local child = regionpages.create(pool, 0ULL, 0ULL)
+        local other = regionpages.create(pool, 0ULL, 0ULL)
+        answer = answer | bit(regionpages.adopt(region, child) ~= 1ULL, 2ULL)
+        local index: uint64 = 2ULL
+        while index < blocks do
+            -- More than a region's first block has left.
+            local into = native.chooseWord(index & 1ULL == 0ULL, region, child)
+            answer = answer | bit(regionpages.allocate(into, 65440ULL, 16ULL, false) == 0ULL, 4ULL)
+            index = index + 1ULL
+        end
+        @unsafe do
+            local r = native.pointer(region) as regionpages.Region*
+            answer = answer | bit(r.held ~= blocks * block, 8ULL)
+            answer = answer | bit(regionpages.allocate(region, block, 16ULL, false) ~= 0ULL, 16ULL)
+            answer = answer | bit(regionpages.allocate(child, block, 16ULL, true) ~= 0ULL, 32ULL)
+            answer = answer | bit(regionpages.adopt(region, other) ~= 0ULL, 64ULL)
+            answer = answer | bit(r.held ~= blocks * block, 128ULL)
+        end
+        regionpages.close(pool)
+    end
+
+    return answer
+end
+
+-- A closure-kind object with one nil slot.
+local function node(h: heap.Heap*): uint64
+    @unsafe do
+        local o = collector.allocate(h, heap.KIND_CLOSURE, 8ULL)
+        o.auxLen = 1ULL
+        native.store64(native.pointer(o.auxPtr), 0, values.NIL)
+        collector.initialized(h, o)
+
+        return heap.objectValue(o)
+    end
+end
+
+-- `count` objects in two regions, one owned by the other, each holding the only
+-- reference to a collected one. Under `stress` 1 every allocation collects. Each
+-- collected object lives while its region does, dropping the owned region frees half of
+-- them, a number that looks like a reference in a raw block keeps nothing, and the last
+-- drop frees the rest.
+export function traced(count: uint64, stress: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local address = native.address(h as voidptr)
+            local none = native.pointer(0ULL)
+            local outer = typedstorage.regionIn(address, 0ULL)
+            local inner = typedstorage.regionIn(address, 0ULL)
+            answer = answer | bit(typedstorage.adoptRegion(outer, inner) ~= 1ULL, 1ULL)
+            h.stress = stress == 1ULL
+            local index: uint64 = 0ULL
+            local last = values.NIL
+            while index < count do
+                local named = native.chooseWord(index & 1ULL == 0ULL, outer, inner)
+                local made = typedstorage.heldObject(named, 2ULL, 1ULL)
+                setField(made, 0ULL, node(h))
+                setField(made, 2ULL, index)
+                if named == outer then
+                    setField(made, 1ULL, last)
+                    last = made
+                end
+                index = index + 1ULL
+            end
+            local loose = typedstorage.heldObject(outer, 0ULL, 1ULL)
+            setField(loose, 0ULL, node(h))
+            collector.fullCycle(h)
+            answer = answer | bit(h.liveCount ~= count, 2ULL)
+            typedstorage.releaseOwned(none, inner)
+            collector.fullCycle(h)
+            answer = answer | bit(h.liveCount ~= (count + 1ULL) // 2ULL, 4ULL)
+            while last ~= values.NIL do
+                local held = fieldAt(last, 0ULL)
+                answer = answer | bit(not heap.isLiveSlot(h, held & values.PAYLOAD), 8ULL)
+                last = fieldAt(last, 1ULL)
+            end
+            typedstorage.releaseOwned(none, outer)
+            collector.fullCycle(h)
+            answer = answer | bit(h.liveCount ~= 0ULL, 16ULL)
+            answer = answer | bit(h.oracleFailures + collector.checkOracle(h, true) ~= 0ULL, 32ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A white object moved from a collected one into a region while an incremental cycle
+-- marks, `steps` gray objects at a time, which no barrier sees: it outlives the cycle.
+export function marking(steps: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local region = typedstorage.regionIn(native.address(h as voidptr), 0ULL)
+            local held = typedstorage.heldObject(region, 1ULL, 0ULL)
+            local holder = node(h)
+            local white = node(h)
+            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, white)
+            local root = collector.scopeOpen(h)
+            collector.scopePush(h, holder)
+            collector.startCycle(h)
+            setField(held, 0ULL, white)
+            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, values.NIL)
+            while h.phase ~= heap.PHASE_IDLE do
+                collector.step(h, steps)
+            end
+            answer = answer | bit(not heap.isLiveSlot(h, white & values.PAYLOAD), 1ULL)
+            answer = answer | bit(collector.checkOracle(h, false) ~= 0ULL, 2ULL)
+            typedstorage.releaseOwned(native.pointer(0ULL), region)
+            collector.fullCycle(h)
+            answer = answer | bit(heap.isLiveSlot(h, white & values.PAYLOAD), 4ULL)
+            collector.scopeClose(h, root)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end

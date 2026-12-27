@@ -31,6 +31,13 @@ export const CLASS_TABLE: uint64 = 5ULL
 --- A table the region around it frees.
 export const CLASS_REGION_TABLE: uint64 = 6ULL
 
+--- A typed object in a region the program holds (nupp.runtime.vm.regionpages), on no
+--- stack, which that region's drop frees.
+export const CLASS_HELD: uint64 = 7ULL
+
+--- The descriptor of such a region, a reference to which is its handle.
+export const CLASS_HANDLE: uint64 = 8ULL
+
 -- A layout word: the reference count, the raw count and the class above the
 -- kind byte.
 const REFS_SHIFT: uint64 = 8ULL

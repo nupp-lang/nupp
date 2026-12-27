@@ -28,6 +28,7 @@ const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
 const values = require("nupp.runtime.vm.values")
 const objecthash = require("nupp.runtime.vm.objecthash")
+const regionpages = require("nupp.runtime.vm.regionpages")
 
 -- Object kinds, as the header byte compiled code reads.
 export const KIND_FREED: uint64 = 0
@@ -716,6 +717,10 @@ export struct Heap
 
     --- Snapshot identity, while history or a start-up base needs it.
     identity: Identity*?
+
+    --- The regions the program holds (`regionpages.Pool`), whose traced blocks
+    --- are roots, or 0 until it makes one.
+    programRegions: uint64
 end
 
 -- ---- words over mappings ---------------------------------------------------
@@ -1182,6 +1187,7 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
         h.coreTables = 0ULL
         h.incremental = 0ULL
         h.storageviews = 0ULL
+        h.programRegions = 0ULL
         h.generational = 0ULL
         h.minor = 0ULL
         h.genbase = 1048576
@@ -1253,6 +1259,8 @@ export function destroy(h: Heap*): nil
         h.stringIndex.base = 0ULL
         h.integerIndex.base = 0ULL
         releaseLarge(h)
+        regionpages.close(h.programRegions)
+        h.programRegions = 0ULL
         -- Counts a failed `enableIdentity` mapped are released here too.
         local i: uint64 = 0
         while i < h.chunks.count do

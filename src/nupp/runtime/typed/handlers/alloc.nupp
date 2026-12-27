@@ -5,10 +5,13 @@ which the checker's placement chose and the opcode carries, so every tier
 honors it. Each places its object in its own storage
 (nupp.runtime.core.typedstorage): a frame object on the values data stack,
 freed when the frame returns; a region object there too, above the start
-`REGION.OPEN` took, freed at once by `REGION.CLOSE`; an owned object in a host
-block `DROP` frees at its cleanup; and a collected object on today's heap.
+`REGION.OPEN` took, freed at once by `REGION.CLOSE`; a held object in a region the
+program holds, which the instruction names by a value slot with the region's handle or
+an object in it; an owned object in a host
+block `DROP` frees at its cleanup, as it does a region by its handle; and a collected object on today's heap.
 `NEW.RESULT` places an object its function returns, in whichever of its caller's
-frame, its caller's region and the collected heap the call asked for
+frame, its caller's region, a region the program holds and the collected heap the call
+asked for
 (specs/todo/compiler/nogc.md#caller-chosen-storage). `NEWTABLE` places a table
 nothing keeps past its frame or region there, with its backing, and on the collected
 heap when that has little room (nupp.runtime.core.framedtables). Those, `NEW.RESULT` and `NEW.GC` may collect,
@@ -16,7 +19,7 @@ and so are the safepoints. `b` and `c` are the
 object's reference and raw words and `d` its type, whose layout description
 they are until the image carries one.
 
-A frame, region or owned allocation the storage has no room for panics.
+A frame, region, held or owned allocation the storage has no room for panics.
 ]]
 
 const declare = require("nupp.runtime.typed.declare")
@@ -46,6 +49,17 @@ export const NEW_REGION = declare.family({
     name = "NEW",
     suffix = "REGION",
     operands = {a = "out v", b = "n", c = "n", d = "k"},
+    allocates = false,
+    suspends = false,
+    pool = "type"
+})
+
+--- Value slot `a` holding an object of `c` reference and `w` raw words in the region
+--- that value slot `b` names, freed when that region is dropped.
+export const NEW_HELD = declare.family({
+    name = "NEW",
+    suffix = "HELD",
+    operands = {a = "out v", b = "v", c = "n", d = "k", w = "n"},
     allocates = false,
     suspends = false,
     pool = "type"
@@ -123,7 +137,7 @@ export const REGION_CLOSE = declare.family({
 })
 
 --- Frees the owned object in value slot `a`, which then holds nil: the
---- cleanup of an affine value, run once.
+--- cleanup of an affine value, run once. A region's handle frees the region.
 export const DROP = declare.family({name = "DROP", operands = {a = "v"}, allocates = false, suspends = false})
 
 export function newFrame(
@@ -155,6 +169,30 @@ export function newRegion(
     frame: voidptr
 ): uint64
     local object = typedstorage.regionObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    if object == 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), object)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newHeld(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local object = typedstorage.heldObject(
+        slots.readValue(frame, regs, fieldB(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldWInteger(pc))
+    )
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
         ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)

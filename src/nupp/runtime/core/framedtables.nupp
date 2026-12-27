@@ -18,6 +18,7 @@ const values = require("nupp.runtime.vm.values")
 const collector = require("nupp.runtime.vm.collector")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
+const datamarks = require("nupp.runtime.core.datamarks")
 const guestscope = require("nupp.runtime.core.guestscope")
 const tables = require("nupp.runtime.core.coretables")
 const framedbacking = require("nupp.runtime.core.framedbacking")
@@ -41,7 +42,7 @@ local function roomIn(state: voidptr): uint64
     if data == 0ULL then
         return 0ULL
     end
-    local own = frames.markedOwn(frames.activeMark(state))
+    local own = datamarks.markedOwn(frames.activeMark(state))
     local stack = native.pointer(data + own * native.sizeOf<frames.DataStack>())
     if native.load64(stack, native.fieldOffset<frames.DataStack>("base")) == 0ULL then
         return frames.DATA_BYTES

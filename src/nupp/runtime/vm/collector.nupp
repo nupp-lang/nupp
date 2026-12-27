@@ -42,6 +42,7 @@ const childwalk = require("nupp.runtime.vm.childwalk")
 const objectwalk = require("nupp.runtime.vm.objectwalk")
 const backing = require("nupp.runtime.vm.backing")
 const objecttable = require("nupp.runtime.vm.objecttable")
+const regionpages = require("nupp.runtime.vm.regionpages")
 cdef function nupp_core_monotonic_nanos(): uint64
 
 --- Whether the core's heaps run minor collections (Decision 20): the switch
@@ -332,6 +333,18 @@ local function rootRanges(h: heap.Heap*, ranges: heap.Words*, stack: heap.Words*
     end
 end
 
+--- The words the program's regions hold in traced blocks.
+local function rootRegions(h: heap.Heap*, stack: heap.Words*?): nil
+    @unsafe do
+        local block = regionpages.nextTraced(h.programRegions, 0ULL)
+        while block ~= 0ULL do
+            local b = native.pointer(block) as regionpages.Block*
+            rootRun(h, b.first, (b.cursor - b.first) // 8ULL, stack)
+            block = regionpages.nextTraced(h.programRegions, block)
+        end
+    end
+end
+
 --- A task's frames (5.1), from the top frame down the caller chain: each
 --- frame's value window, its closure (header word 2), and the varargs that
 --- lie just below its header (their count in header word 3 from bit 49).
@@ -369,6 +382,7 @@ local function walkRoots(h: heap.Heap*, constants: boolean, stack: heap.Words*?)
     @unsafe do
         h.stats.rootWalks = h.stats.rootWalks + 1
         rootRanges(h, h.ranges, stack)
+        rootRegions(h, stack)
         rootRun(h, h.handles.base, h.handles.count, stack)
         rootRun(h, h.scope.base, h.scope.count, stack)
         rootRun(h, final.rootbase(h), final.count(h), stack)

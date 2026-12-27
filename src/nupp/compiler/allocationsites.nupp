@@ -26,9 +26,10 @@ export record Site
     body: any
     definition: any?
 
-    --- For a closure, whether it captures a local that is made again: one of an
-    --- enclosing function or loop. A module's other locals live in the module.
-    captures: boolean?
+    --- For a closure, what it captures: "local" for a local that is made again, one of
+    --- an enclosing function or loop, and "module" for only itself or a module's other
+    --- locals. Nil when it captures nothing.
+    captures: string?
 
     --- For an `any`, whether its value is a literal.
     constant: boolean?
@@ -131,8 +132,8 @@ local function conversions(node: any, body: any, give: function(any, any)): nil
     end
 end
 
--- Whether a function names a local that neither it nor the module makes.
-local function capturing(node: any, moduleBindings: {[any]: boolean}): boolean
+-- What a function captures (Site.captures).
+local function capturing(node: any, moduleBindings: {[any]: boolean}): string?
     local own: {[any]: boolean} = {}
     local method = node.kind == "inlineMethod"
         or node.kind == "constructorDecl"
@@ -151,17 +152,23 @@ local function capturing(node: any, moduleBindings: {[any]: boolean}): boolean
     end
 
     bind(node)
+    local itself = node.kind == "localFuncStmt" and node.name and node.name.definition or nil
+    local found: string? = nil
 
+    -- Whether `inner` names a local that neither the function nor the module makes.
     local function names(inner: any): boolean
         if cst.isToken(inner) then
             return false
         end
         if inner.kind == "name" and inner.token ~= nil then
             local binding = inner.token.definition
-            if binding and not own[binding] and not moduleBindings[binding] then
-                return not (method and inner.token.text == "self")
+            if binding == nil or method and inner.token.text == "self" then
+                return false
+            elseif binding == itself or moduleBindings[binding] then
+                found = "module"
+                return false
             end
-            return false
+            return not own[binding]
         end
         for _, child in ipairs(inner) do
             if names(child) then
@@ -172,7 +179,7 @@ local function capturing(node: any, moduleBindings: {[any]: boolean}): boolean
         return false
     end
 
-    return names(node)
+    return names(node) and "local" or found
 end
 
 --- Every allocation in `root`, a checked module's tree, in source order. `within`, when

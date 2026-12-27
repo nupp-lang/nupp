@@ -9,7 +9,7 @@
 --      on the raw stack, each a multiple of 16 and at most frames.DATA_BYTES
 --   5  the frames, bottom first, 6 the references into the stacks
 --   7  one data mark per frame (`frames.dataMark`), bottom first, each one its
---      caller's mark allows (`frames.follows`), and no stack lower in it than
+--      caller's mark allows (`datamarks.follows`), and no stack lower in it than
 --      in a frame below
 --   each values stack's words, then the raw stack's 64-bit words as
 --      integers, then four words per reference: where it is (0 or 1 a values
@@ -32,6 +32,7 @@ const collector = require("nupp.runtime.vm.collector")
 const tables = require("nupp.runtime.core.coretables")
 const ints = require("nupp.runtime.core.coreintegers")
 const frames = require("nupp.runtime.core.frames")
+const datamarks = require("nupp.runtime.core.datamarks")
 const datastacks = require("nupp.runtime.core.datastacks")
 const typedstorage = require("nupp.runtime.core.typedstorage")
 const framedsnapshot = require("nupp.runtime.core.framedsnapshot")
@@ -157,10 +158,10 @@ end
 -- caller could have given it; `bottom` for a thread's first frame, which has none.
 local function possible(caller: uint64, mark: uint64, bottom: boolean): boolean
     if bottom then
-        return frames.follows(0ULL, mark) and frames.markedOwn(mark) == 0ULL
+        return datamarks.follows(0ULL, mark) and datamarks.markedOwn(mark) == 0ULL
     end
 
-    return frames.follows(caller, mark)
+    return datamarks.follows(caller, mark)
 end
 
 -- Why values stack `which` of `state` cannot be captured, or 0: a word that is
@@ -217,15 +218,15 @@ export function capturable(h: heap.Heap*, state: voidptr, top: uint64, depth: ui
         if not bottom then
             below = markOf(caller)
         end
-        if not possible(below, mark, bottom) or frames.markedRaw(mark) > raw then
+        if not possible(below, mark, bottom) or datamarks.markedRaw(mark) > raw then
             return BAD_MARK
         end
-        raw = frames.markedRaw(mark)
-        local own = frames.markedValues(mark)
-        if own > native.chooseWord(frames.markedOwn(mark) == datastacks.VALUES, first, other) then
+        raw = datamarks.markedRaw(mark)
+        local own = datamarks.markedValues(mark)
+        if own > native.chooseWord(datamarks.markedOwn(mark) == datastacks.VALUES, first, other) then
             return BAD_MARK
         end
-        if frames.markedOwn(mark) == datastacks.VALUES then
+        if datamarks.markedOwn(mark) == datastacks.VALUES then
             first = own
         else
             other = own
@@ -443,13 +444,13 @@ export function check(image: uint64, depth: uint64): uint64
     local index: uint64 = 0ULL
     while index < depth do
         local mark = count(t, MARKS + index)
-        local own = frames.markedOwn(mark)
-        local bytes = frames.markedValues(mark)
+        local own = datamarks.markedOwn(mark)
+        local bytes = datamarks.markedValues(mark)
         if not possible(caller, mark, index == 0ULL)
             or bytes < native.chooseWord(own == datastacks.VALUES, first, other)
             or bytes > bytesOn(t, own)
-            or frames.markedRaw(mark) < rawBelow
-            or frames.markedRaw(mark) > bytesOn(t, datastacks.RAW)
+            or datamarks.markedRaw(mark) < rawBelow
+            or datamarks.markedRaw(mark) > bytesOn(t, datastacks.RAW)
         then
             return BAD_MARK
         end
@@ -458,7 +459,7 @@ export function check(image: uint64, depth: uint64): uint64
         else
             other = bytes
         end
-        rawBelow = frames.markedRaw(mark)
+        rawBelow = datamarks.markedRaw(mark)
         caller = mark
         index = index + 1ULL
     end
@@ -665,7 +666,7 @@ end
 export function probe(state: voidptr, op: uint64, value: uint64): uint64
     if op == PROBE_PUSH then
         local mark = frames.dataMark(state)
-        if frames.markedOwn(mark) ~= datastacks.VALUES then
+        if datamarks.markedOwn(mark) ~= datastacks.VALUES then
             return NO_VALUE
         end
         local slot = datastacks.reserveData(state, datastacks.VALUES, 16ULL)

@@ -1,0 +1,109 @@
+module nupp.core.bytecode.heldregions
+
+--[[
+Which region each value slot's object is in, through a typed function
+(specs/todo/runtime/regions.md#where-values-go), for the verifier's rule that no
+region points into another: nupp.core.bytecode.verify gives this what each
+instruction does to the slots that hold a region's handle or an object in one, and
+gets back the first store that may break it.
+
+A region is known by where the function first got hold of it: the entry, for what its
+caller passed, or the instruction that wrote a slot it says nothing more about. A
+slot that two paths bring different regions to is in none known. That covers an instruction
+a loop runs again, which may get hold of another region than it did before: no slot holds
+its region on the path that first reaches it, so by then none is known to. A store between
+two slots passes only when both are known to be in the same region.
+]]
+
+--- What an instruction does to one value slot: puts an object of slot `from`'s
+--- region in it, a copy of what that holds or something of a region of its own.
+export type Write = {
+    slot: integer,
+    from: integer?
+}
+
+--- One instruction: the steps that may follow it, the slots it writes, in order, and
+--- the object slot and value slot of a store that has to stay in one region.
+export type Step = {
+    following: {integer},
+    writes: {Write},
+    into: integer?,
+    value: integer?
+}
+
+-- A slot whose region is not known.
+const UNKNOWN = 0
+
+-- The region slot `slot` got from `step`, 0 for the entry, in a frame of `count` slots.
+local function regionFrom(step: integer, slot: integer, count: integer): integer
+    return step * count + slot + 1
+end
+
+-- What the slots hold after `step`, the `index`th, from what they held before it.
+local function after(step: Step, index: integer, before: {integer}, count: integer): {integer}
+    local held = table.move(before, 1, count, 1, {} as {integer})
+    for _, write in ipairs(step.writes) do
+        if write.from == nil then
+            held[write.slot + 1] = regionFrom(index, write.slot, count)
+        else
+            held[write.slot + 1] = before[write.from as integer + 1]
+        end
+    end
+
+    return held
+end
+
+-- Joins `held` into what reaches a step, `known`. Whether that changed.
+local function join(known: {integer}, held: {integer}): boolean
+    local changed = false
+    for slot, region in ipairs(held) do
+        if known[slot] ~= region and known[slot] ~= UNKNOWN then
+            known[slot] = UNKNOWN
+            changed = true
+        end
+    end
+
+    return changed
+end
+
+--- The first of `steps`, the function's instructions from its entry, whose store may
+--- put a reference into one region in another, in a frame of `count` value slots; nil
+--- when none does.
+export function crossing(steps: {Step}, count: integer): integer?
+    local entry: {integer} = {}
+    for slot = 0, count - 1 do
+        entry[slot + 1] = regionFrom(0, slot, count)
+    end
+    local reached: {[integer]: {integer}} = {}
+    reached[1] = entry
+    local changed = true
+    while changed do
+        changed = false
+        for index, step in ipairs(steps) do
+            local before = reached[index]
+            if before ~= nil then
+                local held = after(step, index, before, count)
+                for _, target in ipairs(step.following) do
+                    local known = reached[target]
+                    if known == nil then
+                        reached[target] = table.move(held, 1, count, 1, {} as {integer})
+                        changed = true
+                    elseif join(known, held) then
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+    for index, step in ipairs(steps) do
+        local before = reached[index]
+        if before ~= nil and step.into ~= nil then
+            local region = before[step.into as integer + 1]
+            if region == UNKNOWN or region ~= before[step.value as integer + 1] then
+                return index
+            end
+        end
+    end
+
+    return nil
+end
