@@ -178,6 +178,45 @@ return answer as int64
 
 conformance.case(
     "typed-bytecode#canonical-suspended-frame",
+    "a closure in a suspended frame's storage goes in a snapshot with what it shares",
+    function(): nil
+        -- The restored copy counts apart from the thread it was saved from, in the
+        -- closure that was running and in the frame that made it.
+        const source = [[
+local snapshots = require("nupp.vm.snapshot")
+local function count(n: integer): string
+    local text = "n" .. n
+    local calls: integer = 0
+    local function step(by: integer): nil
+        calls += by
+        coroutine.yield(calls)
+        text = text .. "," .. calls
+    end
+    step(1)
+    step(2)
+    return text .. "=" .. calls
+end
+local co = coroutine.create(function(): string
+    return count(4)
+end)
+coroutine.resume(co)
+local bytes = snapshots.saveThread(co)
+local answers = ""
+for _, each in ipairs({co, snapshots.loadThread(bytes), snapshots.loadThread(bytes)}) do
+    collectgarbage()
+    coroutine.resume(each)
+    local ok, text = coroutine.resume(each)
+    answers = answers .. tostring(ok) .. tostring(text) .. " "
+end
+return answers
+]]
+        conformance.lowersTo("NEWCLOSURE.FRAME", source, ("truen4,1,3=3 "):rep(3))
+        test((conformance.opcodes(source, true)["NEWCELL.FRAME"] or 0) > 0, "no cell in frame storage")
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
     "a suspended typed frame keeps its vector slots through a snapshot",
     function(): nil
         -- 40 and 2 sit in the lanes of vector slot 0 across the yield, with

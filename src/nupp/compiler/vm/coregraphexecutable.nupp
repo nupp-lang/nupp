@@ -15,6 +15,7 @@ local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
 local frametables = require("nupp.compiler.vm.frametables")
+local frameclosures = require("nupp.compiler.vm.frameclosures")
 local callstaging = require("nupp.compiler.vm.callstaging")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
 local sections = require("nupp.compiler.vm.typedsections")
@@ -153,9 +154,18 @@ end
 -- The slots of graph `g`'s values (`assignSlots`), whose plans of typed objects are
 -- `bodies`. An error that `lands` leaves a slot what it held before the instruction
 -- that failed, so there no value that may be a typed object shares one with a value
--- that can't (nupp.runtime.core.objectadmission).
-local function objectSlots(g: any, bodies: {typedrecords.Plan}, lands: boolean): (any, integer)
+-- that can't (nupp.runtime.core.objectadmission), and nor does one in `captured`, the
+-- captures that may be cells in frame storage.
+local function objectSlots(
+    g: any,
+    bodies: {typedrecords.Plan},
+    captured: {[integer]: boolean},
+    lands: boolean
+): (any, integer)
     local objects: {[integer]: boolean} = {}
+    for value in pairs(captured) do
+        objects[value] = true
+    end
     for _, each in ipairs(bodies) do
         for value in pairs(each.held) do
             objects[value] = true
@@ -263,10 +273,21 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             typedrecords.aliasesOf,
             |block, at| -> startsArray(array, block, at) or startsArray(stacked, block, at)
         )
+        local closures = frameclosures.find(g, read.immediates, read.lands, typedrecords.aliasesOf, typing.captures, |term| -> do
+            local contract = catalog.contracts[term.contract + 1]
+            return contract.protected or contract.handled
+        end)
         for body = 1, doubled and 2 or 1 do
             bodies[
                 body
-            ] = typedrecords.plan(read, typing.constructions, typing.callees, body == 2 and signature or nil, tables)
+            ] = typedrecords.plan(
+                read,
+                typing.constructions,
+                typing.callees,
+                body == 2 and signature or nil,
+                tables,
+                closures
+            )
         end
         typedPlan = bodies[1]
     end
@@ -389,7 +410,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
     need(g.nparams <= 63, "fixed parameter capacity")
     local valueBase = (g.nparams as integer) + 2
-    local slotOf, slotCount = objectSlots(g, bodies, lands or checks)
+    local slotOf, slotCount = objectSlots(
+        g,
+        bodies,
+        typing ~= nil and typing.captures[g.programOwner as integer].held or {},
+        lands or checks
+    )
     -- The frame's private object range sits below call scratch, so the
     -- ordinary call ABI and its top-of-window metamethod slots still agree.
     local objectBase = valueBase + slotCount
@@ -446,8 +472,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- its start in an integer register of its own.
     local regionStarts: integer = intCount
     local regionCount: integer = 0
+    local crowded = false
     for _, each in ipairs(bodies) do
-        if intCount + each.regions.count >= bytecode.REGISTER_CAPACITY - (takesObjects and CALL_ARGUMENTS or 0) then
+        crowded = crowded
+            or intCount + each.regions.count >= bytecode.REGISTER_CAPACITY - (takesObjects and CALL_ARGUMENTS or 0)
+    end
+    for _, each in ipairs(bodies) do
+        -- Both bodies make a function's closures alike.
+        if crowded then
             typedrecords.collect(each)
         end
         regionCount = math.max(regionCount, each.regions.count) as integer
@@ -963,6 +995,31 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
+    -- Makes `closing`, the closure or cell in frame storage operation `op` makes in
+    -- value `dst`. Only it may find such a cell in the call window.
+    local function closes(
+        closing: typedrecords.Closing,
+        op: string,
+        args: {integer},
+        dst: integer,
+        position: integer
+    ): nil
+        local region: integer = closing.region and 1 or 0
+        if op == "NewCell" then
+            emit({"NEWCELL.FRAME", physical(dst), valueIn(args[1], position), region}, position)
+            return
+        end
+        for index = 2, #args do
+            moveInto(callBase + index - 1, args[index], position)
+        end
+        emit({"NEWCLOSURE.FRAME", physical(dst), callBase, #args - 1, region, args[1]}, position)
+        for index = 2, #args do
+            if closing.site.cells[index] ~= nil then
+                emit({"Nil", callBase + index - 1}, position)
+            end
+        end
+    end
+
     -- Passes the object `args` ends with to its cleanup, function `cleaner`, by a typed
     -- call in place of the `Destroy` that would pass a table. An error in it lands
     -- after it, as one in a `Destroy` does.
@@ -1004,6 +1061,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local following: integer? = nextBlock and nextBlock.id or nil
             local typedObjects = typedPlan.at[block.id]
             local tables = typedPlan.tables[block.id]
+            local closures = typedPlan.closures[block.id]
             local objects = array and array.block == block.id and array or nil
             local data = stacked and stacked.block == block.id and stacked or nil
             -- The test its branch runs as one jump, whose operations it replaces.
@@ -1026,6 +1084,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if table ~= nil then
                     local made = table.made
                     emit({table.opcode, physical(dst), made.form, made.sequence, made.entries}, position)
+                    continue
+                end
+                local closing = closures and closures[at] or nil
+                if closing ~= nil then
+                    closes(closing, op, args, dst, position)
                     continue
                 end
                 if typedOperation(op, args, dst, position) then
@@ -1296,10 +1359,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     local typedCall: TypedEntry? = callsTyped and typedCallee(block) or nil
                     -- The slots of the call window that hold objects.
                     local passed: {integer} = {}
+                    if typedPlan.tabled[term.callee] then
+                        passed[1] = callBase
+                    end
                     if typedCall ~= nil then
                         local takes = (typedCall as TypedEntry).objects
                         if takes ~= nil and takes.result ~= nil then
-                            passed[1] = callBase + 1
+                            passed[#passed + 1] = callBase + 1
                         end
                         local toValue: integer, toInt: integer, toFloat: integer = callBase + 1, intCall, floatCall
                         for index, class in ipairs((typedCall as TypedEntry).params) do
@@ -1546,6 +1612,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
     -- callee's typed entry, then which functions pass objects.
     local typings: {any} = {}
     local entries: {[integer]: TypedEntry} = {}
+    local captures: {[integer]: frameclosures.Captures} = {}
     if typed then
         for index, g in ipairs(normalized.graphs) do
             local checked = owners as {any}
@@ -1583,9 +1650,11 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 classes = classes,
                 entries = entries,
                 read = read,
+                captures = captures,
                 callees = {},
                 objects = fits
             }
+            captures[g.programOwner as integer] = frameclosures.captures(g, immediateOperands, typedrecords.aliasesOf)
             local entry = typedentries.entryOf(
                 g,
                 normalized.signatures[normalized.catalog[(g.programOwner as integer) + 1].signature + 1].params,

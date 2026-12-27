@@ -42,7 +42,8 @@ A table, an array, a map or a set, that placement keeps in the frame or a region
 on the same stack too, with its backing (nupp.runtime.core.framedbacking), and is a
 table to everything that reads it. Nothing but its frame ever holds one: a value of
 it is TAG_OBJ | its header's address, which the collector skips as it does an
-object's.
+object's. A closure only its maker calls, and a cell only such closures share, are there
+the same way (`framedClosure`, `framedCell`).
 
 Frame and region storage come from one stack, and each class frees only its
 own. A region's close pops the stack back to its start unless the frame that
@@ -169,6 +170,76 @@ export function regionObjectIn(state: voidptr, refs: uint64, raws: uint64): uint
     return stacked(state, datamarks.markedOwn(frames.activeMark(state)), storagelayout.CLASS_REGION, refs, raws)
 end
 
+--- The raw words of a closure or cell on a stack: a heap header, after its body.
+export const FRAMED_WORDS: uint64 = 4ULL
+
+--- Makes the words at `header` the heap header of a `kind` on a stack, whose body is
+--- the `words` words at `body`: white and young, so a store in it takes no barrier.
+export function describeFramed(header: uint64, body: uint64, kind: uint64, words: uint64): nil
+    @unsafe do
+        native.store64(native.pointer(header), 0, 0ULL)
+        local o = native.pointer(header) as heap.Header*
+        o.kind = kind
+        o.size = heap.HEADER_BYTES + words * WORD_BYTES
+        o.aux = 0ULL
+        o.auxPtr = body
+        o.auxLen = words
+    end
+end
+
+-- The heap header of a new `kind` of `words` body words on the values stack of `state`,
+-- in its frame or, with `region`, the region open around it; 0 when the stack has no
+-- room. The body is the `words` words before the header.
+local function framedIn(state: voidptr, region: boolean, kind: uint64, words: uint64): uint64
+    local class = native.chooseWord(region, storagelayout.CLASS_REGION_FRAMED, storagelayout.CLASS_FRAMED)
+    local made = stacked(state, datamarks.markedOwn(frames.activeMark(state)), class, words, FRAMED_WORDS)
+    if made == 0ULL then
+        return 0ULL
+    end
+    local body = (made & values.PAYLOAD) + heap.HEADER_BYTES
+    local header = body + words * WORD_BYTES
+    describeFramed(header, body, kind, words)
+
+    return header
+end
+
+--- A closure of function `target` over the `count` values after window slot `base` of
+--- the running frame, freed when that returns or, with `region` 1, when the region open
+--- around it closes. 0 when the stack has no room.
+export function framedClosure(ctx: voidptr, base: uint64, count: uint64, region: uint64, target: uint64): uint64
+    local state = stateOf(ctx)
+    local header = framedIn(state, region ~= 0ULL, heap.KIND_CLOSURE, count + 1ULL)
+    if header == 0ULL then
+        return 0ULL
+    end
+    local body = native.pointer(header - (count + 1ULL) * WORD_BYTES)
+    native.store64(body, 0, values.TAG_INTEGER | target)
+    local frame = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+    local slots = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    local index: uint64 = 1ULL
+    while index <= count do
+        native.store64(
+            body,
+            native.index(index * WORD_BYTES),
+            native.load64(slots, native.index((base + index) * WORD_BYTES))
+        )
+        index = index + 1ULL
+    end
+
+    return values.TAG_OBJ | header
+end
+
+--- A cell that holds `value`, freed as `framedClosure` frees a closure.
+export function framedCell(ctx: voidptr, value: uint64, region: uint64): uint64
+    local header = framedIn(stateOf(ctx), region ~= 0ULL, heap.KIND_CELL, 1ULL)
+    if header == 0ULL then
+        return 0ULL
+    end
+    native.store64(native.pointer(header - WORD_BYTES), 0, value)
+
+    return values.TAG_OBJ | header
+end
+
 --- Opens a region on the values stack of `state`: its start, the stack's depth in
 --- bytes, which its close is given; 0 for a state without data stacks or a stack
 --- not yet mapped.
@@ -208,12 +279,16 @@ end
 -- since what stays above may keep it on the stack.
 local function freedBy(base: uint64, start: uint64, at: uint64, word: uint64): boolean
     local class = storagelayout.classOf(word)
-    if class == storagelayout.CLASS_REGION then
+    if class == storagelayout.CLASS_REGION or class == storagelayout.CLASS_REGION_FRAMED then
         local refs = storagelayout.refsOf(word)
         local index: uint64 = 0ULL
         while index < refs do
             native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
             index = index + 1ULL
+        end
+        if class == storagelayout.CLASS_REGION_FRAMED then
+            -- Its heap header reads as a freed object's from here on.
+            native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + refs * WORD_BYTES), 0ULL)
         end
 
         return true

@@ -151,6 +151,31 @@ conformance.case(
     end
 )
 
+-- A local function its maker calls, which counts in a local of the maker's.
+local CALLED = [[
+local function total(n: integer): integer
+    local calls: integer = 0
+    local base = n * 2
+    local function add(x: integer): integer
+        calls += 1
+        return x + base
+    end
+    local first = add(1)
+    local second = add(first)
+    return second * 10 + calls
+end
+return total(10)
+]]
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "NEWCLOSURE.FRAME and NEWCELL.FRAME a function only its maker calls",
+    function(): nil
+        conformance.lowersTo("NEWCLOSURE.FRAME", CALLED, 412)
+        conformance.lowersTo("NEWCELL.FRAME", CALLED, 412)
+    end
+)
+
 conformance.case(
     "placement-and-collector#storage-classes",
     "NEWTABLE.FRAME and NEWTABLE.REGION a table only its function uses",

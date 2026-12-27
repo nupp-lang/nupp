@@ -2925,6 +2925,40 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = "type"
+    },
+    {
+        name = "NEWCLOSURE.FRAME",
+        constant = "NEWCLOSURE_FRAME",
+        number = 211,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4},
+            {class = "fn", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "NEWCELL.FRAME",
+        constant = "NEWCELL_FRAME",
+        number = 212,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
     }
 }
 

@@ -119,6 +119,29 @@ export const NEWTABLE_REGION = declare.family({
     suspends = false
 })
 
+--- Value slot `a` holding a closure of function `w` over the `c` values after window
+--- slot `b`, freed when this frame returns or, when `d` is 1, when the region open
+--- around it closes. Only the frame's calls and the closures it makes this way may use
+--- it.
+export const NEWCLOSURE_FRAME = declare.family({
+    name = "NEWCLOSURE",
+    suffix = "FRAME",
+    operands = {a = "out v", b = "n", c = "n", d = "n", w = "n"},
+    allocates = false,
+    suspends = false,
+    target = "w"
+})
+
+--- Value slot `a` holding a cell of value slot `b`, freed as `NEWCLOSURE.FRAME` frees a
+--- closure, by `c`. Only the frame and the closures it makes that way may use it.
+export const NEWCELL_FRAME = declare.family({
+    name = "NEWCELL",
+    suffix = "FRAME",
+    operands = {a = "out v", b = "v", c = "n"},
+    allocates = false,
+    suspends = false
+})
+
 --- Integer slot `a` holding where the region it opens starts.
 export const REGION_OPEN = declare.family({
     name = "REGION",
@@ -296,6 +319,52 @@ export function newtableRegion(
         fieldA(pc),
         framedtables.regionTable(ctx, native.word(fieldB(pc)), native.word(fieldD(pc)), native.word(fieldWInteger(pc)))
     )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newclosureFrame(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local object = typedstorage.framedClosure(
+        ctx,
+        native.word(fieldB(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldD(pc)),
+        native.word(fieldWInteger(pc))
+    )
+    if object == 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), object)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newcellFrame(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local object = typedstorage.framedCell(ctx, slots.readValue(frame, regs, fieldB(pc)), native.word(fieldC(pc)))
+    if object == 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), object)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

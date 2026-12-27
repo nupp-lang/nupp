@@ -61,16 +61,20 @@ local function poolCode(kind: string): integer
 end
 
 -- An object rule's word: its kind's code from one, and what the kind takes.
--- The first six are nothing on their own: only a function with a later kind is
+-- The first eight are nothing on their own: only a function with a later kind is
 -- followed.
 const RULE_KINDS = {
     "plain",
     "staged",
     "window",
     "array",
+    "through",
+    "capture",
     "copy",
     "start",
     "table",
+    "closure",
+    "cell",
     "new",
     "load",
     "store",
@@ -152,7 +156,8 @@ local function shape(description: any): integer
 end
 
 -- The typed opcodes the runtime names: chunk admission reads ENTER, CALLT and the typed
--- returns, and the opcodes whose number no shape bounds: a capture and KV's choice. A
+-- returns, a closure in frame storage and its cells, and the opcodes whose number no
+-- shape bounds: a capture and KV's choice. A
 -- checkpoint reads the YIELD.V a typed frame stopped at or the CALLT one waits on. What
 -- an error lands past (nupp.runtime.core.landingchecks) is the copies and KV.
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
@@ -172,6 +177,7 @@ for _, name in ipairs({
     "UNBOX_I",
     "UNBOX_F",
     "GETUPVAL_V",
+    "NEWCLOSURE_FRAME",
     "KV"
 }) do
     NAMED_TYPED["TYPED_" .. name] = true

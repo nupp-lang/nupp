@@ -156,7 +156,7 @@ plus `control` for moves, constants, jumps and returns:
 | `field.nupp` | Field loads and stores by storage class |
 | `element.nupp` | Span element access with a bounds check or a fact citation |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
-| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC` |
+| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
 | `failure.nupp` | `PANIC` |
 | `dynamic.nupp` | `ANYBOX`, `ANYCAST` |
@@ -509,6 +509,12 @@ A table `NEWTABLE.FRAME` or `NEWTABLE.REGION` makes is followed the same way, th
 its words are not known. The instructions that read, write or measure a table take
 one as their table, and a library call marked `borrows` in `vm/corelibrary.nupp` takes
 one as its first argument. Nothing else does.
+
+A closure `NEWCLOSURE.FRAME` makes may only be copied and called. A cell
+`NEWCELL.FRAME` makes may only be read and written through, and captured by such a
+closure that ends no later. Every closure of a function has to give the same framed
+cells, so `load` keeps them by function, checks a function after its maker, and
+reads its captures by them.
 
 A function that owns affine values goes on after an instruction that raised, to
 destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they

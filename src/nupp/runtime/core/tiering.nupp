@@ -33,6 +33,7 @@ const os = require("nupp.runtime.vm.os")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const frames = require("nupp.runtime.core.frames")
+const datasnapshot = require("nupp.runtime.core.datasnapshot")
 const compiled = require("nupp.runtime.core.compiledcode")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const values = require("nupp.runtime.vm.values")
@@ -155,7 +156,12 @@ local function ask(ctx: voidptr, frame: voidptr, services: voidptr, record: uint
     ) >= catalog.initialOwners(native.loadPointer(ctx, context.CATALOG)) then
         return DONE
     end
-    local number = compiled.hold(codes, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
+    -- One in a caller's storage ends with it, and nothing may hold it longer.
+    local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+    if datasnapshot.inside(native.pointer(native.load64(ctx, context.STATE)), closure) then
+        return DONE
+    end
+    local number = compiled.hold(codes, closure)
     if number == 0ULL then
         return DONE
     end

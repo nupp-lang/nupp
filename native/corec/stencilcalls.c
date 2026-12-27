@@ -137,6 +137,12 @@
         CALL(uint64_t, typedstorage_heldObject, "nupp.runtime.core.typedstorage.heldObject", \
              (uint64_t named, uint64_t refs, uint64_t raws, void *scope), \
              (named, refs, raws, scope)) \
+        CALL(uint64_t, typedstorage_framedClosure, "nupp.runtime.core.typedstorage.framedClosure", \
+             (void *ctx, uint64_t base, uint64_t count, uint64_t region, uint64_t target, void *scope), \
+             (ctx, base, count, region, target, scope)) \
+        CALL(uint64_t, typedstorage_framedCell, "nupp.runtime.core.typedstorage.framedCell", \
+             (void *ctx, uint64_t value, uint64_t region, void *scope), \
+             (ctx, value, region, scope)) \
         CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
              (void *ctx), \
              (ctx)) \

@@ -40,6 +40,14 @@ export const CLASS_HELD: uint64 = 7ULL
 --- The descriptor of such a region, a reference to which is its handle.
 export const CLASS_HANDLE: uint64 = 8ULL
 
+--- A closure or a cell its frame's return frees. Its reference words are the body of
+--- one on the collected heap and its raw ones the heap header, which names them, so
+--- what reads such an object reads this one.
+export const CLASS_FRAMED: uint64 = 9ULL
+
+--- One the region around it frees.
+export const CLASS_REGION_FRAMED: uint64 = 10ULL
+
 -- A layout word: the reference count, the raw count and the class above the
 -- kind byte.
 const REFS_SHIFT: uint64 = 8ULL

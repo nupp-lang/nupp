@@ -88,9 +88,9 @@ local function lands(displacement: uint64, pc: uint64, size: uint64): boolean
     return SIGNED_MASK - displacement <= pc
 end
 
--- A NewClosure at `at` in function `owner`: of a function nested directly
--- in it, its captures inside the window. When `keeps`, keeps in `captures`
--- the fewest any closure of the function gives, plus one.
+-- A NewClosure or NEWCLOSURE.FRAME at `at` in function `owner`: of a function nested
+-- directly in it, its captures inside the window. When `keeps`, keeps in `captures` the
+-- fewest any closure of the function gives, plus one.
 local function closure(d: voidptr, owner: uint64, at: uint64, nv: uint64, captures: voidptr, keeps: boolean): boolean
     local target = native.load64(d, native.index(at + FUNCTION_FIELD))
     if target >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount")) then
@@ -571,7 +571,7 @@ local function scan(
             if relocated then
                 next = next + 1ULL
             end
-            if op == opcodes.NEW_CLOSURE then
+            if op == opcodes.NEW_CLOSURE or op == opcodes.TYPED_NEWCLOSURE_FRAME then
                 if not closure(d, owner, at, nv, captures, relocating) then
                     return 0ULL
                 end

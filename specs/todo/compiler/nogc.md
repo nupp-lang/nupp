@@ -64,18 +64,31 @@ slots are rewritten to match. That is why no other function is lent one: it
 would hold the old address. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make one, and
 [a loaded chunk](core-interpreter.md#checking-objects) is held to the same uses.
 
-Placement answers what the lowering does. Until
-[`nogc-closures`](#tasks) and [`nogc-strings`](#tasks) land, a closure that
-captures something and a built string are collected wherever they go. A closure
-that captures nothing is made once in each process or worker, so every use of its
-expression is the same value.
+A closure that captures nothing is made once in each process or worker, so every
+use of its expression is the same value. A closure copies a local that nothing
+assigns after it, and shares a cell for any other. One that its maker only calls
+goes in frame storage, and so does a cell that only such closures and their maker
+read and write. `NEWCLOSURE.FRAME` and `NEWCELL.FRAME` make them, with an operand
+that says whether the region of a loop's pass frees them. A closure that is passed,
+stored, returned or captured is collected, with its cells, and so is one that calls
+itself.
+
+The function such a closure runs can't tell where its captures are, so all the
+closures of one function are made alike. `load` works out from them which captures
+are cells in frame storage, and holds the function to reading and writing through
+those. `debug.getinfo` answers no function for a running closure in frame storage,
+since the caller could keep it.
+
+Placement answers what the lowering does. Until [`nogc-strings`](#tasks) lands, a
+built string is collected wherever it goes.
 
 A sample of 70 files of this compiler has 245 functions written inside other
 functions. 17 capture nothing, 37 only locals of the module, and 191 a local of a
 function around them, which only 31 of those assign again. Turning such captures
 into arguments helps only a function its maker alone calls: 9 of 442 in a sample
-of 150 files. Most are passed to another function, so frame storage for closures
-needs a call that lends one. A typed signature then says which parameter is a lent
+of 150 files. 26 % of nested functions are locals that are only called, which frame
+storage takes. Most of the rest are passed to another function, which needs a call
+that lends one. A typed signature then says which parameter is a lent
 closure, as it does for [an object](core-interpreter.md#objects-in-a-signature),
 and `load` checks the callee against it.
 

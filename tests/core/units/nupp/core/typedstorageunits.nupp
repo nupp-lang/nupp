@@ -18,6 +18,7 @@ const collector = require("nupp.runtime.vm.collector")
 const tables = require("nupp.runtime.core.coretables")
 const framedbacking = require("nupp.runtime.core.framedbacking")
 const framedsnapshot = require("nupp.runtime.core.framedsnapshot")
+const storagelayout = require("nupp.runtime.core.storagelayout")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -436,7 +437,7 @@ export function settled(form: uint64, count: uint64, spoil: uint64): uint64
             if spoil ~= 0ULL then
                 native.store64(native.pointer(other), native.index(spoil * 8ULL), 0x1008ULL)
             end
-            local whole = framedsnapshot.settle(rebuilt, h, other, bytes)
+            local whole = framedsnapshot.settle(rebuilt, native.pointer(0ULL), h, other, bytes)
             if spoil ~= 0ULL then
                 answer = answer | bit(whole, 2ULL)
             else
@@ -462,6 +463,47 @@ export function settled(form: uint64, count: uint64, spoil: uint64): uint64
             end
             heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.releaseDataStacks(native.load64(rebuilt, native.fieldOffset<frames.State>("data")))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A cell a checkpoint holds in frame storage is one again once restored, and with
+-- `spoil` 1 to 4 one whose kind, header, count or length is wrong is refused.
+export function cellSettled(spoil: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local state = native.pointer(stateWithStacks(a))
+            local refs = native.chooseWord(spoil == 3ULL, 2ULL, 1ULL)
+            local raws = native.chooseWord(spoil == 2ULL, 3ULL, typedstorage.FRAMED_WORDS)
+            local bytes = storagelayout.reservedBytes(refs + raws)
+            local at = datastacks.reserveData(state, datastacks.VALUES, bytes)
+            local body = at + heap.HEADER_BYTES
+            native.store64(native.pointer(at), 0, storagelayout.layoutWord(storagelayout.CLASS_FRAMED, refs, raws))
+            native.store64(native.pointer(body), 0, values.TAG_INTEGER | 48ULL)
+            native.store64(
+                native.pointer(body),
+                native.index(refs * 8ULL),
+                native.chooseWord(spoil == 1ULL, heap.KIND_TABLE, heap.KIND_CELL)
+            )
+            if spoil == 4ULL then
+                bytes = bytes - 16ULL
+            end
+            local whole = framedsnapshot.settle(state, native.pointer(0ULL), h, at, bytes)
+            if spoil ~= 0ULL then
+                answer = bit(whole, 1ULL)
+            else
+                local o = native.pointer(body + 8ULL) as heap.Header*
+                answer = bit(not whole, 1ULL)
+                    | bit(o.kind ~= heap.KIND_CELL or o.auxPtr ~= body or o.auxLen ~= 1ULL, 2ULL)
+                    | bit(native.load64(native.pointer(body), 0) ~= values.TAG_INTEGER | 48ULL, 4ULL)
+            end
+            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end

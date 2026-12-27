@@ -17,6 +17,7 @@ const catalog = require("nupp.runtime.core.guestcatalog")
 const ints = require("nupp.runtime.core.coreintegers")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestvalues = require("nupp.runtime.core.guestvalues")
 const guesttexts = require("nupp.runtime.core.guesttexts")
 const guestops = require("nupp.runtime.core.guestops")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
@@ -229,6 +230,14 @@ local function currentline(ctx: voidptr, at: uint64, record: uint64): uint64
     return linevalue(ctx, line ~= 0ULL, line)
 end
 
+-- `held`, or nil when it is a closure in frame storage, which nothing but the frame
+-- that made it may keep.
+local function collected(ctx: voidptr, held: uint64): uint64
+    local h = guestvalues.guestheap(ctx)
+
+    return native.chooseWord(@unsafe heap.isLiveSlot(h, held & values.PAYLOAD), held, values.NIL)
+end
+
 -- The function at `at`, a frame where it was called as a value, or
 -- `target` itself for a function value.
 local function closure(at: uint64, target: uint64): uint64
@@ -346,7 +355,7 @@ export function info(ctx: voidptr, op: uint64, target: uint64): uint64
         end
         return guesttexts.textvalue(ctx, kind)
     elseif op == librarylayouts.DEBUG_FUNC then
-        return closure(at, target)
+        return collected(ctx, closure(at, target))
     elseif op == librarylayouts.DEBUG_TAILCALL then
         return tailcalled(ctx, at)
     elseif op == librarylayouts.DEBUG_UPVALUES then

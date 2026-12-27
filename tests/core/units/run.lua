@@ -517,6 +517,7 @@ UNITS[#UNITS + 1] = {
         {"typedstorageunits", "growth", 3},
         {"typedstorageunits", "tableInRegion", 1},
         {"typedstorageunits", "settled", 3},
+        {"typedstorageunits", "cellSettled", 1},
         {"typedstorageunits", "arrayInRegion", 1}
     },
     cases = function()
@@ -555,6 +556,13 @@ UNITS[#UNITS + 1] = {
             {"settled", {12, 100, 14}, 0},
             {"settled", {12, 100, 15}, 0},
             {"settled", {0, 100, 19}, 0},
+            -- A cell from a checkpoint, and one with a wrong kind, header, count
+            -- or length.
+            {"cellSettled", {0}, 0},
+            {"cellSettled", {1}, 0},
+            {"cellSettled", {2}, 0},
+            {"cellSettled", {3}, 0},
+            {"cellSettled", {4}, 0},
             {"arrayInRegion", {1}, 0},
             {"arrayInRegion", {250}, 0}
         }

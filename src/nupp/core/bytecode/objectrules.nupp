@@ -17,11 +17,15 @@ accepted and a refused case to `tests/core/typed/objectadmissiontest.nupp`.
 | --- | --- |
 | `plain` | reads no object from its value operands, and defines plain values |
 | `staged` | `plain`, except that byte `base`, unless 0, may name a slot that holds a table in frame storage, and it may call a metamethod through the frame's last slots, so those hold no object |
-| `window` | `plain`, and it reads and writes from the slot byte `base` names to the frame's end, so those hold no object |
+| `window` | `plain`, except that a call's callee may be a closure in frame storage, and it reads and writes from the slot byte `base` names to the frame's end, so those hold no object |
 | `array` | `plain`, and it reads the slots byte `base` starts and the next byte counts |
+| `through` | `plain`, except that byte `base` may name a slot that holds a cell in frame storage |
+| `capture` | defines the running closure's capture the signed word names: a cell in frame storage where its maker gave it one, and a plain value otherwise |
 | `copy` | defines what the slot it reads holds |
 | `start` | the integer slot it defines holds the region start the one it reads does, if any |
 | `table` | defines a table of `class`, which only its frame and the calls that borrow one (nupp.compiler.vm.corelibrary) may read |
+| `closure` | defines a closure in frame storage, which only a call may read, as its callee; each capture, from past the slot byte 2 names, is a plain value or a cell in frame storage |
+| `cell` | defines a cell in frame storage, which only `through`, `copy` and `closure` read |
 | `new` | defines an object of `class` with byte 2's references and byte 3's raw words |
 | `load` | reads a field inside the object its operand holds, a reference where `raw` is false |
 | `store` | writes one the same way, into an object of `class`, a plain value |
@@ -36,9 +40,13 @@ export record Rule
         | "staged"
         | "window"
         | "array"
+        | "through"
+        | "capture"
         | "copy"
         | "start"
         | "table"
+        | "closure"
+        | "cell"
         | "new"
         | "load"
         | "store"
@@ -62,9 +70,13 @@ local function rule(
     | "staged"
     | "window"
     | "array"
+    | "through"
+    | "capture"
     | "copy"
     | "start"
     | "table"
+    | "closure"
+    | "cell"
     | "new"
     | "load"
     | "store"
@@ -87,11 +99,14 @@ local function each(names: string, made: Rule): nil
     end
 end
 
-each("K Nil Not NewCell GetCell SetCell GetUpval NewTable MathFloor Require", rule("plain"))
+each("K Nil Not NewCell NewTable MathFloor Require", rule("plain"))
 each("DataNew DataPut DataGet Ret JmpIf JmpIfNot", rule("plain"))
 each("BOX.I BOX.F UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64 RET.V YIELD.V AWAIT.V", rule("plain"))
 each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
-each("GETCELL.V SETCELL.V GETUPVAL.V KV KSTR JT.V JF.V NOT.V ISNIL.V", rule("plain"))
+each("KV KSTR JT.V JF.V NOT.V ISNIL.V", rule("plain"))
+each("GetCell GETCELL.V", rule("through", 2))
+each("SetCell SETCELL.V", rule("through", 1))
+each("GetUpval GETUPVAL.V", rule("capture"))
 each("Add Sub Mul Mod Lt Le Eq Destroy", rule("staged"))
 each("SetIdx SETIDX.V SETKEY.V", rule("staged", 1))
 each("GetIdx GETIDX.V GETKEY.V Len", rule("staged", 2))
@@ -108,6 +123,8 @@ each("REGION.OPEN", rule("open"))
 each("REGION.CLOSE", rule("close"))
 each("NEWTABLE.FRAME", rule("table", 0, "FRAME"))
 each("NEWTABLE.REGION", rule("table", 0, "REGION"))
+each("NEWCLOSURE.FRAME", rule("closure"))
+each("NEWCELL.FRAME", rule("cell"))
 for _, class in ipairs(CLASSES) do
     each("NEW." .. class, rule("new", 0, class))
 end
