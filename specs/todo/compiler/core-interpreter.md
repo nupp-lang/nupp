@@ -483,7 +483,7 @@ bounded by a number type can have, without knowing who calls them. Its piece
 (`vm/corepiece.nupp`) holds them and publishes what other modules may ask for, so
 a change to a caller builds nothing of the generic's module again. A link keeps
 the versions the program's functions reach and leaves out the rest, and refuses a
-piece built against a version its module no longer offers. Two limits hold:
+piece built against a version its module doesn't offer. Two limits hold:
 
 - a generic has at most 8 versions (`PER_GENERIC`);
 - a module's versions hold at most 8,192 graph operations together
