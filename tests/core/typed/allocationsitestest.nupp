@@ -215,6 +215,42 @@ end
     test.eq(first() + first() + second(), 4)
 end
 
+-- A closure copies a local nothing assigns again, and shares any other.
+function M.aClosureSeesWhatIsAssignedAfterIt(): nil
+    local kept: integer = 1
+    local assigned: integer = 1
+    local added: integer = 1
+    local late: integer
+    local chosen: (function(): integer)?
+
+    local function read(): integer
+        return kept * 1000 + assigned * 100 + added * 10 + late
+    end
+
+    local function call(): integer
+        return chosen ~= nil and chosen() or 0
+    end
+
+    assigned = 2
+    added += 2
+    late = 4
+    chosen = read
+    test.eq(read(), 1234)
+    test.eq(call(), 1234)
+
+    local each: {function(): integer} = {}
+    for i = 1, 3 do
+        local twice = i * 2
+        local counted: integer = i
+        each[i] = function(): integer
+            counted += 1
+            return twice * 10 + counted
+        end
+    end
+    test.eq(each[1]() + each[3](), 86)
+    test.eq(each[1](), 23)
+end
+
 function M.whatNeedsNoStorageIsUnboxed(): nil
     expect("any", "local function run(): boolean return sameAs(3) end", "unboxed")
     expect("any", "local function run(a: string): any return a end", "unboxed")

@@ -47,10 +47,24 @@ export function batch(a: integer, b: integer): Batch
     local samples: {integer} = {a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b}
     return Batch(samples = samples)
 end
+
+export function adder(base: integer): function(integer): integer
+    return function(n: integer): integer
+        return n + base
+    end
+end
+
+export function summing(base: integer): function(integer): integer
+    local total = base
+    return function(n: integer): integer
+        total += n
+        return total
+    end
+end
 ]]
 
 -- The line of SOURCE each function the report names starts on.
-const STARTS: {[string]: integer} = {returned = 13, joined = 23, batch = 35}
+const STARTS: {[string]: integer} = {returned = 13, joined = 23, batch = 35, adder = 40, summing = 46}
 
 -- The report of SOURCE: each function's lines and reasons.
 local function reported(): {[string]: string}
@@ -79,6 +93,8 @@ function M.listsWhatTheBytecodeLeavesOnTheCollectedHeap(): nil
     -- Twenty elements alone would go on the raw stack, which the return frees.
     test.eq(found.batch, "36 an array: it is used as a value; 37 a record: it is returned")
     test.eq(found.items, nil, "an array in frame storage")
+    test(not (found.adder or ""):find("a local a closure captures", 1, true), "a captured value takes no cell")
+    test((found.summing or ""):find("47 a local a closure captures", 1, true), "a captured variable shares one")
 end
 
 function M.leavesOutWhatTheLoweringAdds(): nil
