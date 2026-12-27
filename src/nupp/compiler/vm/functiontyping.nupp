@@ -147,20 +147,12 @@ export function facts(
     generic: any
 ): Facts
     local held = bound ~= nil and checkedkinds.under(g, bound) or checkedkinds.of(g)
-    local typed = coretyping.classes(g, owner, callee, held)
+    -- What the ordinary body does boxed wraps, and its version answers the same.
+    local ordinary = bound ~= nil and coretyping.classes(g, generic, callee, checkedkinds.of(g)) or nil
+    local typed = coretyping.classes(g, owner, callee, held, ordinary)
     local classes, wraps = typed.of, typed.wraps
     for value in pairs(checkedkinds.wrapsOf(g)) do
         wraps[value] = true
-    end
-    if bound ~= nil then
-        -- What the ordinary body does boxed wraps, and its version answers the same.
-        -- So does what it makes of a number a test proved.
-        local ordinary = coretyping.classes(g, generic, callee, checkedkinds.of(g))
-        for value, class in pairs(classes) do
-            if class == "i" and (ordinary.of[value] ~= "i" or ordinary.wraps[value]) then
-                wraps[value] = true
-            end
-        end
     end
     local used = registers(g, classes)
     if used == nil then

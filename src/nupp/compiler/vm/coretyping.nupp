@@ -194,6 +194,10 @@ export const WRAPPING: {
     [string]: string
 } = {["ADD.I64"] = "WADD.I64", ["SUB.I64"] = "WSUB.I64", ["MUL.I64"] = "WMUL.I64"}
 
+--- The typed instructions that trap on overflow and have no form that wraps: where the
+--- result must wrap, the operation runs untyped.
+export const TRAPPING: {[string]: boolean} = {["IDIV.I64"] = true, ["NEG.I64"] = true}
+
 --- The integer results of `g` that wrap rather than trap: those of `words`, which the
 --- checked type says are uint64 words (nupp.compiler.vm.checkedkinds.wrapsOf), and an
 --- `Add` whose sum is compared with one of its own operands is a wrap check, as a
@@ -303,8 +307,13 @@ export type Classes = {
 
     --- The integers made from a proved number, whose arithmetic wraps rather than
     --- traps. The program's own test can come from anywhere, plain Lua included, and
-    --- today's operation on what it proves wraps.
-    wraps: {[integer]: boolean}
+    --- today's operation on what it proves wraps. What `//` and negation make of one is
+    --- here too, which they do untyped (`TRAPPING`), also where it is unboxed after.
+    wraps: {[integer]: boolean},
+
+    --- The integers whose arithmetic wraps: those of `wraps` that no checked kind has
+    --- typed since.
+    loose: {[integer]: boolean}
 }
 
 -- The values of `g` that may be nil though their checked kind says a number: what a
@@ -397,8 +406,16 @@ end
 --- checked owner (its `paramKinds`), `calleeOf(term)` the checked owner of
 --- the function invoke terminator `term` calls, when it is known,
 --- and `checked` the checked kind of each value it knows one for
---- (nupp.compiler.vm.checkedkinds).
-export function classes(g: any, owner: any, calleeOf: function(any): any, checked: {[integer]: string}?): Classes
+--- (nupp.compiler.vm.checkedkinds). For a version of a generic, `ordinary` is what this
+--- answers for the generic's own body, and the version wraps wherever that body does:
+--- on every integer it holds boxed, and on its loose ones.
+export function classes(
+    g: any,
+    owner: any,
+    calleeOf: function(any): any,
+    checked: {[integer]: string}?,
+    ordinary: Classes?
+): Classes
     local proved = provednumbers.of(g)
     local wraps: {[integer]: boolean} = {}
     local class: {[integer]: string} = {}
@@ -442,8 +459,13 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
 
     local changed = true
 
-    -- Whether integer `value` came from a proved number, with no checked kind since.
+    -- Whether integer `value` came from a proved number, with no checked kind since, or
+    -- is one whose arithmetic wraps in the ordinary body.
     local function loose(value: integer): boolean
+        if ordinary ~= nil and (ordinary.of[value] ~= "i" or ordinary.loose[value]) then
+            return true
+        end
+
         return wraps[value] == true and seeded(value) == nil
     end
 
@@ -539,8 +561,14 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
                             operandClasses[index] = held
                         end
                         -- `//` and negation have no form that wraps.
-                        if wrapped and op == "LibCall" and corelibrary.split(args[1]) ~= DIVIDE then
-                            operandClasses = {}
+                        if wrapped and op == "LibCall" then
+                            local id = corelibrary.split(args[1])
+                            if id ~= DIVIDE then
+                                operandClasses = {}
+                            end
+                            if id == FLOOR_DIVIDE or id == UNM then
+                                loosen(dst as integer)
+                            end
                         end
                         if not pending then
                             local _, made = rule(op, args, operandClasses)
@@ -582,11 +610,18 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
     end
     -- What no edge reached is never run: tagged, as the graph has it.
     local out: {[integer]: string} = {}
+    local unchecked: {[integer]: boolean} = {}
     for value, held in pairs(class) do
         if held == "i" or held == "f" then
             out[value] = held
         end
+        if held == "i" and loose(value) then
+            unchecked[value] = true
+        end
+        if held == "i" and ordinary ~= nil and (ordinary.of[value] ~= "i" or ordinary.wraps[value]) then
+            wraps[value] = true
+        end
     end
 
-    return {of = out, wraps = wraps}
+    return {of = out, wraps = wraps, loose = unchecked}
 end
