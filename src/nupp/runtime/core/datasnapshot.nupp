@@ -197,7 +197,7 @@ export function capturable(h: heap.Heap*, state: voidptr, top: uint64, depth: ui
         return 0ULL
     end
     local which = datastacks.VALUES
-    while which < heap.VALUE_STACKS do
+    while which < datastacks.VALUE_STACKS do
         local problem = capturableStack(h, state, which)
         if problem ~= 0ULL then
             return problem
@@ -483,7 +483,7 @@ export function check(image: uint64, depth: uint64): uint64
             or which > datastacks.RAW
             or offset >= bytesOn(t, which)
             or (
-                where < heap.VALUE_STACKS
+                where < datastacks.VALUE_STACKS
                 and (slot >= bytesOn(t, where) // WORD or entry(t, firstKey(t, depth, where) + slot) ~= values.NIL)
             )
         then
@@ -560,7 +560,7 @@ export function restore(h: heap.Heap*, state: voidptr, top: uint64, depth: uint6
         local key = at + ref * REFERENCE_WORDS
         local where = count(t, key)
         local slot = count(t, key + 1ULL)
-        if where >= heap.VALUE_STACKS then
+        if where >= datastacks.VALUE_STACKS then
             local frame = frameAt(top, depth, where - IN_FRAME)
             if slot >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
                 or native.load64(window(frame), native.index(slot * 8ULL)) ~= values.NIL
@@ -579,7 +579,7 @@ export function restore(h: heap.Heap*, state: voidptr, top: uint64, depth: uint6
         return NO_ROOM
     end
     local which = datastacks.VALUES
-    while which < heap.VALUE_STACKS do
+    while which < datastacks.VALUE_STACKS do
         local problem = restoreStack(state, t, which, firstKey(t, depth, which))
         if problem ~= 0ULL then
             frames.clearData(state)
@@ -600,7 +600,7 @@ export function restore(h: heap.Heap*, state: voidptr, top: uint64, depth: uint6
         local where = count(t, key)
         local slot = count(t, key + 1ULL)
         local target = values.TAG_OBJ | (baseOf(stackAt(state, count(t, key + 2ULL))) + count(t, key + 3ULL))
-        if where < heap.VALUE_STACKS then
+        if where < datastacks.VALUE_STACKS then
             native.store64(native.pointer(baseOf(stackAt(state, where))), native.index(slot * WORD), target)
         else
             native.store64(window(frameAt(top, depth, where - IN_FRAME)), native.index(slot * WORD), target)
@@ -608,7 +608,7 @@ export function restore(h: heap.Heap*, state: voidptr, top: uint64, depth: uint6
         ref = ref + 1ULL
     end
     which = datastacks.VALUES
-    while which < heap.VALUE_STACKS do
+    while which < datastacks.VALUE_STACKS do
         if not framedsnapshot.settle(state, h, baseOf(stackAt(state, which)), used(state, which)) then
             frames.clearData(state)
             return BAD_BOUNDS

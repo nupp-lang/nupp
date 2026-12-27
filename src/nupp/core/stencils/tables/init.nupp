@@ -9,12 +9,23 @@ const arm64 = require("nupp.core.stencils.tables.arm64")
 const x64 = require("nupp.core.stencils.tables.x64")
 const {type Table} = require("nupp.core.stencils.format")
 
+local function textOf(machine: string): {string}
+    return switch machine do
+        case "arm64" -> arm64.TEXT
+        case "x64" -> x64.TEXT
+        else -> error("stencils: there is no table for " .. machine, 0)
+    end
+end
+
 --- The table of `machine`.
 --- @raises string for a machine without one
 export function of(machine: string): Table
-    return switch machine do
-        case "arm64" -> format.decode(table.concat(arm64.TEXT))
-        case "x64" -> format.decode(table.concat(x64.TEXT))
-        else -> error("stencils: there is no table for " .. machine, 0)
-    end
+    return format.decode(table.concat(textOf(machine)))
+end
+
+--- The table of `machine`, each opcode's stencils read when they are first asked
+--- for (nupp.core.stencils.format.find).
+--- @raises string for a machine without one
+export function open(machine: string): Table
+    return format.open(textOf(machine))
 end

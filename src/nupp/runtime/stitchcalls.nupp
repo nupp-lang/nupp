@@ -5,7 +5,9 @@ module nupp.runtime.stitchcalls
 --- is the core's own library call, and requiring this module loads nothing.
 local record stitchcalls
     --- Makes `stitch` the function the runtime calls when a typed function
-    --- is hot, or none for nil. Answers false, and changes nothing, where the
+    --- is hot, or none for nil. It answers the address of the function's code, nil
+    --- to be asked again once the function has run as much as it had, or false
+    --- to leave it to the interpreter. Answers false, and changes nothing, where the
     --- runtime runs no stitched code. An integer is how many calls make a
     --- function hot.
     install: function(stitch: ((function(): any) | integer)?): boolean

@@ -31,9 +31,22 @@ local function word(code: string, offset: integer): integer
     return (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
 end
 
+-- The bytes of the small values asked for so far, most of them slot offsets.
+const QUARTERS: {[integer]: string} = {}
+const QUARTERS_BELOW: integer = 4096
+
 -- The four bytes of `value`, the lowest first.
 local function quarter(value: integer): string
-    return string.char(value & 0xff, value >> 8 & 0xff, value >> 16 & 0xff, value >> 24 & 0xff)
+    local known = QUARTERS[value]
+    if known ~= nil then
+        return known as string
+    end
+    local made = string.char(value & 0xff, value >> 8 & 0xff, value >> 16 & 0xff, value >> 24 & 0xff)
+    if value >= 0 and value < QUARTERS_BELOW then
+        QUARTERS[value] = made
+    end
+
+    return made
 end
 
 --- The low `count` bytes of `value`, the lowest first.

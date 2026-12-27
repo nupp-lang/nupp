@@ -133,7 +133,8 @@ local function comparison(
     while index > 1 and not joins[index] do
         index -= 1
         local before = instructions[index]
-        if before.opcode.flow ~= "next" then
+        -- A call's results land in slots its operands do not name.
+        if before.opcode.flow ~= "next" or before.opcode.role:find("^call") ~= nil then
             return nil
         end
         for _, given in ipairs(before.opcode.fields) do

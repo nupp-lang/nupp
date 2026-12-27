@@ -7,6 +7,7 @@ module nupp.core.identityunits
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
+const cards = require("nupp.runtime.vm.snapshotcards")
 const collector = require("nupp.runtime.vm.collector")
 const objects = require("nupp.runtime.vm.objectconstruct")
 const values = require("nupp.runtime.vm.values")
@@ -62,7 +63,7 @@ export function reuse(): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            heap.enableIdentity(h, a, 1ULL)
+            cards.enableIdentity(h, a, 1ULL)
             local first = cell(h, native.sizeOf<heap.CellBody>())
             local before = first
             local count = countOf(h, first)
@@ -88,7 +89,7 @@ export function remapped(rounds: uint64): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            heap.enableIdentity(h, a, 1ULL)
+            cards.enableIdentity(h, a, 1ULL)
             local first = large(h)
             local lastAddress = first
             local lastSerial = countOf(h, first)
@@ -122,9 +123,9 @@ export function workers(): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local one = heap.create(a)
-            heap.enableIdentity(one, a, 7ULL)
+            cards.enableIdentity(one, a, 7ULL)
             local two = heap.create(a)
-            heap.enableIdentity(two, a, 9ULL)
+            cards.enableIdentity(two, a, 9ULL)
             local left = cell(one, native.sizeOf<heap.CellBody>())
             local right = cell(two, native.sizeOf<heap.CellBody>())
             local first = one.identity
@@ -150,7 +151,7 @@ export function rollover(): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            heap.enableIdentity(h, a, 1ULL)
+            cards.enableIdentity(h, a, 1ULL)
             local first = cell(h, native.sizeOf<heap.CellBody>())
             local before = first
             heap.setIdentityCount(h, native.pointer(first) as heap.Header*, 0xffffffffULL)

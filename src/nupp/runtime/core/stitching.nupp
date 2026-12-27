@@ -205,9 +205,10 @@ local function number(value: uint64): uint64
     return 0ULL
 end
 
--- Takes what the call made from `frame` answered: from the stitcher, the address of
--- the code it published, or anything else for a function that cannot be stitched, and
--- from the function that asks for tier 2 code, the word its answer will be left in.
+-- Takes what the call made from `frame` answered: from the stitcher, the address of the
+-- code it published, nil for a function to ask about again once it has run as much as
+-- it had, or anything else for one that cannot be stitched, and from the function that
+-- asks for tier 2 code, the word its answer will be left in.
 local function finish(services: voidptr, frame: voidptr): nil
     local target = field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
     local asking = field(services, native.fieldOffset<guestscope.Services>("asking"))
@@ -218,6 +219,13 @@ local function finish(services: voidptr, frame: voidptr): nil
         return
     end
     local state = tiercode.stateAt(services, target)
+    if answer == values.NIL then
+        -- Tier 2 code may have come meanwhile.
+        if not tiercode.usable(native.load64(native.pointer(state), 0)) then
+            native.store64(native.pointer(state), 0, 0ULL)
+        end
+        return
+    end
     if not ints.isInteger(answer) then
         tiercode.refuse(state)
         return
@@ -286,6 +294,17 @@ local function returned(services: voidptr, frame: voidptr, pc: voidptr): boolean
         and field(services, native.fieldOffset<guestscope.Services>("stitchpc")) == native.address(pc)
 end
 
+-- Takes the stitcher's answer when its call from the instruction at `pc` in `frame` has
+-- returned there: whether it had. The instruction was counted before that call.
+local function answered(services: voidptr, frame: voidptr, pc: voidptr): boolean
+    if not returned(services, frame, pc) then
+        return false
+    end
+    finish(services, frame)
+
+    return true
+end
+
 -- What the catalog `c` holds of function `id`.
 local function infoOf(c: voidptr, id: uint64): voidptr
     return native.offset(
@@ -348,9 +367,7 @@ local function entering(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if state == 0ULL then
         return INTERPRET
     end
-    if returned(services, frame, pc) then
-        finish(services, frame)
-    end
+    local resumed = answered(services, frame, pc)
     tiercode.collect(services, functionOf(frame))
     local asking = ask(ctx, services, frame, pc)
     if asking ~= INTERPRET then
@@ -360,7 +377,8 @@ local function entering(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if tiercode.usable(held) then
         return tiercode.codeAt(frame, pc, held)
     end
-    if not heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
+    if resumed
+        or not heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
         or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL
     then
         return INTERPRET
@@ -371,8 +389,7 @@ end
 
 --- The first instruction of the typed function `frame` runs, at `pc`: the
 --- address of its code, STARTED when this call makes it hot and the stitcher is to
---- make that first,
---- INTERPRET or FAILED.
+--- make that first, INTERPRET or FAILED.
 export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local answer = entering(ctx, frame, pc)
     if answer ~= STARTED and answer ~= FAILED then
@@ -426,7 +443,7 @@ end
 -- What `backEdge` answers for a jump to `header`.
 local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint64): uint64
     local first = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("code")))
-    if opcodeAt(first) ~= opcodes.TYPED_ENTER or busy(ctx) then
+    if opcodeAt(first) ~= opcodes.TYPED_ENTER then
         return INTERPRET
     end
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
@@ -434,8 +451,10 @@ local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint
     if state == 0ULL then
         return INTERPRET
     end
-    if returned(services, frame, pc) then
-        finish(services, frame)
+    -- Before the interpreter runs a finalizer from the slot the stitcher answered in.
+    local resumed = answered(services, frame, pc)
+    if busy(ctx) then
+        return INTERPRET
     end
     tiercode.collect(services, functionOf(frame))
     local asking = ask(ctx, services, frame, pc)
@@ -446,7 +465,10 @@ local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint
     if tiercode.usable(held) then
         return tiercode.codeAt(frame, native.pointer(header), held)
     end
-    if not heated(state, 1ULL) or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL then
+    if resumed
+        or not heated(state, 1ULL)
+        or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL
+    then
         return INTERPRET
     end
 
@@ -568,9 +590,7 @@ end
 --- call is refused.
 export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    if returned(services, frame, pc) then
-        finish(services, frame)
-    end
+    local resumed = answered(services, frame, pc)
     local c = native.loadPointer(ctx, context.CATALOG)
     local target = native.load64(pc, CALLED)
     if target < native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
@@ -583,6 +603,7 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         local state = tiercode.stateAt(services, id)
         if state ~= 0ULL
             and not tiercode.usable(native.load64(native.pointer(state), 0))
+            and not resumed
             and heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
             and field(services, native.fieldOffset<guestscope.Services>("stitchframe")) == 0ULL
         then
