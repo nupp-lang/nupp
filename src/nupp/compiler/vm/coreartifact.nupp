@@ -336,8 +336,7 @@ end
 -- This writes a trusted checked-source artifact, not a native loader token.
 -- `raises` lists the runtime's literal raises ({id, site, literal}), whose
 -- texts a v8 program carries for the errors they raise. `compiled` is the
--- native code section it carries (nupp.core.native.section), which no build
--- gives one yet.
+-- native code section a release carries (nupp.core.native.section).
 export function encode(code: any, dispatch: {integer}, codeBytes: integer, raises: {any}?, compiled: string?): any
     revalidate(code)
     assert(#dispatch >= 1 and #dispatch <= 256, "guest dispatch extent")

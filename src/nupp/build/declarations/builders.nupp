@@ -68,7 +68,12 @@ const FRAMES = "nupp.runtime.core.frames"
 -- (nupp.core.optimize.lower), and a frame's windows (nupp.core.optimize.entries).
 const FIELDS: {
     {string}
-} = {{SCOPES, "ServiceScope", "error"}, {FRAMES, "Frame", "integers"}, {FRAMES, "Frame", "floats"}}
+} = {
+    {SCOPES, "ServiceScope", "error"},
+    {FRAMES, "Frame", "code"},
+    {FRAMES, "Frame", "integers"},
+    {FRAMES, "Frame", "floats"}
+}
 
 const SLOTS = "nupp.runtime.vm.slots"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -975,6 +980,34 @@ local function writeLayout(module: Module, out: {string}): nil
     out[#out + 1] = ""
 end
 
+-- FNV-1a's numbers for 64 bits.
+const SEED: integer = 0xcbf29ce484222325
+const PRIME: integer = 0x100000001b3
+
+-- What DIGEST of a builder module is: never 0, which stands for a runtime that has
+-- none.
+local function digestOf(text: string): integer
+    local hash = SEED
+    for at = 1, #text do
+        hash = (hash ~ (text:byte(at) as integer)) * PRIME
+    end
+
+    return hash & math.maxinteger | 1
+end
+
+--- The digest a generated builder module `text` has: the runtime it was made from, as
+--- far as code built with it can tell. It covers the layouts the code reads and what
+--- each handler does.
+--- @raises string when the text has none
+export function digestIn(text: string): integer
+    local found = text:match("\nexport const DIGEST: integer = (%d+)\n")
+    if found == nil then
+        error("declarations: the builders have no digest", 0)
+    end
+
+    return math.tointeger(tonumber(found)) as integer
+end
+
 --- The builder module's text for `wanted`, from the typed step module `step`
 --- and the text of each runtime module it requires, by name.
 --- @raises string when a handler does something the graph has no operation
@@ -1043,6 +1076,9 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
         out[#out + 1] = text
     end
     writeLayout(module, out)
+    out[#out + 1] = "--- Which runtime code built with these is for."
+    out[#out + 1] = ("export const DIGEST: integer = %d"):format(digestOf(table.concat(out, "\n")))
+    out[#out + 1] = ""
 
     return table.concat(out, "\n")
 end

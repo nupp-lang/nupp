@@ -56,7 +56,7 @@ typed bytecode, profiles
 - R6. Release builds compile with types as the only facts and contain no
   guards. Profile-guided builds speculate from recorded profiles, and their
   exits resume in existing code and generate none. Both store their code in
-  the image's native code section, keyed by function identity and backend
+  the image's native code section, by function id and for one runtime and backend
   version, and both run where executable mappings are denied.
 - R7. A runtime function called with static arguments is specialized by its
   builders, with results cached by the hash of the static values and a fuel
@@ -350,22 +350,32 @@ resume in the interpreter, or in stencils where they exist, so profile-guided
 code generates no code at run time.
 
 Both store their code in the image's
-[native code section](../../design/planning/rewrite-core/typed-bytecode.md#image-format),
-keyed by function identity and backend version, with each function's
-relocations, safepoint maps, source positions and the offsets it can be
-entered at. Code leaves by filling the exit record its caller passed, so there
-is no exit map. The section also names its machine and its runtime's digest,
-and each function the digest of the body it was compiled from and the other
-bodies and types it relies on. A loader that finds any of these to be another
-ignores the entry and runs the bytecode, and it never runs the section of a
-chunk `load` read, which nothing can check. Where executable mappings
-are allowed, the loader maps the section and enters it like code compiled at
-run time. Where they are denied, as on consoles and iOS, the backend's object
-writer emits the section as assembler data for the platform linker, and the
-loader binds each function to its linked symbol by function identity. The
-VM-free job entries `partition-worker-lane-jobs` in
+[native code section](../../design/planning/rewrite-core/typed-bytecode.md#image-format).
+It is one piece that holds no address: a function reads where its bytecode is from
+its frame, leaves the byte of the instruction it stops at, and calls the runtime
+through a table of addresses at the piece's end. The section's other table says,
+by the image's function id, where each function's code is, and each function's
+header the offsets it can be entered at. Code leaves by filling the exit record its
+caller passed, so there is no exit map. The section names its machine, the
+version of its backend and the digest of its runtime: the layouts of the
+runtime's structs and what each handler does. Where any of them is another, the
+image's bytecode runs. The section lies in the image beside the bytecode it was
+compiled from, so no function's body is checked again, and the section of a chunk
+`load` read, which nothing can check, never runs.
+
+Loading takes no JIT. The runtime maps the piece once, fills in the addresses and notes
+where each function's code is. Code that guesses has the mark tier 2's has, so where a
+guess is wrong the interpreter goes on. Where executable mappings are denied, as on
+consoles and iOS, the build writes the same piece as assembler data for the platform
+linker, with its addresses in the program's data, and the runtime runs that when the
+image's section is the one it was written for. The VM-free job entries
+`partition-worker-lane-jobs` in
 [parallel game storage](../runtime/parallel-game-storage.md#tasks) runs are
 release-built functions entered this way.
+
+A build keeps each function's code by the digest of its bytecode and of what it
+guesses, so the next compiles only what changed. A profile names a function by its
+symbol and the digest of its opcodes.
 
 ### Static arguments
 
@@ -641,9 +651,9 @@ graph TD
     - The section's code runs its bytecode instead where it was compiled for another machine, runtime or backend version, from another body, or on a body or type nothing has checked, and a chunk `load` reads never runs its own section, each in an in-process test.
     - No build writes a section.
   - [ ] `opt-native-section` Store release code in the image's native code section (R6)
-    - A release build's tier 2 code has no guard, is stored keyed by function identity and backend version with its relocations and safepoint maps, and is entered on load, in an in-process test.
-    - The loader checks the bodies and types an entry was built on, so code with inlined calls runs.
-    - In-process tests cover code identity, source positions and plugin loading at the loader's boundary, and the loader still reads the pinned image's format.
+    - A release build's tier 2 code has no guard and holds no address, is stored by function id for one runtime and backend version, and runs from the program's start without the JIT, in a test of a built program.
+    - A build that changes one function compiles one, and one this compiler refuses stays bytecode and is named with the reason.
+    - Tests cover a section for another runtime, machine or backend version, and one a loaded chunk carries, and the loader still reads the pinned image's format.
   - [ ] `opt-profile-guided` Build ahead of time from recorded profiles (R6)
     - Door: one-way: `nupp run --write-profile`, `nupp build --profile` and the profile file's layout are new public surfaces.
     - Code built with a profile speculates on it, its exits resume in the interpreter or stencils without generating code, and a profile naming a function that has since changed drops that entry and leaves results unchanged, each in an in-process test.

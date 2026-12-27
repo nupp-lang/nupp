@@ -297,6 +297,9 @@ export const modules: {[string]: {[string]: any}} = {
         end,
         requester = function(a1: any): any
             return stitchcalls.requester(a1)
+        end,
+        described = function(a1: any, a2: any): any
+            return stitchcalls.described(a1, a2)
         end
     },
     ["nupp.runtime.taskcalls"] = {

@@ -64,6 +64,8 @@ wait_for_runtime_compiles() {
 }
 
 # Compile the generated runtime's C with the active platform's compiler.
+# NUPP_CORE_NATIVE_CODE, a full path, names an image's compiled code to link into it
+# (native/corec/nativelinked.h).
 compile_runtime() {
     objects=$1
     shift
@@ -74,7 +76,11 @@ compile_runtime() {
     mkdir "$objects"
     pids=
     runtime_running=0
-    for source in "$c_runtime"/*.c "$corec"/*.c; do
+    for source in "$c_runtime"/*.c "$corec"/*.c ${NUPP_CORE_NATIVE_CODE:+"$NUPP_CORE_NATIVE_CODE"}; do
+        if [ -n "${NUPP_CORE_NATIVE_CODE:-}" ] && [ "$source" = "$corec/nativelinked.c" ]; then
+            continue
+        fi
+
         object="$objects/$(basename "$source").o"
         # shellcheck disable=SC2086 # extra flags are a list of words
         "$CC" "$@" -std=c11 -O2 -g0 -fno-builtin -fwrapv -fno-strict-aliasing -ffp-contract=off \

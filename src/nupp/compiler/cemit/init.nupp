@@ -5,6 +5,7 @@ module nupp.compiler.cemit
 -- and the dispatch table. With native/corec (the intrinsics, the edges the
 -- bridge supplies and the entry) it is the runtime the C bridge links.
 local closure = require("nupp.compiler.cemit.closure")
+local declarations = require("nupp.build.declarations")
 local modules = require("nupp.compiler.cemit.modules")
 
 local function write(path: string, lines: {string}): nil
@@ -47,6 +48,10 @@ export function emit(root: string, out: string): (integer, integer)
         end
     end
     write(out .. "/dispatch.c", modules.dispatch(state))
+    write(out .. "/runtimedigest.h", {
+        "/* Which runtime this is to code compiled ahead of time (nativecode.c). */",
+        ("#define NUPP_RUNTIME_DIGEST %dULL"):format(declarations.digestAt(root))
+    })
 
     return #state.functions, #state.moduleNames
 end

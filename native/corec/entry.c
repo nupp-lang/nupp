@@ -26,6 +26,7 @@
 #include "guestuncaught.h"
 #include "instances.h"
 #include "nuppedges.h"
+#include "stitching.h"
 
 extern const nupp_handler nupp_dispatch[256];
 
@@ -288,6 +289,14 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
     native_storePointer(table, (int64_t)(index * DISPATCH_ENTRY_BYTES),
                         (void *)handler);
   }
+
+#ifndef NUPP_CORE_OWNED_RUNTIME
+
+  if (!tracing) {
+    (void)stitching_attach(ctx, services);
+  }
+
+#endif
 
   uint64_t code = READ(frames_Frame, root, code);
   native_store64(ctx, CONTEXT_CODE_START, code);

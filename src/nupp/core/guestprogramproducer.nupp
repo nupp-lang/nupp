@@ -7,10 +7,16 @@ require("nupp.compiler.project.env")
 require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
 local backends = require("nupp.compiler.backend.list")
+local fs = require("nupp.compiler.fs")
 local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local corelink = require("nupp.compiler.vm.corelink")
+local piecestore = require("nupp.core.piecestore")
+local assembly = require("nupp.core.native.assembly")
+local release = require("nupp.core.native.release")
+local section = require("nupp.core.native.section")
+local system = require("nupp.runtime.system")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
 local transport = require("nupp.core.transportbundle")
@@ -128,7 +134,49 @@ end
 const BUNDLE_OUTPUT_WORDS = 1
 const CATALOG_METADATA_BYTES = 8
 
-local function catalogBytes(source: any, capacity: integer): string
+-- Where a build keeps the code it compiles for the next.
+local type Keeping = {
+    root: string,
+    path: string,
+    target: coretarget.Snapshot
+}
+
+-- The native code section of the program `source` when a release is asked for, or nil.
+local function releaseCode(source: any, keeping: Keeping?): string?
+    if not release.requested() then
+        return nil
+    end
+    local name = keeping ~= nil and "release code " .. fs.absolute(keeping.path) or ""
+    local kept = keeping ~= nil and piecestore.recall(keeping.root, name, keeping.target) or nil
+    local piece, report, found = release.build(source.executable.functions, {
+        machine = system.architecture,
+        runtime = source.code or 0,
+        kept = kept,
+        profile = release.profile()
+    })
+    if piece == nil then
+        io.stderr:write("nupp: no release code: this compiler has none for the runtime it builds for\n")
+        return nil
+    end
+    for _, line in ipairs(release.lines(report)) do
+        io.stderr:write("nupp: ", line, "\n")
+    end
+    if keeping ~= nil and report.made > 0 then
+        piecestore.remember(keeping.root, name, found, keeping.target)
+    end
+    -- For a runtime that links the code rather than map it (nativelinked.h).
+    local assembled = os.getenv("NUPP_CORE_RELEASE_ASSEMBLY")
+    if assembled ~= nil and assembled ~= "" then
+        local ok, problem = fs.writeFile(assembled, assembly.text(piece, system.platform))
+        if not ok then
+            error("cannot write " .. assembled .. ": " .. tostring(problem), 0)
+        end
+    end
+
+    return section.encode(piece)
+end
+
+local function catalogBytes(source: any, capacity: integer, keeping: Keeping?): string
     local worker: integer = 0
     for index, module in ipairs(source.executable.semantic.modules) do
         if module.name == WORKER_ENTRY then
@@ -147,7 +195,8 @@ local function catalogBytes(source: any, capacity: integer): string
         CATALOG_METADATA_BYTES,
         source.raises,
         nil,
-        source.facts
+        source.facts,
+        releaseCode(source, keeping)
     )
 
     return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
@@ -303,7 +352,7 @@ export function projectBundle(
             producers
         )
         began = trace.phase("compile and link", began, entry)
-        local bytes = catalogBytes(project, 1048576)
+        local bytes = catalogBytes(project, 1048576, {root = root, path = path, target = target})
         began = trace.phase("encode", began, entry)
         if cache ~= nil and carried ~= nil then
             pcall(cache.save, bytes, carried, actualEntry, growth)

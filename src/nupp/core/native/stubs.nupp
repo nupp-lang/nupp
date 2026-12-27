@@ -1,0 +1,71 @@
+--[[
+How code made ahead of time calls the runtime (nupp.core.native.section): a piece for
+each function called, which every caller of it shares. It reads the address from a
+word after it, which is all of the code that differs from one process to the next.
+]]
+module nupp.core.native.stubs
+
+const arm = require("nupp.compiler.backend.arm64.encode")
+const code = require("nupp.compiler.backend.x64.code")
+const patch = require("nupp.core.stitch.patch")
+const transport = require("nupp.core.transportbundle")
+const x64 = require("nupp.compiler.backend.x64.encode")
+
+const ARM64 = "aarch64"
+const HALF: integer = 4
+
+-- x86-64: a call through the word at a distance from the instruction's end, the
+-- widening of a boolean's one byte, and the registers the way back goes through.
+const X64_CALL = "\xff\x15"
+const X64_CALL_BYTES: integer = 6
+const X64_WIDEN = "\x0f\xb6\xc0"
+const X64_JUMP: integer = 4
+const R10: integer = 10
+const X64_ARENA: integer = 15
+
+-- arm64: a register no call keeps, and what fills the rest of a piece.
+const SCRATCH: integer = 16
+const TRAP: integer = 0xd4200000
+
+--- How many bytes each piece takes, on either machine.
+export const WIDTH: integer = 16
+
+--- The code that calls the function whose address is `distance` bytes from its own
+--- start. `boolean_` says that it answers one, which x86-64's C leaves in one byte.
+export function of(machine: string, distance: integer, boolean_: boolean): string
+    if machine == ARM64 then
+        -- `bl` left the way back in the link register, so the callee returns there.
+        return transport.wordBytes({arm.ldr_literal(SCRATCH, distance), arm.br(SCRATCH), TRAP, TRAP})
+    end
+    -- The code jumps here with its return address in the first word of the arena.
+    local b = code.new()
+    code.write(b, X64_CALL .. patch.bytes(distance - X64_CALL_BYTES, HALF))
+    if boolean_ then
+        code.write(b, X64_WIDEN)
+    end
+    code.write(b, x64.memory(64, "\x8b", R10, X64_ARENA, 0))
+    code.write(b, x64.registers(32, "\xff", X64_JUMP, R10))
+    local bytes = code.finish(b).bytes
+    assert(#bytes <= WIDTH, "native code: a call outgrew its place")
+
+    return bytes .. ("\xcc"):rep(WIDTH - #bytes)
+end
+
+-- How an arm64 assembler names the page a symbol is in and where it is there.
+const PAGES: {[string]: {string}} = {macos = {"%s@PAGE", "%s@PAGEOFF"}}
+const ELF_PAGE = {"%s", ":lo12:%s"}
+
+--- `of` as text for the assembler of `platform`, which reads the address from `cell`,
+--- what the linker puts in the program's data, and takes no more bytes.
+export function linked(machine: string, platform: string, cell: string, boolean_: boolean): string
+    if machine == ARM64 then
+        local page = PAGES[platform] or ELF_PAGE
+
+        return (
+            "  adrp x16, %s\n  ldr x16, [x16, %s]\n  br x16\n"
+        ):format((page[1] as string):format(cell), (page[2] as string):format(cell))
+    end
+    local widen = boolean_ and "  movzbl %al, %eax\n" or ""
+
+    return ("  call *%s(%%rip)\n%s  movq (%%r15), %%r10\n  jmp *%%r10\n"):format(cell, widen)
+end

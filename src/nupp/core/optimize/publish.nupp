@@ -46,7 +46,10 @@ export type Request = {
 export type Kit = {
     builders: Builders,
     layout: {[string]: integer},
-    machine: string
+    machine: string,
+
+    --- Which runtime these are of, as code compiled ahead of time names it.
+    runtime: integer
 }
 
 --- The answer for a function that has no code of tier 2.
@@ -68,20 +71,25 @@ const BUILDERS = "nupp.core.optimize.builders"
 export function kitFor(machine: string): Kit?
     local loader: any = require
     local ok, made = pcall(loader, BUILDERS)
-    if not ok or type(made) ~= "table" or made.LAYOUT == nil then
+    if not ok or type(made) ~= "table" or made.LAYOUT == nil or made.DIGEST == nil then
         return nil
     end
 
-    return {builders = made.BY_NAME as Builders, layout = made.LAYOUT as {[string]: integer}, machine = machine}
+    return {
+        builders = made.BY_NAME as Builders,
+        layout = made.LAYOUT as {[string]: integer},
+        machine = machine,
+        runtime = made.DIGEST as integer
+    }
 end
 
 local function padded(text: string): string
     return text .. ("\0"):rep(-#text % ALIGNMENT)
 end
 
--- Each function the code `emitted` calls once: its name, and whether it answers a
--- boolean, which `graph` says.
-local function calledBy(emitted: any, graph: Graph): ({string}, {[string]: boolean})
+--- Each function the code `emitted` calls once: its name, and whether it answers a
+--- boolean, which `graph` says.
+export function calledBy(emitted: any, graph: Graph): ({string}, {[string]: boolean})
     local booleans: {[string]: boolean} = {}
     for id, name in ipairs(graph.operations) do
         if name == "RuntimeCall" then
@@ -102,6 +110,18 @@ local function calledBy(emitted: any, graph: Graph): ({string}, {[string]: boole
     return names, booleans
 end
 
+--- Where `kit`'s runtime holds each field compiled code reads.
+export function layoutOf(kit: Kit): function(string): integer
+    return function(name: string): integer
+        local offset = kit.layout[name]
+        if offset == nil then
+            error("tier 2: the runtime's layout has no " .. name, 0)
+        end
+
+        return offset as integer
+    end
+end
+
 -- Fills new pages with the code of `built` for `request`: the code's address.
 local function place(
     kit: Kit,
@@ -115,14 +135,7 @@ local function place(
         opcodes = opcodes,
         dispatch = context.DISPATCH_TABLE,
         scope = context.SERVICE_SCOPE,
-        layout = function(name: string): integer
-            local offset = kit.layout[name]
-            if offset == nil then
-                error("tier 2: the runtime's layout has no " .. name, 0)
-            end
-
-            return offset as integer
-        end,
+        layout = layoutOf(kit),
         entry = built.entry,
         resumes = built.resumes,
         failures = failures

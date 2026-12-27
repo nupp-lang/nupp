@@ -17,6 +17,7 @@
  * backend's functions keep registers by its own convention. */
 #if defined(NUPP_CORE_CATALOG_RUNTIME) && !defined(NUPP_CORE_OWNED_RUNTIME)
 #define NUPP_CORE_STITCHES
+#include "../corec/nativecode.h"
 #include "../corec/stencilcalls.h"
 #endif
 
@@ -34,7 +35,8 @@ enum codeoperation {
   CODE_STORE64,
   CODE_CALL,
   CODE_HANDLER,
-  CODE_ADD
+  CODE_ADD,
+  CODE_IMAGE
 };
 
 /* The compile requests a thread's running program has made and its compiler

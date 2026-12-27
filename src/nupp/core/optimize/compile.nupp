@@ -65,6 +65,13 @@ export function forget(refusals: Refusals, id: integer): nil
     refusals.functions[id] = nil
 end
 
+--- Notes that function `id`, called `name`, has no code because of `problem` in step
+--- `rule`.
+export function refuse(refusals: Refusals, id: integer, name: string, rule: string, problem: string): nil
+    refusals.functions[id] = {name = name, rule = rule, problem = problem}
+    refusals.rules[rule] = (refusals.rules[rule] or 0) + 1
+end
+
 --- The code of what `request` asks for, or nil where it is refused now or was
 --- before.
 export function run(refusals: Refusals, request: Request): any
@@ -95,8 +102,7 @@ export function run(refusals: Refusals, request: Request): any
     if ok then
         return answer
     end
-    refusals.functions[request.id] = {name = request.name, rule = rule, problem = tostring(answer)}
-    refusals.rules[rule] = (refusals.rules[rule] or 0) + 1
+    refuse(refusals, request.id, request.name, rule, tostring(answer))
 
     return nil
 end

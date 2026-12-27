@@ -1,0 +1,295 @@
+--[[
+What a run recorded of a program's functions, kept in a file for a later build
+(specs/todo/compiler/optimizing-tier.md, "Ahead-of-time code"). `nupp run --write-profile`
+writes it and `nupp build --profile` reads it.
+
+A function is known by its symbol and the digest of its opcodes, since its id is another
+in each build. One whose opcodes changed has no profile any more. What is read is only
+ever guessed from, and each guess is checked where it is used, so a file that is wrong
+makes code slower and never changes what it does.
+
+The file is lines of words, and the last of a function's is its symbol, which may have
+spaces:
+
+    nupp-profile 1
+    function DIGEST ENTRIES SYMBOL
+    loop INSTRUCTION COUNT
+    site INSTRUCTION REPEATS CHANGES FAILURES DIGEST SYMBOL
+
+The loops and sites after a function are its own, and a site ends with the function it
+saw called last. Instructions count from 1.
+]]
+module nupp.core.native.profiles
+
+const calls = require("nupp.runtime.stitchcalls")
+const guesses = require("nupp.core.optimize.guesses")
+const {type Site} = require("nupp.core.optimize.guesses")
+
+--- What names a function in every build that has it.
+export type Name = {
+    digest: integer,
+    symbol: string
+}
+
+--- One loop: the instruction it goes back to, and how often it did.
+export type Loop = {
+    instruction: integer,
+    count: integer
+}
+
+--- What a call saw: how many times in a row it called `callee`, how often it called
+--- another than before, and how often a guess at it was wrong.
+export type Call = {
+    instruction: integer,
+    callee: Name,
+    repeats: integer,
+    changes: integer,
+    failures: integer
+}
+
+--- What was recorded of one function.
+export type Profile = {
+    name: Name,
+    entries: integer,
+    loops: {Loop},
+    calls: {Call}
+}
+
+const HEADER = "nupp-profile 1"
+
+const INSTRUCTION_BYTES: integer = 16
+
+-- FNV-1a's numbers for 64 bits, as the runtime's (nupp.runtime.core.stitching).
+const SEED: integer = 0xcbf29ce484222325
+const PRIME: integer = 0x100000001b3
+
+-- The words of a profile ahead of its loops, and of each loop
+-- (nupp.runtime.core.profiles).
+const HEAD_WORDS: integer = 3
+const LOOP_WORDS: integer = 2
+
+-- What `calls.described` answers for each of these.
+const SYMBOL: integer = 0
+const DIGEST: integer = 1
+
+--- The digest of the opcodes of the bytecode `code`.
+export function digest(code: string): integer
+    local hash = SEED
+    for at = 1, #code, INSTRUCTION_BYTES do
+        hash = (hash ~ (code:byte(at) as integer)) * PRIME
+    end
+
+    return hash
+end
+
+-- What function `id` of this program, from 0, is known by, or nil for one that has no
+-- symbol.
+local function nameOf(id: integer): Name?
+    local symbol = calls.described(id, SYMBOL)
+    if symbol == nil then
+        return nil
+    end
+
+    return {symbol = symbol as string, digest = calls.described(id, DIGEST) as integer}
+end
+
+-- What was recorded of function `id` of this program, called `name`, or nil.
+local function recorded(id: integer, name: Name): Profile?
+    local function word(index: integer): integer?
+        return calls.profiled(id, index)
+    end
+
+    local entries, loops = word(0), word(1)
+    if entries == nil or loops == nil then
+        return nil
+    end
+    local profile: Profile = {name = name, entries = entries, loops = {}, calls = {}}
+    for index = 0, loops - 1 do
+        local first = HEAD_WORDS + index * LOOP_WORDS
+        profile.loops[index + 1] = {instruction = (word(first) or 0) + 1, count = word(first + 1) or 0}
+    end
+    local positions: {integer} = {}
+    local sites = guesses.sitesOf(word)
+    for position in pairs(sites) do
+        positions[#positions + 1] = position
+    end
+    table.sort(positions)
+    for _, position in ipairs(positions) do
+        local site = sites[position] as Site
+        -- It holds the callee's id plus one, or 0 for nothing to guess.
+        local callee = site.seen > 0 and nameOf(site.seen - 1) or nil
+        if callee ~= nil then
+            profile.calls[
+                #profile.calls + 1
+            ] = {
+                instruction = position,
+                callee = callee,
+                repeats = site.repeats,
+                changes = site.changes,
+                failures = site.failures
+            }
+        end
+    end
+
+    return profile
+end
+
+--- Records from now on what the program does: whether this runtime can.
+export function begin(): boolean
+    return calls.profile(true)
+end
+
+--- What was recorded of each function of this program since `begin`, which it ends.
+export function finish(): {Profile}
+    calls.profile(false)
+    local found: {Profile} = {}
+    local id: integer = 0
+    while calls.described(id, DIGEST) ~= nil do
+        local name = nameOf(id)
+        local profile = name ~= nil and recorded(id, name) or nil
+        if profile ~= nil then
+            found[#found + 1] = profile
+        end
+        id += 1
+    end
+
+    return found
+end
+
+--- The text of the file that holds `found`.
+export function encode(found: {Profile}): string
+    local lines: {string} = {HEADER}
+    for _, profile in ipairs(found) do
+        lines[#lines + 1] = ("function %x %d %s"):format(profile.name.digest, profile.entries, profile.name.symbol)
+        for _, loop in ipairs(profile.loops) do
+            lines[#lines + 1] = ("loop %d %d"):format(loop.instruction, loop.count)
+        end
+        for _, call in ipairs(profile.calls) do
+            lines[
+                #lines + 1
+            ] = (
+                "site %d %d %d %d %x %s"
+            ):format(
+                call.instruction,
+                call.repeats,
+                call.changes,
+                call.failures,
+                call.callee.digest,
+                call.callee.symbol
+            )
+        end
+    end
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+-- The number the decimal digits `text` are.
+local function number(text: string?): integer
+    return math.tointeger(tonumber(text or "")) or 0
+end
+
+-- The digest the hexadecimal digits `text` are, all 64 bits of it.
+local function hexadecimal(text: string?): integer
+    local value: integer = 0
+    for digit in (text or ""):gmatch("%x") do
+        value = value << 4 | number(tostring(tonumber(digit, 16)))
+    end
+
+    return value
+end
+
+--- What the file whose text is `text` holds.
+--- @raises string when it is no profile
+export function decode(text: string): {Profile}
+    local found: {Profile} = {}
+    local first = true
+    local at: integer = 0
+    for line in text:gmatch("([^\r\n]*)\r?\n") do
+        at += 1
+        local current = found[#found]
+        local kind, rest = line:match("^(%a+) (.*)$")
+        if first then
+            if line ~= HEADER then
+                error("not a profile of this version of nupp", 0)
+            end
+            first = false
+        elseif kind == "function" then
+            local digits, entries, symbol = (rest as string):match("^(%x+) (%d+) (.*)$")
+            if digits == nil then
+                error(("line %d of the profile is not one of its own"):format(at), 0)
+            end
+            found[
+                #found + 1
+            ] = {
+                name = {digest = hexadecimal(digits), symbol = symbol or ""},
+                entries = number(entries),
+                loops = {},
+                calls = {}
+            }
+        elseif kind == "loop" and current ~= nil then
+            local instruction, count = (rest as string):match("^(%d+) (%d+)$")
+            current.loops[#current.loops + 1] = {instruction = number(instruction), count = number(count)}
+        elseif kind == "site" and current ~= nil then
+            local pattern = "^(%d+) (%d+) (%d+) (%d+) (%x+) (.*)$"
+            local instruction, repeats, changes, failures, digits, symbol = (rest as string):match(pattern)
+            current.calls[
+                #current.calls + 1
+            ] = {
+                instruction = number(instruction),
+                callee = {digest = hexadecimal(digits), symbol = symbol or ""},
+                repeats = number(repeats),
+                changes = number(changes),
+                failures = number(failures)
+            }
+        else
+            error(("line %d of the profile is not one of its own"):format(at), 0)
+        end
+    end
+    if first then
+        error("the profile is empty", 0)
+    end
+
+    return found
+end
+
+--- What to guess at each function of a build: by its id from 1, the id, from 1, of the
+--- function to expect at each instruction that calls one.
+export type Guesses = {[integer]: {[integer]: integer}}
+
+local function key(name: Name): string
+    return ("%x %s"):format(name.digest, name.symbol)
+end
+
+--- What `found` says to guess in a build whose functions are `names`, by id from 1. A
+--- function the profile does not know as it is now has nothing, and neither does a call
+--- of one.
+export function guessed(found: {Profile}, names: {Name}): Guesses
+    local ids: {[string]: integer} = {}
+    for id, name in ipairs(names) do
+        -- Of two with one name, neither can be told from the other.
+        ids[key(name)] = ids[key(name)] == nil and id or 0
+    end
+    local out: Guesses = {}
+    for _, profile in ipairs(found) do
+        local id = ids[key(profile.name)] or 0
+        if id > 0 then
+            local expected: {[integer]: integer} = {}
+            for _, call in ipairs(profile.calls) do
+                local callee = ids[key(call.callee)] or 0
+                local guess = guesses.guessAt({
+                    seen = callee,
+                    repeats = call.repeats,
+                    changes = call.changes,
+                    failures = call.failures,
+                    counted = 0
+                })
+                if guess ~= nil then
+                    expected[call.instruction] = guess
+                end
+            end
+            out[id] = expected
+        end
+    end
+
+    return out
+end

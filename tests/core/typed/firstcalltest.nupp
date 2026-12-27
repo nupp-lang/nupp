@@ -11,18 +11,10 @@ local coretarget: any = loader("nupp.compiler.vm.coretarget")
 local legacy: any = loader("tests.helpers.legacymetatables")
 local writer: any = loader("nupp.compiler.vm.coreartifact")
 local native: any = loader("nupp.core.native.section")
-local tables: any = loader("nupp.core.stencils.tables")
 local perf: any = loader("nupp.core.stitch.perf")
-local program: any = loader("nupp.core.stitch.program")
 local service: any = loader("nupp.core.stitch.service")
-local stitch: any = loader("nupp.core.stitch")
 local calls: any = loader("nupp.runtime.stitchcalls")
 local system: any = loader("nupp.runtime.system")
-
-cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
-
--- nupp_core_code's operation that answers the word at an address.
-const LOAD = 7
 
 const JIT = "NUPP_CORE_JIT"
 const PERF = "NUPP_CORE_PERF"
@@ -603,160 +595,6 @@ function M.perfReadsEachStitchedFunction(): nil
     test.eq(records, count)
 end
 
--- An address no code is at, for the name `number` of the runtime's.
-local function stand(number: integer): integer
-    return 0x5a5a00000000 + number * 0x10000
-end
-
--- What reads a native code section with code for the function the stitcher is
--- called for, which this machine's stencils make once it is. `change` alters
--- the function's entry and `spoil` the section's bytes.
-local function sectionFor(change: (function(any): nil)?, spoil: (function(string): string)?): any
-    local bytes: string? = nil
-
-    local function word(at: integer): integer
-        return nupp_core_code(LOAD, at, 8) as integer
-    end
-
-    local function build(): string
-        local from, count = calls.request(0) as integer, calls.request(1) as integer
-        local source = program.read(from, count, calls.request(2), calls.request(3), word)
-        program.leave(source, function(): boolean
-            return false
-        end)
-        local names: {string} = {}
-        local machine = system.architecture == "x86_64" and "x64" or "arm64"
-        local made = stitch.stitch(tables.of(machine), source, function(name: string): integer
-            names[#names + 1] = name
-            return stand(#names)
-        end)
-        local relocations: {any} = {}
-        local code = made.code as string
-        for at = 0, #code - 8 do
-            for number, name in ipairs(names) do
-                if little(code, at, 8) == stand(number) then
-                    relocations[#relocations + 1] = {offset = at, kind = "abs64", to = name, addend = 0}
-                end
-            end
-        end
-        test.eq(#relocations, #names, "each function is named once")
-        local entries: {any} = {}
-        local positions: {any} = {}
-        for index, position in ipairs(made.positions) do
-            entries[index] = position.entry and position.offset
-            positions[index] = {offset = position.offset, instruction = index}
-        end
-        local entry = {
-            identity = {digest = calls.request(8) or "", symbol = calls.request(9) or ""},
-            body = native.body(
-                function(offset: integer): integer
-                    return word(from + offset)
-                end,
-                count,
-                calls.request(2),
-                calls.request(3)
-            ),
-            entries = entries,
-            code = code,
-            relocations = relocations,
-            positions = positions,
-            safepoints = {},
-            bodies = {},
-            types = {}
-        }
-        if change ~= nil then
-            change(entry)
-        end
-        local encoded = native.encode(service.target(), {entry})
-
-        return spoil ~= nil and spoil(encoded) or encoded
-    end
-
-    return function(offset: integer): integer
-        if bytes == nil then
-            bytes = build()
-        end
-
-        return little(bytes as string, offset, 8)
-    end
-end
-
--- How many functions took their code from the section `reader` reads, why each
--- other was refused, and how many were stitched, for one call of a function
--- that was stitched before. Nil when this runtime runs no stitched code.
-local function entering(reader: any): (integer?, {string}, integer)
-    allow("1")
-    if not service.start() then
-        allow("0")
-        return nil, {}, 0
-    end
-    local fn = run(STRAIGHT)
-    local expected = fn(5, 3)
-    -- Setting a breakpoint has the function stitched again on its next call.
-    assert(
-        service.setBreakpoint(fn, 1, function(): nil
-        end)
-    )
-    service.clearBreakpoint(fn, 1)
-    service.start(nil, reader)
-    local before = service.report()
-    local loaded, passed, stitched = before.loaded, #before.passed, before.stitched
-    local ok, answer = pcall(fn, 5, 3)
-    service.stop()
-    assert(ok, answer)
-    test.eq(answer, expected, "the function answers as it did")
-    local after = service.report()
-
-    return after.loaded - loaded, table.move(after.passed, passed + 1, #after.passed, 1, {}), after.stitched - stitched
-end
-
-function M.aFunctionRunsTheCodeOfItsNativeCodeSection(): nil
-    local loaded, passed, stitched = entering(sectionFor())
-    if loaded == nil then
-        test.suite.skip("this runtime runs no stitched code")
-        return
-    end
-    test.eq(table.concat(passed, "; "), "")
-    test.eq(loaded, 1)
-    test.eq(stitched, 0)
-end
-
-function M.codeForAnotherBuildIsNotEntered(): nil
-    local function other(change: (function(any): nil)?, spoil: (function(string): string)?, why: string?): nil
-        local loaded, passed, stitched = entering(sectionFor(change, spoil))
-        if loaded == nil then
-            return
-        end
-        test.eq(loaded, 0, "its code is not entered")
-        test.eq(stitched, 1, "and the function is stitched")
-        test.eq(#passed, why == nil and 0 or 1)
-        assert(why == nil or (passed[1] as string):find(why as string, 1, true), passed[1])
-    end
-
-    -- The words of the header after the target's name.
-    const BACKEND_AT = 4 * 8
-    other(nil, function(bytes: string): string
-        return bytes:sub(1, BACKEND_AT) .. "\xff" .. bytes:sub(BACKEND_AT + 2)
-    end)
-    other(function(entry: any): nil
-        entry.identity = {digest = entry.identity.digest, symbol = entry.identity.symbol .. "?"}
-    end)
-    other(
-        function(entry: any): nil
-            entry.body = entry.body + 1
-        end,
-        nil,
-        "another body"
-    )
-    other(
-        function(entry: any): nil
-            entry.bodies = {{identity = entry.identity, body = entry.body}}
-        end,
-        nil,
-        "another body"
-    )
-end
-
 -- What `source` answers once its chunk carries `section`, or why `load`
 -- refuses it.
 local function carrying(source: string, section: string): (any, string?)
@@ -775,15 +613,12 @@ end
 
 function M.aLoadedChunksNativeCodeIsCheckedAndNeverRun(): nil
     const SOURCE = "local function one(): integer return 1 end\nreturn one()"
-    local section = native.encode({name = "any", runtime = "any"}, {})
-    allow("1")
-    service.start()
-    local loaded = service.report().loaded
+    local section = native.encode(native.assemble({machine = system.architecture, runtime = 1}, {}, 0))
+    local before = calls.request(10)
     local answer, problem = carrying(SOURCE, section)
-    service.stop()
     test.eq(problem, nil)
     test.eq(answer, 1)
-    test.eq(service.report().loaded, loaded)
+    test.eq(calls.request(10), before)
     _, problem = carrying(SOURCE, "\0" .. section:sub(2))
     assert(problem ~= nil, "a section must start with its magic")
 end

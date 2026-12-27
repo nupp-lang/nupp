@@ -227,6 +227,18 @@ local function run(options: any): integer
     if directory == nil then
         return require("nupp.tools.cli.error").forCommand("build")(tostring(rootProblem))
     end
+    if values.profile ~= nil then
+        local text, problem = require("nupp.compiler.fs").readFile(values.profile)
+        local ok, why = text ~= nil, problem
+        if text ~= nil then
+            ok, why = pcall(require("nupp.core.native.release").useProfile, text)
+        end
+        if not ok then
+            return require("nupp.tools.cli.error").forCommand("build")("cannot read --profile: " .. tostring(why))
+        end
+        -- Only typed functions are compiled ahead of time.
+        require("nupp.compiler.vm.coregraphexecutable").useTyped(true)
+    end
     -- Under --json the diagnostics belong in the document rather than on stderr as they
     -- are found.
     local diagnostics: {any} = {}
@@ -324,6 +336,10 @@ local record Build
     --- Strip these builtins, comma-separated; reaching one fails the build.
     @cli(value = "NAMES")
     without: string?
+
+    --- Compile ahead of time, guessing from what `nupp run --write-profile` wrote.
+    @cli(value = "FILE")
+    profile: string?
 
     --- When to report progress and timing.
     @cli(

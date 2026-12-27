@@ -331,8 +331,8 @@ profiles recorded on earlier runs, on devices where code generated at run
 time is restricted. Its
 guards exit to the interpreter or to stencils. Exits run existing code and
 generate none, so profile-guided AOT works on consoles. AOT code is stored
-in the image's native code section, keyed by function identity and backend
-version, and loaded and entered like code compiled at run time.
+in the image's native code section, by function id and for one runtime and
+backend version, and entered like code compiled at run time.
 
 #### Comptime
 

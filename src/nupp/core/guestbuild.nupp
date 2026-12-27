@@ -850,11 +850,16 @@ local function catalogRuntime(): any
     return catalogInputs(units)
 end
 
--- The runtime artifact inputs that can travel without the checked trees.
+-- The runtime artifact inputs that can travel without the checked trees: `code` is
+-- which runtime code compiled ahead of time must be for.
 export function catalogRuntimeFacts(units: any): any
     local input = catalogInputs(units)
 
-    return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
+    return {
+        facts = writer.catalogFacts(input.scopes),
+        raises = input.raises,
+        code = declarations.digestAt(assert(os.getenv("NUPP_COMPILER_ROOT")))
+    }
 end
 
 local function runtime(mode: string, cacheDirectory: string?, audited: boolean, aot: boolean?): any
@@ -3197,7 +3202,7 @@ export function projectGuest(
         local held = coretarget.layout(target)
         if held ~= nil and type(held.facts) == "table" and type(held.raises) == "table" then
             progress("project bundle: reused installed runtime layout\n")
-            return {executable = compiled, facts = held.facts, raises = held.raises, chunks = {}}
+            return {executable = compiled, facts = held.facts, code = held.code, raises = held.raises, chunks = {}}
         end
         local normal = catalogRuntime()
         return {executable = compiled, scopes = normal.scopes, raises = normal.raises, chunks = {}}
@@ -3280,7 +3285,14 @@ export function guest(
         local held = bytes and require("nupp.compiler.project.nativeplaincodec").decode(bytes)
             or coretarget.layout(target)
         held = held and type(held.facts) == "table" and type(held.raises) == "table" and held or catalogRuntime()
-        return {executable = cached, scopes = held.scopes, facts = held.facts, raises = held.raises, chunks = {}}
+        return {
+            executable = cached,
+            scopes = held.scopes,
+            facts = held.facts,
+            code = held.code,
+            raises = held.raises,
+            chunks = {}
+        }
     end
     -- Its chunks compile before the runtime's selection, as its program
     -- does: a chunk checked after the runtime's session is refused.

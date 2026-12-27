@@ -40,6 +40,7 @@ const FREE: uint64 = 3ULL
 const REQUEST: uint64 = 4ULL
 const FORGET: uint64 = 6ULL
 const HANDLER: uint64 = 11ULL
+const IMAGE: uint64 = 13ULL
 
 -- A held record's `bytes`: it has an owner and no pages yet.
 const HELD: uint64 = 1ULL
@@ -340,6 +341,13 @@ end
 --- interpreter's own handler of each opcode. 0 when this runtime runs none.
 export function stitchingHandler(site: uint64): uint64
     return nupp_core_code(HANDLER, native.pointer(0ULL), site)
+end
+
+--- Runs the code of the native code section at `section`: the address of its pages,
+--- which begin as any of compiled code, or 0 when it is for another runtime. It
+--- needs no JIT, since the program's image carries it.
+export function runImage(section: uint64): uint64
+    return nupp_core_code(IMAGE, native.pointer(section), 0ULL)
 end
 
 --- Makes the pages of code at `at` executable and no longer writable: 1, or 0 when

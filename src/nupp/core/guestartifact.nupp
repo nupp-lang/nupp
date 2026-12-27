@@ -171,7 +171,8 @@ export function checkCatalogFacts(facts: any): nil
     validate(nil, false, DEFAULT_TARGET, facts)
 end
 
--- The executable artifact (coreartifact.encode), once `scopes` agree with it.
+-- The executable artifact (coreartifact.encode), once `scopes` agree with it, with the
+-- native code section `compiled` where there is one.
 export function encode(
     code: any,
     scopes: any,
@@ -179,11 +180,12 @@ export function encode(
     codeBytes: integer,
     raises: {any}?,
     target: string?,
-    facts: any?
+    facts: any?,
+    compiled: string?
 ): any
     validate(scopes, false, target or DEFAULT_TARGET, facts)
 
-    return writer.encode(code, dispatch, codeBytes, raises)
+    return writer.encode(code, dispatch, codeBytes, raises, compiled)
 end
 
 -- A binary chunk (coreartifact.chunk), once `scopes` agree with it.

@@ -961,6 +961,74 @@ static int jitallowed (void) {
   return setting && !strcmp(setting, "1");
 }
 
+#ifdef NUPP_CORE_STITCHES
+
+/* Whether NUPP_CORE_JIT=deny asks that no page be mapped executable, not even
+ * for the image's own code, as systems that allow none would have it. */
+static int mappingdenied (void) {
+  const char *setting = getenv("NUPP_CORE_JIT");
+
+  return setting && !strcmp(setting, "deny");
+}
+
+/* CODE_IMAGE: runs the code of the native code section at `section`, which
+ * the program's image carries: the program's own where it is linked in, or
+ * else a copy. Answers where the code is, or 0. */
+static uint64_t imagecode (const void *section) {
+  size_t page;
+  size_t bytes = section ? nuppnativebytes(section) : 0;
+
+  if (!bytes) {
+    return 0;
+  }
+
+  const void *linked = nuppnativelinkedcode(section);
+
+  if (linked) {
+    return (uint64_t)(uintptr_t)linked;
+  }
+
+  if (mappingdenied() || bytes > REGION || pagesize(&page)) {
+    return 0;
+  }
+
+  size_t mapped = (bytes + page - 1) & ~(page - 1);
+  unsigned char *pages = mapregion(mapped);
+
+  if (!pages) {
+    return 0;
+  }
+
+  nuppnativecopy(section, pages);
+
+  if (keepcodepages(pages, mapped)) {
+    unmap_region(pages, mapped);
+
+    return 0;
+  }
+
+  sealcodepages(pages, mapped);
+
+  if (sealcode(pages, mapped)) {
+    dropcodepages(pages, mapped);
+    unmap_region(pages, mapped);
+
+    return 0;
+  }
+
+  return (uint64_t)(uintptr_t)pages;
+}
+
+#endif
+
+/* Whether `operation` is done without the JIT: running the code the program's
+ * image carries, which is no more compiled at run time than the bundle's own,
+ * finding the handlers that go into it, and unmapping it. */
+static int aheadoftime (uint64_t operation) {
+  return operation == CODE_IMAGE || operation == CODE_HANDLER ||
+         operation == CODE_FREE;
+}
+
 /** Publishes code compiled at run time (partial-evaluation compiler,
  * Decision 12): CODE_MAP maps `bytes` of zeroed writable pages and answers
  * their address; CODE_PROTECT makes the pages at `code` executable and no
@@ -995,16 +1063,33 @@ static int jitallowed (void) {
  * to copy the rest of the `bytes` to, which must lie wholly in one mapping
  * CODE_PROTECT sealed. The pages it lands in are writable and not executable
  * until this answers 1, so only the thread that runs their code may add to
- * them. */
+ * them.
+ *
+ * CODE_IMAGE maps the code of the native code section at `code`
+ * (native/corec/nativecode.h) and answers its address, or 0 when this runtime
+ * cannot run it. It, CODE_HANDLER and CODE_FREE are done without the JIT
+ * too. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
 uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
   size_t page;
 
-  if (!jitallowed()) {
+  if (!aheadoftime(operation) && !jitallowed()) {
     return 0;
   }
+
+#ifdef NUPP_CORE_STITCHES
+
+  if (operation == CODE_IMAGE) {
+    return imagecode(code);
+  }
+
+  if (operation == CODE_FREE && nuppnativeislinked(code)) {
+    return 1;
+  }
+
+#endif
 
   if (operation == CODE_ADD) {
     return addcode(code, bytes);

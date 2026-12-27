@@ -17,7 +17,9 @@ local record stitchcalls
     --- function, and 6 for the newest pages of stitched code, or 0. For a function
     --- that turned hot, 7 asks for the index of the loop header it is wanted from,
     --- or 0 for its typed entry, 8 for the address of its profile, or 0, and 9 for
-    --- its id.
+    --- its id. 11 asks for the address of its lines, a word for each instruction, or 0.
+    --- 10 asks, at any time, how many functions have the code the program's
+    --- image carries for them.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an
@@ -35,10 +37,15 @@ local record stitchcalls
     --- false, and changes nothing, where the runtime cannot.
     profile: function(on: boolean): boolean
 
-    --- Word `index`, from zero, of what was recorded of the function `fn`: how
-    --- often it was entered, how many loops and how many sites it has, then two
-    --- words for each loop and five for each site. Nil past the last, or when
-    --- nothing was. With nil for `fn`, of the function the running call is for.
+    --- What function `id` of the program, from zero, is known by in another build of
+    --- it: its symbol for `part` 0, or nil for one without, and the digest of its
+    --- opcodes for 1. Nil past the last function.
+    described: function(id: integer, part: integer): any
+
+    --- Word `index`, from zero, of what was recorded of the function `fn`, or its id:
+    --- how often it was entered, how many loops and how many sites it has, then two
+    --- words for each loop and five for each site. Nil past the last, or when nothing
+    --- was. With nil for `fn`, of the function the running call is for.
     profiled: function(fn: any, index: integer): integer?
 
     --- Makes `ask` the function the runtime calls for each function that turns hot

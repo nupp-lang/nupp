@@ -1,0 +1,151 @@
+--[[
+One function's code, made ahead of time (specs/todo/compiler/optimizing-tier.md,
+"Ahead-of-time code"). Tier 2 compiles it with its types as the only facts, so it
+guesses nothing and has no guard, unless a profile says what to expect. It holds no
+address: the same bytes run wherever they are put (nupp.core.native.section).
+]]
+module nupp.core.native.compile
+
+const compile = require("nupp.core.optimize.compile")
+const entries = require("nupp.core.optimize.entries")
+const flatverify = require("nupp.compiler.vm.graphflatverify")
+const lower = require("nupp.core.optimize.lower")
+const program = require("nupp.core.stitch.program")
+const publish = require("nupp.core.optimize.publish")
+const source = require("nupp.core.optimize.source")
+local context = require("nupp.runtime.core.context")
+local graphstage = require("nupp.compiler.pe.graphstage")
+const {type Refusals} = require("nupp.core.optimize.compile")
+const {type Result} = require("nupp.core.optimize.construct")
+const {type Kit} = require("nupp.core.optimize.publish")
+
+--- A function of the runtime's that code calls, and whether it answers a boolean.
+export type Call = {
+    name: string,
+    boolean: boolean
+}
+
+--- A function's code. It is plain data, so it can be kept from one build to the next.
+export type Compiled = {
+    --- How many instructions the function has, and by instruction from 1, how far into
+    --- the code it can be entered there.
+    instructions: integer,
+    entries: {[integer]: integer},
+
+    --- The way in and out, and what it goes to, which the backend puts in place
+    --- (nupp.compiler.backend.backend's `Code`) in `bytes` bytes.
+    prologue: string,
+    body: any,
+    bytes: integer,
+    calls: {Call},
+
+    --- Whether it guesses. The interpreter goes on where a guess is wrong.
+    guarded: boolean
+}
+
+const WORD_BYTES: integer = program.WORD_BYTES
+const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
+const BYTE_BITS: integer = 8
+
+-- The bytes of a word where instructions are words.
+const HALF: integer = 4
+
+-- Where code is that holds no address: each address it is given is a distance from
+-- the function's first instruction.
+const NOWHERE: integer = 0
+
+-- What a frame's windows are found by.
+const INTEGERS = "nupp.runtime.core.frames.Frame.integers"
+
+const FLOATS = "nupp.runtime.core.frames.Frame.floats"
+
+-- The word at `index`, from zero, of `text`.
+local function wordAt(text: string, index: integer): integer
+    local word: integer = 0
+    for at = (index + 1) * WORD_BYTES, index * WORD_BYTES + 1, -1 do
+        word = word << BYTE_BITS | (text:byte(at) as integer)
+    end
+
+    return word
+end
+
+-- The code of the graph `built`, whose function's opcodes are `opcodes`.
+local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolean): Compiled
+    local where: lower.Place = {
+        opcodes = opcodes,
+        dispatch = context.DISPATCH_TABLE,
+        scope = context.SERVICE_SCOPE,
+        layout = publish.layoutOf(kit),
+        entry = built.entry,
+        resumes = built.resumes
+    }
+    local graph = lower.run(built.graph, where)
+    flatverify.verify(graph)
+    local body: any = graphstage.emit(flatverify.nested(graph, "handler"), {
+        machine = kit.machine,
+        dispatch = context.DISPATCH_TABLE,
+        check = true
+    })
+    local way = entries.of(kit.machine, NOWHERE, lower.entriesOf(where), body.frameBytes as integer, {
+        integers = where.layout(INTEGERS),
+        floats = where.layout(FLOATS)
+    })
+    local names, booleans = publish.calledBy(body, graph)
+    local calls: {Call} = {}
+    for index, name in ipairs(names) do
+        calls[index] = {name = name, boolean = booleans[name] == true}
+    end
+    local offsets: {[integer]: integer} = {}
+    for byte, offset in pairs(way.offsets) do
+        offsets[byte // INSTRUCTION_BYTES + 1] = offset
+    end
+
+    return {
+        instructions = #opcodes,
+        entries = offsets,
+        prologue = way.bytes,
+        body = body,
+        bytes = body.bytes ~= nil and #(body.bytes as string) or #(body.words as {integer}) * HALF,
+        calls = calls,
+        guarded = guarded
+    }
+end
+
+--- The code of function `id`, called `name`, whose bytecode is `code`: nil where
+--- `refusals` then says why there is none. `expected` has the function, by its id from
+--- 1, that a profile expects each of its instructions to call.
+export function run(
+    refusals: Refusals,
+    kit: Kit,
+    id: integer,
+    name: string,
+    code: string,
+    expected: {[integer]: integer}?
+): Compiled?
+    local ok, instructions, opcodes = pcall(source.read, #code // INSTRUCTION_BYTES, function(index: integer): integer
+        return wordAt(code, index)
+    end)
+    if not ok then
+        compile.refuse(refusals, id, name, "read", tostring(instructions))
+        return nil
+    end
+
+    local guarded = false
+
+    return compile.run(refusals, {
+        id = id,
+        name = name,
+        instructions = instructions,
+        builders = kit.builders,
+        flowOf = source.flowOf,
+        assumed = expected ~= nil and function(position: integer): integer?
+            local guess = expected[position]
+            guarded = guarded or guess ~= nil
+
+            return guess
+        end or nil,
+        emit = function(built: Result, _: any): any
+            return emit(kit, opcodes, built, guarded)
+        end
+    }) as Compiled?
+end

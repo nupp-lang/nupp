@@ -846,6 +846,15 @@ export function buildersFor(sources: Sources, only: {[string]: boolean}?): strin
     return builderModule(step(declared, all), all, sources.runtime or {}, only)
 end
 
+--- The digest of the builders written under `root` (`write`), which names the runtime
+--- its sources make to code compiled ahead of time: 0 where they are not written.
+--- @raises string when the builders there have none
+export function digestAt(root: string): integer
+    local text = fs.readFile(fs.join(root, BUILDERS_PATH))
+
+    return text ~= nil and builders.digestIn(text) or 0
+end
+
 --- Generates every output from `sources`: each output's path from the
 --- repository root, and its text. With `only`, just the outputs at those paths.
 --- @raises string when the declarations, the list and the handlers disagree
