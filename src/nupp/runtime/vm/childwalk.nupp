@@ -2,6 +2,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const objecttable = require("nupp.runtime.vm.objecttable")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- A cursor borrows one unchanged object and its backing until exhausted.
 -- Zero-initialize it before walking. Values include scalar and nil slots.
@@ -53,9 +54,9 @@ end
 
 -- A thread's values, then its frame words chunk by chunk, which are root
 -- candidates (see `candidate`), as a frame word may be raw or stale: phase
--- 1 + k walks the stack's chunk k (see heap.STACK_CHUNK) from its base to
+-- 1 + k walks the stack's chunk k (see datastacks.STACK_CHUNK) from its base to
 -- its cursor. A stack has few chunks, each twice its predecessor or more.
--- Its values data stacks (heap.VALUE_STACKS) follow, a phase each, from base
+-- Its values data stacks (datastacks.VALUE_STACKS) follow, a phase each, from base
 -- to cursor.
 local function threadNext(body: voidptr, cursor: Cursor*): uint64
     @unsafe do
@@ -73,7 +74,7 @@ local function threadNext(body: voidptr, cursor: Cursor*): uint64
             local chunk = first
             local k: uint64 = 1ULL
             while chunk ~= 0ULL and k < cursor.phase do
-                chunk = heap.chunkAbove(chunk)
+                chunk = datastacks.chunkAbove(chunk)
                 k = k + 1ULL
             end
             if chunk == 0ULL then
@@ -91,10 +92,10 @@ local function threadNext(body: voidptr, cursor: Cursor*): uint64
         end
         -- Phase `past` is the first with no chunk, so the first data stack's.
         local data = native.load64(body, native.fieldOffset<heap.ThreadBody>("datastacks"))
-        while data ~= 0ULL and cursor.phase - past < heap.VALUE_STACKS do
-            local stack = native.pointer(data + (cursor.phase - past) * heap.DATA_STACK_BYTES)
-            local base = native.load64(stack, heap.DATA_BASE)
-            local top = native.load64(stack, heap.DATA_CURSOR)
+        while data ~= 0ULL and cursor.phase - past < datastacks.VALUE_STACKS do
+            local stack = native.pointer(data + (cursor.phase - past) * datastacks.DATA_STACK_BYTES)
+            local base = native.load64(stack, datastacks.DATA_BASE)
+            local top = native.load64(stack, datastacks.DATA_CURSOR)
             if base ~= 0ULL and top > base and childRun(base, (top - base) // 8ULL, cursor) ~= 0ULL then
                 return 1ULL
             end

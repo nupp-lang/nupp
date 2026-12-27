@@ -10,6 +10,7 @@ clears its marks too. A capture that fails gives them back with `restore`.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 
 const WORD_BYTES: uint64 = 8ULL
@@ -24,6 +25,80 @@ const CARD_SPAN: uint64 = 512ULL
 --- Whether the stores into `h` mark cards.
 export function on(h: heap.Heap*): boolean
     return @unsafe(h.marking as uint64) & heap.MARKING_CARDS ~= 0ULL
+end
+
+--- Turns snapshot identity on for the heap whose stable identity is `owner`:
+--- every chunk gets its reuse counts and every large object a serial. Off,
+--- the allocator pays nothing for it.
+export function enableIdentity(h: heap.Heap*, borrows a: arena.Arena*, owner: uint64): nil
+    @unsafe do
+        local existing = h.identity
+        if existing ~= nil then
+            return
+        end
+        local raw = arena.alloc(a, native.sizeOf<heap.Identity>(), native.alignmentOf<heap.Identity>())
+        if raw == nil then
+            error("heap: the arena is full")
+        end
+        local serials = heap.zeroWords(a)
+        local i: uint64 = 0
+        while i < h.chunks.count do
+            heap.mapCounts(native.pointer(heap.wordAt(h.chunks, i)) as heap.ChunkHeader*)
+            i = i + 1
+        end
+        i = 0
+        while i < h.large.count do
+            heap.wordsPush(serials, i + 1ULL)
+            i = i + 1
+        end
+        local identity = raw as heap.Identity*
+        identity.heap = owner
+        identity.epoch = 0ULL
+        identity.largeSerial = h.large.count
+        identity.largeSerials = serials
+        h.identity = identity
+    end
+end
+
+--- Has the stores into `h` mark snapshot cards, or stops them. Every chunk gets its
+--- cards first, so a refused mapping leaves them off. The objects changed before
+--- this have no marks, so the next capture is a full one.
+export function trackStores(h: heap.Heap*, borrows a: arena.Arena*, tracks: boolean): nil
+    @unsafe do
+        if not tracks then
+            h.marking = (h.marking as uint64) & ~heap.MARKING_CARDS
+            return
+        end
+        if h.identity == nil then
+            error("heap: snapshot cards need snapshot identity")
+        end
+        if h.tracking == nil then
+            local raw = arena.alloc(a, native.sizeOf<heap.Tracking>(), native.alignmentOf<heap.Tracking>())
+            if raw == nil then
+                error("heap: the arena is full")
+            end
+            local made = raw as heap.Tracking*
+            made.blocks = heap.zeroWords(a)
+            made.freed = heap.zeroWords(a)
+            made.taken = heap.zeroWords(a)
+            made.exposed = heap.zeroWords(a)
+            made.cursor = 0ULL
+            made.limit = 0ULL
+            h.tracking = made
+        end
+        local tracking = h.tracking as heap.Tracking*
+        local i: uint64 = 0
+        while i < h.chunks.count do
+            heap.mapCards(tracking, native.pointer(heap.wordAt(h.chunks, i)) as heap.ChunkHeader*)
+            i = i + 1
+        end
+        if (h.marking as uint64) & heap.MARKING_CARDS == 0ULL then
+            tracking.full = 1ULL
+            tracking.freed.count = 0ULL
+            heap.wordsreserve(tracking.freed, (h.liveCount + 1ULL) * 2ULL)
+        end
+        h.marking = (h.marking as uint64) | heap.MARKING_CARDS
+    end
 end
 
 local function push(h: heap.Heap*, out: heap.Words*, o: heap.Header*): nil

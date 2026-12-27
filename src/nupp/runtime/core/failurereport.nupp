@@ -28,6 +28,7 @@ const debugrows = require("nupp.runtime.core.debugrows")
 const framedbacking = require("nupp.runtime.core.framedbacking")
 const storagelayout = require("nupp.runtime.core.storagelayout")
 const hostreports = require("nupp.runtime.core.hostreports")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- "NUPPFAIL" as a little-endian byte word, and the format's version.
 export const REPORT_MAGIC: uint64 = 0x4c4941465050554eULL
@@ -413,7 +414,7 @@ local function onstack(w: Writer*, value: uint64): boolean
         end
         local address = value & values.PAYLOAD
         local which: uint64 = 0ULL
-        while which < heap.VALUE_STACKS do
+        while which < datastacks.VALUE_STACKS do
             local stack = native.pointer(w.data + which * native.sizeOf<frames.DataStack>())
             local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
             local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))

@@ -19,7 +19,7 @@ const LARGE_BYTES: uint64 = 65536
 local function tracked(borrows a: arena.Arena*): heap.Heap* borrows (a)
     @unsafe do
         local h = heap.create(a)
-        heap.enableIdentity(h, a, 1ULL)
+        cards.enableIdentity(h, a, 1ULL)
 
         return h
     end
@@ -79,7 +79,7 @@ export function stores(): uint64
             local h = tracked(a)
             local mark = collector.scopeOpen(h)
             local out = heap.zeroWords(a)
-            heap.trackStores(h, a, true)
+            cards.trackStores(h, a, true)
             local written = small(h)
             -- Two cards on, so that the first cell's never covers it.
             local quiet: uint64 = 0ULL
@@ -94,9 +94,9 @@ export function stores(): uint64
             collector.barrier(h, headerAt(written), values.NIL)
             local _ = cards.take(h, out)
             answer = answer | bit(names(h, out, written), 3ULL) | bit(not names(h, out, quiet), 4ULL)
-            heap.trackStores(h, a, false)
+            cards.trackStores(h, a, false)
             collector.barrier(h, headerAt(written), values.NIL)
-            heap.trackStores(h, a, true)
+            cards.trackStores(h, a, true)
             out.count = 0ULL
             answer = answer | bit(cards.take(h, out) and out.count == 0ULL, 5ULL)
             collector.scopeClose(h, mark)
@@ -121,7 +121,7 @@ export function givenBack(): uint64
             local one = small(h)
             local wide = native.address(collector.allocate(h, heap.KIND_STR, LARGE_BYTES) as voidptr)
             collector.scopePush(h, values.TAG_OBJ | wide)
-            heap.trackStores(h, a, true)
+            cards.trackStores(h, a, true)
             local _ = cards.take(h, first)
             first.count = 0ULL
             collector.barrier(h, headerAt(one), values.NIL)
@@ -154,7 +154,7 @@ export function collected(): uint64
             local mark = collector.scopeOpen(h)
             local out = heap.zeroWords(a)
             local kept = small(h)
-            heap.trackStores(h, a, true)
+            cards.trackStores(h, a, true)
             local _ = cards.take(h, out)
             out.count = 0ULL
             collector.barrier(h, headerAt(kept), values.NIL)
@@ -229,7 +229,7 @@ export function ranges(): uint64
             local h = tracked(a)
             local mark = collector.scopeOpen(h)
             local out = heap.zeroWords(a)
-            heap.trackStores(h, a, true)
+            cards.trackStores(h, a, true)
             const BYTES: uint64 = 100000ULL
             local buffer = corestorage.newstorage(h, corestorage.UINT8, BYTES)
             collector.scopePush(h, values.TAG_OBJ | buffer)
@@ -241,9 +241,9 @@ export function ranges(): uint64
             answer = answer | bit(rangesAre(h, out, buffer, 2ULL, 4096ULL, 8192ULL, 98304ULL, 1696ULL), 2ULL)
             storagepages.restore(h, buffer, heap.identityOf(h, headerAt(buffer)), 98304ULL, 1696ULL)
             answer = answer | bit(rangesAre(h, out, buffer, 1ULL, 98304ULL, 1696ULL, 0ULL, 0ULL), 3ULL)
-            heap.trackStores(h, a, false)
+            cards.trackStores(h, a, false)
             corestorage.written(h, buffer, base, 1ULL)
-            heap.trackStores(h, a, true)
+            cards.trackStores(h, a, true)
             answer = answer | bit(rangesAre(h, out, buffer, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL), 4ULL)
 
             local _ = corestorage.lentbase(h, buffer)

@@ -43,6 +43,7 @@ const objectwalk = require("nupp.runtime.vm.objectwalk")
 const backing = require("nupp.runtime.vm.backing")
 const objecttable = require("nupp.runtime.vm.objecttable")
 const regionpages = require("nupp.runtime.vm.regionpages")
+const datastacks = require("nupp.runtime.core.datastacks")
 cdef function nupp_core_monotonic_nanos(): uint64
 
 --- Whether the core's heaps run minor collections (Decision 20): the switch
@@ -115,7 +116,7 @@ export function registerSegment(h: heap.Heap*, segment: uint64): nil
 end
 
 --- The word count that marks a registered range as a frame stack in chunks
---- (`heap.STACK_CHUNK`): its base is the stack's first chunk, and each
+--- (`datastacks.STACK_CHUNK`): its base is the stack's first chunk, and each
 --- chunk's words from its base to its cursor are roots.
 export const CHAIN: uint64 = 0xfffffffffffffffeULL
 
@@ -297,14 +298,14 @@ local function rootChain(h: heap.Heap*, first: uint64, stack: heap.Words*?): nil
                 break
             end
             current = chunk
-            chunk = heap.chunkAbove(chunk)
+            chunk = datastacks.chunkAbove(chunk)
         end
-        local spare = heap.chunkAbove(current)
+        local spare = datastacks.chunkAbove(current)
         if spare ~= 0ULL then
-            local past = heap.chunkAbove(spare)
+            local past = datastacks.chunkAbove(spare)
             if past ~= 0ULL then
-                native.store64(native.pointer(spare), heap.STACK_ABOVE, 0ULL)
-                heap.releaseChunks(past)
+                native.store64(native.pointer(spare), datastacks.STACK_ABOVE, 0ULL)
+                datastacks.releaseChunks(past)
             end
         end
     end

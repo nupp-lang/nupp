@@ -46,6 +46,7 @@ const storage = require("nupp.runtime.core.storage")
 const strings = require("nupp.runtime.core.corestrings")
 const shared = require("nupp.runtime.core.sharedbacking")
 const pages = require("nupp.runtime.core.pagemappings")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 export const OK: uint64 = 0ULL
 export const BAD_KEY: uint64 = 1ULL
@@ -176,10 +177,10 @@ export function drain(h: heap.Heap*): nil
             elseif o.aux as uint64 == heap.KIND_THREAD then
                 local thread = native.pointer(address + heap.HEADER_BYTES) as heap.ThreadBody*
                 if thread.pages ~= 0ULL then
-                    heap.releaseChunks(thread.pages)
+                    datastacks.releaseChunks(thread.pages)
                     thread.pages = 0ULL
                 end
-                heap.releaseDataStacks(thread.datastacks)
+                datastacks.releaseDataStacks(thread.datastacks)
             end
             local _ = heap.wordsPop(h.released)
             heap.recycle(h, o)

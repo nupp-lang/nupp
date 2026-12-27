@@ -40,6 +40,7 @@ const gcstats = require("nupp.runtime.core.gcstats")
 const sites = require("nupp.runtime.vm.allocationsites")
 const compiled = require("nupp.runtime.core.compiledcode")
 const snapshotscratch = require("nupp.runtime.core.snapshotscratch")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- The Services fields the collector roots, from `running` through
 -- `boundedError`.
@@ -662,12 +663,12 @@ local function releaseStacks(services: voidptr): nil
     local slot: uint64 = 0ULL
     while slotstorage ~= 0ULL and slot < native.load64(services, native.fieldOffset<Services>("slots")) do
         local first = slotstorage + slot * stride + native.word(native.fieldOffset<guestentry.Storage>("segment"))
-        local above = heap.chunkAbove(first)
+        local above = datastacks.chunkAbove(first)
         if above ~= 0ULL then
             native.store64(native.pointer(first), native.fieldOffset<frames.Chunk>("above"), 0ULL)
-            heap.releaseChunks(above)
+            datastacks.releaseChunks(above)
         end
-        heap.releaseDataStacks(
+        datastacks.releaseDataStacks(
             slotstorage + slot * stride + native.word(native.fieldOffset<guestentry.Storage>("stacks"))
         )
         slot = slot + 1ULL
