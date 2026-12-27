@@ -235,9 +235,12 @@ pays nothing for it.
 A function's calls and backward jumps are counted, and it is stitched on its
 4096th call, on its 16384th backward jump, or by a mix of both. Stitching one
 takes as long as thousands of its calls, because the stitcher runs in the
-interpreter, so a lower count makes a short program slower. A program that
-installs the stitcher can ask for another number of calls, and the tests ask
-for one. The `ENTER` that makes a function hot calls the stitcher and then runs
+interpreter, so a lower count makes a short program slower. Stitching may take
+a tenth of the processor time the program has used. A function that is hot
+after that is put off until it has run as much again, so the time a program
+loses to stitching is bounded and its hottest functions come first. A program
+that installs the stitcher can ask for another number of calls, which has no
+such bound, and the tests ask for one. The `ENTER` that makes a function hot calls the stitcher and then runs
 the code it made. `CALLT` enters a function past its `ENTER`, so its handler
 has the function stitched before it makes the call. A
 loop that makes its function hot goes on at the header's flushed entry with the

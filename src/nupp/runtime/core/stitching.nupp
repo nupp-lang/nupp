@@ -221,10 +221,15 @@ local function complete(services: voidptr, frame: voidptr): uint64
 end
 
 -- Takes what the stitcher answered to `frame`: the address of the code it
--- published, or anything else for a function that cannot be stitched.
+-- published, nil for a function to ask about again once it has run as much as it
+-- had, or anything else for one that cannot be stitched.
 local function finish(services: voidptr, frame: voidptr): nil
     local state = stateAt(services, field(services, native.fieldOffset<guestscope.Services>("stitchtarget")))
     local answer = complete(services, frame)
+    if answer == values.NIL then
+        native.store64(native.pointer(state), 0, 0ULL)
+        return
+    end
     if not ints.isInteger(answer) then
         refuse(state)
         return
@@ -293,6 +298,17 @@ local function returned(services: voidptr, frame: voidptr, pc: voidptr): boolean
         and field(services, native.fieldOffset<guestscope.Services>("stitchpc")) == native.address(pc)
 end
 
+-- Takes the stitcher's answer when its call from the instruction at `pc` in `frame` has
+-- returned there: whether it had. The instruction was counted before that call.
+local function answered(services: voidptr, frame: voidptr, pc: voidptr): boolean
+    if not returned(services, frame, pc) then
+        return false
+    end
+    finish(services, frame)
+
+    return true
+end
+
 --- The first instruction of the typed function `frame` runs, at `pc`: the
 --- address of its code, STARTED when this call makes it hot and the stitcher
 --- is to make that first, INTERPRET or FAILED.
@@ -302,14 +318,13 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if state == 0ULL then
         return INTERPRET
     end
-    if returned(services, frame, pc) then
-        finish(services, frame)
-    end
+    local resumed = answered(services, frame, pc)
     local held = native.load64(native.pointer(state), 0)
     if usable(held) then
         return codeAt(frame, pc, held)
     end
-    if not heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
+    if resumed
+        or not heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
         or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL
     then
         return INTERPRET
@@ -372,14 +387,15 @@ export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if state == 0ULL then
         return INTERPRET
     end
-    if returned(services, frame, pc) then
-        finish(services, frame)
-    end
+    local resumed = answered(services, frame, pc)
     local held = native.load64(native.pointer(state), 0)
     if usable(held) then
         return codeAt(frame, native.pointer(header), held)
     end
-    if not heated(state, 1ULL) or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL then
+    if resumed
+        or not heated(state, 1ULL)
+        or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL
+    then
         return INTERPRET
     end
 
@@ -486,9 +502,7 @@ end
 --- call is refused.
 export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    if returned(services, frame, pc) then
-        finish(services, frame)
-    end
+    local resumed = answered(services, frame, pc)
     local c = native.loadPointer(ctx, context.CATALOG)
     local target = native.load64(pc, CALLED)
     if target < native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
@@ -496,6 +510,7 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         local state = stateAt(services, id)
         if state ~= 0ULL
             and not usable(native.load64(native.pointer(state), 0))
+            and not resumed
             and heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
             and field(services, native.fieldOffset<guestscope.Services>("stitchframe")) == 0ULL
         then

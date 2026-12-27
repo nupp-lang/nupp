@@ -10,6 +10,8 @@ local source: any = loader("nupp.core.stitch.source")
 local program: any = loader("nupp.core.stitch.program")
 local patch: any = loader("nupp.core.stitch.patch")
 local stencils: any = loader("nupp.core.stencils")
+local tables: any = loader("nupp.core.stencils.tables")
+local format: any = loader("nupp.core.stencils.format")
 local words: any = loader("nupp.core.bytecode.words")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local fs: any = loader("nupp.compiler.fs")
@@ -96,6 +98,24 @@ local function summing(): any
 end
 
 local ADD, COMPARE, AFTER = 7, 8, 9
+
+-- Stencils read as they are asked for are those of the whole table.
+function M.aTableOpenedReadsEachStencilWhenAskedFor(): nil
+    for _, machine in ipairs(MACHINES) do
+        local whole, opened = tables.of(machine), tables.open(machine)
+        test.eq(#opened.stencils, 0)
+        test.eq(opened.source, whole.source)
+        test.eq(format.find(opened, "NONE generic"), nil)
+        for _, stencil in ipairs(whole.stencils) do
+            local found = format.find(opened, stencil.opcode .. " " .. stencil.variant) as any
+            assert(found ~= nil, stencil.opcode)
+            test.eq(found.main.code, stencil.main.code)
+            test.eq(#found.cold, #stencil.cold)
+        end
+        test.eq(#opened.stencils, #whole.stencils)
+        test.eq(next(opened.unread), nil)
+    end
+end
 
 function M.aFunctionIsReadWithItsJumpsAndSlots(): nil
     local code = summing()

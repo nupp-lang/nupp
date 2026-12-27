@@ -589,6 +589,9 @@ local function emit(state: State, resolve: function(string): integer): string
     local layout = place(state)
     local out: {string} = {}
     local rest: {string} = {}
+    local jump = FAR_JUMP[state.kit.stencils.machine] as string
+    -- Where the code before the next jump outside ends.
+    local ending: integer = 0
     for _, at in ipairs(layout.chunks) do
         write(out, state, layout, at, at.copy, at.offset, dataAt(layout, at.copy.data))
         local start = at.cold
@@ -596,17 +599,18 @@ local function emit(state: State, resolve: function(string): integer): string
             write(rest, state, layout, at, cold, start, dataAt(layout, cold.data))
             start += cold.cut.bytes
         end
+        ending = start
     end
-    local text = table.concat(out) .. table.concat(rest)
     for _, name in ipairs(layout.outside) do
-        text = text .. (
-            "\0"
-        ):rep(
-            padding(#text)
-        ) .. (FAR_JUMP[state.kit.stencils.machine] as string) .. patch.bytes(resolve(name), SLOT_BYTES)
+        rest[#rest + 1] = ("\0"):rep((layout.stubs[name] as integer) - ending)
+        rest[#rest + 1] = jump
+        rest[#rest + 1] = patch.bytes(resolve(name), SLOT_BYTES)
+        ending = (layout.stubs[name] as integer) + #jump + SLOT_BYTES
     end
+    table.move(rest, 1, #rest, #out + 1, out)
+    table.move(layout.constants, 1, #layout.constants, #out + 1, out)
 
-    return text .. table.concat(layout.constants)
+    return table.concat(out)
 end
 
 --- Stitches `source` from the stencils of one machine. `resolve` answers the
