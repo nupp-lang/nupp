@@ -14,8 +14,8 @@ const JIT = "NUPP_CORE_JIT"
 -- Where a program leaves the function a test asks the profile of.
 const WATCHED = "__nupp_tierup_watched"
 
--- A profile's words ahead of its loops, those of each loop, and where a site has its own
--- (nupp.runtime.core.profiles).
+-- A profile's words ahead of its loops, those of each loop, and where a site has its
+-- own (nupp.runtime.core.profiles).
 const HEAD_WORDS = 3
 const LOOP_WORDS = 2
 const REPEATS = 2
@@ -309,6 +309,75 @@ return fib(20)
 ]],
         1
     )
+end
+
+-- What a program calls to have every instruction of a function counted from there on.
+const MARK = "__nupp_tierup_mark"
+
+-- The function and the loop are in tier 2's code when they get their breakpoints, the
+-- second from a call it makes itself.
+function M.aBreakpointStopsWhatTierTwoRan(): nil
+    local source = [[
+local mark = (_G as any).]]
+        .. MARK
+        .. [[ as function(any): nil
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i * 3
+    end
+    return total
+end
+local function work(n: integer, at: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total ~ i * 5
+        if i == at then
+            mark(work)
+        end
+    end
+    return total
+end
+
+local all: integer = 0
+for i = 1, 2000 do
+    all = all + sum(8)
+    if i == 1500 then
+        mark(sum)
+    end
+end
+return all + work(3000, 2000)
+]]
+    local stops: {integer} = {}
+    local functions: {any} = {}
+    legacy.rawset(_G, MARK, function(_: any): nil
+    end)
+    local expected = run(source)
+    legacy.rawset(_G, MARK, function(fn: any): nil
+        local which = #functions + 1
+        functions[which], stops[which] = fn, 0
+        local index: integer = 1
+        while stitcher.setBreakpoint(fn, index, function(): nil
+            stops[which] += 1
+        end) do
+            index += 1
+        end
+    end)
+    local value, counts = optimized(source, true)
+    legacy.rawset(_G, MARK, nil)
+    for _, fn in ipairs(functions) do
+        for index = 1, 100 do
+            stitcher.clearBreakpoint(fn, index)
+        end
+    end
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(value, expected)
+    assert(counts.made >= 2, "both were compiled")
+    assert((stops[1] or 0) >= 500 * 8 * 2, ("the function stopped %d times"):format(stops[1] or 0))
+    assert((stops[2] or 0) >= 1000 * 2, ("the loop stopped %d times"):format(stops[2] or 0))
 end
 
 -- The program goes on while a worker compiles, so what it answers can't depend on when

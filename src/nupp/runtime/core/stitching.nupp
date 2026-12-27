@@ -807,12 +807,8 @@ local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint
         native.store64(native.pointer(base), native.index(at * WORD_BYTES), breakpoint(services, count))
     end
     native.store64(services, native.fieldOffset<guestscope.Services>("breakpointcount"), count)
-    local states = field(services, native.fieldOffset<guestscope.Services>("stitched"))
-    if states ~= 0ULL and actual < tiercode.FUNCTIONS then
-        -- Its next call or back edge has it stitched again. What it had stays
-        -- mapped, for whoever is in it.
-        native.store64(native.pointer(states), native.index(actual * WORD_BYTES), THRESHOLD - 1ULL)
-    end
+    -- Its next call or back edge has it stitched again.
+    tiercode.drop(services, actual, THRESHOLD - 1ULL)
     redirect(ctx)
 
     return ints.make(guestvalues.guestheap(ctx), address)
