@@ -290,17 +290,16 @@ return a.value
 end)
 
 conformance.case(
-    "language-core#declarations-hold-their-bodies",
-    "a record declares its methods inside",
+    "language-core#methods-follow-their-declaration",
+    "a record's methods follow its declaration",
     function(): nil
         local source = [[
 local record Vec
     x: f64
     y: f64
-
-    function length(self): f64
-        return math.sqrt(self.x * self.x + self.y * self.y)
-    end
+end
+function Vec.length(self): f64
+    return math.sqrt(self.x * self.x + self.y * self.y)
 end
 return Vec(x = 3.0, y = 4.0):length()
 ]]
@@ -309,16 +308,29 @@ return Vec(x = 3.0, y = 4.0):length()
     EDITIONS
 )
 
+-- The `methods-refused` task of the methods spec refuses it, once a seed that takes
+-- the new form lets the repository's own methods move.
 conformance.case(
-    "language-core#declarations-hold-their-bodies",
-    "a method added outside its declaration is refused",
+    "language-core#methods-follow-their-declaration",
+    "a method inside its declaration is refused",
     function(): nil
         conformance.refuses(
-            "local record Box\n    value: string\n\n    function extra(self): string\n        return self.value\n    end\nend\nreturn Box\n",
-            "local record Box\n    value: string\nend\nfunction Box.extra(self: Box): string\n    return self.value\nend\nreturn Box\n"
+            "local record Box\n    value: string\nend\nfunction Box.extra(self): string\n    return self.value\nend\nreturn Box\n",
+            "local record Box\n    value: string\n\n    function extra(self): string\n        return self.value\n    end\nend\nreturn Box\n"
         )
     end,
     EDITIONS
+)
+
+conformance.case(
+    "language-core#methods-follow-their-declaration",
+    "a method in another scope than its declaration is refused",
+    function(): nil
+        conformance.refuses(
+            "local record Box\n    value: string\nend\nfunction Box.extra(self): string\n    return self.value\nend\nreturn Box\n",
+            "local record Box\n    value: string\nend\ndo\n    function Box.extra(self): string\n        return self.value\n    end\nend\nreturn Box\n"
+        )
+    end
 )
 
 conformance.case(
@@ -331,10 +343,9 @@ local interface Named
 end
 local record Person
     first: string
-
-    function name(self): string
-        return self.first
-    end
+end
+function Person.name(self): string
+    return self.first
 end
 local function greet(who: Named): string
     return "hello " .. who:name()
@@ -367,16 +378,15 @@ end)
 
 conformance.case(
     "language-core#method-protocol",
-    "an operator is a method of its declaration",
+    "an operator is a method of its type",
     function(): nil
         local source = [[
 local struct Vec2
     x: f32
     y: f32
-
-    function __add(self, other: Vec2): Vec2
-        return Vec2(x = self.x + other.x, y = self.y + other.y)
-    end
+end
+function Vec2.__add(self, other: Vec2): Vec2
+    return Vec2(x = self.x + other.x, y = self.y + other.y)
 end
 local sum = Vec2(x = 1, y = 2) + Vec2(x = 3, y = 4)
 return sum.x + sum.y
