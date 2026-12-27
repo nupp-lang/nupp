@@ -854,6 +854,40 @@ function M.alternativeResultsAreOrderedByWhatTheyAre(): nil
     testAssert.eq(alternatives("ResultD", "ResultC"), "ResultC ResultD", "built the other way round")
 end
 
+-- Alternatives alike but for one detail are ordered by that detail, however they were
+-- built. `make` answers one of two such types for the name it is given.
+function M.alternativesAlikeButForADetailAreOrderedByIt(): nil
+    local function held(kind: string, make: function(string, boolean): any): nil
+        local function order(name: string, first: boolean): string
+            local made: {[string]: any} = {}
+            for _, on in ipairs({first, not first}) do
+                made[tostring(on)] = T.pack({make(name, on)})
+            end
+            local union = T.packUnion({made["true"], made["false"]})
+            testAssert.eq(#union.alternatives, 2, kind .. " are two types")
+
+            return tostring(union.alternatives[1] == made["true"])
+        end
+
+        testAssert.eq(order("Later", false), order("Early", true), kind .. " built in either order")
+    end
+
+    held("functions that may and may not collect", function(name: string, on: boolean): any
+        local result = T.nominal(name .. "NoGc", "record", "/project/sample.nupp\0" .. name .. "NoGc")
+        local pack = T.pack({result})
+
+        local arguments: {any} = {[1] = {}, [2] = {result}, [15] = pack, [32] = on or nil}
+        local func: any = T.func
+
+        return func(table.unpack(arguments, 1, 32))
+    end)
+    held("owners with different cleanups", function(name: string, on: boolean): any
+        local inner = T.nominal(name .. "Owned", "record", "/project/sample.nupp\0" .. name .. "Owned")
+
+        return T.affine(inner, {T.methodCleanup(on and "close" or "release")})
+    end)
+end
+
 function M.completesSharedRecursiveApplicationsInOneDecodeWalk(): nil
     local count = 16
     local parameter = T.typevar("Element", "interface-image:refresh-batch")
