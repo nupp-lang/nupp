@@ -94,19 +94,19 @@ end
 export const run = runKernel
 ]]
     local cases: any = {
-        {", wide: int64", "", 4, "int64"},
-        {", wide: float64", "", 4, "float64"},
-        {", tagged: int32 | string", "", 4, "union"},
-        {", value: float32", "if value + 1 > value then output[index] = 7 end", 6, "arithmetic requires binary64"},
-        {", value: float32", "if value == 16777217 then output[index] = 7 end", 6, "requires a binary64 literal"},
-        {", value: int32", "local _ = math.abs(value)", 6, "call"},
-        {", value: int32", "if value == 0 then error(\"authored raise\") end", 6, "raise"},
-        {"", "local _ = {1, 2, 3}", 6, "allocation"},
-        {", last: uint32", "for inner = 1, last do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1.5, 6 do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1, #output do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1, 2147483648 do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1, 4, 1 do local _ = inner end", 6, "implicit step"},
+        {", wide: int64", "", 3, "int64"},
+        {", wide: float64", "", 3, "float64"},
+        {", tagged: int32 | string", "", 3, "union"},
+        {", value: float32", "if value + 1 > value then output[index] = 7 end", 5, "arithmetic requires binary64"},
+        {", value: float32", "if value == 16777217 then output[index] = 7 end", 5, "requires a binary64 literal"},
+        {", value: int32", "local _ = math.abs(value)", 5, "call"},
+        {", value: int32", "if value == 0 then error(\"authored raise\") end", 5, "raise"},
+        {"", "local _ = {1, 2, 3}", 5, "allocation"},
+        {", last: uint32", "for inner = 1, last do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1.5, 6 do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1, #output do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1, 2147483648 do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1, 4, 1 do local _ = inner end", 5, "implicit step"},
     }
     local path = "gputestrefusal.nupp"
     for _, case in ipairs(cases) do
@@ -136,7 +136,7 @@ export function counted(open: any, check: any, upload: any, readdownload: any, d
     local tooDeep = checked(maxDepth(maps.MAX_LOOP_DEPTH + 1), depthPath, "gputestdepth")
     local admitted, refusal = pcall(lower.compile, tooDeep, "runKernel")
     assert(
-        not admitted and type(refusal) == "table" and refusal.line == 8 + maps.MAX_LOOP_DEPTH and refusal.column == 9
+        not admitted and type(refusal) == "table" and refusal.line == 7 + maps.MAX_LOOP_DEPTH and refusal.column == 9
     )
     assert(refusal.message:find("loops may nest at most", 1, true), refusal.message)
 

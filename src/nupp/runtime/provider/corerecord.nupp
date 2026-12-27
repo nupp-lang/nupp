@@ -114,12 +114,13 @@ export function create(owner: any, spec: any): any
     if spec.snapshotName ~= nil then
         -- Not a local of the module, which would make every graph with a record carry
         -- it.
-        local shapes = require("nupp.runtime.provider.corereflection").snapshotShapes()
-        local declaration = {key = spec.snapshotKey}
-        shapes[
-            owner
-        ] = {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey, declaration = declaration}
-        rawset(owner, require("nupp.runtime.provider.corereflection").DECLARATION, declaration)
+        require(
+            "nupp.runtime.provider.corereflection"
+        ).declareShape(
+            owner,
+            {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey},
+            spec.loader ~= nil
+        )
     end
     local loader = spec.loader
 
