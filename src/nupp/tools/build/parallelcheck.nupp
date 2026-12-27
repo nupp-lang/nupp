@@ -826,6 +826,11 @@ export function run(input: any): (any?, string?)
     local components = linked.components as {{string}}
     local componentDependencies = linked.dependencies as {{integer}}
     local componentDependents = linked.dependents as {{integer}}
+    if os.getenv("NUPP_TEST_PARALLEL_CHECK_FAILURE") == "unplanned" then
+        for index = 1, #components do
+            componentDependencies[index], componentDependents[index] = {}, {}
+        end
+    end
     -- With retained initializer kinds, checking no longer needs to wait for
     -- a dependency's piece. Its interface can unblock another lane first.
     local deferCoreLower = coreProgram ~= nil and coreProgram.savedInitializers == true and jobCount > 1
@@ -1545,12 +1550,30 @@ export function run(input: any): (any?, string?)
     local waits: {[integer]: integer} = {}
     local maxWaits: integer = 8
 
-    -- A retained build's record says what each module read when it was last
-    -- checked, and a module checked again can need a queued module beyond
-    -- that: checked from source, or as the owner of a declaration an image
-    -- names. Its component then waits for that module's, on a fresh worker.
+    -- Whether `component` waits, through others, for `target`.
+    local function waitsFor(component: integer, target: integer): boolean
+        local seen: {[integer]: boolean} = {[component] = true}
+        local pending: {integer} = {component}
+        while #pending > 0 do
+            for _, dependency in ipairs(componentDependencies[table.remove(pending) as integer]) do
+                if dependency == target then
+                    return true
+                elseif not seen[dependency] and not completed[dependency] then
+                    seen[dependency] = true
+                    pending[#pending + 1] = dependency
+                end
+            end
+        end
+
+        return false
+    end
+
+    -- A module can need a queued one that nothing said it reads: the graph missed it,
+    -- or a retained build's record says what it read when it was last checked, and
+    -- checked again it reads another, from source or as the owner of a declaration an
+    -- image names. Its component then waits for that module's, on a fresh worker.
     local function waitForNeeded(worker: integer, component: integer, answer: any): boolean
-        if coreProgram == nil or discovering or answer.ok then
+        if discovering or answer.ok then
             return false
         end
         local text = tostring(answer.problem)
@@ -1558,12 +1581,27 @@ export function run(input: any): (any?, string?)
             or text:match("recursive check of (%S+)")
             or text:match("unavailable declaration [^(]*%(([^%z]+)%z")
         local needed = path and componentOfPath[fs.normalize(path)]
-        if needed == nil or needed == component or (waits[component] or 0) >= maxWaits then
+        local known = false
+        for _, dependency in ipairs(coreProgram == nil and componentDependencies[component] or {}) do
+            known = known or dependency == needed
+        end
+        -- Waiting is no help for one it had already, or one that waits for it.
+        if needed == nil
+            or needed == component
+            or known
+            or (waits[component] or 0) >= maxWaits
+            or not completed[needed] and waitsFor(needed, component)
+        then
             if tracing() then
-                io.stderr:write("parallel retained wait declined for ", tostring(path), "\n")
+                io.stderr:write("parallel wait declined for ", tostring(path), "\n")
             end
 
             return false
+        end
+        if tracing() then
+            io.stderr:write(
+                "parallel wait of " .. components[component][1] .. " for unplanned " .. tostring(path) .. "\n"
+            )
         end
         -- The lane restarts, so it lowers what it held back first: no later
         -- bundle of its process can name what that lowering checks.
@@ -1577,11 +1615,14 @@ export function run(input: any): (any?, string?)
             lateRequests[worker] = nil
         end
         waits[component] = (waits[component] or 0) + 1
-        local names = neededNames[component] or {} as {string}
-        for _, member in ipairs(components[needed]) do
-            names[#names + 1] = sources[member].name
+        state.retries = state.retries + 1
+        if coreProgram ~= nil then
+            local names = neededNames[component] or {} as {string}
+            for _, member in ipairs(components[needed]) do
+                names[#names + 1] = sources[member].name
+            end
+            neededNames[component] = names
         end
-        neededNames[component] = names
         local dependencies = componentDependencies[component]
         dependencies[#dependencies + 1] = needed
         busy[worker] = nil
