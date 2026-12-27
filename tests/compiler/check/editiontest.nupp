@@ -521,6 +521,37 @@ function M.aStringMadeFromBytesIsCheckedInEditionTwo(): nil
     testAssert.eq(run(buffered:format(1, 2, 255), 1), "h\255", "edition 1 makes any string of a buffer")
 end
 
+function M.aLiteralThatIsNotTextIsRefusedInEditionTwo(): nil
+    local refused = {
+        "local broken = \"\\xff\"",
+        "local broken = \"\\233\"",
+        "local broken = \"a\255\"",
+        "local broken = [[a\255]]",
+        "local broken = `a\\xff`",
+        "local name = \"a\"\nlocal broken = `\\xff${name}`",
+        "local name = \"a\"\nlocal broken = `${name}\\xff${name}`",
+        "local name = \"a\"\nlocal broken = `${name}\\xff`",
+        "local broken = {[\"\\xff\"] = 1}",
+        "local broken = \"\\u{d800}\"",
+    }
+    for _, src in ipairs(refused) do
+        local found = withCode(src .. "\nreturn broken\n", 2, "NUPP2170")
+        testAssert.eq(#found, 1, "refused once\n" .. src)
+        testAssert.eq(#withCode(src .. "\nreturn broken\n", 1, "NUPP2170"), 0, "edition 1 keeps bytes\n" .. src)
+    end
+    for _, src in ipairs({
+        "\"\\x7f\"",
+        "\"caf\\u{e9}\"",
+        "\"\\xc3\\xa9\"",
+        "\"caf\195\169\"",
+        "[[caf\195\169]]",
+        "`caf\\xc3\\xa9`",
+        "`\\`\\$\\xc3\\xa9`",
+    }) do
+        testAssert.eq(#withCode("return " .. src .. "\n", 2, "NUPP2170"), 0, "text\n" .. src)
+    end
+end
+
 -- A loaded program that declares a record carries the compiler's own factory for it,
 -- which is edition 1 source whatever the program's package names.
 function M.aProgramThatDeclaresARecordRunsInEditionTwo(): nil
