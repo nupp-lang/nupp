@@ -75,15 +75,18 @@ export type Options = {
     --- and takes for true, or nil to assume nothing there.
     assumed: (function(integer): integer?)?,
 
-    --- The function a typed call that names function `target` runs, to be built into
-    --- the graph, or nil to leave the call as it is.
+    --- The function a call of function `target` runs, to be built into the graph, or
+    --- nil to leave the call as it is.
     callee: (function(integer): Inlined?)?
 }
 
 --- A function to build into its caller's graph, with its instructions.
 export type Inlined = {
     callee: Callee,
-    instructions: {Instruction}
+    instructions: {Instruction},
+
+    --- As `Options` has it, for the calls of values in it.
+    assumed: (function(integer): integer?)?
 }
 
 export type Result = {
@@ -113,12 +116,14 @@ local type Point = {
 }
 
 -- What the walk has of a scope: its instructions, by instruction the block of each set
--- of facts it is built for, and by typed call the scope of what it calls.
+-- of facts it is built for, by call the scope of what it calls, and what its profile
+-- sites answer.
 local type Body = {
     instructions: {Instruction},
     points: {{[string]: integer}},
     counts: {{[string]: integer}},
     called: {[integer]: Scope},
+    assumed: (function(integer): integer?)?,
 
     -- The instruction of the function compiled that it is called from, or 0.
     position: integer
@@ -189,6 +194,47 @@ local function isIn(b: Builder, scope: Scope, body: integer): boolean
     end
 
     return false
+end
+
+local function nothing(_: integer): integer?
+    return nil
+end
+
+-- Whether `name` is a typed return, which a frame no typed call made goes past to the
+-- return that follows it.
+local function returnsTyped(name: string): boolean
+    return name:sub(1, 4) == "RET."
+end
+
+-- The first slot of the values a boxed return answers and how many there are, or nil
+-- for another instruction.
+local function answered(instruction: Instruction): (integer?, integer)
+    local name = instruction[1]
+    if name == "Ret" then
+        return instruction[2] as integer, 1
+    elseif name == "RetN" then
+        return instruction[2] as integer, instruction[3] as integer
+    end
+
+    return nil, 0
+end
+
+-- The function call `index` of `body` is taken to run, or nil for another instruction,
+-- and for a call nothing is known of.
+local function targetOf(b: Builder, body: Body, index: integer): integer?
+    local name = body.instructions[index][1]
+    if name == "CALLT" then
+        local pc = (index - 1) * staged.INSTRUCTION_BYTES
+
+        return staged.readSigned32(b, pc, 0) < DESTINATION and staged.readInteger(b, pc, 0) or nil
+    elseif name == "CALLF" or name == "CALLI" then
+        -- What the site saw is one more than the function's id.
+        local seen = body.assumed ~= nil and body.assumed(index) or nil
+
+        return seen ~= nil and (seen as integer) > 0 and seen - 1 or nil
+    end
+
+    return nil
 end
 
 -- The first slot of each class a return answers from, or nil for another instruction.
@@ -268,6 +314,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     b = staged.new(columns(instructions), goTo)
     if options ~= nil and options.assumed ~= nil then
         b.assumed = options.assumed
+        (bodies[0] as Body).assumed = options.assumed
     end
     inline.install(b)
     local entry = staged.newBlock(b)
@@ -312,8 +359,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
 
     local built: integer, inlined: integer, brought: integer = 0, 0, 0
 
-    -- The scope typed call `index` of the current scope goes into, or nil for a call
-    -- that is made.
+    -- The scope call `index` of the current scope goes into, or nil for a call that is
+    -- made, and for another instruction.
     local function calledAt(index: integer): Scope?
         local scope = b.scope
         local body = bodies[scope.index] as Body
@@ -321,31 +368,33 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         if known ~= nil then
             return known
         end
-        local pc = (index - 1) * staged.INSTRUCTION_BYTES
-        if options == nil
-            or options.callee == nil
-            or scope.depth >= INLINE_DEPTH
-            or staged.readSigned32(b, pc, 0) >= DESTINATION
-        then
+        if options == nil or options.callee == nil or scope.depth >= INLINE_DEPTH then
             return nil
         end
-        local target = staged.readInteger(b, pc, 0)
+        local target = targetOf(b, body, index)
+        if target == nil then
+            return nil
+        end
+        local typed = body.instructions[index][1] == "CALLT"
         local found = options.callee(target)
-        if found == nil or isIn(b, scope, found.callee.body) or brought + #found.instructions > INLINE_INSTRUCTIONS then
+        if found == nil or typed and found.callee.entry == 0 or not typed and found.callee.accepts == nil then
+            return nil
+        elseif isIn(b, scope, found.callee.body) or brought + #found.instructions > INLINE_INSTRUCTIONS then
             return nil
         end
         brought += #found.instructions
         inlined += 1
-        local called = inline.scopeFor(b, found.callee, index, target)
+        local called = inline.scopeFor(b, found.callee, index, target, not typed)
         body.called[index] = called
         bodies[called.index] = bodyOf(found.instructions, scope.depth == 0 and index or body.position)
-        entries[called.index] = found.callee.entry
+        (bodies[called.index] as Body).assumed = found.assumed
+        entries[called.index] = typed and found.callee.entry or found.instructions[1][1] == "ENTER" and 1 or 0
 
         return called
     end
 
-    -- Builds typed call `index` as what it calls, and leaves the block for a call that
-    -- can't be.
+    -- Builds the call at byte `pc` as what it calls, and leaves the block for a call
+    -- that can't be.
     local function goInto(called: Scope, pc: integer): nil
         local caller, facts = b.scope, b.facts
         local otherwise = inline.enter(b, called, pc)
@@ -355,12 +404,12 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         staged.enter(b, otherwise)
     end
 
-    -- Builds a return of the current scope, which another is built into.
-    local function comeBack(slots: inline.Slots): nil
+    -- Builds a return of the current scope, which is built into another, with `finish`.
+    local function comeBack(finish: function(): nil): nil
         local index = b.scope.position
         inline.eachFrame(b, function(): nil
             local scope = b.scope
-            inline.leave(b, slots)
+            finish()
             b.facts = {}
             goTo(index * staged.INSTRUCTION_BYTES)
             b.scope = scope
@@ -380,20 +429,36 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         if options ~= nil and options.observe ~= nil and point.scope.depth == 0 then
             options.observe(b, point.index)
         end
-        local slots = point.scope.depth > 0 and returned(instruction) or nil
-        local called = instruction[1] == "CALLT" and calledAt(point.index) or nil
+        local boxed = point.scope.boxed ~= nil
+        local slots = point.scope.depth > 0 and not boxed and returned(instruction) or nil
+        local first, count = answered(instruction)
+        local called = calledAt(point.index)
         if called ~= nil then
             goInto(called as Scope, pc)
         end
+        -- What was built in tested the guess, and another function is called as any is.
+        local assumed = b.assumed
+        if called ~= nil then
+            b.assumed = nothing
+        end
         local builder = builders[instruction[1] as string]
         if slots ~= nil then
-            comeBack(slots)
+            comeBack(function(): nil
+                inline.leave(b, slots)
+            end)
+        elseif boxed and first ~= nil then
+            comeBack(function(): nil
+                inline.answer(b, first, count)
+            end)
+        elseif boxed and returnsTyped(instruction[1] as string) then
+            goTo(pc + staged.INSTRUCTION_BYTES)
         elseif builder == nil then
             interpret(point.index)
         else
             builder(b, pc)
             built += 1
         end
+        b.assumed = assumed
         if b.current ~= 0 then
             error("graph construction: the builder of " .. tostring(instruction[1]) .. " never ends", 0)
         end

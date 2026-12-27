@@ -4,10 +4,10 @@ module nupp.core.optimize.inline
 Builds a function into the graph of one that calls it
 (specs/todo/compiler/optimizing-tier.md, "Devirtualization and inlining").
 
-A typed call names its function, so its code is known, and what is left to test is
-that the closure is still one of it, that no reload gave it another body, and that its
-frame has room. One runtime call tests all of that; where it fails, the call is made
-as any other is.
+A typed call names its function, so its code is known, and so is that of a call of a
+value whose profile saw one function. What is left to test is that the closure is one of
+it, that no reload gave it another body, and that its frame has room. One runtime call
+tests all of that; where it fails, the call is made as any other is.
 
 The function's own frame is made only where something reads one: a call that may
 collect or raise, or leaving for the runtime. Those are the slow paths of most
@@ -16,6 +16,10 @@ its parameters and results stay in registers. Making a frame then does what the 
 would have done, in the order it would have, one for each function called through.
 Nothing that ran before can tell, since whatever could have looked at the frames would
 have made them.
+
+A call of a value passes boxed values and runs the function's untyped entry, which
+checks them, and its results are boxed. A value that turns out to be another function
+fails that test, so this needs no guard and never leaves tier 2 over it.
 
 From there the frame is real, and what the function calls or leaves for goes on in the
 function's own code. Its return comes back to the caller at the instruction after the
@@ -31,8 +35,12 @@ export type Callee = {
     body: integer,
     operands: Operands,
 
-    --- The instruction its typed entry is, from zero.
+    --- The instruction its typed entry is, from zero, or 0 for a function a typed call
+    --- can't be built for.
     entry: integer,
+
+    --- How many arguments its untyped entry takes, or nil when it packs the rest.
+    accepts: integer?,
 
     --- How many value, integer and float parameters it has, and the class of each
     --- result, as nupp.runtime.core.frames's FunctionInfo numbers them.
@@ -54,6 +62,8 @@ export type Slots = {integer}
 
 -- The slot a function's own first parameter of each class is in.
 const FIRST_PARAMETER: Slots = {1, 0, 0}
+
+const SLOT_BYTES = 8
 
 const GUESTOPS = "nupp.runtime.core.guestops"
 const FRAMES = "nupp.runtime.core.frames"
@@ -83,6 +93,14 @@ const PREPARE = runtime(
     "uint64",
     "write"
 )
+const CALL_VALUE = runtime(
+    GUESTOPS,
+    "callValue",
+    {"voidptr", "voidptr", "voidptr", "uint64", "uint64", "uint64"},
+    "uint64",
+    "write"
+)
+const ACTIVE = runtime(ACCESS, "active", {"voidptr"}, "uint64", "read")
 const REFUSED = runtime(GUESTOPS, "typedRefused", {"voidptr", "voidptr", "voidptr", "uint64"}, "nil", "write")
 const FAILURE = runtime(GUESTOPS, "failure", {"voidptr", "uint64"}, "nil", "write")
 const STATE = runtime(GUESTOPS, "state", {"voidptr"}, "uint64", "read")
@@ -94,6 +112,7 @@ const RETURN = runtime(
     "uint64",
     "opaque"
 )
+const RETURN_VALUES = runtime(FRAMES, "returnValues", {"voidptr", "voidptr", "voidptr", "uint64"}, "uint64", "opaque")
 const REFRESH = runtime(ACCESS, "refresh", {"voidptr", "voidptr", "voidptr"}, "nil", "write")
 
 -- The operation of each window's address, by class.
@@ -127,7 +146,46 @@ local function requireDone(b: Builder, answer: integer): nil
     staged.enter(b, after)
 end
 
+-- How many results the call of a value at byte `pc` of the current scope takes. One
+-- that wants none has its slot written anyway.
+local function wantedBy(b: Builder, pc: integer): integer
+    return math.max(staged.readByte(b, pc, 3), 1) as integer
+end
+
 local make: function(Builder, Scope): nil
+
+-- Makes the frame of the function typed call `at` runs, whose closure is `closure`, and
+-- answers it. The current scope is its caller.
+local function prepared(b: Builder, scope: Scope, at: integer, closure: integer): integer
+    local child = staged.call(b, PREPARE, {staged.ctx(b), staged.frame(b), at, closure, word(b, scope.target)})
+    staged.flush(b, b.graph.definitions[child], b.scope)
+    local refused = staged.branch(b, staged.binaryKnown(b, "~=", child, 0, false))
+    local after = b.current
+    staged.enter(b, refused)
+    staged.call(b, REFUSED, {staged.ctx(b), staged.frame(b), at, closure})
+    staged.fail(b)
+    staged.enter(b, after)
+    local frame = pointer(b, child)
+    requireDone(b, staged.call(b, PUBLISH, {runtimeState(b), staged.frame(b), frame, word(b, scope.position)}))
+
+    return frame
+end
+
+-- As `prepared`, for the call of a value at byte `pc`, `at`.
+local function called(b: Builder, pc: integer, at: integer): integer
+    local started = staged.call(b, CALL_VALUE, {
+        staged.ctx(b),
+        staged.frame(b),
+        at,
+        word(b, staged.readByte(b, pc, 1)),
+        word(b, staged.readByte(b, pc, 2)),
+        word(b, wantedBy(b, pc))
+    })
+    staged.flush(b, b.graph.definitions[started], b.scope)
+    requireDone(b, started)
+
+    return pointer(b, staged.call(b, ACTIVE, {runtimeState(b)}))
+end
 
 -- Makes the frame of `scope`, whose caller's is made, where it has none. The current
 -- scope is its caller.
@@ -136,18 +194,8 @@ local function makeOne(b: Builder, scope: Scope): nil
     local at = staged.constant(b, "voidptr", pc)
     local closure = staged.read(b, scope.closure)
     staged.call(b, CHECKPOINT, {staged.ctx(b), staged.frame(b), at})
-    local child = staged.call(b, PREPARE, {staged.ctx(b), staged.frame(b), at, closure, word(b, scope.target)})
-    staged.flush(b, b.graph.definitions[child], b.scope)
-    local refused = staged.branch(b, staged.binaryKnown(b, "~=", child, 0, false))
-    local after = b.current
-    staged.enter(b, refused)
-    staged.call(b, REFUSED, {staged.ctx(b), staged.frame(b), staged.constant(b, "voidptr", pc), closure})
-    staged.fail(b)
-    staged.enter(b, after)
-
+    local frame = scope.boxed ~= nil and called(b, pc, at) or prepared(b, scope, at, closure)
     local state = runtimeState(b)
-    local frame = pointer(b, child)
-    requireDone(b, staged.call(b, PUBLISH, {state, staged.frame(b), frame, word(b, scope.position)}))
     for class = VALUE, FLOAT do
         local base = pointer(b, staged.call(b, WINDOWS[class] as Runtime, {state, frame}))
         staged.write(b, scope.bases[class] as integer, base)
@@ -229,8 +277,9 @@ export function install(b: Builder): nil
 end
 
 --- A scope for `callee`, called at instruction `position` of the current scope, by a
---- call that names function `target`.
-export function scopeFor(b: Builder, callee: Callee, position: integer, target: integer): Scope
+--- typed call that names function `target`, or, when `boxed`, by a call of a value that
+--- is taken for it.
+export function scopeFor(b: Builder, callee: Callee, position: integer, target: integer, boxed: boolean): Scope
     local index: integer = #b.scopes + 1
     local scope: Scope = {
         index = index,
@@ -249,7 +298,8 @@ export function scopeFor(b: Builder, callee: Callee, position: integer, target: 
         frame = staged.temporary(b, "voidptr"),
         closure = staged.temporary(b, "uint64"),
         parameters = callee.parameters,
-        results = callee.results
+        results = callee.results,
+        boxed = boxed and callee.accepts or nil
     }
     b.scopes[index] = scope
 
@@ -283,7 +333,14 @@ local function argumentSlots(b: Builder, pc: integer): Slots
     return {staged.readByte(b, pc, 1) + 1, staged.readByte(b, pc, 2), staged.readByte(b, pc, 3)}
 end
 
---- Goes from the typed call at byte `pc` into `scope`, which `scopeFor` made for it.
+-- Goes on in `caller`, which the function that returned with `done` was called from.
+local function returnedTo(b: Builder, caller: Scope, done: integer): nil
+    requireDone(b, done)
+    b.scope = caller
+    staged.call(b, REFRESH, {runtimeState(b), staged.frame(b), staged.ctx(b)})
+end
+
+--- Goes from the call at byte `pc` into `scope`, which `scopeFor` made for it.
 --- Answers the block for where it can't, in the scope the call is in. Goes on in the
 --- called function, which has no frame.
 export function enter(b: Builder, scope: Scope, pc: integer): integer
@@ -304,9 +361,16 @@ export function enter(b: Builder, scope: Scope, pc: integer): integer
     b.fresh[first] = scope
     staged.setFrames(b, scope.depth, scope.depth, staged.UNMADE)
 
+    -- The class, the place among the class's parameters and the value of each argument.
     local from = argumentSlots(b, pc)
     local passed: {{integer}} = {}
-    for class = VALUE, FLOAT do
+    local boxed = scope.boxed
+    if boxed ~= nil then
+        for index = 0, math.min(staged.readByte(b, pc, 2), boxed as integer) - 1 do
+            passed[index + 1] = {VALUE, index, readSlot(b, VALUE, from[1] + index)}
+        end
+    end
+    for class = VALUE, boxed == nil and FLOAT or -1 do
         for index = 0, scope.parameters[class + 1] - 1 do
             passed[#passed + 1] = {class, index, readSlot(b, class, from[class + 1] + index)}
         end
@@ -342,9 +406,7 @@ export function leave(b: Builder, slots: Slots): nil
             word(b, slots[FLOAT + 1]),
             word(b, 0)
         })
-        requireDone(b, done)
-        b.scope = caller
-        staged.call(b, REFRESH, {runtimeState(b), staged.frame(b), staged.ctx(b)})
+        returnedTo(b, caller, done)
         return
     end
     local results: {{integer}} = {}
@@ -359,5 +421,29 @@ export function leave(b: Builder, slots: Slots): nil
         local place = result[1] + 1
         writeSlot(b, result[1], to[place], result[2])
         to[place] += 1
+    end
+end
+
+--- Returns from the current scope, which a call of a value is built into, the `count`
+--- boxed values from slot `first`, and goes on in its caller. Its frame is made or it
+--- is not.
+export function answer(b: Builder, first: integer, count: integer): nil
+    local scope = b.scope
+    local caller = staged.callerOf(b, scope)
+    if staged.frameState(b, scope) == staged.MADE then
+        local from = staged.offset(b, staged.regs(b), staged.constant(b, "int64", first * SLOT_BYTES))
+        local done = staged.call(b, RETURN_VALUES, {runtimeState(b), staged.frame(b), from, word(b, count)})
+        returnedTo(b, caller, done)
+        return
+    end
+    local pc = (scope.position - 1) * staged.INSTRUCTION_BYTES
+    local values: {integer} = {}
+    for index = 1, count do
+        values[index] = staged.readValue(b, first + index - 1)
+    end
+    b.scope = caller
+    local base = staged.readByte(b, pc, 1)
+    for index = 1, wantedBy(b, pc) do
+        staged.writeValue(b, base + index, values[index] or word(b, staged.NIL_BITS))
     end
 end

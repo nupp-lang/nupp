@@ -81,9 +81,12 @@ export type Scope = {
     closure: integer,
 
     --- How many value, integer and float parameters it has, and the class of each of
-    --- its results.
+    --- its results. A call of a value passes boxed values alone, however many it has:
+    --- `boxed` is how many parameters the function has for them, or nil for a typed
+    --- call.
     parameters: {integer},
-    results: {integer}
+    results: {integer},
+    boxed: integer?
 }
 
 --- Whether a scope has a frame.
@@ -202,8 +205,8 @@ const FIRST_VALUE = 0x100000
 -- What `frame` answers for a frame that is not made yet, which `use` makes.
 const UNMADE_FRAME = -1
 
--- The bits of the value nil.
-const NIL_BITS = 9221401712017801216
+--- The bits of the value nil.
+export const NIL_BITS = 9221401712017801216
 
 -- The kind of each slot class's variables, and the ABI argument its window
 -- starts at.

@@ -41,20 +41,24 @@ export type Request = {
     profile: integer,
     recorded: {integer},
 
-    --- What its typed calls run, by the function each names.
+    --- What its calls run, by function: each a typed call names, and each a call of a
+    --- value is guessed to run.
     called: {[integer]: Called}
 }
 
 --- A function that one to make code of calls: its body's id, the address of its
 --- bytecode and its words, the classes of its parameters and results as
---- nupp.runtime.core.frames's FunctionInfo has them, and the bytes of its frame.
+--- nupp.runtime.core.frames's FunctionInfo has them, the bytes of its frame, how many
+--- arguments it accepts, with VARIADIC when it packs the rest, and its profile's words.
 export type Called = {
     body: integer,
     code: integer,
     words: {integer},
     parameters: integer,
     results: integer,
-    bytes: integer
+    bytes: integer,
+    accepts: integer,
+    recorded: {integer}
 }
 
 --- What a maker of code has: the builders by opcode, where the runtime's structs hold
@@ -200,25 +204,37 @@ const RESULT_BITS = 2
 const RESULT_CLASS = 3
 const VECTOR = 3
 
--- `called` as a function to build into its caller's graph, or nil when it can't be: it
--- has no typed entry, or takes or answers a vector.
-local function inlinedOf(called: Called): construct.Inlined?
-    if called.parameters >> COUNT_BITS * VECTOR ~= 0 then
-        return nil
+-- The bit of `Called.accepts` that says a function takes any number of arguments more
+-- (nupp.runtime.core.stitching).
+const VARIADIC = 1 << 32
+
+-- What the profile whose words are `recorded` says to guess at each of its sites.
+local function guessedIn(recorded: {integer}): function(integer): integer?
+    local sites = guesses.sitesOf(function(index: integer): integer?
+        return recorded[index + 1]
+    end)
+
+    return function(position: integer): integer?
+        return guesses.guessAt(sites[position])
     end
+end
+
+-- `called` as a function to build into its caller's graph, or nil when it can't be. No
+-- typed call can be of one without a typed entry, or that takes or answers a vector.
+local function inlinedOf(called: Called): construct.Inlined?
+    local vectors = called.parameters >> COUNT_BITS * VECTOR ~= 0
     local results: {integer} = {}
     for index = 1, called.results & RESULT_COUNT do
         local class = called.results >> RESULT_FIRST + (index - 1) * RESULT_BITS & RESULT_CLASS
-        if class == VECTOR then
-            return nil
-        end
+        vectors = vectors or class == VECTOR
         results[index] = class
     end
     local instructions = source.read(#called.words // WORDS, function(index: integer): integer
         return called.words[index + 1]
     end)
-    local entry = construct.entryOf(instructions)
-    if entry == 0 then
+    local entry = vectors and 0 or construct.entryOf(instructions)
+    local accepts: integer? = called.accepts & VARIADIC == 0 and called.accepts or nil
+    if entry == 0 and accepts == nil then
         return nil
     end
     local parameters: {integer} = {}
@@ -231,17 +247,18 @@ local function inlinedOf(called: Called): construct.Inlined?
             body = called.body,
             operands = construct.columns(instructions),
             entry = entry // program.INSTRUCTION_BYTES,
+            accepts = accepts,
             parameters = parameters,
             results = results,
             bytes = called.bytes
         },
-        instructions = instructions
+        instructions = instructions,
+        assumed = guessedIn(called.recorded)
     }
 end
 
---- Makes the code `request` asks for: its address, or REFUSED where `refusals` then
---- says why there is none, and how many calls were built into it.
-export function make(refusals: Refusals, kit: Kit, request: Request): (integer, integer)
+-- As `make`, with calls built in or not.
+local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: boolean): (integer, integer)
     local inlined: integer = 0
     local instructions, opcodes = source.read(#request.words // WORDS, function(index: integer): integer
         return request.words[index + 1]
@@ -266,11 +283,11 @@ export function make(refusals: Refusals, kit: Kit, request: Request): (integer, 
 
             return guess
         end,
-        callee = function(target: integer): construct.Inlined?
+        callee = inlines and function(target: integer): construct.Inlined?
             local called = request.called[target]
 
             return called ~= nil and inlinedOf(called as Called) or nil
-        end,
+        end or nil,
         emit = function(built: Result, _: any): any
             inlined = built.inlined
 
@@ -279,4 +296,25 @@ export function make(refusals: Refusals, kit: Kit, request: Request): (integer, 
     })
 
     return made ~= nil and made as integer or REFUSED, inlined
+end
+
+--- Makes the code `request` asks for: its address, or REFUSED where `refusals` then
+--- says why there is none, and how many calls were built into it. One whose calls make
+--- it need more of the stack than there is keeps them.
+export function make(refusals: Refusals, kit: Kit, request: Request): (integer, integer)
+    if refusals.functions[request.id] ~= nil then
+        return REFUSED, 0
+    end
+    local first = compile.none()
+    local made, inlined = attempt(first, kit, request, true)
+    local refused = first.functions[request.id]
+    if made ~= REFUSED or refused == nil then
+        return made, inlined
+    elseif refused.problem:find(entries.STACK_REFUSED, 1, true) ~= nil and next(request.called) ~= nil then
+        return attempt(refusals, kit, request, false)
+    end
+    refusals.functions[request.id] = refused
+    refusals.rules[refused.rule] = (refusals.rules[refused.rule] or 0) + 1
+
+    return REFUSED, 0
 end

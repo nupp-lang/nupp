@@ -17,6 +17,7 @@ const publish = require("nupp.core.optimize.publish")
 const source = require("nupp.core.optimize.source")
 const calls = require("nupp.runtime.stitchcalls")
 const compile = require("nupp.core.optimize.compile")
+const guesses = require("nupp.core.optimize.guesses")
 const system = require("nupp.runtime.system")
 const worker = require("nupp.core.optimize.worker")
 local channels = require("nupp.runtime.provider.corechannels")
@@ -26,15 +27,16 @@ const {type Counts, type Task} = require("nupp.core.optimize.worker")
 -- What `calls.request` answers for each of these.
 const CODE: integer = 0
 const INSTRUCTIONS: integer = 1
-const LOOP: integer = 7
+const LOOP: integer = 15
 const PROFILE: integer = 8
 const FUNCTION: integer = 9
 const PARAMETERS: integer = 10
 const RESULTS: integer = 11
 const FRAME: integer = 12
+const ACCEPTS: integer = 16
 
 -- What it is asked of another function by: this for each id, from one.
-const OF_FUNCTION: integer = 16
+const OF_FUNCTION: integer = 64
 
 const WORD_BYTES: integer = program.WORD_BYTES
 
@@ -99,14 +101,39 @@ local function asked(id: integer, which: integer): any
     return calls.request((id + 1) * OF_FUNCTION + which)
 end
 
--- Adds to `called` what the typed calls of `words` run, and what those do, `depth` more
--- calls deep. Answers how many `called` has, of which it had `held`.
-local function readCalled(called: {[integer]: publish.Called}, held: integer, words: {integer}, depth: integer): integer
-    for _, target in ipairs(source.calledBy(words)) do
+-- The words of the profile of the function `id` names, or none when it keeps none.
+local function recordedOf(id: integer): {integer}
+    local at = asked(id, PROFILE) as integer
+    local words: {integer} = {}
+    if at == 0 then
+        return words
+    end
+    for index = 1, guesses.HEAD_WORDS do
+        words[index] = pages.load(at + (index - 1) * WORD_BYTES)
+    end
+    for index = guesses.HEAD_WORDS + 1, guesses.wordsIn(words) do
+        words[index] = pages.load(at + (index - 1) * WORD_BYTES)
+    end
+
+    return words
+end
+
+-- Adds to `called` what the calls of `words` run, of which `recorded` is the profile,
+-- and what those do, `depth` more calls deep. Answers how many `called` has, of which
+-- it had `held`.
+local function readCalled(
+    called: {[integer]: publish.Called},
+    held: integer,
+    words: {integer},
+    recorded: {integer},
+    depth: integer
+): integer
+    for _, target in ipairs(source.calledBy(words, recorded)) do
         local count: any = asked(target, INSTRUCTIONS)
         if held < MOST_CALLED and called[target] == nil and count ~= nil and (count as integer) <= LARGEST_CALLED then
             local code = asked(target, CODE) as integer
             local own = wordsAt(code, count as integer)
+            local saw = recordedOf(target)
             called[
                 target
             ] = {
@@ -115,11 +142,13 @@ local function readCalled(called: {[integer]: publish.Called}, held: integer, wo
                 words = own,
                 parameters = asked(target, PARAMETERS) as integer,
                 results = asked(target, RESULTS) as integer,
-                bytes = asked(target, FRAME) as integer
+                bytes = asked(target, FRAME) as integer,
+                accepts = asked(target, ACCEPTS) as integer,
+                recorded = saw
             }
             held += 1
             if depth > 1 then
-                held = readCalled(called, held, own, depth - 1)
+                held = readCalled(called, held, own, saw, depth - 1)
             end
         end
     end
@@ -133,8 +162,6 @@ local function readTask(): Task
         error(("a function of %d instructions is too large"):format(count), 0)
     end
     local words = wordsAt(code, count)
-    local called: {[integer]: publish.Called} = {}
-    readCalled(called, 0, words, CALLED_DEPTH)
     local recorded: {integer} = {}
     while true do
         local word = calls.profiled(nil, #recorded)
@@ -143,6 +170,8 @@ local function readTask(): Task
         end
         recorded[#recorded + 1] = word as integer
     end
+    local called: {[integer]: publish.Called} = {}
+    readCalled(called, 0, words, recorded, CALLED_DEPTH)
 
     return {
         request = {

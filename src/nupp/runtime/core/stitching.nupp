@@ -815,7 +815,10 @@ local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint
 end
 
 -- Where `request` has the function it is asked of.
-const OF_FUNCTION: uint64 = 4ULL
+const OF_FUNCTION: uint64 = 6ULL
+
+-- The bit of a count of arguments that says a function takes any number more.
+const VARIADIC: uint64 = 0x100000000ULL
 
 -- What `request` answers of function `id`.
 local function requestOf(ctx: voidptr, id: uint64, which: uint64): uint64
@@ -842,6 +845,24 @@ local function requestOf(ctx: voidptr, id: uint64, which: uint64): uint64
             native.index(body * native.sizeOf<frames.WindowPlan>())
         )
         answer = native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))
+    elseif which == 16ULL then
+        local record = native.offset(
+            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
+            native.index(body * native.sizeOf<catalog.Function>())
+        )
+        local signature = native.offset(
+            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
+            native.index(
+                native.load64(
+                    record,
+                    native.fieldOffset<catalog.Function>("signature")
+                ) * native.sizeOf<catalog.Signature>()
+            )
+        )
+        answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("nparams"))
+        if native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL then
+            answer = answer | VARIADIC
+        end
     end
 
     return ints.make(guestvalues.guestheap(ctx), answer)
@@ -851,14 +872,15 @@ end
 -- the address of its first instruction, 1 for how many it has, 2 and 3 for
 -- its frame's value and integer slots, and 5 for a closure of it. 4 is the
 -- address of the instruction the call is from, and 6 that of the newest pages
--- of stitched code, or 0. For a function that turned hot, 7 is the loop header it is
+-- of stitched code, or 0. For a function that turned hot, 15 is the loop header it is
 -- wanted from, or 0, 8 where its profile is, or 0, and 9 its id. Nil when none is
 -- running.
 --
 -- `which` may name a function that one calls: its id plus one, above the low bits
 -- OF_FUNCTION. It is asked of the body that function has now: 0, 1 and 8 as above, 9
--- the body's own id, 10 and 11 the classes of its parameters and results, and 12 the
--- bytes of its frame. Nil when there is no such function.
+-- the body's own id, 10 and 11 the classes of its parameters and results, 12 the
+-- bytes of its frame, and 16 how many arguments it takes, with VARIADIC when it packs
+-- the rest. Nil when there is no such function.
 local function request(ctx: voidptr, which: uint64): uint64
     if which >> OF_FUNCTION ~= 0ULL then
         return requestOf(ctx, (which >> OF_FUNCTION) - 1ULL, which & (1ULL << OF_FUNCTION) - 1ULL)
@@ -892,7 +914,7 @@ local function request(ctx: voidptr, which: uint64): uint64
         answer = native.address(pc)
     elseif which == 6ULL then
         answer = field(services, native.fieldOffset<guestscope.Services>("stitchregion"))
-    elseif which == 7ULL then
+    elseif which == 15ULL then
         answer = field(services, native.fieldOffset<guestscope.Services>("hotloop"))
     elseif which == 8ULL then
         answer = profiles.addressOf(ctx, field(services, native.fieldOffset<guestscope.Services>("stitchtarget")))

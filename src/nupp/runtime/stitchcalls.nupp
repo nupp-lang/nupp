@@ -15,14 +15,15 @@ local record stitchcalls
     --- slots and 3 for its integer slots. 4 asks for the address of the
     --- instruction the running call was made from, 5 for a closure of the
     --- function, and 6 for the newest pages of stitched code, or 0. For a function
-    --- that turned hot, 7 asks for the index of the loop header it is wanted from,
+    --- that turned hot, 15 asks for the index of the loop header it is wanted from,
     --- or 0 for its typed entry, 8 for the address of its profile, or 0, and 9 for
     --- its id.
     ---
-    --- Sixteen times a function's id plus one, added to `which`, asks it of the body
+    --- Sixty-four times a function's id plus one, added to `which`, asks it of the body
     --- that function has now in place of the one being stitched: 0, 1 and 8 as above, 9
     --- for the body's own id, 10 and 11 for the classes of its parameters and results
-    --- (nupp.runtime.core.frames's FunctionInfo), and 12 for the bytes of its frame.
+    --- (nupp.runtime.core.frames's FunctionInfo), 12 for the bytes of its frame, and 16
+    --- for how many arguments it takes, 1 << 32 more when it takes any number.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an
