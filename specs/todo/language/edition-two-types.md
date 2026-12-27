@@ -113,7 +113,9 @@ while one is live. `Columns<T>` takes over the columnar layout of
 
 `Map<K, V>` and `Set<T>` are root interfaces. `HashMap` and `HashSet` are Nupp
 library code over the [method protocol](retire-metatables.md#the-method-protocol),
-kept in insertion order, with a hash seed that a snapshot saves. Any key type
+kept in insertion order: the entries stand in lists, and a table says where a
+key's is, by the key or by its `__hash`. A loop over a map may change values and
+take keys out, and stops the program when it adds one. Any key type
 that satisfies `Hash` works, and `NaN` is refused where it is inserted. The
 operators `Set` has today keep their meaning.
 

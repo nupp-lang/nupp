@@ -24,8 +24,16 @@ export const LIBRARY = "\"nupp.runtime.array\""
 
 const ARRAY = "Array"
 
+--- The module of `Map` and `HashMap`, and its name quoted.
+export const MAPS = "nupp.runtime.map"
+
+export const MAP_LIBRARY = "\"nupp.runtime.map\""
+
+const MAP = "Map"
+const HASH_MAP = "HashMap"
+
 -- The module that declares each, by name.
-const MODULES: {[string]: string} = {Array = ARRAYS}
+const MODULES: {[string]: string} = {Array = ARRAYS, Map = MAPS, HashMap = MAPS}
 
 --- The type and the definition a root name means in the file `c` checks, or nil
 --- where it names no collection. The names a scope holds are looked up first.
@@ -39,15 +47,35 @@ export function named(c: state.Checker, name: string): (T.Type?, any)
     return found, definition
 end
 
---- Whether `t` is an `Array<T>`, whatever its ownership.
-export function isArray(t: T.Type?): boolean
+-- Whether `t` is the type `name` of `module`, whatever its ownership.
+local function isNamed(t: T.Type?, module: string, name: string): boolean
     if t == nil then
         return false
     end
     local bare: any = T.unwrapOwnership(t as T.Type)
     local origin = bare.tag == "nominal" and (bare.origin or bare) or nil
 
-    return origin ~= nil and origin.name == ARRAY and origin.moduleName == ARRAYS
+    return origin ~= nil and origin.name == name and origin.moduleName == module
+end
+
+--- Whether `t` is an `Array<T>`, whatever its ownership.
+export function isArray(t: T.Type?): boolean
+    return isNamed(t, ARRAYS, ARRAY)
+end
+
+--- Whether `t` is the interface `Map<K, V>`, which a literal builds a `HashMap` for.
+export function isMap(t: T.Type?): boolean
+    return isNamed(t, MAPS, MAP)
+end
+
+--- Whether `t` is a `HashMap<K, V>`.
+export function isHashMap(t: T.Type?): boolean
+    return isNamed(t, MAPS, HASH_MAP)
+end
+
+--- The class a literal where a `Map` is expected builds, placed at `at`.
+export function hashMap(at: any): any
+    return syntax.libraryMember(at, MAP_LIBRARY, HASH_MAP)
 end
 
 -- The field `name` of the array `receiver`, which only its own module may name.
@@ -106,6 +134,14 @@ export function calm(node: any): boolean
         return calm(node.operand)
     elseif kind == "binop" then
         return calm(node.lhs) and calm(node.rhs)
+    elseif kind == "tableExpr" then
+        for _, entry in ipairs(node.fields or {}) do
+            if entry.key ~= nil and not calm(entry.key) or entry.value == nil or not calm(entry.value) then
+                return false
+            end
+        end
+
+        return true
     end
 
     return false

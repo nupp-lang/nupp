@@ -302,10 +302,14 @@ export function assign(c: state.Checker, stat: any): boolean
     return true
 end
 
---- Rewrites `#x`, whose `x` is an array of type `t`, into its count, and answers
---- whether it did.
+--- Rewrites `#x`, whose `x` is an array of type `t`, into its count, or a `Map` into
+--- the call of its `__len`, and answers whether it did.
 export function length(c: state.Checker, node: any, t: T.Type): boolean
-    if not editioncollections.isArray(t) then
+    if editioncollections.isMap(t) then
+        become(c.view, node, methodCall(firstToken(c.view, node), node.operand, "__len", {}))
+
+        return true
+    elseif not editioncollections.isArray(t) then
         return false
     end
     become(c.view, node, editioncollections.length(firstToken(c.view, node), node.operand))
@@ -570,6 +574,9 @@ end
 --- The expression naming the declaration `n` at run time from the module being
 --- checked.
 local function ownerNode(c: state.Checker, at: any, n: any): any
+    if editioncollections.isMap(n) then
+        return editioncollections.hashMap(at)
+    end
     local origin = n.origin or n
     local path: string, made: any
     if origin.moduleName and origin.moduleName ~= c.result.moduleName then
@@ -607,7 +614,12 @@ local function literalType(target: T.Type): any
         return found
     end
 
-    return bare.tag == "nominal" and bare.declKind == "record" and protocolmethods.buildsLiteral(bare) and bare or nil
+    if bare.tag ~= "nominal" then
+        return nil
+    end
+    local builds = bare.declKind == "record" and protocolmethods.buildsLiteral(bare) or editioncollections.isMap(bare)
+
+    return builds and bare or nil
 end
 
 --- Writes a decimal literal as the type its place gives it, since the entry is
@@ -653,6 +665,38 @@ local function adoptList(c: state.Checker, node: any, built: any, entries: {any}
     list.inferredType = T.array(built.typeArgs[1])
 end
 
+-- Makes the literal `node`, whose keys and values were checked and stand in turn in
+-- `args`, a map from a list of each, since a call takes only so many arguments.
+local function mapOfLists(c: state.Checker, node: any, args: {any}, entries: {any}): nil
+    local at = firstToken(c.view, node)
+    local lists: {any} = {}
+    for first = 1, 2 do
+        local list: any = {tokenAt(at, "{", "{")}
+        local fields: {any} = {}
+        for index = first, #args, 2 do
+            fields[#fields + 1] = {args[index], kind = "fieldItem", value = args[index]}
+            list[#list + 1] = fields[#fields]
+        end
+        list[#list + 1] = tokenAt(at, "}", "}")
+        list.kind, list.fields = "tableExpr", fields
+        lists[first] = list
+    end
+    become(
+        c.view,
+        node,
+        libraryCall(at, editioncollections.MAP_LIBRARY, "of", {
+            lists[1],
+            lists[2],
+            syntax.numberNode(at, #args // 2)
+        })
+    )
+    repeated.keeping(c, entries, function(): T.Type
+        return c.infer(node)
+    end)
+    -- The keys may be of one type and still have a method that hashes them.
+    lists[1].inferredType, lists[2].inferredType = T.array(T.any), T.array(T.any)
+end
+
 --- Rewrites a table literal where `target` is expected into the call that builds
 --- it. Answers nil when `target` takes no literal, and otherwise whether every
 --- entry fits.
@@ -691,10 +735,16 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
 
     local fields = node.fields or {}
     local array = editioncollections.isArray(built)
-    if #fields > MAXIMUM_ENTRIES and not array then
-        c.diag("NUPP2001", node, ("a literal built by method takes at most %d entries"):format(MAXIMUM_ENTRIES), nil, {
-            help = "add the rest with calls after it"
-        })
+    local map = editioncollections.isMap(built) or editioncollections.isHashMap(built)
+    local long = map and #fields > MAXIMUM_ENTRIES // 2 and editioncollections.calm(node)
+    if #fields > MAXIMUM_ENTRIES // (map and 2 or 1) and not array and not long then
+        c.diag(
+            "NUPP2001",
+            node,
+            ("a literal built by method takes at most %d entries"):format(MAXIMUM_ENTRIES // (map and 2 or 1)),
+            nil,
+            {help = "add the rest with calls after it"}
+        )
         return false
     end
     for index, field in ipairs(fields) do
@@ -735,6 +785,8 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
     end
     if fine and array and not shape:find("r", 1, true) then
         adoptList(c, node, built, entries)
+    elseif fine and long and not shape:find("p", 1, true) then
+        mapOfLists(c, node, args, entries)
     elseif fine then
         local letters = tokenAt(at, "string", ("%q"):format(shape))
         table.insert(args, 1, {letters, kind = "string", token = letters})

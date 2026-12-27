@@ -1,0 +1,264 @@
+--[[
+Edition 2's `Map<K, V>` and `HashMap<K, V>`
+(specs/todo/language/edition-two-types.md#maps-and-sets).
+
+A map gives `nil` for a key it doesn't hold, and refuses `nil` and NaN as keys. A
+`HashMap` keeps its entries in the order their keys were first added. A keyed literal
+builds one where a `Map` or a `HashMap` is expected
+(nupp.compiler.check.protocolrewrite).
+
+The entries are three lists side by side, and a table that says where a key's is.
+Taking an entry out leaves a gap, which the next growth past the live ones closes.
+A key whose type has a `__hash` method is found by that hash and `==`; every other key
+is one the table compares as `==` does.
+]]
+
+const protocol = require("nupp.protocol")
+const methods = require("nupp.runtime.protocol")
+
+-- The bits of a hash a table's integer key holds exactly as a float.
+const HASH_BITS: uint64 = 0x1fffffffffffffULL
+
+-- The fewest gaps worth closing up.
+const FEWEST_GAPS = 16
+
+-- The entries of a map, in the order their keys were added.
+local record Slots
+    -- The entries up to `used`, a gap being one that isn't live. A gap keeps its key.
+    keys: {any}
+    values: {any}
+    live: {boolean}
+    used: integer
+    count: integer
+
+    -- Where the entry of a key is, by the key, or for one with a `__hash` method the
+    -- entries of every key of that hash.
+    places: {[any]: integer}
+    chains: {[integer]: {integer}}
+end
+
+local function empty(): Slots
+    return Slots(keys = {}, values = {}, live = {}, used = 0, count = 0, places = {}, chains = {})
+end
+
+-- The entries of the keys that hash as `key` does, or nil for a key the table compares.
+local function chainOf(slots: Slots, key: any): {integer}?
+    local kind = type(key)
+    if kind == "string" or kind == "number" or key == nil or methods.methodOf(key, "__hash") == nil then
+        return nil
+    end
+    local hash = math.tointeger(tonumber(protocol.hash(key) & HASH_BITS)) as integer
+    local chain = slots.chains[hash]
+    if chain == nil then
+        chain = {}
+        slots.chains[hash] = chain
+    end
+
+    return chain
+end
+
+-- Where the entry of `key` is, or nil when there is none.
+local function place(slots: Slots, key: any): integer?
+    local chain = chainOf(slots, key)
+    if chain == nil then
+        if key == nil then
+            return nil
+        end
+
+        return slots.places[key]
+    end
+    for _, at in ipairs(chain) do
+        if slots.keys[at] == key then
+            return at
+        end
+    end
+
+    return nil
+end
+
+-- Notes that the entry of `key` is at `at`.
+local function index(slots: Slots, key: any, at: integer): nil
+    local chain = chainOf(slots, key)
+    if chain == nil then
+        slots.places[key] = at
+    else
+        chain[#chain + 1] = at
+    end
+end
+
+-- Closes the gaps once they outnumber the entries.
+local function closeGaps(slots: Slots): nil
+    local gaps = slots.used - slots.count
+    if gaps < FEWEST_GAPS or gaps < slots.count then
+        return
+    end
+    local closed = empty()
+    local kept: integer = 0
+    for at = 1, slots.used do
+        if slots.live[at] then
+            kept = kept + 1
+            closed.keys[kept], closed.values[kept], closed.live[kept] = slots.keys[at], slots.values[at], true
+            index(closed, slots.keys[at], kept)
+        end
+    end
+    slots.keys, slots.values, slots.live, slots.used = closed.keys, closed.values, closed.live, kept
+    slots.places, slots.chains = closed.places, closed.chains
+end
+
+-- Gives `key` the value `value`, as a new entry after the others when it has none.
+local function put(slots: Slots, key: any, value: any): nil
+    local at = place(slots, key)
+    if at ~= nil then
+        slots.values[at] = value
+
+        return
+    elseif key == nil then
+        error("a map key can't be nil", 3)
+    elseif key ~= key then
+        error("a map key can't be NaN", 3)
+    end
+    closeGaps(slots)
+    local added = slots.used + 1
+    slots.keys[added], slots.values[added], slots.live[added] = key, value, true
+    slots.used, slots.count = added, slots.count + 1
+    index(slots, key, added)
+end
+
+-- Takes the entry of `key` out and answers its value.
+local function take(slots: Slots, key: any): any
+    local at = place(slots, key)
+    if at == nil then
+        return nil
+    end
+    local value = slots.values[at]
+    local chain = chainOf(slots, key)
+    if chain == nil then
+        slots.places[key] = nil
+    else
+        for position, entry in ipairs(chain) do
+            if entry == at then
+                table.remove(chain, position)
+                break
+            end
+        end
+    end
+    slots.values[at], slots.live[at] = false, false
+    slots.count = slots.count - 1
+
+    return value
+end
+
+--- What a loop over a map of any kind steps.
+export interface Steps<K, V>
+    --- The next key and its value, or nil first when none is left.
+    __next: function(self): (K?, V)
+end
+
+--- What a loop over a `HashMap` steps: each key, and its value. The loop may change
+--- values and take keys out.
+export record Entries<K, V> is Steps<K, V>
+    @private slots: Slots
+    @private at: integer
+
+    -- How many entries there were at the start, gaps included.
+    @private used: integer
+
+    function __next(self): (K?, V)
+        local slots = self.slots
+        if slots.used ~= self.used then
+            error("a map can't gain keys or be cleared in a loop over it", 2)
+        end
+        for at = self.at + 1, slots.used do
+            if slots.live[at] then
+                self.at = at
+
+                return slots.keys[at] as K, slots.values[at] as V
+            end
+        end
+        self.at = slots.used
+
+        return nil, (nil as any) as V
+    end
+end
+
+--- Values by key.
+export interface Map<K, V>
+    --- The value of `key`, or nil when the map doesn't hold it.
+    __index: function(self, key: K): V?
+
+    --- Gives `key` the value `value`, adding it when the map doesn't hold it.
+    __newindex: function(self, key: K, value: V): nil
+
+    --- How many keys the map holds.
+    __len: function(self): integer
+
+    --- The steps of a loop over each key and its value.
+    __iter: function(self): Steps<K, V>
+
+    --- Whether the map holds `key`.
+    has: function(self, key: K): boolean
+
+    --- Takes `key` out and answers its value, or nil when the map doesn't hold it.
+    remove: function(self, key: K): V?
+
+    --- Takes every key out.
+    clear: function(self): nil
+end
+
+--- A map that keeps its keys in the order they were first added.
+export record HashMap<K, V> is Map<K, V>
+    @private slots: Slots
+
+    --- An empty map.
+    function __literal(count: integer): HashMap<K, V>
+        return HashMap<K, V>(slots = empty())
+    end
+
+    function __index(self, key: K): V?
+        local slots = self.slots
+        local at = place(slots, key)
+        if at == nil then
+            return nil
+        end
+
+        return slots.values[at] as V
+    end
+
+    function __newindex(self, key: K, value: V): nil
+        put(self.slots, key, value)
+    end
+
+    function __len(self): integer
+        return self.slots.count
+    end
+
+    function __iter(self): Steps<K, V>
+        return Entries<K, V>(slots = self.slots, at = 0, used = self.slots.used)
+    end
+
+    function has(self, key: K): boolean
+        return place(self.slots, key) ~= nil
+    end
+
+    function remove(self, key: K): V?
+        return take(self.slots, key) as V?
+    end
+
+    function clear(self): nil
+        local slots, fresh = self.slots, empty()
+        slots.keys, slots.values, slots.live = fresh.keys, fresh.values, fresh.live
+        slots.places, slots.chains = fresh.places, fresh.chains
+        slots.used, slots.count = 0, 0
+    end
+end
+
+--- The map of `count` keys and their values, side by side in two lists, which gives a
+--- key listed twice its later value: what the compiler writes for a long literal.
+export function of(keys: {any}, values: {any}, count: integer): any
+    local slots = empty()
+    for at = 1, count do
+        put(slots, keys[at], values[at])
+    end
+
+    return HashMap<any, any>(slots = slots)
+end
