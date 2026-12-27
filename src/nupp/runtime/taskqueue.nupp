@@ -7,6 +7,7 @@ checkpoint captures both as they stand.
 ]]
 
 local calls = require("nupp.runtime.taskcalls")
+local operations = require("nupp.runtime.operations")
 
 -- The tasks that may run, oldest first. A cancellation can remove a task
 -- that never started without keeping it until the driver next runs.
@@ -187,14 +188,15 @@ export function captureTimers(): any
     return {entries = entries, sequence = sequence, now = calls.now()}
 end
 
---- Sets a restored game's timers. A deadline keeps its distance from now: a
---- supervised game's clock goes on from the captured time, and any other
---- process has its own.
+--- Sets a restored game's timers. A supervised game keeps its deadlines, since its
+--- clock goes on from the captured time; its instance restores it outside a slice,
+--- where the clock reads the host's. Any other process has its own clock, and a
+--- deadline keeps its distance from now.
 export function adoptTimers(saved: any): nil
     if timerWaits() then
         error("snapshot: a game with timers needs a scheduler with none", 0)
     end
-    local shift = (calls.now() as number) - (saved.now as number)
+    local shift = operations.tracking() and 0 or (calls.now() as number) - (saved.now as number)
     for index = #timers, 1, -1 do
         timers[index] = nil
     end
