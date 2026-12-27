@@ -1755,7 +1755,7 @@ end
 local function same(low: integer?, n: integer): boolean
     return low == n
 end
-local function unchecked(low: any, n: integer): integer
+local function unchecked(low: integer?, n: integer): integer
     return n + (low as integer)
 end
 local big: integer = 9007199254740993
@@ -1773,9 +1773,11 @@ local ok, problem = pcall(unchecked, nil, 1)
 local text = tostring(problem):gsub("^.-:%d+: ", "")
 return table.concat(out, " ") .. " " .. tostring(ok) .. " " .. text
 ]]
+    -- What the record alone lowers to: its constructor compares unknown values.
+    local record = conformance.opcodes(assert(source:match("^.-\nend\n")), true)
     local counts = conformance.opcodes(source, true)
     for _, op in ipairs({"Add", "Sub", "Mul", "Mod", "Lt", "Le"}) do
-        test.eq(counts[op], nil, op .. " reads a tagged number")
+        test.eq(counts[op], record[op], op .. " reads a tagged number")
     end
     same(
         source,
