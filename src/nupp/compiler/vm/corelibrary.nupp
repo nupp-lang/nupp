@@ -125,7 +125,14 @@ local subjectrows: {Subject} = {
         name = "exact integers",
         range = false,
         output = "exactintegerlibrary",
-        calls = {{name = "EXACT_INTEGER_CHAIN", id = 254, min = 4, max = 4}}
+        calls = {
+            {name = "EXACT_INTEGER_CHAIN", id = 254, min = 4, max = 4},
+            -- a + b, a - b and a * b of two `i64`s in edition 2, which raise
+            -- where the result leaves the width.
+            {name = "CHECKED_ADD", id = 280, min = 2, max = 2},
+            {name = "CHECKED_SUBTRACT", id = 281, min = 2, max = 2},
+            {name = "CHECKED_MULTIPLY", id = 282, min = 2, max = 2}
+        }
     },
     {
         -- Lua's bitwise operators on 64-bit integers: &, |, ~, <<, >> and

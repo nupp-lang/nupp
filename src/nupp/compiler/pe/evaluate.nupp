@@ -149,6 +149,9 @@ local function nullableType(t: any): boolean
     return t ~= nil and (t.tag == "nil" or t.tag == "union" and t.hasNil == true)
 end
 
+-- The widths only edition 2 has as values, each an integer in a 64-bit slot.
+const SMALL: {[string]: boolean} = {int8 = true, int16 = true, uint8 = true, uint16 = true}
+
 -- The kind of number checked type `t` says a value is, with a `?` after it where the
 -- value may be nil too, or nil when it says another thing or more than one. A literal's
 -- type is its base's, as `count or 9` is `integer | 9`, and a type parameter's is what
@@ -159,7 +162,7 @@ local function numberKind(t: any, bound: {[string]: string}?): string?
     elseif t.tag == "literal" then
         return type(t.constant) == "number" and numberKind(t.base, bound) or nil
     elseif t.tag ~= "union" or t.members == nil then
-        local kind = typeKind(t)
+        local kind = SMALL[t.tag] and "int64" or typeKind(t)
         if bound ~= nil and t.tag == "typevar" then
             kind = bound[t.name]
         end
@@ -2271,7 +2274,9 @@ local function guestUnary(ev: any, e: any): any
         return equal
     end
     local a = eval(ev, operand)
-    if isKnown(a) and (e.op == "not" or not isWord(a)) then
+    -- The negation edition 2 refuses is left to raise as it runs.
+    local raises = e.op == "-" and e.node.checkedArithmetic and isKnown(a) and a.value == math.mininteger
+    if isKnown(a) and not raises and (e.op == "not" or not isWord(a)) then
         local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(e.node, numeric.unary, e.op, a.value)
         if folded ~= nil then
             return folded
