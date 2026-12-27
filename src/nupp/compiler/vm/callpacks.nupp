@@ -1,20 +1,25 @@
-module nupp.compiler.vm.foreignpacks
+module nupp.compiler.vm.callpacks
 
 --[[
-The calls of C functions a typed function makes with its arguments where they are,
-in the call window, rather than in the pack the graph builds for the library call
-FOREIGN_CALL (nupp.compiler.vm.taggedcalls). A `CALLC` takes the place of the pack's
-table, its keys and count, and the library call.
+The library calls a typed function makes with its values where they are, in the call
+window, rather than in the pack the graph builds for them
+(nupp.compiler.vm.taggedcalls): a C function's call, FOREIGN_CALL, which becomes a
+`CALLC`, and a `coroutine.yield` of one value, COROUTINE_YIELD, which becomes a
+`YIELD.V`. The instruction takes the place of the pack's table, its keys and count,
+and the library call.
 ]]
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local frametables = require("nupp.compiler.vm.frametables")
 
+const FOREIGN: integer = corelibrary.id("FOREIGN_CALL")
+const YIELD: integer = corelibrary.id("COROUTINE_YIELD")
+
 --- The most arguments a C signature's descriptor names
 --- (nupp.runtime.core.foreignabi).
 export const LIMIT: integer = 63
 
---- The calls of a block's C functions, by operation.
+--- The calls of a block that need no pack, by operation.
 export record Calls
     --- The operations the instruction leaves nothing of.
     dropped: {[integer]: boolean}
@@ -22,20 +27,23 @@ export record Calls
     --- The argument, counted from one, each store of a pack writes.
     arguments: {[integer]: integer}
 
-    --- The descriptor each library call names.
+    --- The descriptor each C call names.
     descriptors: {[integer]: string}
 
-    --- How many arguments each takes.
+    --- The operations that yield.
+    yields: {[integer]: boolean}
+
+    --- How many arguments each call takes.
     counts: {[integer]: integer}
 end
 
---- A block that calls no C function this way.
+--- A block with no such call.
 export function none(): Calls
-    return Calls(dropped = {}, arguments = {}, descriptors = {}, counts = {})
+    return Calls(dropped = {}, arguments = {}, descriptors = {}, yields = {}, counts = {})
 end
 
 -- The pack's table made by operation `start` of `block`, added to `found` when nothing
--- but the C call that ends it reads it. `uses` is how many times each value is read.
+-- but the call that ends it reads it. `uses` is how many times each value is read.
 local function add(found: Calls, g: any, block: any, start: integer, uses: {[integer]: integer}): nil
     local ops, args, dst = block.op, block.args, block.dst
     local pack = dst[start] as integer
@@ -78,16 +86,18 @@ local function add(found: Calls, g: any, block: any, start: integer, uses: {[int
             else
                 written[at] = key as integer
             end
-        elseif op == "LibCall" and operands[1] == corelibrary.id("FOREIGN_CALL") and operands[3] == pack then
-            local descriptor = constant(operands[2] as integer)
+        elseif op == "LibCall" then
+            local yields = operands[1] == YIELD and operands[2] == pack
+            if not yields and (operands[1] ~= FOREIGN or operands[3] ~= pack) then
+                return
+            end
             local count = stores - 1
             -- The table is read by its stores and this call alone.
-            if descriptor == nil
-                or descriptor.kind ~= "str"
-                or uses[pack] ~= stores + 1
-                or count < 0
-                or count > LIMIT
-            then
+            if uses[pack] ~= stores + 1 or count < 0 or count > LIMIT or yields and count ~= 1 then
+                return
+            end
+            local descriptor = not yields and constant(operands[2] as integer) or nil
+            if not yields and (descriptor == nil or descriptor.kind ~= "str") then
                 return
             end
             for _, each in ipairs(dropped) do
@@ -96,7 +106,12 @@ local function add(found: Calls, g: any, block: any, start: integer, uses: {[int
             for each, argument in pairs(written) do
                 found.arguments[each] = argument
             end
-            found.descriptors[at], found.counts[at] = descriptor.value as string, count
+            found.counts[at] = count
+            if yields then
+                found.yields[at] = true
+            else
+                found.descriptors[at] = descriptor.value as string
+            end
 
             return
         else
@@ -105,7 +120,7 @@ local function add(found: Calls, g: any, block: any, start: integer, uses: {[int
     end
 end
 
---- The C calls of each block of graph `g` that need no pack, by block id. `uses` is how
+--- The calls of each block of graph `g` that need no pack, by block id. `uses` is how
 --- many times each value is read (nupp.compiler.vm.typedbranches), and `kept` the
 --- tables the frame holds.
 export function plan(g: any, uses: {[integer]: integer}, kept: {[integer]: boolean}): {[integer]: Calls}
