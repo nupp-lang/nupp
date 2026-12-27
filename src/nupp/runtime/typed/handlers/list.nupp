@@ -12,7 +12,9 @@ nupp.runtime.core.guestindex.
 
 A list of `int64` or `float64` packs its elements, and `.I64` and `.F64` read and write
 them there. `.V` is for a list of values. One that doesn't jump still defines `a`, with
-something a slot of its class may hold, so what follows may count on it either way.
+something a slot of its class may hold. The stitcher (nupp.core.stitch) depends on that:
+it keeps `a` in a register on both ways out. What is written is still right for the
+instructions that run next where `a` shares a slot with the index or the list.
 
 | Opcode | Operands |
 | --- | --- |
