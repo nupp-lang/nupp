@@ -161,13 +161,52 @@ export function moveImmediate(reg: integer, value: integer): string
     return header(64, nil, 0, 0, b, false) .. string.char(0xb8 | (b & 7)) .. littleEndian(value, 8)
 end
 
--- A group-one integer operation with a sign-extended immediate operand.
-export function integerImmediate(reg: integer, operation: integer, value: integer): string
-    if value >= -128 and value <= 127 then
-        return registers(64, "\x83", operation, reg) .. string.char(value & 255)
+--- Moves `value` into `reg` in the fewest bytes, leaving the flags alone.
+export function loadImmediate(reg: integer, value: integer): string
+    if value >= 0 and value < 1 << 32 then
+        local b = registerNumber(reg)
+        return header(32, nil, 0, 0, b, false) .. string.char(0xb8 | (b & 7)) .. littleEndian(value, 4)
+    elseif value >= -(1 << 31) and value < 0 then
+        return registers(64, "\xc7", 0, reg) .. signed32(value)
     end
 
-    return registers(64, "\x81", operation, reg) .. signed32(value)
+    return moveImmediate(reg, value)
+end
+
+-- A group-one integer operation with a sign-extended immediate operand, on 64
+-- bits unless `bits` says 32.
+export function integerImmediate(reg: integer, operation: integer, value: integer, bits: integer?): string
+    local width = bits or 64
+    if value >= -128 and value <= 127 then
+        return registers(width, "\x83", operation, reg) .. string.char(value & 255)
+    end
+
+    return registers(width, "\x81", operation, reg) .. signed32(value)
+end
+
+--- Shifts `reg` by `amount`; `operation` is the shift's opcode extension.
+export function shiftImmediate(reg: integer, operation: integer, amount: integer, bits: integer): string
+    return registers(bits, "\xc1", operation, reg) .. string.char(amount)
+end
+
+--- Multiplies `src` by a signed doubleword into `dst`.
+export function multiplyImmediate(dst: integer, src: integer, value: integer, bits: integer): string
+    if value >= -128 and value <= 127 then
+        return registers(bits, "\x6b", dst, src) .. string.char(value & 255)
+    end
+
+    return registers(bits, "\x69", dst, src) .. signed32(value)
+end
+
+--- Sets the flags of `reg` under a signed doubleword mask.
+export function testImmediate(reg: integer, mask: integer, bits: integer): string
+    return registers(bits, "\xf7", 0, reg) .. signed32(mask)
+end
+
+--- Bytes of the literal a store of `bits` encodes: at most a doubleword, which
+--- a 64-bit store sign-extends.
+export function storedImmediate(value: integer, bits: integer): string
+    return littleEndian(value, math.min(bits, 32) // 8)
 end
 
 -- Displacements of near branches and calls are relative to the next byte.

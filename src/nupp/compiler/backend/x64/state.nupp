@@ -10,6 +10,9 @@ const encoding = require("nupp.compiler.backend.x64.encode")
 const code = require("nupp.compiler.backend.x64.code")
 const scalar = require("nupp.compiler.backend.x64.scalar")
 const target = require("nupp.compiler.backend.x64.target")
+const flow = require("nupp.compiler.backend.flow")
+const plan = require("nupp.compiler.backend.x64.plan")
+const saves = require("nupp.compiler.backend.saves")
 
 const RETURN_ADDRESS = 0
 const FIRST_ARGUMENT = 16
@@ -20,12 +23,7 @@ const ARENA = target.ARENA
 const JUMP = "\xe9"
 const JE = "\x0f\x84"
 const JNE = "\x0f\x85"
-const SIGNED_DWORD_LIMIT = 1 << 31
 
-const OP_ICONST: 1 = ir.OP_ICONST as 1
-const OP_IADD: 3 = ir.OP_IADD as 3
-const OP_ISUB: 4 = ir.OP_ISUB as 4
-const OP_ICMP: 20 = ir.OP_ICMP as 20
 const OP_RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
 const OP_RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
 
@@ -56,10 +54,13 @@ export type State = {
     tailStage: integer,
     frame: integer,
 
-    --- How many times each value is read, and the literal an instruction
-    --- encodes in place of its second operand.
-    uses: {[integer]: integer},
-    immediates: {[integer]: integer},
+    --- What prepare decided (nupp.compiler.backend.x64.plan), and which
+    --- values a call left stale.
+    plan: plan.Plan,
+    saves: saves.Saves,
+
+    --- The blocks selected, in order.
+    emitted: {integer},
     nextLabel: integer,
     moveWorkspace: any,
     block: Block,
@@ -68,14 +69,17 @@ export type State = {
 
 --- How the block being selected ends: the block after it, and whether its
 --- branch reads the flags of a comparison (at `compareAt`) or of the subtract
---- before that. `taken` and `missed` are the branch opcodes.
+--- before that. `taken` and `missed` are the branch opcodes, and `flags` is
+--- the condition a select about to be selected reads from the flags, or -1.
 export type Block = {
+    id: integer,
     next: integer,
     compareAt: integer,
     fused: boolean,
     arithmeticFlags: boolean,
     taken: string,
-    missed: string
+    missed: string,
+    flags: integer
 }
 
 --- One instruction as its family's selection function takes it.
@@ -96,11 +100,17 @@ export type Instruction = {
     mathWidth: integer,
 
     --- The registers of its first two operands, the literal in place of the
-    --- second, and the register its result is left in.
+    --- second, and the register its result is left in: where the allocator put
+    --- it, or a temporary.
     x: integer,
     y: integer,
     immediate: integer?,
-    dst: integer
+    dst: integer,
+
+    --- What it addresses, when that is more than a register and its offset,
+    --- and the register of the index.
+    address: plan.Address?,
+    index: integer
 }
 
 --- `bytes` up to the next multiple of `boundary`.
@@ -118,12 +128,20 @@ export function resultRegister(kind: integer, index: integer): integer
     return ir.isFloat(kind) and 65 or (index == 1 and RAX + 1 or RDX + 1)
 end
 
+--- Allocates the registers of `f`, whose C calls follow System V or Win64:
+--- `registers`, or every one the convention has.
+export function allocateRegisters(f: ir.Function, systemV: boolean, registers: allocate.Target?): allocate.Allocation
+    plan.displace(f)
+
+    return allocate.run(f, registers or target.allocator(systemV))
+end
+
 --- The state selection of `f` starts from: its arena frame laid out, its
 --- preserved registers stored and its literals folded.
 export function new(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): State
     assert(f.signature.convention == ir.INTERNAL and f.signature.fixed == nil, "x64: expected internal entry")
     local registers = target.allocator(systemV)
-    local a = allocation or allocate.run(f, registers)
+    local a = allocation or allocateRegisters(f, systemV)
     local b = code.new()
     local incoming = abi.arguments(f.signature.params, true)
     local spill = FIRST_ARGUMENT + incoming.stackBytes
@@ -163,28 +181,8 @@ export function new(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     assert(frame < 1 << 31, "x64: arena frame outside displacement range")
     local nextLabel = #f.blockStart
     local moveWorkspace = allocate.workspace()
-    local uses: {[integer]: integer} = {}
-    for _, value in ipairs(f.args) do
-        uses[value] = (uses[value] or 0) + 1
-    end
-    for _, value in ipairs(f.edgeArgs) do
-        uses[value] = (uses[value] or 0) + 1
-    end
-    local immediates: {[integer]: integer} = {}
-    for at, op in ipairs(f.op) do
-        if op == OP_IADD or op == OP_ISUB or op == OP_ICMP then
-            local first = f.firstArg[at]
-            local left, right = f.args[first], f.args[first + 1]
-            local definition = f.definitions[right]
-            if f.valueKinds[left] == ir.I64 and f.op[definition] == OP_ICONST then
-                local value = f.imm[definition]
-                if value >= -SIGNED_DWORD_LIMIT and value < SIGNED_DWORD_LIMIT then
-                    immediates[at] = value
-                    uses[right] = (assert(uses[right])) - 1
-                end
-            end
-        end
-    end
+    local emitted, reached = flow.emittedBlocks(f, a)
+    local _, sources = flow.namedPredecessors(f, reached)
 
     return {
         f = f,
@@ -198,11 +196,21 @@ export function new(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         saved = saved,
         tailStage = tailStage,
         frame = frame,
-        uses = uses,
-        immediates = immediates,
+        plan = plan.prepare(f, a, reached),
+        saves = saves.new(f, a, saves.dispatches(f), emitted, sources),
+        emitted = emitted,
         nextLabel = nextLabel,
         moveWorkspace = moveWorkspace,
-        block = {next = 0, compareAt = 0, fused = false, arithmeticFlags = false, taken = JNE, missed = JE},
+        block = {
+            id = 0,
+            next = 0,
+            compareAt = 0,
+            fused = false,
+            arithmeticFlags = false,
+            taken = JNE,
+            missed = JE,
+            flags = -1
+        },
         instruction = {
             at = 0,
             op = 0,
@@ -219,7 +227,9 @@ export function new(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
             x = 0,
             y = 0,
             immediate = nil,
-            dst = 0
+            dst = 0,
+            address = nil,
+            index = 0
         }
     }
 end
@@ -234,22 +244,39 @@ export function emit(s: State, bytes: string): nil
     code.write(s.b, bytes)
 end
 
+--- Loads `value` into its register again if a call left that stale.
+export function hold(s: State, value: integer): nil
+    if saves.stale(s.saves, value) then
+        scalar.copy(s.b, -s.a.saveSlot[value], s.a.location[value], s.f.valueKinds[value], s.spill)
+        s.saves.current[value] = true
+    end
+end
+
+--- Stores `value` in its save slot.
+export function save(s: State, value: integer): nil
+    scalar.copy(s.b, s.a.location[value], -s.a.saveSlot[value], s.f.valueKinds[value], s.spill)
+end
+
+--- Notes that the register of `value` was just written, and stores it if that
+--- is where the function saves it.
+export function define(s: State, value: integer): nil
+    if saves.define(s.saves, value) then
+        save(s, value)
+    end
+end
+
 --- The register `value` is in, loaded into a temporary when it is spilled.
 export function read(s: State, value: integer, integerTemp: integer, floatTemp: integer): integer
-    local f = s.f
-    local a = s.a
-    local b = s.b
-    local kind = f.valueKinds[value]
+    hold(s, value)
+    local kind = s.f.valueKinds[value]
 
-    return scalar.read(b, a.location[value], kind, ir.floatBank(kind) and floatTemp or integerTemp, s.spill)
+    return scalar.read(s.b, s.a.location[value], kind, ir.floatBank(kind) and floatTemp or integerTemp, s.spill)
 end
 
 --- Leaves `value`, which is in `src`, where the allocator put it.
 export function write(s: State, value: integer, src: integer): nil
-    local f = s.f
-    local a = s.a
-    local b = s.b
-    scalar.write(b, src, a.location[value], f.valueKinds[value], s.spill)
+    scalar.write(s.b, src, s.a.location[value], s.f.valueKinds[value], s.spill)
+    define(s, value)
 end
 
 export function copy(s: State, src: integer, dst: integer, kind: integer): nil
@@ -289,6 +316,18 @@ export function resume(s: State): nil
     emit(s, encoding.memory(32, "\xff", 4, ARENA, RETURN_ADDRESS))
 end
 
+--- Loads what edge `e` moves into a parameter that is read, if it is stale.
+export function holdEdge(s: State, e: integer): nil
+    local f, a = s.f, s.a
+    local first = f.firstParam[f.edgeTarget[e]]
+    for p = 0, f.edgeNargs[e] - 1 do
+        local value = f.edgeArgs[f.edgeFirstArg[e] + p]
+        if a.used[f.params[first + p]] ~= false and not allocate.passesLiteral(f, a, f.params[first + p], value) then
+            hold(s, value)
+        end
+    end
+end
+
 --- Edge `e`'s moves, then a branch unless its block comes next.
 export function edge(s: State, e: integer, fallthrough: integer): nil
     local f = s.f
@@ -296,7 +335,15 @@ export function edge(s: State, e: integer, fallthrough: integer): nil
     local b = s.b
     local first = a.firstMove[e]
     for i = first, first + a.nmoves[e] - 1 do
-        copy(s, a.moveSource[i], a.moveTarget[i], a.moveKind[i])
+        local source, destination, kind = a.moveSource[i], a.moveTarget[i], a.moveKind[i]
+        if source == 0 then
+            -- A literal the edge passes, made where its parameter is.
+            local reg = destination > 0 and target.register(destination) or target.COPY
+            scalar.constant(b, reg, kind, f.imm[a.moveLiteral[i]])
+            scalar.write(b, reg, destination, kind, s.spill)
+        else
+            copy(s, source, destination, kind)
+        end
     end
     if f.edgeTarget[e] ~= fallthrough then
         code.branch(b, JUMP, f.edgeTarget[e])

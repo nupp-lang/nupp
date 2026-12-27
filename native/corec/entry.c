@@ -2,18 +2,18 @@
  * @file
  * @brief Runs a catalog bundle with the linked runtime.
  */
-#include "ownedcall.h"
 #include "../corebridge/entrypacket.h"
+#include "nuppedges.h"
 
 #ifdef NUPP_CORE_OWNED_RUNTIME
 
-#include "runtime-layout.h"
+#include "ownedruntime.h"
 
 #define SIZE(type) SIZE_##type
 #define FIELD(type, field) FIELD_##type##_##field
-#define CALL(name, ...) nupp_arm_call_##name(owned, __VA_ARGS__)
-#define RUNTIME_DISPATCH nupp_arm_dispatch
-#define TRACE_OPERATION nupp_arm_trace
+#define SPILL_BYTES (NUPP_RUNTIME_OWNED_SPILL_BYTES + OWNED_CROSSING_BYTES)
+#define RUNTIME_DISPATCH nupp_owned_dispatch
+#define TRACE_OPERATION nuppownedtrace
 
 #else
 
@@ -25,19 +25,18 @@
 #include "guestscope.h"
 #include "guestuncaught.h"
 #include "instances.h"
-#include "nuppedges.h"
 
 extern const nupp_handler nupp_dispatch[256];
 
-_Thread_local const uint64_t *nupp_os_imports;
-
 #define SIZE(type) sizeof(type)
 #define FIELD(type, field) offsetof(type, field)
-#define CALL(name, ...) name(__VA_ARGS__)
+#define SPILL_BYTES 0
 #define RUNTIME_DISPATCH nupp_dispatch
 #define TRACE_OPERATION traceoperation
 
 #endif
+
+_Thread_local const uint64_t *nupp_os_imports;
 
 #define READ(type, base, field) native_load64((base), FIELD(type, field))
 #define STORE(type, base, field, value)                                        \
@@ -104,8 +103,7 @@ static NUPP_HANDLER uint64_t traceoperation (void *pc, void *regs, void *ints,
 #endif
 
 /* Runs the handlers of `frame` from `pc` until one returns. */
-static void run (const struct runtimecall *owned, void *ctx, void *frame,
-                 uint64_t pc, bool tracing) {
+static void run (void *ctx, void *frame, uint64_t pc, bool tracing) {
   void *code = (void *)(uintptr_t)pc;
   const nupp_handler *table =
       (const nupp_handler *)native_loadPointer(ctx, CONTEXT_DISPATCH_TABLE);
@@ -116,21 +114,22 @@ static void run (const struct runtimecall *owned, void *ctx, void *frame,
 
 #ifdef NUPP_CORE_OWNED_RUNTIME
 
-  nupp_arm_run(owned, handler, code, values, integers, floats, ctx, frame);
+  nuppownedcall(&nuppownedcurrent, (const void *)handler,
+                OWNED_ARGUMENTS(code, values, integers, floats, ctx, frame));
 
 #else
 
-  (void)owned;
   handler(code, values, integers, floats, ctx, frame);
 
 #endif
 
   if (tracing) {
-    CALL(guestops_allocationSite, ctx, NULL, NULL);
+    guestops_allocationSite(ctx, NULL, NULL);
   }
 }
 
-uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
+/* Runs the packet's bundle on this thread's imports and arena. */
+static uint64_t runentry (const uint64_t *packet, uint64_t *output) {
   const uint64_t *limits = (const uint64_t *)(uintptr_t)packet[PACKET_INPUT];
   uint64_t limitCount = packet[PACKET_INPUT_WORDS];
 
@@ -151,25 +150,21 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
   uint64_t dispatchAt = align16(bindingAt + SIZE(guestentry_Binding));
   uint64_t servicesAt = align16(dispatchAt + DISPATCH_BYTES);
   uint64_t helperAt = align16(servicesAt + SERVICES_BYTES);
-  const uint64_t *imports = (const uint64_t *)(uintptr_t)packet[PACKET_IMPORTS];
-  const struct runtimecall *owned = NULL;
 
-#ifdef NUPP_CORE_OWNED_RUNTIME
-
-  if (helperAt > SCRATCH_BYTES ||
-      NUPP_RUNTIME_OWNED_SPILL_BYTES > SCRATCH_BYTES - helperAt) {
+  if (helperAt + SPILL_BYTES > SCRATCH_BYTES) {
     return 1;
   }
 
-  struct runtimecall call = {imports, at(scratch, helperAt)};
-  owned = &call;
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+  nuppownedcurrent.spill = at(scratch, helperAt);
 
 #endif
 
   void *descriptor = (void *)(uintptr_t)packet[PACKET_DATA];
 
   if (READ(guestcatalog_Descriptor, descriptor, version) < LAZY_VERSION ||
-      !CALL(guestcatalog_validate, descriptor, packet[PACKET_DATA_BYTES])) {
+      !guestcatalog_validate(descriptor, packet[PACKET_DATA_BYTES])) {
     return 1;
   }
 
@@ -199,31 +194,23 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
   }
 
   uint64_t capacity = READ(guestcatalog_Descriptor, descriptor, instanceBound);
-  uint64_t storageBytes =
-      CALL(guestentry_storageBytes,
-           READ(guestcatalog_Descriptor, descriptor, ownerCount),
-           capacity == 0 ? 1 : capacity);
+  uint64_t storageBytes = guestentry_storageBytes(
+      READ(guestcatalog_Descriptor, descriptor, ownerCount),
+      capacity == 0 ? 1 : capacity);
 
-  void *services = (void *)(uintptr_t)CALL(
-      guestscope_prepareOwned, at(scratch, servicesAt), SERVICES_BYTES);
+  void *services = (void *)(uintptr_t)guestscope_prepareOwned(
+      at(scratch, servicesAt), SERVICES_BYTES);
 
   if (services == NULL) {
     return 1;
   }
 
-#ifndef NUPP_CORE_OWNED_RUNTIME
-
-  const uint64_t *previous = nupp_os_imports;
-  nupp_os_imports = imports;
-
-#endif
-
   uint64_t result = 1;
   uint64_t value = 0;
   uint64_t stress = limitCount >= 3 ? limits[2] : 0;
 
-  if (CALL(guestscope_open, services, 0, storageBytes, 1, firstPool,
-           scratch + worldAt, stress, services) != 1) {
+  if (guestscope_open(services, 0, storageBytes, 1, firstPool,
+                      scratch + worldAt, stress, services) != 1) {
     goto close;
   }
 
@@ -262,7 +249,7 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
   STORE(guestentry_Binding, binding, helper, scratch + helperAt);
   STORE(guestentry_Binding, binding, helperBytes, SCRATCH_BYTES - helperAt);
 
-  void *root = (void *)(uintptr_t)CALL(guestentry_start, binding, ordinal);
+  void *root = (void *)(uintptr_t)guestentry_start(binding, ordinal);
 
   if (root == NULL) {
     goto close;
@@ -273,28 +260,19 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
 
   bool tracing = READ(guestscope_Services, services, allocationSites) != 0;
 
-#ifdef NUPP_CORE_OWNED_RUNTIME
-
-  if (tracing) {
-    void *original = (void *)(uintptr_t)READ(guestscope_Services, services,
-                                             allocationDispatch);
-    __builtin_memcpy(original, RUNTIME_DISPATCH, DISPATCH_BYTES);
-  }
-
-#endif
-
   for (uint64_t index = 0; index < DISPATCH_ENTRIES; ++index) {
-    nupp_handler handler = tracing ? TRACE_OPERATION : RUNTIME_DISPATCH[index];
+    const void *handler = tracing ? (const void *)TRACE_OPERATION
+                                  : (const void *)RUNTIME_DISPATCH[index];
     native_storePointer(table, (int64_t)(index * DISPATCH_ENTRY_BYTES),
                         (void *)handler);
   }
 
   uint64_t code = READ(frames_Frame, root, code);
   native_store64(ctx, CONTEXT_CODE_START, code);
-  run(owned, ctx, root, code, tracing);
+  run(ctx, root, code, tracing);
 
   for (;;) {
-    uint64_t resume = CALL(guestuncaught_recover, ctx, services);
+    uint64_t resume = guestuncaught_recover(ctx, services);
 
     if (resume == 0) {
       break;
@@ -302,11 +280,11 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
 
     void *state = native_loadPointer(ctx, CONTEXT_STATE);
     void *active = (void *)(uintptr_t)READ(frames_State, state, active);
-    run(owned, ctx, active, resume, tracing);
+    run(ctx, active, resume, tracing);
   }
 
   uint64_t status = native_load64(ctx, CONTEXT_STATUS);
-  uint64_t completed = CALL(guestentry_complete, ctx, root, serial);
+  uint64_t completed = guestentry_complete(ctx, root, serial);
 
   if (status != 0) {
     result = status;
@@ -318,14 +296,8 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
   }
 
 close:
-  CALL(guestscope_close, services, services);
-  uint64_t problem = CALL(guestscope_finish, services);
-
-#ifndef NUPP_CORE_OWNED_RUNTIME
-
-  nupp_os_imports = previous;
-
-#endif
+  guestscope_close(services, services);
+  uint64_t problem = guestscope_finish(services);
 
   if (problem != 0 && result <= 1) {
     result = 256 + problem;
@@ -334,6 +306,30 @@ close:
   if (result == 0) {
     output[0] = value;
   }
+
+  return result;
+}
+
+uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
+  const uint64_t *imports = nupp_os_imports;
+  nupp_os_imports = (const uint64_t *)(uintptr_t)packet[PACKET_IMPORTS];
+
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+  struct runtimecall outer = nuppownedcurrent;
+  nuppownedcurrent.imports = nupp_os_imports;
+
+#endif
+
+  uint64_t result = runentry(packet, output);
+
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+  nuppownedcurrent = outer;
+
+#endif
+
+  nupp_os_imports = imports;
 
   return result;
 }

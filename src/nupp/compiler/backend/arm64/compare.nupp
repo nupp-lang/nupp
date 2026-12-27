@@ -6,7 +6,7 @@ const arm = require("nupp.compiler.backend.arm64.encode")
 const target = require("nupp.compiler.backend.arm64.target")
 const shape = require("nupp.compiler.backend.arm64.shape")
 const state = require("nupp.compiler.backend.arm64.state")
-const flow = require("nupp.compiler.backend.arm64.flow")
+const flow = require("nupp.compiler.backend.flow")
 
 const ISUB: 4 = ir.OP_ISUB as 4
 const ICMP: 20 = ir.OP_ICMP as 20
@@ -82,9 +82,9 @@ export function compare(s: state.State, i: state.Instruction): nil
             -- is saved lazily (every block starts current).
             if fused
                 and alone
-                and (#s.saved == 0 or s.lazy)
+                and (#s.saves.values == 0 or s.saves.lazy)
                 and not s.lrStale
-                and not s.entersLoop[block]
+                and not s.saves.entersLoop[block]
                 and code.blockWord[block] == #code.words + 1
                 and s.localWord[#s.localWord] == #code.words
                 and (pending >> 32) > 0

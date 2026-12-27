@@ -11,7 +11,6 @@ const allocate = require("nupp.compiler.backend.allocate")
 const arm = require("nupp.compiler.backend.arm64.encode")
 const shape = require("nupp.compiler.backend.arm64.shape")
 const state = require("nupp.compiler.backend.arm64.state")
-const flow = require("nupp.compiler.backend.arm64.flow")
 const memory = require("nupp.compiler.backend.arm64.memory")
 const calls = require("nupp.compiler.backend.arm64.calls")
 const compare = require("nupp.compiler.backend.arm64.compare")
@@ -19,6 +18,7 @@ const convert = require("nupp.compiler.backend.arm64.convert")
 const scalar = require("nupp.compiler.backend.arm64.scalar")
 const planning = require("nupp.compiler.backend.arm64.plan")
 const family = require("nupp.compiler.backend.family")
+const saves = require("nupp.compiler.backend.saves")
 const arm64 = require("nupp.compiler.backend.arm64.target")
 
 const FAMILY_INTEGER: 1 = family.INTEGER as 1
@@ -59,36 +59,8 @@ local function enterBlock(s: state.State, block: integer): nil
     local sources = s.sources[block]
     local only = #sources == 1 and sources[1] or 0
     s.lrSaved, s.lrStale = s.lrSavedExits[only] == true, s.lrStaleExits[only] == true
-    if #s.saved == 0 then
-        return
-    end
-    if s.lazy then
-        -- Every predecessor left what is live here in its registers. A
-        -- slot every one of them (all selected already) stored still
-        -- holds its value: each value has its own, and none changes.
-        s.current, s.stored = {}, {}
-        for _, value in ipairs(s.saved) do
-            s.current[value] = true
-        end
-        local known = #sources > 0
-        for _, source in ipairs(sources) do
-            known = known and s.storedExits[source] ~= nil
-        end
-        for _, value in ipairs(known and s.saved or {}) do
-            local everywhere = true
-            for _, source in ipairs(sources) do
-                local stored = s.storedExits[source]
-                everywhere = everywhere and stored ~= nil and stored[value] == true
-            end
-            s.stored[value] = everywhere or nil
-        end
-    else
-        -- Its predecessors are those a path reaches: a block threading or
-        -- merging passed by still names edges here, but is not selected.
-        -- A loop that calls nothing is entered with what its entries
-        -- leave current (each holds what it leaves live): nothing in it
-        -- makes a value stale on the way round.
-        s.current = flow.entryState(s.loops[block] or sources, s.exits)
+    saves.enter(s.saves, block)
+    if #s.saves.values > 0 and not s.saves.lazy then
         for p = f.firstParam[block], f.firstParam[block] + f.nparams[block] - 1 do
             if a.used[f.params[p]] ~= false then
                 state.hold(s, f.params[p], true)
@@ -231,7 +203,7 @@ local function selectBlock(s: state.State, order: integer): nil
         code.opCounts[op] = code.opCounts[op] + 1
         code.opWords[op] = code.opWords[op] + #code.words - before
     end
-    s.exits[block], s.storedExits[block] = s.current, s.stored
+    saves.leave(s.saves, block)
     s.lrSavedExits[block], s.lrStaleExits[block] = s.lrSaved, s.lrStale
 end
 

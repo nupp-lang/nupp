@@ -3,13 +3,13 @@
 
 const ir = require("nupp.compiler.backend.ir")
 const allocate = require("nupp.compiler.backend.allocate")
+const folding = require("nupp.compiler.backend.folding")
 const shape = require("nupp.compiler.backend.arm64.shape")
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const IADD: 3 = ir.OP_IADD as 3
 const ISUB: 4 = ir.OP_ISUB as 4
 const IMUL: 5 = ir.OP_IMUL as 5
-const UMULHI: 10 = ir.OP_UMULHI as 10
 const BAND: 12 = ir.OP_BAND as 12
 const BOR: 13 = ir.OP_BOR as 13
 const BXOR: 14 = ir.OP_BXOR as 14
@@ -22,7 +22,6 @@ const SELECT: 22 = ir.OP_SELECT as 22
 const LOAD: 23 = ir.OP_LOAD as 23
 const SLOAD: 24 = ir.OP_SLOAD as 24
 const STORE: 25 = ir.OP_STORE as 25
-const IREDUCE: 26 = ir.OP_IREDUCE as 26
 const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
 
 --- What selection drops, folds and fuses, by instruction.
@@ -92,44 +91,6 @@ export function stackBorrowed(f: ir.Function): {boolean}
     return borrowed
 end
 
--- Whether the instructions between `producer` and `consumer` leave the
--- producer's operands where they are: each selects as nothing, or computes a
--- value without an effect into a register none of the operands is in.
-export function transparent(
-    f: ir.Function,
-    location: {integer},
-    dead: {[integer]: boolean},
-    omitted: {[integer]: boolean},
-    producer: integer,
-    consumer: integer
-): boolean
-    for at = producer + 1, consumer - 1 do
-        local op, result = f.op[at], f.result[at]
-        local quiet = dead[at] or omitted[at] and op == ICONST
-        if not quiet then
-            local pure = op <= IMUL or op >= UMULHI and op <= SELECT or op >= IREDUCE and op <= STACK_ADDR
-            if not (pure or op == LOAD or op == SLOAD)
-                or result == 0
-                or f.result2[at] ~= 0
-                or location[result] <= 0
-            then
-                return false
-            end
-            -- A literal folded into the producer is in no register.
-            for p = f.firstArg[producer], f.firstArg[producer] + f.nargs[producer] - 1 do
-                local operand = f.args[p]
-                local definition = f.definitions[operand]
-                local folded = definition > 0 and omitted[definition] == true and f.op[definition] == ICONST
-                if not folded and location[operand] == location[result] then
-                    return false
-                end
-            end
-        end
-    end
-
-    return true
-end
-
 -- Whether instruction `at` selects without setting the flags: nothing, or
 -- integer arithmetic and logic on registers and literals.
 export function keepsFlags(
@@ -154,7 +115,7 @@ end
 -- operations it drops, the literals it folds into an instruction and the
 -- instruction pairs it fuses (recipes).
 export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integer]: boolean}): Plan
-    local used, location = a.used, a.location
+    local location = a.location
     local colArgs = f.args
     local colAux = f.aux
     local colDefinitions = f.definitions
@@ -163,59 +124,8 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
     local colKind = f.kind
     local colOp = f.op
     local colValueKinds = f.valueKinds
-    -- Edge arguments count as uses too: a branch may both test a boolean and
-    -- carry it into a successor. Only its sole adjacent test can use flags.
-    local uses: {integer} = {}
-    for value = 1, #colValueKinds do
-        uses[value] = 0
-    end
-    -- Only what a branch reaches uses anything (flow.emittedBlocks).
-    local reaching: {boolean} = {}
-    for block, start in ipairs(f.blockStart) do
-        for at = start, f.blockEnd[block] do
-            reaching[at] = reached[block] == true
-        end
-    end
-    for at = 1, #colOp do
-        for p = colFirstArg[at], reaching[at] and colFirstArg[at] + f.nargs[at] - 1 or colFirstArg[at] - 1 do
-            uses[colArgs[p]] = uses[colArgs[p]] + 1
-        end
-    end
-    -- An edge no instruction names (a threaded jump's, allocate.simplify) is
-    -- never taken.
-    for at = 1, #colOp do
-        for e = f.firstEdge[at], reaching[at] and f.firstEdge[at] + f.nedges[at] - 1 or f.firstEdge[at] - 1 do
-            local parameters = f.firstParam[f.edgeTarget[e]]
-            for p = 0, f.edgeNargs[e] - 1 do
-                -- A literal an edge makes where it goes is not read (passesLiteral).
-                local value = f.edgeArgs[f.edgeFirstArg[e] + p]
-                if used[f.params[parameters + p]] ~= false
-                    and not allocate.passesLiteral(f, a, f.params[parameters + p], value)
-                then
-                    uses[value] = uses[value] + 1
-                end
-            end
-        end
-    end
-    -- Operations without effects whose results nothing reads, which
-    -- simplification leaves behind (allocate.simplify), are not selected.
-    -- Uses of their operands do not count; one no branch reaches was never
-    -- counted, so dropping it takes nothing off.
-    local dead: {[integer]: boolean} = {}
-    local changed = true
-    while changed do
-        changed = false
-        for at = #colOp, 1, -1 do
-            local op, result = colOp[at], f.result[at]
-            local pure = op <= IMUL or op >= UMULHI and op <= SELECT or op >= IREDUCE and op <= STACK_ADDR
-            if pure and not dead[at] and result ~= 0 and f.result2[at] == 0 and uses[result] == 0 then
-                dead[at], changed = true, true
-                for p = colFirstArg[at], reaching[at] and colFirstArg[at] + f.nargs[at] - 1 or colFirstArg[at] - 1 do
-                    uses[colArgs[p]] = uses[colArgs[p]] - 1
-                end
-            end
-        end
-    end
+    local usage = folding.usage(f, a, reached)
+    local uses, dead, reaching = usage.uses, usage.dead, usage.reaching
     -- Decide folds before emission so a sole-use literal has no machine result.
     local immediates: {[integer]: integer} = {}
     local immediateArgs: {[integer]: integer} = {}
@@ -224,7 +134,7 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
     -- every use does is not made at all.
     local folded: {[integer]: integer} = {}
     for at, opid in ipairs(colOp) do
-        local op = (dead[at] or f.nargs[at] ~= 2) and 0 or opid
+        local op = (dead[at] or not reaching[at] or f.nargs[at] ~= 2) and 0 or opid
         local shift = op == ISHL or op == USHR or op == SSHR
         local arithmetic = op == IADD or op == ISUB
         local bitwise = op == BAND or op == BOR or op == BXOR
@@ -295,7 +205,7 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
     end
     -- A store of an integer zero stores the zero register.
     for at, opid in ipairs(colOp) do
-        if opid == STORE and not dead[at] and f.nargs[at] == 2 then
+        if opid == STORE and reaching[at] and f.nargs[at] == 2 then
             local value = colArgs[colFirstArg[at]]
             local definition = colDefinitions[value]
             if definition > 0
@@ -353,7 +263,7 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
                     if definition >= start
                         and definition < previous
                         and (colOp[definition] == fusable or colOp[definition] == fusableShift)
-                        and transparent(f, location, dead, omitted, definition, at)
+                        and folding.transparent(f, location, dead, omitted, definition, at)
                     then
                         previous = definition
                     end

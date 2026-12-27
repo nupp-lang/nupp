@@ -10,6 +10,8 @@ export const RDX = 2
 export const RSP = 4
 export const COPY = 10
 export const SCRATCH = 11
+-- What a C entry point finds a guest's context and frame in. Nupp code takes
+-- both as arguments, and uses the registers for whatever it likes.
 export const CONTEXT = 12
 export const FRAME = 13
 export const DISPATCH = 14
@@ -28,7 +30,9 @@ export const win64PreservedFloats = {71, 72, 73, 74, 75, 76, 77, 78, 79, 80}
 export const win64FloatArguments = {65, 66, 67, 68}
 local integerArguments = {8, 7, 3, 2, 9, 10}
 export const floatArguments = {65, 66, 67, 68, 69, 70, 71, 72}
-export const integerRegisters = {8, 7, 9, 10, 4, 6}
+-- RCX and RDX come last of those a call clobbers: a shift by a register, a
+-- division and a wide multiply put them aside.
+export const integerRegisters = {8, 7, 9, 10, 13, 14, 2, 3, 4, 6}
 export const floatRegisters = {65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78}
 
 export function register(location: integer): integer
@@ -49,6 +53,7 @@ export function allocator(systemV: boolean): allocate.Target
     for _, reg in ipairs(integerPreserved) do
         internal[reg], c[reg] = true, true
     end
+    c[CONTEXT + 1], c[FRAME + 1] = true, true
     if not systemV then
         for _, reg in ipairs(win64PreservedIntegers) do
             c[reg] = true
@@ -65,6 +70,8 @@ export function allocator(systemV: boolean): allocate.Target
         preservedC = c,
         scratchInt = SCRATCH + 1,
         scratchFloat = FLOAT_SCRATCH + 65,
+        saveAcrossCalls = true,
+        weighsLength = true,
         integerArguments = integerArguments,
         floatArguments = floatArguments
     )

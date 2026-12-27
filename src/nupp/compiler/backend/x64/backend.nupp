@@ -1,20 +1,21 @@
 -- The x86-64 backend's record.
 
 const {
-    type Assembled,
     type Backend,
     type Call,
     type Code,
     type Convention,
-    type Options
+    type Options,
+    type RuntimeCode
 } = require("nupp.compiler.backend.backend")
 const abi = require("nupp.compiler.backend.x64.abi")
 const allocate = require("nupp.compiler.backend.allocate")
 const code = require("nupp.compiler.backend.x64.code")
 const ir = require("nupp.compiler.backend.ir")
+const runtimelink = require("nupp.compiler.backend.x64.runtimelink")
 const select = require("nupp.compiler.backend.x64.select")
+const state = require("nupp.compiler.backend.x64.state")
 const target = require("nupp.compiler.backend.x64.target")
-const win64stack = require("nupp.compiler.backend.x64.win64stack")
 
 const NAME = "x86_64"
 const WORD_BYTES = 4
@@ -36,8 +37,8 @@ local function allocatorTarget(options: Options): allocate.Target
     return target.allocator(options.windows ~= true)
 end
 
-local function allocateRegisters(f: ir.Function, options: Options): allocate.Allocation
-    return allocate.run(f, allocatorTarget(options))
+local function allocateRegisters(f: ir.Function, options: Options, registers: allocate.Target?): allocate.Allocation
+    return state.allocateRegisters(f, options.windows ~= true, registers)
 end
 
 local function encode(f: ir.Function, allocation: allocate.Allocation, options: Options): Code
@@ -70,14 +71,8 @@ local function selectRuntime(f: ir.Function, allocation: allocate.Allocation?, o
     return select.run(f, options.windows ~= true, allocation)
 end
 
-local function assembly(item: Assembled, options: Options): string
-    local f = assert(item.machine)
-    local labels: {string} = {}
-    for index, name in ipairs(f.importNames) do
-        labels[index] = assert(item.labels[name], "x64 assembler callee")
-    end
-
-    return win64stack.select(f, item.symbol, labels, options.windows ~= true)
+local function assembly(runtime: RuntimeCode, options: Options, write: function(text: string): nil): integer
+    return runtimelink.assembly(runtime, options.windows == true, write)
 end
 
 export const backend: Backend = {

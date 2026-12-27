@@ -7,6 +7,7 @@ const target = require("nupp.compiler.backend.arm64.target")
 const shape = require("nupp.compiler.backend.arm64.shape")
 const state = require("nupp.compiler.backend.arm64.state")
 const plan = require("nupp.compiler.backend.arm64.plan")
+const saves = require("nupp.compiler.backend.saves")
 const foreign = require("nupp.compiler.backend.arm64.foreign")
 const metatable = require("nupp.internal.metatable")
 
@@ -31,11 +32,9 @@ export function call(s: state.State, i: state.Instruction): nil
     local tail = op == RETURN_CALL or op == RETURN_CALL_INDIRECT
     -- Saving lazily, what is live across the call goes to its slot first,
     -- while its register still holds it: the argument moves may not.
-    for _, value in ipairs(s.lazy and not tail and a.callLive[at] or {}) do
-        if a.saveSlot[value] ~= 0 and not s.stored[value] and not s.plan.folded[value] then
-            assert(s.current[value], "S0 select: a lazily saved value is stale before its store")
+    for _, value in ipairs(s.saves.lazy and not tail and a.callLive[at] or {}) do
+        if not s.plan.folded[value] and saves.storeBefore(s.saves, value) then
             state.memory(s, a.location[value], state.spillOffset(s, -a.saveSlot[value]), true)
-            s.stored[value] = true
         end
     end
     local signature = f.signatures[indirect and f.aux[at] or f.importSignatures[f.aux[at]]]
@@ -234,13 +233,9 @@ export function call(s: state.State, i: state.Instruction): nil
         s.lrStale = true
     end
     -- What the call may clobber is stale.
-    for _, value in ipairs(tail and {} or s.saved) do
-        local location = a.location[value]
-        local kept = signature.convention == ir.INTERNAL and s.moveTarget.preservedInternal[location]
-            or signature.convention ~= ir.INTERNAL and s.moveTarget.preservedC[location]
-        if not kept then
-            s.current[value] = nil
-        end
+    if not tail then
+        local internal = signature.convention == ir.INTERNAL
+        saves.clobber(s.saves, internal and s.moveTarget.preservedInternal or s.moveTarget.preservedC)
     end
     if not tail and second ~= 0 then
         assert(

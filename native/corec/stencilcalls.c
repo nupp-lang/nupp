@@ -167,10 +167,23 @@
 
 /* clang-format on */
 
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+#include "ownedcall.h"
+
+#define DEFINE(result, name, symbol, parameters, arguments)                    \
+  OWNED_CALL(result, name, parameters, arguments)
+
+STENCIL_CALLS(DEFINE)
+
+#else
+
 #define DECLARE(result, name, symbol, parameters, arguments)                   \
   extern result name parameters;
 
 STENCIL_CALLS(DECLARE)
+
+#endif
 
 #if defined(_WIN32) && defined(__x86_64__)
 

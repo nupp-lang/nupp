@@ -1,0 +1,323 @@
+module nupp.compiler.backend.x64.plan
+
+-- What selection decides before it emits anything: the operations it drops, the
+-- literals it folds and the address arithmetic an operand computes.
+
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+const folding = require("nupp.compiler.backend.folding")
+
+const ICONST: 1 = ir.OP_ICONST as 1
+const IADD: 3 = ir.OP_IADD as 3
+const ISUB: 4 = ir.OP_ISUB as 4
+const IMUL: 5 = ir.OP_IMUL as 5
+const BAND: 12 = ir.OP_BAND as 12
+const BOR: 13 = ir.OP_BOR as 13
+const BXOR: 14 = ir.OP_BXOR as 14
+const ISHL: 16 = ir.OP_ISHL as 16
+const USHR: 17 = ir.OP_USHR as 17
+const SSHR: 18 = ir.OP_SSHR as 18
+const ICMP: 20 = ir.OP_ICMP as 20
+const LOAD: 23 = ir.OP_LOAD as 23
+const SLOAD: 24 = ir.OP_SLOAD as 24
+const STORE: 25 = ir.OP_STORE as 25
+const SELECT: 22 = ir.OP_SELECT as 22
+
+const SIGNED_DWORD_LIMIT = 1 << 31
+const DWORD_MASK = 0xffffffff
+const LARGEST_SCALE_SHIFT = 3
+
+const EQUAL = ir.condition("eq")
+const NOT_EQUAL = ir.condition("ne")
+const FIRST_SIGNED = ir.condition("slt")
+const LAST_SIGNED = ir.condition("sge")
+
+--- An address an operand computes: base + (index << shift) + offset, where
+--- `base` and `index` are values and `index` may be 0 for none.
+export type Address = {
+    base: integer,
+    index: integer,
+    shift: integer,
+    offset: integer
+}
+
+--- What selection drops and folds, by instruction.
+export type Plan = {
+    --- How many times each value is read.
+    uses: {integer},
+
+    --- The literal an instruction encodes, and the operand that is left: the
+    --- first, or the second where the literal was first.
+    immediates: {[integer]: integer},
+    operands: {[integer]: integer},
+
+    --- The instructions that select as nothing, and the values they would make.
+    omitted: {[integer]: boolean},
+    folded: {[integer]: boolean},
+
+    --- What a load or store addresses, or an addition computes at once.
+    addresses: {[integer]: Address},
+
+    --- The mask, by instruction, that a comparison with zero tests.
+    tests: {[integer]: integer},
+
+    --- Whether the select after a comparison reads its flags, and nothing
+    --- else reads the comparison.
+    selected: {[integer]: boolean}
+}
+
+-- The literal `value` is, as the signed word its kind holds.
+local function literalOf(f: ir.Function, value: integer): integer?
+    local definition = f.definitions[value]
+    if definition <= 0 or f.op[definition] ~= ICONST then
+        return nil
+    end
+    local literal, kind = f.imm[definition], f.valueKinds[value]
+    if kind == ir.I32 then
+        literal = literal & DWORD_MASK
+
+        return literal >= SIGNED_DWORD_LIMIT and literal - (1 << 32) or literal
+    end
+
+    return kind == ir.I16 and literal & 0xffff or kind == ir.I8 and literal & 0xff or literal
+end
+
+local function dword(value: integer): boolean
+    return value >= -SIGNED_DWORD_LIMIT and value < SIGNED_DWORD_LIMIT
+end
+
+--- Adds to each load's and store's offset the literals its address adds, so
+--- an address is a base the function has already and one displacement. Run
+--- before registers are allocated, as the base is then read later.
+export function displace(f: ir.Function): nil
+    for at, op in ipairs(f.op) do
+        if op == LOAD or op == SLOAD or op == STORE then
+            local operand = f.firstArg[at] + (op == STORE and 1 or 0)
+            local base, offset = f.args[operand], f.imm[at]
+            local more = true
+            while more do
+                local definition = f.definitions[base]
+                local adds = definition > 0 and (f.op[definition] == IADD or f.op[definition] == ISUB)
+                more = false
+                if adds and f.kind[definition] == ir.I64 then
+                    local left, right = f.args[f.firstArg[definition]], f.args[f.firstArg[definition] + 1]
+                    local amount, other = literalOf(f, right), left
+                    if amount == nil and f.op[definition] == IADD then
+                        amount, other = literalOf(f, left), right
+                    end
+                    if amount ~= nil and dword(amount) then
+                        local moved = f.op[definition] == IADD and offset + amount or offset - amount
+                        if dword(moved) then
+                            base, offset, more = other, moved, true
+                        end
+                    end
+                end
+            end
+            f.args[operand], f.imm[at] = base, offset
+        end
+    end
+end
+
+-- Whether instruction `at` encodes `literal`, of its operands' width, as the
+-- signed doubleword instructions take.
+local function encodes(f: ir.Function, at: integer, op: integer, kind: integer, literal: integer): boolean
+    if op == ICMP and (kind == ir.I8 or kind == ir.I16) then
+        -- Narrow values are held zero-extended, which orders them unsigned.
+        return f.aux[at] < FIRST_SIGNED or f.aux[at] > LAST_SIGNED
+    end
+
+    return dword(literal) or op == BAND and literal == DWORD_MASK
+end
+
+-- Finds the literals instructions encode. `counted` is how many of each
+-- literal's reads that is.
+local function literals(f: ir.Function, usage: folding.Usage, plan: Plan, counted: {[integer]: integer}): nil
+    local function fold(at: integer, value: integer, literal: integer, other: integer): nil
+        plan.immediates[at], plan.operands[at] = literal, other
+        local definition = f.definitions[value]
+        counted[definition] = (counted[definition] or 0) + 1
+    end
+
+    for at, op in ipairs(f.op) do
+        if usage.reaching[at] and not usage.dead[at] and f.nargs[at] == 2 then
+            local left, right = f.args[f.firstArg[at]], f.args[f.firstArg[at] + 1]
+            local kind = f.valueKinds[left]
+            local commutes = op == IADD or op == IMUL or op == BAND or op == BOR or op == BXOR
+            if commutes or op == ISUB or op == ICMP then
+                local literal = literalOf(f, right)
+                if literal ~= nil and encodes(f, at, op, kind, literal) then
+                    fold(at, right, literal, left)
+                elseif commutes then
+                    literal = literalOf(f, left)
+                    if literal ~= nil and encodes(f, at, op, kind, literal) then
+                        fold(at, left, literal, right)
+                    end
+                end
+            elseif op == ISHL or op == USHR or op == SSHR then
+                local literal = literalOf(f, right)
+                if literal ~= nil then
+                    local bits = kind == ir.I64 and 64 or kind == ir.I32 and 32 or kind == ir.I16 and 16 or 8
+                    fold(at, right, literal & (bits - 1), left)
+                end
+            elseif op == STORE and not ir.isFloat(kind) then
+                local literal = literalOf(f, left)
+                if literal ~= nil and dword(literal) then
+                    fold(at, left, literal, right)
+                end
+            end
+        end
+    end
+end
+
+-- The shift that scales an index by what `at` multiplies by, or 0.
+local function scaleOf(f: ir.Function, plan: Plan, at: integer): integer
+    local literal = plan.immediates[at]
+    if literal == nil or f.kind[at] ~= ir.I64 then
+        return 0
+    end
+    if f.op[at] == ISHL then
+        return literal <= LARGEST_SCALE_SHIFT and literal or 0
+    elseif f.op[at] == IMUL then
+        return literal == 2 and 1 or literal == 4 and 2 or literal == 8 and 3 or 0
+    end
+
+    return 0
+end
+
+--- Decides what selection drops and folds in `f`, of whose blocks a branch
+--- reaches `reached`.
+export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integer]: boolean}): Plan
+    local usage = folding.usage(f, a, reached)
+    local uses, dead = usage.uses, usage.dead
+    local plan: Plan = {
+        uses = uses,
+        immediates = {},
+        operands = {},
+        omitted = {},
+        folded = {},
+        addresses = {},
+        tests = {},
+        selected = {}
+    }
+    local omitted = plan.omitted
+    local counted: {[integer]: integer} = {}
+    literals(f, usage, plan, counted)
+    for definition, count in pairs(counted) do
+        if count == uses[f.result[definition]] then
+            omitted[definition] = true
+        end
+    end
+    for at in pairs(dead) do
+        omitted[at] = true
+    end
+
+    -- The scaled index each folded address reads through.
+    local scaled: {[integer]: integer} = {}
+
+    -- The operation making `value` for instruction `at` alone, in its block
+    -- from `start`, whose operands `at` can read where they are; or 0.
+    local function producer(value: integer, start: integer, at: integer): integer
+        local definition = f.definitions[value]
+        if definition < start
+            or definition >= at
+            or uses[value] ~= 1
+            or omitted[definition]
+            or not folding.transparent(f, a.location, dead, omitted, definition, at)
+        then
+            return 0
+        end
+
+        return definition
+    end
+
+    -- What the addition `at` adds: a scaled index where one operand is one.
+    local function sum(start: integer, at: integer): Address?
+        local left, right = f.args[f.firstArg[at]], f.args[f.firstArg[at] + 1]
+        for position = 1, 2 do
+            local base, index = position == 1 and left or right, position == 1 and right or left
+            local multiply = producer(index, start, at)
+            local shift = multiply ~= 0 and scaleOf(f, plan, multiply) or 0
+            if shift ~= 0 then
+                omitted[multiply], scaled[at] = true, multiply
+
+                return {base = base, index = assert(plan.operands[multiply]), shift = shift, offset = 0}
+            end
+        end
+
+        return nil
+    end
+
+    -- What `value` addresses for the load or store `at`.
+    local function address(value: integer, start: integer, at: integer): Address?
+        local add = producer(value, start, at)
+        if add == 0 or f.op[add] ~= IADD or f.kind[add] ~= ir.I64 then
+            return nil
+        end
+        local literal = plan.immediates[add]
+        if literal ~= nil then
+            if not dword(literal + f.imm[at]) then
+                return nil
+            end
+            omitted[add] = true
+
+            return {base = assert(plan.operands[add]), index = 0, shift = 0, offset = literal + f.imm[at]}
+        end
+        local through = scaled[add]
+        if through ~= nil
+            -- The addition between them is no longer selected.
+            and not folding.transparent(f, a.location, dead, omitted, through, at, add + 1) then
+            return nil
+        end
+        omitted[add] = true
+        local known = plan.addresses[add]
+        if known ~= nil then
+            return {base = known.base, index = known.index, shift = known.shift, offset = f.imm[at]}
+        end
+
+        return {base = f.args[f.firstArg[add]], index = f.args[f.firstArg[add] + 1], shift = 0, offset = f.imm[at]}
+    end
+
+    for block, start in ipairs(f.blockStart) do
+        for at = start, reached[block] and f.blockEnd[block] or start - 1 do
+            local op, first = f.op[at], f.firstArg[at]
+            if omitted[at] then
+                op = ICONST
+            end
+            if op == LOAD or op == SLOAD or op == STORE then
+                if dword(f.imm[at]) then
+                    local through = address(f.args[first + (op == STORE and 1 or 0)], start, at)
+                    if through ~= nil then
+                        plan.addresses[at] = through
+                    end
+                end
+            elseif op == IADD and f.kind[at] == ir.I64 and plan.immediates[at] == nil then
+                local added = sum(start, at)
+                if added ~= nil then
+                    plan.addresses[at] = added
+                end
+            elseif op == ICMP then
+                local condition = f.aux[at]
+                if plan.immediates[at] == 0 and (condition == EQUAL or condition == NOT_EQUAL) then
+                    local mask = producer(assert(plan.operands[at]), start, at)
+                    if mask ~= 0 and f.op[mask] == BAND then
+                        omitted[mask], plan.tests[at] = true, mask
+                    end
+                end
+                local next = at + 1
+                while next < f.blockEnd[block] and omitted[next] do
+                    next = next + 1
+                end
+                plan.selected[at] = f.op[next] == SELECT
+                    and uses[f.result[at]] == 1
+                    and f.args[f.firstArg[next]] == f.result[at]
+            end
+        end
+    end
+    for at in pairs(omitted) do
+        if f.result[at] ~= 0 then
+            plan.folded[f.result[at]] = true
+        end
+    end
+
+    return plan
+end

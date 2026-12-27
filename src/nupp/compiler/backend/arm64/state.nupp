@@ -9,13 +9,12 @@ const allocate = require("nupp.compiler.backend.allocate")
 const arm = require("nupp.compiler.backend.arm64.encode")
 const target = require("nupp.compiler.backend.arm64.target")
 const shape = require("nupp.compiler.backend.arm64.shape")
-const flow = require("nupp.compiler.backend.arm64.flow")
+const flow = require("nupp.compiler.backend.flow")
 const plan = require("nupp.compiler.backend.arm64.plan")
+const saves = require("nupp.compiler.backend.saves")
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
-const RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
-const RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
 
 -- The arena frame's header holds LR and a temporary general register.
 const HEADER_BYTES: integer = 16
@@ -108,15 +107,8 @@ export type State = {
     --- The instruction being selected.
     instruction: Instruction,
 
-    --- A value with a save slot keeps its register: it is written to the slot
-    --- where it is defined, a call that clobbers the register marks it stale,
-    --- and its next use reloads it (Allocation.saveSlot). `current` holds the
-    --- values whose register is known to hold them here, `saved` lists the
-    --- values with a save slot, and `exits` what each selected block leaves
-    --- current.
-    current: {[integer]: boolean},
-    saved: {integer},
-    exits: {[integer]: {[integer]: boolean}},
+    --- Which values a call left stale, and which are stored.
+    saves: saves.Saves,
 
     --- Whether the instruction selected last left its narrow result
     --- zero-extended already.
@@ -125,15 +117,6 @@ export type State = {
     --- The call arguments made in their registers after the moves.
     late: {integer},
 
-    --- A function that dispatches (a tail call) saves lazily: a value is
-    --- stored before a call it is live across, unless this block stored
-    --- it already, and every block ends with what is live out of it in
-    --- its registers. Its paths that call nothing touch no save slot.
-    --- `storedExits` holds the values each selected block leaves stored.
-    lazy: boolean,
-    stored: {[integer]: boolean},
-    storedExits: {[integer]: {[integer]: boolean}},
-
     --- The blocks selected, in order, and which those are (flow.emittedBlocks);
     --- how many named edges enter each block, and from which
     --- (flow.namedPredecessors).
@@ -141,11 +124,6 @@ export type State = {
     reached: {[integer]: boolean},
     named: {integer},
     sources: {{integer}},
-
-    --- The headers of loops that call nothing, with their entries from
-    --- outside (flow.callFreeLoops), and the blocks that are such entries.
-    loops: {[integer]: {integer}},
-    entersLoop: {[integer]: boolean},
 
     --- The comparison whose flags are set, its condition (-1 when no flags
     --- are), and the selects still to read them.
@@ -225,20 +203,20 @@ export type Instruction = {
 
 -- The registers the internal convention preserves that hold a value of `f`.
 local function preservedRegisters(f: ir.Function, a: allocate.Allocation): {integer}
-    local saves: {[integer]: boolean} = {}
+    local preserves: {[integer]: boolean} = {}
     for _, reg in ipairs(target.internalIntegerPreserved) do
-        saves[reg] = true
+        preserves[reg] = true
     end
     local held: {[integer]: boolean} = {}
     for v = 1, #f.valueKinds do
         local location = a.location[v] or 0
-        if location > 0 and saves[location] then
+        if location > 0 and preserves[location] then
             held[location] = true
         end
     end
     -- A parallel move may pass through any register its moves name.
     for _, location in pairs(a.moveTarget) do
-        if location > 0 and saves[location] then
+        if location > 0 and preserves[location] then
             held[location] = true
         end
     end
@@ -313,18 +291,6 @@ export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
     local preservedBase = stageBase + STAGE_WORDS * WORD
     code.frameBytes = shape.align(preservedBase + #target.internalIntegerPreserved * WORD, 16)
     assert(code.frameBytes < 16777216, "S0 select: arena frame exceeds address increment range")
-    local lazy = false
-    if not eagerCallSaves then
-        for _, op in ipairs(f.op) do
-            lazy = lazy or op == RETURN_CALL or op == RETURN_CALL_INDIRECT
-        end
-    end
-    local saved: {integer} = {}
-    for value, slot in ipairs(a.saveSlot) do
-        if slot ~= 0 then
-            saved[#saved + 1] = value
-        end
-    end
     local emitted, reached = flow.emittedBlocks(f, a)
     local named, sources = flow.namedPredecessors(f, reached)
     local s: State = {
@@ -380,20 +346,13 @@ export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
             y = 0,
             z = 0
         },
-        current = {},
-        saved = saved,
-        exits = {},
+        saves = saves.new(f, a, not eagerCallSaves and saves.dispatches(f), emitted, sources),
         extended = false,
         late = {},
-        lazy = lazy,
-        stored = {},
-        storedExits = {},
         emitted = emitted,
         reached = reached,
         named = named,
         sources = sources,
-        loops = {},
-        entersLoop = {},
         fusedValue = 0,
         fusedCondition = -1,
         fusedReaders = 0,
@@ -410,14 +369,6 @@ export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
         lrStaleExits = {},
         vectors = vectorRegisters(f, a)
     }
-    if #saved > 0 and not lazy then
-        s.loops = flow.callFreeLoops(f, emitted, sources)
-        for _, entering in pairs(s.loops) do
-            for _, from in ipairs(entering) do
-                s.entersLoop[from] = true
-            end
-        end
-    end
     for order, block in ipairs(emitted) do
         s.rank[block] = order
     end
@@ -550,11 +501,9 @@ end
 --- otherwise reloads it if a call left its register stale.
 export function hold(s: State, value: integer, defining: boolean): nil
     local a = s.a
-    if a.saveSlot[value] ~= 0 and (defining or not s.current[value]) then
-        if not (defining and s.lazy) then
-            memory(s, a.location[value], spillOffset(s, -a.saveSlot[value]), defining)
-        end
-        s.current[value] = true
+    if defining and saves.define(s.saves, value) or not defining and saves.stale(s.saves, value) then
+        memory(s, a.location[value], spillOffset(s, -a.saveSlot[value]), defining)
+        s.saves.current[value] = true
     end
 end
 
@@ -808,10 +757,8 @@ end
 --- block must leave it current: saving lazily, or entering a loop that calls
 --- nothing.
 export function holdLive(s: State, block: integer): nil
-    if s.lazy or s.entersLoop[block] then
-        for _, value in ipairs(s.a.liveOut[block]) do
-            hold(s, value, false)
-        end
+    for _, value in ipairs(saves.leavesCurrent(s.saves, block)) do
+        hold(s, value, false)
     end
 end
 

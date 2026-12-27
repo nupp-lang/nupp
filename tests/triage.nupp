@@ -261,6 +261,7 @@ inlinefunctiontest            | port        | -                     | the compil
 inlinemethodtest              | keep        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
+inlinetest                    | keep        | -                     | Small functions put in place of calls: random programs answer the same and leave the same bytes (nupp.compiler.backend.inline)
 instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
 interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
@@ -443,6 +444,7 @@ resultliststest               | keep        | -                     | integratio
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | keep        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors
 runtimetest                   | keep        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order
+runtimelinktest               | keep        | -                     | The x86-64 runtime as assembler text: calls bound by label, the arena its deepest chain takes, imports and foreign symbols (nupp.compiler.backend.x64.runtimelink)
 s0allocationtest              | keep        | -                     | The owned backend's register allocator and the checker that proves its allocations (nupp.compiler.backend.allocate, allocationcheck)
 s0arm64test                   | keep        | -                     | The owned backend's ARM64 assembler: golden encodings, refused operands and the register sets (nupp.compiler.backend.arm64.encode, target)
 s0framepairtest               | keep        | -                     | The owned backend's sequencing of independent frame copies on block edges
@@ -573,6 +575,7 @@ windowtest                    | keep        | -                     | the standa
 workerreporttest              | keep        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
 workersupporttest             | keep        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases
 worktreetest                  | keep        | -                     | the tools: helper seeds only reusable worktree state; keeps the process starts that test exit codes
+x64selecttest                 | keep        | -                     | What the x86-64 selector writes: folded addresses, fused comparisons, registers put aside, values saved around calls, short branches (nupp.compiler.backend.x64.select)
 xmlcodecdecodetest            | keep        | -                     | The typed XML codec's decoding: member matching in and out of order, skipping, attributes, scalars from their lexical forms, the Smithy XML binding defaults, serde's options, and the binding path
 xmlcodecencodetest            | keep        | -                     | The typed XML codec's encoding: escaping, attributes, namespaces, the Smithy binding defaults, and round trips over seeded random values
 xmlconformancetest            | keep        | -                     | The W3C XML Conformance Test Suite (xmlts20130923) in the strict mode

@@ -69,10 +69,12 @@ export type Registers = {
 --- the backend's own state of the selection and the instruction.
 export type Family = function(state: any, instruction: any): nil
 
---- Which allocator runs, and what it is told of the processor.
+--- Which allocator runs, and what it is told of the processor. `run` readies
+--- `f` for the backend's own selection first, and takes a `target` other than
+--- the one the options name, such as one with fewer registers.
 export type Allocate = {
     target: function(options: Options): allocate.Target,
-    run: function(f: ir.Function, options: Options): allocate.Allocation
+    run: function(f: ir.Function, options: Options, registers: allocate.Target?): allocate.Allocation
 }
 
 --- A call left for `Write.place` to bind: where, in the backend's own units,
@@ -110,20 +112,17 @@ export type Write = {
     extent: function(code: Code, callees: integer): integer
 }
 
---- One selected function to write as assembler text. A backend selects again from
---- `machine` or writes the words it is given, and takes what it needs of these.
-export type Assembled = {
-    symbol: string,
+--- The runtime's selected functions, to write as assembler text.
+export type RuntimeCode = {
+    --- What `Runtime.select` answered for each function, by name.
+    functions: {[string]: any},
 
-    --- The label of each function, import and routine the code names.
-    labels: {[string]: string},
-    machine: ir.Function?,
+    --- Each function's assembler symbol, and those other files link to.
+    symbols: {[string]: string},
+    exported: {[string]: boolean},
 
-    --- What `Runtime.select` answered, the words it was linked into and where it
-    --- starts there, from 0.
-    code: any?,
-    words: {integer}?,
-    start: integer?
+    --- How C names a function of the bridge, with the platform's prefix.
+    c: function(name: string): string
 }
 
 --- The runtime's own functions, built into images.
@@ -132,8 +131,10 @@ export type Runtime = {
     --- backend's own form.
     select: function(f: ir.Function, allocation: allocate.Allocation?, options: Options): any,
 
-    --- The platform assembler's text for one function.
-    assembly: function(item: Assembled, options: Options): string
+    --- Writes the platform assembler's text for every function of `code`, in the
+    --- text section, with what it takes to reach the bridge's imports. Answers
+    --- the bytes of arena the deepest chain of calls spills in.
+    assembly: function(code: RuntimeCode, options: Options, write: function(text: string): nil): integer
 }
 
 --- What a test unit is made of (nupp.core.unitrunner).

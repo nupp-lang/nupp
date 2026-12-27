@@ -5,7 +5,7 @@ stage and links their assembler output into the core bridge. The build prints
 the directory containing the executable, its libraries, and `catalog-facts`.
 
 ```sh
-sh scripts/core-arm
+sh scripts/core-owned
 ```
 
 ## Runtime verification
