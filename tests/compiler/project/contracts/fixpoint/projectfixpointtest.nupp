@@ -240,6 +240,7 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
     })
     if legacy then
         write(dir .. "/nupp.lua", "return {}")
+        write(dir .. "/package.nupp", "return {}")
         write(
             dir .. "/vm/prelude/namespaces.nupp",
             [[@!internal
