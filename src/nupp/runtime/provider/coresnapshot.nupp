@@ -882,7 +882,9 @@ local function encodeCheckpoint(value: any, graphOptions: codec.Options, record:
     local bytes = encoder.encode(value, graphOptions, {
         bound = active.bindings,
         boundKind = RUNTIME_BINDING,
-        asks = {tracked, endpoints, states, require("nupp.runtime.scheduler").snapshotTables()},
+        -- The walk finds a bound function or variable itself, and asks about a
+        -- bound table, such as the globals.
+        asks = {tracked, endpoints, states, active.bindings},
         askMetatables = {[workers.taskMetatable()] = true},
         recordFields = record.recordFields
     })
