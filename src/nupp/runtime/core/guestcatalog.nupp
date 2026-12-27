@@ -224,7 +224,7 @@ export const TYPE_RECORD: uint64 = 6ULL
 const TYPE_STRUCT: uint64 = 7ULL
 -- A layout's slot kinds (nupp.core.bytecode.layout.KINDS) and cleanup kinds
 -- (CLEANUPS), by code; the kinds pack four to a word, a byte each.
-const LAYOUT_KIND_LAST: uint64 = 9ULL
+const LAYOUT_KIND_LAST: uint64 = 10ULL
 const LAYOUT_KINDS_PER_WORD: uint64 = 4ULL
 const LAYOUT_BITS_PER_WORD: uint64 = 32ULL
 const CLEANUP_DEFER: uint64 = 1ULL

@@ -295,6 +295,15 @@ function M.frameLayoutTablesRoundTrip(): nil
     test.eq(none.suspends, false)
 end
 
+-- The runtime refuses an image with a kind past its last one.
+function M.theRuntimeReadsEverySlotKind(): nil
+    local file = assert(io.open("src/nupp/runtime/core/guestcatalog.nupp", "rb"))
+    local source = file:read("*a") as string
+    file:close()
+    local last = source:match("const LAYOUT_KIND_LAST: uint64 = (%d+)ULL")
+    test.eq(tonumber(last), #layout.KINDS)
+end
+
 function M.layoutsNameOnlyTracedSlotsInFrame(): nil
     local frame = {
         kinds = {"raw", "ref.gc"},
