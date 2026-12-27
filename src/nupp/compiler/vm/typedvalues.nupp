@@ -116,6 +116,44 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
     return found
 end
 
+--- The list instruction (nupp.runtime.typed.handlers.list) that does operation `op` in
+--- its typed registers where the list is a plain one, with a jump of zero. Nil when
+--- `op` has none: only a typed index and a typed length spare anything. `plain` says an
+--- element read as a value may come from a list of values. `register` and `physical`
+--- give the slot of a value with a class in `classes` and of one without.
+export function listAccess(
+    op: string,
+    args: {integer},
+    dst: integer?,
+    plain: boolean,
+    classes: {[integer]: string},
+    register: function(integer): integer,
+    physical: function(integer): integer
+): {any}?
+    if op == "Len" and dst ~= nil and classes[dst as integer] == "i" then
+        return {"LISTLEN", register(dst as integer), physical(args[1]), 0}
+    elseif op == "GetIdx" and dst ~= nil and classes[args[2]] == "i" then
+        local class = classes[dst as integer]
+        if class ~= nil then
+            local name = class == "i" and "LISTGET.I64" or "LISTGET.F64"
+
+            return {name, register(dst as integer), physical(args[1]), register(args[2]), 0}
+        elseif plain then
+            return {"LISTGET.V", physical(dst as integer), physical(args[1]), register(args[2]), 0}
+        end
+    elseif op == "SetIdx" and classes[args[2]] == "i" then
+        local class = classes[args[3]]
+        if class == nil then
+            return {"LISTSET.V", physical(args[1]), register(args[2]), physical(args[3]), 0}
+        end
+        local name = class == "i" and "LISTSET.I64" or "LISTSET.F64"
+
+        return {name, physical(args[1]), register(args[2]), register(args[3]), 0}
+    end
+
+    return nil
+end
+
 -- The typed form of `instruction`, one of today's with its jump, if any, known:
 -- itself where there is none.
 local function replace(instruction: {any}, constants: {any}, pool: {sections.Entry}): {any}

@@ -638,36 +638,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return into
     end
 
-    -- Emits the list instruction (nupp.runtime.typed.handlers.list) that does operation
-    -- `op` in its typed registers where the list is a plain one, and answers which
-    -- instruction it is, whose jump past the ones for every other case is still to be
-    -- set. Nil when `op` has none, and nothing is emitted: only a typed index and a
-    -- typed length spare anything. An element whose checked kind is a number and which
-    -- stays tagged (coretyping's `doubtful`) is in a packed list, which `LISTGET.V`
-    -- never reads.
+    -- Emits the list instruction operation `op` has (`typedvalues.listAccess`), and
+    -- answers which one it is, whose jump past the ones for every other case is still
+    -- to be set. Nil, with nothing emitted, when `op` has none.
     local function listAccess(op: string, args: {integer}, dst: integer?, position: integer): integer?
-        if op == "Len" and dst ~= nil and typedClass[dst as integer] == "i" then
-            return emit({"LISTLEN", register(dst as integer), physical(args[1]), 0}, position)
-        elseif op == "GetIdx" and dst ~= nil and typedClass[args[2]] == "i" then
-            local class = typedClass[dst as integer]
-            if class ~= nil then
-                local name = class == "i" and "LISTGET.I64" or "LISTGET.F64"
+        -- An element whose checked kind is a number and which stays tagged
+        -- (coretyping's `doubtful`) is in a packed list, which `LISTGET.V` never reads.
+        local plain = op == "GetIdx" and expected[dst as integer] == nil and not typedPlan.tabled[args[1]]
+        local access = typedvalues.listAccess(op, args, dst, plain, typedClass, register, physical)
 
-                return emit({name, register(dst as integer), physical(args[1]), register(args[2]), 0}, position)
-            elseif expected[dst as integer] == nil and not typedPlan.tabled[args[1]] then
-                return emit({"LISTGET.V", physical(dst as integer), physical(args[1]), register(args[2]), 0}, position)
-            end
-        elseif op == "SetIdx" and typedClass[args[2]] == "i" then
-            local class = typedClass[args[3]]
-            if class == nil then
-                return emit({"LISTSET.V", physical(args[1]), register(args[2]), physical(args[3]), 0}, position)
-            end
-            local name = class == "i" and "LISTSET.I64" or "LISTSET.F64"
-
-            return emit({name, physical(args[1]), register(args[2]), register(args[3]), 0}, position)
-        end
-
-        return nil
+        return access ~= nil and emit(access, position) or nil
     end
 
     -- Emits operation `op` of typed form when it has one, answering whether
