@@ -520,7 +520,7 @@ end
 
 function M.decidedLoopsLogicalExpressionsAndComparisonsAreComputed()
     for source, expected in pairs({
-        ["while true do return true end; return false"] = "true",
+        ["while true do return true end do return false end"] = "true",
         ["if true and false then return true else return false end"] = "false",
         ["if 1 > 2 then return true else return false end"] = "false"
     }) do

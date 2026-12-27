@@ -104,7 +104,7 @@ do
     local positioned, where = pcall(function()
         error(only("boom"))
     end)
-    check(not positioned and string.find(tostring(where), ":107: boom", 1, true) ~= nil)
+    check(not positioned and string.find(tostring(where), ":105: boom", 1, true) ~= nil)
 end
 
 local function chars(...: integer): string

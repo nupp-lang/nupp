@@ -48,7 +48,7 @@ local failing = coroutine.create(function(): nil
     error("boom")
 end)
 local fine, message = coroutine.resume(failing)
-if not fine and string.sub(message, -9) == ":50: boom" and coroutine.status(failing) == "dead" then
+if not fine and string.sub(message, -9) == ":48: boom" and coroutine.status(failing) == "dead" then
     score = score + 8
 end
 
@@ -81,7 +81,7 @@ local dead, deadmessage = pcall(function(): number
     gen(0)
     return 0
 end)
-if not dead and string.sub(tostring(deadmessage), -33) == ":83: cannot resume dead coroutine" then
+if not dead and string.sub(tostring(deadmessage), -33) == ":81: cannot resume dead coroutine" then
     score = score + 64
 end
 local raising = coroutine.wrap(function(): nil
@@ -90,7 +90,7 @@ end)
 local raised, raisedmessage = pcall(function(): nil
     raising()
 end)
-if not raised and string.sub(tostring(raisedmessage), -11) == ":93: inside" then
+if not raised and string.sub(tostring(raisedmessage), -11) == ":91: inside" then
     score = score + 128
 end
 

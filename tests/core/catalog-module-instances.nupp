@@ -89,7 +89,7 @@ if a.pair(3, 4) == 34 then
     score = score + 16
 end
 local ok, message = pcall(a.fail)
-if not ok and cites(message, "catalog-instance-module.nupp:37: instance failure") then
+if not ok and cites(message, "catalog-instance-module.nupp:35: instance failure") then
     score = score + 32
 end
 if #askedA == 3

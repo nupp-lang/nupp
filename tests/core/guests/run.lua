@@ -588,7 +588,7 @@ end
 -- The uncaught error's report names its chunk as the core does: a long
 -- path, shortened as Lua shortens one.
 OUTPUT.errorsuncaught = function(printed)
-    return printed:find("^before error\nprinted\t1\nnupp: [^\n]*catalogerrorsuncaught%.nupp:12: boom\n$") ~= nil
+    return printed:find("^before error\nprinted\t1\nnupp: [^\n]*catalogerrorsuncaught%.nupp:10: boom\n$") ~= nil
 end
 
 -- The finalizers' failures, warned of as Lua's luaE_warnerror words them,
@@ -596,14 +596,14 @@ end
 -- no function.
 OUTPUT.gcfinalizers = function(printed)
     return printed:find(
-        "^warn warn: error in __gc %([^\n]*catalog%-?gc%-?finalizers%.nupp:109: boom%)\n"
+        "^warn warn: error in __gc %([^\n]*catalog%-?gc%-?finalizers%.nupp:107: boom%)\n"
         .. "warn warn: error in __gc %(attempt to call a boolean value %(metamethod '__gc'%)%)\n$"
     ) ~= nil
 end
 
 -- The report comes first, then the finalizers, newest first.
 OUTPUT.gcraise = function(printed)
-    return printed:find("^raising\nnupp: [^\n]*catalog%-?gc%-?raise%.nupp:20: boom\nclosed\t2\nclosed\t1\n$") ~= nil
+    return printed:find("^raising\nnupp: [^\n]*catalog%-?gc%-?raise%.nupp:18: boom\nclosed\t2\nclosed\t1\n$") ~= nil
 end
 
 -- Whether `printed` is what case `name` prints.
@@ -1094,7 +1094,7 @@ local RAISES = {
     errorsuncaught = {
         {"tostring", reported("nupp: custom text")},
         {"nonstring", reported("nupp: %(error object is a table value%)")},
-        {"raising", reported("nupp: [^\n]*catalogerrorsuncaught%.nupp:42: inner")},
+        {"raising", reported("nupp: [^\n]*catalogerrorsuncaught%.nupp:40: inner")},
         {"named", reported("nupp: already named")},
         {"table", reported("nupp: table: 0x%x+")},
         {"nil", reported("nupp: nil")},
