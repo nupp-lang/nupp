@@ -1,0 +1,142 @@
+-- The native code section's format (nupp.core.native.section): what is written
+-- is read back, code that is not for the running program is not found, and a
+-- damaged section raises. firstcalltest runs code out of one.
+local loader: any = require
+local test = require("assert")
+local native: any = loader("nupp.core.native.section")
+local patch: any = loader("nupp.core.stitch.patch")
+
+local M = {}
+
+const TARGET = {name = "x86_64-linux", runtime = "digest of the runtime"}
+
+-- What answers the words of `bytes`, and raises outside them.
+local function reading(bytes: string): function(integer): integer
+    return function(offset: integer): integer
+        assert(offset >= 0 and offset + 8 <= #bytes and offset % 8 == 0, "a read outside the section")
+        local word: integer = 0
+        for at = 8, 1, -1 do
+            word = word << 8 | (bytes:byte(offset + at) as integer)
+        end
+
+        return word
+    end
+end
+
+local function entry(symbol: string): any
+    return {
+        identity = {digest = "module", symbol = symbol},
+        body = -5,
+        entries = {0, false, 9},
+        code = "code of " .. symbol,
+        relocations = {
+            {offset = 0, kind = "abs32", to = native.BYTECODE, addend = 16},
+            {offset = 4, kind = "rel32", to = "nupp_core_call", addend = -4}
+        },
+        positions = {{offset = 0, instruction = 1}, {offset = 9, instruction = 3}},
+        safepoints = {{offset = 4, slots = {}}, {offset = 9, slots = {2, 7}}},
+        bodies = {{identity = {digest = "other", symbol = "inlined"}, body = 11}},
+        types = {{digest = "other", symbol = "Shape"}}
+    }
+end
+
+local function opened(entries: {any}): any
+    return assert(native.open(reading(native.encode(TARGET, entries)), TARGET))
+end
+
+function M.eachFunctionIsReadBackAsItWasWritten(): nil
+    local entries: {any} = {}
+    for number = 1, 20 do
+        entries[number] = entry("function" .. number)
+    end
+    local section = opened(entries)
+    test.eq(section.count, 20)
+    for _, written in ipairs(entries) do
+        test.deepeq(native.find(section, written.identity), written)
+    end
+    test.eq(native.find(section, {digest = "module", symbol = "function21"}), nil)
+    test.eq(native.find(section, {digest = "another", symbol = "function1"}), nil)
+end
+
+function M.aSectionWithoutFunctionsHasNone(): nil
+    test.eq(native.find(opened({}), {digest = "module", symbol = "one"}), nil)
+end
+
+function M.twoEntriesOfOneFunctionAreRefused(): nil
+    local ok = pcall(native.encode, TARGET, {entry("one"), entry("one")})
+    test.eq(ok, false)
+end
+
+function M.codeForAnotherRuntimeIsNotOpened(): nil
+    local bytes = native.encode(TARGET, {entry("one")})
+    test.eq(native.open(reading(bytes), {name = "aarch64-linux", runtime = TARGET.runtime}), nil)
+    test.eq(native.open(reading(bytes), {name = TARGET.name, runtime = "another"}), nil)
+    -- The magic, the layout's version and the backend's.
+    for _, word in ipairs({0, 1, 4}) do
+        local at = word * 8
+        local changed = bytes:sub(1, at) .. "\xff" .. bytes:sub(at + 2)
+        test.eq(native.open(reading(changed), TARGET), nil, "word " .. word)
+    end
+end
+
+function M.aDamagedSectionRaisesAndReadsNothingOutsideIt(): nil
+    local bytes = native.encode(TARGET, {entry("one")})
+    for at = 0, #bytes - 8, 8 do
+        for _, value in ipairs({-8, #bytes, 1 << 40, math.mininteger}) do
+            local changed = bytes:sub(1, at) .. patch.bytes(value, 8) .. bytes:sub(at + 9)
+            local ok, problem = pcall(function(): nil
+                local section = native.open(reading(changed), TARGET)
+                if section ~= nil then
+                    native.find(section, {digest = "module", symbol = "one"})
+                end
+            end)
+            assert(ok or tostring(problem):find("native code section", 1, true), tostring(problem))
+        end
+    end
+end
+
+function M.codeRunsOnlyForTheBodyItWasCompiledFrom(): nil
+    local own = entry("one")
+    own.bodies, own.types = {}, {}
+    test.eq(native.matches(own, -5, 3), true)
+    test.eq(native.matches(own, -4, 3), false, "another body")
+    test.eq(native.matches(own, -5, 4), false, "another length")
+    own.types = {{digest = "other", symbol = "Shape"}}
+    test.eq(native.matches(own, -5, 3), false, "a type nothing has checked")
+    own.types, own.bodies = {}, {{identity = {digest = "other", symbol = "inlined"}, body = 11}}
+    test.eq(native.matches(own, -5, 3), false, "a body nothing has checked")
+end
+
+function M.aBodysDigestIsOfItsInstructionsAndItsFrame(): nil
+    local function digest(words: {integer}, values: integer, integers: integer): integer
+        return native.body(
+            function(offset: integer): integer
+                return words[offset // 8 + 1] as integer
+            end,
+            #words // 2,
+            values,
+            integers
+        )
+    end
+
+    local first = digest({1, 2, 3, 4}, 1, 2)
+    test.eq(digest({1, 2, 3, 4}, 1, 2), first)
+    for _, other in ipairs({
+        digest({1, 2, 4, 3}, 1, 2),
+        digest({1, 2, 3, 4 | 1 << 63}, 1, 2),
+        digest({1, 2}, 1, 2),
+        digest({1, 2, 3, 4}, 2, 1)
+    }) do
+        assert(other ~= first)
+    end
+end
+
+function M.relocationsTakeAddressesWhereTheCodeRuns(): nil
+    local code = native.relocate(entry("one"), 0x10000, 0x2000, function(name: string): integer
+        test.eq(name, "nupp_core_call")
+        return 0x10100
+    end)
+    test.eq(code, patch.bytes(0x2010, 4) .. patch.bytes(0x100 - 4 - 4, 4) .. "one")
+end
+
+return M

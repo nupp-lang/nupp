@@ -173,6 +173,30 @@ export const fields = {
         "identities",
         "typed"
     },
+    DescriptorV6 = {
+        "version",
+        "bytes",
+        "ownerCount",
+        "entry",
+        "records",
+        "signatures",
+        "signatureCount",
+        "contracts",
+        "contractCount",
+        "targets",
+        "instanceBound",
+        "frameDepth",
+        "dispatch",
+        "handlerCount",
+        "moduleCount",
+        "modules",
+        "format",
+        "diagnostics",
+        "diagnosticCount",
+        "identities",
+        "typed",
+        "native"
+    },
     CallDiagnostic = {"method", "name", "forward"},
     Function = {
         "id",
@@ -311,8 +335,10 @@ end
 
 -- This writes a trusted checked-source artifact, not a native loader token.
 -- `raises` lists the runtime's literal raises ({id, site, literal}), whose
--- texts a v8 program carries for the errors they raise.
-export function encode(code: any, dispatch: {integer}, codeBytes: integer, raises: {any}?): any
+-- texts a v8 program carries for the errors they raise. `compiled` is the
+-- native code section it carries (nupp.core.native.section), which no build
+-- gives one yet.
+export function encode(code: any, dispatch: {integer}, codeBytes: integer, raises: {any}?, compiled: string?): any
     revalidate(code)
     assert(#dispatch >= 1 and #dispatch <= 256, "guest dispatch extent")
     local layouts = recordLayouts
@@ -341,6 +367,10 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         assert(identities, "typed functions need their identities")
         descriptorName = "DescriptorV5"
     end
+    if compiled ~= nil then
+        assert(typedBlock ~= nil and #compiled % WORD_BYTES == 0, "compiled code is of typed functions")
+        descriptorName = "DescriptorV6"
+    end
     local cursor = layouts[descriptorName].size
     local recordOffset = cursor
     cursor += #records * layouts.Function.size
@@ -359,6 +389,10 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     local typedOffset = cursor
     if typedBlock ~= nil then
         cursor += #typedBlock.words * WORD_BYTES
+    end
+    local nativeOffset = cursor
+    if compiled ~= nil then
+        cursor += #compiled
     end
     local targetOffset = cursor
     cursor += #records * 8
@@ -559,6 +593,9 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     if typedBlock ~= nil then
         descriptor.typed = typedOffset
     end
+    if compiled ~= nil then
+        descriptor.native = nativeOffset
+    end
     record(descriptorName, 0, descriptor)
     local scalars = {["true"] = constants.TRUE, ["false"] = constants.FALSE, ["nil"] = constants.NIL}
     local nextCall = 0
@@ -706,6 +743,9 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
             words[named.at] = STRING_CONSTANT | assert(stringOffsets[named.text])
         end
         run(typedOffset, words)
+    end
+    if compiled ~= nil then
+        place(nativeOffset, compiled as string)
     end
     if version >= 8 then
         local raised: {int64} = {#raiseList}

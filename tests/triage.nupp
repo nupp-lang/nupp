@@ -485,6 +485,7 @@ stdlibtest                    | keep        | -                     | integratio
 stencilstest                  | keep        | -                     | the first compiled tier's stencils: variants, refusals, object files, layout and the checked-in tables
 firstcalltest                 | keep        | -                     | the first compiled tier in a running program: the first call, the hot loop and the no-JIT gate
 tieruptest                    | keep        | -                     | tier 2 in a running program: hot functions, hot loops, wrong guesses and the worker that compiles
+nativesectiontest             | keep        | -                     | compiled code's section in an image: what is written is read back, and code for another build or a damaged section is refused
 stitchtest                    | keep        | -                     | the first compiled tier's stitcher: registers, write-backs, the position map and the holes
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
