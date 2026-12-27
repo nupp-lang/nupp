@@ -276,7 +276,7 @@ local function repaired(source: string): string
     testAssert.eq(#parsed.errors, 1, source)
     testAssert.eq(parsed.errors[1].code, "NUPP1005")
     local edit = parsed.errors[1].fixes[1].edits[1]
-    local fixed = source:sub(1, edit.offset - 1) .. edit.newText .. source:sub(edit.offset + edit.length)
+    local fixed = source:sub(1, edit.span.offset - 1) .. edit.newText .. source:sub(edit.span.offset + edit.span.length)
     testAssert.eq(#parser.parse(fixed, "sample.nupp").errors, 0, fixed)
 
     return fixed

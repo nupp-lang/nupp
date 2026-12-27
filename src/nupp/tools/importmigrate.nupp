@@ -400,6 +400,7 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
 
     return migrate.Plan(
         source = path,
+        input = source,
         destination = path,
         text = migrate.apply(source, edits),
         edits = edits,

@@ -500,7 +500,7 @@ function M.aFunctionIsDeclaredRatherThanAssignedToALocal(): nil
         local edits = parsed.errors[1].fixes[1].edits
         for index = #edits, 1, -1 do
             local edit = edits[index]
-            text = text:sub(1, edit.offset - 1) .. edit.newText .. text:sub(edit.offset + edit.length)
+            text = text:sub(1, edit.span.offset - 1) .. edit.newText .. text:sub(edit.span.offset + edit.span.length)
         end
         testAssert.eq(text, case[2])
     end
