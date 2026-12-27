@@ -4,6 +4,7 @@
 -- as one in its block is: what it may say, what callers see and what runs are the
 -- same. The rules are specs/todo/language/methods.md's.
 local test = require("assert")
+local shelved = require("tests.helpers.shelved")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("program")
@@ -13,6 +14,23 @@ local header: any = loader("nupp.compiler.project.header")
 
 local env: any = envMod.new(loader("helpers.paths").tests .. "/..")
 local M = {}
+
+-- Types that take the defaults of an interface in another module.
+local record Book is shelved.Shelved
+    name: string
+end
+
+function Book.title(self): string
+    return self.name
+end
+
+local struct Slot is shelved.Shelved
+    row: int32
+end
+
+function Slot.title(self): string
+    return "row " .. tostring(self.row)
+end
 
 local function problems(source: string): {any}
     local result: any = parser.parse(source, "test.nupp")
@@ -444,6 +462,12 @@ return Above(3.0):scaled() + Below(3.0):scaled()
     )
 end
 
+function M.defaultsReachAnotherModule(): nil
+    test.eq(Book(name = "Emma"):label(), "'Emma'")
+    test.eq(Slot(3):label(), "'row 3'")
+    test.eq(shelved.Shelved.width(), 12)
+end
+
 function M.childReplacesAParentsDefault(): nil
     test.eq(
         runs(
@@ -551,6 +575,11 @@ function M.aTypeTakesFunctionsOnlyWhereItIsDeclared(): nil
     )
     refuses(
         "local record R\n    n: integer\nend\ndo\n    function R.get(self): integer\n        return 1\n    end\nend\nreturn R\n",
+        "NUPP2118",
+        "same scope"
+    )
+    refuses(
+        "local shelved = require(\"tests.helpers.shelved\")\nfunction shelved.Shelved.other(self): integer\n    return 1\nend\n",
         "NUPP2118",
         "same scope"
     )

@@ -262,8 +262,8 @@ graph TD
 
 ## Tasks
 
-- [ ] `methods-form` Accept functions outside the block (**PHASE**)
-  - [ ] `methods-owner` Take self and type parameters from the type (R2, R3, R7)
+- [x] `methods-form` Accept functions outside the block (**PHASE**)
+  - [x] `methods-owner` Take self and type parameters from the type (R2, R3, R7)
     - Door: one-way: `function Type.name(self)` declares a method in packages outside this repository.
     - Methods, static functions and protocol methods on records, structs,
       `cdef struct`s, generic types, nested types and types inside a function check and run
@@ -271,11 +271,11 @@ graph TD
     - Methods that call each other in either order keep their real types.
     - A repeated type parameter, a type from another module and a type in
       another scope are each refused.
-  - [ ] `methods-constructors` Write constructors and overloads outside (R7)
+  - [x] `methods-constructors` Write constructors and overloads outside (R7)
     - A constructor with a cleanup result, two constructor overloads and
       three method overloads check and run in in-process tests, and
       `File.constructor(...)` as a call is refused.
-  - [ ] `methods-defaults` Mark interface defaults (R5, R7)
+  - [x] `methods-defaults` Mark interface defaults (R5, R7)
     - Door: one-way: `@default` is a public annotation.
     - Each row of the interface table has an in-process test, for a method,
       a static function and an overload.
@@ -283,7 +283,7 @@ graph TD
       one in another module, and a child interface replaces its parent's
       default with `@default` and `@override`.
     - A block accepts `function(exclusive self, count: integer)`.
-  - [ ] `methods-tool` Move functions out of blocks (R8, R9)
+  - [x] `methods-tool` Move functions out of blocks (R8, R9)
     - The tool rewrites each row of the design's first table, constructors,
       defaults, overloads and nested types, with comments and annotations,
       in in-process tests. Running it on its own output changes nothing.
