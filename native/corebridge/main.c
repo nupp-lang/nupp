@@ -887,6 +887,68 @@ static int sealcode (unsigned char *code, size_t bytes) {
   return flushcode(code, bytes);
 }
 
+/** Makes sealed code writable, and so no longer executable. */
+static int unprotectcode (unsigned char *code, size_t bytes) {
+#ifdef _WIN32
+  DWORD prior;
+
+  if (!VirtualProtect(code, bytes, PAGE_READWRITE, &prior)) {
+    return error("unseal failed");
+  }
+
+#else
+
+  if (mprotect(code, bytes, PROT_READ | PROT_WRITE)) {
+    return error("unseal failed");
+  }
+
+#endif
+
+  return 0;
+}
+
+/* Copies the `count` bytes at `from` to `to`, in sealed pages of `page`
+ * bytes, which are writable only meanwhile. */
+static uint64_t copycode (unsigned char *to, const unsigned char *from,
+                          size_t count, size_t page) {
+  size_t before = (uintptr_t)to & (page - 1);
+  size_t extent = (before + count + page - 1) & ~(page - 1);
+
+  if (unprotectcode(to - before, extent)) {
+    return 0;
+  }
+
+  memcpy(to, from, count);
+
+  return !protectcode(to - before, extent) && !flushcode(to, count);
+}
+
+/* CODE_ADD: the `bytes` at `source` are the address to copy to and then
+ * what to copy. */
+static uint64_t addcode (const unsigned char *source, uint64_t bytes) {
+  uint64_t target;
+  size_t page;
+  uint64_t added = 0;
+
+  if (!source || bytes <= sizeof(target) || bytes > REGION || pagesize(&page)) {
+    return 0;
+  }
+
+  size_t count = (size_t)bytes - sizeof(target);
+
+  memcpy(&target, source, sizeof(target));
+  lockcodepages();
+
+  if (keptspan((uintptr_t)target, count, 1)) {
+    added = copycode((unsigned char *)(uintptr_t)target,
+                     source + sizeof(target), count, page);
+  }
+
+  unlockcodepages();
+
+  return added;
+}
+
 /* Code is published only in a process started with NUPP_CORE_JIT=1: the
  * no-JIT gate, under which nothing past the bundle becomes executable, is
  * the default. */
@@ -923,7 +985,14 @@ static int jitallowed (void) {
  * stitched code reaches what its stencils name by the `bytes` at `code`
  * (native/corec/stencilcalls.h), and CODE_HANDLER that of the interpreter's
  * handler that goes into it at site `bytes`. Both answer 0 when this runtime
- * runs none. */
+ * runs none.
+ *
+ * CODE_ADD puts more code in pages already sealed, so that many functions
+ * share them. The first word at `code`, which can be any memory, is where to
+ * copy the rest of the `bytes` to, which must lie wholly in one mapping
+ * CODE_PROTECT sealed. The pages it lands in are writable and not executable
+ * until this answers 1, so only the thread that runs their code may add to
+ * them. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
@@ -932,6 +1001,10 @@ uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
 
   if (!jitallowed()) {
     return 0;
+  }
+
+  if (operation == CODE_ADD) {
+    return addcode(code, bytes);
   }
 
   if (operation >= CODE_REQUEST) {
