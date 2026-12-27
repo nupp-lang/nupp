@@ -92,6 +92,8 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     }} = {}
     local removed: {any} = {}
     local ours: {[any]: boolean} = {}
+    -- The first name of each `Point as Spot`, which binds nothing here.
+    local selected: {[any]: boolean} = {}
     -- Modules and types the file's own imports already bind, by path and name.
     local modules: {[string]: string} = {}
     local types: {[string]: {[string]: boolean}} = {}
@@ -154,6 +156,7 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             end
             for _, entry in ipairs(stat.pattern) do
                 bind(entry.alias or entry.sourceName, module, entry.sourceName.text, entry.typeOnly ~= nil)
+                selected[entry.sourceName] = entry.alias ~= nil
             end
             removed[#removed + 1] = stat
             return true
@@ -211,7 +214,10 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     local previous: any = nil
     for _, token in ipairs(result.tokens) do
         local definition: any = token.definition
-        if token.kind == "name" and not (previous and (previous.kind == "." or previous.kind == ":")) then
+        if token.kind == "name"
+            and not selected[token]
+            and not (previous and (previous.kind == "." or previous.kind == ":"))
+        then
             if definition ~= nil and definition.lexical and not ours[definition] then
                 taken[token.text] = true
             end

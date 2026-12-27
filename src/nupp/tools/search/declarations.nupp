@@ -361,9 +361,11 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
         end
     end
 
-    local entry: function(owner: Declaration, node: any): nil
+    local entry: function(owner: Declaration, node: any, outer: any?): nil
 
-    entry = function(owner: Declaration, node: any): nil
+    -- A member of `owner`: one in its block, or a function written outside it,
+    -- which `outer` holds with its annotations.
+    entry = function(owner: Declaration, node: any, outer: any?): nil
         local kind = node.kind
         local prefix = owner.path .. "."
         -- A field written with a shape, `limits: {low: integer}`, has fields of its
@@ -382,7 +384,7 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
                 entry(made, field)
             end
         elseif kind == "inlineMethod" and node.name then
-            local made = add(node, {
+            local made = add(outer or node, {
                 name = node.name,
                 kind = takesSelf(node.body and node.body.params) and "method" or "function",
                 path = prefix .. node.name.text,
@@ -401,7 +403,7 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
                 exported = owner.exported,
             })
         elseif kind == "constructorDecl" then
-            local made = add(node, {
+            local made = add(outer or node, {
                 text = "constructor",
                 kind = "constructor",
                 path = prefix .. "constructor",
@@ -664,6 +666,15 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
         local _ = switch node.kind do
             case "recordDecl", "typeAlias" -> do
                 typeStatement(outer, node, parent, exported)
+                yield true
+            end
+            case "inlineMethod", "constructorDecl" -> do
+                -- `function File.close(self)`, which the parser gave to `File`.
+                local path = qualified(node.qualifiers, "", parent):gsub("%.$", "")
+                local owner = types[path]
+                if owner then
+                    entry(owner, node, outer)
+                end
                 yield true
             end
             case "funcStmt" -> do
