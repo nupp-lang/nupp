@@ -139,10 +139,92 @@ function M.anUntypedPointerIsRefusedUnlessNull(): nil
     assert(not ok and tostring(problem):find("Handles.held.opaque holds a pointer that does not say", 1, true) ~= nil)
 end
 
-function M.aCStructSaysHowToMakeItSaveable(): nil
-    local unnamed: any = {holder = Holder()}
-    local ok, problem = pcall(snapshot.save, unnamed)
-    assert(not ok and tostring(problem):find("declare it with `struct`", 1, true) ~= nil)
+-- Runs `source` as `nupp run` does, and answers what it returns. This suite is a module
+-- of the compiler's own namespace, whose C structs keep no layout, so the ones to save
+-- are declared in a program.
+local function program(source: string): any
+    local loader: any = require
+    local bytes, problem = loader(
+        "nupp.compiler.vm.corechunk"
+    ).compileProgram(source, "cstructs.nupp", "@cstructs.nupp", "cstructs", nil, nil, true)
+    assert(bytes, problem)
+    -- Loading a program's chunk runs it.
+    local answer, failure = load(bytes as string, "@cstructs.nupp", "b")
+    assert(failure == nil, failure)
+
+    return answer
+end
+
+function M.aProgramThatSavesNothingDeclaresACStruct(): nil
+    local source = [[
+cdef struct SavedNothing
+    x: int32
+    y: float64
+end
+return SavedNothing().x
+]]
+    assert(program(source) == 0)
+    assert(program(source) == 0, "declared again with the same layout")
+end
+
+function M.aCStructIsSavedByItsLayout(): nil
+    local answer = program(
+        [[
+local snapshot = require("nupp.snapshot")
+cdef struct SavedPoint
+    x: int32
+    y: float64
+    nearest: SavedPoint*?
+end
+local record Placed
+    at: SavedPoint
+end
+local first = SavedPoint()
+local second = SavedPoint()
+first.x, first.y = 3, 0.5
+second.x = 4
+second.nearest = first
+local untyped: any = first
+-- Through a typed field, and through `any`.
+local placed = Placed(at = second)
+local saved: any = {placed = placed, first = untyped, again = untyped}
+local value: any = snapshot.load(snapshot.save(saved))
+local at = (value.placed as Placed).at
+local restored = value.first as SavedPoint
+assert(at.x == 4 and restored.x == 3 and restored.y == 0.5, "the fields are copied")
+assert(value.first == value.again and value.first ~= untyped, "one instance restores as one, of its own")
+restored.x = 9
+assert(first.x == 3, "the saved instance is untouched")
+@unsafe do
+    assert(assert(at.nearest).x == 9, "a pointer reaches the restored instance")
+end
+return "saved"
+]]
+    )
+    assert(answer == "saved")
+end
+
+function M.aCStructsUntypedPointerIsRefusedUnlessNull(): nil
+    local problem = program(
+        [[
+local snapshot = require("nupp.snapshot")
+cdef struct Holder
+    opaque: voidptr
+end
+local held = Holder()
+local holder = Holder()
+-- The checker refuses a capture that names the type.
+local unnamed: any = {holder = holder, held = held}
+assert(snapshot.load(snapshot.save(unnamed)).holder ~= unnamed.holder)
+@unsafe do
+    holder.opaque = held
+end
+local ok, problem = pcall(snapshot.save, unnamed)
+assert(not ok)
+return tostring(problem)
+]]
+    )
+    assert(problem:find("Holder.opaque holds a pointer that does not say", 1, true) ~= nil, problem)
 end
 
 return M

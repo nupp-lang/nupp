@@ -526,43 +526,73 @@ end
 
 local type ResourceDescriptors = {[any]: string}
 
--- Loaded closures can capture the default environment and the original
--- builtin functions used by guarded calls. The scratch instance has its own
--- copies, with no application globals written into them.
-local AMBIENT = "nupp.scratch.environment"
+-- A closure of a chunk loaded from source captures the default environment and
+-- the original library functions its guarded calls use, and any closure may hold
+-- a library's table. They belong to the running program, down to its standard
+-- streams, so a graph that can hold code names them and is given the restoring
+-- program's own. Nothing a program wrote into them travels, whichever way its
+-- code reaches them.
+const ENVIRONMENT = "nupp.environment"
 
-local function captureScratchBinding(object: any): (string?, string?)
-    if object == libraries.functions._G then
-        return AMBIENT, "globals"
-    elseif object == libraries.originals then
-        return AMBIENT, "originals"
-    elseif object == libraries.functions._G.require then
-        return AMBIENT, "require"
-    elseif object == libraries.originals["require"] then
-        return AMBIENT, "originalRequire"
+-- The environment's objects by name. A program can replace a global, so they
+-- are read again for each save and load.
+local function environmentObjects(): {[string]: any}
+    local globals = libraries.functions._G
+    local objects: {
+        [string]: any
+    } = {
+        globals = globals,
+        originals = libraries.originals,
+        namespace = globals.nupp,
+        require = globals.require,
+        originalRequire = libraries.originals["require"]
+    }
+    for name, value in pairs(libraries.functions) do
+        if type(value) == "table" and value ~= globals then
+            objects["library " .. name] = value
+        end
     end
 
-    return nil, nil
+    return objects
 end
 
-local function bindScratchResource(kind: string, descriptor: string): any
-    if kind ~= AMBIENT then
+-- The name of each. One object can have two names when nothing replaced it;
+-- the lesser one is kept, so a save writes the same bytes each time.
+local function environmentNames(): {[any]: string}
+    local names: {[any]: string} = {}
+    for name, object in pairs(environmentObjects()) do
+        local known = names[object]
+        if known == nil or name < known then
+            names[object] = name
+        end
+    end
+
+    return names
+end
+
+local function environmentCapture(): function(any): (string?, string?)
+    local names = environmentNames()
+
+    return function(object: any): (string?, string?)
+        local name = names[object]
+        if name == nil then
+            return nil, nil
+        end
+
+        return ENVIRONMENT, name
+    end
+end
+
+local function bindEnvironment(kind: string, descriptor: string): any
+    if kind ~= ENVIRONMENT then
         return nil
     end
-    if descriptor == "globals" then
-        return libraries.functions._G
-    elseif descriptor == "originals" then
-        return libraries.originals
+    local object = environmentObjects()[descriptor]
+    if object == nil then
+        error("snapshot: this program has no " .. descriptor, 0)
     end
-    local loader: any = nil
-    if descriptor == "require" then
-        loader = libraries.functions._G.require
-    elseif descriptor == "originalRequire" then
-        loader = libraries.originals["require"]
-    end
-    assert(type(loader) == "function", "snapshot: invalid or missing scratch loader")
 
-    return loader
+    return object
 end
 
 const STREAM_BINDING = "nupp.checkpoint.stream"
@@ -771,6 +801,15 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
     for name, handle in pairs(files.standard) do
         bindings[handle], objects[name] = name, handle
     end
+    -- Every name is known here, whichever of an object's two a save wrote.
+    for name, object in pairs(environmentObjects()) do
+        objects[name] = object
+    end
+    for object, name in pairs(environmentNames()) do
+        if bindings[object] == nil then
+            bindings[object] = name
+        end
+    end
 
     return bindings, objects
 end
@@ -892,9 +931,7 @@ local function saveGraph(
         tableMetatable = tableMetatable,
         sets = setBindings,
         copyTableField = copyTableField,
-        captureBinding = checkpoint and captureCheckpointBinding
-        or copyTableField ~= nil and captureScratchBinding
-        or nil,
+        captureBinding = checkpoint and captureCheckpointBinding or executable and environmentCapture() or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
@@ -995,7 +1032,7 @@ local function prepareGraph(
         tableMetatable = tableMetatable,
         sets = setBindings,
         prepareTables = prepareTables,
-        bindResource = checkpoint and bindCheckpointResource or prepareTables ~= nil and bindScratchResource or nil,
+        bindResource = checkpoint and bindCheckpointResource or executable and bindEnvironment or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,

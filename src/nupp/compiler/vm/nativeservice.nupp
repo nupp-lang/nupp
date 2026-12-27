@@ -5,7 +5,7 @@ local nativebindings = require("nupp.compiler.vm.nativebindings")
 local targetlayout = require("nupp.compiler.targetlayout")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local metatable = require("nupp.internal.metatable")
-export const MAX_OWNERS: integer = 2048
+export const MAX_OWNERS: integer = 4096
 local scopedCalls: any = metatable.weak("k")
 local heapUses: any = metatable.weak("k")
 local ownerCatalogs: any = metatable.weak("k")
@@ -3802,6 +3802,9 @@ local provedPaths = {
 -- takes them as unit modules, tested and not proven.
 local supportPaths = {
     {"nupp.runtime.core.hostpages", "src/nupp/runtime/core/hostpages.nupp"},
+    {"nupp.runtime.core.datastacks", "src/nupp/runtime/core/datastacks.nupp"},
+    {"nupp.runtime.core.storagelayout", "src/nupp/runtime/core/storagelayout.nupp"},
+    {"nupp.runtime.core.framedbacking", "src/nupp/runtime/core/framedbacking.nupp"},
     {"nupp.runtime.core.hostfiles", "src/nupp/runtime/core/hostfiles.nupp"},
     {"nupp.runtime.core.hostclock", "src/nupp/runtime/core/hostclock.nupp"},
     {"nupp.runtime.core.hostprocess", "src/nupp/runtime/core/hostprocess.nupp"},
@@ -4017,6 +4020,9 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.guestentry",
         "nupp.runtime.core.instances",
         "nupp.runtime.core.stacks",
+        "nupp.runtime.core.datastacks",
+        "nupp.runtime.core.storagelayout",
+        "nupp.runtime.core.framedbacking",
         "nupp.runtime.core.foreignabi",
     }) do
         local source = "src/" .. name:gsub("%.", "/") .. ".nupp"

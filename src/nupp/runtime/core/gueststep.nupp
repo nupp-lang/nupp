@@ -1319,7 +1319,10 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     ops.fail(ctx, frame, pc, ops.INVALID)
                     return native.fail()
                 elseif answer == threads.REFUSED then
-                    slots.writeValue(frame, regs, dst, tasks.answer(ctx, op, b, c))
+                    -- A task that could not start has put its reason in dst.
+                    if op ~= librarylayouts.TASK_RUN then
+                        slots.writeValue(frame, regs, dst, tasks.answer(ctx, op, b, c))
+                    end
                     switched = false
                 end
             elseif libraryId == librarycalls.COROUTINE_CLOSE then

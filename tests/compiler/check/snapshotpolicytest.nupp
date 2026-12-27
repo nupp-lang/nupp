@@ -676,6 +676,40 @@ end
     assert(text:find("preparing Log spawns a process", 1, true), text)
 end
 
+-- What `prepare` reaches is walked once its scopes have closed. A build worker that
+-- loaded the `compiler` module for a parameter of that name would check a module
+-- another worker owns.
+function M.aParameterNamedAsALibraryRootLoadsNoModule(): nil
+    local source = prepareWith("", [[
+
+local function named(compiler: string): {string}
+    return {compiler}
+end
+]])
+        :gsub(
+            "prepare = function%(state: LogState, _: snapshot.RestoreContext%): Log\n",
+            "%0        named(state.path)\n",
+            1
+        )
+    project({["game/log.nupp"] = source}, function(dir: string)
+        local path = dir .. "/game/log.nupp"
+        local env: any = envMod.new(dir, {config = {include = {"."}}, cache = false})
+        local loadBundledModule: any = env.loadBundledModule
+        local loaded: {string} = {}
+        env.loadBundledModule = function(name: string): any
+            loaded[#loaded + 1] = name
+            return loadBundledModule(name)
+        end
+        local diags = check.check(parser.parse(source, path), path, env)
+        for _, diag in ipairs(diags) do
+            assert(diag.severity ~= "error", diag.message)
+        end
+        local names = " " .. table.concat(loaded, " ") .. " "
+        assert(names:find(" nupp.snapshot ", 1, true), "the policy was not checked:" .. names)
+        assert(not names:find(" compiler ", 1, true), "checking loaded:" .. names)
+    end)
+end
+
 function M.aHelperThatPrepareCallsIsWalked(): nil
     local source = prepareWith(
         "",

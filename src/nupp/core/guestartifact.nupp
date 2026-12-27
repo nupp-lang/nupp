@@ -38,6 +38,7 @@ const CONSTANT_OWNERS: {
     IDENTITY_WORDS = "nupp.runtime.core.guestcatalog",
     LINE_TRAILER = "nupp.runtime.core.guestcatalog",
     MAGIC = LOADER,
+    COMPILE_TIME_MAGIC = LOADER,
     RELOCATE_FUNCTION = ADMISSION,
     RELOCATE_MODULE = ADMISSION,
     RELOCATION_SHIFT = ADMISSION,

@@ -304,6 +304,7 @@ nativevoidleaftest            | retire-with | optimizing-tier       | checks the
 netnativetest                 | keep        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only
 nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
+nogclibrarytest               | keep        | -                     | the standard library functions that stay off the collected heap, against a list
 nogctest                      | keep        | -                     | `@nogc` refuses a function that reaches the collected heap, by its body, a call or a type
 nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | keep        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
