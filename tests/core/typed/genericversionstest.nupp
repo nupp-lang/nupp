@@ -370,7 +370,11 @@ function M.aSnapshotRestoresIntoAVersion(): nil
     local ok, answer = run(SAVED, true)
     assert(ok, answer)
     test.eq(answer, "true 5 1.5 end 5 1.5")
-    -- Without versions the same program stops in the generic's own body.
+    -- Without versions the same program stops in the generic's own body. This setting
+    -- gives every program versions.
+    if os.getenv("NUPP_CORE_TYPED") == "1" then
+        return
+    end
     ok, answer = run(SAVED, false)
     assert(ok, answer)
     test.eq(answer, "false 5 1.5 end 5 1.5")
