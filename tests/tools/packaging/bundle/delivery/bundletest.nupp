@@ -1389,11 +1389,15 @@ local function journal(): string
     return "wrote " .. written
 end
 
--- Opens and closes sockets until its clock moves, so that slices stop in every part of
--- both.
-local function doors(): integer
+-- Opens and closes sockets. A closed one keeps its place in the instance until the
+-- loop has finished with it, so one game opens few. `before` moves where its slices
+-- stop.
+local function doors(before: integer): integer
     local opened: integer = 0
-    while clock.now() < 1 do
+    for _ = 1, before do
+        opened += 1
+    end
+    for _ = 1, 100 do
         local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
         opened += 1
         listener:close()
@@ -1508,13 +1512,25 @@ do
     assert(finish(game, 0) == "wrote 400")
 end
 do
-    local game = vm.spawn(doors)
-    for _ = 1, 40 do
-        local status, value = advance(game, 0)
-        assert(status == "active", tostring(value))
-        assert(#game:capture() > 0)
+    -- As many games as it takes to stop 40 times, however far a slice goes.
+    local stops = 0
+    for round = 1, 40 do
+        if stops >= 40 then
+            break
+        end
+        local before = round * 7 as integer
+        local game = vm.spawn(doors, before)
+        while true do
+            local status, value = advance(game, 0)
+            if status ~= "active" then
+                assert(status == "done" and value == before + 100, tostring(value))
+                break
+            end
+            stops += 1
+            assert(#game:capture() > 0)
+        end
     end
-    assert(tonumber(finish(game, 1)) as number > 0)
+    assert(stops >= 40, stops .. " stops")
 end
 print("drained")
 ]]
