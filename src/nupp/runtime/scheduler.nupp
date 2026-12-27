@@ -1893,14 +1893,11 @@ end
 -- records travels with it: the scopes its coroutines opened, the ready queue
 -- and the timers.
 
---- The tables whose functions reach this module's state.
+--- The tables whose functions reach this module's state. The queue's module is one
+--- itself: its table also holds the timers, so it would be a table of functions, and
+--- its functions bound, only while there are none.
 export function snapshotRoots(): {any}
-    return {
-        methods,
-        ScopeMethods,
-        ScopeMT,
-        {runone, step, drive, park, taskqueue.wake, taskqueue.enqueue, taskqueue.removeReady}
-    }
+    return {methods, ScopeMethods, ScopeMT, {runone, step, drive, park}, taskqueue as any}
 end
 
 --- The tables here a stopped frame may hold, by the name a checkpoint binds
