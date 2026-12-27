@@ -1645,8 +1645,10 @@ export function install(c: state.Checker): state.StatHandlers
             resource, root = selfType, "self"
         else
             for j, p in ipairs(S.field(view, body, "params") or {}) do
-                if S.field(view, p, "name") and paramModes[j] == "takes" then
-                    resource, root = params[j], S.field(view, p, "name").text
+                -- A bare `self` stands in the source and not in the function's type.
+                local position = j - (explicitSelf and 1 or 0)
+                if p ~= explicitSelf and S.field(view, p, "name") and paramModes[position] == "takes" then
+                    resource, root = params[position], S.field(view, p, "name").text
                     break
                 end
             end

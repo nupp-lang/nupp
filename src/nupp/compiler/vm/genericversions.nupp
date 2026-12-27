@@ -1,5 +1,3 @@
-module nupp.compiler.vm.genericversions
-
 --[[
 The typed versions of generic functions
 (specs/todo/compiler/core-interpreter.md#generic-versions): bodies in which the values

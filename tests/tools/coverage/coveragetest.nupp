@@ -459,7 +459,7 @@ function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted(): nil
         if covered then
             local arm: any = nil
             for _, site in ipairs(manifest.sites) do
-                if site.kind == "statement" and site.line == 5 then
+                if site.kind == "statement" and site.line == 3 then
                     arm = site
                 end
             end

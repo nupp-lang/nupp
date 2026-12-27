@@ -516,6 +516,12 @@ function M.theLibraryIsSearchedWhenTheProjectHasNothing(): nil
     local format = only("string.format", {definitionsOnly = true})
     test.eq(format.name, "string.format")
     test.eq(format.file, "nupp:libraries.nupp")
+    -- What a library module keeps to itself is found only by its full name.
+    for _, options in ipairs({{definitionsOnly = true}, {definitionsOnly = true, dependencies = true}}) do
+        test.deepeq(find("nothing", options).definitions, {})
+    end
+    local private = only("nupp.runtime.provider.coreworkers.nothing", {definitionsOnly = true})
+    test.eq(private.file, "nupp:nupp/runtime/provider/coreworkers.nupp")
 end
 
 function M.usesAreKeptUntilAnEditReachesThem(): nil

@@ -267,7 +267,7 @@ function M.anImportOfNoModuleIsReported(): nil
 end
 
 function M.aNameMissingFromAPackagesPrivateFileIsReportedAsMissing(): nil
-    local private = "@!internal\n\nconst app = {}\n\nfunction app.secret(): integer\n    return 1\nend\n\nreturn app\n"
+    local private = "@!internal\n\nexport function secret(): integer\n    return 1\nend\n"
     for _, case in ipairs({
         {"app.missing", "NUPP2004", "module \"app\" has no exported member \"missing\""},
         {"app.nothere.go", "NUPP2004", "module \"app\" has no exported member \"nothere\""},
