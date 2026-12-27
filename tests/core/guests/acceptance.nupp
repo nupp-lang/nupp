@@ -665,7 +665,7 @@ local function guestScript(names: {string}, shards: integer): string
 end
 
 local function guestCost(guest: Selection): integer
-    return math.ceil(RECORDED["guest:" .. guest.name] or 0)
+    return math.ceil(RECORDED["guest:" .. guest.name] or 0) as integer
 end
 
 -- What one guest may take in a process of its own. A compiler workload first
