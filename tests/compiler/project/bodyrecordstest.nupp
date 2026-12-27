@@ -340,6 +340,54 @@ function M.importsAndFunctionsOutsideATypeAreFollowed(): nil
     end
 end
 
+-- What one function declares to C is what another's `ffi.C` holds. Left out, a declarer
+-- would take the names with it, and a reader would keep one that is gone.
+function M.aCDeclarationReachesTheFunctionsThatReadIt(): nil
+    local source = [[
+local ffi = require("ffi")
+
+local function declare(): nil
+    ffi.declare("int nupp_records_probe(int);")
+end
+
+local function call(): nil
+    @unsafe do
+        ffi.C.nupp_records_probe(1)
+    end
+end
+
+local function other(value: integer): integer
+    return value + 1
+end
+
+export function all(): integer
+    declare()
+    call()
+    return other(1)
+end
+]]
+    for _, edit in ipairs({
+        {"nupp_records_probe(1)", "nupp_records_probe(2)", false},
+        {"value + 1", "value + 2", false},
+        {"int nupp_records_probe(int)", "int nupp_records_other(int)", true}
+    }) do
+        local what = edit[2] as string
+        local inc = session({[MAIN] = source}, true)
+        testAssert.eq(said(inc.checkFile(MAIN)), "", "the project checks")
+        local text = replaced(source, edit[1] as string, what)
+        inc.changeDocument(MAIN, text)
+        local again = inc.checkFile(MAIN)
+        testAssert.eq(said(again), said(session({[MAIN] = text}, false).checkFile(MAIN)), "after " .. what)
+        local missing = false
+        for _, d in ipairs(again.diags) do
+            missing = missing or d.code == "NUPP2004" and d.message:find("nupp_records_probe", 1, true) ~= nil
+        end
+        testAssert.eq(missing, edit[3], "a missing field after " .. what)
+        local restored = inc.bodies.counts[MAIN].functions - inc.bodies.counts[MAIN].body
+        assert(restored > 0, "no function was restored after " .. what)
+    end
+end
+
 -- A saved type is compared with a file no function's record covers.
 function M.aFunctionThatRegistersASavedTypeIsAlwaysWalked(): nil
     local source = [[
