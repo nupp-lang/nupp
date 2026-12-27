@@ -1335,4 +1335,60 @@ return answers()
     end
 end
 
+-- A list read past its end is nil where the checker says an element, and a program
+-- that looks for the nil, or never uses it, runs as it does untyped.
+function M.aMissingElementIsNilUntilArithmeticReadsIt(): nil
+    same(
+        [[
+local function span(range: {integer}): integer
+    local total: integer = 0
+    for op = range[1], range[2] or range[1] do
+        total += op
+    end
+    return total
+end
+
+local function stepped(n: integer): integer
+    local step = |_: any, at: integer| -> at < n and at + 1 or nil
+    local total: integer = 0
+    for i in step, nil, 0 do
+        total += i
+    end
+    return total
+end
+
+local function after(list: {integer}): integer
+    local total: integer = 0
+    for i = 1, #list do
+        local next = list[i + 1]
+        if i < #list then
+            total += next
+        end
+    end
+    return total
+end
+
+local function ahead(list: {integer}): integer
+    local total: integer = 0
+    local next: integer = list[1]
+    for i = 1, #list do
+        total += next
+        next = list[i + 1]
+    end
+    return total
+end
+
+local function used(list: {float}): boolean
+    return (pcall(function(): float
+        return list[1] + 0.5
+    end))
+end
+
+return span({2, 5}) .. " " .. span({3}) .. " " .. stepped(4) .. " " .. after({4, 5, 6}) .. " " .. ahead({4, 5, 6})
+    .. " " .. tostring(used({})) .. " " .. tostring(used({-1.5}))
+]],
+        "14 3 10 11 15 false true"
+    )
+end
+
 return M
