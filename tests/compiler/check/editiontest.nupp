@@ -521,6 +521,15 @@ function M.aStringMadeFromBytesIsCheckedInEditionTwo(): nil
     testAssert.eq(run(buffered:format(1, 2, 255), 1), "h\255", "edition 1 makes any string of a buffer")
 end
 
+-- A loaded program that declares a record carries the compiler's own factory for it,
+-- which is edition 1 source whatever the program's package names.
+function M.aProgramThatDeclaresARecordRunsInEditionTwo(): nil
+    local source = "local record Point\n    x: i64\n    names: {string} = {\"a\", \"b\"}\nend\n"
+        .. "function Point.first(self): string\n    return self.names[0]\nend\n"
+        .. "local point = Point(x = 3)\nreturn point:first() .. tostring(point.x)\n"
+    testAssert.eq(run(source, 2), "a3", "the program keeps edition 2, and its record is made")
+end
+
 -- The standard library's own modules call these helpers, so one that required any
 -- of those would close an import cycle.
 function M.theHelpersTheCheckerCallsRequireNothing(): nil

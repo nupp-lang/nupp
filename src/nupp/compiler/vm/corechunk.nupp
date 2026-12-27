@@ -660,9 +660,8 @@ export function describeModule(
             name = name .. "_"
         end
         arguments = name
-        -- Spliced into the module, so it is checked by the module's edition: it
-        -- names no type and indexes no array, which every edition reads alike, and
-        -- calls nothing the checker refuses in a program.
+        -- Spliced into the module, so it calls nothing the checker refuses in a
+        -- program.
         opening = opening .. (
             "local %s: {[any]: any} = {} do local argv = (_G as any).arg as {[any]: any} "
             .. "local count = #(argv as {any}) %s[0] = count for i = 1, count do %s[i] = argv[i] end end "
@@ -708,7 +707,7 @@ export function describeModule(
         return nil, wrappedProblem
     end
     -- What was put in front of the file's first statement isn't one the file wrote,
-    -- so imports still stand first.
+    -- so imports still stand first, and it isn't in the file's edition.
     local closingAt = (openingAt as integer) + #opening
     for _, stat in ipairs(tree.root.blocks[1] and tree.root.blocks[1].stats or {}) do
         local token = cst.firstToken(stat)
