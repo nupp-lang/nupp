@@ -2357,7 +2357,8 @@ export function extract(source: string, path: string?, name: string, opts: Optio
         end
     end
     result.text = headerDoc(parsed.root, parsed.tokens) or ""
-    local contractModule = cst.declaredModule(parsed.root, name)
+    -- A prelude file is named here for its page, so its path says which contract it is.
+    local contractModule = preludeContracts.modules["/" .. (path or "")] or cst.declaredModule(parsed.root, name)
     local namespaceContract = contractModule ~= nil
         and result.moduleLocal ~= nil
         and preludeContracts.records[contractModule] == result.moduleLocal
