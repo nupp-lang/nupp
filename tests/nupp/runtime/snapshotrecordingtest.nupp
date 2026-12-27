@@ -7,7 +7,7 @@ local coresnapshot = loader("nupp.runtime.provider.coresnapshot")
 local chains = loader("nupp.runtime.snapshotchain")
 local writes = loader("nupp.runtime.provider.snapshotwrites")
 local storage = loader("nupp.runtime.storage")
-local test: any = loader("nupp.internal.testinternal")
+local test = require("assert")
 local yield = coroutine.yield
 local M = {}
 
