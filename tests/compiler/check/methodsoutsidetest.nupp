@@ -186,8 +186,6 @@ function M.structsAndForeignStructsTakeMethods(): nil
     test.eq(
         runs(
             [[
-local ffi = require("ffi")
-
 local struct Box
     w: float
     h: float
@@ -206,10 +204,7 @@ function Pair.sum(self): integer
     return self.a + self.b
 end
 
-local pair = ffi.new<Pair>()
-pair.a = 1
-pair.b = 2
-return Box(2.0, 3.0):area() + pair:sum()
+return Box(2.0, 3.0):area() + Pair(1, 2):sum()
 ]]
         ),
         9.0
@@ -398,7 +393,8 @@ local function through(reader: Reader): string
     return reader:all()
 end
 
-return File(text = "abcd"):all()
+local file = File(text = "abcd")
+return file:all()
     .. through(File(text = "xyzw"))
     .. through(Late(text = ""))
     .. through(Own(text = ""))
