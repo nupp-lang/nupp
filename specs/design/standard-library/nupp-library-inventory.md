@@ -165,7 +165,7 @@ shipped; the rest are proposed.
 | `table.Array.Layout` | Keep | `forcount` | `alignment`, `fields`, `fingerprint`, `name` |
 | `table.Array.SegmentLayout` | Keep |  | `bytecount`, `field`, `offset` |
 | `table.Pool` | Keep | `acquire`, `constructor`, `free`, `live`, `pages`, `release`, `reserve`, `reset`, `used` | `capacity` |
-| `utf8` | Keep | `checked`, `checkedall`, `checkedc`, `checkedlines`, `checkedvalues`, `counted`, `decodeat`, `decodebefore`, `decoded`, `encode`, `found`, `isvalid`, `len`, `offset`, `position`, `positions`, `truncate`, `validprefixlen` |  |
+| `utf8` | Keep | `decodeat`, `decodebefore`, `encode`, `isvalid`, `len`, `offset`, `truncate`, `validprefixlen` |  |
 
 ## Math and geometry
 
@@ -623,11 +623,12 @@ the methods on its exported types.
 Edition 2 counts positions from 0. The checker resolves each library function
 that takes or reports a position by the caller's edition, and a function added
 later that does either declares its edition 2 behavior here. Storage does not
-change, so a binding is the edition 1 function with its positions moved.
+change, so a binding is the edition 1 function with its positions moved. The
+functions that move a reported position are in `nupp.internal.editiontwo`.
 
 | Function | Edition 2 binding |
 | --- | --- |
-| `ipairs` | In a loop header, the loop binds its index from 0; elsewhere `utf8.positions`, whose iterator yields positions from 0 |
+| `ipairs` | In a loop header, the loop binds its index from 0; elsewhere `editiontwo.positions`, whose iterator yields positions from 0 |
 | `table.insert` | The position, when one is given, is one more |
 | `table.remove` | The position, when one is given, is one more |
 | `table.move` | The source range and the destination are one more |
@@ -635,13 +636,13 @@ change, so a binding is the edition 1 function with its positions moved.
 | `table.unpack` | The range is one more |
 | `select` | A numeric count is one more; `"#"` is unchanged |
 | `string.sub`, `string.byte` | The range is one more; a negative constant counts from the end |
-| `string.find` | `init` is one more, and the start and end it reports, through `utf8.found`, one less; a constant pattern with a position capture is refused |
+| `string.find` | `init` is one more, and the start and end it reports, through `editiontwo.found`, one less; a constant pattern with a position capture is refused |
 | `string.match` | `init` is one more |
 | `utf8.codepoint` | The range is one more; a negative constant counts from the end |
-| `utf8.decodeat`, `utf8.decodebefore` | The offset is one more, and the offset reported, through `utf8.decoded`, one less |
-| `string.index`, `string.rindex` | `init` is one more, and the position reported, through `utf8.position`, one less |
-| `string.codes` | `init` is one more, and each position yielded, through `utf8.counted`, one less |
-| `utf8.offset` | `init` is one more, and the position reported, through `utf8.position`, one less |
+| `utf8.decodeat`, `utf8.decodebefore` | The offset is one more, and the offset reported, through `editiontwo.decoded`, one less |
+| `string.index`, `string.rindex` | `init` is one more, and the position reported, through `editiontwo.position`, one less |
+| `string.codes` | `init` is one more, and each position yielded, through `editiontwo.counted`, one less |
+| `utf8.offset` | `init` is one more, and the position reported, through `editiontwo.position`, one less |
 | `regex` `test`, `find`, `each`, `replace`, `split` | No binding yet, so they count from 1 in both editions; `text-edition-offsets` adds their `init` and match span bindings |
 
 ## Migration of retired public names
