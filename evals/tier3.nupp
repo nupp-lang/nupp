@@ -26,7 +26,11 @@ Options:
 const TASKS = "evals/debugging"
 const BOTH: {tier3.Condition} = {"debugger" as tier3.Condition, "plain" as tier3.Condition}
 
-local type Run = {name: string, condition: tier3.Condition, attempt: integer}
+local type Run = {
+    name: string,
+    condition: tier3.Condition,
+    attempt: integer
+}
 
 local function valueAfter(index: integer, option: string): string
     local value = arguments[index + 1]
@@ -79,12 +83,9 @@ end
 
 local function line(name: string, side: any): nil
     print(
-        (" %-28s %7s %10s %7s"):format(
-            name,
-            percent(side.overall),
-            middle(side.cost, "$%.4f"),
-            middle(side.turns, "%.0f")
-        )
+        (
+            " %-28s %7s %10s %7s"
+        ):format(name, percent(side.overall), middle(side.cost, "$%.4f"), middle(side.turns, "%.0f"))
     )
 end
 

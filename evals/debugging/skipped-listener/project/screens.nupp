@@ -52,10 +52,7 @@ export record App
 
     function save(self, document: string): integer
         for _, screen in ipairs(self.screens) do
-            assert(
-                screen.document == document,
-                "the " .. screen.name .. " would save over " .. screen.document
-            )
+            assert(screen.document == document, "the " .. screen.name .. " would save over " .. screen.document)
         end
 
         return #self.screens

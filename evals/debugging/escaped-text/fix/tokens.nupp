@@ -48,9 +48,7 @@ export function split(source: string): {Token}
             local name = source:match("^[%a_][%w_]*", at)
             local number = source:match("^%d+", at)
             local text = name or number or here
-            found[
-                #found + 1
-            ] = Token(kind = name and "name" or number and "number" or "sign", text = text, line = line)
+            found[#found + 1] = Token(kind = name and "name" or number and "number" or "sign", text = text, line = line)
             at = at + #text
         end
     end

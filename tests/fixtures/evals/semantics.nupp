@@ -105,7 +105,11 @@ local function debugged(condition: string, passed: boolean, cost: number, calls:
 end
 
 local compared = tier3.summarize({
-    debugged("debugger", true, 1, {Bash = 2, mcp__nupp__run = 1, mcp__nupp__state = 3}),
+    debugged("debugger", true, 1, {
+        Bash = 2,
+        mcp__nupp__run = 1,
+        mcp__nupp__state = 3
+    }),
     debugged("debugger", false, 3, {mcp__nupp__run = 2}),
     debugged("plain", false, 2, {Bash = 6}),
 })

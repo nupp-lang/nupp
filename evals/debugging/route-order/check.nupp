@@ -2,11 +2,13 @@ local queues = require("queue")
 local routes = require("routes")
 
 local seed: integer = 3
+
 local function draw(): integer
     seed = (seed * 1103515245 + 12345) % 2147483648
 
     return seed // 65536 % 50
 end
+
 for size = 0, 60 do
     local queue = queues.create()
     local costs: {number} = {}

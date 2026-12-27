@@ -1,8 +1,14 @@
 local bank = require("bank")
 
-local type Order = {from: string, to: string, amount: integer}
+local type Order = {
+    from: string,
+    to: string,
+    amount: integer
+}
 
-local orders: {Order} = {
+local orders: {
+    Order
+} = {
     {from = "rent", to = "food", amount = 40},
     {from = "food", to = "fuel", amount = 15},
     {from = "rent", to = "fuel", amount = 25},

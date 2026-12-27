@@ -1,7 +1,11 @@
 -- Orders, each with the options it was placed with or the shop's own.
 module orders
 
-export type Options = {currency: string, notes: {string}, discounts: {[string]: number}}
+export type Options = {
+    currency: string,
+    notes: {string},
+    discounts: {[string]: number}
+}
 
 export record Order
     customer: string

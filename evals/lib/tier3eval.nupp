@@ -28,7 +28,10 @@ type tier3.Options = {
 
 --- What a check of a workspace found: whether it does what it should, and the
 --- first thing that says otherwise.
-type tier3.Grade = {passed: boolean, problem: string?}
+type tier3.Grade = {
+    passed: boolean,
+    problem: string?
+}
 
 const PROMPT = [[This folder holds a small Nupp program with a bug. The person who uses it says:
 
