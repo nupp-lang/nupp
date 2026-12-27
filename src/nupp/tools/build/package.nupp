@@ -561,9 +561,13 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     -- links, which joins those its index knows nothing of to the project,
     -- and a module checked again there met copies of its imports' types
     -- beside the ones it had already met ("Scope is not a Scope").
+    --
+    -- The core names every module it carries by its absolute path, so the
+    -- environment is opened on one too: a module read under two spellings is
+    -- checked as two, each with types of its own.
     local gpuAot = target.aot == "require"
-    local guestRoot = gpuAot and fs.canonical(root) or root
-    local guestPath = gpuAot and fs.canonical(path) or path
+    local guestRoot = fs.canonical(root)
+    local guestPath = fs.canonical(path)
     local guestInc = require("nupp.compiler.project.incremental").new(guestRoot, {
         config = inc.env.config,
         nativeCompilerServices = true,
