@@ -1,0 +1,810 @@
+--[[
+Objects a graph has not made (nupp.core.optimize.escape): what each holds, how one is
+made where it is needed, and what each instruction does to them.
+]]
+
+const allocations = require("nupp.core.optimize.allocations")
+const flat = require("nupp.compiler.vm.graphflat")
+const scope = require("nupp.core.optimize.scope")
+const words = require("nupp.core.optimize.words")
+const {type Site} = require("nupp.core.optimize.allocations")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+const {type Living} = require("nupp.core.optimize.liveness")
+
+const LATER = {
+    module = allocations.STORAGE,
+    name = "laterObject",
+    params = {"voidptr", "uint64", "uint64"},
+    result = "uint64",
+    effect = "write"
+}
+const PAY = {module = allocations.STORAGE, name = "pay", params = {"voidptr"}, result = "nil", effect = "safepoint"}
+const STORE_REFERENCE = {
+    module = allocations.STORAGE,
+    name = "storeReference",
+    params = {"voidptr", "uint64", "uint64", "uint64"},
+    result = "nil",
+    effect = "write"
+}
+
+-- The runtime functions with an effect that read no slot of a frame. Any other that is
+-- more than a read finds the frame as it should be.
+const FRAMELESS: {
+    [string]: boolean
+} = {
+    ["nupp.runtime.core.guestindex.direct"] = true,
+    ["nupp.runtime.core.guestscope.store"] = true,
+    ["nupp.runtime.core.guestops.checkpoint"] = true,
+    ["nupp.runtime.core.guestops.inlines"] = true,
+    ["nupp.runtime.core.typedstorage.markStored"] = true,
+    ["nupp.runtime.core.typedstorage.objectFor"] = true
+}
+
+-- An object value: its tag and its address (nupp.runtime.vm.values).
+const TAG_OBJ = 9222527611924643840
+const PAYLOAD = 0x0000ffffffffffff
+
+-- Where an object's words start, past its header, and the bytes of one.
+const FIRST_FIELD = 32
+const WORD = 8
+
+--- What a field of a virtual object holds, where that is no value's number: another
+--- number than any known yet, what it was made with, or virtual object N as OBJECT - N.
+export const VARIES = 0
+
+export const FRESH = -1
+export const OBJECT = -1
+
+-- What a value made of an object's is: the value, its bits, its address as a word, or
+-- its address.
+const VALUE = "value"
+const BITS = "bits"
+const ADDRESS = "address"
+const POINTER = "pointer"
+
+-- The bits of a held slot's key that are its number in its window.
+const SLOT_ROOM = 65536
+
+--- The slot that held slot key `key` is for.
+export function slotOf(key: integer): integer
+    return key % SLOT_ROOM
+end
+
+--- What is known at one point, by the number of a site: what the words of its object
+--- hold where that is virtual, or its value where it was made. And by slot, the virtual
+--- object it would hold.
+export type State = {
+    virtual: {[integer]: {integer}},
+    real: {[integer]: integer},
+    held: {[integer]: integer}
+}
+
+--- What an edge owes a parameter this pass adds: a word of an object, or for 0 the
+--- object.
+export type Owed = {
+    site: integer,
+    word: integer
+}
+
+export type Pass = {
+    graph: Graph,
+    flow: Flow,
+    living: Living?,
+    sites: {Site},
+
+    -- By allocating call, its site.
+    siteOf: {[integer]: integer},
+
+    -- The values that are the function's own value window's address.
+    windows: {[integer]: boolean},
+
+    -- By value made of an object, its site and what it is.
+    aliases: {[integer]: integer},
+    forms: {[integer]: string},
+
+    -- The sites some value read back from a field or a slot is an object of.
+    loaded: {[integer]: boolean},
+
+    -- By condition that a virtual object settles, what it is.
+    decided: {[integer]: boolean},
+
+    -- By block, the objects to make at its end, those needed from its start on, and the
+    -- states it is entered and left with.
+    demands: {[integer]: {[integer]: boolean}},
+    wanted: {[integer]: {[integer]: boolean}},
+    entered: {[integer]: State},
+    left: {[integer]: State},
+
+    -- Whether this round found anything the next has to know, whether that is an object
+    -- to make, which the states found so far may lack, and whether it is one some block
+    -- reads, without which they say too little.
+    again: boolean,
+    demanded: boolean,
+    missed: boolean,
+
+    -- Whether the graph is being rewritten, what each value it no longer has is, and
+    -- what the edges of each block owe.
+    writing: boolean,
+    replaced: {[integer]: integer},
+    owed: {[integer]: {Owed}},
+
+    -- Where the walk is: the block, the instruction it puts others ahead of, 0 for the
+    -- block's end, and the position of what it stands in for.
+    at: integer,
+    before: integer,
+    position: integer
+}
+
+export function empty(): State
+    return {virtual = {}, real = {}, held = {}}
+end
+
+export function copyOf(state: State): State
+    local out = empty()
+    for site, fields in pairs(state.virtual) do
+        out.virtual[site] = {table.unpack(fields)}
+    end
+    for site, value in pairs(state.real) do
+        out.real[site] = value
+    end
+    for key, site in pairs(state.held) do
+        out.held[key] = site
+    end
+
+    return out
+end
+
+export function sorted(set: {[integer]: any}): {integer}
+    local keys: {integer} = {}
+    for key in pairs(set) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys)
+
+    return keys
+end
+
+---------------------------------------------------------------------------
+-- Writing
+---------------------------------------------------------------------------
+
+-- Puts operation `name` where the walk is, and answers its result. Nothing is put, and
+-- the answer is 0, while the states are being found.
+local function put(p: Pass, name: string, kind: string?, list: {any}): integer
+    if not p.writing then
+        return VARIES
+    end
+    local g = p.graph
+    local id: integer
+    if p.before == 0 then
+        id = flat.appendList(g, p.at, name, kind, p.position, list)
+    else
+        id = flat.insert(g, p.before, name, kind, p.position)
+        flat.addArguments(g, id, list)
+    end
+
+    return g.results[id]
+end
+
+export function constant(p: Pass, kind: string, bits: integer): integer
+    if kind == "value" then
+        return put(p, "ValueOf", kind, {constant(p, "uint64", bits)})
+    elseif kind == "float64" then
+        return put(p, "NativeFloatFromBits", kind, {constant(p, "uint64", bits)})
+    end
+
+    return put(p, "NativeConstant", kind, {bits})
+end
+
+-- Value `id` as `kind`, with the same bits.
+local function recast(p: Pass, id: integer, kind: string): integer
+    if not p.writing then
+        return VARIES
+    end
+    local g = p.graph
+    local from = g.kinds[id]
+    if from == kind then
+        return id
+    elseif from == "value" then
+        return recast(p, put(p, "ValueBits", "uint64", {id}), kind)
+    elseif from == "float64" then
+        return recast(p, put(p, "NativeFloatBits", "uint64", {id}), kind)
+    elseif from == "voidptr" then
+        return recast(p, put(p, "NativeAddress", "uint64", {id}), kind)
+    elseif kind == "int64" or from == "int64" then
+        return recast(p, put(p, "NativeWordCast", from == "int64" and "uint64" or kind, {id}), kind)
+    elseif from ~= "uint64" then
+        error("escape: a word of kind " .. from, 0)
+    elseif kind == "value" then
+        local bits = words.made(g, id, "ValueBits")
+
+        return bits ~= 0 and flat.argument(g, bits, 1) as integer or put(p, "ValueOf", kind, {id})
+    elseif kind == "float64" then
+        return put(p, "NativeFloatFromBits", kind, {id})
+    elseif kind == "voidptr" then
+        return put(p, "NativePointer", kind, {id})
+    end
+    error("escape: a word read as " .. kind, 0)
+end
+
+--- The kind every value of word `word` of `site`'s objects is kept as. A reference is
+--- kept boxed, which is how a collection's checker knows it.
+export function kindOf(site: Site, word: integer): string
+    return word <= site.refs and "value" or "uint64"
+end
+
+--- What word `word` of `site`'s objects holds before anything is stored there.
+export function freshBits(site: Site, word: integer): integer
+    return word <= site.refs and allocations.NIL_BITS or 0
+end
+
+-- `value`, the value of an object, as a value of `kind` made of it that is `form`.
+local function formed(p: Pass, value: integer, form: string, kind: string): integer
+    if form == VALUE or form == BITS then
+        return recast(p, value, kind)
+    end
+    local bits = recast(p, value, "uint64")
+    local address = put(p, "IAnd", "uint64", {bits, constant(p, "uint64", PAYLOAD)})
+
+    return recast(p, address, kind)
+end
+
+---------------------------------------------------------------------------
+-- Making an object
+---------------------------------------------------------------------------
+
+local function keep(p: Pass, site: integer): nil
+    if not p.sites[site].kept then
+        p.sites[site].kept, p.again = true, true
+    end
+end
+
+--- The virtual objects `sites` and those their fields lead to, each once.
+export function reachable(state: State, sites: {integer}): {integer}
+    local found: {integer} = {}
+    local seen: {[integer]: boolean} = {}
+
+    local function add(site: integer): nil
+        if state.virtual[site] ~= nil and not seen[site] then
+            seen[site] = true
+            found[#found + 1] = site
+        end
+    end
+
+    for _, site in ipairs(sites) do
+        add(site)
+    end
+    local at: integer = 1
+    while at <= #found do
+        for _, field in ipairs(state.virtual[found[at]] as {integer}) do
+            if field < OBJECT then
+                add(OBJECT - field)
+            end
+        end
+        at += 1
+    end
+
+    return found
+end
+
+-- Stores `value` in word `word` of the object of `site` made as `object`.
+local function fill(p: Pass, site: Site, object: integer, word: integer, value: integer): nil
+    if word <= site.refs then
+        put(p, "RuntimeCall", nil, {
+            STORE_REFERENCE,
+            site.context,
+            recast(p, object, "uint64"),
+            constant(p, "uint64", word - 1),
+            recast(p, value, "uint64")
+        })
+    else
+        local distance = constant(p, "int64", FIRST_FIELD + (word - 1) * WORD)
+        put(p, "NativeStore", nil, {formed(p, object, POINTER, "voidptr"), distance, value, WORD})
+    end
+end
+
+-- Makes virtual objects `sites` here, with those they lead to, and stores each in the
+-- slots that would hold it.
+local function make(p: Pass, state: State, sites: {integer}): nil
+    local group = reachable(state, sites)
+    if #group == 0 then
+        return
+    end
+    local made: {[integer]: integer} = {}
+    for _, number in ipairs(group) do
+        local site = p.sites[number]
+        if not site.later then
+            keep(p, number)
+        end
+        if not site.made then
+            site.made, p.again = true, true
+        end
+        site.places[p.at] = true
+        local object = put(p, "RuntimeCall", "uint64", {
+            LATER,
+            site.context,
+            constant(p, "uint64", site.refs),
+            constant(p, "uint64", site.words - site.refs)
+        })
+        made[number] = recast(p, object, "value")
+    end
+    for _, number in ipairs(group) do
+        for word, field in ipairs(state.virtual[number] as {integer}) do
+            if field < OBJECT then
+                field = made[OBJECT - field] as integer
+            end
+            if field ~= FRESH then
+                fill(p, p.sites[number], made[number] as integer, word, field)
+            end
+        end
+    end
+    for _, number in ipairs(group) do
+        state.virtual[number], state.real[number] = nil, made[number] as integer
+    end
+    for _, fields in pairs(state.virtual) do
+        for word, field in ipairs(fields) do
+            if field < OBJECT and made[OBJECT - field] ~= nil then
+                fields[word] = made[OBJECT - field] as integer
+            end
+        end
+    end
+    for _, key in ipairs(sorted(state.held)) do
+        local value = made[state.held[key] as integer]
+        if value ~= nil then
+            put(p, "SlotStore", nil, {key // SLOT_ROOM, value, key % SLOT_ROOM})
+            state.held[key] = nil
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Slots
+---------------------------------------------------------------------------
+
+--- Whether the slot of `key` may be read again from position `position` on.
+export function isLive(p: Pass, key: integer, position: integer, entering: boolean): boolean
+    local living = p.living
+    if living == nil or not p.windows[key // SLOT_ROOM] then
+        return true
+    end
+
+    return (living as Living)(position, key % SLOT_ROOM, entering)
+end
+
+--- The virtual objects in slots that may be read again.
+export function heldLive(p: Pass, state: State, position: integer, entering: boolean): {integer}
+    local sites: {integer} = {}
+    for _, key in ipairs(sorted(state.held)) do
+        if isLive(p, key, position, entering) then
+            sites[#sites + 1] = state.held[key] as integer
+        end
+    end
+
+    return sites
+end
+
+-- Has the frame hold what something that reads it here should find.
+local function show(p: Pass, state: State, entering: boolean): nil
+    make(p, state, heldLive(p, state, p.position, entering))
+end
+
+-- Has the frame hold every reference a collection here has to find: those in the
+-- fields of virtual objects, in the slots that would hold the objects.
+local function root(p: Pass, state: State, entering: boolean): nil
+    local held = heldLive(p, state, p.position, entering)
+    local group = reachable(state, held)
+    local references: {integer} = {}
+    for _, number in ipairs(group) do
+        for word, field in ipairs(state.virtual[number] as {integer}) do
+            if word <= p.sites[number].refs and field >= VARIES then
+                references[#references + 1] = field
+            end
+        end
+    end
+    if #references > #held then
+        make(p, state, held)
+        return
+    end
+    local next_: integer = 1
+    for _, key in ipairs(sorted(state.held)) do
+        if next_ <= #references and isLive(p, key, p.position, entering) then
+            put(p, "SlotStore", nil, {key // SLOT_ROOM, references[next_], key % SLOT_ROOM})
+            next_ += 1
+        end
+    end
+end
+
+-- Makes what slot `key`, or the same slot of a window that may be the same one, would
+-- hold.
+local function settleOthers(p: Pass, state: State, key: integer): nil
+    local others: {integer} = {}
+    for other, site in pairs(state.held) do
+        if other ~= key and other % SLOT_ROOM == key % SLOT_ROOM then
+            others[#others + 1] = site
+        end
+    end
+    table.sort(others)
+    make(p, state, others)
+end
+
+---------------------------------------------------------------------------
+-- Instructions
+---------------------------------------------------------------------------
+
+local function resolved(p: Pass, id: integer): integer
+    return p.replaced[id] or id
+end
+
+-- The virtual object value `id` is made of, or 0.
+local function virtualOf(p: Pass, state: State, id: integer): integer
+    local site = p.aliases[resolved(p, id)]
+
+    return site ~= nil and state.virtual[site] ~= nil and site as integer or 0
+end
+
+-- What to read in place of value `id`, whose object is made first when it is virtual.
+local function real(p: Pass, state: State, id: integer): integer
+    id = resolved(p, id)
+    local site = p.aliases[id]
+    if site == nil then
+        return id
+    end
+    if state.virtual[site] ~= nil then
+        make(p, state, {site})
+    end
+    if not p.writing then
+        return id
+    end
+    local value = state.real[site]
+    if value == nil then
+        error(("escape: block %d reads object %d, which does not reach it"):format(p.at, site), 0)
+    end
+
+    return formed(p, value as integer, p.forms[id] as string, p.graph.kinds[id])
+end
+
+local function realOperands(p: Pass, state: State, id: integer): nil
+    scope.rewriteOperands(p.graph, id, function(operand: integer): integer
+        local read = real(p, state, operand)
+
+        return p.writing and read or operand
+    end)
+end
+
+-- Has whatever reads the result of instruction `id` read `value`, and drops it.
+local function become(p: Pass, id: integer, value: integer): boolean
+    if p.writing then
+        p.replaced[p.graph.results[id]] = value
+        flat.remove(p.graph, id)
+    end
+
+    return true
+end
+
+-- Takes the result of `id` for one made of `site`'s object, and drops it.
+local function alias(p: Pass, id: integer, site: integer, form: string): boolean
+    local result = p.graph.results[id]
+    p.aliases[result], p.forms[result] = site, form
+    if p.writing then
+        flat.remove(p.graph, id)
+    end
+
+    return true
+end
+
+-- What each conversion makes of an object's value, by what it is given.
+const CONVERTED: {
+    [string]: {[string]: string}
+} = {
+    ValueOf = {[BITS] = VALUE},
+    ValueBits = {[VALUE] = BITS},
+    NativeWordCast = {[BITS] = BITS, [ADDRESS] = ADDRESS},
+    NativePointer = {[ADDRESS] = POINTER},
+    NativeAddress = {[POINTER] = ADDRESS}
+}
+
+local function convert(p: Pass, id: integer): boolean
+    local operand = resolved(p, flat.argument(p.graph, id, 1) as integer)
+    local site = p.aliases[operand]
+    if site == nil then
+        return false
+    end
+    local form = (CONVERTED[p.graph.operations[id]] as {[string]: string})[p.forms[operand] as string]
+
+    return form ~= nil and alias(p, id, site as integer, form as string)
+end
+
+-- An object's bits masked to its address, or to bits every object's tag has.
+local function mask(p: Pass, id: integer): boolean
+    local g = p.graph
+    for place = 1, 2 do
+        local operand = resolved(p, flat.argument(g, id, place) as integer)
+        local site = p.aliases[operand]
+        local by = words.known(g, flat.argument(g, id, 3 - place) as integer)
+        if site ~= nil and by ~= nil and p.forms[operand] == BITS then
+            if by == PAYLOAD then
+                return alias(p, id, site as integer, ADDRESS)
+            elseif (by as integer) & PAYLOAD == 0 then
+                return become(p, id, constant(p, g.kinds[g.results[id]], TAG_OBJ & (by as integer)))
+            end
+        end
+    end
+
+    return false
+end
+
+-- A compare of a virtual object, which nothing else is equal to.
+local function compare(p: Pass, state: State, id: integer): boolean
+    local g = p.graph
+    local condition = flat.argument(g, id, 3) as string
+    if condition ~= "==" and condition ~= "~=" then
+        return false
+    end
+    local left = resolved(p, flat.argument(g, id, 1) as integer)
+    local right = resolved(p, flat.argument(g, id, 2) as integer)
+    if virtualOf(p, state, left) == 0 and virtualOf(p, state, right) == 0 then
+        return false
+    end
+    local same = p.aliases[left] == p.aliases[right]
+    p.decided[g.results[id]] = same == (condition == "==")
+
+    return become(p, id, put(p, "NativeBoolean", "boolean", {same == (condition == "==")}))
+end
+
+-- The word an access of `width` bytes at `offset` from an object of `site` is of, or 0.
+local function wordAt(p: Pass, site: integer, offset: integer, width: integer): integer
+    local distance = words.known(p.graph, resolved(p, offset))
+    if distance == nil or width ~= WORD then
+        return 0
+    end
+    local past = (distance as integer) - FIRST_FIELD
+    if past < 0 or past % WORD ~= 0 or past // WORD >= p.sites[site].words then
+        return 0
+    end
+
+    return past // WORD + 1
+end
+
+local function load(p: Pass, state: State, id: integer): boolean
+    local g = p.graph
+    local base = flat.argument(g, id, 1) as integer
+    local site = virtualOf(p, state, base)
+    local word = site ~= 0
+        and p.forms[resolved(p, base)] == POINTER
+        and wordAt(p, site, flat.argument(g, id, 2) as integer, flat.argument(g, id, 3) as integer)
+        or 0
+    if word == 0 then
+        return false
+    end
+    local result = g.results[id]
+    local field = (state.virtual[site] as {integer})[word]
+    if field < OBJECT then
+        p.loaded[OBJECT - field] = true
+
+        return alias(p, id, OBJECT - field, g.kinds[result] == "value" and VALUE or BITS)
+    end
+    if field == FRESH then
+        return become(p, id, constant(p, g.kinds[result], freshBits(p.sites[site], word)))
+    end
+
+    return become(p, id, recast(p, field, g.kinds[result]))
+end
+
+-- Sets word `word` of virtual object `site` to value `id`.
+local function setField(p: Pass, state: State, site: integer, word: integer, id: integer): nil
+    local value = resolved(p, id)
+    local stored = virtualOf(p, state, value)
+    local form = p.forms[value]
+    if stored ~= 0 and word <= p.sites[site].refs and (form == VALUE or form == BITS) then
+        (state.virtual[site] as {integer})[word] = OBJECT - stored
+        return
+    end
+    local kept = recast(p, real(p, state, value), kindOf(p.sites[site], word))
+    -- Making the value may have made this object, when its fields lead here.
+    if state.virtual[site] ~= nil then
+        (state.virtual[site] as {integer})[word] = kept
+    else
+        fill(p, p.sites[site], state.real[site] as integer, word, kept)
+    end
+end
+
+local function drop(p: Pass, id: integer): boolean
+    if p.writing then
+        flat.remove(p.graph, id)
+    end
+
+    return true
+end
+
+local function store(p: Pass, state: State, id: integer): boolean
+    local g = p.graph
+    local base = flat.argument(g, id, 1) as integer
+    local site = virtualOf(p, state, base)
+    local word = site ~= 0
+        and p.forms[resolved(p, base)] == POINTER
+        and wordAt(p, site, flat.argument(g, id, 2) as integer, flat.argument(g, id, 4) as integer)
+        or 0
+    if word == 0 then
+        return false
+    end
+    setField(p, state, site, word, flat.argument(g, id, 3) as integer)
+
+    return drop(p, id)
+end
+
+-- A slot's new value. One that is a virtual object is nil until that is made.
+local function storeSlot(p: Pass, state: State, id: integer): boolean
+    local g = p.graph
+    local value = resolved(p, flat.argument(g, id, 2) as integer)
+    local key = resolved(p, flat.argument(g, id, 1) as integer) * SLOT_ROOM + (flat.argument(g, id, 3) as integer)
+    settleOthers(p, state, key)
+    state.held[key] = nil
+    local site = virtualOf(p, state, value)
+    local form = p.forms[value]
+    if site == 0 or form ~= VALUE and form ~= BITS then
+        return false
+    end
+    if isLive(p, key, p.position, false) then
+        state.held[key] = site
+    end
+    if p.writing then
+        flat.setArgument(g, id, 2, constant(p, g.kinds[value], allocations.NIL_BITS))
+        flat.setArgument(g, id, 1, key // SLOT_ROOM)
+    end
+
+    return true
+end
+
+local function loadSlot(p: Pass, state: State, id: integer): boolean
+    local g = p.graph
+    local key = resolved(p, flat.argument(g, id, 1) as integer) * SLOT_ROOM + (flat.argument(g, id, 2) as integer)
+    settleOthers(p, state, key)
+    local site = state.held[key]
+    if site == nil then
+        return false
+    end
+    local kind = g.kinds[g.results[id]]
+    if kind == "float64" then
+        make(p, state, {site})
+
+        return false
+    end
+
+    p.loaded[site as integer] = true
+
+    return alias(p, id, site as integer, kind == "value" and VALUE or BITS)
+end
+
+-- A guard that fails leaves with the frame, and writes the slots it lists. Its
+-- instruction runs again from the start.
+local function guard(p: Pass, state: State, id: integer): boolean
+    show(p, state, true)
+    realOperands(p, state, id)
+
+    return true
+end
+
+-- Starts an object of `site` over, at its allocation.
+local function allocate(p: Pass, state: State, number: integer, id: integer): nil
+    local site = p.sites[number]
+    if p.loaded[number] and (state.virtual[number] ~= nil or state.real[number] ~= nil) then
+        -- What was read back may be the one before, and is not told from this one.
+        keep(p, number)
+    end
+    if state.virtual[number] ~= nil then
+        -- The one an earlier turn of a loop left, where anything still leads to it.
+        local held = heldLive(p, state, p.position, true)
+        local led = false
+        for _, other in ipairs(held) do
+            led = led or other == number
+        end
+        for other, fields in pairs(state.virtual) do
+            for _, field in ipairs(fields) do
+                led = led or other ~= number and field == OBJECT - number
+            end
+        end
+        if led then
+            make(p, state, {number})
+        end
+    end
+    for _, key in ipairs(sorted(state.held)) do
+        if state.held[key] == number then
+            state.held[key] = nil
+        end
+    end
+    state.virtual[number], state.real[number] = nil, nil
+    if site.made then
+        root(p, state, true)
+        put(p, "RuntimeCall", nil, {PAY, site.context})
+    end
+    local fields: {integer} = {}
+    for word = 1, site.words do
+        fields[word] = FRESH
+    end
+    state.virtual[number] = fields
+    alias(p, id, number, BITS)
+end
+
+local function call(p: Pass, state: State, id: integer): boolean
+    local g = p.graph
+    local callee = flat.argument(g, id, 1)
+    local number = p.siteOf[id]
+    if number ~= nil and not p.sites[number].kept then
+        allocate(p, state, number as integer, id)
+
+        return true
+    end
+    local name = (callee.module as string) .. "." .. (callee.name as string)
+    if callee.module == allocations.STORAGE and callee.name == "markStored" then
+        -- What was allocated since a snapshot is in the next one whole.
+        if virtualOf(p, state, flat.argument(g, id, 2) as integer) ~= 0 then
+            return drop(p, id)
+        end
+    elseif callee.module == allocations.STORAGE and callee.name == STORE_REFERENCE.name then
+        local object = resolved(p, flat.argument(g, id, 3) as integer)
+        local site = virtualOf(p, state, object)
+        local word = words.known(g, resolved(p, flat.argument(g, id, 4) as integer))
+        if site ~= 0 and p.forms[object] == BITS and word ~= nil and (word as integer) < p.sites[site].refs then
+            setField(p, state, site, (word as integer) + 1, flat.argument(g, id, 5) as integer)
+
+            return drop(p, id)
+        end
+        realOperands(p, state, id)
+
+        return true
+    end
+    realOperands(p, state, id)
+    local effect = callee.effect as string
+    if effect == "safepoint" then
+        root(p, state, false)
+    elseif effect ~= "pure" and effect ~= "read" and not FRAMELESS[name] then
+        show(p, state, false)
+        if effect == "opaque" then
+            -- It may have written any slot.
+            state.held = {}
+        end
+    end
+
+    return true
+end
+
+--- Takes `state` past instruction `id`.
+export function visit(p: Pass, state: State, id: integer): nil
+    p.before, p.position = id, p.graph.positions[id]
+    if p.graph.results[id] ~= 0 then
+        p.aliases[p.graph.results[id]], p.decided[p.graph.results[id]] = nil, nil
+    end
+    local done = switch p.graph.operations[id] do
+        case "RuntimeCall" -> call(p, state, id)
+        case "Guard" -> guard(p, state, id)
+        case "SlotStore" -> storeSlot(p, state, id)
+        case "SlotLoad" -> loadSlot(p, state, id)
+        case "NativeLoad" -> load(p, state, id)
+        case "NativeStore" -> store(p, state, id)
+        case "NativeICmp" -> compare(p, state, id)
+        case "IAnd" -> mask(p, id)
+        case "ValueOf", "ValueBits", "NativeWordCast", "NativePointer", "NativeAddress" -> convert(p, id)
+        else -> false
+    end
+    if not done then
+        realOperands(p, state, id)
+    end
+end
+
+--- Takes `state` past the end of block `p.at`.
+export function finish(p: Pass, state: State): nil
+    local g = p.graph
+    local at = p.at
+    p.before, p.position = 0, g.terminatorPositions[at]
+    local name = g.terminators[at]
+    if name == "leave" or name == "fail" or name == "return" then
+        show(p, state, false)
+    end
+    make(p, state, sorted(p.demands[at] or {}))
+    scope.rewriteEnd(g, at, function(id: integer): integer
+        local read = real(p, state, id)
+
+        return p.writing and read or id
+    end)
+end

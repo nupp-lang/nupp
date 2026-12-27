@@ -156,6 +156,12 @@
         CALL(uint64_t, typedstorage_objectFor, "nupp.runtime.core.typedstorage.objectFor", \
              (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws, void *scope), \
              (ctx, destination, refs, raws, scope)) \
+        CALL(uint64_t, typedstorage_laterObject, "nupp.runtime.core.typedstorage.laterObject", \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
+        CALL(void, typedstorage_pay, "nupp.runtime.core.typedstorage.pay", \
+             (void *ctx, void *scope), \
+             (ctx, scope)) \
         CALL(uint64_t, typedstorage_heldObject, "nupp.runtime.core.typedstorage.heldObject", \
              (uint64_t named, uint64_t refs, uint64_t raws, void *scope), \
              (named, refs, raws, scope)) \

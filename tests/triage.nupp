@@ -193,6 +193,7 @@ editiontest                   | keep        | -                     | the checke
 effectregiontest              | keep        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase
 effecttransporttest           | keep        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding
 elseiftest                    | keep        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
+escapepasstest                | keep        | -                     | tier 2's removal of allocations: which objects are made and on which way, and random functions mean the same with fewer
 evalcatalogtest               | keep        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
 evaldebuggingtest             | keep        | -                     | integration: each debugging task fails as planted and passes repaired
 evalfilesystemtest            | keep        | -                     | integration: copies diffs and writes readable records

@@ -1,8 +1,9 @@
 --[[
 Which functions may be built into the one that calls them
 (specs/todo/compiler/optimizing-tier.md, "Devirtualization and inlining"): the small ones
-its calls run, as a typed call names or a profile says, and those that they call. Whoever asks says what each is, since a
-program that runs reads that from the runtime and a build from the program it links.
+its calls run, as a typed call names or a profile says, and those that they call.
+Whoever asks says what each is, since a program that runs reads that from the runtime
+and a build from the program it links.
 ]]
 
 const source = require("nupp.core.optimize.source")

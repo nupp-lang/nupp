@@ -81,18 +81,64 @@ local function givenBy(g: Graph, at: integer): integer
     return g.terminators[at] == "leave" and flat.RESUMED or 0
 end
 
+-- Gives each conversion in block `at` the root of what it converts.
+local function convert(g: Graph, roots: {integer}, at: integer): nil
+    local id = g.heads[at]
+    while id ~= 0 do
+        if g.operations[id] == "ValueOf" or g.operations[id] == "ValueBits" then
+            roots[g.results[id]] = roots[flat.argument(g, id, 1) as integer]
+        end
+        id = g.nexts[id]
+    end
+end
+
+-- Gives the parameters of block `at` that every edge brings one value a root of their
+-- own, the first of them, of those that had one before. Answers whether any is new.
+local function divide(g: Graph, flow: Flow, roots: {integer}, at: integer): boolean
+    local firsts: {[string]: integer} = {}
+    local divided = false
+    for index = 1, g.parameterCounts[at] do
+        local id = flat.parameterOf(g, at, index)
+        local parts = {tostring(roots[id])}
+        for _, edge in ipairs(flow.edges[at]) do
+            parts[#parts + 1] = tostring(roots[flat.carriedOf(g, edge, index)])
+        end
+        local key = table.concat(parts, " ")
+        local first = firsts[key] or id
+        firsts[key] = first
+        if roots[id] ~= first then
+            roots[id], divided = first, true
+        end
+    end
+
+    return divided
+end
+
+-- By value, the one it is another reading of. The parameters of a block are taken for
+-- one until an edge brings them different values, so an object that a loop carries both
+-- as a value and as its bits is one.
 local function rootsOf(g: Graph, flow: Flow): {integer}
     local roots: {integer} = {}
     for id = 1, #g.kinds do
         roots[id] = id
     end
     for _, at in ipairs(flow.order) do
-        local id = g.heads[at]
-        while id ~= 0 do
-            if g.operations[id] == "ValueOf" or g.operations[id] == "ValueBits" then
-                roots[g.results[id]] = roots[flat.argument(g, id, 1) as integer]
+        for index = 1, flow.resumed[at] and 0 or g.parameterCounts[at] do
+            roots[flat.parameterOf(g, at, index)] = flat.parameterOf(g, at, 1)
+        end
+    end
+    for _, at in ipairs(flow.order) do
+        convert(g, roots, at)
+    end
+    local divided = true
+    while divided do
+        divided = false
+        for _, at in ipairs(flow.order) do
+            if not flow.resumed[at] then
+                divided = divide(g, flow, roots, at) or divided
             end
-            id = g.nexts[id]
+            -- Before a later block compares a value with its bits.
+            convert(g, roots, at)
         end
     end
 
@@ -117,7 +163,7 @@ local function carriedBetween(f: Finding): ({[integer]: {integer}}, {[integer]: 
             local edge = flat.edgeOf(g, at, index)
             for place = 1, g.carriedCounts[edge] do
                 local from = f.roots[flat.carriedOf(g, edge, place)]
-                local into = flat.parameterOf(g, g.targets[edge], place + given)
+                local into = f.roots[flat.parameterOf(g, g.targets[edge], place + given)]
                 add(onward, from, into)
                 add(back, into, from)
             end
@@ -262,7 +308,7 @@ local function across(f: Finding, held: Held, at: integer, edge: integer): Held
         end
         for place = 1, g.carriedCounts[edge] do
             if values[f.roots[flat.carriedOf(g, edge, place)]] then
-                same[flat.parameterOf(g, target, place + given)] = true
+                same[f.roots[flat.parameterOf(g, target, place + given)]] = true
             end
         end
         out[slot] = same
