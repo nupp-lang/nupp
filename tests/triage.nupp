@@ -104,6 +104,7 @@ callargumenttest              | retire-with | optimizing-tier       | checks cal
 carraytest                    | keep        | -                     | C interop: elements are reachable and typed; index must be numeric and element type is a struct
 cdecltest                     | keep        | -                     | C interop: declaration functions extend the model table in place; inspection returns neutral declarations
 cdeftest                      | keep        | -                     | C interop: cdef function typing; counted pointer calls check against spans; keeps the process starts that build its C fixture
+cemitconstantstest            | keep        | -                     | the runtime's generated C: one number becomes a macro, and a function that reads any other constant is told where it is declared
 channelcontracttest           | keep        | -                     | the checker: nil is a message and the tag narrows the result; endpoints enforce payload types and direction
 cheadertest                   | keep        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; keeps the process starts that ask the C compiler
 checktest                     | keep        | -                     | the checker: interning identity; union

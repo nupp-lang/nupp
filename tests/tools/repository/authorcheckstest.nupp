@@ -165,6 +165,40 @@ function M.assembledExportsMatchTheRetainedInventory(): nil
     test.eq(runner.result(check(fixture({}, {[inventory] = "# No exceptions"}), context())), "pass")
 end
 
+function M.runtimeConstantsAreNumbersTheGeneratedCCanHold(): nil
+    local check = dofile("scripts/authorchecks/runtimeconstants.lua").check
+    local path = "src/nupp/runtime/core/a.nupp"
+    local lines = {
+        "const heap = require(\"nupp.runtime.vm.heap\")",
+        "export const LIMIT: uint64 = 0xFFFFULL -- the most",
+        "const HALF = 0.5",
+        "const NAME = \"a = b\"",
+        "const MASK: uint64 = (1ULL << heap.BITS) - 1ULL",
+        "const SAME: uint64 = LIMIT",
+        "const LOWEST: int64 = -1",
+        "const LONG: uint64 =",
+        "    LIMIT - 1ULL"
+    }
+    local out: {string} = {}
+    for line, source in ipairs(lines) do
+        out[line] = ("abc:%s:%d:%s"):format(path, line, source)
+    end
+    local c = fixture({}, {[path] = table.concat(lines, "\n") .. "\n"})
+    c.commit = "abc"
+    local found = check(c, context({{"git grep", table.concat(out, "\n", 1, 8) .. "\n"}}))
+    test.eq(#found.problems, 4)
+    for index, constant in ipairs({
+        "5: write constant MASK",
+        "6: write constant SAME",
+        "7: write constant LOWEST",
+        "8: write constant LONG"
+    }) do
+        test(found.problems[index]:find(path .. ":" .. constant, 1, true) ~= nil, found.problems[index])
+    end
+    test.eq(#check(c, context({{"git grep", table.concat(out, "\n", 1, 4) .. "\n"}})).problems, 0)
+    test.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
+end
+
 function M.aChangedManifestIsWhatItsPackageGenerates(): nil
     local manifests = dofile("scripts/authorchecks/manifests.lua")
     local package = "const NAME = \"app\"\nreturn Manifest(\n    edition = 1,\n    name = NAME\n)\n"

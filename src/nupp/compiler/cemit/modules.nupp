@@ -56,10 +56,19 @@ local function requireTarget(e: any): string?
     return nil
 end
 
+-- Why a function cannot read constant `token` of the module at `path`.
+local function unwritten(path: string, token: any): string
+    return (
+        "%s:%d:%d: the runtime's C has no constant %s: write its value as one number"
+    ):format(path, token.line, token.col, token.text)
+end
+
 -- Reads every module's top level: constants become macros, structs and C
--- declarations are recorded for its header, requires for its includes.
+-- declarations are recorded for its header, requires for its includes. A constant
+-- that is not one number is kept with what to say where a function reads it.
 export function prepare(state: any): nil
     state.constants = {}
+    state.unwritten = {}
     state.definitions = {}
     state.foreignHome = {}
     for _, fn in ipairs(state.functions) do
@@ -74,6 +83,7 @@ export function prepare(state: any): nil
         m.usesForeign = {}
         m.requires = {}
         m.macros = {}
+        m.unwritten = {}
         m.structDecls = {}
         m.foreignDecls = {}
         for _, b in ipairs(m.tree.root.blocks) do
@@ -93,6 +103,13 @@ export function prepare(state: any): nil
                             state.constants[token.definition] = macro
                         end
                         m.macros[#m.macros + 1] = "#define " .. macro .. " " .. literal(t, value.token.text)
+                    else
+                        local token = d.names[1]
+                        local problem = unwritten(m.scope.path, token)
+                        m.unwritten[token.text] = problem
+                        if token.definition ~= nil then
+                            state.unwritten[token.definition] = problem
+                        end
                     end
                 elseif d.kind == "recordDecl" and d.declKind == "struct" and d.resolvedType then
                     m.structDecls[#m.structDecls + 1] = types.strip(d.resolvedType)
