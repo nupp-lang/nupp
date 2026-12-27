@@ -683,17 +683,27 @@ export function prepare(
     return child
 end
 
--- The unpublished child of the typed call at `pc`, whose callee, `callee`, is
--- a closure of function `target` or of a reload of it. Admission has held the
--- call to the function's typed signature, and a reload keeps it
--- (guestreload.sameConvention), so no argument is checked here. Answers 0 on
+-- The unpublished child of the typed call at `pc`, whose callee, `callee`, is a closure
+-- of function `target`, of a reload of it, or of the generic function it is a version
+-- of. Admission has held the call to the function's typed signature, and a reload keeps
+-- it (guestreload.sameConvention), so no argument is checked here. Answers 0 on
 -- refusal: any other callee, or no room for the frame.
 export function prepareTyped(ctx: voidptr, frame: voidptr, pc: voidptr, callee: uint64, target: uint64): uint64
     local c = native.loadPointer(ctx, context.CATALOG)
+    if target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+        return 0ULL
+    end
     local resolved = heapTarget(callee)
-    if resolved == 0ULL
-        or target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
-        or resolved ~= target + 1ULL and reload.identity(c, resolved - 1ULL) ~= reload.identity(c, target)
+    -- A program can give the name its caller read a generic by another value. The
+    -- version then calls that, from the instruction after its first.
+    local replaced = catalog.isVersion(c, target) and not catalog.versionOf(c, target, resolved)
+    if not replaced
+        and (
+            resolved == 0ULL
+            or resolved ~= target + 1ULL
+            and reload.identity(c, resolved - 1ULL) ~= reload.identity(c, target)
+            and not catalog.versionOf(c, target, resolved)
+        )
     then
         return 0ULL
     end
@@ -710,6 +720,9 @@ export function prepareTyped(ctx: voidptr, frame: voidptr, pc: voidptr, callee: 
     if entry == 0ULL then
         return 0ULL
     end
+    if replaced then
+        entry = 1ULL
+    end
     local s = native.loadPointer(ctx, context.STATE)
     local child = frames.prepareTyped(s, frame, info, plan, callee, pc, entry)
     -- No room for the frame: its stack grows a chunk.
@@ -717,6 +730,9 @@ export function prepareTyped(ctx: voidptr, frame: voidptr, pc: voidptr, callee: 
         and stacks.grow(s, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
     then
         child = frames.prepareTyped(s, frame, info, plan, callee, pc, entry)
+    end
+    if replaced and child ~= 0ULL then
+        native.store64(native.loadPointer(native.pointer(child), native.fieldOffset<frames.Frame>("values")), 0, callee)
     end
 
     return child

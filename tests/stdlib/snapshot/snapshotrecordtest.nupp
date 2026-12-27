@@ -188,6 +188,34 @@ function M.aRestoredRecordIsOfTheTypeItsCodeNames(): nil
     assert(saved.track.voice:label() == "voice bass")
 end
 
+--- Code loaded from source holds the globals. A stopped coroutine's save names
+--- them, so it takes nothing a program put there and restores to the same table.
+function M.aStoppedCoroutinesSaveNamesTheGlobals(): nil
+    local loader: any = require
+    local snapshots = loader("nupp.runtime.provider.coresnapshot")
+    local source = [[
+        local function step(name)
+            local given = coroutine.yield(name)
+            return _G, _G[name] == given
+        end
+        return step
+    ]]
+    local step = assert(load(source, "=globals", "t"))() as any
+    local paused = coroutine.create(step)
+    local name = "snapshotrecordtest.held"
+    assert(coroutine.resume(paused, name))
+    local before = snapshots.saveThread(paused, "only")
+    local globals = _G as any
+    globals[name] = {}
+    local saved, bytes = pcall(snapshots.saveThread, paused, "only")
+    local held = globals[name]
+    local resumed, seen, same = coroutine.resume(snapshots.loadThread(before), held)
+    globals[name] = nil
+    assert(saved and bytes == before, "a global the program set changes no save")
+    assert(before == snapshots.saveThread(paused, "reference"), "both encoders write the same bytes")
+    assert(resumed and seen == globals and same, "the restored coroutine reads the running program's globals")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))
