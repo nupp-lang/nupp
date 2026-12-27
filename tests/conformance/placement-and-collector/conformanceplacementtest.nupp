@@ -6,7 +6,6 @@ local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
 local COLLECTOR = {pending = "collector-and-barrier"}
-local REGIONS = {pending = "regions"}
 
 local NO_ESCAPE = [[
 local record Pair
@@ -57,11 +56,9 @@ return total
     test.eq(conformance.run(source, true), 5150)
 end)
 
-conformance.case(
-    "placement-and-collector#regions",
-    "a collected record cannot keep a region's value",
-    function(): nil
-        local program = [[
+conformance.case("placement-and-collector#regions", "a collected record cannot keep a region's value", function(): nil
+    local program = [[
+local region = require("region")
 local record Level
     name: string
 end
@@ -72,14 +69,12 @@ local function build(name: string): Level
     return Level(name = name)
 end
 local kept = Kept(level = nil)
-local region = Region.create("one", build)
+local level = region.create(build, "one")
 kept.level = %s
 return kept
 ]]
-        conformance.refuses(program:format("build(\"two\")"), program:format("region.root"))
-    end,
-    REGIONS
-)
+    conformance.refuses(program:format("build(\"two\")"), program:format("level.root"))
+end)
 
 conformance.case(
     "placement-and-collector#pointer-direction",

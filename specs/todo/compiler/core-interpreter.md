@@ -153,6 +153,7 @@ plus `control` for moves, constants, jumps and returns:
 | `vector.nupp` | Vector arithmetic, loads, shuffles, masks and reductions |
 | `field.nupp` | Field loads and stores by storage class |
 | `element.nupp` | Span element access with a bounds check or a fact citation |
+| `list.nupp` | `LISTLEN`, `LISTGET.*` and `LISTSET.*`, a list's length and elements |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
 | `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
@@ -224,6 +225,15 @@ None of these instructions takes a typed object, since a table, a cell or a
 metamethod could keep it. A task paused inside a metamethod one of them called has
 no callsite for a checkpoint to record, so the checkpoint is refused, as it is for
 today's.
+
+A list is a table, so its length can change and its elements can be kept another way
+than its type says. `LISTLEN`, `LISTGET.*` and `LISTSET.*` (`handlers/list.nupp`) do
+the plain case: a table with no metatable, whose elements are kept as its type says,
+and an index it holds. They keep the index and the number in typed slots, and jump
+forward past the instructions above for the same access, which the lowering still
+emits and which run in every other case. So a list instruction never raises,
+allocates or calls. Span instructions wait for the new edition's `Array<T>`, whose
+length is fixed.
 
 While both kinds share a function, a typed instruction takes the 16 bytes
 today's instructions do: the opcode is byte 0, the byte `native.dispatch`
@@ -576,7 +586,7 @@ object:
 
 A table `NEWTABLE.FRAME` or `NEWTABLE.REGION` makes is followed the same way, though
 its words are not known. The instructions that read, write or measure a table take
-one as their table, and a library call marked `borrows` in `vm/corelibrary.nupp` takes
+one as their table, except `LISTGET.V`, which may leave it in the slot it defines, and a library call marked `borrows` in `vm/corelibrary.nupp` takes
 one as its first argument. Nothing else does.
 
 A closure `NEWCLOSURE.FRAME` makes may only be copied and called. A cell

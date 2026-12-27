@@ -102,6 +102,8 @@ each("DataNew DataPut DataGet Ret JmpIf JmpIfNot", rule("plain"))
 each("BOX.I BOX.F UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64 RET.V YIELD.V AWAIT.V PANIC", rule("plain"))
 each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
 each("KV KSTR JT.V JF.V NOT.V ISNIL.V", rule("plain"))
+-- `LISTGET.V` may leave its list in the slot it defines, so its list is a plain value.
+each("LISTGET.V", rule("plain"))
 each("GetCell GETCELL.V", rule("through", 2))
 each("SetCell SETCELL.V", rule("through", 1))
 each("GetUpval GETUPVAL.V", rule("capture"))
@@ -109,6 +111,9 @@ each("Add Sub Mul Mod Lt Le Eq Destroy", rule("staged"))
 each("SetIdx SETIDX.V SETKEY.V", rule("staged", 1))
 each("GetIdx GETIDX.V GETKEY.V Len", rule("staged", 2))
 each("EQ.V", rule("staged"))
+-- These call nothing, but the instructions each may run next do.
+each("LISTSET.I64 LISTSET.F64 LISTSET.V", rule("staged", 1))
+each("LISTLEN LISTGET.I64 LISTGET.F64", rule("staged", 2))
 each("CallK CallV PCall RetN RetV XPHandle CALL CALLIMPORT CALLF CALLI CALLC", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
 -- `RET.V` and `CALLT` answer an object where the function's typed signature says
