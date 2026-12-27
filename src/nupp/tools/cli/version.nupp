@@ -10,7 +10,6 @@ is under `--json`, where a reader is a program that asked for a shape.
 The number itself is `nupp.tools.version`, which is a string and nothing else,
 so this returns without loading the compiler it is the version of.
 ]]
-module nupp.tools.cli.version
 
 local usageError = require("nupp.tools.cli.error").forCommand("version")
 local versionMod = require("nupp.tools.version")

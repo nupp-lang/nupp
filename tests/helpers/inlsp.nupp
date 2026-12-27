@@ -15,7 +15,6 @@ runs between two segments, when everything ahead of it has been answered.
 What a long request would read mid-answer is the rest of its own segment,
 which the transport already holds.
 ]]
-module tests.helpers.inlsp
 
 local loader: any = require
 local lsp: any = loader("nupp.tools.lsp")

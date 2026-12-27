@@ -108,10 +108,10 @@ end
 
 function M.moduleDocumentationPrecedesItsDeclaration(): nil
     for _, source in ipairs({
-        "--[[Module description.]]\nmodule example\n",
-        "--[=[Module description.]=]\nmodule example\nexport const value = 1\n",
-        "@!internal\n\n--[[Module description.]]\nmodule example\nexport const value = 1\n",
-        "--[[Module description.]]\nmodule example\n--- A value.\nexport const value = 1\n",
+        "--[[Module description.]]\n",
+        "--[=[Module description.]=]\nexport const value = 1\n",
+        "@!internal\n\n--[[Module description.]]\nexport const value = 1\n",
+        "--[[Module description.]]\n--- A value.\nexport const value = 1\n",
     }) do
         local module, errors = doc.extract(source, "src/example.nupp", "example", {includePrivate = true})
         assert(module, errors and errors[1] and errors[1].message)
@@ -122,7 +122,7 @@ end
 
 function M.moduleDocumentationKeepsNamespaceTagsAttached(): nil
     local source = "@!internal\n\n--[[Public description.]]\n--- @namespace public\n"
-        .. "module implementation\nexport function value(): integer return 1 end\n"
+        .. "export function value(): integer return 1 end\n"
     local module, errors, projections = doc.extract(source, "src/implementation.nupp", "implementation")
     assert(module, errors and errors[1] and errors[1].message)
     assert(#errors == 0)
@@ -140,7 +140,6 @@ function M.explicitPublicNamespacesSurvivePrivateSourceDirectories(): nil
 @!internal
 --[[Public array factories.]]
 --- @namespace table.Array
-module engine.internal.arrays
 
 --- Creates a byte array.
 export function bytes(count: integer): integer
@@ -161,11 +160,11 @@ local function hidden(): nil end
 end
 
 function M.moduleDocumentationDoesNotConsumeFollowingComments(): nil
-    -- This deliberately misplaced block is an implementation comment.
-    local source = "module example\n" .. "--[[Implementation note.]]\nexport const value = 1\n"
+    -- Only a block that opens the file is its documentation.
+    local source = "local seed = 1\n--[[Implementation note.]]\nexport const value = seed\n"
     local module = assert(doc.extract(source, "src/example.nupp", "example"))
     assert(module.text == "", module.text)
-    module = assert(doc.extract("-- Ordinary header.\nmodule example\n", "src/example.nupp", "example"))
+    module = assert(doc.extract("-- Ordinary header.\n", "src/example.nupp", "example"))
     assert(module.text == "", module.text)
     module = assert(doc.extract("--[[Undeclared module.]]\nlocal value = 1\n", "src/example.nupp", "example"))
     assert(module.text == "Undeclared module.", module.text)
@@ -270,7 +269,6 @@ end
 function M.typeOverviewsDistinguishReceiverFormsFromStatics(): nil
     local module, errors = doc.extract(
         [[
-module widgets
 export record Widget<T>
     named: function(self: any)
     typed: function(Widget<T>)
@@ -498,7 +496,6 @@ end
 
 function M.callableModulesDocumentHelpersAndPublishedSuiteMembers(): nil
     local source = [[
-module assert
 local suite = {}
 local private = {}
 
@@ -525,7 +522,7 @@ function suite.fixture(key: string, produce: function(string): any): (string, an
 function private.hidden(): nil end
 local callable = {eq = equal, raises = raises}
 callable.suite = suite
-export = setmetatable(callable, {__call = original})
+return setmetatable(callable, {__call = original})
 ]]
     local module, errors = doc.extract(source, "src/assert.nupp", "assert")
     assert(module, errors and errors[1] and errors[1].message)
@@ -560,7 +557,6 @@ end
 
 function M.callableTableAliasesUsePublicKeysWithoutChangingTheirContracts(): nil
     local source = [[
-module operations
 local type Callable = {map: function(any): any}
 --- Returns the input value.
 --- @param value the original value
@@ -570,7 +566,7 @@ local function _translate<T>(borrows value: T, label: "_translate"): T
     return value
 end
 local callable = {map = _translate, again = _translate, ["bracket"] = _translate} as Callable
-export = setmetatable(callable, {__call = original})
+return setmetatable(callable, {__call = original})
 ]]
     local module = assert(doc.extract(source, "src/operations.nupp", "operations"))
     assert(#module.items == 3, "public aliases replace the private implementation name")
@@ -591,7 +587,6 @@ end
 
 function M.assignedModuleCallablesKeepTheirLocalOverloadsAndPublicNames(): nil
     local source = [[
-module operations
 local api = {}
 local foreign = {}
 --- Applies the callback.
@@ -658,7 +653,6 @@ function M.qualifiedDeclarationsCompleteSelfAliasesWithoutDuplicatingPublicContr
         [
             "src/package/init.nupp"
         ] = [[
-module package
 local source = require("package.internal.contract")
 --- The public resource.
 export type Resource = package.Resource
@@ -667,7 +661,6 @@ export type Message = source.Message
         [
             "src/contracts.nupp"
         ] = [[
-module contracts
 interface package.Resource
     close: function(self): nil
     interface Status
@@ -677,11 +670,8 @@ interface package.Resource
     end
 end
 ]],
-        [
-            "src/package/internal/contract.nupp"
-        ] = [[
+        ["src/package/internal/contract.nupp"] = [[
 @!internal
-module package.internal.contract
 export interface Message
     text: string
 end
@@ -690,7 +680,6 @@ end
             "src/package/internal/implementation.nupp"
         ] = [[
 @!internal
-module package.internal.implementation
 record package.Message
     implementationOnly: integer
 end
@@ -720,13 +709,11 @@ end
 end
 
 function M.moduleGroupsAndMemberSummariesKeepDistinctAnchors(): nil
-    local module = assert(
-        doc.extract([[module types
+    local module = assert(doc.extract([[
 export record Node
     members: {string}
 end
-]], "src/types.nupp", "types")
-    )
+]], "src/types.nupp", "types"))
     local rendered = loader("nupp.tools.doc.html").markdownHtml(doc.markdown({module}), {}, 0)
     local seen = {}
     for id in rendered:gmatch(" id=\"([^\"]+)\"") do
@@ -765,7 +752,6 @@ function M.builtinContractsCompleteSourceSelfAliasesOnlyOnce(): nil
     local owned = assert(
         doc.extract(
             [[
-module resources
 --- The source-owned description.
 export type Resource = resources.Resource
 ]],
@@ -855,7 +841,6 @@ function M.castedFunctionBindingsKeepSourceContractsAndOverloadDetails(): nil
     local owned = assert(
         doc.extract(
             [[
-module io
 --- Opens a filename or path.
 --- @param path the filename
 export const open = implementation as function(path: string | Path): File
@@ -914,7 +899,6 @@ function M.callableFormsKeepArgumentsResultsAndExamplesTogether(): nil
     local module = assert(
         doc.extract(
             [[
-module io
 --- Starts a child or opens a shell pipe.
 export const popen = implementation as(
     --- Starts the program directly.
@@ -985,7 +969,6 @@ function M.callableFormsNeedNoTagsAndKeepSharedDefaults(): nil
     local module = assert(
         doc.extract(
             [[
-module codec
 --- Decodes a value.
 --- @param source the encoded value
 --- @return the decoded value
@@ -1462,11 +1445,10 @@ end
 
 function M.argumentTypesResolveImportedAliasesAndPageDepth(): nil
     local dir = tempProject({
-        ["src/models.nupp"] = "module models\nexport record Widget end\n",
+        ["src/models.nupp"] = "export record Widget end\n",
         [
             "src/use.nupp"
         ] = [[
-module use
 local other = require("models")
 local {type Widget as Imported} = require("models")
 export function first(value: other.Widget): Imported end
@@ -1798,7 +1780,6 @@ end
 function M.typeOverviewsIncludeImplementedContractsWithoutOwnMembers(): nil
     local module, errors = doc.extract(
         [[
-module contracts
 export interface Named
     name: string
 end
@@ -1853,7 +1834,6 @@ end
 function M.implementedContractLinksSurvivePrivateAndNestedReexports(): nil
     local dir = tempProject({
         ["src/contracts.nupp"] = [[
-module contracts
 export interface Reader<T>
     read: function(self): T
 end
@@ -1861,7 +1841,6 @@ end
         [
             "src/internal/model.nupp"
         ] = [[
-module internal.model
 local {type Reader as SourceReader} = require("contracts")
 export record Worker<T> is SourceReader<T>
     record Child is SourceReader<string>
@@ -1873,7 +1852,6 @@ end
         [
             "src/api.nupp"
         ] = [[
-module api
 local hidden = require("internal.model")
 export type Worker<T> = hidden.Worker<T>
 export record Holder
@@ -1883,7 +1861,6 @@ end
         [
             "src/direct.nupp"
         ] = [[
-module direct
 local {type Reader as ImportedReader} = require("contracts")
 export record Worker<T> is ImportedReader<T>
 end
@@ -1981,7 +1958,6 @@ function M.directTypeExportsOwnTheirOutOfLineMethods(): nil
     local module = assert(
         doc.extract(
             [[
-module example
 export struct Point
     x: number
 end
@@ -2016,7 +1992,6 @@ function M.exportedAssignmentsKeepTheirCheckedSignatures(): nil
     local module = assert(
         doc.extract(
             [[
-module sample
 local api = {}
 local impl: {
     sum: function(seed: number): number & function(x: number, seed: number): number,
@@ -2038,7 +2013,7 @@ api.mutable = 42
 other.leak = 42
 --- @export
 api._private = 42
-export = api
+return api
 ]],
             "src/sample.nupp",
             "sample"
@@ -2126,7 +2101,6 @@ function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation(): nil
     local module = assert(
         doc.extract(
             [[
-module job
 export record Worker
     stop: function(exclusive self: Worker): nil
     @private retire: function(exclusive self: Worker): nil
@@ -2171,8 +2145,6 @@ function M.directlyExportedNamesDocumentTheLocalsTheyPublish(): nil
     local module = assert(
         doc.extract(
             [[
-module job
-
 --- Numbers a job.
 --- @param name the job
 local function numberFor(name: string): integer
@@ -2505,7 +2477,6 @@ function M.constModuleMembersProjectTheirOriginalAliasContracts(): nil
         [
             "src/facade.nupp"
         ] = [[
-module facade
 local implementation = require("private.implementation")
 local api = {}
 const api.make = implementation.make
@@ -2513,13 +2484,12 @@ const api._secret = implementation.make
 local hidden = {}
 const hidden.leak = implementation.make
 api.mutable = implementation.make
-export = api
+return api
 ]],
         [
             "src/private/implementation.nupp"
         ] = [[
 @!internal
-module private.implementation
 --- Keeps its generic value and returns a count.
 export function make<T>(value: T): (T, integer)
     return value, 7
@@ -2551,7 +2521,7 @@ end
 
 function M.standardTypesPageCombinesBuildersAndRuntimeExports(): nil
     local dir = tempProject({
-        ["src/namespaces.nupp"] = readFile(HERE .. "/../vm/prelude/namespaces.nupp"),
+        ["src/nupp/prelude.nupp"] = readFile(HERE .. "/../vm/prelude/namespaces.nupp"),
         ["src/types/init.nupp"] = readFile(HERE .. "/../src/types/init.nupp"),
         ["src/nupp/util/internal/store.nupp"] = readFile(HERE .. "/../src/nupp/util/internal/store.nupp"),
         ["src/types/derive.nupp"] = readFile(HERE .. "/../src/types/derive.nupp"),
@@ -2907,7 +2877,6 @@ end
 
 function M.namedNamespaceProjectsAPrivateDeclarationContract(): nil
     local source = [[
-module nupp.prelude
 --- Shared operations.
 --- @internal
 --- @namespace sample
@@ -2918,9 +2887,9 @@ record PrivateLibrary
     next: function(value: integer): integer
 end
 local record Namespaces end
-export = Namespaces
+return Namespaces
 ]]
-    local module, errors, namespaces = doc.extract(source, "sample.nupp", "private")
+    local module, errors, namespaces = doc.extract(source, "sample.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].message)
     assert(#module.items == 0, "the backing record stays private")
     assert(#namespaces == 1 and namespaces[1].name == "sample")
@@ -2929,7 +2898,7 @@ export = Namespaces
     assert(item.signature == "local next: function(value: integer): integer", item.signature)
     assert(item.params[1].text == "the input")
     assert(item.returns[1].text == "the next value")
-    local private = assert(doc.extract(source, "sample.nupp", "private", {includePrivate = true}))
+    local private = assert(doc.extract(source, "sample.nupp", "nupp.prelude", {includePrivate = true}))
     assert(private.items[1].name == "PrivateLibrary")
 end
 
@@ -2937,7 +2906,6 @@ function M.namedNamespaceProjectsAHostTableWithoutPublishingItsImplementation():
     local source = [[
 @!internal
 --- @namespace console
-module package.internal.console
 local implementation = {}
 --- A message.
 record implementation.Message text: string end
@@ -2946,7 +2914,7 @@ function implementation.write(message: implementation.Message): nil end
 --- The private host value.
 --- @internal
 implementation.value = {}
-export = implementation
+return implementation
 ]]
     for _, includePrivate in ipairs({false, true}) do
         local original, errors, extra = doc.extract(source, "console.nupp", "package.internal.console", {
@@ -3618,7 +3586,6 @@ end
 -- into the declaration's callable-first order. The reference prints the call.
 function M.literalComptimeShapesDocumentTheirActualMemberTypes(): nil
     local source = [[
-module contract
 const types = require("types")
 @comptime
 local function Handle(F: type): type
@@ -3820,8 +3787,7 @@ function M.includePrivateCoversUnexportedDeclarationsAndInternalModules(): nil
         ["nupp.lua"] = "return {include = {\"src\"}}\n",
         [
             "src/shown.nupp"
-        ] = "module shown\nexport function visible(): number return 1 end\n"
-        .. "local function unexported(): number return 2 end\n",
+        ] = "export function visible(): number return 1 end\n" .. "local function unexported(): number return 2 end\n",
         ["src/internal/secret.nupp"] = "function secret(): number return 3 end\n",
     })
     local public = nupp(dir, "doc --kind markdown -o public.md src")
@@ -4108,8 +4074,6 @@ end
 
 local ALIASED_PHASES = table.concat(
     {
-        "module game.internal.phases",
-        "",
         "--[[",
         "The frame order.",
         "]]",
@@ -4153,7 +4117,6 @@ function M.affineAliasesLinkToTheGenericWrappedType(): nil
         [
             "src/bytes/span.nupp"
         ] = [[
-module bytes.span
 local source = require("internal.span")
 export type Span<T> = source.Span<T>
 export type Writable<T> = source.Writable<T>
@@ -4162,7 +4125,6 @@ export type Writable<T> = source.Writable<T>
             "src/internal/span.nupp"
         ] = [[
 @!internal
-module internal.span
 export interface Span<T>
     get: function(self: Span<T>, index: integer): T
 end
@@ -4183,18 +4145,12 @@ end
 
 function M.directRequireMemberAliasesKeepFunctionContracts(): nil
     local modules = aliasModel({
-        [
-            "src/encoding.nupp"
-        ] = [[
-module encoding
+        ["src/encoding.nupp"] = [[
 --- Encodes bytes as text.
 export const encode = require("internal.encoding").encode
 ]],
-        [
-            "src/internal/encoding.nupp"
-        ] = [[
+        ["src/internal/encoding.nupp"] = [[
 @!internal
-module internal.encoding
 export function encode(bytes: string): string
     return bytes
 end
@@ -4207,10 +4163,40 @@ end
     assert(item.doc.text == "Encodes bytes as text.")
 end
 
+function M.aPublishedDeclarationIsDocumentedWhereItIsPublic(): nil
+    local modules = aliasModel({
+        ["src/geom.nupp"] = "export geom.internal.shapes.{Point, origin}\n",
+        [
+            "src/geom/internal/shapes.nupp"
+        ] = [[
+--- A place.
+export record Point
+    --- How far along.
+    x: integer
+end
+
+--- The place everything is measured from.
+export function origin(): Point
+    return Point(x = 0)
+end
+]],
+    })
+    local items = {}
+    for _, item in ipairs(modules.geom.items) do
+        items[item.name] = item
+    end
+    local point = assert(items.Point)
+    assert(point.kind == "record", tostring(point.kind))
+    assert(point.doc.text == "A place.", point.doc.text)
+    assert(point.members[1].name == "x")
+    local origin = assert(items.origin)
+    assert(origin.kind == "function" and origin.path == "geom.origin")
+    assert(origin.doc.text == "The place everything is measured from.")
+end
+
 function M.ambientNamespaceSelfAliasesKeepTheirDeclarations(): nil
     local modules = aliasModel({
         ["src/schema/reflect.nupp"] = [[
-module schema.reflect
 export type Node = schema.reflect.Node
 ]],
         [
@@ -4250,8 +4236,6 @@ function M.aModuleAliasConstDocumentsTheNamespaceItPublishes(): nil
             "src/game/init.nupp"
         ] = table.concat(
             {
-                "module game",
-                "",
                 "local phasevalues = require(\"game.internal.phases\")",
                 "",
                 "--- A frame phase.",
@@ -4297,7 +4281,6 @@ function M.privateExportTablesDoNotPublishTypesOnMatchingPublicRoots(): nil
         [
             "src/widget/init.nupp"
         ] = [[
-module widget
 local model = require("widget.internal.model")
 --- A visible value.
 export type Value = model.Value
@@ -4306,7 +4289,6 @@ export type Value = model.Value
             "src/widget/internal/model.nupp"
         ] = [[
 @!internal
-module widget.internal.model
 local widget = {}
 --- A value shared with the public facade.
 record widget.Value
@@ -4318,7 +4300,7 @@ record widget.Hidden
     --- The private integration hook.
     integration: function(): nil
 end
-export = widget
+return widget
 ]],
     })
     local module = assert(byName.widget, "the public facade is missing")
@@ -4334,15 +4316,11 @@ end
 -- copied.
 function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments(): nil
     local byName = aliasModel({
-        [
-            "src/game/phasevalues.nupp"
-        ] = ALIASED_PHASES:gsub("module game%.internal%.phases", "module game.phasevalues", 1),
+        ["src/game/phasevalues.nupp"] = ALIASED_PHASES,
         [
             "src/game/init.nupp"
         ] = table.concat(
             {
-                "module game",
-                "",
                 "local phasevalues = require(\"game.phasevalues\")",
                 "",
                 "--- The ordered frame phase constants.",
@@ -5637,7 +5615,6 @@ function M.userAnnotationDefinitionsHaveTheSameDeclarationKind(): nil
     local module, errors = doc.extract(
         table.concat(
             {
-                "module metadata",
                 "--- Retries a request.",
                 "@annotation(targets = {\"function\"})",
                 "record retry",
@@ -5646,7 +5623,7 @@ function M.userAnnotationDefinitionsHaveTheSameDeclarationKind(): nil
                 "end",
                 "@nosuspend",
                 "function metadata.run(): nil end",
-                "export = metadata",
+                "return metadata",
             },
             "\n"
         ),
@@ -5835,9 +5812,8 @@ end
 function M.callableModuleExportsShowTheirPublicCall(): nil
     local module, errors = doc.extract(
         [=[
-module counter
 local api = {}
-export = setmetatable(api, {
+return setmetatable(api, {
     __call = function(self: any, value: number): number
         return value
     end,
@@ -5866,7 +5842,6 @@ function M.builtinMethodDescriptorsFoldIntoTheirCanonicalPublicType(): nil
         doc.extract(
             [[
 --- @namespace io
-module fixture.io
 export type File = io.File
 export interface FileMethods
     reader: function(self: io.File): any
@@ -5958,9 +5933,8 @@ function M.publicFunctionSignaturesDoNotExposeImplementationBindings(): nil
     local module = assert(
         doc.extract(
             [[
-module example
 const implementation: function(value: string): string = function(value: string): string return value end
-export = {call = implementation}
+return {call = implementation}
 ]],
             "src/example.nupp",
             "example"
@@ -6008,7 +5982,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges(): nil
     end
     assert(found.insert.kind == "function" and found.insert.lua)
     assert(found.move.kind == "function" and found.move.lua)
-    local dir = tempProject({["src/demo.nupp"] = "module demo\nexport const ready = true\n"})
+    local dir = tempProject({["src/demo.nupp"] = "export const ready = true\n"})
     assert(
         doc.build(dir, {include = {"src"}}, {sources = {"src"}, stdlib = {path = "api"}}, {
             format = "site",
@@ -6198,7 +6172,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary(): nil
         libraries[entry.name] = entry
     end
     local source = readFile(HERE .. "/../vm/prelude/globals.nupp")
-    local module, errors, shapes = doc.extract(source, "globals.nupp", "globals", {shapesAsModules = true})
+    local module, errors, shapes = doc.extract(source, "prelude/globals.nupp", "globals", {shapesAsModules = true})
     assert(module, errors and errors[1] and errors[1].message)
     for _, item in ipairs(module.items) do
         if not item.module and (item.kind == "function" or item.kind == "variable") then
@@ -6270,7 +6244,7 @@ end
 function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch(): nil
     local function library(name: any, members: any): ...any
         local binding = name:match("([^.]+)$")
-        local lines = {"module " .. name, "--[[Public operations.]]", "local " .. binding .. " = {}"}
+        local lines = {"--[[Public operations.]]", "local " .. binding .. " = {}"}
         for _, member in ipairs(members) do
             lines[#lines + 1] = "--- Performs the operation."
             lines[#lines + 1] = "function " .. binding .. "." .. member .. "(): nil end"
@@ -6389,7 +6363,7 @@ function M.builtinDeclarationsShareEveryModuleOutputWithOwnedMembers(): nil
     local dir = tempProject({
         [
             "src/io/init.nupp"
-        ] = [=[module io
+        ] = [=[
 --[[Owned input and output.]]
 local io = {}
 --- Writes through the owned contract.
@@ -6398,19 +6372,17 @@ function io.write(): string return "owned" end
 function io.style(): string return "styled" end
 return io
 ]=],
-        ["src/debug/bench.nupp"] = [=[module debug.bench
+        ["src/debug/bench.nupp"] = [=[
 --[[Measures a workload.]]
 export const ready = true
 ]=],
-        [
-            "src/string/extension.nupp"
-        ] = [=[module string.extension
+        ["src/string/extension.nupp"] = [=[
 --[[Extends text handling.]]
 export const ready = true
 ]=],
         [
             "src/assert.nupp"
-        ] = [=[module assert
+        ] = [=[
 --[[Checks program results.]]
 local assert = {}
 --- Compares two values.
@@ -6419,7 +6391,7 @@ return assert
 ]=],
         [
             "src/io/cli.nupp"
-        ] = [=[module io.cli
+        ] = [=[
 --[[Parses command arguments.]]
 local cli = {}
 --- Parses the arguments.
@@ -6428,7 +6400,7 @@ return cli
 ]=],
         [
             "src/warn.nupp"
-        ] = [=[module warn
+        ] = [=[
 --[[Reports warnings.]]
 local warn = {}
 --- Emits a warning.
@@ -6437,7 +6409,7 @@ return warn
 ]=],
         [
             "src/debug/zone.nupp"
-        ] = [=[module debug.zone
+        ] = [=[
 --[[Describes profiler zones.]]
 record Zone
     --- A user extension.
@@ -6644,7 +6616,6 @@ function M.publicAliasesProjectPrivateDeclarations(): nil
         [
             "src/package/init.nupp"
         ] = [[
-module package
 const implementation = require("package.internal.model")
 --- A public message.
 export type Message = implementation.Message
@@ -6652,7 +6623,6 @@ export type Message = implementation.Message
         [
             "src/package/internal/model.nupp"
         ] = [[
-module package.internal.model
 --- The one declaration behind the public name.
 export record Message
     --- The message text.
@@ -6683,7 +6653,6 @@ function M.publicAliasesRenameTheDeclarationHoweverItWasSpelled(): nil
         [
             "src/package/init.nupp"
         ] = [[
-module package
 const model = require("package.internal.model")
 const declared = require("package.internal.declared")
 --- The transform recorded last frame.
@@ -6694,7 +6663,6 @@ export type Buffer = declared.Range
         [
             "src/package/internal/model.nupp"
         ] = [[
-module package.internal.model
 const components = require("package.components")
 --- A transform.
 export record PreviousTransform2D
@@ -6707,7 +6675,6 @@ export const PreviousTransform2DComponent: components.FFIComponent<PreviousTrans
         [
             "src/package/internal/declared.nupp"
         ] = [[
-module package.internal.declared
 local declared = {}
 
 --- One typed range.
@@ -6749,7 +6716,6 @@ function M.plainContractsUsePublicNamesForImportedTypes(): nil
         [
             "src/api.nupp"
         ] = [[
-module api
 local source1 = require("api.internal.streams")
 export type Reader = source1.Reader
 export type Writer = source1.Writer
@@ -6761,7 +6727,6 @@ end
         [
             "src/api/internal/streams.nupp"
         ] = [[
-module api.internal.streams
 export interface Reader
     read: function(exclusive self: Reader): string
 end
@@ -6795,7 +6760,6 @@ function M.publicAliasSignaturesUseTheirExportedTypeProvenance(): nil
         [
             "src/package/init.nupp"
         ] = [[
-module package
 const model = require("package.internal.model")
 const {type Reader} = require("package.internal.messages")
 export type Stream<T> = Reader<T>
@@ -6804,17 +6768,13 @@ export type Other = model.Envelope
 export const read = model.read
 export const submitted = model.Submitted
 ]],
-        [
-            "src/client.nupp"
-        ] = [[
-module client
+        ["src/client.nupp"] = [[
 const model = require("package.internal.model")
 export const fetch = model.read
 ]],
         [
             "src/package/internal/model.nupp"
         ] = [[
-module package.internal.model
 const messages = require("package.internal.messages")
 const {type Reader} = require("package.internal.messages")
 export record Envelope
@@ -6838,10 +6798,7 @@ end
     error("documentation fixture")
 end
 ]],
-        [
-            "src/package/internal/messages.nupp"
-        ] = [[
-module package.internal.messages
+        ["src/package/internal/messages.nupp"] = [[
 export record Reader<T>
     value: T
     next: Reader<T>?
@@ -6893,7 +6850,6 @@ function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts(): nil
         [
             "src/api/init.nupp"
         ] = [[
-module api
 const contract = require("api.contract")
 const implementation = require("api.internal.selected")
 export type Resource = contract.Resource
@@ -6909,21 +6865,16 @@ export const unknown: contract.Provider.["missing"] = implementation.unknown
         [
             "src/api/contract.nupp"
         ] = [[
-module api.contract
 const source = require("api.internal.contract")
 export type Provider = source.Provider
 export type Resource = source.Resource
 ]],
-        [
-            "src/api/internal/selected.nupp"
-        ] = [[
-module api.internal.selected
+        ["src/api/internal/selected.nupp"] = [[
 export type Available = function(): boolean
 ]],
         [
             "src/api/internal/contract.nupp"
         ] = [[
-module api.internal.contract
 export record Resource
     close: @nosuspend function(takes self: Resource): nil
 end
@@ -7117,7 +7068,10 @@ function M.coroutinePageDocumentsComputedPacksAndWorkerExamples(): nil
     for method, examples in pairs({work = {"double", "hashes"}, worker = {"request", "events"}}) do
         local section = assert(markdown:match("::: api%-item coroutine%.Scope%." .. method .. "\n(.-)\n:::"))
         for _, example in ipairs(examples) do
-            assert(section:find("module example." .. example, 1, true), "missing " .. method .. " example: " .. example)
+            assert(
+                section:find("-- example/" .. example .. ".nupp", 1, true),
+                "missing " .. method .. " example: " .. example
+            )
         end
     end
     loader("tests.helpers.scratchdir").remove(dir)
@@ -7129,7 +7083,6 @@ function M.nestedAliasesShowTheirPublicContracts(): nil
         [
             "src/errors.nupp"
         ] = [[@!internal
-module errors
 export record Error
     --- Routes standard error.
     type Mode = "pipe" | "inherit"
@@ -7138,7 +7091,6 @@ end
         [
             "src/shared.nupp"
         ] = [[@!internal
-module shared
 const {type Error} = require("errors")
 --- Options for starting a child.
 export type Options = {
@@ -7167,7 +7119,6 @@ end
         [
             "src/implementation.nupp"
         ] = [[@!internal
-module implementation
 local shared = require("shared")
 local implementation = {}
 record implementation.Reader
@@ -7187,11 +7138,11 @@ record implementation.Process
     type Result = shared.Result
 end
 function implementation.Reader.hiddenMethod(self): nil end
-export = implementation
+return implementation
 ]],
         [
             "src/api.nupp"
-        ] = [[module api
+        ] = [[
 local implementation = require("implementation")
 local shared = require("shared")
 local errors = require("errors")
@@ -7231,6 +7182,25 @@ export type Process = implementation.Process
     assert(not markdown:find("shared.Options", 1, true), markdown)
     assert(not markdown:find("shared.Exit", 1, true), markdown)
     loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- The compiler's own copy of a prelude file and the checkout's have the same page.
+function M.aCheckoutsPreludeFileDocumentsItsNamespaces(): nil
+    local root = HERE .. "/.."
+    for _, path in ipairs({root .. "/vm/prelude/namespaces.nupp", "prelude/namespaces.nupp"}) do
+        local source = readFile(root .. "/vm/prelude/namespaces.nupp")
+        local module, errors, namespaces = doc.extract(source, path, "vm.prelude.namespaces")
+        assert(module, errors and errors[1] and errors[1].message)
+        local paths = {}
+        for _, namespace in ipairs(namespaces) do
+            for _, item in ipairs(namespace.items) do
+                paths[item.path] = true
+            end
+        end
+        for _, name in ipairs({"math.lerp", "math.f32.add", "math.vec2.dot"}) do
+            assert(paths[name], path .. " documents no " .. name)
+        end
+    end
 end
 
 -- Every module the site publishes says something. A page with neither a blurb nor a
@@ -7344,7 +7314,6 @@ function M.documentsGeneratedRecordInputsWithoutMethods(): nil
     local module = assert(
         doc.extract(
             [[
-module example
 export type Maybe = string?
 export interface HasValue<V>
     value: V
@@ -7406,7 +7375,6 @@ function M.documentsCustomConstructorArgumentsAndExamplesAfterTheContract(): nil
     local module = assert(
         doc.extract(
             [[
-module example
 export record File
     --- Opens the named file.
     ---
@@ -7461,7 +7429,6 @@ function M.doesNotInventConstructorsForSealedOrUnknownRecords(): nil
     local module = assert(
         doc.extract(
             [[
-module example
 export record Sealed
     @private hidden: string?
     name: string
@@ -7499,14 +7466,10 @@ function M.generatedConstructorsUsePublicAliasPaths(): nil
         [
             "src/package/init.nupp"
         ] = [[
-module package
 const model = require("package.internal.model")
 export type Options = model.Settings
 ]],
-        [
-            "src/package/internal/model.nupp"
-        ] = [[
-module package.internal.model
+        ["src/package/internal/model.nupp"] = [[
 export record Settings
     name: string
     attempts: integer = 3
@@ -7525,7 +7488,6 @@ function M.wrapsLongConstructorAndFunctionSignatures(): nil
     local module = assert(
         doc.extract(
             [[
-module example
 export record Info
     kind: string
     size: integer
@@ -7578,7 +7540,6 @@ function M.publicFacadesIncludePrivateBaseContracts(): nil
         [
             "src/http/init.nupp"
         ] = [[
-module http
 local source1 = require("http.internal.facade")
 export type Options = source1.Options
 export interface Client is source1.Client
@@ -7591,7 +7552,6 @@ end
         [
             "src/http/internal/facade.nupp"
         ] = [[
-module http.internal.facade
 local contracts = require("http.internal.contracts")
 export type Client = contracts.Client
 export type Options = contracts.Options
@@ -7599,7 +7559,6 @@ export type Options = contracts.Options
         [
             "src/http/internal/contracts.nupp"
         ] = [[
-module http.internal.contracts
 local public = require("resource")
 export type Options = {limit: integer?}
 export interface Base is public.Closeable
@@ -7612,10 +7571,7 @@ export interface Client is Base
     pump: function(exclusive self: Client): nil
 end
 ]],
-        [
-            "src/resource.nupp"
-        ] = [[
-module resource
+        ["src/resource.nupp"] = [[
 export interface Closeable
     close: function(takes self: Closeable): nil
 end

@@ -1,0 +1,357 @@
+-- Bodies put in place of calls (nupp.compiler.backend.inline): the function
+-- answers what it did and leaves the same bytes, run by the machine form's
+-- interpreter (nupp.compiler.backend.oracle), and both allocators take it.
+
+const allocate = require("nupp.compiler.backend.allocate")
+const arm64 = require("nupp.compiler.backend.arm64.target")
+const inline = require("nupp.compiler.backend.inline")
+const ir = require("nupp.compiler.backend.ir")
+const oracle = require("nupp.compiler.backend.oracle")
+const reader = require("nupp.compiler.backend.reader")
+const x64 = require("nupp.compiler.backend.x64.select")
+
+const MEMORY_BYTES = 4096
+const STACK_BYTES = 256
+const FUEL = 100000
+
+local type Program = {
+    functions: {ir.Function},
+    byName: {[string]: ir.Function}
+}
+
+local function read(source: string): Program
+    local functions = reader.read(source)
+    local byName: {[string]: ir.Function} = {}
+    for _, f in ipairs(functions) do
+        byName[f.name] = f
+    end
+
+    return {functions = functions, byName = byName}
+end
+
+local function lookupOf(program: Program, self: string): inline.Lookup
+    return function(name: string): inline.Callee?
+        local f = program.byName[name]
+
+        return f ~= nil and name ~= self and inline.callee(f) or nil
+    end
+end
+
+-- Runs `f`, its calls in `program` too, over zeroed bytes: the first ones shared,
+-- the rest a stack. Answers its result as text, with the bytes it left.
+local function trace(program: Program, f: ir.Function, args: {integer}): string
+    local bytes: {integer} = {}
+    for at = 1, MEMORY_BYTES do
+        bytes[at] = 0
+    end
+    local depth: integer = 0
+
+    local function enter(entered: ir.Function, given: {integer}): oracle.Result
+        depth = depth + 1
+        local memory = oracle.Memory(bytes = bytes, stackBase = depth * STACK_BYTES)
+        local result = oracle.run(
+            entered,
+            given,
+            memory,
+            oracle.Hooks(call = function(import: integer, _: integer, passed: {integer}): (integer, integer, integer)
+                local called = enter(assert(program.byName[entered.importNames[import]]), passed)
+
+                return called.status, called.word, called.word2
+            end),
+            FUEL
+        )
+        depth = depth - 1
+
+        return result
+    end
+
+    local result = enter(f, args)
+    local shared: {string} = {}
+    for at = 1, STACK_BYTES do
+        shared[at] = tostring(bytes[at])
+    end
+
+    return ("%d %x %x "):format(result.status, result.word, result.word2) .. table.concat(shared, ",")
+end
+
+local function calls(f: ir.Function): integer
+    local count: integer = 0
+    for _, op in ipairs(f.op) do
+        count = count + (op == ir.OP_CALL and 1 or 0)
+    end
+
+    return count
+end
+
+-- The program's first function with bodies in place, having compared it with the
+-- function as read on each list of arguments.
+local function compared(source: string, given: {{integer}}): ir.Function
+    local program = read(source)
+    local f = program.functions[1]
+    local out = inline.run(f, lookupOf(program, f.name))
+    for _, args in ipairs(given) do
+        local expected, actual = trace(program, f, args), trace(program, out, args)
+        assert(expected == actual, source .. "\nexpected " .. expected .. "\nactual " .. actual)
+    end
+    for _, systemV in ipairs({true, false}) do
+        assert(#x64.run(inline.run(f, lookupOf(program, f.name)), systemV).bytes > 0)
+    end
+    allocate.run(inline.run(f, lookupOf(program, f.name)), arm64.allocator())
+
+    return out
+end
+
+export function aBodyOfOneBlockJoinsItsCallers(): string
+    local out = compared(
+        [[
+function %outer(i64, i64) -> i64 tail {
+    sig0 = (i64, i64) -> i64 tail
+    fn0 = %add sig0
+block0(v0:i64, v1:i64):
+    v2 = call fn0(v0, v1)
+    v3 = call fn0(v2, v2)
+    return v3
+}
+function %add(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = iadd.i64 v0, v1
+    return v2
+}
+]],
+        {{1, 2}, {-5, 3}}
+    )
+    assert(calls(out) == 0 and #out.blockStart == 1, "no call and no block is left")
+
+    return "two calls became two additions"
+end
+
+export function severalReturnsMeetAfterTheCall(): string
+    local out = compared(
+        [[
+function %outer(i64, i64) -> i64 tail {
+    sig0 = (i64, i64) -> i64 tail
+    fn0 = %most sig0
+block0(v0:i64, v1:i64):
+    v2 = call fn0(v0, v1)
+    v3 = icmp eq v2, v0
+    brif v3, block1(v2), block2(v1)
+block1(v4:i64):
+    v5 = call fn0(v4, v1)
+    v6 = iadd.i64 v5, v2
+    return v6
+block2(v7:i64):
+    v8 = isub.i64 v7, v2
+    return v8
+}
+function %most(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = icmp sgt v0, v1
+    brif v2, block1(), block2()
+block1:
+    return v0
+block2:
+    return v1
+}
+]],
+        {{1, 2}, {2, 1}, {-3, -3}}
+    )
+    assert(calls(out) == 0)
+
+    return "a result comes from whichever return ran"
+end
+
+export function loopsAndStackSlotsMoveWithTheBody(): string
+    local out = compared(
+        [[
+function %outer(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 16, align = 16
+    sig0 = (i64, i64) -> i64 tail
+    fn0 = %total sig0
+block0(v0:i64, v1:i64):
+    v2 = stack_addr.i64 ss0
+    store v1, v2+8
+    v3 = call fn0(v0, v1)
+    v4 = call fn0(v3, v0)
+    v5 = load.i64 v2+8
+    v6 = iadd.i64 v4, v5
+    store v6, v1
+    return v6
+}
+function %total(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 8, align = 8
+block0(v0:i64, v1:i64):
+    v2 = stack_addr.i64 ss0
+    v3 = iconst.i64 0
+    v4 = iconst.i64 7
+    v5 = band.i64 v0, v4
+    store v3, v2
+    jump block1(v5)
+block1(v6:i64):
+    v7 = load.i64 v2
+    v8 = iadd.i64 v7, v6
+    store v8, v2
+    v9 = iconst.i64 1
+    v10 = isub.i64 v6, v9
+    v11 = icmp sgt v10, v3
+    brif v11, block1(v10), block2()
+block2:
+    v12 = load.i64 v2
+    return v12
+}
+]],
+        {{5, 8}, {0, 16}, {23, 32}}
+    )
+    assert(calls(out) == 0 and #out.stackBytes == 2, "the calls of one function share its slot")
+
+    return "a loop with memory of its own ran in its caller"
+end
+
+export function recursionAndLargeBodiesStayCalls(): string
+    local source = [[
+function %outer(i64) -> i64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %even sig0
+    fn1 = %large sig0
+block0(v0:i64):
+    v1 = call fn0(v0)
+    v2 = call fn1(v1)
+    return v2
+}
+function %even(i64) -> i64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %odd sig0
+block0(v0:i64):
+    v1 = iconst.i64 0
+    v2 = icmp eq v0, v1
+    brif v2, block1(), block2()
+block1:
+    v3 = iconst.i64 1
+    return v3
+block2:
+    v4 = iconst.i64 1
+    v5 = isub.i64 v0, v4
+    v6 = call fn0(v5)
+    return v6
+}
+function %odd(i64) -> i64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %even sig0
+block0(v0:i64):
+    v1 = iconst.i64 0
+    v2 = icmp eq v0, v1
+    brif v2, block1(), block2()
+block1:
+    return v1
+block2:
+    v4 = iconst.i64 1
+    v5 = isub.i64 v0, v4
+    v6 = call fn0(v5)
+    return v6
+}
+function %large(i64) -> i64 tail {
+block0(v0:i64):
+]]
+    for at = 1, 40 do
+        source = source .. ("    v%d = iadd.i64 v%d, v0\n"):format(at, at - 1)
+    end
+    local out = compared(source .. "    return v40\n}\n", {{0}, {1}, {6}, {9}})
+    assert(calls(out) == 2, "the call back into a body and the large callee")
+
+    return "a body never goes into itself"
+end
+
+-- A small generator, so each case comes out the same every run.
+local function randoms(seed: integer): function(integer): integer
+    local state = seed
+
+    return function(limit: integer): integer
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+
+        return (state >> 8) % limit
+    end
+end
+
+const OPERATIONS = {"iadd", "isub", "imul", "band", "bor", "bxor"}
+
+-- A function of two words that computes, branches, loops, writes shared bytes
+-- and calls the functions after it.
+local function generated(random: function(integer): integer, index: integer, last: integer): string
+    local lines: {string} = {("function %%f%d(i64, i64) -> i64 tail {"):format(index)}
+    if index < last then
+        lines[#lines + 1] = "    sig0 = (i64, i64) -> i64 tail"
+        for called = index + 1, last do
+            lines[#lines + 1] = ("    fn%d = %%f%d sig0"):format(called - index - 1, called)
+        end
+    end
+    lines[#lines + 1] = "block0(v0:i64, v1:i64):"
+    local next: integer = 2
+    local known: {integer} = {0, 1}
+
+    local function any(): integer
+        return known[random(#known) + 1]
+    end
+
+    local function compute(count: integer): nil
+        for _ = 1, count do
+            if index < last and random(3) == 0 then
+                lines[#lines + 1] = ("    v%d = call fn%d(v%d, v%d)"):format(next, random(last - index), any(), any())
+            else
+                lines[
+                    #lines + 1
+                ] = ("    v%d = %s.i64 v%d, v%d"):format(next, OPERATIONS[random(#OPERATIONS) + 1], any(), any())
+            end
+            known[#known + 1], next = next, next + 1
+        end
+    end
+
+    local function fresh(): integer
+        next = next + 1
+
+        return next - 1
+    end
+
+    compute(random(3) + 1)
+    if random(2) == 0 then
+        local mask, base = fresh(), fresh()
+        lines[#lines + 1] = ("    v%d = iconst.i64 248"):format(mask)
+        lines[#lines + 1] = ("    v%d = band.i64 v%d, v%d"):format(base, any(), mask)
+        lines[#lines + 1] = ("    store v%d, v%d"):format(any(), base)
+    end
+    local condition = fresh()
+    lines[#lines + 1] = ("    v%d = icmp slt v%d, v%d"):format(condition, any(), any())
+    lines[#lines + 1] = ("    brif v%d, block1(v%d), block2()"):format(condition, any())
+    local shared = #known
+    local passed = fresh()
+    lines[#lines + 1] = ("block1(v%d:i64):"):format(passed)
+    known[#known + 1] = passed
+    compute(random(3))
+    lines[#lines + 1] = random(2) == 0 and ("    return v%d"):format(any()) or "    jump block2()"
+    for at = #known, shared + 1, -1 do
+        known[at] = nil
+    end
+    lines[#lines + 1] = "block2:"
+    compute(random(3) + 1)
+    lines[#lines + 1] = ("    return v%d"):format(any())
+    lines[#lines + 1] = "}"
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+const PROGRAMS = 200
+const FUNCTIONS = 4
+
+export function randomProgramsAnswerTheSame(): string
+    local removed: integer = 0
+    for seed = 1, PROGRAMS do
+        local random = randoms(seed)
+        local source = ""
+        for index = 1, FUNCTIONS do
+            source = source .. generated(random, index, FUNCTIONS)
+        end
+        local out = compared(source, {{1, 2}, {-9, 4}, {random(1000), random(1000)}})
+        removed = removed + calls(read(source).functions[1]) - calls(out)
+    end
+    assert(removed > PROGRAMS // 2, "bodies go in place of calls")
+
+    return PROGRAMS .. " programs"
+end

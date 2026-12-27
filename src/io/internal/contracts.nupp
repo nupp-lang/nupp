@@ -3,7 +3,6 @@
 --[[Implementation interfaces consumed during ordinary module initialization.
 The build binds the implementation for the selected target. Importing these
 declarations loads no implementation.]]
-module io.internal.contracts
 
 --- Environmental path facts, independent of lexical path manipulation.
 ---

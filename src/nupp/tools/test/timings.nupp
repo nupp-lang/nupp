@@ -6,7 +6,6 @@ Nothing about a suite says in advance how long it takes, so the only honest
 estimate is what happened last time. A first run with no record is guessed evenly
 and slow; every one after it is planned from measurement.
 ]]
-module nupp.tools.test.timings
 
 const deals = require("nupp.tools.test.deal")
 const files = require("io.internal.files")

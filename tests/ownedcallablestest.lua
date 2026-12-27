@@ -79,7 +79,6 @@ local function fixture()
     local name = "nupp.runtime.ownedcallablefixture"
     return checked(
         [[
-module nupp.runtime.ownedcallablefixture
 local record Resource
     value: integer
 end
@@ -88,7 +87,7 @@ local function open(): affine(Resource, close)
     return Resource(value = 7)
 end
 local owned = open()
-local body = function(): integer takes (owned)
+local function body(): integer takes (owned)
     return owned.value
 end
 assert(body() == 7)

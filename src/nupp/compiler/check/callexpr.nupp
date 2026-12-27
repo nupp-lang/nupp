@@ -10,7 +10,6 @@ says. The FFI intrinsics are next door; everything else is here.
 A method call is the same thing with the receiver threaded in as the first
 argument, which is all `:` means.
 ]]
-module nupp.compiler.check.callexpr
 
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
@@ -1057,7 +1056,7 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local calleeEntry = calleeName ~= "" and c.lookupEntry(calleeName) or nil
         if calleeName ~= "" then
-            node.cdefCall = calleeEntry and calleeEntry.definition and calleeEntry.definition.cdef or false
+            node.cdefCall = calleeEntry and calleeEntry.definition and calleeEntry.definition.foreign or false
             local definition = calleeEntry and calleeEntry.definition
             local callMetadata = node as any
             callMetadata.nativeLibraryProblem = node.cdefCall and definition and definition.nativeLibraryProblem or nil
@@ -1266,21 +1265,8 @@ export function install(c: state.Checker): state.ExprHandlers
             node.fixedWidthUntrustedResult = true
         end
         local capturedEntry = callee and c.ownershipEntry(callee) or nil
-        local calleeFacts = capturedEntry and c.own.capabilityFacts(capturedEntry, nil, false) or nil
-        if calleeFacts and calleeFacts.capturedBorrowRoots then
-            for _, root in ipairs(calleeFacts.roots or {}) do
-                if root.moved then
-                    local related = root.movedAt and c.related(root.movedAt, "captured owner was moved here") or nil
-                    c.diag(
-                        "NUPP2602",
-                        callee,
-                        "a local function cannot read a captured owner after it was moved",
-                        nil,
-                        {related = related and {related} or nil}
-                    )
-                    break
-                end
-            end
+        if capturedEntry then
+            c.own.refuseMovedCapture(capturedEntry, callee)
         end
         if callee and c.ownershipKind(calleeT) == "affine" and rawType(calleeT).tag == "func" then
             if F.SafeCall.is(c.view, node) then
@@ -1417,11 +1403,13 @@ export function install(c: state.Checker): state.ExprHandlers
             local base = F.DotIndex.obj(c.view, callee)
             local baseTok = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
             local globals = c.env and c.env.globals or {}
-            local isPrelude = function(name)
+
+            local function isPrelude(name)
                 local entry = globals[name]
 
                 return baseTok ~= nil and entry ~= nil and baseTok.definition == entry.definition
             end
+
             if memberName == "sort" and isPrelude("table") then
                 c.nosuspend.callback(bodyOfArgument(2), "`table.sort`")
             elseif memberName == "gsub" and isPrelude("string") then
@@ -2352,6 +2340,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 (node as any).compilerFeatureEffect = surface.effect
             end
             local originalExprs = callArgs and F.Args.is(c.view, callArgs) and F.Args.exprs(c.view, callArgs) or nil
+            if surface and surface.registersDurable and originalExprs then
+                c.durableTypes.registered(node, originalExprs)
+            end
             local rotated = surface ~= nil and surface.rotate == true and originalExprs ~= nil and #originalExprs > 0
             if rotated and surface and originalExprs then
                 local callableArgument = originalExprs[#originalExprs]

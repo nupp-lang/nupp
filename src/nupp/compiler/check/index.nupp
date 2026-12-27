@@ -9,7 +9,6 @@ contract that says indexing means something else entirely.
 The safe forms `a?.b` and `a?.[k]` differ only in what a nil receiver means -- an
 answer of nil rather than a diagnostic -- so they are the same handler.
 ]]
-module nupp.compiler.check.index
 
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
@@ -32,6 +31,7 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
+local imports = require("nupp.compiler.check.imports")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -117,6 +117,31 @@ export function install(c: state.Checker): state.ExprHandlers
         return table.concat(parts, "."), current.token.text, names
     end
 
+    -- Whether the prelude's own global `builtin` holds `member` and the private module
+    -- of the same name does not publish it. `nupp` is both a global with members of its
+    -- own and the compiler's private root module. A public module answers for its own
+    -- members: `own.drop` is an operation to call, and no value `own` exports.
+    local function preludeHolds(builtin: any, module: string, member: string?): boolean
+        if not builtin or not builtin.t or not member or not c.env.resolveModuleExports then
+            return false
+        elseif not c.env.moduleAccess or c.env.moduleAccess(c.env, nil, module) == nil then
+            return false
+        end
+        local held = c.fieldType(builtin.t, member)
+        local exports = held and c.env.resolveModuleExports(c.env, module) or nil
+
+        return exports ~= nil and not (exports.values and exports.values[member])
+    end
+
+    -- Whether the module `name` exports neither a value nor a type named `member`.
+    local function lacksMember(name: string, member: string): boolean
+        local moduleType = c.env.resolveModule and c.env.resolveModule(c.env, name) or nil
+
+        return moduleType ~= nil
+            and c.fieldType(moduleType, member) == nil
+            and not (c.env.exportedNominal and c.env.exportedNominal(c.env, name, member))
+    end
+
     local function qualifiedModule(node): Type?
         if not F.DotIndex.is(c.view, node) or node.writeContext or not c.env or not c.env.ensureProjectIndex then
             return nil
@@ -127,24 +152,53 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local lexical = c.lookupEntry(root)
         local builtin = c.env.globals and c.env.globals[root]
-        if lexical and (not builtin or lexical.definition ~= builtin.definition) then
+        -- An imported name stands for its module's whole path, and a path that goes
+        -- on from it names a module below that one. The imported module itself is
+        -- read through the binding.
+        local imported = imports.pathBound(c, root)
+        if not imported and lexical and (not builtin or lexical.definition ~= builtin.definition) then
             return nil
         end
         local registry = c.env.ensureProjectIndex(c.env)
-        local candidate = written
+        local candidate = imported and imported .. written:sub(#root + 1) or written
+        -- A built-in table keeps its name: beside a project's own `string.nupp`,
+        -- `string.find` is still the language's. An import reaches the module. A
+        -- built-in that is itself a module the compiler ships is read as one.
+        local keepsName = not imported
+            and builtin ~= nil
+            and builtin.requiredModule == nil
+            and not (c.env.bundled and c.env.bundled[root])
         local suffix: {string} = {}
-        while candidate do
+        while candidate and candidate ~= imported and not (keepsName and candidate == root) do
             -- A module the compiler ships is not in the project index, but it is still
             -- a declared module and a qualified path may name it. Only declared ones: a
             -- legacy return-table module stays unreachable this way, so migration is
             -- explicit rather than reinterpreting some Lua table as a package tree.
             local declared = registry.declaredModules and registry.declaredModules[candidate] or false
+            -- An import names its package outright, so a path that goes on from one
+            -- also reaches the modules below it that only return a value.
+            if imported and not declared then
+                declared = registry.valueModules and registry.valueModules[candidate] or false
+            end
             if not declared and c.env.bundled then
                 local shipped = c.env.bundled[candidate]
                 declared = shipped ~= nil and shipped ~= false and shipped.declared == true
             end
             local workspace = c.env.workspaceImport and c.env.workspaceImport(candidate)
             if declared or workspace ~= nil then
+                if candidate == root and not imported and preludeHolds(builtin, candidate, suffix[1]) then
+                    return nil
+                end
+                -- A path that reaches a package's own file only because it names
+                -- nothing is a mistake about the name, private file or not.
+                if candidate == root and suffix[1] and lacksMember(candidate, suffix[1]) then
+                    c.diag(
+                        "NUPP2004",
+                        syntaxview.read(c.view, node, "name") or node,
+                        ("module %q has no exported member %q"):format(candidate, suffix[1])
+                    )
+                    return T.any
+                end
                 if moduleaccess.refuse(c, candidate, syntaxview.read(c.view, node, "name") or node) then
                     return T.any
                 end
@@ -211,7 +265,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.immutablePath = true
                 node.resolvedType = resolved
                 local qualifiedTokens = nameTokens or {}
-                local prefix = ""
+                local prefix = imported and imported:match("^(.*)%.[^.]+$") or ""
                 for tokenIndex = 1, #qualifiedTokens - #suffix do
                     local token = qualifiedTokens[tokenIndex]
                     prefix = prefix == "" and token.text or prefix .. "." .. token.text

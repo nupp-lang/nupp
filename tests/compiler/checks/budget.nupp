@@ -9,7 +9,6 @@ slowed down ends on its own and names what it did not reach. It writes a journal
 line for each case, from which the runner counts the cases completed and names
 the ones a kill left unreached.
 ]]
-module tests.compiler.checks.budget
 
 --- How long after its command started a check stops starting cases, in
 --- milliseconds.

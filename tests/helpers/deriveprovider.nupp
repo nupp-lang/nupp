@@ -1,7 +1,6 @@
 --[[
 End-to-end coverage for public and compiler-shipped comptime providers.
 ]]
-module tests.helpers.deriveprovider
 
 local loader: any = require
 export const json: any = loader("testjson")

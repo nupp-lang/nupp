@@ -1,5 +1,3 @@
-module nupp.runtime.vm.weakindex
-
 -- Buckets contain owned header addresses, not Values or numeric key bits.
 -- Zero alone is empty. These weak metadata indexes are never collector roots.
 -- Every borrowed header/byte range stays owned through this noncollecting call.

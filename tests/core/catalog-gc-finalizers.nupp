@@ -1,5 +1,3 @@
-module nupp.core.cataloggcfinalizers
-
 -- Finalizers (`__gc`) as Lua 5.5 runs them. As in catalog-gc-weak, objects
 -- are made in functions of their own and dropped through a table's field,
 -- and each check holds whenever collections run: a finalizer runs once its

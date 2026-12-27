@@ -10,7 +10,6 @@ The FFI intrinsics live here too. `ffi.new<T>` and the rest take a type rather
 than a value, and the constant type strings that ordinary LuaJIT code is written
 with are read the same way, so existing code types without being rewritten.
 ]]
-module nupp.compiler.check.expr
 
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
@@ -246,12 +245,13 @@ export function install(c: state.Checker): nil
             end
         end
         node.sendableCaptures = captures
-        node.sendableModule = c.result.declaredModuleName
+        -- A program that exports nothing is still the module it runs as.
+        node.sendableModule = c.result.declaredModuleName or c.result.moduleName
         local token = syntaxview.firstToken(c.view, node)
         node.sendableMember = ("__nuppSendable_%d"):format(token and token.offset or 0)
         if not node.sendableModule then
             c.diag("NUPP2006", node, "a sendable function literal must be written in a declared module", nil, {
-                help = "add a module declaration so another Lua state can load the outlined body"
+                help = "write the function in a module's file, so another worker can load its body"
             })
         end
         c.result.sendableLiterals = c.result.sendableLiterals or {}
@@ -348,9 +348,7 @@ export function install(c: state.Checker): nil
     --
     -- The result's type comes back from the evaluator, built the way a table literal's
     -- is, so a comptime value obeys the same assignment, return and field rules as a
-    -- literal somebody typed out. Parsing the quoted text and inferring that would be
-    -- the more obviously faithful route, and is not available: reaching the parser from
-    -- the checker closes a module cycle.
+    -- literal somebody typed out.
     local function comptimeType(untypedNode: Node): Type
         local node = untypedNode as cst.ComptimeExpr
         c.pushScope()
@@ -383,7 +381,7 @@ export function install(c: state.Checker): nil
         end
 
         collectComptimeFacts(syntaxview.read(c.view, node, "body"))
-        local quoted, resultType, failure, envelope = comptime.evaluate(
+        local region, resultType, failure, envelope = comptime.evaluate(
             untypedNode,
             syntaxview.read(c.view, node, "body"),
             reflections,
@@ -473,7 +471,7 @@ export function install(c: state.Checker): nil
             node.comptimeResultType = inferredTarget or T.any
             return node.comptimeResultType
         end
-        node.comptimeValue = quoted
+        node.comptimeValue = region
         node.comptimeResultType = resultType or T.any
 
         return node.comptimeResultType
@@ -1395,7 +1393,9 @@ export function install(c: state.Checker): nil
             local entry = c.lookupEntry(nameText)
             local extendedBuiltin = builtinExtensions.read(c, node, nameText, entry)
             if not entry
+                and not c.published[nameText]
                 and c.result.declaredModuleName
+                and cst.exports(c.result.root)
                 and c.moduleExports
                 and c.moduleExports.values
                 and c.moduleExports.values[nameText]
@@ -1474,7 +1474,13 @@ export function install(c: state.Checker): nil
                         help = "use the owner before this transfer, or borrow it " .. "instead of moving it"
                     })
                     node.ownershipUseReported = true
-                elseif c.ownershipKind(entry.t)
+                elseif c.ownershipKind(entry.t) == "borrowed" and rawType(entry.t).tag == "func" then
+                    -- Handing the function on lets the receiver call it, so naming it
+                    -- is a use as much as calling it here is.
+                    c.own.refuseMovedCapture(state, node)
+                end
+                if not state.moved
+                    and c.ownershipKind(entry.t)
                     and (entry.functionDepth or 0) < c.functionDepth
                     and not (c.ownershipKind(entry.t) == "borrowed" and c.scopedCaptureDepth > 0)
                 then

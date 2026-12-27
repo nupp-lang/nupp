@@ -1,5 +1,3 @@
-module nupp.core.catalogclosurecaptures
-
 -- A closure capturing more values than a call stages arguments: seventy
 -- locals of the function that makes it, each read back through it.
 local function make(): function(): integer

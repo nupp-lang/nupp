@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.suspension.internal.provider
-
 --[[
 Coroutine suspension and readiness-source implementation.
 
@@ -76,6 +74,7 @@ export const Handler = contract.Handler
 -- Per-coroutine state follows the coroutine's lifetime through host storage.
 -- The main thread has no coroutine object, so it gets its own slot.
 local coroutines = require("nupp.suspension.internal.coroutines")
+const operations = require("nupp.runtime.operations")
 local installed = coroutines.localMap("installed")
 -- Sources retain their identity: two libraries may both call theirs "io".
 local providerState = coroutines.localState("suspension", function(): any
@@ -196,6 +195,7 @@ local function addSource(
             active = active,
             _released = false,
             _sequence = providerState.sourceSequence,
+            _instance = operations.instance(),
         },
         contract.Source as any
     )
@@ -336,8 +336,15 @@ export function hasActiveSources(): boolean
     return false
 end
 
+-- The waits blockingPark is in: one in most programs, more when a coroutine
+-- blocks inside another's wait.
+local blockedWaits: {[any]: boolean} = {}
+
 local function blockingPark(waiting: any): nil
     while not waiting:ready() do
+        if waiting.interrupted then
+            error(operations.interrupted(waiting.operation), 0)
+        end
         if not hasActiveSources() then
             error(("nupp: %s cannot complete: no readiness source is registered"):format(waiting.operation), 0)
         end
@@ -359,6 +366,19 @@ end
 
 function WaitingMT.onresume(self: any, waker: function(): nil): nil
     self.setWaker(waker)
+end
+
+-- Registers a source here that a restored game brought from the instance it was
+-- captured in, which nothing in this one would poll.
+local function registerHere(src: any): nil
+    if src._instance == operations.instance() then
+        return
+    end
+    src._instance = operations.instance()
+    providerState.sourceSequence = providerState.sourceSequence + 1
+    src._sequence = providerState.sourceSequence
+    table.insert(providerState.sources, firstSourceAfter(src), src)
+    providerState.sourcesVersion = providerState.sourcesVersion + 1
 end
 
 local ContextMT = {}
@@ -391,6 +411,7 @@ function ContextMT.uses(self: any, src: any): nil
     if src == nil or src._released then
         error("nupp: cannot use a released readiness source", 2)
     end
+    registerHere(src)
     self._associated = self._associated or {}
     self._associated[src] = true
 end
@@ -553,6 +574,7 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
         {
             operation = operation,
             context = context,
+            origin = operations.tracking() and operations.origin() or nil,
             waitCursor = 1,
             isReady = function()
                 return state.resumed or state.cancelled
@@ -582,7 +604,9 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
     if handler then
         ok, err = pcall(handler.park, handler, waiting as Waiting, cancelOnce)
     else
+        blockedWaits[waiting] = true
         ok, err = pcall(blockingPark, waiting)
+        blockedWaits[waiting] = nil
     end
     -- The acknowledgement. Reaching here is what "this park finished" means, whether it
     -- resumed, was cancelled, or failed; until then the ticket stays registered so a
@@ -1074,6 +1098,16 @@ local _checked: contract.Provider = {
 --- carries (nupp.vm.snapshot's saveThread).
 export function installedOn(co: thread): any
     return installed[co]
+end
+
+--- The waits that block the thread they are on, which no handler parked.
+export function blocked(): {any}
+    local waits: {any} = {}
+    for waiting in pairs(blockedWaits) do
+        waits[#waits + 1] = waiting
+    end
+
+    return waits
 end
 
 --- Puts back what installedOn answered, on the coroutine a checkpoint restored.

@@ -1,5 +1,3 @@
-module tests.helpers.places
-
 -- Where a diagnostic is, as a test names it. A diagnostic holds byte offsets, so
 -- a line needs the source the test checked, or the file on disk without it.
 

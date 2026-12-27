@@ -2,7 +2,6 @@
 `--audit`: reports the files and environment variables a test package reads that
 its input contract does not name, which is what makes a reused result wrong.
 ]]
-module nupp.tools.test.audit
 
 const cacheinputs = require("nupp.tools.test.cacheinputs")
 const fs = require("nupp.compiler.fs")

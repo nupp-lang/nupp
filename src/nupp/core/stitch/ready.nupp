@@ -4,8 +4,6 @@ once: an opcode's slots, its variants with the register each operand is in, and
 each stencil's code cut at its holes, with what goes in every hole read from its
 name. A program stitches many functions, most of them from the same few stencils.
 ]]
-module nupp.core.stitch.ready
-
 const cache = require("nupp.core.stitch.cache")
 const patch = require("nupp.core.stitch.patch")
 const variants = require("nupp.core.stencils.variants")

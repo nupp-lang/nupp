@@ -1,7 +1,6 @@
 --[[
 Runs suites in this process and records what each case came to.
 ]]
-module nupp.tools.test.suiterun
 
 const assertions = require("assert")
 const audit = require("nupp.tools.test.audit")

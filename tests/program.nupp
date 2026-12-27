@@ -1,13 +1,16 @@
 -- A checked fragment as a running program: compiled to a core chunk by the
 -- chunk compiler the core compiler carries, which is how `nupp run` and
 -- `nupp test` execute Nupp.
-module tests.program
 
 local loader: any = require
 
 local function hasModuleSyntax(result: any): ...any
     for _, block in ipairs(result.root.blocks) do
         for _, stat in ipairs(block.stats) do
+            -- Through the annotations before it: `@comptime export function f()`.
+            while stat.kind == "pragmaStmt" and stat.stat do
+                stat = stat.stat
+            end
             if stat.kind == "moduleStmt" or stat.kind == "exportStmt" then
                 return true
             end
@@ -218,11 +221,39 @@ local function coreModule(result: any, name: any, path: any): ...any
     end
 end
 
--- Whether a checked parse lowers alone as the module it declares. One that
--- reads another module's value (a bare bundled root, `serde`) does not, and
+-- What says a checked parse needs a value of another module or of the running
+-- program (`serde`, `string.index`, `io.open`), or a factory the core calls for
+-- it (a derived record's), so it does not lower alone.
+local ABSENT = {
+    "unresolved executable reference",
+    "external execution bindings are not established",
+    "checked builtin projection module is missing",
+    "checked factory is missing",
+}
+
+-- Whether a checked parse failed to lower alone for want of such a value. It then
 -- compiles as a module instance, whose requires the running program answers.
 local function unresolved(problem: any): ...any
-    return tostring(problem):find("unresolved executable reference", 1, true) ~= nil
+    for _, reason in ipairs(ABSENT) do
+        if tostring(problem):find(reason, 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Whether a checked parse runs as the module it declares. A module has one value,
+-- and a fragment that ends in `return f()` answers every result of the call.
+local function runsAsModule(result: any, module: any): boolean
+    if not result.fragmentCheck or result.declaredModuleName ~= module then
+        return false
+    end
+    local value = loader("nupp.compiler.syntax.cst").moduleValue(result.root)
+    local kind = value and value.kind
+
+    return hasModuleSyntax(result)
+        or kind ~= "call" and kind ~= "methodCall" and kind ~= "safeCall" and kind ~= "vararg"
 end
 
 --- Loads a checked parse as a function that runs the fragment's body and
@@ -230,7 +261,7 @@ end
 export function load(result: any, name: any, path: any): ...any
     local checked = result.fragmentCheck
     local module = name or "main"
-    if checked and result.declaredModuleName == module then
+    if runsAsModule(result, module) then
         local ok, chunk = pcall(coreModule, result, module, path or checked.path)
         if ok or not unresolved(chunk) then
             return ok and chunk or nil, not ok and tostring(chunk) or nil
@@ -246,7 +277,7 @@ end
 export function image(result: any, name: any, path: any, listing: any): ...any
     local checked = result.fragmentCheck
     local module = name or "main"
-    if checked and result.declaredModuleName == module then
+    if runsAsModule(result, module) then
         local ok, bytes = pcall(checkedCoreImage, result, module, path or checked.path)
         if ok then
             return bytes

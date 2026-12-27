@@ -19,8 +19,6 @@ local NAME = "peroute"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module peroute
-
 local record Pair
     left: integer
     right: integer
@@ -225,7 +223,7 @@ function M.anUnsupportedConstructIsACompileErrorAtItsPlace()
         "cannot compile function `f`: unsupported `...` outside a variadic function at peroutevararg.nupp:2:5"
     )
     test.eq(
-        refused("local held = function(): any\n    return ...\nend\nreturn held", "peroutenameless"),
+        refused("local held: function(): any = function(): any\n    return ...\nend\nreturn held", "peroutenameless"),
         "cannot compile a function: unsupported `...` outside a variadic function at peroutenameless.nupp:2:5"
     )
 end
@@ -339,16 +337,12 @@ end
 -- A program of two modules whose entry requires the other three times: twice
 -- as it starts and once in a function.
 local LIBRARY = [[
-module peroutelib
-
 export function one(): integer
     return 1
 end
 ]]
 
 local USER = [[
-module perouteuser
-
 local lib = require("peroutelib")
 local other = require("peroutelib")
 
@@ -441,14 +435,12 @@ end
 function M.aLibraryValueIsLoadedBeforeTheArgumentsOfItsCall()
     local name = "nupp.runtime.libraryvalues"
     local catalog, problem = corechunk.describeModule(
-        "module "
-        .. name
-        .. "\nexport const functions: {[string]: any} = {\n"
+        "export const functions: {[string]: any} = {\n"
         .. "    refuse = function(value: any): any\n"
         .. "        error(string.format(\"got %s\", type(value)), 2)\n    end\n}\n",
         "libraryvalues.nupp",
         "@libraryvalues.nupp",
-        "libraryvalues"
+        name
     )
     assert(catalog, problem)
     local profile = route.profile()
@@ -620,8 +612,6 @@ end
 function M.aLoopOverTheIntegersIsNotRunAtBuildTime()
     local input = checkedSource(
         [[
-module perouteloops
-
 export function brief(): integer
     local n: integer = 0
     for i = 1, 3 do

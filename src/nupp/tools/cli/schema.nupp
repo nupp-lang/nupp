@@ -1,5 +1,3 @@
-module nupp.tools.cli.schema
-
 -- Detect report-schema requests using the command's derived grammar.
 local cliModule = require("io.cli")
 

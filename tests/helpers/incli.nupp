@@ -19,7 +19,6 @@ that runs commands here needs a process of its own: the runner gives a suite
 that loads this helper, or one built on it, a process worker rather than the
 shared lane, whose workers share their process with other suites' threads.
 ]]
-module tests.helpers.incli
 
 local loader: any = require
 -- Files as Lua handles them, which this module opens and swaps freely.

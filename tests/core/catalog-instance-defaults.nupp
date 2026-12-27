@@ -1,5 +1,3 @@
-module nupp.core.cataloginstancedefaults
-
 -- Module instances (nupp.runtime.luaload.instance) whose record takes a
 -- default method from an interface in a module the instance's chunk does
 -- not carry (catalog-instance-inherits): the default is the one the

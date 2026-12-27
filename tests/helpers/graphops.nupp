@@ -1,7 +1,6 @@
 --[[
 What a program's graphs hold, for a suite to hold to literal numbers.
 ]]
-module tests.helpers.graphops
 
 -- The graphs of the functions module `module` of `complete` declares, by
 -- name.

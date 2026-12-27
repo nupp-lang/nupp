@@ -1,5 +1,4 @@
 @!internal
-module nupp.io.internal.portablebuffer
 
 local physical = require("nupp.runtime.storage")
 local bounds = require("nupp.io.internal.bounds")

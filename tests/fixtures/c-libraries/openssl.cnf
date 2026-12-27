@@ -1,0 +1,8 @@
+# Adds one object, so probe.c can tell whether OpenSSL loaded this file.
+openssl_conf = probe
+
+[probe]
+oid_section = objects
+
+[objects]
+nuppConfigProbe = 1.3.6.1.4.1.99999.1

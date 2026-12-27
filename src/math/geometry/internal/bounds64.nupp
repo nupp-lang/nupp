@@ -1,5 +1,4 @@
 @!internal
-module math.geometry.internal.bounds64
 
 const vectors = require("math.geometry.internal.vector64")
 const matrices = require("math.geometry.internal.matrix64")

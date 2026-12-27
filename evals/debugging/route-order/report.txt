@@ -1,0 +1,2 @@
+`nupp run main.nupp` plans deliveries across town. Most routes are right, and then
+it stops, because one costs more than a road it could have taken.

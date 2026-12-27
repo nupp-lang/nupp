@@ -1365,6 +1365,28 @@ function M.aQualifiedMethodOwnsTheParameterItTakes(): nil
     )
 end
 
+-- The receiver stands in the source and not in the method's type, so the audit
+-- finds the taken parameter by its place among the others.
+function M.aMethodInItsBlockOwnsTheParameterItTakes(): nil
+    assertClean(
+        table.concat(
+            {
+                RESOURCE,
+                "local record Holder",
+                "   count: integer",
+                "   function keep(self, takes value: resource*): nil",
+                "      self.count = self.count + 1",
+                "   end",
+                "   function keepSecond(self, amount: integer, takes value: resource*): nil",
+                "      self.count = self.count + amount",
+                "   end",
+                "end",
+            },
+            "\n"
+        )
+    )
+end
+
 function M.managedCellsCarryExactCleanupPoliciesBehindAliases(): nil
     local source = table.concat(
         {
@@ -4680,7 +4702,7 @@ function M.callbackPointersRequireUnsafe(): nil
     local permitted = table.concat(
         {
             "@unsafe do",
-            "   local callback = function() end",
+            "   local function callback() end",
             "   local cb = ffi.cast<voidptr>(callback)",
             "   local handle = own.pin(cb, callback)",
             "end",
@@ -5187,7 +5209,7 @@ function M.aTakingClosureMovesItsCaptureAndIsSingleShot(): nil
                 {
                     "",
                     "local resource = openClosureResource(7)",
-                    "local callback = function(): integer takes (resource)",
+                    "local function callback(): integer takes (resource)",
                     "   return resource.value",
                     "end",
                     "print(resource.value)",
@@ -5207,7 +5229,7 @@ function M.aCalledTakingClosureCleansItsCapture(): nil
         {
             "",
             "local resource = openClosureResource(7)",
-            "local callback = function(): integer takes (resource)",
+            "local function callback(): integer takes (resource)",
             "   return resource.value",
             "end",
             "local answer = callback()",
@@ -5232,7 +5254,7 @@ function M.aTakingClosureOverAnOwnedParameterGenerates(): nil
         {
             "",
             "local function use(takes resource: affine(ClosureResource, closeClosureResource)): integer",
-            "   local callback = function(): integer takes (resource)",
+            "   local function callback(): integer takes (resource)",
             "      return resource.value",
             "   end",
             "   return callback()",
@@ -5256,7 +5278,7 @@ function M.anUncalledTakingClosureCleansItsCapture(): nil
             "",
             "do",
             "   local resource = openClosureResource(7)",
-            "   local callback = function(): integer takes (resource)",
+            "   local function callback(): integer takes (resource)",
             "      return resource.value",
             "   end",
             "end",
@@ -5278,7 +5300,7 @@ function M.aBorrowingClosureKeepsItsSourceLive(): nil
                 {
                     "",
                     "local resource = openClosureResource(7)",
-                    "local callback = function() borrows (resource)",
+                    "local function callback() borrows (resource)",
                     "   print(resource.value)",
                     "end",
                     "own.drop(resource)",
@@ -5299,7 +5321,7 @@ function M.aBorrowingClosureEndsItsBorrowWithItsScope(): nil
                 "",
                 "local resource = openClosureResource(7)",
                 "do",
-                "   local callback = function() borrows (resource)",
+                "   local function callback() borrows (resource)",
                 "      print(resource.value)",
                 "   end",
                 "   callback()",
@@ -5333,7 +5355,7 @@ function M.aResultAnnotatedClosureInfersItsBorrowCapture(): nil
                 "",
                 "local resource = openClosureResource(7)",
                 "do",
-                "   local callback = function(): integer",
+                "   local function callback(): integer",
                 "      return resource.value",
                 "   end",
                 "   print(callback())",
@@ -5352,7 +5374,7 @@ function M.resultAnnotatedClosuresComposeTakingAndBorrowedCaptures(): nil
                 "",
                 "local taken = openClosureResource(7)",
                 "local borrowed = openClosureResource(5)",
-                "local callback = function(): integer takes (taken) borrows (borrowed)",
+                "local function callback(): integer takes (taken) borrows (borrowed)",
                 "   return taken.value + borrowed.value",
                 "end",
                 "print(callback())",
@@ -5447,7 +5469,7 @@ function M.aRepeatableParameterCannotReceiveATakingClosure(): nil
     )
     local taking = {
         "local resource = openClosureResource(7)",
-        "local callback = function(): nil takes (resource)",
+        "local function callback(): nil takes (resource)",
         "   own.drop(resource)",
         "end",
     }
@@ -5504,7 +5526,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
             "",
             "local function body(): nil",
             "   local resource = openClosureResource(7)",
-            "   local finish = function(): nil takes (resource)",
+            "   local function finish(): nil takes (resource)",
             "      own.drop(resource)",
             "   end",
         },
@@ -5515,7 +5537,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
             taking .. table.concat(
                 {
                     "",
-                    "   local wrapper = function(): nil",
+                    "   local function wrapper(): nil",
                     "      finish()",
                     "   end",
                     "   wrapper()",
@@ -5533,18 +5555,19 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
             taking .. table.concat(
                 {
                     "",
-                    "   local wrapper = function(): nil borrows (finish)",
+                    "   local function wrapper(): nil borrows (finish)",
                     "      finish()",
                     "   end",
                     "   wrapper()",
                     "   finish()",
+                    "   wrapper()",
                     "end",
                 },
                 "\n"
             )
         ),
         "NUPP2602 NUPP2602",
-        "a declared borrow capture"
+        "a declared borrow capture, called again after the closure was consumed"
     )
     testAssert.eq(
         codes(
@@ -5558,14 +5581,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
     )
     assertClean(
         taking .. table.concat(
-            {
-                "",
-                "   local wrapper = function(): nil takes (finish)",
-                "      finish()",
-                "   end",
-                "   wrapper()",
-                "end",
-            },
+            {"", "   local function wrapper(): nil takes (finish)", "      finish()", "   end", "   wrapper()", "end",},
             "\n"
         )
     )
@@ -6036,7 +6052,6 @@ function M.importedTerminalsRegisterTheirDeclaringModulesLocalName(): nil
     local declarationPath = "cleanupcontract.nupp"
     local declaration = parser.parse(
         [[
-module cleanupcontract
 local resource = {closed = 0}
 record resource.Value
     id: integer
@@ -6047,11 +6062,13 @@ function resource.release(takes value: resource.Value): nil
         local _value = @unsafe own.release(value)
     end
 end
-export = resource
+return resource
 ]],
         declarationPath
     )
-    local diagnostics, moduleType, exports = check.check(declaration, declarationPath, environment)
+    local diagnostics, moduleType, exports = check.check(declaration, declarationPath, environment, {
+        moduleName = "cleanupcontract",
+    })
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     environment.loaded.cleanupcontract = {type = moduleType, exports = exports, path = declarationPath}
     local consumer = parser.parse(
@@ -6303,7 +6320,7 @@ function M.returningTaskSpawnsRefuseBorrowedAffineCaptures(): nil
                     "end",
                     "local resource = Resource()",
                     "do local scope = coroutine.scope() ;",
-                    "   local callback = function(): nil borrows (resource)",
+                    "   local function callback(): nil borrows (resource)",
                     "      print(resource ~= nil)",
                     "   end",
                     "   scope:spawn(callback)",
@@ -7462,6 +7479,41 @@ function M.aLocalFunctionStillBorrowsItsCaptureAtEachCall(): nil
             )
         ),
         "NUPP2602"
+    )
+end
+
+-- Whoever receives the function calls it, so handing it on after the drop is
+-- refused as the call is, and handing it on before the drop is fine.
+function M.aLocalFunctionCannotBeHandedOnAfterItsCaptureMoves(): nil
+    local function handed(last: {string}): string
+        return CLOSURE_RESOURCE .. table.concat(
+            {
+                "",
+                "local function apply(read: function(): integer): integer",
+                "   return read()",
+                "end",
+                "local resource = openClosureResource(7)",
+                "local function peek(): integer",
+                "   return resource.value",
+                "end",
+                table.concat(last, "\n"),
+            },
+            "\n"
+        )
+    end
+
+    assertClean(handed({"print(apply(peek))", "own.drop(resource)"}))
+    testAssert.eq(codes(handed({"own.drop(resource)", "print(apply(peek))"})), "NUPP2602", "as an argument")
+    testAssert.eq(
+        codes(
+            handed({
+                "own.drop(resource)",
+                "local again = peek",
+                "print(again())"
+            })
+        ),
+        "NUPP2602",
+        "under another name"
     )
 end
 

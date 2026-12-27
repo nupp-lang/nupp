@@ -1,5 +1,3 @@
-module nupp.runtime.core.framedbacking
-
 --[[
 Backing for a table in frame storage: the words a table on a values data stack
 keeps its elements in (specs/todo/compiler/nogc.md#frame-storage).

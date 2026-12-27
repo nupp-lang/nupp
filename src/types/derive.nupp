@@ -10,7 +10,6 @@ end
 
 See [derives.md](docs/reference/derives.md) for provider contracts.
 ]]
-module types.derive
 
 export type Provider = types.derive.Provider
 export type EventOptions = types.derive.EventOptions

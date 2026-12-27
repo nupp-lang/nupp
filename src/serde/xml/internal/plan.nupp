@@ -10,7 +10,6 @@ its start tag past the whitespace before it. A member found out of order, or
 written with attributes, comments or references, takes the general path
 through the cursor, which gives the same result.
 ]]
-module serde.xml.internal.plan
 
 local cursors = require("serde.xml.internal.cursor")
 local text = require("serde.xml.internal.text")

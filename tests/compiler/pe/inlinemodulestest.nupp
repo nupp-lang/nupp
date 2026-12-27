@@ -15,7 +15,6 @@ local recordfactory: any = loader("tests.helpers.recordfactory")
 local M = {}
 
 local SHAPES = [[
-module inlining.shapes
 const SCALE = 3
 @inline
 export function scaled(value: integer): integer
@@ -38,7 +37,6 @@ end
 ]]
 
 local MAIN = [[
-module inlining.main
 local shapes = require("inlining.shapes")
 const {clamp} = require("inlining.shapes")
 export function through(value: integer): integer
@@ -164,30 +162,30 @@ end
 
 function M.anExportedBodyReadsNothingPrivate(): ...any
     local function body(text: any): ...any
-        return refused({"inlining.private", "module inlining.private\n" .. text})
+        return refused({"inlining.private", text})
     end
 
     matches(
         body("local count: integer = 0\n@inline\nexport function f(): integer\nreturn count\nend"),
-        "^5 NUPP2158: .*reads count"
+        "^4 NUPP2158: .*reads count"
     )
-    matches(body("local function g(): nil end\n@inline\nexport function f(): nil\ng()\nend"), "^5 NUPP2158: .*reads g")
+    matches(body("local function g(): nil end\n@inline\nexport function f(): nil\ng()\nend"), "^4 NUPP2158: .*reads g")
     test.eq(body("@inline\nexport function f(x: integer): string\nreturn tostring(math.max(x, 1))\nend"), "")
 end
 
 function M.anImportedInlineFunctionIsOnlyCalled(): ...any
-    local head = "module inlining.uses\nlocal shapes = require(\"inlining.shapes\")\n"
+    local head = "local shapes = require(\"inlining.shapes\")\n"
 
     local function uses(text: any): ...any
         return refused({"inlining.shapes", SHAPES}, {"inlining.uses", head .. text})
     end
 
-    matches(uses("local f = shapes.scaled\nprint(f(1))"), "^3 NUPP2158: .*not used as a value")
+    matches(uses("local f = shapes.scaled\nprint(f(1))"), "^2 NUPP2158: .*not used as a value")
     matches(
         uses("const {scaled} = require(\"inlining.shapes\")\nprint(pcall(scaled, 1))"),
-        "^4 NUPP2158: .*not used as a value"
+        "^3 NUPP2158: .*not used as a value"
     )
-    matches(uses("print(shapes.halves(3))"), "^3 NUPP2158: .*gives 2 results")
+    matches(uses("print(shapes.halves(3))"), "^2 NUPP2158: .*gives 2 results")
     test.eq(uses("print((shapes.halves(3)), shapes.scaled(2))"), "")
 end
 

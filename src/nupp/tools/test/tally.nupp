@@ -1,7 +1,6 @@
 --[[
 What a run's cases came to: the rows of its report and their counts.
 ]]
-module nupp.tools.test.tally
 
 const {type Mark} = require("nupp.tools.test.console")
 

@@ -1,5 +1,3 @@
-module nupp.core.bufferstorageunits
-
 const native = require("nupp.runtime.vm.intrinsics")
 const storage = require("nupp.runtime.core.storage")
 const shared = require("nupp.runtime.core.sharedbacking")

@@ -357,8 +357,8 @@ end)
 
 conformance.case("language-core#inference-stops-at-exports", "an export states its type", function(): nil
     conformance.refuses(
-        "module m\nexport function twice(x: string): string\n    return x .. x\nend\n",
-        "module m\nexport function twice(x)\n    return x .. x\nend\n"
+        "export function twice(x: string): string\n    return x .. x\nend\n",
+        "export function twice(x)\n    return x .. x\nend\n"
     )
 end)
 
@@ -559,21 +559,29 @@ return region.root.name
 conformance.case("language-core#dynamic-values", "an any narrows before it is used", function(): nil
     local source = [[
 local boxed: any = "text"
+local size = 0
 if type(boxed) == "string" then
     local text = boxed as string
-    return #text
+    size = #text
 end
-return 0
+return size
 ]]
     test.eq(conformance.run(source), 4)
 end)
 
-conformance.case("language-core#dynamic-values", "a field of an any is refused", function(): nil
-    conformance.refuses(
-        "local boxed: any = \"text\"\nreturn #(boxed as string)\n",
-        "local boxed: any = \"text\"\nreturn boxed.length\n"
-    )
-end)
+conformance.case(
+    "language-core#dynamic-values",
+    "a field of an any is refused",
+    function(): nil
+        -- The field stays inside the program: returning it would ask what type
+        -- the module publishes instead.
+        conformance.refuses(
+            "local boxed: any = \"text\"\nprint(#(boxed as string))\nreturn 1\n",
+            "local boxed: any = \"text\"\nprint(boxed.length)\nreturn 1\n"
+        )
+    end,
+    EDITIONS
+)
 
 conformance.case("language-core#coroutines", "a coroutine suspends and resumes", function(): nil
     local source = [[

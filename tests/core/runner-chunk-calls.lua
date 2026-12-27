@@ -48,11 +48,8 @@ local limits = require("nupp.gpu.limits")
 check(limits.PORTABLE_WORKGROUP_THREADS == 256)
 check(require("nupp.gpu.limits") == limits)
 
--- A standalone checked script cannot be compiled as a module instance.
--- Its recorded refusal comes back from loadfile without compiling it again.
+-- A file with no statement holds nothing to run as a module instance. Its recorded refusal comes back from loadfile without compiling it again.
 local refused, problem = loadfile("tests/core/runner-chunk-script.nupp")
-check(
-    refused == nil and problem == "tests/core/runner-chunk-script.nupp:0: a module instance needs a module declaration"
-)
+check(refused == nil and problem == "tests/core/runner-chunk-script.nupp:0: nothing in this file runs as a module")
 
 return score

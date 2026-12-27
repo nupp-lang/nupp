@@ -459,7 +459,7 @@ function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative(): 
         manifest(repository, "outer")
         manifest(member, "inner")
         assert(fs.mkdir(source))
-        assert(fs.writeFile(fs.join(source, "sample.nupp"), "module sample\nexport const value = 1\n"))
+        assert(fs.writeFile(fs.join(source, "sample.nupp"), "export const value = 1\n"))
         local status, stdout, stderr = run(source, "task --list --json inner")
         assert(status == 0 and json.decode(stdout).name == "inner", stdout .. stderr)
         assert(stderr == "", stderr)
@@ -1313,7 +1313,7 @@ function M.checkRefusesAManifestItCannotLoad(): nil
     manifest:write("return {\n")
     manifest:close()
     local file = assert(io.open(dir .. "/m.nupp", "wb"))
-    file:write("module m\nexport = {}\n")
+    file:write("return {}\n")
     file:close()
     local output, code = captureStatusAt(dir, "check m.nupp")
     assert(code == 1, "a broken manifest fails the check rather than " .. "checking the file standalone: " .. output)
@@ -1380,9 +1380,7 @@ end
 
 -- base-passes: this verifies the native launcher's existing doc JSON contract.
 function M.docJsonNamesTheGeneratedMarkdown(): nil
-    local dir = scratchdir.holding({
-        ["sample.nupp"] = "module sample\n--- A documented answer.\nexport const answer = 42\n",
-    })
+    local dir = scratchdir.holding({["sample.nupp"] = "--- A documented answer.\nexport const answer = 42\n",})
     local output, ok = captureJsonAt(dir, "doc --kind markdown -o api.md --json sample.nupp")
     local api = loader("nupp.compiler.fs").readFile(dir .. "/api.md")
     scratchdir.remove(dir)
@@ -1585,8 +1583,6 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
         "src/jobs.nupp",
         table.concat(
             {
-                "module jobs",
-                "",
                 "export function compress(name: string, path: string): integer",
                 "    return #name + #path",
                 "end",
@@ -1603,8 +1599,6 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
         "src/scopes.nupp",
         table.concat(
             {
-                "module scopes",
-                "",
                 "local jobs = require(\"jobs\")",
                 "",
                 "export function total(paths: {[string]: string}): integer",

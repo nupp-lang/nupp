@@ -690,13 +690,11 @@ for _, bad in ipairs({0 / 0, 1.5}) do
     end
 end
 local rows = particles:read()
-if #accepted == 0 and rows[1].x == 1 and rows[2].x == 2 and rows[3].x == 3 and rows[4].x == 4 then
-    return true
-end
-return "accepted " .. table.concat(accepted, ",") .. "; rows " .. rows[1].x .. rows[2].x .. rows[3].x .. rows[4].x
+return #accepted == 0 and rows[1].x == 1 and rows[2].x == 2 and rows[3].x == 3 and rows[4].x == 4 and "refused"
+    or "accepted " .. table.concat(accepted, ",") .. "; rows " .. rows[1].x .. rows[2].x .. rows[3].x .. rows[4].x
 ]]
     )
-    testAssert.eq(value, true, "NaN and fractional SoA indexes")
+    testAssert.eq(value, "refused", "NaN and fractional SoA indexes")
 end
 
 function M.sharedRowsRejectWrites(): nil

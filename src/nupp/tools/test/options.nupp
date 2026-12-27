@@ -2,7 +2,6 @@
 The command line of the bundled test runner, and the failure report `--rerun`
 reads its selection from.
 ]]
-module nupp.tools.test.options
 
 const json = require("nupp.tools.test.json")
 

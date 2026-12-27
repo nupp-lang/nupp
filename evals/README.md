@@ -1,9 +1,9 @@
 # Agent evaluations
 
 Measurements of how well an isolated agent completes a Nupp task, and what it
-costs to do it. The design, and the tier above these two, are in
+costs to do it. The design, and the rest of the plan, are in
 [plans/065-agent-evaluation-harness.md](../plans/065-agent-evaluation-harness.md);
-this directory holds what is built, which is tiers 1 and 2.
+this directory holds what is built, which is tiers 1 to 3.
 
 These run real agents against the real compiler and **cost real money**.
 No agent evaluation runs as part of `nupp test`, and none gates a build. The
@@ -16,9 +16,11 @@ agent.
  1     repair one diagnostic         the code is gone           seconds, ~$0.09
  2     make a reverted commit's      its suites pass, and the   minutes, more
        own tests pass again          tests are untouched
+ 3     fix a program with a          a check the agent never    minutes
+       planted bug                   saw passes
 ```
 
-`evals/lib/harness.nupp` holds what both tiers share: starting an agent,
+`evals/lib/harness.nupp` holds what the tiers share: starting an agent,
 keeping its transcript, and counting what it did. A tier module owns only its
 task and its grader.
 
@@ -168,6 +170,46 @@ Cases refresh themselves: every future commit that lands with a narrow test
 story is a candidate, so the bank grows with the project rather than being
 maintained. What it costs is time — the compiler has to be built at the commit
 under test, which is minutes, not the seconds tier 1 takes.
+
+## Tier 3: planted bugs, with and without the debugger
+
+This tier asks whether `nupp mcp` helps an agent, which nothing else here
+does. Each task under `evals/debugging/` is a small program with one bug, and
+half its runs have the debugger:
+
+| Task | What is wrong | Where it shows |
+| --- | --- | --- |
+| `stale-index` | An index is not updated when an entry moves | Many edits later, on another entry |
+| `cache-links` | The end of a list still names an entry that left it | When the cache next fills up |
+| `double-free` | A game object is released twice in one frame | Over 100 frames later, as a slot two things share |
+| `lost-update` | A balance is read, a task waits, and the old value is written | In the total, once every task ends |
+| `skipped-listener` | A list changes while it is walked | In a listener that never ran |
+| `shared-default` | Records share one table of defaults | In a later record |
+| `route-order` | A heap ignores its last entry | In a few answers out of hundreds |
+| `escaped-text` | A closing quote after an escaped backslash is passed over | Lines later, as a mistake in the input |
+
+A task is a folder of three parts and a note. The agent gets `project/` and is
+told `report.txt`. It never sees `fix/`, which is the repair, or `check.nupp`,
+which grades it: a program that tries far more than the one in `project/` does.
+Grading puts the task's own `main.nupp` back first.
+
+```sh
+./bin/nupp run evals/tier3.nupp --verify
+./bin/nupp run evals/tier3.nupp stale-index --model haiku
+./bin/nupp run evals/tier3.nupp --model haiku --runs 5 --budget 0.50
+```
+
+`--verify` starts no agent and costs nothing. It shows each task still fails
+as planted and passes repaired, and `evaldebuggingtest` runs the same.
+
+Both conditions get the same prompt, tools, time and `--budget`. With
+`debugger` the agent's one MCP server is `nupp mcp`. With `plain` it has none,
+and its `nupp` refuses `debug`, `mcp` and `--debug`. The scoreboard gives each
+condition's pass rate, cost and turns, by task too, and for each operation how
+often it was called and how many of those runs passed.
+
+Read an operation's numbers beside the condition's own. An agent asks more
+questions about a harder bug, so an operation can look worse for being useful.
 
 ## Known limits
 

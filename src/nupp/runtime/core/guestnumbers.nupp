@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestnumbers
-
 -- Numbers in the core library: tonumber, with a base too, a numeric for's
 -- limit, the math library and the arithmetic operators that may meet a
 -- metamethod, Lua's bitwise operators on 64-bit integers, and the
@@ -550,6 +548,38 @@ export function mathRandomseed(ctx: voidptr, count: uint64, a: uint64, b: uint64
     seedRandom(randomBase(ctx), n1, n2)
 
     return guestscope.integer(ctx, n1)
+end
+
+-- The bytes of math.random's state.
+const SEQUENCE_BYTES: uint64 = 32ULL
+
+-- math.random's sequence as a checkpoint carries it: for true, its state, all
+-- zero before the first draw; for a state this answered, nil, and the sequence
+-- goes on from there.
+export function randomSequence(ctx: voidptr, value: uint64): uint64
+    local state = randomBase(ctx)
+    if value == values.TRUE then
+        local made = guestscope.makeString(ctx, state, SEQUENCE_BYTES)
+        if made == 0ULL then
+            error("snapshot: cannot copy the random sequence")
+        end
+
+        return values.TAG_OBJ | made
+    end
+    local source = strings.header(value)
+    if source == 0ULL or strings.length(source) ~= SEQUENCE_BYTES then
+        error("snapshot: invalid random sequence")
+    end
+    @unsafe do
+        local from = native.pointer(strings.bytes(source))
+        local to = native.pointer(state)
+        native.store64(to, 0, native.load64(from, 0))
+        native.store64(to, 8, native.load64(from, 8))
+        native.store64(to, 16, native.load64(from, 16))
+        native.store64(to, 24, native.load64(from, 24))
+    end
+
+    return values.NIL
 end
 
 -- A numeric for's limit as a number: a number as it is, a numeral string

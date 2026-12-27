@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordinstance
-
 const facade = require("nupp.core.catalogmodulesboxes")
 local type Alias = facade.Box
 

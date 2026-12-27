@@ -1,5 +1,3 @@
-module nupp.runtime.core.tiering
-
 --[[
 Tier-up (partial-evaluation compiler, Decision 13; runtime contracts 5.3).
 The back edges of `Jmp`, `JmpIf` and `JmpIfNot` count per loop header, the

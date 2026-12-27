@@ -22,6 +22,7 @@ The commands, in the order `nupp help` lists them:
 - [`check`](#check): type-check source without building it
 - [`duplicates`](#duplicates): find repeated statements across project sources
 - [`fmt`](#fmt): format Nupp source
+- [`grep`](#grep): find a definition by name, and every use of it
 - [`build`](#build): build a configured project target
 - [`clean`](#clean): remove build outputs configured in the manifest
 - [`bench`](#bench): run isolated benchmark programs
@@ -40,6 +41,7 @@ The commands, in the order `nupp help` lists them:
 - [`migrate`](#migrate): migrate typed foreign source into Nupp
 - [`export-c`](#export-c): export canonical C declarations for Nupp structs
 - [`lsp`](#lsp): language-server and semantic source operations
+- [`snapshot`](#snapshot): show where the bytes of a save go
 - [`version`](#version): print the compiler version
 - [`help`](#help): show general or command-specific help
 
@@ -92,10 +94,10 @@ nupp check --schema
 
 `init`, `bc`, `check`, `fmt`, `build`, `clean`, `task`, `lints`,
 `ownership-audit`, `explain`, `doc`, `fixpoint`, `import-c`, `export-c` and
-`version` take all three, and so does every `lsp` operation. `reference` names its
-formats `markdown`, `skill` and `json` instead. `bench` and `test` take
-`--json` and `--schema` with no `--format`, because
-the JSON each writes is one particular artifact rather than a rendering of the
+`version` take all three, and so do every `lsp` operation and
+`snapshot inspect`. `reference` names its formats `markdown`, `skill` and
+`json` instead. `bench` and `test` take `--json` and `--schema` with no
+`--format`, because the JSON each writes is one particular artifact rather than a rendering of the
 whole result. [`ast`](#ast) has no `--format` either: a lossless syntax tree has
 only the one form, so it takes `--schema` and prints JSON whatever else is asked.
 `completions` produces no structured result and takes neither.
@@ -849,6 +851,140 @@ src/messy.nupp
 See [fmt.md](../learn/tooling/formatter.md) for the rules the formatter applies and for the
 `fmt` table in the manifest.
 
+### `grep`
+
+```text [nupp grep --help]
+Finds what a name declares and every use of it.
+
+A name can be bare or qualified by its type, its module or both. Uses come from
+the types the compiler knows, so another type's method of the same name is
+never listed. A * matches any part of a name and lists the definitions alone.
+
+Examples:
+
+    nupp grep File.close
+    nupp grep --callers app.file.File.close
+    nupp grep --show close
+    nupp grep '*lower*'
+
+Usage:
+  nupp grep [options] NAME
+
+Arguments:
+  NAME  The name to find.
+
+Options:
+  --show          Prints each whole definition with its doc comment, and no
+                  uses.
+  --outline       Prints a type's members or a module's exports, and no uses.
+  --callers       Lists each function that calls the name, with its number of
+                  calls.
+  --any           Lists the calls on values of unknown type instead of counting
+                  them.
+  --deps          Searches the standard library and the packages the project
+                  uses, too.
+  --root DIR      Project root.
+  --format FORMAT, --json, --text
+                  Output format.
+  --json-lines    Writes each result as a line of JSON as soon as it is found.
+  --schema        Prints the JSON schema of the output.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+The definition comes first, then a blank line and the uses. Each line is a path,
+a line number and the source line:
+
+```text [nupp grep greet.greet]
+src/greet.nupp:2    local function greet(name: string): string
+
+src/greet.nupp:6    return {greet = greet}
+src/main.nupp:3    print(greet.greet("world"))
+```
+
+Uses come from the types the checker knows, so `File.close` never lists another
+type's `close`, and a bare `install()` inside `foo.gpu` is listed under
+`foo.gpu.install`.
+
+A name matches from its end. `close`, `File.close` and `app.file.File.close` all
+find the same method, and `close` does not find `closeAll`. A name that several
+declarations share prints each one with its own uses, and more than ten print the
+definitions alone. When the project has nothing of the name, the search looks at
+what the standard library and the project's packages export. Quote a pattern so the
+shell does not expand it:
+
+```bash
+nupp grep '*lower*'
+```
+
+A use that reaches the declaration some other way says so:
+
+- A call through a local is followed by `through` and the local's name, when that
+  local is a `const` or is never assigned again.
+- A call through an interface the method implements is listed under
+  `through an interface:`, because it may reach another implementation.
+- A call on a value of type `any` is only counted. `--any` lists those calls.
+
+Finding a definition, a pattern, `--show` and `--outline` read the parsed source
+and check nothing. Uses need a check, which is kept, so a second search checks
+only the modules an edit reached. A file with errors is still searched, and the
+output names it because its uses may be incomplete.
+
+`--json` prints one document when the search ends, and `--json-lines` prints each
+result as it is found. A use's `relation` is `call`, `reference`, `local`,
+`interface` or `any`:
+
+```json [nupp grep --json greet.greet]
+{
+  "definitions": [
+    {
+      "file": "src/greet.nupp",
+      "kind": "function",
+      "module": "greet",
+      "name": "greet.greet",
+      "range": {
+        "end": {"column": 21, "line": 2, "offset": 49},
+        "start": {"column": 16, "line": 2, "offset": 44}
+      },
+      "text": "local function greet(name: string): string",
+      "uses": [
+        {
+          "file": "src/greet.nupp",
+          "kind": "function",
+          "module": "greet",
+          "name": "greet.greet",
+          "range": {
+            "end": {"column": 22, "line": 6, "offset": 127},
+            "start": {"column": 17, "line": 6, "offset": 122}
+          },
+          "relation": "reference",
+          "text": "return {greet = greet}"
+        },
+        {
+          "file": "src/main.nupp",
+          "kind": "function",
+          "module": "main",
+          "name": "greet.greet",
+          "range": {
+            "end": {"column": 18, "line": 3, "offset": 50},
+            "start": {"column": 13, "line": 3, "offset": 45}
+          },
+          "relation": "call",
+          "text": "print(greet.greet(\"world\"))"
+        }
+      ]
+    }
+  ],
+  "incomplete": [],
+  "ok": true,
+  "query": "greet.greet"
+}
+```
+
+A name with no match exits with status `1` and suggests the nearest names.
+[`nupp lsp references --symbol`](#lsp) gives the same answer.
+
 ### `build`
 
 ```text [nupp build --help]
@@ -1131,6 +1267,7 @@ one-growable-arena              suspicious   warning  a function opens more than
 positional-record-construction  style        warning  a record built by field order rather than by naming its fields
 prefer-comptime                 performance  off      a closed no-input function repeats work that comptime can erase
 private-export-type             suspicious   warning  an export exposes a private nominal type
+redundant-alias                 style        off      a local alias that only repeats the name it copies
 reifiable-record                performance  off      a record whose fields would all live in C memory
 snapshot-field-override         style        warning  a save policy overrides what fields of a record save
 string-pointer                  suspicious   warning  a pointer taken from a Lua string
@@ -1490,6 +1627,7 @@ Arguments:
 Options:
   --root DIR          Project directory, overriding manifest discovery.
   --coverage          Run against a separately instrumented build.
+  --debug             Save each failure's stack and variables for `nupp debug`.
   --coverage-out DIR  Directory for coverage HTML, JSON, and LCOV files.
   --report-json       Print an existing coverage report without running tests.
   --schema            Print the JSON Schema of JSON output and exit.
@@ -1759,6 +1897,9 @@ loaded chunk. Use `--` before a program path beginning with a dash.
 `--watch` is development-only and applies valid changed-body patches at
 cooperative poll boundaries.
 
+With `--debug`, an error nothing takes is saved with its stack, variables and
+objects, for `nupp debug` to show.
+
 Examples:
 
     nupp run src/main.nupp
@@ -1774,6 +1915,7 @@ Arguments:
 Options:
   --root DIR          Project directory, overriding manifest discovery.
   --watch             Keep named function identities patchable at poll points.
+  --debug             Save each failure's stack and variables for `nupp debug`.
   --gpu-costs PATH    Write GPU operation costs and device timestamps to this
                       JSONL file.
   --core INTERPRETER  The interpreter to run on: `typed` holds the numbers the
@@ -1800,6 +1942,227 @@ Hello, world
 - [hot-reload.md](../learn/projects/hot-reload.md) for `--watch` and the poll points a
   program has to reach
 :::
+
+### `debug`
+
+```text [nupp debug --help]
+Run a program and look at why it failed.
+
+Examples:
+
+    nupp debug run src/main.nupp
+    nupp debug overview k7f2
+    nupp debug state k7f2@1 state.score
+
+Usage:
+  nupp debug
+
+Commands:
+  run       Run a program or a test, and say how it ended and where it failed.
+  overview  Say what a saved run did and where it failed.
+  state     Show the stack, variables and objects of a failure.
+  list      List the project's saved runs, newest first.
+  keep      Keep a saved run past the 7 days, or stop keeping it.
+  delete    Delete a saved run, with its reports and output.
+
+Options:
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+[Debugging with an agent](../learn/tooling/debugger.md) covers what a run saves,
+where it is kept, and what an answer shows of a program's values.
+
+```text [nupp debug run --help]
+Run a program or a test, and say how it ended and where it failed.
+
+It runs in a process of its own until it ends or its time is up, with a report
+saved of each error nothing took. `state` shows the stack and variables of one.
+The exit status is 0 when the run was made, however the program did.
+
+Examples:
+
+    nupp debug run src/main.nupp first second
+    nupp debug run --test=scoretest/combos
+
+Usage:
+  nupp debug run [options] [FILE] [ARG...]
+
+Arguments:
+  FILE  Program to run, a file in the project.
+  ARG   Arguments passed to the program.
+
+Options:
+  --root DIR         Project directory, overriding manifest discovery.
+  --test SUITE/CASE  A test to run in place of a program, as SUITE/CASE.
+  --timeout SECONDS  How many seconds it may run, 60 by default.
+  --disclose LEVEL   Show values or structure alone, whoever started the run.
+  --format FORMAT, --json, --text
+                     Select the report representation.
+  --schema           Print the JSON Schema of JSON output and exit.
+  -h, --help         Show this help
+  --color[=WHEN]     When to color output: always, never, or auto
+  --no-color         Never color output
+```
+
+```text [nupp debug overview --help]
+Say what a saved run did and where it failed.
+
+Each failure has a name such as k7f2@1, which `state` takes.
+
+Examples:
+
+    nupp debug overview k7f2
+    nupp debug overview k7f2 --json
+
+Usage:
+  nupp debug overview [options] RUN
+
+Arguments:
+  RUN  The run's name, as `run` gave it.
+
+Options:
+  --root DIR        Project directory, overriding manifest discovery.
+  --disclose LEVEL  Show values or structure alone, whoever started the run.
+  --format FORMAT, --json, --text
+                    Select the report representation.
+  --schema          Print the JSON Schema of JSON output and exit.
+  -h, --help        Show this help
+  --color[=WHEN]    When to color output: always, never, or auto
+  --no-color        Never color output
+```
+
+```text [nupp debug state --help]
+Show the stack, variables and objects of a failure.
+
+With no path, it shows each frame's position, source and variables. A path
+names a variable and what it holds, as source does. It is read in the innermost
+frame that has the variable, unless --frame says another.
+
+Examples:
+
+    nupp debug state k7f2@1
+    nupp debug state k7f2@1 state.players[3].name
+    nupp debug state k7f2@1 items --after=64
+
+Usage:
+  nupp debug state [options] MOMENT [PATH]
+
+Arguments:
+  MOMENT  The moment to look at, such as k7f2@1 for a run's first failure.
+  PATH    What to show: a variable, then its fields, indexes and keys.
+
+Options:
+  --root DIR        Project directory, overriding manifest discovery.
+  --frame N         The one frame to show or read the path in, 0 for the
+                    innermost.
+  --first N         How many of a collection's entries to show.
+  --after N         How many of its entries to pass over first.
+  --disclose LEVEL  Show values or structure alone, whoever started the run.
+  --format FORMAT, --json, --text
+                    Select the report representation.
+  --schema          Print the JSON Schema of JSON output and exit.
+  -h, --help        Show this help
+  --color[=WHEN]    When to color output: always, never, or auto
+  --no-color        Never color output
+```
+
+```text [nupp debug list --help]
+List the project's saved runs, newest first.
+
+A run goes after 7 days, or when the project's runs pass 2 GiB, unless `keep`
+marks it.
+
+Examples:
+
+    nupp debug list
+
+Usage:
+  nupp debug list [options]
+
+Options:
+  --root DIR      Project directory, overriding manifest discovery.
+  --format FORMAT, --json, --text
+                  Select the report representation.
+  --schema        Print the JSON Schema of JSON output and exit.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+```text [nupp debug keep --help]
+Keep a saved run past the 7 days, or stop keeping it.
+
+Examples:
+
+    nupp debug keep k7f2
+    nupp debug keep k7f2 --off
+
+Usage:
+  nupp debug keep [options] RUN
+
+Arguments:
+  RUN  The run's name.
+
+Options:
+  --root DIR      Project directory, overriding manifest discovery.
+  --off           Let the run go when its time comes.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+```text [nupp debug delete --help]
+Delete a saved run, with its reports and output.
+
+Examples:
+
+    nupp debug delete k7f2
+
+Usage:
+  nupp debug delete [options] RUN
+
+Arguments:
+  RUN  The run's name.
+
+Options:
+  --root DIR      Project directory, overriding manifest discovery.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+### `mcp`
+
+```text [nupp mcp --help]
+Serve this project's debugger and compiler to an agent, over MCP.
+
+A client starts this and talks to it on standard input and output. Its tools
+run a program or test and show where it failed (run, overview, state), and give
+what `nupp check`, `explain`, `reference` and `lsp` print.
+
+An agent sees the values of programs it starts, and only the structure of what
+a person ran. `--disclose=structure` hides every program's values.
+
+Examples:
+
+    nupp mcp
+    nupp mcp --disclose=structure
+
+Usage:
+  nupp mcp [options]
+
+Options:
+  --root DIR        Project directory, overriding manifest discovery.
+  --disclose LEVEL  Show `values` or `structure` alone, whoever started a run.
+  -h, --help        Show this help
+  --color[=WHEN]    When to color output: always, never, or auto
+  --no-color        Never color output
+```
+
+[Setting up a client](../learn/tooling/debugger.md#setting-up-a-client) shows
+how an agent starts it.
 
 ### `import-c`
 
@@ -1859,7 +2222,6 @@ src/mini.nupp
 -- committed and hand-editable: fix or extend freely, re-import
 -- only when the header changes.
 
-module mini
 
 cdef struct mini_point
     x: float
@@ -1869,7 +2231,7 @@ end
 cdef function mini_length(point: mini_point*?): float from"mini"
 cdef function mini_version(): int32 from"mini"
 
-export = {mini_point = mini_point, mini_length = mini_length, mini_version = mini_version}
+return {mini_point = mini_point, mini_length = mini_length, mini_version = mini_version}
 ```
 
 Every imported pointer is nullable unless you edit the generated module to add
@@ -1943,12 +2305,15 @@ emitted C, ownership refinements, and supported limits.
 ### `migrate`
 
 ```text [nupp migrate --help]
-Migrates annotated Lua, retired serialization APIs, or a package's edition.
+Migrates annotated Lua, retired serialization APIs, methods, or a package's edition.
 
 Annotated Lua moves to a checked `.nupp` destination. Serialization
 migrations update `.nupp` files only after the replacement type-checks.
-`--edition 2` rewrites the package in a directory, `.` by default, to
+`--dialect imports` rewrites `require` calls as imports, and warns about each
+one it leaves. `--edition 2` rewrites the package in a directory, `.` by default, to
 edition 2 and flags each site it cannot rewrite.
+`--methods` moves each function in a type's block to after the block, as
+`function Type.name(...)`, and lists each one it cannot move with its reason.
 
 Examples:
 
@@ -1956,6 +2321,7 @@ Examples:
     nupp migrate src/legacy.lua
     nupp migrate --dialect luacats src/one.lua src/two.lua
     nupp migrate --edition 2 --dry-run
+    nupp migrate --methods src/shapes.nupp
 
 Usage:
   nupp migrate [options] [FILE...]
@@ -1967,6 +2333,8 @@ Options:
   --dry-run          Print the migration plan without changing files.
   --dialect DIALECT  Select the source migration dialect.
   --edition EDITION  Migrate a package to this edition.
+  --methods          Move the functions in each type's block to after the
+                     block.
   --format FORMAT, --json, --text
                      Select the report representation.
   --schema           Print the JSON Schema of JSON output and exit.
@@ -2039,9 +2407,9 @@ operations are `nupp lsp inspect`, `nupp lsp definition`,
 `nupp lsp actions`.
 Artifact operations are `nupp lsp artifacts` and `nupp lsp artifact`.
 
-Operation-only options: references only: `--include-declaration`;
-symbols only: `--file`; rename only: `--write`; actions only: `--only`;
-artifact only: `--kind`.
+Operation-only options: references only: `--include-declaration` and
+`--symbol`; symbols only: `--file`; rename only: `--write`; actions only:
+`--only`; artifact only: `--kind`.
 Ask `nupp lsp <operation> --schema` for an operation's JSON schema.
 Source positions are one-based byte line and column numbers. Rename
 previews by default and changes files only with `--write`.
@@ -2060,7 +2428,8 @@ Commands:
   serve       Run the language server over stdio.
   inspect     Describe the symbol at a position.
   definition  Find where the symbol at a position is defined.
-  references  Find semantic references to the symbol at a position.
+  references  Find semantic references to the symbol at a position, or to a
+              name.
   symbols     Search workspace or document symbols.
   rename      Rename a symbol and every semantic reference to it.
   actions     List code actions available at a position.
@@ -2120,6 +2489,15 @@ the declaration with `--include-declaration`:
 }
 ```
 
+A method's references include the calls that reach it through an interface it
+implements. Each carries an `interface` field, such as `Closeable.close`. With
+`--symbol NAME` in place of a position, `references` gives the answer
+[`nupp grep`](#grep) does:
+
+```bash
+nupp lsp references --json --symbol greet.greet
+```
+
 `rename` previews as a diff and changes files only with `--write`:
 
 ```text [nupp lsp rename src/greet.nupp 2 16 hello]
@@ -2149,7 +2527,7 @@ function greet src/greet.nupp:2:16
 ```
 
 `nupp help lsp` shows a merged option list; each of `--include-declaration`,
-`--file`, `--only` and `--write` belongs to exactly one operation. Every
+`--symbol`, `--file`, `--only` and `--write` belongs to exactly one operation. Every
 operation prints its own schema for `--schema`.
 
 ::: seealso
@@ -2157,6 +2535,91 @@ operation prints its own schema for `--schema`.
 - [editors.md](../learn/tooling/editors.md) for wiring it into an editor
 - [diagnostics.md](diagnostics.md) for the codes a quickfix answers
 :::
+
+### `snapshot`
+
+```text [nupp snapshot --help]
+Read a save that `nupp.snapshot` wrote.
+
+Examples:
+
+    nupp snapshot inspect world.save
+
+Usage:
+  nupp snapshot
+
+Commands:
+  inspect  Show where a save's bytes go.
+
+Options:
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+`inspect` reads a save made by `nupp.snapshot.save` or `nupp.snapshot.durable`
+without restoring it, so it needs none of the program that wrote it:
+
+```text [nupp snapshot inspect --help]
+Show where a save's bytes go.
+
+Lists the save's roots, the types of its objects and the field paths they
+sit at, each from the most bytes to the least. The sizes are from before
+compression. A path's bytes include those of the paths under it, and `[]`
+stands for every entry of a sequence.
+
+Examples:
+
+    nupp snapshot inspect world.save
+    nupp snapshot inspect --json world.save
+
+Usage:
+  nupp snapshot inspect [options] FILE
+
+Arguments:
+  FILE  Save to read.
+
+Options:
+  --format FORMAT, --json, --text
+                  Select the report representation.
+  --schema        Print the JSON Schema of JSON output and exit.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+The report starts with the save's length, then lists the bytes and the objects
+of each root, type and path:
+
+```text
+world.save: 178 bytes, 721 before compression
+
+       bytes   objects
+
+Roots
+         721        95  value
+
+Types
+         312        33  string
+         277        32  table
+          97        30  Actor
+
+Paths
+         679        95  value
+         666        93  value.actors
+         632        92  value.actors[]
+         291        30  value.actors[].name
+         251        32  value.actors[].tags
+          13         2  value.actors[].tags[]
+           8         1  value<key>
+```
+
+A string or a table that several paths reach is written once and counts at the
+first of them. A path of more than six steps counts at its sixth. The text
+report shows the first 20 rows of each list, and `--json` has them all.
+
+`nupp.snapshot.sizes` gives a program the same report, so a test can fail when a
+save grows past a number of bytes.
 
 ### `version`
 
@@ -2256,6 +2719,7 @@ Commands:
   duplicates       Finds repeated statements across project sources, including
                    function sections.
   fmt              Format Nupp source.
+  grep             Finds what a name declares and every use of it.
   build            Build a configured project target.
   clean            Remove build outputs configured in the manifest.
   bench            Run isolated benchmark programs.
@@ -2269,11 +2733,15 @@ Commands:
   doc              Generate API documentation from source comments.
   fixpoint         Verify a byte-identical self-hosting rebuild.
   run              Compile and run a Nupp or Lua program.
+  debug            Run a program and look at why it failed.
+  mcp              Serve this project's debugger and compiler to an agent, over
+                   MCP.
   import-c         Generate typed Nupp bindings from a C header.
-  migrate          Migrates annotated Lua, retired serialization APIs, or a
-                   package's edition.
+  migrate          Migrates annotated Lua, retired serialization APIs, methods,
+                   or a package's edition.
   export-c         Export canonical C declarations for Nupp structs.
   lsp              Language-server and semantic source operations.
+  snapshot         Read a save that `nupp.snapshot` wrote.
   version          Print the compiler version.
   help             Show general or command-specific help.
 

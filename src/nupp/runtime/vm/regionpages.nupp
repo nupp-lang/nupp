@@ -1,0 +1,643 @@
+--[[
+The pages of the regions a program holds (specs/todo/runtime/regions.md#storage).
+A region allocates by bumping through blocks of its own, never moves what it has
+allocated and frees everything at once when it is dropped. It is apart from the
+frame storage a task's frames and loops use and from the collected heap.
+
+A block is a multiple of BLOCK_BYTES aligned to it, and opens with a `Block`,
+which names its region. So the region of an object is one mask away
+(`owner`), provided the object starts in its block's first BLOCK_BYTES: a larger
+block holds one allocation, which does. Small blocks are carved from slabs of
+SLAB_BLOCKS, and each larger one is a slab of its own.
+
+A block is traced, holding objects with references, or raw, holding everything
+else. The collector scans every word a traced block has handed out as a root
+candidate and never reads a raw one. A store into a region has no barrier, so it
+scans them again as it finishes marking, as it does a stack's.
+
+A region's descriptor (`Region`) is the first thing in its first block. A dropped
+region's blocks go back to their slabs, which the next region takes from, so
+making and dropping one each frame asks the system for nothing. Slabs nothing
+uses are unmapped once more than KEPT_BYTES of blocks lie free.
+
+A region may own others. Dropping it drops those first, the last one it took
+first, and the bytes they hold count toward its limit.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const values = require("nupp.runtime.vm.values")
+
+--- The bytes of an ordinary block, which every block is a multiple of and aligned
+--- to: no smaller than any system's page.
+export const BLOCK_BYTES: uint64 = 65536ULL
+
+const BLOCK_MASK: uint64 = 65535ULL
+
+-- How many ordinary blocks are mapped at once.
+const SLAB_BLOCKS: uint64 = 16ULL
+
+--- The free bytes kept for the next region before a drop unmaps what nothing uses.
+export const KEPT_BYTES: uint64 = 67108864ULL
+
+-- The most bytes one allocation may ask for.
+const LARGEST: uint64 = 70368744177664ULL
+
+-- What every allocation is a multiple of, and aligned to at least.
+const UNIT: uint64 = 16ULL
+
+--- What a heap keeps for its regions, in a mapping of its own.
+export struct Pool
+    -- The slabs with a free block: those of ordinary blocks, and the larger ones.
+    small: uint64
+    large: uint64
+    -- The region made last, linked through `Region.older`.
+    live: uint64
+    -- The serial the last region took. None repeats.
+    issued: uint64
+    -- The bytes mapped for blocks, and those of blocks no region holds.
+    mapped: uint64
+    free: uint64
+end
+
+-- One mapping of `count` blocks of `bytes` each, its first at `first`.
+local struct Slab
+    pool: uint64
+    mapped: uint64
+    first: uint64
+    bytes: uint64
+    count: uint64
+    -- How many blocks have ever been taken, those given back since, linked through
+    -- `Block.next`, and how many no region holds.
+    carved: uint64
+    returned: uint64
+    free: uint64
+    next: uint64
+    previous: uint64
+end
+
+--- What a block opens with. Its allocations lie from `first` to `cursor`.
+export struct Block
+    region: uint64
+    next: uint64
+    slab: uint64
+    first: uint64
+    cursor: uint64
+    limit: uint64
+    traced: uint64
+    spare: uint64
+end
+
+--- A region's descriptor. It opens as every typed object does
+--- (nupp.runtime.core.storagelayout), so a reference to it is the region's handle.
+export struct Region
+    layout: uint64
+    header: uint64
+    pool: uint64
+    serial: uint64
+    -- The bytes of the blocks it and the regions it owns hold, and the most they
+    -- may, or 0 for no limit.
+    held: uint64
+    limit: uint64
+    -- The region that owns it, the last one it owns, and its neighbors in its owner's.
+    parent: uint64
+    child: uint64
+    sibling: uint64
+    after: uint64
+    -- Its neighbors among all the live regions.
+    older: uint64
+    newer: uint64
+    -- Its blocks, the last first, and the one of each kind it is filling.
+    blocks: uint64
+    traced: uint64
+    raw: uint64
+    spare: uint64
+end
+
+local function roundUp(value: uint64, alignment: uint64): uint64
+    return (value + (alignment - 1ULL)) & ~(alignment - 1ULL)
+end
+
+local function poolAt(address: uint64): Pool*
+    return @unsafe native.pointer(address) as Pool*
+end
+
+local function slabAt(address: uint64): Slab*
+    return @unsafe native.pointer(address) as Slab*
+end
+
+local function blockAt(address: uint64): Block*
+    return @unsafe native.pointer(address) as Block*
+end
+
+local function regionAt(address: uint64): Region*
+    return @unsafe native.pointer(address) as Region*
+end
+
+-- ---- slabs -------------------------------------------------------------------------
+
+--- A pool with nothing in it, or 0 when the system refuses its mapping.
+export function open(): uint64
+    local base = os.mapPages(os.pageSize())
+    if base == nil then
+        return 0ULL
+    end
+
+    return native.address(base as voidptr)
+end
+
+-- Puts `slab` first among its pool's slabs with a free block.
+local function link(slab: uint64): nil
+    @unsafe do
+        local s = slabAt(slab)
+        local pool = poolAt(s.pool)
+        s.previous = 0ULL
+        if s.bytes == BLOCK_BYTES then
+            s.next = pool.small
+            pool.small = slab
+        else
+            s.next = pool.large
+            pool.large = slab
+        end
+        if s.next ~= 0ULL then
+            slabAt(s.next).previous = slab
+        end
+    end
+end
+
+local function unlink(slab: uint64): nil
+    @unsafe do
+        local s = slabAt(slab)
+        local pool = poolAt(s.pool)
+        if s.next ~= 0ULL then
+            slabAt(s.next).previous = s.previous
+        end
+        if s.previous ~= 0ULL then
+            slabAt(s.previous).next = s.next
+        elseif s.bytes == BLOCK_BYTES then
+            pool.small = s.next
+        else
+            pool.large = s.next
+        end
+    end
+end
+
+-- Maps `count` blocks of `bytes`, a multiple of BLOCK_BYTES, and links their slab.
+-- Answers it, or 0 when the system refuses.
+local function mapSlab(pool: uint64, count: uint64, bytes: uint64): uint64
+    @unsafe do
+        -- A block more than it holds: room for the slab before an aligned run.
+        local mapped = count * bytes + BLOCK_BYTES
+        local base = os.mapPages(mapped)
+        if base == nil then
+            return 0ULL
+        end
+        local slab = native.address(base as voidptr)
+        if slab > values.PAYLOAD or mapped > values.PAYLOAD - slab then
+            os.unmapPages(base as voidptr, mapped)
+            return 0ULL
+        end
+        local s = slabAt(slab)
+        s.pool = pool
+        s.mapped = mapped
+        s.first = roundUp(slab + native.sizeOf<Slab>(), BLOCK_BYTES)
+        s.bytes = bytes
+        s.count = count
+        s.carved = 0ULL
+        s.returned = 0ULL
+        s.free = count
+        link(slab)
+        local p = poolAt(pool)
+        p.mapped = p.mapped + count * bytes
+        p.free = p.free + count * bytes
+
+        return slab
+    end
+end
+
+-- The first slab of `pool` with a free block of `bytes`, or of at most twice that
+-- for a larger one, mapped when there is none. 0 when the system refuses.
+local function slabFor(pool: uint64, bytes: uint64): uint64
+    @unsafe do
+        if bytes == BLOCK_BYTES then
+            local slab = poolAt(pool).small
+            if slab ~= 0ULL then
+                return slab
+            end
+
+            return mapSlab(pool, SLAB_BLOCKS, bytes)
+        end
+        local slab = poolAt(pool).large
+        while slab ~= 0ULL do
+            local s = slabAt(slab)
+            if s.bytes >= bytes and s.bytes // 2ULL <= bytes then
+                return slab
+            end
+            slab = s.next
+        end
+
+        return mapSlab(pool, 1ULL, bytes)
+    end
+end
+
+-- A block of `pool` with `bytes`, a multiple of BLOCK_BYTES, for `region`; 0 when
+-- the system refuses.
+local function take(pool: uint64, region: uint64, bytes: uint64, traced: boolean): uint64
+    @unsafe do
+        local slab = slabFor(pool, bytes)
+        if slab == 0ULL then
+            return 0ULL
+        end
+        local s = slabAt(slab)
+        local block = s.returned
+        if block ~= 0ULL then
+            s.returned = blockAt(block).next
+        else
+            block = s.first + s.carved * s.bytes
+            s.carved = s.carved + 1ULL
+        end
+        s.free = s.free - 1ULL
+        if s.free == 0ULL then
+            unlink(slab)
+        end
+        local p = poolAt(pool)
+        p.free = p.free - s.bytes
+        local b = blockAt(block)
+        b.region = region
+        b.next = 0ULL
+        b.slab = slab
+        b.first = block + native.sizeOf<Block>()
+        b.cursor = b.first
+        b.limit = block + bytes
+        b.traced = native.chooseWord(traced, 1ULL, 0ULL)
+
+        return block
+    end
+end
+
+local function giveBack(block: uint64): nil
+    @unsafe do
+        local b = blockAt(block)
+        local slab = b.slab
+        local s = slabAt(slab)
+        b.region = 0ULL
+        b.next = s.returned
+        s.returned = block
+        s.free = s.free + 1ULL
+        if s.free == 1ULL then
+            link(slab)
+        end
+        local pool = poolAt(s.pool)
+        pool.free = pool.free + s.bytes
+    end
+end
+
+-- Unmaps the slabs from `first` on that no region holds a block of, while more than
+-- `kept` bytes lie free.
+local function unmapFrom(first: uint64, kept: uint64): nil
+    @unsafe do
+        local slab = first
+        while slab ~= 0ULL do
+            local s = slabAt(slab)
+            local pool = poolAt(s.pool)
+            if pool.free <= kept then
+                return
+            end
+            local following = s.next
+            if s.free == s.count then
+                unlink(slab)
+                pool.free = pool.free - s.count * s.bytes
+                pool.mapped = pool.mapped - s.count * s.bytes
+                os.unmapPages(native.pointer(slab), s.mapped)
+            end
+            slab = following
+        end
+    end
+end
+
+local function trim(pool: uint64, kept: uint64): nil
+    @unsafe do
+        unmapFrom(poolAt(pool).large, kept)
+        unmapFrom(poolAt(pool).small, kept)
+    end
+end
+
+-- ---- regions -----------------------------------------------------------------------
+
+-- Whether `region`, and every region it is in, may hold `bytes` more.
+local function allows(region: uint64, bytes: uint64): boolean
+    @unsafe do
+        local at = region
+        while at ~= 0ULL do
+            local r = regionAt(at)
+            if r.limit ~= 0ULL and (r.held > r.limit or bytes > r.limit - r.held) then
+                return false
+            end
+            at = r.parent
+        end
+    end
+
+    return true
+end
+
+-- Counts `bytes` more against `region` and every region it is in.
+local function charge(region: uint64, bytes: uint64): nil
+    @unsafe do
+        local at = region
+        while at ~= 0ULL do
+            local r = regionAt(at)
+            r.held = r.held + bytes
+            at = r.parent
+        end
+    end
+end
+
+local function discharge(region: uint64, bytes: uint64): nil
+    @unsafe do
+        local at = region
+        while at ~= 0ULL do
+            local r = regionAt(at)
+            r.held = r.held - bytes
+            at = r.parent
+        end
+    end
+end
+
+--- A region of `pool` that may hold `limit` bytes of blocks, those of the regions it
+--- comes to own included, or any number for 0. `layout` opens its descriptor. Answers
+--- the descriptor's address, or 0 when the limit is under a block or the system
+--- refuses one.
+export function create(pool: uint64, limit: uint64, layout: uint64): uint64
+    if limit ~= 0ULL and limit < BLOCK_BYTES then
+        return 0ULL
+    end
+    local block = take(pool, 0ULL, BLOCK_BYTES, false)
+    if block == 0ULL then
+        return 0ULL
+    end
+    @unsafe do
+        local b = blockAt(block)
+        local region = b.first
+        b.region = region
+        b.first = region + native.sizeOf<Region>()
+        b.cursor = b.first
+        local p = poolAt(pool)
+        p.issued = p.issued + 1ULL
+        local r = regionAt(region)
+        r.layout = layout
+        r.header = 0ULL
+        r.pool = pool
+        r.serial = p.issued
+        r.held = BLOCK_BYTES
+        r.limit = limit
+        r.parent = 0ULL
+        r.child = 0ULL
+        r.sibling = 0ULL
+        r.after = 0ULL
+        r.older = p.live
+        r.newer = 0ULL
+        r.blocks = block
+        r.traced = 0ULL
+        r.raw = block
+        if p.live ~= 0ULL then
+            regionAt(p.live).newer = region
+        end
+        p.live = region
+
+        return region
+    end
+end
+
+-- `bytes` at `alignment` from the block at `block`, or 0 when it has no room. What a
+-- traced block skips is cleared, so the collector reads nothing a dropped region left.
+local function bump(block: uint64, bytes: uint64, alignment: uint64): uint64
+    @unsafe do
+        local b = blockAt(block)
+        local at = roundUp(b.cursor, alignment)
+        if at > b.limit or bytes > b.limit - at then
+            return 0ULL
+        end
+        if b.traced ~= 0ULL then
+            local skipped = b.cursor
+            while skipped < at do
+                native.store64(native.pointer(skipped), 0, values.NIL)
+                skipped = skipped + 8ULL
+            end
+        end
+        b.cursor = at + bytes
+
+        return at
+    end
+end
+
+--- `bytes` in `region` at a multiple of `alignment`, a power of two up to a system
+--- page: an address nothing moves until the region is dropped. `traced` says its words
+--- are values the collector scans, which the caller writes before anything can collect.
+--- Its bytes are whatever was there. Answers 0, with the region as it was, for a size
+--- or an alignment it does not take, past a limit, or when the system refuses.
+export function allocate(region: uint64, bytes: uint64, alignment: uint64, traced: boolean): uint64
+    if bytes == 0ULL
+        or bytes > LARGEST
+        or alignment == 0ULL
+        or alignment & (alignment - 1ULL) ~= 0ULL
+        or alignment > os.pageSize()
+        or alignment > BLOCK_BYTES // 2ULL
+    then
+        return 0ULL
+    end
+    local need = roundUp(bytes, UNIT)
+    local aligned = native.chooseWord(alignment < UNIT, UNIT, alignment)
+    @unsafe do
+        local r = regionAt(region)
+        local filling = native.chooseWord(traced, r.traced, r.raw)
+        if filling ~= 0ULL then
+            local at = bump(filling, need, aligned)
+            if at ~= 0ULL then
+                return at
+            end
+        end
+        local size = roundUp(roundUp(native.sizeOf<Block>(), aligned) + need, BLOCK_BYTES)
+        if not allows(region, size) then
+            return 0ULL
+        end
+        local block = take(r.pool, region, size, traced)
+        if block == 0ULL then
+            return 0ULL
+        end
+        charge(region, size)
+        local b = blockAt(block)
+        b.next = r.blocks
+        r.blocks = block
+        local at = bump(block, need, aligned)
+        -- A larger block's room is past what `owner` can find, and one with less room
+        -- than the block being filled is done with.
+        if size == BLOCK_BYTES
+            and (filling == 0ULL or b.limit - b.cursor > blockAt(filling).limit - blockAt(filling).cursor)
+        then
+            if traced then
+                r.traced = block
+            else
+                r.raw = block
+            end
+        end
+
+        return at
+    end
+end
+
+--- The region the allocation that starts at `address`, in one, belongs to.
+export function owner(address: uint64): uint64
+    @unsafe do
+        return blockAt(address & ~BLOCK_MASK).region
+    end
+end
+
+-- Takes `region` out of the regions its owner has.
+local function release(region: uint64): nil
+    @unsafe do
+        local r = regionAt(region)
+        if r.after ~= 0ULL then
+            regionAt(r.after).sibling = r.sibling
+        elseif r.parent ~= 0ULL then
+            regionAt(r.parent).child = r.sibling
+        end
+        if r.sibling ~= 0ULL then
+            regionAt(r.sibling).after = r.after
+        end
+        discharge(r.parent, r.held)
+        r.parent = 0ULL
+        r.sibling = 0ULL
+        r.after = 0ULL
+    end
+end
+
+--- Gives `region` to `parent`, which drops it when it is dropped. Answers 1, or 0 with
+--- nothing changed when it has an owner, owns `parent` itself or would take one past
+--- its limit.
+export function adopt(parent: uint64, region: uint64): uint64
+    @unsafe do
+        local r = regionAt(region)
+        if r.parent ~= 0ULL then
+            return 0ULL
+        end
+        local at = parent
+        while at ~= 0ULL do
+            if at == region then
+                return 0ULL
+            end
+            at = regionAt(at).parent
+        end
+        if not allows(parent, r.held) then
+            return 0ULL
+        end
+        charge(parent, r.held)
+        local p = regionAt(parent)
+        r.parent = parent
+        r.sibling = p.child
+        if p.child ~= 0ULL then
+            regionAt(p.child).after = region
+        end
+        p.child = region
+
+        return 1ULL
+    end
+end
+
+-- Frees the region `region`, which owns none and has no owner.
+local function free(region: uint64): nil
+    @unsafe do
+        local r = regionAt(region)
+        local pool = poolAt(r.pool)
+        if r.newer ~= 0ULL then
+            regionAt(r.newer).older = r.older
+        else
+            pool.live = r.older
+        end
+        if r.older ~= 0ULL then
+            regionAt(r.older).newer = r.newer
+        end
+        r.layout = 0ULL
+        -- The descriptor goes with the last of them.
+        local block = r.blocks
+        while block ~= 0ULL do
+            local following = blockAt(block).next
+            giveBack(block)
+            block = following
+        end
+    end
+end
+
+--- Frees `region` and every region it owns, the last taken first.
+export function drop(region: uint64): nil
+    @unsafe do
+        local pool = regionAt(region).pool
+        release(region)
+        local at = region
+        while at ~= 0ULL do
+            local r = regionAt(at)
+            if r.child ~= 0ULL then
+                at = r.child
+            else
+                local parent = r.parent
+                release(at)
+                free(at)
+                at = parent
+            end
+        end
+        trim(pool, KEPT_BYTES)
+    end
+end
+
+--- Drops every region of `pool` and unmaps it.
+export function close(pool: uint64): nil
+    if pool == 0ULL then
+        return
+    end
+    @unsafe do
+        local p = poolAt(pool)
+        while p.live ~= 0ULL do
+            local region = p.live
+            while regionAt(region).parent ~= 0ULL do
+                region = regionAt(region).parent
+            end
+            drop(region)
+        end
+        trim(pool, 0ULL)
+        os.unmapPages(native.pointer(pool), os.pageSize())
+    end
+end
+
+-- ---- what the collector reads ------------------------------------------------------
+
+--- The traced block after `block` in the regions of `pool`, the first for 0, or 0 when
+--- there are no more. What its region has allocated there lies from `Block.first` to
+--- `Block.cursor`, every word of it a root candidate.
+export function nextTraced(pool: uint64, block: uint64): uint64
+    if pool == 0ULL then
+        return 0ULL
+    end
+    @unsafe do
+        local region = poolAt(pool).live
+        local at: uint64 = 0ULL
+        if block ~= 0ULL then
+            region = blockAt(block).region
+            at = blockAt(block).next
+        elseif region ~= 0ULL then
+            at = regionAt(region).blocks
+        end
+        while region ~= 0ULL do
+            while at ~= 0ULL do
+                if blockAt(at).traced ~= 0ULL then
+                    return at
+                end
+                at = blockAt(at).next
+            end
+            region = regionAt(region).older
+            if region ~= 0ULL then
+                at = regionAt(region).blocks
+            end
+        end
+    end
+
+    return 0ULL
+end

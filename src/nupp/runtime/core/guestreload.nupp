@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestreload
-
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")

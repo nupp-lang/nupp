@@ -2,7 +2,6 @@
 The element tree `serde.xml.parse` builds on the cursor. Only elements and
 their text are kept; comments, PIs and the DOCTYPE are not.
 ]]
-module serde.xml.internal.tree
 
 local cursors = require("serde.xml.internal.cursor")
 

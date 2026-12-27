@@ -1,5 +1,3 @@
-module jobs
-
 export function identity(value: integer): integer
     return value
 end

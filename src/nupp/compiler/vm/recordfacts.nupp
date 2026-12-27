@@ -1,5 +1,3 @@
-module nupp.compiler.vm.recordfacts
-
 local library = require("nupp.compiler.vm.corelibrary")
 local metatable = require("nupp.internal.metatable")
 const YIELD = library.id("COROUTINE_YIELD")

@@ -89,14 +89,14 @@ local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local total = add(n, 2)
     local part = half(1.0)
     local first, second = both(n)
-    local held = function(): any
+    local function held(): any
         total = total + 1
         return s
     end
     -- A function that holds no number, not even a list's index, keeps today's
     -- instructions. Its constant is the one `requiring` changes, since a string in a
     -- typed function is a KSTR.
-    local untyped = function(): any
+    local function untyped(): any
         return s == "kept"
     end
     nothing(n)

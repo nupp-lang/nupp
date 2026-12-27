@@ -1,5 +1,3 @@
-module nupp.runtime.core.coreintegers
-
 -- Lua integers on the core. Values in the 48-bit range are immediates; any
 -- other int64 is an interned KIND_INTEGER object holding its bits in auxLen,
 -- so every integer has one canonical form and boxed equality is identity.

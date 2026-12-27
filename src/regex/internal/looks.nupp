@@ -7,7 +7,6 @@ A position is the 1-based offset of the byte after it, so 1 is the start
 and `#s + 1` the end. Unicode word boundaries decode the scalars on each
 side; a malformed sequence is no word character.
 ]]
-module regex.internal.looks
 
 const sets = require("regex.internal.sets")
 const unicode = require("regex.internal.unicode")

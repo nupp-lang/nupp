@@ -1,7 +1,6 @@
 @!internal
 
 --[[Behavioral vectors for table-backed fixed-width struct values.]]
-module nupp.tests.providers.structvalue
 
 local suite = {}
 
@@ -65,4 +64,4 @@ function suite.test(provider: any): (boolean, string?)
     return true
 end
 
-export = suite
+return suite

@@ -4,7 +4,6 @@ local cleanup = require("nupp.compiler.vm.functioncleanup")
 local M = {}
 local TARGET = "aarch64-apple-darwin"
 local SOURCE = [[
-module model
 export struct Word
     value: uint64
 end

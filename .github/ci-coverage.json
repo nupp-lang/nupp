@@ -216,6 +216,19 @@
         }
       ]
     },
+    "projects-linux-x64": {
+      "platforms": ["linux"],
+      "selectedBy": "linux-x64",
+      "steps": [
+        {
+          "name": "Build projects on x86-64",
+          "suites": ["bundletest", "projectpathtest"],
+          "guarantees": [
+            "projects build, bundle and use the edition their package names on Linux x64"
+          ]
+        }
+      ]
+    },
     "integration-linux": {
       "comment": [
         "The three integration jobs run one list of steps, written once here and",

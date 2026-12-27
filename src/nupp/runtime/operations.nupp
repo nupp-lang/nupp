@@ -1,0 +1,224 @@
+--[[
+The external operations a program has in flight, for a capture that drains
+them (`nupp.snapshot.capture`).
+
+Only a supervised game keeps this list, so in any other program each call here
+is one test. A game's file operations, HTTP requests and unsent socket bytes
+begin and finish here. The waits tasks are parked in are the scheduler's, which
+asks `waitKind` what each one waits for.
+
+While a capture drains, `hold` parks the task that would start another
+operation. The scheduler installs what parks it, and wakes it once the drain
+is over or in a game restored from the capture.
+]] @!internal
+
+--- What an operation in flight is: a file's or a child process's, a network
+--- request, a network stream's next read, a `nupp.snapshot.atomic` section, or a
+--- wait of a library that says no more.
+export type PendingKind = "file" | "request" | "stream" | "atomic" | "wait"
+
+--- One operation a drain found in flight.
+---
+--- @field operation what it does
+--- @field kind what it is
+--- @field where the file and line that started it, or `""` when unknown
+export type PendingOperation = {
+    operation: string,
+    kind: PendingKind,
+    where: string
+}
+
+--- What a drain left.
+---
+--- @field elapsed how long the drain ran, in milliseconds
+--- @field pending the operations still in flight at the end
+export type Drained = {
+    elapsed: number,
+    pending: {PendingOperation}
+}
+
+local record Entry
+    pending: PendingOperation
+
+    --- Whether it is still in flight, for one that nothing reports finished.
+    live: (function(): boolean)?
+end
+
+local tracked = false
+local drained = false
+local interruptible = false
+local entries: {Entry} = {}
+local holder: (function(): nil)? = nil
+
+-- Each instance loads this module, so each has a table of its own.
+const here: any = {}
+
+--- What stands for the running instance: a table no other instance has. A checkpoint
+--- names this module's functions rather than copies them, so a restored game's code
+--- gets the table of the instance it now runs in. Library code compares it with the one
+--- it kept beside a native token, which means nothing in another instance.
+export function instance(): any
+    return here
+end
+
+--- Starts keeping the list, or stops.
+export function track(on: boolean): nil
+    tracked = on
+end
+
+--- Whether this program keeps the list.
+export function tracking(): boolean
+    return tracked
+end
+
+--- Starts or ends a drain.
+export function drain(on: boolean): nil
+    drained = on
+end
+
+export function draining(): boolean
+    return drained
+end
+
+--- Lets the captures that follow save tasks parked in a network wait, which a
+--- restore fails, or refuses them again.
+export function interrupt(on: boolean): nil
+    interruptible = on
+end
+
+export function interrupting(): boolean
+    return interruptible
+end
+
+--- Installs what parks a task until the drain is over.
+export function install(park: function(): nil): nil
+    holder = park
+end
+
+--- Called before an external operation starts: parks the task while a capture
+--- drains, unless it is inside `nupp.snapshot.atomic`.
+export function hold(): nil
+    if drained and holder ~= nil then
+        (holder as function(): nil)()
+    end
+end
+
+-- What a wait of the standard library is for, by the name it suspends under. A
+-- wait on a tracked operation is "tracked", so one is not reported twice. Any
+-- other name is a wait nothing here knows, which a capture lets finish.
+local function kindOf(operation: string): PendingKind | "tracked"
+    if operation == "nupp.io.net read"
+        or operation == "nupp.io.net accept"
+        or operation == "nupp.io.net receive"
+        or operation == "io.net read"
+    then
+        return "stream"
+    elseif operation == "nupp.io.net connect"
+        or operation == "io.net handshake"
+        or operation == "io.net write"
+        or operation == "io.net flush"
+        or operation == "io.net close"
+        or operation == "HTTP request admission"
+    then
+        return "request"
+    elseif operation == "nupp.io.net write"
+        or operation == "nupp.io.net flush"
+        or operation == "HTTP response headers"
+        or operation == "HTTP response body"
+        or operation == "HTTP upload space"
+    then
+        return "tracked"
+    end
+
+    return "wait"
+end
+
+--- What a task parked in `operation` waits for, or nil when `begin` has the
+--- operation already.
+export function waitKind(operation: string): PendingKind?
+    local kind = kindOf(operation)
+
+    return kind ~= "tracked" and kind as PendingKind or nil
+end
+
+--- What a wait raises in a game restored from a capture that interrupted it.
+export function interrupted(operation: string): string
+    if kindOf(operation) == "stream" then
+        return ("nupp: %s was interrupted by restore"):format(operation)
+    end
+
+    return ("nupp: %s was interrupted by restore, and whether it took effect is unknown"):format(operation)
+end
+
+-- Whether the file `source` names belongs to the standard library.
+local function isLibrary(source: string): boolean
+    local root = source:match("^@(%w+)[/.]") or ""
+    local below = source:match("^@.*src/(%w+)[/.]")
+    if below ~= nil then
+        root = below as string
+    end
+
+    return root == "nupp" or root == "io" or root == "coroutine" or root == "os"
+end
+
+--- Where the program called into the standard library: a file and line, or ""
+--- when nothing says.
+export function origin(): string
+    local level: integer = 2
+    local outermost = ""
+    while true do
+        local info = debug.getinfo(level, "Sl")
+        if info == nil then
+            return outermost
+        end
+        if info.currentline > 0 then
+            outermost = info.short_src .. ":" .. tostring(info.currentline)
+            if not isLibrary(info.source) then
+                return outermost
+            end
+        end
+        level += 1
+    end
+end
+
+--- Adds an operation that just started, answering what `finish` takes: nil
+--- where no list is kept. One with `live` leaves the list once that answers
+--- false.
+export function begin(operation: string, kind: PendingKind, live: (function(): boolean)?): any
+    if not tracked then
+        return nil
+    end
+    local entry = Entry(pending = {operation = operation, kind = kind, where = origin()}, live = live)
+    entries[#entries + 1] = entry
+
+    return entry
+end
+
+--- Takes an operation off the list. One a restore dropped is not on it.
+export function finish(entry: any): nil
+    if entry == nil then
+        return
+    end
+    for index = 1, #entries do
+        if entries[index] == entry then
+            table.remove(entries, index)
+            return
+        end
+    end
+end
+
+--- The operations begun and not finished, oldest first.
+export function list(): {PendingOperation}
+    local pending: {PendingOperation} = {}
+    local kept: {Entry} = {}
+    for _, entry in ipairs(entries) do
+        local live = entry.live
+        if live == nil or live() then
+            kept[#kept + 1] = entry
+            pending[#pending + 1] = entry.pending
+        end
+    end
+    entries = kept
+
+    return pending
+end

@@ -7,7 +7,6 @@ Windows `os.execute` and `io.popen` otherwise hand those commands to cmd.exe,
 even though the runner itself was launched by Git Bash. One shell dialect serves
 the tests, and native paths still reach the Windows programs they start.
 ]]
-module nupp.tools.test.shell
 
 --- A command's output, as `io.popen` answers one.
 export type Pipe = any

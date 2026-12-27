@@ -416,8 +416,6 @@ cases run, so it can require project modules the same way the code under test
 does:
 
 ```nupp:fragment
-module tests.arithmetictest
-
 local fixture = tests.tools.test.fixtures.nuppfixture
 local test = assert
 

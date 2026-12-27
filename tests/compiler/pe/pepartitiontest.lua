@@ -21,8 +21,6 @@ local NAME = "pepartition"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module pepartition
-
 local record Buffer
     count: integer
 end
@@ -115,8 +113,6 @@ end
 function M.theCheckerRefusesAnAssignmentOfTheParts()
     local refusedSource, found = check(
         [[
-module pepartition
-
 local record Part
     count: integer
 end
@@ -132,7 +128,7 @@ end
     )
     local refused = false
     for _, diagnostic in ipairs(found) do
-        refused = refused or diagnostic.code == "NUPP2608" and places.line(diagnostic, refusedSource.source) == 10
+        refused = refused or diagnostic.code == "NUPP2608" and places.line(diagnostic, refusedSource.source) == 8
     end
     test.eq(refused, true, "an assignment of partition's parts checks")
 end

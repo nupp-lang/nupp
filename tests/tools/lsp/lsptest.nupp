@@ -1465,8 +1465,8 @@ function M.languageFeaturesAndCdefTooling(): nil
             "end",
             "local pair: Pair = Pair()",
             "local result = sum(pair, 2)",
-            "local cdef = 1",
-            "local own = cdef",
+            "local from = 1",
+            "local own = from",
             "local type Result = int32",
         },
         "\n"
@@ -1569,7 +1569,7 @@ function M.languageFeaturesAndCdefTooling(): nil
     end
     assert(labels.cAdd, "C function completion")
     assert(labels.Pair, "C struct completion")
-    assert(labels.cdef, "cdef keyword completion")
+    assert(labels["cdef"], "cdef keyword completion")
     assert(labels.const, "const keyword completion")
     assert(not labels.new, "new is no longer a keyword completion")
     assert(labels["continue"], "continue keyword completion")
@@ -2193,7 +2193,8 @@ function M.reportsAMissingRequireGentlyWhileEditing(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
     assert(loader("nupp.compiler.fs").mkdir(projectDir))
-    local modPath = projectDir .. "/mathutil.nupp"
+    assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/lib"))
+    local modPath = projectDir .. "/lib/mathutil.nupp"
     local modFile = assert(io.open(modPath, "wb"))
     modFile:write(
         "local mathutil = {}\n"
@@ -3913,6 +3914,40 @@ function M.documentSymbolsOutlineWhatTheFileDeclares(): nil
     assert(byName["shapes.Point"].range["end"].line == 9, "a declaration's range covers its whole body")
 end
 
+-- `export` and an annotation stand around the declaration they are written on.
+function M.documentSymbolsListExportedDeclarations(): nil
+    local source = table.concat(
+        {
+            "export record Door",
+            "    name: string",
+            "    function close(self)",
+            "    end",
+            "end",
+            "export function open(): nil",
+            "end",
+            "@inline",
+            "export function twice(n: integer): integer",
+            "    return n * 2",
+            "end",
+            "local record Hidden",
+            "    size: integer",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    local parsed = loader("nupp.compiler.syntax.parser").parse(source, "door.nupp")
+    test.eq(#parsed.errors, 0)
+    local names: {string} = {}
+    for _, symbol in ipairs(loader("nupp.tools.lsp.symbols").documentSymbols(parsed, source)) do
+        names[#names + 1] = symbol.name
+        for _, child in ipairs(symbol.children) do
+            names[#names + 1] = symbol.name .. "." .. child.name
+        end
+    end
+    test.deepeq(names, {"Door", "Door.name", "Door.close", "open", "twice", "Hidden", "Hidden.size"})
+end
+
 -- A workspace search finds declarations wherever they are, including files
 -- nobody opened. Functions are what it is most often for, and a module's
 -- functions are rarely exported declarations: a `local function` returned in a
@@ -4381,7 +4416,7 @@ local function codeActionSession(
 end
 
 function M.codeActionConvertsAPlainModuleTable(): nil
-    local source = "module sample\nlocal api = {}\nfunction api.answer(): integer return 42 end\nexport = api\n"
+    local source = "local api = {}\nfunction api.answer(): integer return 42 end\nreturn api\n"
     local actions = codeActionSession(scratchRoot(), "sample.nupp", source, {line = 0, character = 0})
     local action = actionNamed(actions, "Convert module table to direct exports")
     assert(action and action.kind == "refactor.rewrite")
@@ -4436,10 +4471,7 @@ function M.codeActionImportsInlineModulePaths(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/app"))
-    writeFile(
-        projectDir .. "/app/files.nupp",
-        "module app.files\n\nexport function read(path: string): string\n    return path\nend\n"
-    )
+    writeFile(projectDir .. "/app/files.nupp", "export function read(path: string): string\n    return path\nend\n")
     local source = "local first = app.files.read(\"a\")\n\nreturn first .. app.files.read(\"b\")\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
@@ -4520,20 +4552,21 @@ end
 -- carries as trivia.
 function M.codeActionAddsTheMissingRequire(): nil
     local projectDir = tempProject()
+    assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/lib"))
     writeFile(
-        projectDir .. "/mathutil.nupp",
+        projectDir .. "/lib/mathutil.nupp",
         "local mathutil = {}\n"
         .. "function mathutil.double(v: number): number return v * 2 end\n"
         .. "return mathutil\n"
     )
-    local source = "--- Uses the math helpers.\nlocal helper = require(\"mathutil\")\n\n"
+    local source = "--- Uses the math helpers.\nlocal helper = require(\"lib.mathutil\")\n\n"
         .. "local a: number = mathutil.double(21)\nreturn a, helper\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
         "use.nupp",
         source,
         {line = 3, character = 20},
-        "require(\"mathutil\")"
+        "require(\"lib.mathutil\")"
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
 
@@ -4541,7 +4574,7 @@ function M.codeActionAddsTheMissingRequire(): nil
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
     assertContains(
         rewritten,
-        "local helper = require(\"mathutil\")\nlocal mathutil = require(\"mathutil\")",
+        "local helper = require(\"lib.mathutil\")\nlocal mathutil = require(\"lib.mathutil\")",
         "the require joins the ones already there"
     )
     assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")
@@ -4905,7 +4938,8 @@ local function playRecording(recording: any, mode: any): (any, any)
         writeInto(projectDir, name, text)
     end
     local final = recording.states[#recording.states]
-    local uriFor = function(name)
+
+    local function uriFor(name)
         return fileUri(projectDir .. "/" .. name)
     end
 

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.typedvalues
-
 --[[
 The typed forms of today's value instructions
 (nupp.runtime.typed.handlers.value and index), as the lowering writes them in a

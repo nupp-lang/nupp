@@ -1,5 +1,3 @@
-module nupp.core.catalogenvironment
-
 -- os.getenv through the bridge's environment import: a set variable, an
 -- unset one, a value past the first 256-byte copy, and a scale read the way
 -- the bench workloads read BENCH_SCALE.

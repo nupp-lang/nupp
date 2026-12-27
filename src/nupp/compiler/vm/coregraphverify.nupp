@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphverify
-
 local graph = require("nupp.compiler.vm.graph")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local schema = require("nupp.compiler.vm.coregraphschema")
@@ -700,10 +698,11 @@ export function resultKind(g: any, signature: any, output: any): string
         end
     end
 
-    -- A graph with no return never returns (it only raises): its checked
-    -- result holds of every return it has.
-    if returned == nil and signature.kind ~= "initializer" then
-        returned = signature.result
+    -- A graph with no return never returns (it loops or raises), so its
+    -- checked result holds of every return it has. A module has no checked
+    -- result, and answers nil as one with no `return` does.
+    if returned == nil then
+        returned = signature.kind == "initializer" and "nil" or signature.result
     end
 
     return need(returned, "missing scalar return")

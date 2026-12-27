@@ -1,5 +1,3 @@
-module example.smithyxml
-
 local core = require("serde")
 local smithy = require("example.smithy")
 local xml = require("example.xmlcodec")

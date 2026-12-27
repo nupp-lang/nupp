@@ -2,7 +2,6 @@
 The clients of the sharing pilot's server, and the one-shot answer they
 are held to. tests/helpers/sharedserver.nupp is the server.
 ]]
-module tests.helpers.sharedclient
 
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")

@@ -5,7 +5,6 @@ Wall clock is what was waited for, and work is what was spent, added up over the
 workers. The distance between them is the parallelism achieved, and a phase's
 busiest worker is the floor that no more workers move.
 ]]
-module nupp.tools.test.timingreport
 
 const console = require("nupp.tools.test.console")
 const {type Over} = require("nupp.tools.test.budgets")

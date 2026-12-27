@@ -5,7 +5,6 @@ What the regex parser's pieces share: its limits and flags, the cursor over
 the pattern with the arena it fills, and the helpers that read bytes, add
 nodes and refuse a pattern with the span at fault.
 ]]
-module regex.internal.scanner
 
 const sets = require("regex.internal.sets")
 const unicode = require("regex.internal.unicode")

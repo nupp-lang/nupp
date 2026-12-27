@@ -80,7 +80,6 @@ function M.genericApplicationsKeepDistinctDeclaredEffects(): nil
         env,
         ROOT .. "/nominal-effect-publication.nupp",
         [[
-module nominal.effect.publication
 export record Box<T>
     value: T
 end

@@ -3,7 +3,6 @@ The test runner as a program of its own: build.targets.testRunner, and the guest
 the native core's delivery path runs. `nupp test` runs the same runner in the
 compiler (nupp.tools.cli.testrunner).
 ]]
-module nupp.tools.test.main
 
 const byteapi = require("bytes")
 const runner = require("nupp.tools.test.runner")

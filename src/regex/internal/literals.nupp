@@ -15,7 +15,6 @@ are followed without reading, and a `TRANS` state reads one byte.
 `prefixes` and `firstbytes` follow a `LOOK` as though it held, which can
 only add candidates the program then refuses.
 ]]
-module regex.internal.literals
 
 const {type Program} = require("regex.internal.program")
 const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")

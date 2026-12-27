@@ -1,0 +1,39 @@
+local routes = require("routes")
+
+const PLACES = 26
+
+-- A town whose roads and tolls are always the same.
+local roads: routes.Roads = {}
+local names: {string} = {}
+for index = 1, PLACES do
+    names[index] = string.char(96 + index)
+end
+local seed: integer = 17
+
+local function draw(limit: integer): integer
+    seed = (seed * 1103515245 + 12345) % 2147483648
+
+    return seed // 65536 % limit + 1
+end
+
+for _, name in ipairs(names) do
+    local leaving: {[string]: number} = {}
+    for _ = 1, 4 do
+        leaving[names[draw(PLACES)]] = draw(60) * 1.0
+    end
+    roads[name] = leaving
+end
+
+for _, from in ipairs(names) do
+    for _, to in ipairs(names) do
+        local cost = routes.cheapest(roads, from, to)
+        for via, toll in pairs(roads[from] or {}) do
+            local rest = routes.cheapest(roads, via, to)
+            assert(
+                rest == nil or cost ~= nil and cost <= toll + rest,
+                from .. " to " .. to .. " is cheaper by way of " .. via
+            )
+        end
+    end
+    print("planned from " .. from)
+end

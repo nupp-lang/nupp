@@ -1,5 +1,3 @@
-module tests.helpers.crossproject
-
 local loader: any = require
 local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert

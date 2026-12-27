@@ -6,11 +6,29 @@
 local test = require("assert")
 local chunkfiles = require("nupp.runtime.chunkfiles")
 local fs = require("nupp.compiler.fs")
+local corechunk = require("nupp.compiler.vm.corechunk")
+local scratchdir = require("tests.helpers.scratchdir")
 local withVariables = require("tests.helpers.variables").with
 
 local M = {}
 
-local TEXT = "module nupp.example\nexport function one(): integer return 1 end\n"
+-- The runner has this process check module instances in the project
+-- (`useEnvironment`), which keeps nothing. This suite checks them as a fresh
+-- process does, and puts the project back after. Once for the suite: every
+-- switch drops the checking session, and a new one holds almost 2 GB.
+local project = nil
+
+function M.beforeAll()
+    project = corechunk.environmentInUse()
+    corechunk.useEnvironment(nil)
+end
+
+function M.afterAll()
+    corechunk.useEnvironment(project)
+    collectgarbage()
+end
+
+local TEXT = "export function one(): integer return 1 end\n"
 
 local function entry(text, relative)
     return chunkfiles.moduleEntry(
@@ -54,15 +72,40 @@ function M.theDirectoryIsTheCheckoutsUnlessNamedOrTurnedOff()
     end)
 end
 
+-- A file that finds its neighbors by the name it was loaded under gets the name of
+-- this load, not that of an earlier one kept for the same file.
+function M.aFileLoadedByTwoPathsKeepsAChunkForEach()
+    local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+    local relative = "build/chunknames-" .. fs.stagingSuffix()
+    local absolute = root .. "/" .. relative
+    fs.mkdir(absolute .. "/cache")
+    assert(fs.writeFile(absolute .. "/named.lua", 'return debug.getinfo(1, "S").source\n'))
+    withVariables({[chunkfiles.CACHE_VARIABLE] = absolute .. "/cache", [chunkfiles.VARIABLE] = false}, function()
+        for _ = 1, 2 do
+            test.eq(dofile(relative .. "/named.lua"), "@" .. relative .. "/named.lua")
+            test.eq(dofile(absolute .. "/named.lua"), "@" .. absolute .. "/named.lua")
+        end
+        local text = 'return debug.getinfo(1, "S").source'
+        for _, name in ipairs({"@first.lua", "@second.lua", "@first.lua"}) do
+            test.eq(assert(load(text, name))(), name)
+        end
+        local kept = 0
+        for _ in fs.children(absolute .. "/cache") do
+            kept = kept + 1
+        end
+        test.eq(kept, 4, "one chunk for each name")
+    end)
+    scratchdir.remove(absolute)
+end
+
 -- A module of the checkout's own that the core compiles as an instance.
 local MODULE = "src/nupp/runtime/chunkfiles.nupp"
 
 -- Compiles MODULE's `text` through the core chunk compiler, keeps it in a fresh
 -- directory and calls `body` with what it needs to ask for it again.
 local function keptFixture(body, facts, fixture)
-    local ok, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
     local root = os.getenv("NUPP_COMPILER_ROOT")
-    if not ok or root == nil or rawget(_G, "__nupp_load_image") ~= nil then
+    if root == nil or rawget(_G, "__nupp_load_image") ~= nil then
         test.suite.skip("needs the core and its chunk compiler")
     end
     if require("nupp.compiler.project.fingerprint").coreCompilerIdentity() == nil then
@@ -73,14 +116,6 @@ local function keptFixture(body, facts, fixture)
     assert(fs.mkdir(directory))
     local home = directory .. "/home"
     assert(fs.mkdir(home))
-    -- A shared-lane process that ran a Nupp suite checks module instances in that
-    -- suite's project (`useEnvironment`), which keeps nothing; this checks them
-    -- as a fresh process does, and puts the project back after.
-    local project = corechunk.checksInProject()
-    local previous = corechunk.environmentInUse()
-    if project then
-        corechunk.useEnvironment(nil)
-    end
     local variables = {NUPP_CACHE_HOME = home}
     local factsPath
     if facts then
@@ -108,12 +143,9 @@ local function keptFixture(body, facts, fixture)
         assert(fs.writeFile(directory .. "/chunks/" .. edges.contentDigest(path) .. "-stale.buf", "old"))
         corechunk.keepModule(directory, path, key, text, chunk)
         local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk, factsPath, display)
-        if project then
-            corechunk.useEnvironment(previous)
-        end
         assert(ran, problem)
     end)
-    require("tests.helpers.scratchdir").remove(directory)
+    scratchdir.remove(directory)
 end
 
 function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()
@@ -126,6 +158,26 @@ function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()
     test.eq(#record.reads, 1)
     session.importModules({producer = {workspacePath = "producer.nupp"}})
     test.eq(edges.recordOf(session, "consumer.nupp", "source", reads), nil)
+end
+
+-- A released compiler is a package's generation. Unnamed there, it matched none of its
+-- own caches, and every command it ran started cold.
+function M.aCompilerIsNamedByTheDirectoryItIsKeptIn()
+    local identity = require("nupp.compiler.project.fingerprint").coreCompilerIdentity
+    local generation = ("0a"):rep(32)
+    for _, directory in ipairs({"/p/.nupp/core-cli/", "/home/core-seed/"}) do
+        withVariables({NUPP_CORE_COMPILER = directory .. generation .. "/compiler.bundle"}, function()
+            test.eq(identity(), "core\0" .. generation)
+        end)
+    end
+    -- As the packager names one.
+    local package = require("nupp.compiler.hash").digest("a package")
+    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/nupp.core/" .. package .. "/nupp.bundle"}, function()
+        test.eq(identity(), "core\0" .. package, "a packaged compiler")
+    end)
+    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/build/nupp.bundle"}, function()
+        test.eq(identity(), nil, "a bundle no digest names")
+    end)
 end
 
 function M.aKeptChunkAnswersWhileItsRecordHolds()
@@ -205,6 +257,8 @@ function M.aChunkMissesOnceALibraryResolvesElsewhere()
         local function afresh()
             corechunk.useEnvironment({})
             corechunk.useEnvironment(nil)
+            -- Two sessions at once would double what this suite holds.
+            collectgarbage()
         end
 
         withVariables({NUPP_CRC_LIBRARY = path}, function()
@@ -253,8 +307,6 @@ function M.aModuleChunkTracksFactsReplacedAtTheSamePath()
     end
     local codec = require("nupp.compiler.project.nativeplaincodec")
     local fixture = [[
-module nupp.cachefixture
-
 export function choose(key: any, left: any, right: any): any
     local values: {any} = {left, right}
     return values[key]

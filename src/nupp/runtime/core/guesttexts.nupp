@@ -1,5 +1,3 @@
-module nupp.runtime.core.guesttexts
-
 -- The core library's errors, built from its texts (librarytexts), Lua 5.5's
 -- own.
 const native = require("nupp.runtime.vm.intrinsics")

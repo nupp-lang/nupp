@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphextent
-
 -- What an executable's functions admit together: how many instructions they
 -- hold, the calls among them, the instances their modules create and how deep their
 -- frames nest.

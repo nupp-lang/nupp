@@ -100,7 +100,7 @@ function M.checkedGlobalAndRequireShareOneFunction(): nil
     test.eq(program.run(parsed, "warning-identity"), true)
 
     local shadowed: any = parser.parse(
-        "local warn = function(message: string): string return message end\nreturn warn(\"local\")",
+        "local function warn(message: string): string return message end\nreturn warn(\"local\")",
         "warning-shadow.nupp"
     )
     test.eq(#checker.check(shadowed, "warning-shadow.nupp", env), 0)

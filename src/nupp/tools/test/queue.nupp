@@ -9,7 +9,6 @@ has finished the last, so a wrong estimate costs its difference and no more.
 A piece is a suite's name, or `name#index/count` for one slice of a suite too
 heavy to be left whole.
 ]]
-module nupp.tools.test.queue
 
 const fs = require("nupp.compiler.fs")
 const host = require("nupp.tools.test.host")

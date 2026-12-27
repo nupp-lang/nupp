@@ -4,7 +4,6 @@ stencil objects have (nupp.core.stencils.elf), encoded for its machine. A
 value a hole cannot hold is refused, so a function whose code outgrows a
 branch's reach stays in the interpreter.
 ]]
-module nupp.core.stitch.patch
 
 const {type Hole} = require("nupp.core.stencils.elf")
 

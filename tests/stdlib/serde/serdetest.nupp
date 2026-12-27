@@ -161,7 +161,7 @@ local record Policies
     @debug(redact = true)
     secretCallback: function(): nil
 end
-local noop = function(): nil end
+local function noop(): nil end
 return (Policies(shown = "yes", callback = noop, secretCallback = noop)):debug()
 ]=]
     )

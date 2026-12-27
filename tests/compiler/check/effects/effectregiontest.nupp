@@ -247,7 +247,7 @@ function M.rangeProofsDoNotEnterNestedFunctions(): nil
                 "const values = span.fromcarray(storage, 2)",
                 "const rows = indexed.range(1, 2, values)",
                 "for i = rows.first, rows.last do",
-                "   local callback = function(): nil",
+                "   local function callback(): nil",
                 "      @noraise do local value = values[i] end",
                 "   end",
                 "end",

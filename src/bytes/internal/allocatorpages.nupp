@@ -1,5 +1,3 @@
-module bytes.internal.allocatorpages
-
 local {type Block} = require("bytes.internal.allocatorcontract")
 local span = require("bytes.span")
 local closeWriter = span.destroywritespan as @nosuspend function(takes writer: span.Writable<uint8>): nil

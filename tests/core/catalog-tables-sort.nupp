@@ -1,5 +1,3 @@
-module nupp.core.catalogtablessort
-
 -- table.sort by `<` and by a comparator, over integers, floats and strings.
 -- Strings order byte by byte under `<` and `<=` too.
 local nums: {integer} = {5, 3, 9, 1, 7, 2, 8, 6, 4, 10, 0}

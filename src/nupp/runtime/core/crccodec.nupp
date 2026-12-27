@@ -9,7 +9,6 @@ Algorithm ids: 1 CRC-32/ISO-HDLC, 2 CRC-32/iSCSI, 3 CRC-64/ECMA-182 and
 4 CRC-64/NVME. A state is the raw register, and every update also answers the
 checksum of everything so far without consuming the register.
 ]]
-module nupp.runtime.core.crccodec
 
 const span = require("bytes.span")
 

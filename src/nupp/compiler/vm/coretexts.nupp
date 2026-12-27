@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coretexts
-
 -- The texts the core's library errors are built from, Lua 5.5's own, defined
 -- once with the id the runtime names each by. Library function names
 -- (NAME_) and the other texts (TEXT_) share one space. nupp.core.librarytextsgen

@@ -7,7 +7,6 @@ function` binds in the current scope, while `function m.f` and `function R:m`
 attach to whatever they qualify, which is what makes them a module member or a
 method.
 ]]
-module nupp.compiler.check.functions
 
 local T = require("nupp.compiler.types")
 local borrowResults = require("nupp.compiler.check.borrowresults")
@@ -18,6 +17,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local apiidentity = require("nupp.compiler.apiidentity")
 local state = require("nupp.compiler.check.state")
 local comptimeFunction = require("nupp.compiler.check.comptimefunction")
+local membersoutside = require("nupp.compiler.check.membersoutside")
 local preferComptime = require("nupp.compiler.check.prefercomptime")
 local S = require("nupp.compiler.check.syntaxreads")
 
@@ -41,6 +41,17 @@ local function publishMutationSummary(entry: any, body: any): nil
     if entry.definition then
         mutationSummary(entry.definition, body)
     end
+end
+
+--- Whether a function body leaves a parameter or its results without a written type.
+local function leavesTypesUnwritten(view: View, body: any): boolean
+    for _, parameter in ipairs(S.field(view, body, "params") or {}) do
+        if S.field(view, parameter, "name") and not S.field(view, parameter, "type") and not parameter.vararg then
+            return true
+        end
+    end
+
+    return not S.field(view, body, "rets") and not S.field(view, body, "returnPack")
 end
 
 --- A type, as types builds them.
@@ -741,6 +752,8 @@ export function install(c: state.Checker): state.StatHandlers
                 or kind == "shortfn"
                 or kind == "localFuncStmt"
                 or kind == "funcStmt"
+                or kind == "inlineMethod"
+                or kind == "constructorDecl"
             for _, child in ipairs(S.items(view, node)) do
                 if not cst.isToken(child) then
                     walk(child, node, inner)
@@ -792,6 +805,8 @@ export function install(c: state.Checker): state.StatHandlers
                 or kind == "shortfn"
                 or kind == "localFuncStmt"
                 or kind == "funcStmt"
+                or kind == "inlineMethod"
+                or kind == "constructorDecl"
             for _, child in ipairs(S.items(view, node)) do
                 walk(child, inner)
             end
@@ -1630,8 +1645,10 @@ export function install(c: state.Checker): state.StatHandlers
             resource, root = selfType, "self"
         else
             for j, p in ipairs(S.field(view, body, "params") or {}) do
-                if S.field(view, p, "name") and paramModes[j] == "takes" then
-                    resource, root = params[j], S.field(view, p, "name").text
+                -- A bare `self` stands in the source and not in the function's type.
+                local position = j - (explicitSelf and 1 or 0)
+                if p ~= explicitSelf and S.field(view, p, "name") and paramModes[position] == "takes" then
+                    resource, root = params[position], S.field(view, p, "name").text
                     break
                 end
             end
@@ -2529,6 +2546,11 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         stat.ownerNominal = owner
+        if owner and memberTok then
+            membersoutside.refuseStranger(c, stat, owner, memberTok)
+        elseif ownerKey and memberTok then
+            membersoutside.refuseImported(c, stat, ownerKey, memberTok)
+        end
         if S.field(view, fname, "method") then
             -- The receiver is one of the owner's values, which for a generic owner
             -- is the declaration applied to its own binders; a call binds them from
@@ -2612,6 +2634,7 @@ export function install(c: state.Checker): state.StatHandlers
         if not S.field(view, fname, "method") and ownerKey == c.moduleLocal and memberTok then
             c.moduleFields[memberTok.text] = ft
             c.moduleFieldTokens[memberTok.text] = memberTok
+            c.moduleFieldsUnwritten[memberTok.text] = leavesTypesUnwritten(view, body)
             c.moduleFieldDefs[memberTok.text] = memberDefinition
             c.moduleExports.valueDefs[memberTok.text] = memberDefinition
             -- The body, so that boundary finalization can ask this declaration's own
@@ -2759,6 +2782,18 @@ export function install(c: state.Checker): state.StatHandlers
             local checkedBody: any = body
             publishMutationSummary(functionEntry, checkedBody)
         end
+    end
+
+    -- A function written outside its type's block. The type's declaration has read its
+    -- signature.
+    handlers.inlineMethod = function(stat: any): nil
+        membersoutside.check(c, stat)
+        if stat.name and stat.name.definition then
+            mutationSummary(stat.name.definition, stat.body)
+        end
+    end
+    handlers.constructorDecl = function(stat: any): nil
+        membersoutside.check(c, stat)
     end
 
     handlers.funcStmt = function(stat: cst.FuncStmt)

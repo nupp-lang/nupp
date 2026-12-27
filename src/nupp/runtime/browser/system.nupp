@@ -6,9 +6,8 @@ pointers. The parallelism query suspends through the browser response protocol
 and returns the host's estimate, an integer of at least one: the application's
 worker lane count where it has a pool, and the browser's core estimate otherwise. No worker
 pool is opened. The public system facade retains this query and these values at
-module load.
+
 ]]
-module nupp.runtime.browser.system
 
 const response = require("nupp.runtime.browser.response")
 

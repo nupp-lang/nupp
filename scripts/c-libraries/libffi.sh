@@ -57,6 +57,8 @@ elif [ "$TARGET" = x86_64-pc-windows-msvc ]; then
     ' libffi-msvc "$staged/build" "$source" "$install" "$msvc_bin" "$JOBS" \
         "$INCLUDE" "$LIB" "${LIBPATH:-}" "${CPPFLAGS:-}" "${CFLAGS:-}" "${LDFLAGS:-}" >&2
 else
+    # Configure's own default flags, which naming CFLAGS would replace.
+    if [ -n "$floor" ]; then CFLAGS="${CFLAGS:--g -O2} $floor"; export CFLAGS; fi
     (cd "$staged/build"; "$source/configure" --prefix="$install" --libdir="$install/lib" \
         --disable-static --enable-shared --disable-docs CC="$CC" >&2)
     make -C "$staged/build" -j "$JOBS" >&2

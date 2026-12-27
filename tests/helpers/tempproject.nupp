@@ -2,7 +2,6 @@
 Build fixtures in process. A project can contain many files in one
 directory, so even a single shell command per file adds up on Windows.
 ]]
-module tests.helpers.tempproject
 
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")

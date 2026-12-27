@@ -122,9 +122,11 @@ function M.expandsInsideClosures(): nil
     local base: integer = tonumber("5") as integer
     local grow = |n: integer| -> square(n) + base
     test.eq(grow(2), 9)
-    local bump = function(): integer
+
+    local function bump(): integer
         return record(base)
     end
+
     writes = 1
     test.eq(bump(), 6)
     test.eq(bump(), 11)
@@ -208,7 +210,7 @@ function M.anErrorNamesTheLineInTheBody(): nil
         return checked("x")
     end)
     test.eq(ok, false)
-    test.eq(tostring(problem):match(":(%d+): not a number"), "200")
+    test.eq(tostring(problem):match(":(%d+): not a number"), "202")
 end
 
 local closed: integer = 0

@@ -9,7 +9,6 @@ distinct answer of its runs: a line `runs KEY,KEY`, or `long KEY,KEY` for
 runs that ended only within the longer budget, and the lines of the answer,
 or the one line `unended` for runs that reach no end.
 ]]
-module tests.helpers.unitanswers
 
 local loader: any = require
 local bytes: any = loader("bytes")

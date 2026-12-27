@@ -6,7 +6,6 @@ The lock is a file created exclusively rather than a directory whose existence i
 checked. Making a directory is deliberately idempotent on every provider, so it
 cannot say which worker won.
 ]]
-module nupp.tools.test.fixtures
 
 const files = require("io.internal.files")
 const fingerprint = require("nupp.compiler.project.fingerprint")

@@ -3,7 +3,6 @@ Reads the report a worker process leaves in a file of its own. Nothing a suite
 prints can be taken for a report, and one that is not whole is a failure rather
 than fewer tests.
 ]]
-module nupp.tools.test.workerreport
 
 const json = require("nupp.tools.test.json")
 const {REPORT_SCHEMA_VERSION} = require("nupp.tools.test.options")

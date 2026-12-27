@@ -15,7 +15,6 @@ asks, through the core expression the checked node became.
 The allocation-elimination graph passes run on the result in the profile's
 finish (allocation elimination, Decision 3).
 ]]
-module nupp.compiler.pe.guest
 
 local builder = require("nupp.compiler.pe.builder")
 local cst = require("nupp.compiler.syntax.cst")

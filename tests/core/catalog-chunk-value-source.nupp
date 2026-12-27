@@ -1,5 +1,3 @@
-module nupp.core.catalogchunkvaluesource
-
 const hostcalls = require("nupp.runtime.hostcalls")
 
 local function number(value: integer): integer
@@ -18,7 +16,7 @@ local function argument(position: any): nil
     hostcalls.argerror(position, "probe", "detail", 0)
 end
 
-export const result = function(operation: integer, value: any, ...: any): any
+export function result(operation: integer, value: any, ...: any): any
     if operation == 1 then
         argument(value)
     elseif operation == 2 then

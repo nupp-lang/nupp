@@ -48,6 +48,12 @@ function M.test_x64_sse2_encoding_and_packet_preservation()
 
     test.eq(x64.loadVector(9, 12, 0), "\xf3\x45\x0f\x6f\x0c\x24", "movdqu xmm9, [r12]")
     test.eq(x64.loadVector(9, 10, 127, 12), "\xf3\x47\x0f\x6f\x4c\x22\x7f", "movdqu with an extended index")
+    test.eq(x64.storeVector(9, 12, 0), "\xf3\x45\x0f\x7f\x0c\x24", "movdqu [r12], xmm9")
+    test.eq(x64.storeVector(9, 12, 127, 10), "\xf3\x47\x0f\x7f\x4c\x14\x7f", "movdqu to an extended index")
+    test.eq(x64.combineVector("\xfb", 1, 12), "\x66\x41\x0f\xfb\xcc", "psubq xmm1, xmm12")
+    test.eq(x64.combineVector("\x59", 8, 2), "\x66\x44\x0f\x59\xc2", "mulpd xmm8, xmm2")
+    test.eq(x64.copyVector(9, 10), "\x45\x0f\x28\xca", "movaps xmm9, xmm10")
+    test.eq(x64.joinLanes(9, 10), "\x66\x45\x0f\x14\xca", "unpcklpd xmm9, xmm10")
     test.eq(x64.zeroVector(9), "\x66\x45\x0f\xef\xc9", "pxor xmm9, xmm9")
     test.eq(x64.addI64x2(9, 10), "\x66\x45\x0f\xd4\xca", "paddq xmm9, xmm10")
     test.eq(
@@ -134,7 +140,7 @@ block2:
         local emitted = selector.run(f, true)
         local hasCompare = false
         for reg = 0, 15 do
-            hasCompare = hasCompare or emitted.bytes:find(x64.integerImmediate(reg, 7, 0), 1, true) ~= nil
+            hasCompare = hasCompare or emitted.bytes:find(x64.registers(64, "\x85", reg, reg), 1, true) ~= nil
         end
         test.eq(hasCompare, predicate == "slt", "signed comparison needs more than ZF")
     end

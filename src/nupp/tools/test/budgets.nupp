@@ -1,7 +1,6 @@
 --[[
 Holds a run's suites to the time budgets in tests/budgets.nupp.
 ]]
-module nupp.tools.test.budgets
 
 const fs = require("nupp.compiler.fs")
 const lanes = require("nupp.tools.test.lanes")

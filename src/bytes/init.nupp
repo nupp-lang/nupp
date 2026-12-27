@@ -71,7 +71,6 @@ raw DEFLATE has no checksum at all. Trailing bytes are rejected in every case.
 
 The `deflateraw` options key configures the `deflate-raw` format.
 ]]
-module bytes
 
 const {type Buffer as StorageBuffer, type BufferWriteLease as WriteLease} = require("nupp.io.internal.bytes")
 local metatable = require("nupp.internal.metatable")

@@ -6,7 +6,6 @@ Longest first into the emptiest bin, the usual makespan heuristic. Ties go to
 the lower bin, and items of equal cost go in name order, so every caller that
 deals the same items gets the same bins.
 ]]
-module nupp.tools.test.deal
 
 --- Something to deal, and what it is expected to take.
 export type Item = {

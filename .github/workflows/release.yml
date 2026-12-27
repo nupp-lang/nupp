@@ -67,6 +67,12 @@ jobs:
         shell: bash
         run: ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds"
 
+      # An older glibc than the runner's, and no ICU.
+      - name: Run the Linux seed on Amazon Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash .github/scripts/check-linux-seed.sh release/seeds/nupp-core-seed-*.tar.gz
+
       - name: Upload the verified core seed
         uses: actions/upload-artifact@v4
         with:
@@ -118,6 +124,10 @@ jobs:
         run: |
           set -euo pipefail
           ./bin/nupp build --target dist
+          # The library's interfaces, checked once here rather than by every first
+          # command. Windows starts no launcher to name the compiler it runs, which
+          # both writing and reading the file need.
+          [ "$RUNNER_OS" = Windows ] || build/dist/nupp __library-interfaces
           executable=nupp
           [ "$RUNNER_OS" = Windows ] && executable=nupp.exe
           package="release/package-$PLATFORM"
@@ -192,7 +202,6 @@ jobs:
             mkdir -p smoke/src
             cd smoke
             cat > src/main.nupp <<'PROGRAM'
-          module main
           local snapshot = require("nupp.snapshot")
           print(snapshot.loadData(snapshot.saveData({answer = 42})).answer)
           PROGRAM
@@ -281,6 +290,12 @@ jobs:
       - name: Verify the native fixpoint and package the seed
         shell: bash
         run: ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds"
+
+      # An older glibc than the runner's, and no ICU.
+      - name: Run the Linux seed on Amazon Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash .github/scripts/check-linux-seed.sh release/seeds/nupp-core-seed-*.tar.gz
 
       - name: Upload the verified core seed
         uses: actions/upload-artifact@v4

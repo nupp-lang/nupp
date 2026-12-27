@@ -16,8 +16,6 @@ local M = {}
 -- tasks checkpoint or yield, while the worker threads interleave as the OS
 -- runs them. A failure names its seed.
 local STRESS_JOBS = [==[
-module nupp.internal.stressjobs
-
 local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 
 -- The next step of a worker's own seeded sequence: workers share no
@@ -102,8 +100,6 @@ end
 ]==]
 
 local STRESS_APP = [==[
-module nupp.internal.stressapp
-
 local jobs = require("nupp.internal.stressjobs")
 local channels = require("nupp.runtime.provider.channels") as any
 local provider = require("nupp.runtime.workersprovider").provider as any
@@ -425,7 +421,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/channelapp.nupp"
         ] = [[
-module nupp.internal.channelapp
 local channels = require("nupp.runtime.provider.channels") as any
 local storage = require("nupp.runtime.provider.workers") as any
 local tasks = require("coroutine")

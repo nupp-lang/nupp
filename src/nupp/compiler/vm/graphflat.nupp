@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphflat
-
 --[[
 The graph tier 2 builds and optimizes: closed blocks as
 nupp.compiler.vm.graph's, kept in flat arrays. A value, an instruction, a
@@ -128,6 +126,7 @@ const EFFECTS: {
     FrameSlotRead = "read",
     FrameVarargRead = "read",
     NativeStore = "write",
+    NativeVStore = "write",
     FrameSlotWrite = "write",
     FrameStatus = "call",
     FrameRecover = "call",
@@ -186,6 +185,9 @@ export const RESUMED = 6
 
 -- The room a run of parameters or arguments starts with once it moves.
 const FIRST_ROOM = 4
+
+--- The bytes of a vector.
+export const VECTOR_BYTES = 16
 
 --- The class of exact kind `kind`, or nil when there is no such kind.
 export function classOf(kind: string): string?

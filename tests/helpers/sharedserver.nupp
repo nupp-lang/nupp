@@ -39,7 +39,6 @@ The socket and every byte through it go through the network provider's
 readiness probes, which never block, so long work can read cancellations
 and edits at the points it offers (`Host.pump`) without a second thread.
 ]]
-module tests.helpers.sharedserver
 
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")

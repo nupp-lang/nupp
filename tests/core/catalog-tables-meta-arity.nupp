@@ -1,5 +1,3 @@
-module nupp.core.catalogtablesmetaarity
-
 -- A metamethod is called as any function is: parameters past its arguments
 -- are nil, and a variadic one packs them.
 local function counted(...: any): integer

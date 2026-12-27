@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesretry
-
 -- A module whose body raised is not loaded, as Lua 5.5 leaves it: the next
 -- require runs its body again, and only a body that finished is kept.
 const tally = require("nupp.core.catalogmodulestally")

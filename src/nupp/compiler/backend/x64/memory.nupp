@@ -1,5 +1,3 @@
-module nupp.compiler.backend.x64.memory
-
 -- Loads and stores, and the vector operations.
 
 const ir = require("nupp.compiler.backend.ir")
@@ -8,7 +6,7 @@ const scalar = require("nupp.compiler.backend.x64.scalar")
 const target = require("nupp.compiler.backend.x64.target")
 const state = require("nupp.compiler.backend.x64.state")
 
-const RDX = target.RDX
+const RAX = target.RAX
 const FPTMP = target.FLOAT_COPY
 const FPTMP2 = target.FLOAT_SCRATCH
 const SIGNED_DWORD_LIMIT = 1 << 31
@@ -20,35 +18,109 @@ const OP_VLOAD: 55 = ir.OP_VLOAD as 55
 const OP_VSPLAT: 56 = ir.OP_VSPLAT as 56
 const OP_VBIN: 57 = ir.OP_VBIN as 57
 const OP_VREDUCE: 58 = ir.OP_VREDUCE as 58
+const OP_VSTORE: 59 = ir.OP_VSTORE as 59
+const OP_VPAIR: 60 = ir.OP_VPAIR as 60
+
+-- The SSE2 opcode of each lane operator, by shape.
+const LANE_OPCODES: {
+    [integer]: {[integer]: string}
+} = {
+    [
+        ir.SHAPE_I64X2
+    ] = {
+        [ir.VECTOR_ADD] = "\xd4",
+        [ir.VECTOR_SUB] = "\xfb",
+        [ir.VECTOR_AND] = "\xdb",
+        [ir.VECTOR_OR] = "\xeb",
+        [ir.VECTOR_XOR] = "\xef"
+    },
+    [
+        ir.SHAPE_F64X2
+    ] = {[ir.VECTOR_ADD] = "\x58", [ir.VECTOR_SUB] = "\x5c", [ir.VECTOR_MUL] = "\x59", [ir.VECTOR_DIV] = "\x5e"}
+}
 
 local function vectorDestination(s: state.State, result: integer): integer
-    local a = s.a
-    local location = a.location[result]
+    local location = s.a.location[result]
+
     return location > 0 and target.register(location) or FPTMP
 end
 
 local function vectorLoad(s: state.State, dst: integer, base: integer, offset: integer, index: integer?): nil
     if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
-        assert(index == nil and base ~= RDX, "x64: large vector address s.uses its displacement register")
-        state.emit(s, encoding.moveImmediate(RDX, offset))
-        state.emit(s, encoding.loadVector(dst, base, 0, RDX))
+        assert(index == nil and base ~= RAX, "x64: large vector address uses its displacement register")
+        state.emit(s, encoding.loadImmediate(RAX, offset))
+        state.emit(s, encoding.loadVector(dst, base, 0, RAX))
     else
         state.emit(s, encoding.loadVector(dst, base, offset, index))
     end
+end
+
+local function vectorStore(s: state.State, src: integer, base: integer, offset: integer): nil
+    if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
+        assert(base ~= RAX, "x64: large vector address uses its displacement register")
+        state.emit(s, encoding.loadImmediate(RAX, offset))
+        state.emit(s, encoding.storeVector(src, base, 0, RAX))
+    else
+        state.emit(s, encoding.storeVector(src, base, offset))
+    end
+end
+
+local function copyVector(s: state.State, dst: integer, src: integer): nil
+    if dst ~= src then
+        state.emit(s, encoding.copyVector(dst, src))
+    end
+end
+
+-- Combines `x` and `y` into `dst` in that order: which NaN a float operation
+-- gives depends on it.
+local function combine(s: state.State, opcode: string, dst: integer, x: integer, y: integer): nil
+    if dst == y and x ~= y then
+        copyVector(s, FPTMP2, y)
+        y = FPTMP2
+    end
+    copyVector(s, dst, x)
+    state.emit(s, encoding.combineVector(opcode, dst, y))
+end
+
+-- Makes `dst` of scalars `low` and `high`, in registers of the bank `shape`'s
+-- lanes are held in.
+local function pair(s: state.State, shape: integer, dst: integer, low: integer, high: integer): nil
+    local upper = low == high and dst or FPTMP2
+    if shape == ir.SHAPE_I64X2 then
+        scalar.fromBits(s.b, dst, low, 64)
+        if low ~= high then
+            scalar.fromBits(s.b, FPTMP2, high, 64)
+        end
+    else
+        if dst == high and low ~= high then
+            copyVector(s, FPTMP2, high)
+        elseif low ~= high then
+            upper = high
+        end
+        copyVector(s, dst, low)
+    end
+    state.emit(s, encoding.joinLanes(dst, upper))
 end
 
 --- Selects a scalar load or store.
 export function access(s: state.State, i: state.Instruction): nil
     local b = s.b
     local op, aux, kind, imm, srcKind, x = i.op, i.aux, i.kind, i.imm, i.srcKind, i.x
-    local y, dst = i.y, i.dst
+    local y, dst, immediate, address = i.y, i.dst, i.immediate, i.address
+    local offset = address ~= nil and address.offset or imm
+    local index = address ~= nil and address.index ~= 0 and i.index or nil
+    local shift = address ~= nil and address.shift or 0
     local _ = switch op do
         case OP_LOAD, OP_SLOAD -> do
-            scalar.load(b, dst, x, imm, kind, aux, op == OP_SLOAD)
+            scalar.load(b, dst, x, offset, kind, aux, op == OP_SLOAD, index, shift)
             yield true
         end
         case OP_STORE -> do
-            scalar.store(b, x, y, imm, srcKind, aux)
+            if immediate ~= nil then
+                scalar.storeLiteral(b, immediate, y, offset, srcKind, aux, index, shift)
+            else
+                scalar.store(b, x, y, offset, srcKind, aux, index, shift)
+            end
             yield true
         end
         else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
@@ -74,17 +146,24 @@ export function vector(s: state.State, i: state.Instruction): nil
         end
         case OP_VBIN -> do
             dst = vectorDestination(s, result)
-            if dst == y then
+            if i.aux == ir.SHAPE_I64X2 and imm ~= ir.VECTOR_SUB and dst == y then
                 x, y = y, x
             end
-            if dst ~= x then
-                state.emit(s, encoding.registers(32, "\x0f\x28", dst, x))
-            end
-            state.emit(s, encoding.addI64x2(dst, y))
+            const opcodes = assert(LANE_OPCODES[i.aux])
+            combine(s, assert(opcodes[imm]), dst, x, y)
             yield true
         end
         case OP_VREDUCE -> do
             state.emit(s, encoding.sumI64x2(dst, x, FPTMP2))
+            yield true
+        end
+        case OP_VSTORE -> do
+            vectorStore(s, x, y, imm)
+            yield true
+        end
+        case OP_VPAIR -> do
+            dst = vectorDestination(s, result)
+            pair(s, i.aux, dst, x, y)
             yield true
         end
         else -> error("x64: unsupported operation " .. ir.opNames[op], 0)

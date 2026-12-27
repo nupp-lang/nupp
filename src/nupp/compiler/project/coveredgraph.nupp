@@ -8,7 +8,6 @@ its descriptor, prepares the covered nodes it meets, fills the plain ones and
 then prepares the node itself. What no descriptor reaches is left to the
 decoder.
 ]] @!internal
-module nupp.compiler.project.coveredgraph
 
 --- How the walk reads the graph: the nodes one node refers to, those a covered
 --- node's descriptor starts from, and the field path from the root to a node.

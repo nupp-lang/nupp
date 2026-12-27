@@ -671,7 +671,9 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/runtime/provider/coreworkersnative.nupp"
     },
     {source = "src/nupp/runtime/scheduler.nupp", output = "nupp/compiler/nupp/runtime/scheduler.nupp"},
+    {source = "src/nupp/runtime/taskfailures.nupp", output = "nupp/compiler/nupp/runtime/taskfailures.nupp"},
     {source = "src/nupp/runtime/taskownership.nupp", output = "nupp/compiler/nupp/runtime/taskownership.nupp"},
+    {source = "src/nupp/runtime/taskqueue.nupp", output = "nupp/compiler/nupp/runtime/taskqueue.nupp"},
     {
         source = "src/nupp/suspension/internal/coroutines.nupp",
         output = "nupp/compiler/nupp/suspension/internal/coroutines.nupp"
@@ -718,6 +720,7 @@ local RESOURCES = {
     {source = "src/nupp/runtime/processcalls.nupp", output = "nupp/compiler/nupp/runtime/processcalls.nupp"},
     {source = "src/nupp/runtime/scalarcalls.nupp", output = "nupp/compiler/nupp/runtime/scalarcalls.nupp"},
     {source = "src/nupp/runtime/stitchcalls.nupp", output = "nupp/compiler/nupp/runtime/stitchcalls.nupp"},
+    {source = "src/nupp/runtime/reportcalls.nupp", output = "nupp/compiler/nupp/runtime/reportcalls.nupp"},
     {source = "src/nupp/runtime/storagecalls.nupp", output = "nupp/compiler/nupp/runtime/storagecalls.nupp"},
     {source = "src/nupp/runtime/taskcalls.nupp", output = "nupp/compiler/nupp/runtime/taskcalls.nupp"},
     {source = "src/nupp/runtime/timecalls.nupp", output = "nupp/compiler/nupp/runtime/timecalls.nupp"},
@@ -755,6 +758,36 @@ local RESOURCES = {
     {source = "src/nupp/runtime/tableprotocol.nupp", output = "nupp/compiler/nupp/runtime/tableprotocol.nupp"},
     {source = "src/nupp/runtime/storage.nupp", output = "nupp/compiler/nupp/runtime/storage.nupp"},
     {source = "src/nupp/runtime/managed.nupp", output = "nupp/compiler/nupp/runtime/managed.nupp"},
+    {source = "src/coroutine/internal/jobs.nupp", output = "nupp/compiler/coroutine/internal/jobs.nupp"},
+    {source = "src/io/internal/process/restored.nupp", output = "nupp/compiler/io/internal/process/restored.nupp"},
+    {
+        source = "src/nupp/compiler/project/coveredgraph.nupp",
+        output = "nupp/compiler/nupp/compiler/project/coveredgraph.nupp"
+    },
+    {source = "src/nupp/io/net/restored.nupp", output = "nupp/compiler/nupp/io/net/restored.nupp"},
+    {source = "src/nupp/core/bytecode/varint.nupp", output = "nupp/compiler/nupp/core/bytecode/varint.nupp"},
+    {source = "src/nupp/runtime/basedsave.nupp", output = "nupp/compiler/nupp/runtime/basedsave.nupp"},
+    {source = "src/nupp/runtime/compactsave.nupp", output = "nupp/compiler/nupp/runtime/compactsave.nupp"},
+    {source = "src/nupp/runtime/hostfacts.nupp", output = "nupp/compiler/nupp/runtime/hostfacts.nupp"},
+    {source = "src/nupp/runtime/operations.nupp", output = "nupp/compiler/nupp/runtime/operations.nupp"},
+    {
+        source = "src/nupp/runtime/provider/corecovered.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corecovered.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/corelayouts.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corelayouts.nupp"
+    },
+    {source = "src/nupp/runtime/restorepolicies.nupp", output = "nupp/compiler/nupp/runtime/restorepolicies.nupp"},
+    {source = "src/nupp/runtime/savesizes.nupp", output = "nupp/compiler/nupp/runtime/savesizes.nupp"},
+    {source = "src/nupp/runtime/provider/zstd.nupp", output = "nupp/compiler/nupp/runtime/provider/zstd.nupp"},
+    {
+        source = "src/nupp/runtime/schedulerinspection.nupp",
+        output = "nupp/compiler/nupp/runtime/schedulerinspection.nupp"
+    },
+    {source = "src/nupp/runtime/stringhelpers.nupp", output = "nupp/compiler/nupp/runtime/stringhelpers.nupp"},
+    {source = "src/nupp/workers/inspection.nupp", output = "nupp/compiler/nupp/workers/inspection.nupp"},
+    {source = "src/nupp/workers/progress.nupp", output = "nupp/compiler/nupp/workers/progress.nupp"},
     {
         source = "src/nupp/runtime/vendor/lunajson/decoder.lua",
         output = "nupp/compiler/nupp/runtime/vendor/lunajson/decoder.lua"

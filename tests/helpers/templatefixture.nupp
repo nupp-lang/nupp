@@ -7,7 +7,6 @@ from rotting: they scaffold it and then hold the result to `check`, `build`,
 `test` and `run`, which is the promise `nupp init` makes and the one a reader
 tests first.
 ]]
-module tests.helpers.templatefixture
 
 local loader: any = require
 local plans: any = loader("tests.helpers.templateplan")

@@ -19,7 +19,6 @@ a lint added without a line here still appears. Every `example` is compiled by
 `tests/tools/docs/referencetest.lua`, and every code cited is required to resolve, so a
 construct cannot quietly stop working the way this says it does.
 ]]
-module nupp.tools.reference
 
 local bundled = require("nupp.compiler.bundled")
 local lints = require("nupp.compiler.lints")
@@ -1143,8 +1142,6 @@ of the runtime's own `nupp` package may require them, which is what the example
 is. The example uses the runtime's own checked arena module.
 ]=],
         example = [=[
-module nupp.runtime.vm.items
-
 const arena = require("nupp.runtime.vm.arena")
 
 export struct Item
@@ -1247,8 +1244,6 @@ that accompanies this example.
 ]=],
         context = {["nupp/runtime/vm/atomic.nupp"] = assert(bundled.source("/nupp/runtime/vm/atomic.nupp"))},
         example = [=[
-module nupp.runtime.vm.counter
-
 const atomic = require("nupp.runtime.vm.atomic")
 
 export function increment(counter: voidptr): uint64
@@ -2341,27 +2336,43 @@ return m
 
     Section(
         title = "Modules",
-        codes = {"NUPP1002", "NUPP2004", "NUPP2101"},
+        codes = {
+            "NUPP1002",
+            "NUPP2004",
+            "NUPP2101",
+            "NUPP2164",
+            "NUPP2165",
+            "NUPP2166",
+            "NUPP2167",
+            "NUPP2168",
+            "NUPP2169"
+        },
         body = [=[
-A declared source module begins with its canonical dotted name. Declarations
-are private unless marked `export`; the compiler creates its stable export
-table, publishes it under that one `package.loaded` key, and returns it. A
-declared module has no final module-value `return`, and `global` is not allowed
-inside one.
+A file is the module its path names. Declarations are private unless marked
+`export`; the compiler creates the module's stable export table, publishes it
+under that one `package.loaded` key, and returns it. A file that exports
+runtime declarations has no final module-value `return`.
 
 One module name belongs to one file: two files that derive the same name, under
 two include roots or as `util.nupp` beside `util/init.nupp`, each report
 NUPP1002.
 
-`require("models")` remains the explicit import. A brace pattern may
-select several values, with `as` for a local alias, and `type Name` selects an
-erased exported type.
+`import app.models` binds the module to `models`, the last part of its path.
+`import app.models.{User}` binds the types in its braces, which hold types only:
+read a function or constant through its module. Imports stand above every other
+statement and never rename. A path that goes on from an imported name reaches
+the modules below it, so `import app` makes `app.files` the module `app.files`.
+`require("models")` with a literal name is the older form of a module import; a
+brace pattern over one may select several values, with `as` for a local alias,
+and `type Name` selects an erased exported type.
 
-An existing table-shaped implementation can migrate incrementally by replacing
-its final `return table` with `export = table`. The value is evaluated once and
-becomes the module value itself, so identity, mutable fields, and callable
-metatables keep working without a copy or per-call wrapper. New modules use
-individual exports; only a written interface takes full part in a grouped cycle.
+`export app.internal.store.{User, find}` publishes declarations of an internal
+module under their own names, without binding them in the file. A declaration
+has one public name, so exporting an alias of one reports NUPP2168.
+
+A file that builds a table and ends in `return table` has that value as its
+module. New modules use individual exports; only a written interface takes full
+part in a grouped cycle.
 
 An unshadowed qualified path resolves its longest registered declared-module
 prefix, so `models.user.find(...)` needs no source binding. Code generation
@@ -2372,9 +2383,8 @@ wins and makes the path ordinary field access.
 Mutually dependent modules are checked against their written interfaces as a
 group. Exported function signatures are available before bodies are checked,
 so recursive functions keep their types instead of falling back to `any`.
-Runtime evaluation remains eager: hoisted function exports can participate in
-a benign cycle, but top-level computation cannot read an export that the other
-module has not initialized.
+Runtime evaluation remains eager, so top-level code that reads an imported
+module of its own cycle reports NUPP2169. Read it inside a function.
 
 A file that constructs and returns a table is a return-table module. It is
 valid -- every test suite is one, because the runner reads the table a suite
@@ -2390,8 +2400,6 @@ dependency needs a checked adapter at its boundary.
             [
                 "models.nupp"
             ] = [=[
-module models
-
 export record User
     id: uint32
     name: string
@@ -2403,9 +2411,10 @@ end
 ]=]
         },
         example = [=[
-const {type User, find} = require("models")
+import models
+import models.{User}
 
-local user: User? = find(1)
+local user: User? = models.find(1)
 
 return user
 ]=]
@@ -2670,8 +2679,6 @@ the callable last: `scope:work(arguments..., callable)`. See
             [
                 "jobs.nupp"
             ] = [=[
-module jobs
-
 export function hash(value: string): string
     return value
 end
@@ -2682,8 +2689,6 @@ end
 ]=]
         },
         example = [=[
-module example
-
 const jobs = require("jobs")
 
 const handlers: {[string]: @sendable function(string): string} = {
@@ -2760,7 +2765,7 @@ return m
         body = [=[
 `comptime do ... end` is an expression whose value is computed while the file is
 compiled. The block is ordinary Nupp, and what it returns is written into the
-program as a literal, so nothing of the work survives into it.
+program as data, so nothing of the work survives into it.
 `comptime` opens a block only when `do` follows it on the same line; everywhere
 else it is an ordinary name.
 
@@ -2773,10 +2778,12 @@ body reduces to a smaller scalar literal, and offers to wrap the body in
 
 A block returns exactly one value, and that value is checked where it lands, so
 a result that does not fit its declared type is the ordinary error it would be
-if you had typed the literal out. Quotable results are nil, booleans, numbers
-that read back unchanged, strings, and acyclic tables of those with no
-metatable. A table reachable by two paths is `NUPP2413` rather than two tables,
-and NaN and the infinities have no literal form.
+if you had typed the literal out. A result is nil, a boolean, any number, a
+string, or a table of those with no metatable, keyed by strings, numbers and
+booleans; anything else is `NUPP2413`. A table reached by two paths stays one
+table, and a cycle stays a cycle. The table is frozen and made once: every
+evaluation of the block answers the same one, and a store into it raises. Copy
+it to change it.
 
 A block reads only its own locals and the compile-time environment. A runtime
 local, an upvalue, module state, or a global is `NUPP2410`, and it may not write

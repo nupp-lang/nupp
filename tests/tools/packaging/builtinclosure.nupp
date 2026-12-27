@@ -23,7 +23,6 @@
 -- (`NUPP_BUILTIN_FIXTURE`); a fixture's `hello` is also built with nothing
 -- registered and must be byte-identical, which is the strongest statement that an
 -- unreached builtin costs nothing.
-module tests.tools.packaging.builtinclosure
 
 local loader: any = require
 local json: any = loader("testjson")

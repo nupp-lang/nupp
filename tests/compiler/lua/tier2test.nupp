@@ -42,7 +42,7 @@ end
 
 function M.literalUnionsRemainStrings(): nil
     assertClean(COLOR .. "\nlocal c: Color = \"red\"\nlocal s: string = c")
-    assertClean(COLOR .. "\nlocal f = function(c: Color): string return c end")
+    assertClean(COLOR .. "\nlocal function f(c: Color): string return c end")
 end
 
 function M.literalUnionMembersFlowThroughCalls(): nil

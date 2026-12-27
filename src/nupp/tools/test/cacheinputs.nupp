@@ -7,7 +7,6 @@ package's own files and every module its suites reach. Those are found with the
 compiler's parser and dependency headers: a dependency is never learned from an
 earlier run.
 ]]
-module nupp.tools.test.cacheinputs
 
 const cst = require("nupp.compiler.syntax.cst")
 const environment = require("nupp.compiler.project.env")

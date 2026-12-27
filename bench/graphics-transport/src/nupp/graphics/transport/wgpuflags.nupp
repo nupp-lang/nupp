@@ -1,5 +1,3 @@
-module nupp.graphics.transport.wgpuflags
-
 export const undefined: integer = 4294967295
 export const buffer_usage = {
     ["COPY_SRC"] = 4,

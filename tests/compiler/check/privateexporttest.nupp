@@ -37,8 +37,6 @@ local M = {}
 function M.warnsWhenAnExportedRecordReachesAPrivateRecord(): nil
     local found = reports(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
    y: number
@@ -53,17 +51,15 @@ end
     local at = found[1]
     testAssert.eq(at.lint, "private-export-type", "lint name")
     testAssert.eq(at.severity, "warning", "default level")
-    testAssert.eq(at.line, 8, "reports at the exported declaration")
+    testAssert.eq(at.line, 6, "reports at the exported declaration")
     assert(at.message:find("exported \"Point\" exposes private record \"Coordinate\"", 1, true), at.message)
     testAssert.eq(#(at.related or {}), 1, "points to the private declaration")
-    testAssert.eq(at.related[1].line, 3, "private declaration line")
+    testAssert.eq(at.related[1].line, 1, "private declaration line")
 end
 
 function M.walksFunctionSignaturesAndContainers(): nil
     local found = reports(
         [[
-module geom.shapes
-
 local struct Coordinate
    x: float
 end
@@ -80,8 +76,6 @@ end
 function M.anExportedAliasGivesTheNominalAPublicName(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
 end
@@ -99,8 +93,6 @@ end
 function M.anExportedGenericAliasNamesThePrivateNominalFamily(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate<T>
    value: T
 end
@@ -116,10 +108,7 @@ end
 end
 
 function M.warnsWhenAGenericDefaultNamesAPrivateNominal(): nil
-    local found = reports(
-        [[
-module geom.shapes
-
+    local found = reports([[
 local record Coordinate
    x: number
 end
@@ -127,8 +116,7 @@ end
 export record Box<T = Coordinate>
    value: T
 end
-]]
-    )
+]])
     testAssert.eq(#found, 1, "the omitted type argument exposes Coordinate")
     assert(found[1].message:find("private record \"Coordinate\"", 1, true), found[1].message)
 end
@@ -136,8 +124,6 @@ end
 function M.transparentPrivateAliasesDoNotWarn(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local type Coordinate = number
 
 export record Point
@@ -152,8 +138,6 @@ end
 function M.privateRecordFieldsStayOutsideThePublicSurface(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
 end
@@ -170,8 +154,6 @@ end
 function M.canBeAllowedAtTheExport(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
 end
@@ -187,7 +169,6 @@ end
 
 function M.respectsTheProjectLintLevel(): nil
     local source = [[
-module geom.shapes
 local record Coordinate x: number end
 export record Point coordinate: Coordinate end
 ]]

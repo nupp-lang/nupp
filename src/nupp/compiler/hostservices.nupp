@@ -1,5 +1,3 @@
-module nupp.compiler.hostservices
-
 -- The VM evaluates compile-time code in its compiler and owns filesystem I/O.
 export const cheader = require("nupp.compiler.cinterop.cheader")
 export const fs = require("nupp.compiler.fs")

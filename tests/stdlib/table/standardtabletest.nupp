@@ -15,9 +15,11 @@ function M.keepsTheHostTableAndExistingMove(): nil
     end
     test.eq(loader("table"), host)
     test.eq(standard.install(host), host)
-    local existing = function(): string
+
+    local function existing(): string
         return "existing"
     end
+
     local custom = {move = existing, marker = 1}
     test.eq(standard.install(custom), custom)
     test.eq(custom.move, existing)
@@ -119,6 +121,26 @@ function M.forcedAbsenceRefusesNonfiniteIndices(): nil
             test.matches(tostring(problem), "finite index expected")
         end
     end
+end
+
+-- A call whose argument is itself a call reads the function as a value.
+function M.removeAndSortAreValues(): nil
+    local list: {integer} = {3, 1, 2, 4}
+
+    local function place(last: integer): integer
+        return last - 1
+    end
+
+    test.eq(table.remove(list, place(#list)), 2)
+    test.eq(table.concat(list, ","), "3,1,4")
+    local functions: {any} = {table.remove, table.sort}
+    test.eq(functions[1](list), 4)
+    functions[2](list)
+    test.eq(table.concat(list, ","), "1,3")
+    functions[2](list, function(left: integer, right: integer): boolean
+        return left > right
+    end)
+    test.eq(table.concat(list, ","), "3,1")
 end
 
 return M

@@ -2,7 +2,6 @@
 The options that lower a checked function as a native unit on its own,
 outside a session of the runtime's units.
 ]]
-module tests.helpers.unitoptions
 
 --- The options of `owner`, whose scope holds its module's checked tree as
 --- `parsed`, with what `extra` gives. Each call reads the tree anew, so a

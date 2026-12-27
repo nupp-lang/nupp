@@ -1,5 +1,3 @@
-module nupp.core.catalogaffineconstructors
-
 -- Records built by their named-field constructor where the record is an
 -- owner (own.Closeable) with private fields, returned from the function that
 -- builds it, as io.net's streams and TLS sessions are. Each check is a bit of

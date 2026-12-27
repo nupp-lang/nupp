@@ -1,8 +1,6 @@
 -- The W3C XML Conformance Test Suite's cases and James Clark's canonical
 -- form, for xmlconformancetest and the script that classified the manifest.
 
-module tests.stdlib.serde.xml.canonical
-
 local xml = require("serde.xml")
 
 export record Case

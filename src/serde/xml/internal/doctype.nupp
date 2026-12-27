@@ -3,7 +3,6 @@ The strict mode's DOCTYPE: a `doctypedecl` and its internal subset parsed by
 XML 1.0's grammar, productions 28 through 83, and nothing applied. Entities
 are declared to check the references in attribute defaults, never expanded.
 ]]
-module serde.xml.internal.doctype
 
 local chars = require("serde.xml.internal.chars")
 local text = require("serde.xml.internal.text")

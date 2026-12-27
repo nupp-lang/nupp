@@ -1,5 +1,3 @@
-module nupp.core.catalogprocesslayer
-
 -- The core's process layer over the reactor: exits and signals kept apart,
 -- argument vectors, environments and directories, streams piped, merged and
 -- sent to the null device, input and both outputs far past a pipe's size

@@ -3,8 +3,6 @@ What the stitcher gives the bridge as bytes: code to publish, and the name of a
 function a stencil calls. Each goes as a span over a string's own bytes, where
 nupp.core.stitch.service gives the same export addresses.
 ]]
-module nupp.core.stitch.codebytes
-
 const span = require("bytes.span")
 
 cdef function nupp_core_code(operation: uint64, borrows code: const uint8* countedBy(bytes), bytes: uint64): uint64

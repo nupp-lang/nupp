@@ -97,7 +97,7 @@ local function open(): affine(Resource, close)
     return Resource(value = 7)
 end
 local owned = open()
-local body = function(): integer takes (owned)
+local function body(): integer takes (owned)
     return owned.value
 end
 print(body())

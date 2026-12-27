@@ -120,8 +120,9 @@ callers of callers.
 ### Scope and speed
 
 The search covers the project's own sources, tests included. `--deps` adds
-the standard library and the packages the project uses, and a definition
-there is always found, since that is where a name often leads.
+what the standard library and the packages the project uses export, and an
+exported definition there is always found, since that is where a name often
+leads. A private one is found only by its full name.
 
 Only uses need types, so only they need a check. Everything else comes from
 parsed source:
@@ -186,7 +187,7 @@ graph TD
     - An in-process test shows that a definition, a pattern and an outline
       check no module, and the time of each search in the design's table is
       recorded.
-  - [ ] `grep-uses` Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10, R11)
+  - [x] `grep-uses` Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10, R11)
     - One function takes a name and returns definitions and uses as data,
       each use with its relation, in in-process tests that cover a direct
       call, a bare call inside the module, a call through a local, a function passed as a value, a call through an interface, a
@@ -197,7 +198,7 @@ graph TD
     - The definition arrives before any module is checked.
     - A project with one broken file returns the other files' uses and names
       the broken one.
-  - [ ] `grep-cli` Add the command (R4, R5, R6, R9)
+  - [x] `grep-cli` Add the command (R4, R5, R6, R9)
     - Door: one-way: `nupp grep` and its JSON form are public.
     - `nupp lsp references --json --symbol NAME` returns the definition and
       uses that `nupp grep --json NAME` does.
@@ -206,6 +207,6 @@ graph TD
       match exits with status 1.
     - The CLI reference documents the command, and `AGENTS.md` names it for
       finding a definition and its callers.
-  - [ ] `grep-warm` Keep uses with each module's check
+  - [x] `grep-warm` Keep uses with each module's check
     - A second search in an unchanged project checks no module, and one
       after editing a function body checks one, by the check's own count.

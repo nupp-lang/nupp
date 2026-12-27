@@ -26,8 +26,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/jobs.nupp"
         ] = [[
-module jobs
-
 export function compress(name: string, path: string): integer
     return #name + #path
 end

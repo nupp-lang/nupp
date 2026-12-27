@@ -1,7 +1,6 @@
 --[[
 Allocation measurement for suites that hold a path to allocating nothing.
 ]]
-module tests.helpers.allocation
 
 --- Bytes allocated while `body` ran, with the collector stopped: the count
 --- reports the current heap, so with the collector running a delta would

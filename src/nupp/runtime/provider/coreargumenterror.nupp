@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coreargumenterror
 
 local hostcalls = require("nupp.runtime.hostcalls")
 

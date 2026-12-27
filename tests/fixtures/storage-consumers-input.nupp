@@ -1,5 +1,3 @@
-module nupp.tests.vmstorageconsumers
-
 local bytes = require("bytes")
 
 local probe = {}
@@ -49,4 +47,4 @@ function probe.run(): integer
     return 42
 end
 
-export = probe
+return probe

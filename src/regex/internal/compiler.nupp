@@ -15,7 +15,6 @@ which lets them be folded into a trie as they come: the part of a sequence
 that repeats the one before it shares that one's states, and a finished state
 is looked up by its transitions so identical suffixes are shared too.
 ]]
-module regex.internal.compiler
 
 const program = require("regex.internal.program")
 const syntax = require("regex.internal.syntax")

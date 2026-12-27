@@ -1,5 +1,3 @@
-module nupp.core.catalogsqlitesnapshot
-
 -- SQLite connections and statements in a snapshot: one in memory is saved
 -- whole and restored beside the original, with its statements prepared and
 -- bound again; one in a file is opened again, and refused when the file

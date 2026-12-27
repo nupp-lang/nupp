@@ -1,5 +1,3 @@
-module nupp.compiler.vm.helpercontract
-
 local fields = {"mayCollect", "mayPark", "mayRaise", "pure"}
 local allowed = {mayCollect = true, mayPark = true, mayRaise = true, pure = true}
 

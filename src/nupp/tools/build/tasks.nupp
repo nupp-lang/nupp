@@ -6,7 +6,6 @@ the same question asked three ways: which targets does this manifest define,
 which is the default, and what does each one produce. Nothing here builds
 anything -- it answers about the manifest.
 ]]
-module nupp.tools.build.tasks
 
 local json = require("serde.json")
 local cache = require("nupp.tools.build.cache")

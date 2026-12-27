@@ -2,7 +2,6 @@
 A process backend driven by a script, for the process suites: the platform
 neutral state machine is checked against it rather than a real child.
 ]]
-module tests.helpers.fakeprocess
 
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")

@@ -283,7 +283,6 @@ function M.anInterfaceCarriesTheFact(): nil
     local library = checked(
         "heaplibrary",
         [[
-module heaplibrary
 export record Item
     n: integer
 end
@@ -306,7 +305,6 @@ end
     worker.openDocument(
         path,
         [[
-module heapconsumer
 local heaplibrary = require("heaplibrary")
 export function adds(n: integer): integer
     return heaplibrary.add(n, 1)
@@ -331,7 +329,7 @@ end
 
     testAssert.eq(fact("adds").reach, nil)
     testAssert.eq(fact("adds").grows, 0)
-    testAssert.eq(fact("makes").reach.line, 7)
+    testAssert.eq(fact("makes").reach.line, 6)
     testAssert.eq(fact("makes").reach.reason, "it calls make, where it builds a record and it is returned")
     testAssert.eq(fact("pushes").grows, 2)
 end

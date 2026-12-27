@@ -1,29 +1,28 @@
-module nupp.compiler.backend.x64.compare
-
 -- Comparisons, selects, and the ends of blocks with the comparisons their
 -- branches fuse with.
 
 const ir = require("nupp.compiler.backend.ir")
 const encoding = require("nupp.compiler.backend.x64.encode")
+const saves = require("nupp.compiler.backend.saves")
 const code = require("nupp.compiler.backend.x64.code")
 const scalar = require("nupp.compiler.backend.x64.scalar")
 const target = require("nupp.compiler.backend.x64.target")
 const state = require("nupp.compiler.backend.x64.state")
 
 const RAX = target.RAX
-const RCX = target.RCX
-const RDX = target.RDX
 const TMP = target.COPY
 const TMP2 = target.SCRATCH
 const FPTMP = target.FLOAT_COPY
 const FPTMP2 = target.FLOAT_SCRATCH
+-- The second opcode byte of a conditional move on condition 0, and the
+-- condition that a test set the zero flag clear.
+const CMOV = 0x40
+const NOT_ZERO = 5
 const JE = "\x0f\x84"
 const JNE = "\x0f\x85"
 const EQUAL = ir.condition("eq")
 const NOT_EQUAL = ir.condition("ne")
 
-const OP_ICONST: 1 = ir.OP_ICONST as 1
-const OP_FCONST: 2 = ir.OP_FCONST as 2
 const OP_ISUB: 4 = ir.OP_ISUB as 4
 const OP_ICMP: 20 = ir.OP_ICMP as 20
 const OP_FCMP: 21 = ir.OP_FCMP as 21
@@ -56,52 +55,100 @@ local function set(s: state.State, condition: integer, result: integer): nil
     state.emit(s, encoding.registers(8, string.char(0x0f, 0x90 + condition), 0, result))
 end
 
-local function compareInteger(s: state.State, x: integer, y: integer, bits: integer, immediate: integer?): nil
-    if immediate ~= nil then
-        state.emit(s, encoding.integerImmediate(x, 7, immediate))
-    else
-        state.emit(s, encoding.registers(bits, bits == 8 and "\x3a" or "\x3b", x, y))
+-- Sets the flags the comparison `i` reads: of a mask, of a register against
+-- zero, or of its two operands.
+local function setFlags(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local mask = s.plan.tests[i.at]
+    if mask ~= nil then
+        local first, literal = f.firstArg[mask], s.plan.immediates[mask]
+        local x = state.read(s, s.plan.operands[mask] or f.args[first], TMP, FPTMP)
+        -- Narrow values are held zero-extended.
+        local width = i.srcBits < 32 and 32 or i.srcBits
+        if literal == nil then
+            state.emit(s, encoding.registers(width, "\x85", state.read(s, f.args[first + 1], TMP2, FPTMP2), x))
+        elseif literal == 0xffffffff then
+            state.emit(s, encoding.registers(32, "\x85", x, x))
+        else
+            state.emit(s, encoding.testImmediate(x, literal, literal >= 0 and 32 or width))
+        end
+
+        return
     end
+    local width = i.srcBits
+    if i.immediate ~= nil then
+        local x = state.read(s, assert(s.plan.operands[i.at]), TMP, FPTMP)
+        width = width < 32 and 32 or width
+        if i.immediate == 0 then
+            state.emit(s, encoding.registers(width, "\x85", x, x))
+        else
+            state.emit(s, encoding.integerImmediate(x, 7, i.immediate as integer, width))
+        end
+    else
+        local x = state.read(s, f.args[i.first], TMP, FPTMP)
+        local y = state.read(s, f.args[i.first + 1], TMP2, FPTMP2)
+        state.emit(s, encoding.registers(width, width == 8 and "\x3a" or "\x3b", x, y))
+    end
+end
+
+-- Leaves `y` in `dst` where `condition` holds, and `z` where it does not.
+local function chooseWord(s: state.State, condition: integer, dst: integer, y: integer, z: integer): nil
+    if dst == z then
+        state.emit(s, encoding.registers(64, string.char(0x0f, CMOV + condition), dst, y))
+    else
+        scalar.moveInteger(s.b, dst, y, 64)
+        state.emit(s, encoding.registers(64, string.char(0x0f, CMOV + (condition ~ 1)), dst, z))
+    end
+end
+
+-- Selects a select whose condition the flags hold.
+local function choose(s: state.State, i: state.Instruction): nil
+    local f, b = s.f, s.b
+    local y = state.read(s, f.args[i.first + 1], TMP2, FPTMP2)
+    local z = state.read(s, f.args[i.first + 2], RAX, FPTMP)
+    if ir.isFloat(i.kind) then
+        -- Both alternatives travel as bits so NaNs and -0 survive.
+        scalar.toBits(b, TMP2, y, i.bits)
+        scalar.toBits(b, RAX, z, i.bits)
+        chooseWord(s, s.block.flags, RAX, TMP2, RAX)
+        scalar.fromBits(b, i.dst, RAX, i.bits)
+    else
+        chooseWord(s, s.block.flags, i.dst, y, z)
+    end
+    s.block.flags = -1
 end
 
 --- Selects a comparison or a select.
 export function compare(s: state.State, i: state.Instruction): nil
     local f = s.f
     local b = s.b
-    local op, aux, kind, first, bits, srcBits = i.op, i.aux, i.kind, i.first, i.bits, i.srcBits
-    local mathWidth, x, y, immediate, dst = i.mathWidth, i.x, i.y, i.immediate, i.dst
+    local op, aux, first, srcBits, dst = i.op, i.aux, i.first, i.srcBits, i.dst
     local _ = switch op do
         case OP_ICMP -> do
-            compareInteger(s, x, y, srcBits, immediate)
+            setFlags(s, i)
             set(s, assert(integerCondition[aux], "x64: invalid integer condition"), dst)
             scalar.narrow(b, dst, 8)
             yield true
         end
         case OP_FCMP -> do
+            local x = state.read(s, f.args[first], TMP, FPTMP)
+            local y = state.read(s, f.args[first + 1], TMP2, FPTMP2)
             state.emit(s, encoding.registers(32, "\x0f\x2e", x, y, srcBits == 64 and "\x66" or nil))
             local flags = assert(floatCondition[aux], "x64: invalid floating condition")
             set(s, flags[1], dst)
             if flags[2] ~= nil then
-                set(s, flags[2], RDX)
-                state.emit(s, encoding.registers(8, string.char(flags[3]), dst, RDX))
+                set(s, flags[2], TMP2)
+                state.emit(s, encoding.registers(8, string.char(flags[3]), dst, TMP2))
             end
             scalar.narrow(b, dst, 8)
             yield true
         end
         case OP_SELECT -> do
-            local z = state.read(s, f.args[first + 2], RCX, FPTMP)
-            if ir.isFloat(kind) then
-                -- Both alternatives travel as bits so NaNs and -0 survive.
-                scalar.toBits(b, RAX, y, bits)
-                scalar.toBits(b, RDX, z, bits)
-                state.testRegister(s, x)
-                state.emit(s, encoding.registers(mathWidth, "\x0f\x44", RAX, RDX))
-                scalar.fromBits(b, dst, RAX, bits)
-            else
-                scalar.moveInteger(b, dst, y, 64)
-                state.testRegister(s, x)
-                state.emit(s, encoding.registers(64, "\x0f\x44", dst, z))
+            if s.block.flags < 0 then
+                state.testRegister(s, state.read(s, f.args[first], TMP, FPTMP))
+                s.block.flags = NOT_ZERO
             end
+            choose(s, i)
             yield true
         end
         else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
@@ -114,56 +161,67 @@ end
 --- before it sets.
 export function prepare(s: state.State, block: integer, next: integer): nil
     local f = s.f
-    local branchAt = f.blockEnd[block]
+    local omitted = s.plan.omitted
+    local first, branchAt = f.blockStart[block], f.blockEnd[block]
     local compareAt = branchAt - 1
-    local fused = compareAt >= f.blockStart[block]
+    while compareAt >= first and omitted[compareAt] do
+        compareAt = compareAt - 1
+    end
+    local fused = compareAt >= first
         and f.op[branchAt] == OP_BRIF
         and f.op[compareAt] == OP_ICMP
         and f.result[compareAt] == f.args[f.firstArg[branchAt]]
-        and s.uses[f.result[compareAt]] == 1
-    -- A preceding 64-bit subtract already sets ZF for its result.
-    -- Memory and register copies of that result leave the flags alone.
+        and s.plan.uses[f.result[compareAt]] == 1
+    -- A preceding subtract already sets ZF for its result, all of whose bits
+    -- it computes. Memory and register copies of that result leave the flags.
     local previous = compareAt - 1
     local condition = fused and f.aux[compareAt] or 0
-    local compareWithZero = fused and (condition == EQUAL or condition == NOT_EQUAL) and s.immediates[compareAt] == 0
-    if compareWithZero then
-        while previous >= f.blockStart[block] do
-            local op = f.op[previous]
-            if (op ~= OP_ICONST and op ~= OP_FCONST) or (s.uses[f.result[previous]] or 0) > 0 then
-                break
-            end
-            previous = previous - 1
-        end
+    local compareWithZero = fused
+        and (condition == EQUAL or condition == NOT_EQUAL)
+        and s.plan.immediates[compareAt] == 0
+        and s.plan.tests[compareAt] == nil
+    while compareWithZero and previous >= first and omitted[previous] do
+        previous = previous - 1
     end
     local useArithmeticFlags = compareWithZero
-        and previous >= f.blockStart[block]
+        and previous >= first
         and f.op[previous] == OP_ISUB
-        and f.result[previous] == f.args[f.firstArg[compareAt]]
+        and state.bitsOf(f.kind[previous]) >= 32
+        and f.result[previous] == s.plan.operands[compareAt]
     local ending = s.block
-    ending.next, ending.compareAt, ending.fused = next, compareAt, fused
+    ending.id, ending.next, ending.compareAt, ending.fused = block, next, compareAt, fused
+    ending.flags = -1
     ending.arithmeticFlags = useArithmeticFlags
     ending.taken, ending.missed = JNE, JE
 end
 
---- Selects the comparison a branch reads the flags of.
-export function fusedFlags(s: state.State, i: state.Instruction): nil
-    local f = s.f
-    local at, first = i.at, i.first
+--- Selects a comparison only its flags are read of, by the block's branch or by
+--- the select after it.
+export function flags(s: state.State, i: state.Instruction): nil
     local block = s.block
-    local left, right = f.args[first], f.args[first + 1]
-    local immediate = s.immediates[at]
-    if not block.arithmeticFlags then
-        compareInteger(
-            s,
-            state.read(s, left, TMP, FPTMP),
-            immediate == nil and state.read(s, right, TMP2, FPTMP2) or 0,
-            scalar.width(f.valueKinds[left]),
-            immediate
-        )
+    local condition = assert(integerCondition[i.aux], "x64: invalid branch condition")
+    if s.plan.selected[i.at] then
+        setFlags(s, i)
+        block.flags = condition
+
+        return
     end
-    local condition = assert(integerCondition[f.aux[at]], "x64: invalid branch condition")
+    if not block.arithmeticFlags then
+        setFlags(s, i)
+    end
     block.taken = string.char(0x0f, 0x80 + condition)
     block.missed = string.char(0x0f, 0x80 + (condition ~ 1))
+end
+
+-- Loads what is live out of the block being left, or moves along its edges
+-- from `first` to `last`, and a call left stale. Loads leave the flags.
+local function holdExits(s: state.State, first: integer, last: integer): nil
+    for _, value in ipairs(saves.leavesCurrent(s.saves, s.block.id)) do
+        state.hold(s, value)
+    end
+    for e = first, last do
+        state.holdEdge(s, e)
+    end
 end
 
 --- Selects a block's end: a jump, a branch, a return or a trap.
@@ -175,6 +233,7 @@ export function leave(s: state.State, i: state.Instruction): nil
     local at, op, first = i.at, i.op, i.first
     local _ = switch op do
         case OP_JUMP -> do
+            holdExits(s, f.firstEdge[at], f.firstEdge[at])
             state.edge(s, f.firstEdge[at], block.next)
             yield true
         end
@@ -184,6 +243,7 @@ export function leave(s: state.State, i: state.Instruction): nil
             if not block.fused then
                 state.testRegister(s, state.read(s, f.args[first], TMP, FPTMP))
             end
+            holdExits(s, yes, no)
             if a.nmoves[no] == 0 and (f.edgeTarget[yes] == block.next or a.nmoves[yes] ~= 0) then
                 code.branch(b, block.missed, f.edgeTarget[no])
                 state.edge(s, yes, block.next)
@@ -207,6 +267,7 @@ export function leave(s: state.State, i: state.Instruction): nil
                 "x64: paired results require integers"
             )
             for i, kind in ipairs(kinds) do
+                state.hold(s, f.args[first + i - 1])
                 src[i], dst[i] = a.location[f.args[first + i - 1]], state.resultRegister(kind, i)
             end
             state.move(s, src, dst, kinds)
