@@ -26,7 +26,7 @@ return nil
 ]],
         path
     )
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new('.', {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local ds = checker.check(parsed, path, env, {
         moduleName = name,
@@ -34,7 +34,7 @@ return nil
         lints = {['unused-binding'] = 'off'}
     })
     for _, d in ipairs(ds) do
-        assert(d.severity ~= 'error', d.msg)
+        assert(d.severity ~= 'error', d.message)
     end
     local modules = {{name = name, path = path, parsed = parsed, diagnostics = ds}}
     if source and source:find('rawget(_G', 1, true) then
@@ -46,7 +46,7 @@ return nil
         assert(#library.errors == 0)
         local diagnostics = checker.check(library, libraryPath, env, {moduleName = libraryName, strict = false})
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= 'error', diagnostic.msg)
+            assert(diagnostic.severity ~= 'error', diagnostic.message)
         end
         table.insert(modules, 1, {name = libraryName, path = libraryPath, parsed = library, diagnostics = diagnostics})
     end

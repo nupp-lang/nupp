@@ -17,7 +17,7 @@ local cachedHeap
 local function checked(source, path, moduleName)
     trivia.installDefault(provider)
     local parsed = parser.parse(source, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
     for _, diagnostic in ipairs(
         checker.check(parsed, path, env, {
@@ -25,7 +25,7 @@ local function checked(source, path, moduleName)
             lints = {["unused-binding"] = "off"}
         })
     ) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
 
     return parsed

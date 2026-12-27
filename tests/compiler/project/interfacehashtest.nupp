@@ -23,7 +23,7 @@ local function checked(source: string): any
     local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
     session.openDocument("m.nupp", "" .. source)
     local result = session.checkFile("m.nupp")
-    testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].msg or nil)
+    testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].message or nil)
 
     return result
 end
@@ -94,8 +94,7 @@ local function rechecked(before: string, edited: string): string
     } = {
         m = "" .. before,
         callsf = "local m = require(\"m\")\n\nexport function a(): nil\n    m.f(\"x\")\nend\n",
-        readsp = "local m = require(\"m\")\n\n"
-        .. "export function b(p: m.P): integer\n    return m.g(p)\nend\n",
+        readsp = "local m = require(\"m\")\n\n" .. "export function b(p: m.P): integer\n    return m.g(p)\nend\n",
         beyond = "local r = require(\"readsp\")\n\nexport const c = r.b\n",
         whole = "local m = require(\"m\")\n\nexport const all = m\n",
     }

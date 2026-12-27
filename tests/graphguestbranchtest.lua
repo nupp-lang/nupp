@@ -17,7 +17,7 @@ local function compile(text, sourcePath, profile)
     local path = sourcePath or "=guest_branch_fixture.nupp"
     local parsed = parser.parse(text, path)
     local name = "guest_branch_fixture"
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
@@ -25,7 +25,7 @@ local function compile(text, sourcePath, profile)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local catalog = recordfactory.describe(
         {{name = name, path = path, parsed = parsed, diagnostics = diagnostics}},

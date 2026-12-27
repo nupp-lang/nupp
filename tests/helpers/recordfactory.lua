@@ -23,7 +23,7 @@ local function provider(name)
     local env = require("nupp.compiler.project.env").new(root, {cache = false})
     local diagnostics = require("nupp.compiler.check").check(parsed, path, env, {moduleName = name})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity == "warning", diagnostic.msg)
+        assert(diagnostic.severity == "warning", diagnostic.message)
     end
     checked[name] = {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
 

@@ -43,7 +43,7 @@ local function owners(text, path, moduleName)
     path = path or ROOT .. "/src/nupp/test/pointercalls.nupp"
     moduleName = moduleName or "nupp.test.pointercalls"
     local parsed = parser.parse(text, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
     for _, diagnostic in ipairs(
         checker.check(parsed, path, env, {
@@ -51,7 +51,7 @@ local function owners(text, path, moduleName)
             lints = {["unused-binding"] = "off"}
         })
     ) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local scope = {name = moduleName, path = path, parsed = parsed}
     local functions = unit.functionsFrom(parsed, scope)

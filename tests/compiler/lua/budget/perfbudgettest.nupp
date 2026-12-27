@@ -256,7 +256,7 @@ local function checkerAllocation(count: any): any
         for i = 0, count - 1 do
             local path = ("%s/src/m%d.nupp"):format(dir, i)
             local diags = check.check(parser.parse(assert(readFile(path)), path), path, env)
-            assert(#diags == 0, path .. ": " .. tostring(diags[1] and diags[1].msg))
+            assert(#diags == 0, path .. ": " .. tostring(diags[1] and diags[1].message))
         end
 
         return (collectgarbage("count") - before) * 1024

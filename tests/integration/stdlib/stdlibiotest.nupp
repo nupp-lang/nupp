@@ -21,7 +21,7 @@ function M.uriAndSubjectTypesResolveThroughIoAndImportedAliases(): nil
         local parsed = parser.parse(source, "uri-effects.nupp")
         testAssert.eq(#parsed.errors, 0)
         local diagnostics = check.check(parsed, "uri-effects.nupp", sharedEnv)
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "")
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "")
 
         return parsed.effects or {}
     end

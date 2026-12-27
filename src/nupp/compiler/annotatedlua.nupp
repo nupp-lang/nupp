@@ -10,17 +10,7 @@ sees them while formatting and code generation continue to reproduce the Lua sou
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
-
-export record Warning
-    code: string
-    msg: string
-    filename: string?
-    severity: string
-    line: integer
-    col: integer
-    offset: integer
-    length: integer
-end
+local diagnostic = require("nupp.compiler.diagnostic")
 
 export record Tag
     name: string
@@ -217,17 +207,8 @@ local function markSynthetic(node: any, tag: Tag)
     end
 end
 
-local function warning(tag: Tag, filename: string?, message: string): Warning
-    return Warning(
-        code = "NUPP1008",
-        msg = message,
-        filename = filename,
-        severity = "warning",
-        line = tag.line,
-        col = tag.col,
-        offset = tag.offset,
-        length = #tag.raw
-    )
+local function warning(tag: Tag, filename: string?, message: string): diagnostic.Diagnostic
+    return diagnostic.at(filename, tag.offset, #tag.raw, "NUPP1008", message, {severity = "warning"})
 end
 
 --- Returns the longest leading portion of `written` that is a Nupp type. The remainder
@@ -356,7 +337,7 @@ local function declarationSource(
     tag: Tag,
     following: {Tag},
     names: {[string]: string},
-    warnings: {Warning},
+    warnings: {diagnostic.Diagnostic},
     filename: string?
 ): string?
     if tag.name == "alias" then
@@ -522,7 +503,7 @@ local function decorateFunction(
     body: cst.Funcbody,
     tags: {Tag},
     names: {[string]: string},
-    warnings: {Warning},
+    warnings: {diagnostic.Diagnostic},
     filename: string?,
     dialect: string
 )
@@ -654,7 +635,7 @@ local decorateNested: function(
     node: any,
     all: {Tag},
     names: {[string]: string},
-    warnings: {Warning},
+    warnings: {diagnostic.Diagnostic},
     filename: string?,
     line: integer,
     dialect: string
@@ -664,7 +645,7 @@ local function decorateBlock(
     block: cst.Block,
     all: {Tag},
     names: {[string]: string},
-    warnings: {Warning},
+    warnings: {diagnostic.Diagnostic},
     filename: string?,
     lowerBound: integer?,
     dialect: string
@@ -802,7 +783,7 @@ decorateNested = function(
     node: any,
     all: {Tag},
     names: {[string]: string},
-    warnings: {Warning},
+    warnings: {diagnostic.Diagnostic},
     filename: string?,
     line: integer,
     dialect: string
@@ -828,12 +809,12 @@ end
 
 --- Attaches the comments of a `.lua` parse as semantic typing facts. This operation
 --- is idempotent because incremental checking may reuse a parse result.
-export function decorate(result: any, filename: string?, dialect: string?): {Warning}
+export function decorate(result: any, filename: string?, dialect: string?): {diagnostic.Diagnostic}
     if result.annotatedLuaDecorated then
         return result.annotationWarnings or {}
     end
     result.annotatedLuaDecorated = true
-    local warnings: {Warning} = {}
+    local warnings: {diagnostic.Diagnostic} = {}
     result.annotationWarnings = warnings
     local source = result.source
     if type(source) ~= "string" or not filename or not filename:match("%.lua$") then

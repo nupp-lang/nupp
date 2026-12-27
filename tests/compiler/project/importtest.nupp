@@ -60,7 +60,7 @@ end
 local function checked(dir: string, name: string, config: any?): (any, any)
     local path = dir .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
     local parsed = parser.parse(readFile(path), path)
-    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local diags, _, exports = check.check(parsed, path, envOf(dir, config))
 
     return diags, exports
@@ -69,14 +69,14 @@ end
 local function clean(files: {[string]: string}, name: string): nil
     withProject(files, function(dir: string): nil
         local diags = checked(dir, name)
-        testAssert.eq(#diags, 0, diags[1] and (diags[1].code .. ": " .. diags[1].msg))
+        testAssert.eq(#diags, 0, diags[1] and (diags[1].code .. ": " .. diags[1].message))
     end)
 end
 
 local function reported(files: {[string]: string}, name: string, code: string, help: string?): nil
     withProject(files, function(dir: string): nil
         local diags = checked(dir, name)
-        testAssert.eq(#diags, 1, diags[2] and (diags[2].code .. ": " .. diags[2].msg))
+        testAssert.eq(#diags, 1, diags[2] and (diags[2].code .. ": " .. diags[2].message))
         testAssert.eq(diags[1].code, code)
         if help then
             testAssert(diags[1].help:find(help, 1, true) ~= nil, diags[1].help)
@@ -332,7 +332,7 @@ function M.aSecondPublicNameIsReported(): nil
             local diags = checked(dir, "app")
             testAssert.eq(#diags, 1, case[1])
             testAssert.eq(diags[1].code, "NUPP2168", case[1])
-            testAssert(diags[1].msg:find(case[2], 1, true) ~= nil, diags[1].msg)
+            testAssert(diags[1].message:find(case[2], 1, true) ~= nil, diags[1].message)
         end)
     end
 end
@@ -373,9 +373,7 @@ function M.topLevelCodeReadsNothingOfItsOwnCycle(): nil
             [
                 "src/left.nupp"
             ] = "import right\n\nexport const SIZE = 2\n\nexport function other(): integer\n    return right.size()\nend\n",
-            [
-                "src/right.nupp"
-            ] = "import base\nimport left\n\nexport record Point\n    x: integer\nend\n\n" .. use
+            ["src/right.nupp"] = "import base\nimport left\n\nexport record Point\n    x: integer\nend\n\n" .. use
         }
     end
 
@@ -472,7 +470,7 @@ function M.requiresBecomeImports(): nil
     for _, case in ipairs(cases) do
         local text, warnings = migrated(case[1])
         testAssert.eq(text, case[2])
-        testAssert.eq(#warnings, 0, warnings[1] and warnings[1].msg)
+        testAssert.eq(#warnings, 0, warnings[1] and warnings[1].message)
     end
 end
 

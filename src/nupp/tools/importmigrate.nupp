@@ -13,6 +13,7 @@ cannot rewrite is reported and left as it is.
 ]]
 
 local cst = require("nupp.compiler.syntax.cst")
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local importplan = require("nupp.compiler.check.importplan")
 local lexer = require("nupp.compiler.syntax.lexer")
 local migrate = require("nupp.tools.migrate")
@@ -68,14 +69,16 @@ end
 export function plan(source: string, path: string, env: any): (migrate.Plan?, string?, any)
     local result: any = parser.parse(source, path)
     if #result.errors > 0 then
-        return nil, result.errors[1].msg, result.errors[1]
+        return nil, result.errors[1].message, result.errors[1]
     end
     require("nupp.compiler.check").check(result, path, env)
-    local warnings: {any} = {}
+    local warnings: {diagnosticMod.Diagnostic} = {}
     local edits: {migrate.Edit} = {}
 
     local function leave(token: Token, why: string): nil
-        warnings[#warnings + 1] = {line = token.line, col = token.col, code = "NUPP2157", msg = why}
+        warnings[#warnings + 1] = diagnosticMod.at(path, token.offset, #token.text, "NUPP2157", why, {
+            severity = "warning"
+        })
     end
 
     local function replace(first: integer, last: integer, text: string): nil

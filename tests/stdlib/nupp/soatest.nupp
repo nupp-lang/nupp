@@ -29,7 +29,7 @@ end
 
 local function runs(source: any)
     local errors, parsed, name, path = compile(source)
-    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].msg) or "check")
+    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].message) or "check")
 
     return program.run(parsed, name, path), parsed, name, path
 end
@@ -406,7 +406,7 @@ end
 return advance
 ]]
     )
-    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].msg) or "SoA source")
+    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].message) or "SoA source")
     local fields: any = {}
     local seen: any = {}
 

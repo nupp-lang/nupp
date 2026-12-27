@@ -14,13 +14,8 @@ local function checked(source: any): (any, any, any)
     local root = HERE .. "/.."
     local path = root .. "/src/" .. name .. ".nupp"
     local env = sharedEnv
-    local parsed, diagnostics, _, exports = environment.checkModuleSource(
-        env,
-        path,
-        source,
-        {moduleName = name}
-    )
-    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg or "syntax")
+    local parsed, diagnostics, _, exports = environment.checkModuleSource(env, path, source, {moduleName = name})
+    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message or "syntax")
     local codes = {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnosticMod.severityOf(diagnostic) == "error" then
