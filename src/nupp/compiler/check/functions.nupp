@@ -2370,6 +2370,12 @@ export function install(c: state.Checker): state.StatHandlers
 
     local checkFuncbodyUndeclared = c.checkFuncbody
     c.checkFuncbody = function(body, selfType)
+        if c.bodies then
+            return c.bodies.body(body, selfType, function(walked, walkedSelf)
+                return promised(walked, checkFuncbodyUndeclared(walked, walkedSelf))
+            end)
+        end
+
         return promised(body, checkFuncbodyUndeclared(body, selfType))
     end
 

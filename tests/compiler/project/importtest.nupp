@@ -266,6 +266,29 @@ function M.anImportOfNoModuleIsReported(): nil
     reported({["src/app.nupp"] = "import missing.part\n\nexport const SIZE = 1\n"}, "app", "NUPP2167")
 end
 
+function M.aNameMissingFromAPackagesPrivateFileIsReportedAsMissing(): nil
+    local private = "@!internal\n\nconst app = {}\n\nfunction app.secret(): integer\n    return 1\nend\n\nreturn app\n"
+    for _, case in ipairs({
+        {"app.missing", "NUPP2004", "module \"app\" has no exported member \"missing\""},
+        {"app.nothere.go", "NUPP2004", "module \"app\" has no exported member \"nothere\""},
+        {"app.secret", "NUPP2144", "module \"app\" is internal to package namespace \"app\"; import its public API"},
+        {"nupp.missing", "NUPP2004", "module \"nupp\" has no exported member \"missing\""},
+    }) do
+        withProject(
+            {
+                ["src/app/init.nupp"] = private,
+                ["src/other/use.nupp"] = "print(" .. case[1] .. ")\n",
+            },
+            function(dir: string): nil
+                local diags = checked(dir, "other.use")
+                testAssert.eq(#diags, 1, case[1])
+                testAssert.eq(diags[1].code, case[2])
+                testAssert.eq(diags[1].message, case[3])
+            end
+        )
+    end
+end
+
 function M.importIsAnOrdinaryNameElsewhere(): nil
     local parsed = parser.parse("local import = 1\nimport = import + 1\nreturn import\n", "x.nupp")
     testAssert.eq(#parsed.errors, 0)
@@ -315,7 +338,7 @@ function M.anExportBindsNothingInItsOwnFile(): nil
             ] = "export geom.internal.shapes.{LIMIT}\n\nexport function twice(): number\n    return LIMIT * 2\nend\n"
         },
         "geom",
-        "NUPP1010"
+        "NUPP2105"
     )
 end
 

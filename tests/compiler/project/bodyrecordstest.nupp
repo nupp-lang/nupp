@@ -1,0 +1,366 @@
+-- Checking one function at a time: an edit walks the functions it can change and no
+-- others, and every answer is the one a session that kept nothing gives.
+local loader: any = require
+local testAssert = require("assert")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local stable: any = loader("nupp.compiler.stable")
+
+local M = {}
+
+local FILES = {
+    [
+        "src/shapes.nupp"
+    ] = [[
+export type Box = {width: integer, height: integer}
+export type Tag = {name: string}
+
+export function area(box: Box): integer
+    return box.width * box.height
+end
+
+export function label(tag: Tag): string
+    return tag.name
+end
+]],
+    [
+        "src/main.nupp"
+    ] = [[
+local shapes = require("shapes")
+
+local function helper(value: number): number
+    return value + 1
+end
+
+local function doubled(value: number): number
+    return helper(value) * 2
+end
+
+local function counted(value: number): number
+    @noalloc do
+        return helper(value)
+    end
+end
+
+local function boxed(box: shapes.Box): integer
+    return shapes.area(box)
+end
+
+local function tagged(tag: shapes.Tag): string
+    return shapes.label(tag)
+end
+
+export function all(box: shapes.Box, tag: shapes.Tag): string
+    return tagged(tag) .. tostring(boxed(box) + doubled(1) + counted(2))
+end
+]],
+}
+
+const MAIN = "src/main.nupp"
+const SHAPES = "src/shapes.nupp"
+
+local function session(files: {[string]: string}, bodies: boolean): any
+    local inc = incremental.new(".", {
+        memoryOnly = true,
+        cache = false,
+        bodies = bodies or nil,
+        config = {include = {"src"}}
+    })
+    for path, text in pairs(files) do
+        inc.openDocument(path, text)
+    end
+
+    return inc
+end
+
+local function said(result: any): string
+    local lines: {string} = {}
+    for _, d in ipairs(result.diags) do
+        lines[#lines + 1] = stable({d.code, d.message, d.severity, d.span, d.help, d.notes, d.fixes})
+    end
+
+    return table.concat(lines, "\n")
+end
+
+local function facts(result: any): string
+    return stable(result.exports and result.exports.callGuarantees or {})
+end
+
+local function copied(files: {[string]: string}): {[string]: string}
+    local copy: {[string]: string} = {}
+    for path, text in pairs(files) do
+        copy[path] = text
+    end
+
+    return copy
+end
+
+local function replaced(given: string?, old: string, new: string): string
+    local text = assert(given, "the project has no such file")
+    local from, to = text:find(old, 1, true)
+    assert(from ~= nil and to ~= nil, "the edit no longer applies: " .. old)
+
+    return text:sub(1, (from as integer) - 1) .. new .. text:sub((to as integer) + 1)
+end
+
+-- Checks the project, applies one edit and checks MAIN again, holding both checks to
+-- a session that keeps nothing. Answers the second check's counts and result.
+local function edited(path: string, old: string, new: string): (any, any)
+    local files = copied(FILES)
+    local inc = session(files, true)
+    local first = inc.checkFile(MAIN)
+    testAssert.eq(said(first), said(session(files, false).checkFile(MAIN)), "the first check")
+    testAssert.eq(said(first), "", "the project checks")
+
+    files[path] = replaced(files[path], old, new)
+    inc.changeDocument(path, files[path])
+    inc.bodies.counts[MAIN] = nil
+    local again = inc.checkFile(MAIN)
+    local fresh = session(files, false).checkFile(MAIN)
+    testAssert.eq(said(again), said(fresh), "diagnostics after the edit")
+    testAssert.eq(facts(again), facts(fresh), "facts after the edit")
+
+    return inc.bodies.counts[MAIN], again
+end
+
+function M.aPrivateBodyEditWalksThatFunction(): nil
+    local counts = edited(MAIN, "return value + 1", "return value + 3")
+    testAssert.eq(counts.functions, 6)
+    testAssert.eq(counts.body, 1, "functions walked")
+    testAssert.eq(counts.signature, 0, "signatures changed")
+    testAssert.eq(counts.facts, 0, "facts changed")
+end
+
+-- `doubled` reads only what `helper` is declared to be. `counted` asked whether it
+-- allocates, so it alone is checked again.
+function M.aFactRerunsOnlyItsReaders(): nil
+    local counts, result = edited(MAIN, "return value + 1", "local held = {value}\n    return held[1] or 0")
+    testAssert.eq(counts.body, 2, "the edited function and the reader of `allocates`")
+    testAssert.eq(counts.signature, 0, "signatures changed")
+    assert(counts.facts > 0, "no fact changed")
+    assert(said(result):find("NUPP2710", 1, true) ~= nil, "the reader does not report the allocation")
+end
+
+function M.aSignatureEditWalksItsCallers(): nil
+    local counts, result = edited(MAIN, "helper(value: number)", "helper(value: string)")
+    testAssert.eq(counts.body, 3, "the edited function and its two callers")
+    testAssert.eq(counts.signature, 1, "signatures changed")
+    assert(said(result) ~= "", "the callers now pass the wrong type")
+end
+
+function M.aLayoutEditWalksTheReadersOfThatType(): nil
+    local counts = edited(
+        SHAPES,
+        "{width: integer, height: integer}",
+        "{height: integer, width: integer, depth: integer?}"
+    )
+    testAssert.eq(counts.body, 2, "the two functions that read Box")
+end
+
+function M.anotherModulesBodyEditChangesNothing(): nil
+    local counts = edited(SHAPES, "box.width * box.height", "box.height * box.width")
+    testAssert.eq(counts, nil, "the module was checked again")
+end
+
+-- A function that only moved keeps its check, and what it says is at its new place.
+function M.aMovedFunctionIsRestored(): nil
+    local counts = edited(MAIN, "local function helper", "-- A comment.\n\nlocal function helper")
+    testAssert.eq(counts.body, 0, "functions walked")
+end
+
+function M.aFunctionWithADiagnosticIsCheckedEveryTime(): nil
+    local files = copied(FILES)
+    files[MAIN] = replaced(files[MAIN], "return shapes.label(tag)", "return shapes.area(tag)")
+    local inc = session(files, true)
+    local first = said(inc.checkFile(MAIN))
+    assert(first ~= "", "the broken function reports nothing")
+    files[MAIN] = replaced(files[MAIN], "return value + 1", "return value + 3")
+    inc.changeDocument(MAIN, files[MAIN])
+    testAssert.eq(said(inc.checkFile(MAIN)), first)
+    testAssert.eq(inc.bodies.counts[MAIN].body, 2, "the edited function and the broken one")
+end
+
+-- What a module exports is what it wrote. A body that would say the rest is refused,
+-- so no body edit can change what another module sees.
+function M.aBodyCannotShapeAnExportedSignature(): nil
+    local source = [[
+export record Point
+    x: integer
+    read: function(borrows self: Point): integer
+end
+
+function Point:read()
+    return self.x
+end
+
+function Point:doubled()
+    return self.x * 2
+end
+
+function Point.scaled(self: Point, by): integer
+    return self.x
+end
+
+export function plain(value: integer)
+    return value
+end
+
+export const typed: function(value: integer): integer = function(value)
+    return value
+end
+
+export function written(value: integer): integer
+    return value
+end
+]]
+    local inc = session({["src/shaped.nupp"] = source}, false)
+    local found: {string} = {}
+    for _, d in ipairs(inc.checkFile("src/shaped.nupp").diags) do
+        if d.severity == "error" then
+            local _, above = source:sub(1, d.span.offset - 1):gsub("\n", "")
+            found[#found + 1] = d.code .. ":" .. above + 1
+        end
+    end
+    table.sort(found)
+    testAssert.eq(table.concat(found, " "), "NUPP2106:10 NUPP2106:14 NUPP2106:18")
+end
+
+-- Whether a function only reopens files is said of it and all it calls, so an edit to
+-- one of those changes what is said of a function whose own check still stands.
+function M.aCalleesEditDecidesWhetherACallerOnlyReopens(): nil
+    local source = [[
+local function opened(path: string): any
+    return io.open(path, "r")
+end
+
+export function reopen(path: string): any
+    return opened(path)
+end
+]]
+    local path = "src/files.nupp"
+    local inc = session({[path] = source}, true)
+    local first = inc.checkFile(path)
+    testAssert.eq(first.exports.callGuarantees.reopen.callableEffects.reopens, true, "it opens to read")
+    for _, mode in ipairs({"w", "r"}) do
+        local edited = source:gsub("\"r\"", "\"" .. mode .. "\"")
+        inc.changeDocument(path, edited)
+        local warm = inc.checkFile(path)
+        local fresh = session({[path] = edited}, false).checkFile(path)
+        testAssert.eq(facts(warm), facts(fresh), "opened with " .. mode)
+        testAssert.eq(said(warm), said(fresh))
+    end
+end
+
+-- The same edits through an import and through functions written outside their type's
+-- block, which belong to the type and not to the name they are declared under.
+const OUTSIDE: {
+    [string]: string
+} = {
+    [SHAPES] = "export type Box = {width: integer, height: integer}\nexport type Tag = {name: string}\n",
+    [
+        MAIN
+    ] = [[
+import shapes
+
+local record Counter
+    total: integer
+end
+
+function Counter.add(self, by: integer): integer
+    return self.total + by
+end
+
+function Counter.zero(): Counter
+    return Counter(total = 0)
+end
+
+local function counted(counter: Counter): integer
+    return counter:add(1)
+end
+
+local function started(): integer
+    return Counter.zero().total
+end
+
+local function wide(box: shapes.Box): integer
+    return box.width
+end
+
+local function named(tag: shapes.Tag): string
+    return tag.name
+end
+
+export function all(box: shapes.Box, tag: shapes.Tag): string
+    return named(tag) .. tostring(wide(box) + started() + counted(Counter(total = 1)))
+end
+]],
+}
+
+function M.importsAndFunctionsOutsideATypeAreFollowed(): nil
+    for _, edit in ipairs({
+        {MAIN, "return self.total + by", "return self.total - by", 0},
+        {MAIN, "by: integer", "by: string", 3},
+        {MAIN, "Counter.zero(): Counter", "Counter.zero(): integer", 3},
+        {SHAPES, "{width: integer,", "{width: string,", 2},
+        {SHAPES, "{name: string}", "{name: integer}", 2}
+    }) do
+        local path = edit[1] as string
+        local files = copied(OUTSIDE)
+        local inc = session(files, true)
+        testAssert.eq(said(inc.checkFile(MAIN)), "", "the project checks")
+        files[path] = replaced(files[path], edit[2] as string, edit[3] as string)
+        inc.changeDocument(path, files[path])
+        local again = inc.checkFile(MAIN)
+        local fresh = session(files, false).checkFile(MAIN)
+        testAssert.eq(said(again), said(fresh), "diagnostics after " .. (edit[3] as string))
+        testAssert.eq(facts(again), facts(fresh), "facts after " .. (edit[3] as string))
+        local walked = inc.bodies.counts[MAIN].body
+        testAssert.eq(walked, edit[4], "functions walked after " .. (edit[3] as string))
+    end
+end
+
+-- A saved type is compared with a file no function's record covers.
+function M.aFunctionThatRegistersASavedTypeIsAlwaysWalked(): nil
+    local source = [[
+local record Settings
+    level: integer
+end
+
+local function register(key: types.Key<Settings>): nil
+    serde.document.storeregistry():register("settings", key, serde.binding(Settings), 1, nil)
+end
+
+local function other(value: integer): integer
+    return value + 1
+end
+
+export function all(key: types.Key<Settings>): integer
+    register(key)
+    return other(1)
+end
+]]
+    local inc = session({[MAIN] = source}, true)
+    testAssert.eq(said(inc.checkFile(MAIN)), "", "the project checks")
+    inc.changeDocument(MAIN, replaced(source, "value + 1", "value + 2"))
+    inc.checkFile(MAIN)
+    testAssert.eq(inc.bodies.counts[MAIN].body, 2, "the edited function and the one that registers")
+end
+
+-- What one process keeps, the next one is offered as text.
+function M.recordsReachALaterProcess(): nil
+    local inc = session(FILES, true)
+    local first = inc.checkFile(MAIN)
+    local text = assert(inc.bodies.text(MAIN), "nothing was kept")
+    local later = session(FILES, true)
+    later.bodies.offer(MAIN, text)
+    local again = later.checkFile(MAIN)
+    testAssert.eq(said(again), said(first))
+    testAssert.eq(facts(again), facts(first))
+    testAssert.eq(later.bodies.counts[MAIN].body, 0, "functions walked")
+
+    local damaged = session(FILES, true)
+    damaged.bodies.offer(MAIN, text:sub(1, #text // 2))
+    testAssert.eq(said(damaged.checkFile(MAIN)), said(first))
+    testAssert.eq(damaged.bodies.counts[MAIN].body, 6, "functions walked")
+end
+
+return M

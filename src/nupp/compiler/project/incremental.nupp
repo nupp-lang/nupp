@@ -17,6 +17,7 @@ declaration site, so a recheck preserves their identity.
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local query = require("nupp.compiler.project.query")
+local cutoffs = require("nupp.compiler.project.cutoffs")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local check = require("nupp.compiler.check")
@@ -24,6 +25,8 @@ local envMod = require("nupp.compiler.project.env")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local storeMod = require("nupp.compiler.project.store")
 local T = require("nupp.compiler.types")
+local bodyrecords = require("nupp.compiler.project.bodyrecords")
+local dependencies = require("nupp.compiler.project.dependencies")
 local views = require("nupp.compiler.project.views")
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local metatable = require("nupp.internal.metatable")
@@ -39,39 +42,8 @@ end
 -- What the index holds
 ----------------------------------------------------------------------------
 
---- An exported declaration, as a project header records it. Headers are compared field
---- by field to decide whether a reparse changed anything a dependent could see.
-export type Decl = {
-    name: string,
-    kind: string,
-    statKind: string,
-    visibility: string,
-    signature: string,
-    isAnnotation: boolean?,
-    deprecated: any?,
-
-    --- The token it was declared at; its offset keys the declaration site, which is
-    --- what keeps a nominal type's identity across rechecks.
-    token: any
-}
-
---- What a
-export type Header = {
-    path: string,
-    moduleName: string?,
-    declaredModuleName: string?,
-    moduleToken: any?,
-
-    --- The local the file returns, which qualified declarations attach to. Part of the
-    --- interface: changing it changes what the module exports.
-    moduleLocal: string?,
-
-    declarations: {Decl},
-    dependencies: {string},
-
-    --- The dependencies the module loads as it initializes.
-    loads: {string}
-}
+--- What a file declares, which `nupp.compiler.project.header` reads from it.
+export type Header = envMod.Header
 
 --- The result of checking a module.
 ---
@@ -112,6 +84,10 @@ export record Inc
 
     --- The query database everything below goes through.
     q: query.Q
+
+    --- What each function's check found, kept for the next check of its file, in a
+    --- session opened with `bodies = true`.
+    bodies: bodyrecords.Records?
 
     --- Records an open editor buffer and its text, which takes precedence over what is
     --- on disk.
@@ -268,6 +244,8 @@ export function new(rootDir: string, opts: table?): Inc
     -- initializing as far as its own initialization is concerned: the cycle was
     -- entered at them.
     local settling: any = nil
+    -- Each function's check, kept for the next one, when the session asks for it.
+    local bodyRecords: any = nil
     local settleCycles = opts ~= nil and opts.settleCycles == true
 
     -- A read of a module still being checked sees an interface that can still grow:
@@ -430,59 +408,6 @@ export function new(rootDir: string, opts: table?): Inc
         return parser.parse(text, path)
     end)
 
-    --- Whether two headers say the same thing, which is what decides that a reparse
-    --- changed nothing a dependent could see.
-
-    ---------------------------------------------------------------------
-    -- Deciding what changed
-    ---------------------------------------------------------------------
-
-    local function sameDeprecation(left: any?, right: any?): boolean
-        if left == nil or right == nil then
-            return left == right
-        end
-
-        return left.reason == right.reason and left.replacement == right.replacement
-    end
-
-    local function sameHeader(a: Header?, b: Header?): boolean
-        if not a or not b then
-            return false
-        end
-        if a.path ~= b.path
-            or a.moduleName ~= b.moduleName
-            or a.declaredModuleName ~= b.declaredModuleName
-            or (a.moduleToken and a.moduleToken.offset) ~= (b.moduleToken and b.moduleToken.offset)
-            or a.moduleLocal ~= b.moduleLocal
-            or #a.declarations ~= #b.declarations
-            or #(a.dependencies or {}) ~= #(b.dependencies or {})
-            or table.concat(a.loads or {}, " ") ~= table.concat(b.loads or {}, " ")
-        then
-            return false
-        end
-        for index, name in ipairs(a.dependencies or {}) do
-            if name ~= b.dependencies[index] then
-                return false
-            end
-        end
-        for index, left in ipairs(a.declarations) do
-            local right = b.declarations[index]
-            if left.name ~= right.name
-                or left.kind ~= right.kind
-                or left.statKind ~= right.statKind
-                or left.visibility ~= right.visibility
-                or left.isAnnotation ~= right.isAnnotation
-                or not sameDeprecation(left.deprecated, right.deprecated)
-                or left.signature ~= right.signature
-                or left.token.offset ~= right.token.offset
-            then
-                return false
-            end
-        end
-
-        return true
-    end
-
     -- Building the project index means having a header for every file in the project,
     -- and a header comes from a parse. Almost every command needs the index and almost
     -- no command needs most of those parses for anything else, so a command that
@@ -516,7 +441,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return header
         end,
-        sameHeader
+        cutoffs.sameHeader
     )
 
     local projectNominals = env.projectNominals or {}
@@ -541,43 +466,12 @@ export function new(rootDir: string, opts: table?): Inc
     local contentDigest = env.compilerServices and env.compilerServices.hash and env.compilerServices.hash.digest
         or hash.digest
 
-    local function entrySurface(entry)
-        return {
-            name = entry.name,
-            path = entry.path,
-            moduleName = entry.moduleName,
-            visibility = entry.visibility,
-            kind = entry.kind,
-            signature = entry.signature,
-            isAnnotation = entry.isAnnotation,
-            deprecated = entry.deprecated,
-            offset = entry.definition and entry.definition.token and entry.definition.token.offset or nil,
-        }
-    end
-
-    local function entryListSurface(entries)
-        local out = {}
-        for _, entry in ipairs(entries or {}) do
-            out[#out + 1] = entrySurface(entry)
-        end
-
-        return out
-    end
-
-    local function sameStable(a, b)
-        return stable(a) == stable(b)
-    end
-
-    local function sameEntryLists(a, b)
-        return sameStable(entryListSurface(a), entryListSurface(b))
-    end
-
     q:define(
         "projectEntries",
         function(self, name)
             return self:get("projectIndex", "root").byName[name] or {}
         end,
-        sameEntryLists
+        cutoffs.sameEntryLists
     )
 
     q:define(
@@ -585,7 +479,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, path)
             return self:get("projectIndex", "root").byPath[path] or {}
         end,
-        sameEntryLists
+        cutoffs.sameEntryLists
     )
 
     q:define("projectModulePath", function(self, name)
@@ -597,7 +491,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, name)
             return self:get("workspaceImports", "root")[name]
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     for name, field in pairs({
@@ -608,9 +502,11 @@ export function new(rootDir: string, opts: table?): Inc
         q:define(
             name,
             function(self, key)
-                return (self:get("projectIndex", "root")[field] or {})[key]
+                local index = self:get("projectIndex", "root")
+
+                return field == "restorePolicies" and envMod.policySitesIn(env, index, key) or (index[field] or {})[key]
             end,
-            sameStable
+            cutoffs.sameStable
         )
     end
 
@@ -619,7 +515,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, name)
             return self:get("projectIndex", "root").annotationsByName[name]
         end,
-        sameEntryLists
+        cutoffs.sameEntryLists
     )
 
     -- Registration diagnostics, narrowed to the file that has to report them.
@@ -642,7 +538,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return mine
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     -- What one module name is, asked one name at a time.
@@ -664,7 +560,7 @@ export function new(rootDir: string, opts: table?): Inc
                 internalTree = index.internalTrees[name] == true,
             }
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     -- Environment lookup helpers reach the index from inside a check query, and
@@ -795,7 +691,16 @@ export function new(rootDir: string, opts: table?): Inc
     -- Answers what finishes the check: the walk that types the module is done here, and
     -- what its functions do, which reads facts about functions elsewhere, is worked out
     -- by the answer, as often as those facts change.
-    local function walkParsedModule(self: any, path: any, result: any, overrides: any): function(): CheckResult
+    --
+    -- A function whose record holds is restored rather than walked. One restored that
+    -- should have been walked is only found out at the end, and the walk is made again.
+    local function walkParsedModule(
+        self: any,
+        path: any,
+        result: any,
+        overrides: any,
+        forced: {[string]: boolean}?
+    ): function(): CheckResult
         local seeded = {types = {}, typeDefs = {}, values = {}, valueDefs = {}, comptimeFunctions = {}}
         for _, entry in ipairs(self:get("projectPathEntries", path) or {}) do
             if entry.visibility == "module" and entry.type then
@@ -828,6 +733,12 @@ export function new(rootDir: string, opts: table?): Inc
         end
 
         local tracked: views.Tracker = views.track(self, path, finishedModule)
+
+        local kept: any = bodyRecords ~= nil and overrides == nil and bodyRecords or nil
+
+        local function readModule(kind: string, name: string, from: string?): any
+            return tracked.read(kind, name, from)
+        end
 
         -- A required module's interface can hold another module's record, whose
         -- fields this module reads without requiring the module that declares it.
@@ -867,7 +778,7 @@ export function new(rootDir: string, opts: table?): Inc
                     and ((checks ~= nil and checks[target] ~= nil) or self:get("importedModule", owner) ~= nil)
                     and envMod.moduleNameForPath(env, target) == owner
                 then
-                    local reached = tracked.read("moduleInterface", owner, from)
+                    local reached = readModule("moduleInterface", owner, from)
                     for _, further in ipairs(reached and reached.reaches or {}) do
                         pending[#pending + 1] = further
                     end
@@ -880,7 +791,7 @@ export function new(rootDir: string, opts: table?): Inc
         local qenv = metatable.set(
             {
                 resolveModule = function(_, name)
-                    local iface = tracked.read("moduleInterface", name)
+                    local iface = readModule("moduleInterface", name)
                     readReached(iface, name)
                     local target = modulePath(self, name)
                     observeModule(target)
@@ -892,7 +803,7 @@ export function new(rootDir: string, opts: table?): Inc
                     return iface and iface.type or nil
                 end,
                 resolveModuleExports = function(_, name)
-                    local exports = tracked.read("moduleExports", name)
+                    local exports = readModule("moduleExports", name)
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
@@ -970,8 +881,20 @@ export function new(rootDir: string, opts: table?): Inc
             fileStrict = overrides.strict
         end
         local finish: any = nil
+        local moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path)
+        local run: any = nil
+        if kept then
+            run = kept.open(
+                path,
+                {moduleName, fileStrict, self:get("generatedSource", path), q:unrecorded("carriedLibrary", "root")},
+                forced or {},
+                readModule
+            )
+            readModule = run.read
+        end
         local checked, problem = pcall(check.check, result, path, qenv, {
-            moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path),
+            moduleName = moduleName,
+            bodies = run and run.store or nil,
             strict = fileStrict,
             lints = overrides and overrides.lints or nil,
             functionInspection = functionInspection,
@@ -989,18 +912,46 @@ export function new(rootDir: string, opts: table?): Inc
             error(problem, 0)
         end
         local walkedReads = tracked.reads
+        local again: any = nil
 
         return function(): CheckResult
+            if again then
+                return again()
+            end
             frame.parent = innermostCheck
             activeModules[path] = frame
             innermostCheck = frame
             tracked = views.track(self, path, finishedModule)
-            local finished, diags, moduleType, exports = pcall(finish)
+            local finished, diags, moduleType, exports
+            if run then
+                local answer: any
+                finished, answer = pcall(run.finish, function(): any
+                    return {finish()}
+                end)
+                diags, moduleType, exports = answer, nil, nil
+                if finished then
+                    diags, moduleType, exports = answer[1], answer[2], answer[3]
+                end
+            else
+                finished, diags, moduleType, exports = pcall(finish)
+            end
             tracked.record(frame.partial == nil)
             activeModules[path] = nil
             innermostCheck = frame.parent
             if not finished then
                 error(diags, 0)
+            end
+            if run then
+                local stale: {[string]: boolean}? = run.store.stale
+                if stale then
+                    for name in pairs(forced or {}) do
+                        stale[name] = true
+                    end
+                    again = walkParsedModule(self, path, result, overrides, stale)
+
+                    return again()
+                end
+                run.keep(frame.partial == nil)
             end
             -- Two files providing one module are refused, and the refusal has to
             -- surface from whichever of them is checked.
@@ -1126,60 +1077,6 @@ export function new(rootDir: string, opts: table?): Inc
         end
     )
 
-    ---------------------------------------------------------------------
-    -- Comparing exports
-    ---------------------------------------------------------------------
-
-    local function sameTypeMap(left, right)
-        left, right = left or {}, right or {}
-        for name, value in pairs(left) do
-            if right[name] ~= value then
-                return false
-            end
-        end
-        for name, value in pairs(right) do
-            if left[name] ~= value then
-                return false
-            end
-        end
-
-        return true
-    end
-
-    local function sameDefinitionMap(left, right)
-        left, right = left or {}, right or {}
-        for name, definition in pairs(left) do
-            local other = right[name]
-            if not other
-                or definition.comptimeOnly ~= other.comptimeOnly
-                or definition.inlineBody ~= other.inlineBody
-                or not sameDeprecation(definition.deprecated, other.deprecated)
-            then
-                return false
-            end
-        end
-        for name in pairs(right) do
-            if not left[name] then
-                return false
-            end
-        end
-
-        return true
-    end
-
-    local function sameExports(left, right)
-        if left == nil or right == nil then
-            return left == right
-        end
-        return left.nominalEffectFingerprint == right.nominalEffectFingerprint
-            and left.deriveInterfaceFingerprint == right.deriveInterfaceFingerprint
-            and left.comptimeFunctionFingerprint == right.comptimeFunctionFingerprint
-            and sameTypeMap(left.types, right.types)
-            and sameTypeMap(left.values, right.values)
-            and sameDefinitionMap(left.typeDefs, right.typeDefs)
-            and sameDefinitionMap(left.valueDefs, right.valueDefs)
-    end
-
     q:define(
         "moduleExports",
         function(self, name)
@@ -1210,7 +1107,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return r and r.exports or nil
         end,
-        sameExports
+        cutoffs.sameExports
     )
 
     views.define(q)
@@ -1239,7 +1136,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return exports and exports.callGuarantees and exports.callGuarantees[member] or nil
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     q:define(
@@ -1249,7 +1146,7 @@ export function new(rootDir: string, opts: table?): Inc
             local entry = module and self:get("moduleCallGuarantees", module .. "\0" .. member) or nil
             return entry and entry[fact] or nil
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     q:define("moduleCallGuarantee", function(self, key)
@@ -1728,7 +1625,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- Dependency fingerprints
     ---------------------------------------------------------------------
 
-    local function projectFingerprint(name, key)
+    local function projectFingerprint(name, key, unplaced)
         local value = q:get(name, key)
         if name == "projectEntries" or name == "projectPathEntries" or name == "projectAnnotations" then
             -- Staging a carried module also opens it, which puts its declarations in
@@ -1744,7 +1641,7 @@ export function new(rootDir: string, opts: table?): Inc
                     kept[#kept + 1] = entry
                 end
             end
-            value = entryListSurface(kept)
+            value = cutoffs.entryListSurface(kept, unplaced)
         elseif name == "projectModulePath"
             and type(value) == "string"
             and envMod.isStagedBundledSource(env, key, value)
@@ -1756,45 +1653,6 @@ export function new(rootDir: string, opts: table?): Inc
         end
 
         return contentDigest(stable(value))
-    end
-
-    local function projectDependencyPaths(name, key)
-        local value = q:get(name, key)
-        local paths, seen = {}, {}
-
-        local function add(path)
-            if type(path) == "string" and not seen[path] then
-                seen[path] = true
-                paths[#paths + 1] = path
-            end
-        end
-
-        if name == "moduleCallGuarantees" or name == "moduleCallGuarantee" or name == "moduleCallableFact" then
-            local module = key:match("^([^%z]+)")
-            add(module and modulePath(q, module) or nil)
-        elseif name == "projectModulePath" then
-            add(value)
-        elseif name == "projectPathEntries" then
-            add(key)
-            for _, entry in ipairs(value or {}) do
-                add(entry.path)
-            end
-        elseif name == "projectEntries" or name == "projectAnnotations" then
-            for _, entry in ipairs(value or {}) do
-                add(entry.path)
-            end
-        elseif name == "projectRestorePolicies" then
-            for _, site in ipairs(value or {}) do
-                add(q:get("projectModulePath", site.moduleName))
-            end
-        elseif name == "projectModuleBasenames" or name == "projectCycle" then
-            for _, module in ipairs(value or {}) do
-                add(q:get("projectModulePath", module))
-            end
-        end
-        table.sort(paths)
-
-        return paths
     end
 
     local function apiProjectDependencies(path: string): {any}
@@ -1839,8 +1697,10 @@ export function new(rootDir: string, opts: table?): Inc
         return views.PROJECT_QUERY[name] and projectFingerprint(name, key) or nil
     end
 
+    local recorded: dependencies.Dependencies
+
     local function apiProjectDependencyPaths(name: string, key: string): {string}
-        return views.PROJECT_QUERY[name] and projectDependencyPaths(name, key) or {}
+        return views.PROJECT_QUERY[name] and recorded.paths(name, key) or {}
     end
 
     local function externalFingerprint(path: string): string
@@ -1883,62 +1743,6 @@ export function new(rootDir: string, opts: table?): Inc
         return result, deps
     end
 
-    -- Where a definition is, which a nominal's identity is keyed by.
-    local function definitionSite(definition: any): any
-        if type(definition) ~= "table" then
-            return definition
-        end
-        local token = definition.token or {}
-
-        return {definition.filename, definition.name, definition.kind, token.line, token.col, token.offset}
-    end
-
-    local function apiDependencyFingerprint(name: string, key: any, digest: function(string): string): string?
-        if views.PROJECT_QUERY[name] or views.CARRIED_QUERY[name] then
-            return apiProjectDependencyFingerprint(name, key)
-        elseif name == "externalFile" then
-            return externalFingerprint(key)
-        elseif name == "fileText" or name == "parse" then
-            local text = q:get("fileText", key)
-
-            return text and "file:" .. digest(text) or "absent"
-        elseif name == "importedModule" then
-            -- A standalone chunk can remember an absent import. An imported
-            -- interface belongs to its project, so leave that check uncached.
-            if q:get(name, key) == nil then
-                return "absent"
-            end
-            return nil
-        elseif name == "generatedSource" then
-            return tostring(q:get(name, key))
-        elseif name == "bundledModule" then
-            -- What a carried declaration says is the compiler's, which a cache
-            -- that records this stamps itself with; only whether it answers is not.
-            return q:get(name, key) and "bundled" or "absent"
-        elseif name == "projectModuleDeclaration" then
-            local value = q:get(name, key)
-
-            return digest(
-                stable({
-                    value.declared,
-                    value.internal,
-                    value.internalTree,
-                    definitionSite(value.definition)
-                })
-            )
-        elseif name == "projectRegistrations" then
-            local surface = {}
-            for _, diagnostic in ipairs(q:get(name, key)) do
-                local token = diagnostic.token or {}
-                surface[#surface + 1] = {diagnostic.message, token.line, token.col}
-            end
-
-            return digest(stable(surface))
-        end
-
-        return nil
-    end
-
     local function apiPersist()
         envMod.persist(env)
         if not env.cacheReadOnly then
@@ -1955,8 +1759,40 @@ export function new(rootDir: string, opts: table?): Inc
         }
     end
 
+    recorded = dependencies.new(q, modulePath, apiProjectDependencyFingerprint, externalFingerprint)
+    if opts.bodies == true and not functionInspection then
+        -- The file a module name leads to and what this session holds of its check.
+        local function checkOf(name: string): (any, any)
+            local _, target = q:observe(|| -> modulePath(q, name))
+
+            return target, target and q.memo.checkModule and q.memo.checkModule[target]
+        end
+
+        bodyRecords = bodyrecords.new(
+            q,
+            contentDigest,
+            function(name: string, key: any): string?
+                -- What a body found does not say where a declaration is.
+                return views.PROJECT_QUERY[name] and projectFingerprint(name, key, true)
+                or recorded.fingerprint(name, key, contentDigest)
+            end,
+            function(name: string): boolean
+                local target, held = checkOf(name)
+
+                return target == nil
+                or activeModules[target] == nil and not (held and held.value and held.value.partial)
+            end,
+            function(name: string): boolean
+                local target, held = checkOf(name)
+
+                return target == nil or held ~= nil and held.value ~= nil
+            end
+        )
+    end
+
     return Inc(
         env = env,
+        bodies = bodyRecords,
         q = q,
         headerStore = headerStore,
         changeDocument = apiOpenDocument,
@@ -1990,7 +1826,7 @@ export function new(rootDir: string, opts: table?): Inc
         externalInputFingerprint = externalFingerprint,
         persist = apiPersist,
         checkParsed = apiCheckParsed,
-        dependencyFingerprint = apiDependencyFingerprint,
+        dependencyFingerprint = recorded.fingerprint,
         deriveStats = apiDeriveStats
     )
 end

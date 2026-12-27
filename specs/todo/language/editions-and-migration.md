@@ -27,8 +27,9 @@ return Manifest(
 - R2. The new edition means what the
   [language core](../../design/planning/rewrite-core/language-core.md)
   contract says: 0-based indexing and positions, typed `{}` literals, no
-  `number`, untyped constants with `i64` and `f64` defaults, and validated
-  UTF-8 strings beside `bytes`.
+  `number`, untyped constants with `i64` and `f64` defaults, validated
+  UTF-8 strings beside `bytes`, and an `any` that can only be stored,
+  passed and narrowed.
 - R3. The current compiler implements both editions, so the pinned seed
   can build a compiler that builds a tree in either one.
 - R4. A migration tool rewrites a package from the old edition to the new
@@ -144,6 +145,20 @@ refuses their forms in edition 2, gives each a fix onto the string helpers
 or `regex`, and adds the pattern translation the migration tool runs, so
 the flip waits for that phase.
 
+### Dynamic values
+
+The language core gives an `any` one operation, narrowing. Today's compiler
+accepts more in both editions: `boxed.length` on an `any` checks and is
+looked up when it runs, and an `any` converts to a written type without a
+check. Edition 2 refuses a field, a method, a call, an index or an operator
+on an `any`, and an implicit conversion from one, at the site. The
+diagnostic names the narrowing to write.
+
+The compiler, the standard library and the tests use `any` in thousands of
+places, so this isn't part of the flip. The sites are counted first, then
+narrowed, and the refusal lands once none is left. The pinned seed doesn't
+need the rule, because it accepts everything the rule allows.
+
 ### Migration tool
 
 `nupp migrate --edition 2 [PACKAGE]` checks a package under edition 1 and
@@ -243,6 +258,10 @@ graph TD
     edition_text_ready["edition-text-ready Wait for edition 2 text matching"]
     edition_flip_repo["edition-flip-repo Migrate every package in one pull request (R5)"]
   end
+  subgraph phase_edition_dynamic["edition-dynamic Leave narrowing as the only use of an any"]
+    edition_any_count["edition-any-count Count the uses of an any that don't narrow it"]
+    edition_any_refused["edition-any-refused Refuse a field read on an any (R2)"]
+  end
   subgraph phase_edition_retire["edition-retire Delete the old edition and the edition mechanism"]
     edition_migrate_test_groups["edition-migrate-test-groups Move a package's test groups to Nupp (R4)"]
     edition_old_removed["edition-old-removed Delete edition 1 (R7)"]
@@ -264,7 +283,9 @@ graph TD
   edition_manifest_record --> edition_manifest_generated
   edition_manifest_generated --> edition_text_ready
   edition_text_ready --> edition_flip_repo
-  edition_flip_repo --> edition_migrate_test_groups
+  edition_flip_repo --> edition_any_count
+  edition_any_count --> edition_any_refused
+  edition_any_refused --> edition_migrate_test_groups
   edition_migrate_test_groups --> edition_old_removed
   edition_old_removed --> edition_manifest_seed
   edition_manifest_seed --> edition_lua_manifest_removed
@@ -366,6 +387,20 @@ graph TD
     - Every suite and `nupp fixpoint --runtime core` pass on its head.
     - `bench/edition-migration/dry-run.md` records the flagged sites fixed
       by hand and the defects the suites found after the tool ran.
+- [ ] `edition-dynamic` Leave narrowing as the only use of an `any` (**PHASE**)
+  - [ ] `edition-any-count` Count the uses of an `any` that don't narrow it
+    - `bench/edition-migration/dynamic-values.md` records them for the whole
+      repository by kind (field, method, call, index, operator, conversion)
+      and by top-level directory, with the command that produced them.
+  - [ ] `edition-any-refused` Refuse a field read on an `any` (R2)
+    - Door: one-way: edition 2 programs that read a field of an `any` stop compiling.
+    - Each kind of use reports a diagnostic with an `explain` entry, and
+      in-process tests check each beside the same program with the value
+      narrowed. Edition 1 checking is unchanged.
+    - The repository has no such use, and
+      `nupp fixpoint --runtime core` passes.
+    - The conformance case "a field of an any is refused" passes without
+      its pending mark.
 - [ ] `edition-retire` Delete the old edition and the edition mechanism (**PHASE**)
   - [ ] `edition-migrate-test-groups` Move a package's test groups to Nupp (R4)
     - Depends on spec: `test-suite-reset`

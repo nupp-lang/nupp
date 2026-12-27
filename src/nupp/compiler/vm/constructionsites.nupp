@@ -103,7 +103,9 @@ end
 
 --- The proof placement gives each construction of checked program `p`, by
 --- the construction's checked node. A module the analysis did not run over
---- has none, so its constructions keep today's storage.
+--- has none, so its constructions keep today's storage. Neither has one whose type
+--- has a restore policy: a save finds the policy by the class its table has, and
+--- `typedrecords` puts even a collected record in the frame of a caller it is for.
 export function proofs(p: any): {[any]: placement.Proof}
     local known = decided[p]
     if known ~= nil then
@@ -115,7 +117,9 @@ export function proofs(p: any): {[any]: placement.Proof}
         local queries = parsed ~= nil and analysis.queries(parsed.analysis) or nil
         if queries ~= nil then
             for _, site in ipairs(placement.sites(parsed.root)) do
-                out[site.call] = placement.decide(queries, site)
+                if not site.call.restored then
+                    out[site.call] = placement.decide(queries, site)
+                end
             end
         end
     end

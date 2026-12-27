@@ -160,8 +160,8 @@ local function hidden(): nil end
 end
 
 function M.moduleDocumentationDoesNotConsumeFollowingComments(): nil
-    -- This deliberately misplaced block is an implementation comment.
-    local source = "" .. "--[[Implementation note.]]\nexport const value = 1\n"
+    -- Only a block that opens the file is its documentation.
+    local source = "local seed = 1\n--[[Implementation note.]]\nexport const value = seed\n"
     local module = assert(doc.extract(source, "src/example.nupp", "example"))
     assert(module.text == "", module.text)
     module = assert(doc.extract("-- Ordinary header.\n", "src/example.nupp", "example"))
@@ -2521,7 +2521,7 @@ end
 
 function M.standardTypesPageCombinesBuildersAndRuntimeExports(): nil
     local dir = tempProject({
-        ["src/namespaces.nupp"] = readFile(HERE .. "/../vm/prelude/namespaces.nupp"),
+        ["src/nupp/prelude.nupp"] = readFile(HERE .. "/../vm/prelude/namespaces.nupp"),
         ["src/types/init.nupp"] = readFile(HERE .. "/../src/types/init.nupp"),
         ["src/nupp/util/internal/store.nupp"] = readFile(HERE .. "/../src/nupp/util/internal/store.nupp"),
         ["src/types/derive.nupp"] = readFile(HERE .. "/../src/types/derive.nupp"),
@@ -2889,7 +2889,7 @@ end
 local record Namespaces end
 return Namespaces
 ]]
-    local module, errors, namespaces = doc.extract(source, "sample.nupp", "private")
+    local module, errors, namespaces = doc.extract(source, "sample.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].message)
     assert(#module.items == 0, "the backing record stays private")
     assert(#namespaces == 1 and namespaces[1].name == "sample")
@@ -2898,7 +2898,7 @@ return Namespaces
     assert(item.signature == "local next: function(value: integer): integer", item.signature)
     assert(item.params[1].text == "the input")
     assert(item.returns[1].text == "the next value")
-    local private = assert(doc.extract(source, "sample.nupp", "private", {includePrivate = true}))
+    local private = assert(doc.extract(source, "sample.nupp", "nupp.prelude", {includePrivate = true}))
     assert(private.items[1].name == "PrivateLibrary")
 end
 
@@ -4181,11 +4181,15 @@ export function origin(): Point
 end
 ]],
     })
-    local point = assert(modules.geom.items[1])
-    assert(point.name == "Point" and point.kind == "record", tostring(point.kind))
+    local items = {}
+    for _, item in ipairs(modules.geom.items) do
+        items[item.name] = item
+    end
+    local point = assert(items.Point)
+    assert(point.kind == "record", tostring(point.kind))
     assert(point.doc.text == "A place.", point.doc.text)
     assert(point.members[1].name == "x")
-    local origin = assert(modules.geom.items[2])
+    local origin = assert(items.origin)
     assert(origin.kind == "function" and origin.path == "geom.origin")
     assert(origin.doc.text == "The place everything is measured from.")
 end
@@ -6168,7 +6172,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary(): nil
         libraries[entry.name] = entry
     end
     local source = readFile(HERE .. "/../vm/prelude/globals.nupp")
-    local module, errors, shapes = doc.extract(source, "globals.nupp", "globals", {shapesAsModules = true})
+    local module, errors, shapes = doc.extract(source, "prelude/globals.nupp", "globals", {shapesAsModules = true})
     assert(module, errors and errors[1] and errors[1].message)
     for _, item in ipairs(module.items) do
         if not item.module and (item.kind == "function" or item.kind == "variable") then
@@ -7175,6 +7179,25 @@ export type Process = implementation.Process
     assert(not markdown:find("shared.Options", 1, true), markdown)
     assert(not markdown:find("shared.Exit", 1, true), markdown)
     loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- The compiler's own copy of a prelude file and the checkout's have the same page.
+function M.aCheckoutsPreludeFileDocumentsItsNamespaces(): nil
+    local root = HERE .. "/.."
+    for _, path in ipairs({root .. "/vm/prelude/namespaces.nupp", "prelude/namespaces.nupp"}) do
+        local source = readFile(root .. "/vm/prelude/namespaces.nupp")
+        local module, errors, namespaces = doc.extract(source, path, "vm.prelude.namespaces")
+        assert(module, errors and errors[1] and errors[1].message)
+        local paths = {}
+        for _, namespace in ipairs(namespaces) do
+            for _, item in ipairs(namespace.items) do
+                paths[item.path] = true
+            end
+        end
+        for _, name in ipairs({"math.lerp", "math.f32.add", "math.vec2.dot"}) do
+            assert(paths[name], path .. " documents no " .. name)
+        end
+    end
 end
 
 -- Every module the site publishes says something. A page with neither a blurb nor a

@@ -147,7 +147,8 @@ local function openContext(init: any): any
             nil,
             context.nominals,
             true,
-            checkGuard
+            checkGuard,
+            context.build ~= true and context.coreProgram == nil
         )
         for _, entry in ipairs(init.staged or {}) do
             session.stageBundled(entry.name, entry.replaceTypeOnly)

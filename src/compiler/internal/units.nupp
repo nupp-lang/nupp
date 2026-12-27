@@ -34,12 +34,11 @@ export record CompileError
 end
 
 -- A unit's code in this program: what starts an instance of it, and what is wrong
--- with a table of imports. A checkpoint names the functions of a plain table by where
--- they are in the program, and these come and go, so they are in a record.
-local record Installed
-    start: function(any): any
+-- with a table of imports.
+local type Installed = {
+    start: function(any): any,
     refuse: function(any): string?
-end
+}
 
 -- The units this program compiled, by key. A `Unit` holds only its key, so it can be
 -- saved with the program's state, and a save never names code by where it was put.
@@ -61,7 +60,7 @@ local function starter(key: string, imports: any): function(any): any
     return code.start
 end
 
-admittedCode.starters[#admittedCode.starters + 1] = starter
+admittedCode.starters.unit = starter
 
 --- Source that compiled: something to run, any number of times.
 export record Unit<T, I>
@@ -135,7 +134,7 @@ local function compiled<T, I>(
 
     local key: string = made.key
     if installed[key] == nil then
-        installed[key] = Installed(start = luaload.unitStarter(made.chunk, name, made.builtins), refuse = made.refuse)
+        installed[key] = {start = luaload.unitStarter(made.chunk, name, made.builtins), refuse = made.refuse}
     end
 
     return Unit<T, I>(diagnostics = diagnosticsMod.list(made.diagnostics, texts), key = key), nil

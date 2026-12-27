@@ -248,7 +248,7 @@ export function startInstalled(entry: integer, env: table?): any
     return hostcalls.start(entry)
 end
 
-admittedCode.starters[#admittedCode.starters + 1] = startInstalled
+admittedCode.starters.chunk = startInstalled
 
 local function startSource(name: string, source: admittedCode.Source): any
     if source.module then
@@ -542,6 +542,24 @@ local function unpublished(start: function(): (any, string?)): (any, string?)
     return value, problem
 end
 
+-- Starts an instance of the unit whose entry is `entry`. This is apart from what
+-- `unitStarter` returns, which a save copies and this it names.
+local function startUnit(entry: integer, builtins: {string}, imports: any): any
+    local program: any = libraryvalues.functions._G
+    local globals: {[string]: any} = {}
+    for _, builtin in ipairs(builtins) do
+        globals[builtin] = program[builtin]
+    end
+    globals._G = globals
+    for key, value in pairs(imports or {}) do
+        globals[key] = value
+    end
+
+    return startInstalled(entry, globals)
+end
+
+admittedCode.starters.instance = startUnit
+
 --- Installs the chunk of a compiled unit (nupp.compiler.vm.unit) and returns what
 --- starts a fresh instance of it with a table of imports. The instance sees those,
 --- the globals `builtins` names as the program holds them, and `require`.
@@ -554,17 +572,7 @@ export function unitStarter(chunk: string, name: string, builtins: {string}): fu
     const installed = entry as integer
 
     return function(imports: any): any
-        local program: any = libraryvalues.functions._G
-        local globals: {[string]: any} = {}
-        for _, builtin in ipairs(builtins) do
-            globals[builtin] = program[builtin]
-        end
-        globals._G = globals
-        for key, value in pairs(imports or {}) do
-            globals[key] = value
-        end
-
-        return startInstalled(installed, globals)
+        return startUnit(installed, builtins, imports)
     end
 end
 

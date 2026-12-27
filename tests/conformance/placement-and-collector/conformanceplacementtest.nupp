@@ -261,6 +261,56 @@ conformance.case(
     COLLECTOR
 )
 
+-- Meters a function keeps to itself, gets from another, passes to one and keeps in
+-- another record. `%s` is what follows the types.
+const METERS = [[
+local snapshot = require("nupp.snapshot")
+export record Meter
+    level: integer
+end
+export record Dial
+    meter: Meter
+    turns: integer
+end
+%s
+local function made(level: integer): Meter
+    return Meter(level = level)
+end
+local function twice(meter: Meter): integer
+    return meter.level * 2
+end
+export function game(): integer
+    local own = Meter(level = 1)
+    local given = made(2)
+    local passed = Meter(level = 3)
+    local dial = Dial(meter = made(4), turns = 5)
+    return own.level + given.level + twice(passed) + dial.meter.level + dial.turns
+end
+]]
+
+const METER_POLICY = [[
+export const policy = snapshot.policy<Meter, integer>({
+    capture = |value: Meter| -> value.level,
+    prepare = |level: integer, _: snapshot.RestoreContext| -> Meter(level = level),
+})
+]]
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "a record with a restore policy stays out of every frame",
+    function(): nil
+        -- The storage a save copies as words, whose types it doesn't know.
+        local function framed(policy: string): integer
+            local counts = conformance.opcodes(METERS:format(policy), true)
+
+            return (counts["NEW.FRAME"] or 0) + (counts["NEW.REGION"] or 0) + (counts["NEW.RESULT"] or 0)
+        end
+
+        test(framed("") >= 4, "with no policy, each meter and the dial takes its frame")
+        test.eq(framed(METER_POLICY), 1, "with one, only the dial does")
+    end
+)
+
 conformance.case(
     "placement-and-collector#layout-descriptions",
     "each type has one layout description",

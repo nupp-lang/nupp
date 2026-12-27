@@ -21,9 +21,9 @@ export type Recipe = {
 -- to each instance. A worker receives these descriptions, not that state.
 export const sources: {[string]: Source} = {}
 
---- The functions that start a chunk. A checkpoint of a coroutine paused as one
---- starts names them, as it does the scheduler's, and copies none.
-export const starters: {any} = {}
+--- The functions that start a chunk, by name. A save of a coroutine paused as one
+--- starts names them, as it does the library's, and copies none.
+export const starters: {[string]: any} = {}
 
 -- The environment given to the chunk each coroutine is starting, until that
 -- chunk reads it.

@@ -1,0 +1,22 @@
+--[[
+What the check cache did with a module: an input holding `HELD` when it reused
+the module's record and `RECHECKED` when it checked the module again, for
+whatever reason it had. A previous session is always restored as `HELD`.
+]]
+
+--- Set from outside, by nupp.compiler.queries.modules.
+export const INPUT: boolean = true
+
+--- An input says what this run did, so it is never read back.
+export const UNWRITTEN: string = "it is an input"
+
+--- The check cache reused the module's record.
+export const HELD: string = "held"
+
+--- The check cache checked the module again.
+export const RECHECKED: string = "rechecked"
+
+--- The key of what happened to `module`.
+export function contentKey(module: string): string
+    return module
+end

@@ -19,9 +19,10 @@ misreads, and never assumed.
 
 local metatable = require("nupp.internal.metatable")
 
--- By graph, the function that answers its values' kinds. Weak in the graph,
--- so a kind lives exactly as long as the graph it describes.
-const recorded: {[any]: function(): {[integer]: string}} = metatable.weak("k")
+-- By graph, the function that answers its values' kinds, given the kind of each
+-- type parameter by name when a generic's are known. Weak in the graph, so a kind
+-- lives exactly as long as the graph it describes.
+const recorded: {[any]: function({[string]: string}?): {[integer]: string}} = metatable.weak("k")
 
 -- By graph, the function that answers which of its values wrap.
 const wrapping: {[any]: function(): {[integer]: boolean}} = metatable.weak("k")
@@ -30,7 +31,7 @@ const wrapping: {[any]: function(): {[integer]: boolean}} = metatable.weak("k")
 const answered: {[any]: {[integer]: string}} = metatable.weak("k")
 
 --- Records that graph `g`'s value kinds are what `kinds` answers.
-export function record(g: any, kinds: function(): {[integer]: string}): nil
+export function record(g: any, kinds: function({[string]: string}?): {[integer]: string}): nil
     recorded[g] = kinds
 end
 
@@ -41,10 +42,18 @@ export function of(g: any): {[integer]: string}
         return known
     end
     local kinds = recorded[g]
-    local result: {[integer]: string} = kinds ~= nil and kinds() or {}
+    local result: {[integer]: string} = kinds ~= nil and kinds(nil) or {}
     answered[g] = result
 
     return result
+end
+
+--- Graph `g`'s checked value kinds where its type parameters are the kinds `bound`
+--- names: those of one version of a generic (nupp.compiler.vm.genericversions).
+export function under(g: any, bound: {[string]: string}): {[integer]: string}
+    local kinds = recorded[g]
+
+    return kinds ~= nil and kinds(bound) or {}
 end
 
 --- Records that graph `g`'s values `wraps` answers are sums, differences and

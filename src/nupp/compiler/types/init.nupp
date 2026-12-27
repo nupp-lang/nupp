@@ -1414,6 +1414,18 @@ local function canonicalOrder(a: Type, b: Type): boolean
     return a.id < b.id
 end
 
+--- Orders the alternatives of a pack union the same way: by what they are made of. An
+--- id says when a pack was built, so another session would write another interface.
+local function packOrder(a: Pack, b: Pack): boolean
+    alike = nil
+    local order = comparePart(a, b)
+    if order ~= 0 then
+        return order < 0
+    end
+
+    return a.id < b.id
+end
+
 --- Records `made` under `key` and gives it an id, unless the key is already taken.
 ---
 --- @param key the canonical key; identical structure gives identical keys
@@ -3132,9 +3144,7 @@ export function packUnion(alternatives: {Pack}): Pack
             end
         end
     end
-    table.sort(flat, function(a: Pack, b: Pack): boolean
-        return a.id < b.id
-    end)
+    table.sort(flat, packOrder)
     if #flat == 1 then
         return flat[1]
     end
@@ -3341,7 +3351,8 @@ export function func(
     borrowsResult: integer?,
     equalities: {TypeEquality}?,
     unsafeCall: boolean?,
-    noGc: boolean?
+    noGc: boolean?,
+    knownPaths: {[integer]: {string}}?
 ): Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3468,7 +3479,14 @@ export function func(
             local source = preservesResults[result]
             if source then
                 key = key .. "|preserves" .. tostring(result) .. ":" .. tostring(source)
-                local path = params[source] and preservationPath(rets[result], params[source]) or nil
+                -- An interface read back says its paths: a result that is an applied
+                -- generic has no fields to look through until the whole of it is read.
+                local path: {string}? = nil
+                if knownPaths then
+                    path = knownPaths[result]
+                elseif params[source] then
+                    path = preservationPath(rets[result], params[source])
+                end
                 if path then
                     preservesPaths = preservesPaths or {}
                     preservesPaths[result] = path

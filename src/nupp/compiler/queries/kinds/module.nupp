@@ -1,0 +1,54 @@
+--[[
+A module's interface hash. It reads the module's `source` and `checkcache` and
+the `module` of each dependency this run also asks for, so an equal interface
+stops invalidation there. The engine's context is a `States`.
+]]
+
+const engine = require("nupp.compiler.queries.engine")
+const numbers = require("nupp.compiler.queries.kindnumbers")
+const {type Engine} = require("nupp.compiler.queries.engine")
+
+--- The check cache's records are what is written, until declarations replace
+--- the module as the unit.
+export const UNWRITTEN: string = "the check cache writes it"
+
+--- What the check cache keeps about a module that this kind reads.
+export type ModuleState = {
+    sourceHash: string?,
+    interfaceHash: string?,
+    dependencies: {string}?
+}
+
+--- What a run knows of its modules.
+export type States = {
+    --- What the check cache holds now, by module name.
+    current: {[string]: ModuleState},
+
+    --- The modules this run asks about.
+    asked: {[string]: boolean}
+}
+
+--- The key of `module`'s interface.
+export function contentKey(module: string): string
+    return module
+end
+
+--- The interface hash the check cache holds for the module.
+export function compute(e: Engine, key: string): any
+    const states = e.context as States
+    engine.get(e, numbers.SOURCE, key)
+    engine.get(e, numbers.CHECKCACHE, key)
+    const state = states.current[key]
+    for _, dep in ipairs(state and state.dependencies or {}) do
+        if states.asked[dep] then
+            engine.get(e, numbers.MODULE, dep)
+        end
+    end
+
+    return state and state.interfaceHash or ""
+end
+
+--- Where the members of a require cycle start.
+export function initial(key: string): any
+    return ""
+end

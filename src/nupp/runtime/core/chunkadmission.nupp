@@ -467,7 +467,7 @@ local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts:
     end
     local fn = catalog.functionRecord(d, target)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
-    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
+    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.INITIALIZER
         or byteAt(d, code, 0ULL) ~= opcodes.TYPED_ENTER
         or signedAt(d, code) == 0ULL
     then
@@ -562,7 +562,12 @@ local function scan(
     local nk = native.load64(fn, native.fieldOffset<catalog.Function>("constantCount"))
     local held: uint64 = 0ULL
     if phase == UPVALUES then
-        held = native.load64(captures, native.index(owner * WORD))
+        local made = owner
+        -- A version reads the captures of its generic's closure.
+        if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.VERSION then
+            made = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne")) - 1ULL
+        end
+        held = native.load64(captures, native.index(made * WORD))
     end
     local sites = native.load64(d, native.fieldOffset<catalog.Descriptor>("contracts"))
     local site = native.load64(fn, native.fieldOffset<catalog.Function>("firstCall"))
@@ -584,6 +589,16 @@ local function scan(
         entry = signedAt(d, code)
         signature = native.load64(d, native.index(code + FUNCTION_FIELD))
         if not entered(d, owner, code, size, nv, counts) then
+            return 0ULL
+        end
+        -- A version passes its arguments on to whatever replaced its generic
+        -- (guestops.prepareTyped), which takes no typed object.
+        if objectadmission.objectCount(signature) ~= 0ULL
+            and native.load64(
+                catalog.functionRecord(d, owner),
+                native.fieldOffset<catalog.Function>("kind")
+            ) == catalog.VERSION
+        then
             return 0ULL
         end
     end
@@ -649,7 +664,7 @@ local function scan(
                 end
             elseif op == opcodes.GET_UPVAL or op == opcodes.TYPED_GETUPVAL_V then
                 -- A module's chunk runs with no closure to read.
-                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) ~= catalog.FUNCTION then
+                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) == catalog.INITIALIZER then
                     return 0ULL
                 end
             end
