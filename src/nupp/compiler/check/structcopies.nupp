@@ -14,7 +14,6 @@ written while both are live, by `nupp.compiler.check.structwrites`:
   made for it.
 ]]
 
-local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")
 local structvalues = require("nupp.compiler.check.structvalues")
 local structwrites = require("nupp.compiler.check.structwrites")
@@ -22,25 +21,6 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local S = require("nupp.compiler.check.syntaxreads")
 
 local type Site = {node: any, use: structvalues.Use}
-
---- Marks each `==` and `~=` under `root` that compares two structs field by field:
---- both operands are of one struct that declares no `__eq` of its own.
-local function markEquality(c: state.Checker, root: any): nil
-    if S.kind(c.view, root) == "binop" then
-        local op: string = S.field(c.view, root, "op").text
-        if op == "==" or op == "~=" then
-            local left = S.field(c.view, root, "lhs").inferredType
-            local right = S.field(c.view, root, "rhs").inferredType
-            local declared = structvalues.named(T.unwrapOwnership(left))
-            root.structEqual = declared ~= nil
-                and declared == structvalues.named(T.unwrapOwnership(right))
-                and c.metamethodOf(declared, "__eq") == nil
-        end
-    end
-    for _, child in ipairs(syntaxview.children(c.view, root)) do
-        markEquality(c, child)
-    end
-end
 
 --- Whether only its own function can reach the variable name token `name` stands for.
 local function own(facts: structwrites.Writes, name: any): boolean
@@ -61,6 +41,22 @@ local function rootToken(node: any): any
     end
 
     return at and at.token
+end
+
+--- Marks the names of each `for ... in` that take a struct.
+local function markLoops(c: state.Checker, root: any): nil
+    if S.kind(c.view, root) == "forinStmt" then
+        for _, name in ipairs(S.field(c.view, root, "names")) do
+            local definition = name.definition
+            name.structCopy = nil
+            if definition ~= nil and structvalues.named(name.inferredType or definition.type) ~= nil then
+                name.structCopy = "binding"
+            end
+        end
+    end
+    for _, child in ipairs(syntaxview.children(c.view, root)) do
+        markLoops(c, child)
+    end
 end
 
 --- Leaves out each copy among `sites` that no program can tell from sharing.
@@ -116,14 +112,14 @@ local function elide(root: any, sites: {Site}): nil
 end
 
 --- Marks each expression of edition 2 file `root` that copies the struct it reads, and
---- each comparison of two structs.
+--- each loop variable given one its container still holds.
 export function mark(c: state.Checker, root: any): nil
     local sites: {Site} = {}
     structvalues.each(c.view, root, function(node: any, use: structvalues.Use): nil
         node.structCopy = use
         sites[#sites + 1] = {node = node, use = use}
     end)
-    markEquality(c, root)
+    markLoops(c, root)
     if #sites > 0 then
         elide(root, sites)
     end

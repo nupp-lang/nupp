@@ -133,6 +133,36 @@ function M.aStoredStructIsACopy(): nil
     gives("local a = Point(x = 1)\nlocal line = Line()\nline.to = a\na.x = 2\nreturn line.to.x", 1)
 end
 
+function M.aLoopVariableIsACopy(): nil
+    gives(
+        [[
+local held: Map<string, Point> = {["a"] = Point(x = 1)}
+for _, point in held do
+    point.x = 2
+end
+local total: i64 = 0
+for _, point in held do
+    total += point.x
+end
+return total]],
+        1
+    )
+    gives(
+        [[
+local held: Array<Point> = {Point(x = 1), Point(x = 2)}
+for _, point in held do
+    point.x = 9
+end
+held[1].x = 5
+return held[0].x + held[1].x]],
+        6
+    )
+end
+
+function M.aStructIsAMapKeyByItsFields(): nil
+    gives("local held: Map<Point, i64> = {}\nheld[Point(x = 1)] = 7\nreturn held[Point(x = 1)]", 7)
+end
+
 function M.aNestedStructIsReadInPlace(): nil
     gives("local line = Line()\nline.to.x = 3\nreturn line.to.x", 3)
     gives("local line = Line()\nlocal to = line.to\nto.x = 3\nreturn line.to.x", 0)

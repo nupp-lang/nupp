@@ -1663,6 +1663,15 @@ local function genericFor(st: any, out: {any}, stat: any): nil
         exitWhen(isNil(names[1], first.type), true),
         {kind = "set", var = c, value = var(names[1], first.type)}
     }
+    for i, token in ipairs(stat.names) do
+        if token.structCopy ~= nil then
+            -- The struct is still its container's, so the body gets one of its own.
+            local held = st.vars[names[i]]
+            local node = {kind = "name", token = token, inferredType = held.type, token}
+            local copied = expressionNode(node, {kind = "copy", operand = var(names[i], held.type)})
+            loopBody[#loopBody + 1] = position(stat, {kind = "set", var = names[i], value = copied})
+        end
+    end
     for _, s2 in ipairs(loopBlock(st, stat.body)) do
         loopBody[#loopBody + 1] = s2
     end
