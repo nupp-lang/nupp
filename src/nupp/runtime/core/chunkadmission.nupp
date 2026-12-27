@@ -382,6 +382,23 @@ local function objectsNamed(d: voidptr, owner: uint64, signature: uint64): boole
         or objectadmission.passedSize(d, owner, 0ULL) == objectadmission.sizeOf(objectadmission.resultLayout(signature))
 end
 
+-- Whether function `owner` takes any number of arguments, as a table only today's
+-- calls make.
+local function gathers(d: voidptr, owner: uint64): boolean
+    local id = native.load64(catalog.functionRecord(d, owner), native.fieldOffset<catalog.Function>("signature"))
+    local row = native.offset(
+        d,
+        native.index(
+            native.load64(
+                d,
+                native.fieldOffset<catalog.Descriptor>("signatures")
+            ) + id * native.sizeOf<catalog.Signature>()
+        )
+    )
+
+    return native.load64(row, native.fieldOffset<catalog.Signature>("variadic")) ~= 0ULL
+end
+
 -- Whether a function of `size` instructions opens (ENTER, at `code`) with no
 -- typed entry, or with one inside it whose parameters its windows hold.
 local function entered(d: voidptr, owner: uint64, code: uint64, size: uint64, nv: uint64, counts: uint64): boolean
@@ -390,7 +407,7 @@ local function entered(d: voidptr, owner: uint64, code: uint64, size: uint64, nv
     if entry == 0ULL then
         return signature == 0ULL
     end
-    if entry >= size or signature >> RESULTS_SHIFT & RESULT_MASK > RESULT_LIMIT then
+    if entry >= size or signature >> RESULTS_SHIFT & RESULT_MASK > RESULT_LIMIT or gathers(d, owner) then
         return false
     end
     if signature >> RESULTS_SHIFT & RESULT_MASK <= 1ULL
