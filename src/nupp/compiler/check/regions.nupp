@@ -373,6 +373,15 @@ export function install(c: state.Checker): Ops
             return true
         elseif value.kind == "call" or value.kind == "methodCall" then
             local built = value.construction and not value.constructorEntry
+            if built and value.recordFields ~= nil then
+                -- What a construction holds is what landed in its fields, named or not.
+                for _, binding in ipairs(value.recordFields) do
+                    if not fresh(queries, binding.node or binding.defaultValue, depth + 1) then
+                        return false
+                    end
+                end
+                return true
+            end
             local places, passed = effects(queries, value)
             if not built and (places.top or places.elsewhere & 1 ~= 0) then
                 return false
