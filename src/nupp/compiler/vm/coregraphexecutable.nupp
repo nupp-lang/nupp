@@ -638,6 +638,38 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return into
     end
 
+    -- Emits the list instruction (nupp.runtime.typed.handlers.list) that does operation
+    -- `op` in its typed registers where the list is a plain one, and answers which
+    -- instruction it is, whose jump past the ones for every other case is still to be
+    -- set. Nil when `op` has none, and nothing is emitted: only a typed index and a
+    -- typed length spare anything. An element whose checked kind is a number and which
+    -- stays tagged (coretyping's `doubtful`) is in a packed list, which `LISTGET.V`
+    -- never reads.
+    local function listAccess(op: string, args: {integer}, dst: integer?, position: integer): integer?
+        if op == "Len" and dst ~= nil and typedClass[dst as integer] == "i" then
+            return emit({"LISTLEN", register(dst as integer), physical(args[1]), 0}, position)
+        elseif op == "GetIdx" and dst ~= nil and typedClass[args[2]] == "i" then
+            local class = typedClass[dst as integer]
+            if class ~= nil then
+                local name = class == "i" and "LISTGET.I64" or "LISTGET.F64"
+
+                return emit({name, register(dst as integer), physical(args[1]), register(args[2]), 0}, position)
+            elseif expected[dst as integer] == nil and not typedPlan.tabled[args[1]] then
+                return emit({"LISTGET.V", physical(dst as integer), physical(args[1]), register(args[2]), 0}, position)
+            end
+        elseif op == "SetIdx" and typedClass[args[2]] == "i" then
+            local class = typedClass[args[3]]
+            if class == nil then
+                return emit({"LISTSET.V", physical(args[1]), register(args[2]), physical(args[3]), 0}, position)
+            end
+            local name = class == "i" and "LISTSET.I64" or "LISTSET.F64"
+
+            return emit({name, physical(args[1]), register(args[2]), register(args[3]), 0}, position)
+        end
+
+        return nil
+    end
+
     -- Emits operation `op` of typed form when it has one, answering whether
     -- it did. `known` holds the numbers a test has proved in its block
     -- (coretyping.narrowing).
@@ -1174,6 +1206,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if typedOperation(op, args, dst, position, known) then
                     continue
                 end
+                local held = objects ~= nil and (objects.reads[at] ~= nil or objects.stores[at] ~= nil)
+                    or data ~= nil and (data.reads[at] ~= nil or data.stores[at] ~= nil)
+                local guard: integer? = nil
+                -- A store at a constant key is a table being built.
+                if typedValues and not held and not (op == "SetIdx" and folded.numbers[args[2]]) then
+                    guard = listAccess(op, args, dst, position)
+                end
                 -- An operation without a typed form reads its typed operands boxed.
                 if typedValues then
                     for index = (immediateOperands[op] or 0) + 1, #args do
@@ -1378,6 +1417,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 end
                 if dst ~= nil and dst ~= 0 then
                     unboxMade(dst as integer, position)
+                end
+                if guard ~= nil then
+                    local jump = instructions[guard as integer]
+                    jump[#jump] = #instructions - (guard as integer)
                 end
             end
             if track ~= nil and track.stops[#block.op] == nil then

@@ -11,6 +11,7 @@ frame's last four value slots, which the lowering keeps free.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
@@ -209,6 +210,62 @@ export function write(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64
     end
 
     return values.NIL
+end
+
+-- The table `subject` is, when a store into an element it holds means only that: it has
+-- no metatable and is not frozen. Zero otherwise.
+local function storable(subject: uint64): uint64
+    local header = guestmeta.tableof(subject)
+    if header == 0ULL then
+        return 0ULL
+    elseif tables.meta(header) ~= values.NIL or tables.frozen(header) then
+        return 0ULL
+    end
+
+    return header
+end
+
+--- Stores the raw `bits` as element `index` of the list `subject`, whose elements are
+--- packed as `kind`, 64 bits wide. Answers whether it did: a table of another form, one
+--- with a metatable, and a list that must grow are left to `write`.
+export function storeWord(ctx: voidptr, subject: uint64, kind: uint64, index: uint64, bits: uint64): boolean
+    local header = storable(subject)
+    if header == 0ULL then
+        return false
+    elseif tables.packedkind(header) ~= kind then
+        return false
+    end
+    @unsafe do
+        return tables.storePacked(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, header, index, bits)
+    end
+end
+
+--- Stores `value` over element `index` of the list `subject`, whose elements are
+--- values. Answers whether it did: a table of another form, one with a metatable, a nil
+--- and an element the list doesn't hold are left to `write`.
+export function storeElement(ctx: voidptr, subject: uint64, index: uint64, value: uint64): boolean
+    local header = storable(subject)
+    if header == 0ULL or value == values.NIL then
+        return false
+    elseif tables.packedkind(header) ~= 0ULL then
+        return false
+    end
+    @unsafe do
+        return tables.replaceElement(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, header, index, value)
+    end
+end
+
+--- How many elements the list `subject` holds, or `MISSING` for what is no table and
+--- for a table whose metatable may say.
+export function count(subject: uint64): uint64
+    local header = guestmeta.tableof(subject)
+    if header == 0ULL then
+        return MISSING
+    elseif tables.meta(header) ~= values.NIL then
+        return MISSING
+    end
+
+    return tables.length(header)
 end
 
 --- `left == right` for the instruction at `pc`, a metamethod's result landing in

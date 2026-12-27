@@ -5,7 +5,6 @@ local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
 local EDITIONS = {pending = "editions-and-migration"}
-local INTERPRETER = {pending = "core-interpreter"}
 local COLLECTOR = {pending = "collector-and-barrier"}
 local REGIONS = {pending = "regions"}
 
@@ -658,7 +657,7 @@ return total
         test(counts["SPANGET.I64.CITED"] ~= nil, "the element read is an unchecked span read")
         test(counts["SPANGET.I64.BOUNDS"] == nil, "the loop's index is proved in range")
     end,
-    INTERPRETER
+    EDITIONS
 )
 
 conformance.case("language-core#compile-time-evaluation", "a comptime block runs at compile time", function(): nil
