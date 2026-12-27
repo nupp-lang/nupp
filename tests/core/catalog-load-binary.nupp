@@ -1,5 +1,3 @@
-module nupp.core.catalogloadbinary
-
 -- Lua's loaders over a binary chunk (catalog-load-chunk) the runner compiled
 -- beside this program and wrote where NUPP_GUEST_TEMP names: its functions
 -- join the program's, call back into it, keep their own constants and
@@ -41,7 +39,7 @@ if answer.bump() == 3 then
     score = score + 32
 end
 local ok, message = pcall(answer.fail)
-if not ok and cites(message, "catalog-load-chunk.nupp:31: chunk failure") then
+if not ok and cites(message, "catalog-load-chunk.nupp:29: chunk failure") then
     score = score + 64
 end
 local again: any = assert(loadfile(path, "b"))

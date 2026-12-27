@@ -1,5 +1,3 @@
-module nupp.core.catalogassertvalue
-
 local original: any = rawget(_G, "assert")
 assert(type(original) == "function")
 local first, gap, last = original("ready", nil, 7)

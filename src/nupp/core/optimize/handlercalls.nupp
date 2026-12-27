@@ -1,5 +1,3 @@
-module nupp.core.optimize.handlercalls
-
 --[[
 Which opcodes a backend's compiled code runs by handler call, because their
 builders make operations the backend leaves to one

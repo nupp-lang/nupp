@@ -60,13 +60,13 @@ function M.afterAll(): nil
         installedBootstrap = false
     end
     if root then
-        loader("helpers.scratchdir").remove(root)
+        loader("tests.helpers.scratchdir").remove(root)
     end
 end
 
 local function ready()
     if unavailable then
-        error("skip: " .. unavailable, 0)
+        test.suite.skip(unavailable)
     end
     return uri
 end
@@ -959,7 +959,7 @@ function M.seededCorpusAgreesAcrossProviders(): nil
     test.eq(frozenCount, 8)
     assert(refusedInternational < 30, "the corpus is mostly ASCII hosts")
     if hrefs == nil then
-        error("skip: node is not installed, so the host URL leg did not run", 0)
+        test.suite.skip("node is not installed, so the host URL leg did not run")
     end
 end
 
@@ -1024,7 +1024,7 @@ function M.seededReferencesResolveAsTheHostDoes(): nil
     end
     test.eq(frozenCount, 5)
     if hrefs == nil then
-        error("skip: node is not installed, so the host URL leg did not run", 0)
+        test.suite.skip("node is not installed, so the host URL leg did not run")
     end
 end
 

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coreforward
 
 -- Main publishes each exported function as a forwarder when its module
 -- starts and the function itself once its statement has run. A partner in a

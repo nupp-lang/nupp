@@ -65,7 +65,6 @@ conformance.case(
         conformance.linksWith(
             "CALLIMPORT",
             [[
-module conformance.counter
 export record Counter
     value: integer
 end
@@ -74,8 +73,7 @@ function Counter:count(...: integer): integer
 end
 ]],
             [[
-module conformance.caller
-local counter = require("conformance.counter")
+local counter = require("conformance.provider")
 export function total(n: integer): integer
     return counter.Counter(value = n):count(1, 2)
 end

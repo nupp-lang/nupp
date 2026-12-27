@@ -1,5 +1,3 @@
-module nupp.core.optimize.compile
-
 --[[
 One function's way through tier 2: its graph, the passes, the checks and its code
 (specs/todo/compiler/optimizing-tier.md, "Checking compiled code").

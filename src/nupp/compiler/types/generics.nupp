@@ -10,7 +10,6 @@ decides when to ask for them.
 Applying the same arguments to the same declaration yields the identical type, so
 `Box<number>` is `Box<number>` everywhere.
 ]]
-module nupp.compiler.types.generics
 
 local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
@@ -2584,7 +2583,7 @@ function generics.bindersInPack(pack: T.Pack): {[any]: boolean}
     return out
 end
 
-function generics.wasGradual(map: Bindings, binder: any): boolean
+function generics.wasGradual<B>(map: Bindings, binder: B): boolean
     local gradual = gradualBindings[map]
 
     return gradual ~= nil and gradual[binder] == true
@@ -3184,4 +3183,4 @@ function generics.addSelf(ft: Type, selfType: Type, selfMode: string?): Type
     })
 end
 
-export = generics
+return generics

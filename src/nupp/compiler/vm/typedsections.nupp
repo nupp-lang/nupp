@@ -1,5 +1,3 @@
-module nupp.compiler.vm.typedsections
-
 --[[
 The typed image's tables beside today's catalog
 (specs/todo/compiler/core-interpreter.md#typed-sections-in-todays-catalog):

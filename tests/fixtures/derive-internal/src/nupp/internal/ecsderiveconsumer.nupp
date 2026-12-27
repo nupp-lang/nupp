@@ -1,5 +1,3 @@
-module nupp.internal.ecsderiveconsumer
-
 local provider = require("tests.fixtures.ecsderiveprovider")
 local derive = require("nupp.derive")
 local tablemodule = require("tests.fixtures.ecsderivetable")

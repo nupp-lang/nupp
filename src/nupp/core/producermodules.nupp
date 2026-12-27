@@ -1,5 +1,3 @@
-module nupp.core.producermodules
-
 local process = require("nupp.compiler.process")
 
 -- compilerPrivate and the incremental host-service resolver use this computed

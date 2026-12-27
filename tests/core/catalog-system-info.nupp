@@ -1,5 +1,3 @@
-module nupp.core.catalogsysteminfo
-
 local system = require("nupp.runtime.system")
 local report = os.info()
 local score = 0

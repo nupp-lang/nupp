@@ -18,7 +18,6 @@ case and every case to a heading that exists.
 Programs are compiled and run by the compiler the running core carries,
 reached by name so that checking a suite does not check the compiler.
 ]]
-module tests.helpers.conformance
 
 --- What a case may say beside its body.
 export type Options = {
@@ -583,8 +582,7 @@ export function lowersTo(op: string, source: string, expected: any): nil
 end
 
 --- Raises unless the typed lowering of a program of modules `provider` and `consumer`
---- holds opcode `op`, for an opcode no chunk holds, since a chunk is one module. Each
---- source starts with its `module` line.
+--- holds opcode `op`, for an opcode no chunk holds, since a chunk is one module.
 ---
 --- @raises string naming the opcode
 export function linksWith(op: string, provider: string, consumer: string): nil
@@ -594,7 +592,7 @@ export function linksWith(op: string, provider: string, consumer: string): nil
         text: string
     }} = {}
     for index, text in ipairs({provider, consumer}) do
-        sources[index] = {name = assert(text:match("^module ([%w.]+)")), text = text}
+        sources[index] = {name = ({"conformance.provider", "conformance.consumer"})[index], text = text}
     end
     local checked = carried("helpers.checkedprogram")(sources)
     local executable = carried("nupp.compiler.vm.coregraphexecutable")

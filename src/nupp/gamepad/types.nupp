@@ -7,7 +7,6 @@ The public surface is the interfaces [](Pad) and [](Pads), the buttons and
 axes, and the events. `nupp.gamepad.table` holds the slot table every provider
 fills.
 ]]
-module nupp.gamepad.types
 
 local events = require("events")
 

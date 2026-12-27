@@ -1,5 +1,3 @@
-module nupp.runtime.vm.childwalk
-
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")

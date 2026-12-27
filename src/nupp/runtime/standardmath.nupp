@@ -10,7 +10,6 @@ print(dice:integer(20))
 ]]
 
 --- @namespace math
-module nupp.runtime.standardmath
 
 local implementation = require("math.internal.random")
 

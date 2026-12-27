@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.foreign
-
 -- The sequences a foreign call is made of: finding its symbol, passing its
 -- block to the C convention, and the collector libffi calls back.
 

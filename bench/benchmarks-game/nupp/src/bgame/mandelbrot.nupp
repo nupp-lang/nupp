@@ -1,7 +1,6 @@
 --[[
 mandelbrot: plot the Mandelbrot set on an `n` by `n` grid as a portable bitmap.
 ]]
-module bgame.mandelbrot
 
 local ITERATIONS: integer = 50
 local LIMIT_SQUARED: number = 4.0

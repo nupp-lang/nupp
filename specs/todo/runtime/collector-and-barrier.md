@@ -164,10 +164,9 @@ card its field lies in, with no load or test first.
 - The **collector table** records old objects that may hold young references.
   A minor collection reads and clears it.
 - The **snapshot table** records objects changed since the last accepted
-  capture. A capture takes and clears it. While history and the start-up base
-  are both off, every chunk's snapshot pointer names one shared discard page,
-  so the store stays unconditional. The discard page is kept only if it costs
-  less than testing the history flag on the same workloads.
+  capture. A capture takes and clears it. Only
+  [code compiled for recording or rewind](snapshot-cards.md#when-stores-mark)
+  writes it.
 
 While a marking cycle runs, the store also greys a white child stored into a
 black parent, as 4.2 and 4.3a require. The collector owns this "barrier
@@ -185,8 +184,8 @@ its field type and whether the object was allocated since the last safepoint:
 | Any store into frame or owned storage | `.FRAME`, `.OWNED` forms | No | No |
 | Any store into untraced space | `.UNTRACED` forms | No | No: see [captures](snapshot-cards.md#captures) |
 
-"Yes" in the snapshot column goes to the discard page while history is off.
-The verifier tracks which slots hold an object allocated since the last
+"Yes" in the snapshot column holds in code compiled for recording or rewind.
+Other code leaves that mark out. The verifier tracks which slots hold an object allocated since the last
 safepoint, refuses `STOREF.REF.NEW` on any other, and refuses a store of a
 `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
 
@@ -315,8 +314,7 @@ This phase waits on [regions](regions.md#tasks), which delete
 - **A mark bit in the object header.** The header's flag byte has no free bit,
   and a side byte needs no load before the store.
 - **A conditional snapshot mark.** A test of the history flag on every store
-  costs a load and a branch where the discard page costs neither; it stays only
-  if the measurement says otherwise.
+  costs every program a load and a branch for what only rewind uses.
 - **A concurrent marker on a helper thread.** Consoles and Wasm may have no
   helper thread, and slices fit the frame on every target. It is a later
   decision with its own measurements.
@@ -408,7 +406,7 @@ graph TD
 - [ ] `collector-barrier` Find old-to-young references by card (**PHASE**)
   - [ ] `collector-card-tables` Map a collector card table beside the snapshot one (R4)
     - Each chunk maps the collector table at one byte per 512-byte card, and an in-process test reads the expected card bytes of both tables after a store of each collected form.
-    - With history and the start-up base off, every chunk's snapshot pointer names the one discard page, and an in-process test turning history on maps real tables without losing a collector mark.
+    - With marking off, no chunk maps a snapshot table and no store writes one, and an in-process test turning marking on maps real tables without losing a collector mark.
     - A minor collection clears only the collector table and a capture only the snapshot table, and an interleaved in-process test of both loses no mark of either.
   - [ ] `collector-card-minor` Find old-to-young references through the collector cards (R1, R4)
     - Minor collections read dirty collector cards in place of `Heap.remembered` and the table card bits, and the corpus passes under the stress and interleaved modes with the remembered list unused.

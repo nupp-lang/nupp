@@ -57,23 +57,23 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 local NO_UNIFORMS = memory.new("uint8_t[1]")
 
 function M.generatedCountedMapsAgreeWithCpu(): nil
-    loader("stdlib.io.gpu.gpumapcases").counted(open, check, upload, readdownload, dispatch)
+    loader("tests.stdlib.io.gpu.gpumapcases").counted(open, check, upload, readdownload, dispatch)
 end
 
 function M.generatedMapsRefuseUnsupportedOperationsAtSource(): nil
-    loader("stdlib.io.gpu.gpumapcases").refusals()
+    loader("tests.stdlib.io.gpu.gpumapcases").refusals()
 end
 
 function M.generatedMapsCarryScalarAndVectorElements(): nil
-    loader("stdlib.io.gpu.gpumapcases").elements(open, check, upload, readdownload, dispatch)
+    loader("tests.stdlib.io.gpu.gpumapcases").elements(open, check, upload, readdownload, dispatch)
 end
 
 function M.generatedGeometryProjectionAgreesWithCpu(): nil
-    loader("stdlib.io.gpu.gpumapcases").geometryProjection(open, check, upload, readdownload, dispatch)
+    loader("tests.stdlib.io.gpu.gpumapcases").geometryProjection(open, check, upload, readdownload, dispatch)
 end
 
 function M.generatedSpecsCompileBindAndDispatchThroughPublicContext(): nil
-    loader("stdlib.io.gpu.gpumapcases").publicContext(open, check)
+    loader("tests.stdlib.io.gpu.gpumapcases").publicContext(open, check)
 end
 
 function M.invalidTimestampIntervalsDoNotClaimDeviceDuration(): nil

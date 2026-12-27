@@ -1,5 +1,3 @@
-module nupp.core.cataloglegacyglobals
-
 -- The global unpack alias still expands a sequence. Legacy host
 -- capabilities are absent from the core, even through dynamic lookup.
 local unpackAny = unpack as function(table, integer?, integer?): ...any

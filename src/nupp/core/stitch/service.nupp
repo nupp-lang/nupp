@@ -11,7 +11,6 @@ Nothing here runs unless the process was started with NUPP_CORE_JIT=1. The
 compiler starts it then, in its own instance (nupp.tools.vm.coreroot) and in
 each worker's (nupp.runtime.workerentry).
 ]]
-module nupp.core.stitch.service
 
 const pages = require("nupp.core.stitch.pages")
 const patch = require("nupp.core.stitch.patch")

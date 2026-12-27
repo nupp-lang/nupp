@@ -1,5 +1,3 @@
-module nupp.core.catalogrunnersmall
-
 -- Small library behaviors the test runner's suites lean on, as main has
 -- them: a traversal of a table with Boolean keys reaches them all;
 -- package.loaded holds the standard libraries, so require("coroutine") as

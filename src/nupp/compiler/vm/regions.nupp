@@ -1,5 +1,3 @@
-module nupp.compiler.vm.regions
-
 const assert2 = require("assert")
 
 -- Region annotations name existing blocks. Walking them never builds another

@@ -39,7 +39,6 @@ assert(assert(tree:get("y")):numbertoken() == "2")
 assert(document.into(points, tree).x == 1)
 ```
 ]]
-module serde.document
 
 local documents = require("nupp.serde.internal.document")
 local readers = require("nupp.serde.internal.documentreader")

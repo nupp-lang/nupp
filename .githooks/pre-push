@@ -147,7 +147,7 @@ fi
 modules=""
 for file in $present; do
     case "$file" in
-        src/*|tests/tools/test/runner/*|evals/lib/*) modules="$modules $file" ;;
+        src/*|evals/lib/*) modules="$modules $file" ;;
     esac
 done
 [ -n "$modules" ] || exit 0

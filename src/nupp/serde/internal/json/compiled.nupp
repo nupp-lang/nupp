@@ -1,5 +1,4 @@
 @!internal
-module nupp.serde.internal.json.compiled
 
 const assert2 = require("assert")
 

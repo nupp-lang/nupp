@@ -6,8 +6,6 @@ Marking takes effect in the function that turned it on once that function makes 
 call, goes round a loop or returns, so turn it on from a function of its own. The
 first capture after it is a full one.
 ]]
-module nupp.runtime.provider.snapshotwrites
-
 local hostcalls = require("nupp.runtime.hostcalls")
 
 const OFF = 0

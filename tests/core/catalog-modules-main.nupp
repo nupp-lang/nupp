@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesmain
-
 -- Modules run when first required, in the requirer's order; a later
 -- require takes the value the first one kept.
 print("main start")

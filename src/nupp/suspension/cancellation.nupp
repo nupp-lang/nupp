@@ -15,7 +15,6 @@ without loading the facade, exactly as it loads [](nupp.suspension.contracts).
 Worker states reconstruct cancellation values locally; no object
 identity is transferred between states.
 ]]
-module nupp.suspension.cancellation
 
 --- A cancellation, told apart by its type.
 local record TaskCancellation
@@ -35,7 +34,7 @@ local function taskCancellation(operation: string, reason: string?): any
     return TaskCancellation(operation = operation, reason = reason)
 end
 
-local function isTaskCancellation(value: any): boolean
+local function isTaskCancellation<E>(borrows value: E): boolean
     return value is TaskCancellation
 end
 

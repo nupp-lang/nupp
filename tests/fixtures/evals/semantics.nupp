@@ -4,6 +4,7 @@ local harness = require("harness")
 local tier1 = require("tier1eval")
 local batch = require("batcheval")
 local tier2 = require("tier2eval")
+local tier3 = require("tier3eval")
 local json = require("serde.json")
 
 local function equal(got: any, expected: any, label: string): nil
@@ -94,5 +95,31 @@ equal(nestedNames[2], "streamadapterstest", "nested Nupp suite name")
 local prompt = tier2.prompt({"checktest", "projecttest"})
 assert2(prompt:find("checktest, projecttest", 1, true), "prompt names all suites")
 assert2(prompt:find("./bin/nupp test checktest", 1, true), "prompt names the first command")
+
+local function debugged(condition: string, passed: boolean, cost: number, calls: any): any
+    return {
+        task = {name = "stale-index", condition = condition},
+        grade = {passed = passed},
+        agent = {costUsd = cost, turns = 4, toolCallTotal = 6, toolCalls = calls}
+    }
+end
+
+local compared = tier3.summarize({
+    debugged("debugger", true, 1, {
+        Bash = 2,
+        mcp__nupp__run = 1,
+        mcp__nupp__state = 3
+    }),
+    debugged("debugger", false, 3, {mcp__nupp__run = 2}),
+    debugged("plain", false, 2, {Bash = 6}),
+})
+equal(compared.debugger.overall.rate, 0.5, "the debugger's pass rate")
+equal(compared.plain.overall.passed, 0, "the plain runs that passed")
+equal(compared.debugger.cost.median, 2, "the debugger's median cost")
+equal(compared.tasks["stale-index"].plain.overall.tasks, 1, "a task's runs by condition")
+equal(compared.operations.run.calls, 3, "an operation's calls")
+equal(compared.operations.run.runs, 2, "the runs that used an operation")
+equal(compared.operations.state.passed, 1, "the runs that used an operation and passed")
+equal(compared.operations.Bash, nil, "only the server's own tools are operations")
 
 print("evaluation harness self-test passed")

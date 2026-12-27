@@ -1,5 +1,3 @@
-module nupp.core.longstringentry
-
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const heap = require("nupp.runtime.vm.heap")

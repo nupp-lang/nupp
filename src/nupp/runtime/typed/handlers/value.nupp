@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.value
-
 --[[
 Instructions on value slots alone: captured variables, constants, and the tests
 of a value's truth. Each means what today's instruction it stands for does.

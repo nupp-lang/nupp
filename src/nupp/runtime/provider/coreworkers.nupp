@@ -28,7 +28,6 @@ scope, and start them again. The checkpoint holds a live task as its
 continuation and the cancellation it was asked for, never its worker's
 identity: a restore starts a new worker for it and asks again.
 ]]
-module nupp.runtime.provider.coreworkers
 
 local lanes = require("nupp.runtime.workerlanes")
 local wakes = require("nupp.runtime.provider.corewakes")

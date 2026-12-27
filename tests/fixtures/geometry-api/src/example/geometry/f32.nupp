@@ -1,5 +1,3 @@
-module example.geometry.f32
-
 -- The f32 family of the proposed `math.geometry` API: the same types as the
 -- f64 family over binary32 fields, with every arithmetic step rounded to
 -- binary32 through `math.f32`. A `float` field alone would not do that: a

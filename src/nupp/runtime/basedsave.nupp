@@ -1,0 +1,789 @@
+--[[
+A save that holds only what changed since a base: the graph of the same value as
+the program made it when it started. Every process of one build starts the same
+way, so a fresh one makes the base again, and `unpack` gives the whole graph back
+from it, byte for byte.
+
+`pack` walks both graphs from their roots and matches objects: strings by their
+text, a record's fields by name, an entry by its key, a sequence's values by
+where they stand. An object is unchanged when its bytes are those of its match
+and each object it names is the match of the one named there. Only the changed
+ones are kept, as a graph in which an unchanged object is a stub, its number in
+the base (nupp.runtime.compactsave). Matching needs no care for identity. A
+match that misses costs bytes and nothing else, since what `unpack` answers is
+the graph either way.
+
+An unchanged object may name a changed one, which the save lists with the object
+of the base it stands in for. The rest follows from the walk: the codec numbers
+objects in the order it meets them, so `unpack` walks what it has and numbers
+them again.
+
+Before its graph, a save has its base's id, each record type as the base's
+number for it, and that list.
+]] @!internal
+
+const compactsave = require("nupp.runtime.compactsave")
+const varints = require("nupp.core.bytecode.varint")
+const sha256 = require("nupp.digest.internal.sha256")
+const storage = require("nupp.runtime.storage")
+
+-- How many digits of a base's SHA-256 its saves carry.
+const ID_DIGITS = 32
+-- How far ahead a sequence that grew or shrank is searched for a value's match.
+const WINDOW = 32
+const NUMBER_BYTES = 4
+const REF_BYTES = 9
+
+const KIND_STR = 1
+const KIND_TABLE = 2
+const KIND_RECORD = 3
+const KIND_CLOSURE = 5
+const KIND_CELL = 6
+const KIND_RESOURCE = 10
+const KIND_INTEGER = 12
+const KIND_TYPED_STORAGE = 16
+const KIND_STORAGE_VIEW = 17
+const KIND_THREAD = 18
+const KIND_MAIN = 19
+const KIND_SET = 20
+const KIND_TYPED_OBJECT = 21
+
+-- One object of a graph. `first` is where its contents start, past its kind and
+-- a record's shape, and `stop` where the next object does. `places` is where
+-- each value it holds stands and `ids` the object each names, counted from 1,
+-- or 0. The values are `heads` single ones, a sequence of `length`, `pairs` keys
+-- and values in turn, and a table's metatable.
+local record Item
+    kind: integer
+    shape: integer
+    first: integer
+    stop: integer
+    places: {integer}
+    ids: {integer}
+    heads: integer
+    length: integer
+    pairs: integer
+end
+
+-- One record type: its bytes in the graph, and its number of fields.
+local type Schema = {
+    text: string,
+    fields: integer
+}
+
+-- A graph read apart. `head` is its bytes before the schemas, past the frame.
+local record Graph
+    bytes: string
+    head: string
+    schemas: {Schema}
+    roots: {string}
+    rootIds: {integer}
+    items: {Item}
+end
+
+--- A base, ready to pack and unpack saves against.
+---
+--- @field id says which base it is: the same for the same graph
+export record Base
+    @readonly id: string
+    @private graph: Graph
+end
+
+local function fail(message: string): never
+    error("snapshot: the save " .. message, 0)
+end
+
+local function number32(value: integer): string
+    return storage.encodeUint32(math.u32.wrap(value))
+end
+
+local function readGraph(bytes: string): Graph
+    local at = compactsave.GRAPH_HEADER + 1
+
+    local function byte(): integer
+        local value = bytes:byte(at)
+        if value == nil then
+            fail("is cut short")
+        end
+        at += 1
+
+        return value
+    end
+
+    local function u32(): integer
+        if at + NUMBER_BYTES > #bytes + 1 then
+            fail("is cut short")
+        end
+        at += NUMBER_BYTES
+
+        return storage.decodeUint32(bytes:sub(at - NUMBER_BYTES, at - 1)) as integer
+    end
+
+    local function skip(count: integer): nil
+        at += count
+        if at > #bytes + 1 then
+            fail("is cut short")
+        end
+    end
+
+    local function skipText(): nil
+        skip(u32())
+    end
+
+    local function value(item: Item): nil
+        local named = byte() == compactsave.REF_OBJECT
+        local index = #item.places + 1
+        item.places[index] = at
+        if named then
+            item.ids[index] = u32() + 1
+        else
+            item.ids[index] = 0
+            skip(REF_BYTES - 1)
+        end
+    end
+
+    local function contents(item: Item): nil
+        item.length = u32()
+        for _ = 1, item.length do
+            value(item)
+        end
+        local values = u32()
+        item.pairs = values // 2
+        for _ = 1, values do
+            value(item)
+        end
+    end
+
+    local head = bytes:sub(at, at + compactsave.CODE_BYTES - 1)
+    skip(compactsave.CODE_BYTES)
+    local schemas: {Schema} = {}
+    for index = 1, u32() do
+        local start = at
+        skipText()
+        skip(1)
+        local fields = u32()
+        for _ = 1, fields * 2 do
+            skipText()
+        end
+        schemas[index] = {text = bytes:sub(start, at - 1), fields = fields}
+    end
+
+    local roots: {string} = {}
+    local rootIds: {integer} = {}
+    for index = 1, u32() do
+        local start = at
+        rootIds[index] = byte() == compactsave.REF_OBJECT and u32() + 1 or 0
+        if rootIds[index] == 0 then
+            skip(REF_BYTES - 1)
+        end
+        roots[index] = bytes:sub(start, at - 1)
+    end
+
+    local function readItem(): Item
+        local kind = byte()
+        local shape = (kind == KIND_RECORD or kind == compactsave.KIND_BASE) and u32() or 0
+        local item = Item(
+            kind = kind,
+            shape = shape,
+            first = at,
+            stop = at,
+            places = {},
+            ids = {},
+            heads = 0,
+            length = 0,
+            pairs = 0
+        )
+        if kind == KIND_STR then
+            skip(1)
+            skipText()
+        elseif kind == KIND_TABLE or kind == KIND_SET then
+            contents(item)
+            value(item)
+        elseif kind == KIND_RECORD then
+            item.heads = u32()
+            for _ = 1, item.heads do
+                value(item)
+            end
+            contents(item)
+        elseif kind == KIND_RESOURCE then
+            skipText()
+            skipText()
+        elseif kind == KIND_INTEGER then
+            skip(REF_BYTES)
+        elseif kind == KIND_TYPED_STORAGE then
+            skip(1)
+            skipText()
+        elseif kind == KIND_STORAGE_VIEW then
+            skip(1)
+            item.heads = 1
+            value(item)
+            skip(2 * NUMBER_BYTES)
+        elseif kind == KIND_CLOSURE then
+            skip(NUMBER_BYTES)
+            item.heads = u32()
+            for _ = 1, item.heads do
+                value(item)
+            end
+        elseif kind == KIND_TYPED_OBJECT then
+            item.heads = u32()
+            for _ = 1, item.heads do
+                value(item)
+            end
+            skipText()
+        elseif kind == KIND_CELL or kind == KIND_THREAD then
+            item.heads = 1
+            value(item)
+        elseif kind ~= KIND_MAIN and kind ~= compactsave.KIND_BASE then
+            fail("has an object of no known kind")
+        end
+        item.stop = at
+
+        return item
+    end
+
+    local items: {Item} = {}
+    for index = 1, u32() do
+        items[index] = readItem()
+    end
+    if at ~= #bytes + 1 then
+        fail("has bytes after its last object")
+    end
+
+    return Graph(bytes = bytes, head = head, schemas = schemas, roots = roots, rootIds = rootIds, items = items)
+end
+
+--- The base that graph `graph` is.
+--- @raises string when `graph` is not one the codec wrote
+export function baseOf(graph: string): Base
+    return Base(id = sha256.sha256(graph):sub(1, ID_DIGITS), graph = readGraph(graph))
+end
+
+-- `item` of `graph` with its record's shape as `shape`, and each object it
+-- names as the number `numberOf` answers, counted from 1.
+local function rewritten(graph: Graph, item: Item, shape: integer, numberOf: function(id: integer): integer): string
+    local parts: {string} = {string.char(item.kind)}
+    if item.kind == KIND_RECORD then
+        parts[2] = number32(shape)
+    end
+    local from = item.first
+    for index, id in ipairs(item.ids) do
+        if id ~= 0 then
+            local place = item.places[index]
+            parts[#parts + 1] = graph.bytes:sub(from, place - 1)
+            parts[#parts + 1] = number32(numberOf(id) - 1)
+            from = place + NUMBER_BYTES
+        end
+    end
+    parts[#parts + 1] = graph.bytes:sub(from, item.stop - 1)
+
+    return table.concat(parts)
+end
+
+local function framed(like: string, head: string, schemas: {string}, roots: {string}, objects: {string}): string
+    local payload = table.concat({
+        head,
+        number32(#schemas),
+        table.concat(schemas),
+        number32(#roots),
+        table.concat(roots),
+        number32(#objects),
+        table.concat(objects),
+    })
+
+    return compactsave.withPayload(like, payload)
+end
+
+-- What `match` found: each object's match in the base, or nil, whether it is
+-- unchanged, and each record type's number in the base, or nil.
+local type Matches = {
+    base: {[integer]: integer},
+    unchanged: {[integer]: boolean},
+    shapes: {[integer]: integer}
+}
+
+local function match(now: Graph, before: Graph): Matches
+    local shapes: {[integer]: integer} = {}
+    local schemaAt: {[string]: integer} = {}
+    for index, schema in ipairs(before.schemas) do
+        schemaAt[schema.text] = index
+    end
+    for index, schema in ipairs(now.schemas) do
+        local known = schemaAt[schema.text]
+        if known ~= nil then
+            shapes[index] = known
+        end
+    end
+
+    local matched: {[integer]: integer} = {}
+    local taken: {[integer]: boolean} = {}
+
+    -- Whether two objects have the same bytes, when `exact` with each object
+    -- they name matched to the other, and otherwise with their strings so.
+    local function alike(id: integer, other: integer, exact: boolean): boolean
+        local left = now.items[id]
+        local right = before.items[other]
+        if left.kind ~= right.kind
+            or left.stop - left.first ~= right.stop - right.first
+            or #left.ids ~= #right.ids
+            or left.kind == KIND_RECORD and shapes[left.shape + 1] ~= right.shape + 1
+        then
+            return false
+        end
+        local from, otherFrom = left.first, right.first
+        for index, child in ipairs(left.ids) do
+            local otherChild = right.ids[index]
+            if (child == 0) ~= (otherChild == 0) then
+                return false
+            end
+            if child ~= 0 then
+                local place, otherPlace = left.places[index], right.places[index]
+                if now.bytes:sub(from, place - 1) ~= before.bytes:sub(otherFrom, otherPlace - 1) then
+                    return false
+                end
+                if matched[child] ~= otherChild and (exact or now.items[child].kind == KIND_STR) then
+                    return false
+                end
+                from, otherFrom = place + NUMBER_BYTES, otherPlace + NUMBER_BYTES
+            end
+        end
+
+        return now.bytes:sub(from, left.stop - 1) == before.bytes:sub(otherFrom, right.stop - 1)
+    end
+
+    local function pair(id: integer, other: integer): nil
+        if id == 0 or other == 0 or matched[id] ~= nil or taken[other] then
+            return
+        end
+        local left = now.items[id]
+        local right = before.items[other]
+        if left.kind ~= right.kind or left.kind == KIND_STR then
+            return
+        end
+        if left.kind == KIND_RECORD and shapes[left.shape + 1] ~= right.shape + 1 then
+            return
+        end
+        matched[id], taken[other] = other, true
+    end
+
+    -- Matches the values of two sequences by where they stand. Where the lengths
+    -- differ, values came or went, and the nearest value alike says how many.
+    local function pairSequences(left: Item, right: Item): nil
+        local at: integer = 1
+        local place: integer = 1
+        while at <= left.length and place <= right.length do
+            local id = left.ids[left.heads + at]
+            local other = right.ids[right.heads + place]
+            if left.length ~= right.length and id ~= 0 and other ~= 0 and not alike(id, other, false) then
+                for step = 1, WINDOW do
+                    local later = place + step <= right.length and right.ids[right.heads + place + step] or 0
+                    if later ~= 0 and alike(id, later, false) then
+                        place += step
+                        break
+                    end
+                    later = at + step <= left.length and left.ids[left.heads + at + step] or 0
+                    if later ~= 0 and alike(later, other, false) then
+                        at += step
+                        break
+                    end
+                end
+            end
+            pair(left.ids[left.heads + at], right.ids[right.heads + place])
+            at += 1
+            place += 1
+        end
+    end
+
+    -- An entry's key as the base has it, or nil when the base cannot.
+    local function keyOf(graph: Graph, item: Item, index: integer): string?
+        local id = item.ids[index]
+        if id == 0 then
+            local place = item.places[index]
+
+            return graph.bytes:sub(place, place + REF_BYTES - 2)
+        end
+        local other = graph == now and matched[id] or graph == before and id or nil
+
+        return other ~= nil and tostring(other) or nil
+    end
+
+    local function pairEntries(left: Item, right: Item): nil
+        local start = left.heads + left.length
+        local otherStart = right.heads + right.length
+        local places: {[string]: integer}? = nil
+        for index = 1, left.pairs * 2, 2 do
+            local key = keyOf(now, left, start + index)
+            local place: integer? = nil
+            if key ~= nil and index < right.pairs * 2 and keyOf(before, right, otherStart + index) == key then
+                place = otherStart + index
+            elseif key ~= nil then
+                if places == nil then
+                    places = {}
+                    for other = 1, right.pairs * 2, 2 do
+                        places[keyOf(before, right, otherStart + other) as string] = otherStart + other
+                    end
+                end
+                place = places[key]
+            end
+            if place ~= nil then
+                pair(left.ids[start + index + 1], right.ids[place + 1])
+            end
+        end
+    end
+
+    local textAt: {[string]: integer} = {}
+    for index, item in ipairs(before.items) do
+        if item.kind == KIND_STR then
+            textAt[before.bytes:sub(item.first, item.stop - 1)] = index
+        end
+    end
+    for index, item in ipairs(now.items) do
+        if item.kind == KIND_STR then
+            local text = now.bytes:sub(item.first, item.stop - 1)
+            local other = textAt[text]
+            if other ~= nil then
+                matched[index], taken[other] = other, true
+                textAt[text] = nil
+            end
+        end
+    end
+    for index, id in ipairs(now.rootIds) do
+        pair(id, before.rootIds[index] or 0)
+    end
+    -- An object is numbered after one that names it, so its match is known by
+    -- the time its own values are matched.
+    for index, left in ipairs(now.items) do
+        local other = matched[index]
+        if other ~= nil then
+            local right = before.items[other]
+            for head = 1, math.min(left.heads, right.heads) as integer do
+                pair(left.ids[head], right.ids[head])
+            end
+            pairSequences(left, right)
+            pairEntries(left, right)
+            if left.kind == KIND_TABLE then
+                pair(left.ids[#left.ids], right.ids[#right.ids])
+            end
+        end
+    end
+
+    local unchanged: {[integer]: boolean} = {}
+    for index in ipairs(now.items) do
+        local other = matched[index]
+        unchanged[index] = other ~= nil and alike(index, other, true)
+    end
+
+    return {base = matched, unchanged = unchanged, shapes = shapes}
+end
+
+-- The changed objects of `now`: a graph of them, and what precedes it.
+local function changes(now: Graph, base: Base): (string, string)
+    local matches = match(now, base.graph)
+    -- The changed objects an unchanged one names.
+    local standsIn: {[integer]: boolean} = {}
+    for index, item in ipairs(now.items) do
+        if matches.unchanged[index] then
+            for _, id in ipairs(item.ids) do
+                if id ~= 0 and not matches.unchanged[id] then
+                    standsIn[id] = true
+                end
+            end
+        end
+    end
+
+    local order: {integer} = {}
+    local numbers: {[integer]: integer} = {}
+
+    local function numberOf(id: integer): integer
+        local known = numbers[id]
+        if known == nil then
+            known = #order + 1
+            order[known] = id
+            numbers[id] = known
+        end
+
+        return known
+    end
+
+    local kept: {[integer]: integer} = {}
+    local objects: {string} = {}
+
+    local function write(): nil
+        while #objects < #order do
+            local id = order[#objects + 1]
+            local item = now.items[id]
+            if matches.unchanged[id] then
+                objects[
+                    #objects + 1
+                ] = string.char(compactsave.KIND_BASE) .. number32((matches.base[id] as integer) - 1)
+            else
+                -- The record types kept are numbered once all are known.
+                if item.kind == KIND_RECORD then
+                    kept[item.shape + 1] = 0
+                end
+                objects[#objects + 1] = ""
+                for _, child in ipairs(item.ids) do
+                    if child ~= 0 then
+                        numberOf(child)
+                    end
+                end
+            end
+        end
+    end
+
+    local roots: {string} = {}
+    for index, id in ipairs(now.rootIds) do
+        roots[index] = id == 0 and now.roots[index] or string.char(compactsave.REF_OBJECT) .. number32(numberOf(id) - 1)
+        write()
+    end
+    local replaced: {string} = {}
+    local replacedCount: integer = 0
+    for id in ipairs(now.items) do
+        if standsIn[id] then
+            replaced[#replaced + 1] = varints.encode(numberOf(id) as uint64)
+            replaced[#replaced + 1] = varints.encode(matches.base[id] as uint64)
+            replacedCount += 1
+            write()
+        end
+    end
+
+    local shapes: {string} = {}
+    local schemas: {string} = {}
+    for index, schema in ipairs(now.schemas) do
+        local known = matches.shapes[index]
+        local keeps = known == nil or kept[index] ~= nil
+        if keeps then
+            schemas[#schemas + 1] = schema.text
+            kept[index] = #schemas
+        end
+        shapes[index] = varints.encode(((known or 0) * 2 + (keeps and 1 or 0)) as uint64)
+    end
+    for index, id in ipairs(order) do
+        if not matches.unchanged[id] then
+            local item = now.items[id]
+            local shape = item.kind == KIND_RECORD and (kept[item.shape + 1] as integer) - 1 or 0
+            objects[index] = rewritten(now, item, shape, numberOf)
+        end
+    end
+
+    local before = table.concat({
+        base.id,
+        varints.encode(#shapes as uint64),
+        table.concat(shapes),
+        varints.encode(replacedCount as uint64),
+        table.concat(replaced),
+    })
+
+    return framed(now.bytes, now.head, schemas, roots, objects), before
+end
+
+--- Graph `graph` as a save that holds what changed since `base`.
+--- @raises string when `graph` is not one the codec wrote
+export function pack(graph: string, base: Base): string
+    local kept, before = changes(readGraph(graph), base)
+
+    return compactsave.frame(before .. compactsave.encode(kept, nil, true), true)
+end
+
+-- A save's body read apart.
+local type Read = {
+    id: string,
+    shapes: {integer},
+    replaced: {[integer]: integer},
+    kept: string
+}
+
+local function readBody(body: string): Read
+    local at: integer = ID_DIGITS + 1
+
+    local function number(what: string): integer
+        local value: uint64
+        value, at = varints.decode(body, at, what, fail)
+        if value > 0xffffffffULL then
+            fail(what .. " is past 32 bits")
+        end
+
+        return value as integer
+    end
+
+    -- A count of things that each take a byte or more.
+    local function count(what: string): integer
+        local value = number(what)
+        if value > #body - at + 1 then
+            fail(what .. " is past its end")
+        end
+
+        return value
+    end
+
+    local shapes: {integer} = {}
+    for index = 1, count("the record type count") do
+        shapes[index] = number("a record type's number")
+    end
+    local replaced: {[integer]: integer} = {}
+    for _ = 1, count("the replaced count") do
+        local instead = number("an object's number")
+        replaced[number("an object's number")] = instead
+    end
+
+    return {id = body:sub(1, ID_DIGITS), shapes = shapes, replaced = replaced, kept = body:sub(at)}
+end
+
+-- Where one object of the whole graph is read from.
+local record Source
+    graph: Graph
+    item: Item
+    fromBase: boolean
+end
+
+-- The whole graph, and which of its objects each object kept is.
+local function restored(read: Read, base: Base): (string, {integer})
+    local kept = readGraph(compactsave.decode(read.kept, true))
+    local before = base.graph
+    local schemas: {string} = {}
+    -- Each record type's number in the whole graph, by its number in either.
+    local keptShapes: {integer} = {}
+    local baseShapes: {[integer]: integer} = {}
+    for index, shape in ipairs(read.shapes) do
+        local known = shape // 2
+        if shape % 2 == 1 then
+            local schema = kept.schemas[#keptShapes + 1]
+            if schema == nil then
+                fail("names a record type it does not have")
+            end
+            schemas[index] = schema.text
+            keptShapes[#keptShapes + 1] = index
+        end
+        if known ~= 0 then
+            local schema = before.schemas[known]
+            if schema == nil then
+                fail("names a record type it does not have")
+            end
+            schemas[index] = schema.text
+            baseShapes[known] = index
+        end
+    end
+
+    local sources: {Source} = {}
+    local keptNumbers: {integer} = {}
+    local baseNumbers: {[integer]: integer} = {}
+
+    local numberOfBase: function(id: integer): integer
+
+    local function numberOfKept(id: integer): integer
+        local item = kept.items[id]
+        if item == nil then
+            fail("names an object it does not have")
+        end
+        if item.kind == compactsave.KIND_BASE then
+            keptNumbers[id] = numberOfBase(item.shape + 1)
+        elseif keptNumbers[id] == nil then
+            sources[#sources + 1] = Source(graph = kept, item = item, fromBase = false)
+            keptNumbers[id] = #sources
+        end
+
+        return keptNumbers[id]
+    end
+
+    numberOfBase = function(id: integer): integer
+        local known = baseNumbers[id]
+        if known ~= nil then
+            return known
+        end
+        local instead = read.replaced[id]
+        local number: integer
+        if instead ~= nil then
+            local item = kept.items[instead]
+            if item == nil or item.kind == compactsave.KIND_BASE then
+                fail("replaces an object with none")
+            end
+            number = numberOfKept(instead)
+        else
+            local item = before.items[id]
+            if item == nil then
+                fail("names an object its start-up base does not have")
+            end
+            sources[#sources + 1] = Source(graph = before, item = item, fromBase = true)
+            number = #sources
+        end
+        baseNumbers[id] = number
+
+        return number
+    end
+
+    local roots: {string} = {}
+    local objects: {string} = {}
+    for index, id in ipairs(kept.rootIds) do
+        roots[index] = id == 0 and kept.roots[index]
+            or string.char(compactsave.REF_OBJECT) .. number32(numberOfKept(id) - 1)
+        while #objects < #sources do
+            local source = sources[#objects + 1]
+            local shape: integer? = 1
+            if source.item.kind == KIND_RECORD then
+                shape = (source.fromBase and baseShapes or keptShapes)[source.item.shape + 1]
+            end
+            if shape == nil then
+                fail("has a record without a schema")
+            end
+            objects[
+                #objects + 1
+            ] = rewritten(source.graph, source.item, shape - 1, source.fromBase and numberOfBase or numberOfKept)
+        end
+    end
+
+    return framed(kept.bytes, kept.head, schemas, roots, objects), keptNumbers
+end
+
+--- Whether save `bytes` holds what changed since a base.
+--- @raises string when `bytes` are not a save, or a damaged one
+export function isBased(bytes: string): boolean
+    local _, based = compactsave.body(bytes)
+
+    return based
+end
+
+-- The body of save `bytes`, which holds what changed since `base`.
+local function bodyFor(bytes: string, base: Base): Read
+    local body, based = compactsave.body(bytes)
+    if not based then
+        fail("holds everything, and no start-up base")
+    end
+    local read = readBody(body)
+    if read.id ~= base.id then
+        fail(("was made against start-up base %s, and this program's is %s"):format(read.id, base.id))
+    end
+
+    return read
+end
+
+--- The whole graph of a save that `pack` made against `base`.
+--- @raises string saying what is wrong with the save, or that it has another
+---     base
+export function unpack(bytes: string, base: Base): string
+    local graph = restored(bodyFor(bytes, base), base)
+
+    return graph
+end
+
+--- What each object of a save that `pack` made took to write, and where the
+--- whole graph's walk met it. An unchanged object takes what naming it takes.
+--- @raises string as `unpack`
+export function traced(bytes: string, base: Base): (compactsave.Trace, integer)
+    local read = bodyFor(bytes, base)
+    local graph, numbers = restored(read, base)
+    local whole: compactsave.Trace = {sizes = {}, parents = {}, steps = {}, types = {}, schemas = {}}
+    compactsave.encode(graph, whole)
+    local kept: compactsave.Trace = {sizes = {}, parents = {}, steps = {}, types = {}, schemas = {}}
+    local encoded = compactsave.encode(compactsave.decode(read.kept, true), kept, true)
+    for index in ipairs(whole.sizes) do
+        whole.sizes[index] = 0
+    end
+    for index, size in ipairs(kept.sizes) do
+        local number = numbers[index]
+        if number ~= nil then
+            whole.sizes[number] += size
+        end
+    end
+    whole.schemas = kept.schemas
+
+    return whole, #encoded
+end

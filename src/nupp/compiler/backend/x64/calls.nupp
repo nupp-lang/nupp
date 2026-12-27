@@ -1,11 +1,10 @@
-module nupp.compiler.backend.x64.calls
-
 -- Calls and tail calls: the arguments moved to where the callee takes them and
 -- the results to where the caller wants them.
 
 const ir = require("nupp.compiler.backend.ir")
 const abi = require("nupp.compiler.backend.x64.abi")
 const encoding = require("nupp.compiler.backend.x64.encode")
+const saves = require("nupp.compiler.backend.saves")
 const code = require("nupp.compiler.backend.x64.code")
 const scalar = require("nupp.compiler.backend.x64.scalar")
 const target = require("nupp.compiler.backend.x64.target")
@@ -46,6 +45,13 @@ export function call(s: state.State, i: state.Instruction): nil
     local layout = abi.arguments(signature.params, internal or s.systemV)
     local home = internal and 0 or abi.homeBytes(s.systemV)
     local stack = internal and 0 or state.align(home + layout.stackBytes, 16)
+    -- Saving before calls, what is live across this one goes to its slot
+    -- first, while its register still holds it.
+    for _, value in ipairs(s.saves.lazy and not tail and a.callLive[at] or {}) do
+        if not s.plan.folded[value] and saves.storeBefore(s.saves, value) then
+            state.save(s, value)
+        end
+    end
     if indirect then
         scalar.moveInteger(b, RAX, state.read(s, f.args[first], TMP, FPTMP), 64)
     end
@@ -59,6 +65,7 @@ export function call(s: state.State, i: state.Instruction): nil
         local value = f.args[start + index - 1]
         local reg = layout.registers[index]
         if reg ~= nil then
+            state.hold(s, value)
             src[#src + 1], dst[#dst + 1], kinds[#kinds + 1] = a.location[value], reg, kind
         else
             scalar.store(
@@ -72,8 +79,10 @@ export function call(s: state.State, i: state.Instruction): nil
         end
     end
     state.move(s, src, dst, kinds)
+    -- A C call reads RAX itself; Nupp code is entered from it.
+    local callee = internal and RAX or TMP2
     if indirect then
-        scalar.moveInteger(b, TMP2, RAX, 64)
+        scalar.moveInteger(b, callee, RAX, 64)
     end
 
     local after: integer? = nil
@@ -92,8 +101,8 @@ export function call(s: state.State, i: state.Instruction): nil
             end
         else
             after = state.label(s)
-            code.branch(b, "\x48\x8d\x05", after) -- LEA RAX, [RIP+after]
-            scalar.store(b, RAX, ARENA, s.frame + RETURN_ADDRESS, ir.I64, 0)
+            code.branch(b, "\x4c\x8d\x1d", after) -- LEA R11, [RIP+after]
+            scalar.store(b, TMP2, ARENA, s.frame + RETURN_ADDRESS, ir.I64, 0)
             state.emit(s, encoding.memory(64, "\x8d", ARENA, ARENA, s.frame))
         end
     elseif signature.fixed ~= nil then
@@ -110,7 +119,7 @@ export function call(s: state.State, i: state.Instruction): nil
         end
     end
     if indirect then
-        state.emit(s, encoding.registers(32, "\xff", internal and 4 or 2, TMP2))
+        state.emit(s, encoding.registers(32, "\xff", internal and 4 or 2, callee))
     elseif name == ATOMIC_LOAD or name == ATOMIC_CAS then
         assert(not internal and not tail, "x64: invalid atomic call convention")
         local base = target.register(assert(layout.registers[1]))
@@ -126,7 +135,7 @@ export function call(s: state.State, i: state.Instruction): nil
             state.emit(s, encoding.indexed(64, "\x0f\xb1", replacement, base, offset, 0, 0, "\xf0"))
         end
     else
-        code.link(b, internal and JUMP or "\xe8", name)
+        code.link(b, internal and JUMP or "\xe8", name, internal and not tail)
     end
     if after ~= nil then
         code.label(b, after)
@@ -147,6 +156,7 @@ export function call(s: state.State, i: state.Instruction): nil
         return
     end
 
+    saves.clobber(s.saves, internal and s.registers.preservedInternal or s.registers.preservedC)
     local results, locations = signature.results, {f.result[at], f.result2[at]}
     assert(
         #results < 2 or not ir.isFloat(results[1]) and not ir.isFloat(results[2]),
@@ -164,4 +174,9 @@ export function call(s: state.State, i: state.Instruction): nil
         end
     end
     state.move(s, from, to, used)
+    for _, value in ipairs(locations) do
+        if value ~= 0 then
+            state.define(s, value)
+        end
+    end
 end

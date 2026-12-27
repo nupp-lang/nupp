@@ -19,8 +19,9 @@ function M.concatenationKeepsNilPositionsAndAvoidsCopyingUncapturedArguments(): 
 end
 
 function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases(): nil
-    local fn = function()
+    local function fn()
     end
+
     local descriptors, scanned, loaded = {}, legacy.set({}, {__mode = "k"}), {}
     check.eq(support.callableAddress(fn, descriptors, scanned, loaded), nil)
     check.eq(scanned[fn], nil)
@@ -42,12 +43,15 @@ end
 
 function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
     local name = "__nupp_worker_support_resolve"
-    local public = function()
+
+    local function public()
         return "public"
     end
-    local outlined = function()
+
+    local function outlined()
         return "outlined"
     end
+
     local definitions = {}
     package.preload[name] = function()
         definitions[support.sendableKey(name, "body")] = outlined
@@ -96,7 +100,7 @@ end
 function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
     local recipe = loader("nupp.runtime.coderecipe")
     local service = loader("nupp.compiler.pe.backgroundservice")
-    loader("helpers.paths")
+    loader("tests.helpers.paths")
     assert(next(recipe.sources) ~= nil, "the caller has admitted source code")
 
     local originalCapture = recipe.capture

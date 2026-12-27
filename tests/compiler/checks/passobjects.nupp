@@ -13,8 +13,6 @@ same.
 Every object has the same shape. `STAND_INS` are opcodes given builders of their own, one
 for each way a graph may leave its frame to others.
 ]]
-module tests.compiler.checks.passobjects
-
 local loader: any = require
 local cleanup: any = loader("nupp.core.optimize.cleanup")
 local construct: any = loader("nupp.core.optimize.construct")

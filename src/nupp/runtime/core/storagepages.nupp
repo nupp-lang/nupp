@@ -1,5 +1,3 @@
-module nupp.runtime.core.storagepages
-
 --[[
 Which 4 KiB pages of a large buffer changed since a capture last took them, for the
 snapshot cards (nupp.runtime.vm.snapshotcards), which only say that a buffer did.

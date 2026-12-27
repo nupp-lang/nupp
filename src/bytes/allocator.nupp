@@ -1,5 +1,3 @@
-module bytes.allocator
-
 local contract = require("bytes.internal.allocatorcontract")
 local span = require("bytes.span")
 local spans = require("nupp.mem.span")

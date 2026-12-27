@@ -8,7 +8,6 @@ every script, which writes its step count into a module global map. The Rust
 version under `rust/` builds the same world and makes the same update, and
 `checksum` is the number both must reach after the last frame.
 ]]
-module frame.world
 
 --- One game object, as a game would hold it.
 export record Entity

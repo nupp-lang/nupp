@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostpages
-
 -- The system's pages, as the C library maps them: the page size, and
 -- anonymous private readable and writable mappings, zeroed, made and
 -- unmade a whole page at a time, and whole pages of a mapping made

@@ -1,5 +1,3 @@
-module nupp.compiler.backend.nativevectors
-
 --- The graph's vector operations as the machine IR's.
 const ir = require("nupp.compiler.backend.ir")
 

@@ -18,7 +18,6 @@ before it returns: text and blobs byte for byte, and SQLite's own strings with
 `problem` says whether the library is the one this binding was written for:
 its version, and the compile options the provider relies on.
 ]]
-module nupp.runtime.core.sqlitecodec
 
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")

@@ -3,8 +3,8 @@ local loader: any = require
 local json: any = loader("testjson")
 local test = require("assert")
 
-local HERE: any = loader("helpers.paths").absoluteTests
-local incli: any = loader("helpers.incli")
+local HERE: any = loader("tests.helpers.paths").absoluteTests
+local incli: any = loader("tests.helpers.incli")
 
 local function tempProject(files: any): any
     local dir = os.tmpname()
@@ -117,7 +117,84 @@ function M.inspectDefinitionReferencesAndSymbols(): nil
         "document symbols expose the source outline"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
+function M.aNameFindsWhatNuppGrepFinds(): nil
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        [
+            "pool.nupp"
+        ] = table.concat(
+            {
+                "export interface Closeable",
+                "    close: function(self)",
+                "end",
+                "export record File is Closeable",
+                "    name: string",
+                "    function close(self)",
+                "        print(self.name)",
+                "    end",
+                "end",
+                "local record Hidden",
+                "    size: integer",
+                "end",
+                "export function drain(item: Closeable, file: File): nil",
+                "    item:close()",
+                "    file:close()",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+    })
+    local searched = json.decode(captureJson(dir, "grep --json File.close"))
+    local referred = json.decode(captureJson(dir, "lsp references --json --symbol File.close"))
+    test.deepeq(referred, searched)
+    test.eq(searched.ok, true)
+    test.eq(searched.definitions[1].name, "pool.File.close")
+    test.eq(searched.definitions[1].uses[1].relation, "interface")
+    test.eq(searched.definitions[1].uses[2].relation, "call")
+    contains(capture(dir, "grep --callers pool.File.close"), "pool.nupp:13", "the caller is listed")
+    contains(capture(dir, "grep --outline File"), "function close(self)", "the outline lists its method")
+    local lines = 0
+    for line in captureJson(dir, "grep --json-lines File.close"):gmatch("[^\n]+") do
+        lines = lines + 1
+        assert(json.decode(line).type, "each line says what it is")
+    end
+    test.eq(lines, 4)
+
+    -- A position reaches the call through the interface too.
+    local positioned = json.decode(captureJson(dir, "lsp references --json pool.nupp 6 14"))
+    test.eq(#positioned.references, 2)
+    test.eq(positioned.references[1].range.start.line, 15)
+    test.isnil(positioned.references[1]["interface"])
+    test.eq(positioned.references[2].range.start.line, 14)
+    test.eq(positioned.references[2]["interface"], "pool.Closeable.close")
+
+    local function symbolNames(pattern: string): {[string]: string}
+        local found: {[string]: string} = {}
+        for _, symbol in ipairs(json.decode(captureJson(dir, "lsp symbols --json " .. pattern)).symbols) do
+            found[symbol.name] = symbol.kind
+        end
+
+        return found
+    end
+
+    test.eq(symbolNames("close")["File.close"], "method")
+    assert(symbolNames("Hidden").Hidden, "a local record is listed")
+
+    contains(capture(dir, "grep nothing; echo __exit__:$?"), "__exit__:1", "no match fails")
+    contains(capture(dir, "grep Fil.close; echo __exit__:$?"), "pool.File.close", "and suggests a name")
+    contains(capture(dir, "grep --show --outline File; echo __exit__:$?"), "__exit__:2", "two listings are refused")
+    contains(
+        capture(dir, "lsp references --symbol File.close pool.nupp 1 1; echo __exit__:$?"),
+        "__exit__:2",
+        "a name and a position are refused"
+    )
+    local schema = json.decode(captureJson(dir, "grep --schema"))
+    assert(schema.properties.definitions.items.properties.uses, "the schema describes the uses")
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.inspectCarriesTheAutomaticCleanupBoundary(): nil
@@ -151,7 +228,7 @@ function M.inspectCarriesTheAutomaticCleanupBoundary(): nil
         "inspect preserves the checker's cleanup boundary"
     )
     assert(cleanup.cleanups[1] == "close_handle", "inspect names the cleanup that runs there")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.renamePreviewsThenWritesEverySemanticReference(): nil
@@ -168,7 +245,7 @@ function M.renamePreviewsThenWritesEverySemanticReference(): nil
     contains(readFile(dir .. "/main.nupp"), "lib.twice(21)", "use was renamed")
     assert(capture(dir, "check main.nupp lib.nupp") == "", "renamed project checks clean")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A rename that would rebind a name is refused and writes nothing: a member the
@@ -190,7 +267,7 @@ function M.renameRefusesToRebindANameAndWritesNothing(): nil
     contains(output, "rc=1", "the colliding member rename fails")
     contains(output, "already declares a member named triple", "the refusal names the member")
     assert(readFile(dir .. "/lib.nupp") == lib, "a refused member rename writes nothing")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.actionsAndJsonDiagnosticsAreMachineReadable(): nil
@@ -242,7 +319,7 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable(): nil
         "project checking uses the same JSON diagnostic contract"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.refinementAndSpellingFixesReachLanguageActions(): nil
@@ -267,7 +344,7 @@ function M.refinementAndSpellingFixesReachLanguageActions(): nil
         "JSON carries the complete token range"
     )
     assert(diagnostic.help and diagnostic.help:find("suggested", 1, true), "JSON preserves structured help")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The artifact operations, which are what a client other than VS Code has.
@@ -300,7 +377,7 @@ local ARTIFACT_PROJECT = {
 function M.artifactsListsWhatIsAvailableAndNamesTheEnclosingFunction(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local decoded = json.decode(captureJson(dir, "lsp artifacts --json sample.nupp 4 9"))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local kinds = {}
     for _, entry in ipairs(decoded.artifacts) do
         kinds[entry.kind] = entry
@@ -316,7 +393,7 @@ function M.artifactTakesNoOptimizationLevel(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local attached = capture(dir, "lsp artifact --kind bytecode -O2 sample.nupp; echo \"__exit__:$?\"")
     local lua = capture(dir, "lsp artifact --kind lua sample.nupp; echo \"__exit__:$?\"")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     contains(attached, "__exit__:2", "the VM has one lowering, so -O is not an option")
     contains(lua, "__exit__:2", "and generated Lua is not a kind")
 end
@@ -325,7 +402,7 @@ function M.artifactLaysTheBytecodeOutAgainstTheSource(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local text = captureJson(dir, "lsp artifact --kind bytecode sample.nupp")
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind bytecode --json sample.nupp"))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     assert(decoded.text == text, "the terminal gets the artifact's text")
     assert(decoded.metadata.backend == "core", "the core lowered it")
@@ -353,7 +430,7 @@ end
 function M.artifactPrintsTheModulesImageWithItsLineTable(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind image --json sample.nupp"))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     contains(decoded.text, "function scale ", "the image holds the function")
     contains(decoded.text, "\n  lines ", "with its line table")
@@ -383,7 +460,7 @@ function M.artifactSaysWhyItCouldNotResolveOne(): nil
     })
     local text = capture(dir, "lsp artifact --kind bytecode broken.nupp; echo \"__exit__:$?\"")
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind bytecode --json broken.nupp"))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     contains(text, "__exit__:1", "an unresolvable artifact is a failure at the terminal")
     assert(decoded.available == false, "and says so in JSON")
     assert(decoded.unavailable.reason == "not-lowered", "with the reason it refused")
@@ -405,7 +482,7 @@ function M.positionArgumentsThatAreNotPositionsAreUsageErrors(): nil
         "__exit__:1",
         "a line past the end is a failed attempt"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The group's help text is held to docs/reference/cli.md by clidoctest; what is

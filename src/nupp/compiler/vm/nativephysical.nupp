@@ -1,5 +1,3 @@
-module nupp.compiler.vm.nativephysical
-
 local fixed = require("nupp.compiler.types.fixedwidth")
 local targetLayout = require("nupp.compiler.targetlayout")
 local construction = require("nupp.compiler.vm.construction")

@@ -1,0 +1,218 @@
+@!internal
+
+--[[
+What the scheduler (`nupp.runtime.scheduler`) runs next: the tasks that are
+ready, the deadlines it waits for, and the waiters that make a task ready. A
+checkpoint captures both as they stand.
+]]
+
+local calls = require("nupp.runtime.taskcalls")
+
+-- The tasks that may run, oldest first. A cancellation can remove a task
+-- that never started without keeping it until the driver next runs.
+local firstReady: any = nil
+local lastReady: any = nil
+local readyCount: integer = 0
+
+-- The deadline heap: entries ordered by `at`, then by `seq`.
+export const timers: {any} = {}
+local sequence: integer = 0
+
+local function earlier(a: any, b: any): boolean
+    if a.at ~= b.at then
+        return a.at < b.at
+    end
+
+    return a.seq < b.seq
+end
+
+export function addtimer(entry: any): nil
+    sequence = sequence + 1
+    entry.seq = sequence
+    local at = #timers + 1
+    timers[at] = entry
+    while at > 1 do
+        local parent = at // 2
+        if not earlier(timers[at], timers[parent]) then
+            break
+        end
+        timers[at], timers[parent] = timers[parent], timers[at]
+        at = parent
+    end
+end
+
+export function poptimer(): any
+    local top = timers[1]
+    local last: integer = #timers
+    timers[1] = timers[last]
+    timers[last] = nil
+    last = last - 1
+    local at: integer = 1
+    while true do
+        local left, right = at * 2, at * 2 + 1
+        local least = at
+        if left <= last and earlier(timers[left], timers[least]) then
+            least = left
+        end
+        if right <= last and earlier(timers[right], timers[least]) then
+            least = right
+        end
+        if least == at then
+            break
+        end
+        timers[at], timers[least] = timers[least], timers[at]
+        at = least
+    end
+
+    return top
+end
+
+export function enqueue(record: any, value: any): nil
+    if record.queued then
+        return
+    end
+    record.queued = true
+    record.wake = value
+    record.previousReady = lastReady
+    if lastReady == nil then
+        firstReady = record
+    else
+        lastReady.nextReady = record
+    end
+    lastReady = record
+    readyCount = readyCount + 1
+end
+
+export function removeReady(record: any): nil
+    if not record.queued then
+        return
+    end
+    local before, after = record.previousReady, record.nextReady
+    if before == nil then
+        firstReady = after
+    else
+        before.nextReady = after
+    end
+    if after == nil then
+        lastReady = before
+    else
+        after.previousReady = before
+    end
+    record.previousReady = nil
+    record.nextReady = nil
+    record.queued = false
+    readyCount = readyCount - 1
+end
+
+-- A waiter: a parked task's record and the ticket its park holds, or the
+-- main stack's box.
+export function wake(waiter: any, value: any): nil
+    local record = waiter.record
+    if record == nil then
+        if not waiter.done then
+            waiter.done = true
+            waiter.value = value
+        end
+        return
+    end
+    -- A stale ticket is a park this one no longer waits in.
+    if record.ticket == waiter.ticket then
+        record.ticket = record.ticket + 1
+        enqueue(record, value)
+    end
+end
+
+export function stale(entry: any): boolean
+    local waiter = entry.waiter
+    if waiter ~= nil then
+        local record = waiter.record
+        if record == nil then
+            return waiter.done
+        end
+        return record.ticket ~= waiter.ticket
+    end
+
+    local scope = entry.scope
+
+    return scope.closed or (scope.live + scope.forks == 0 and not scope.bodyActive)
+end
+
+export function timerWaits(): boolean
+    for _, entry in ipairs(timers) do
+        if not stale(entry) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- How many tasks are ready.
+export function ready(): integer
+    return readyCount
+end
+
+--- Takes the oldest ready task out of the queue.
+export function takeReady(): any
+    local record = firstReady
+    removeReady(record)
+
+    return record
+end
+
+export function discardStaleTimers(): nil
+    while #timers > 0 and stale(timers[1]) do
+        poptimer()
+    end
+end
+
+--- The ready queue, which a checkpoint captures as it stands: tasks a
+--- park or a yield queued, in order.
+export function captureQueue(): any
+    return {first = firstReady, last = lastReady, count = readyCount}
+end
+
+--- The timers, which a checkpoint captures as they stand, since a game may be
+--- stopped inside a change to them, and the clock they were set by. A passed
+--- one keeps its place but nothing it named. Nil when there are none.
+export function captureTimers(): any
+    if #timers == 0 then
+        return nil
+    end
+    local entries: {any} = {}
+    for index, entry in ipairs(timers) do
+        entries[index] = stale(entry) and {at = entry.at, seq = entry.seq, waiter = {done = true}} or entry
+    end
+
+    return {entries = entries, sequence = sequence, now = calls.now()}
+end
+
+--- Sets a restored game's timers. A deadline keeps its distance from now: a
+--- supervised game's clock goes on from the captured time, and any other
+--- process has its own.
+export function adoptTimers(saved: any): nil
+    if timerWaits() then
+        error("snapshot: a game with timers needs a scheduler with none", 0)
+    end
+    local shift = (calls.now() as number) - (saved.now as number)
+    for index = #timers, 1, -1 do
+        timers[index] = nil
+    end
+    local moved: {[any]: boolean} = {}
+    for index, entry in ipairs(saved.entries) do
+        if shift ~= 0 and not moved[entry] then
+            moved[entry] = true
+            entry.at = entry.at + shift
+            if entry.scope ~= nil then
+                entry.scope.deadline = entry.at
+            end
+        end
+        timers[index] = entry
+    end
+    sequence = saved.sequence
+end
+
+--- Sets a restored game's ready tasks. The queue must be empty.
+export function adoptQueue(queue: any): nil
+    firstReady, lastReady, readyCount = queue.first, queue.last, queue.count as integer
+end

@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.lanes
-
 --[==[
 The lanes of a vector slot, which the vector families read. This file
 declares no instructions: the generator copies its functions into the typed

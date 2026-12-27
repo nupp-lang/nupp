@@ -12,7 +12,6 @@ or one whose type does not say what it points at, is refused.
 A struct is one record of the graph. The save names the declaration and its
 layout, and a program whose declaration is laid out otherwise refuses it.
 ]] @!internal
-module nupp.runtime.provider.corelayouts
 
 local codec = require("nupp.compiler.project.plaincodec")
 local hostcalls = require("nupp.runtime.hostcalls")

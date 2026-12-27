@@ -1,5 +1,3 @@
-module nupp.compiler.vm.scalarcapabilities
-
 local apiidentity = require("nupp.compiler.apiidentity")
 
 -- The checked identity used by the ordinary VM's SIMD lowering. A local

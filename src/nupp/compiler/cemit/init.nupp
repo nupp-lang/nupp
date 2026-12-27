@@ -1,5 +1,3 @@
-module nupp.compiler.cemit
-
 -- Emits the native core's runtime as C: one header and one source file per
 -- runtime module, from the checked Nupp the guest runtime is built from,
 -- and the dispatch table. With native/corec (the intrinsics, the edges the

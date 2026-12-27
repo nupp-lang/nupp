@@ -162,7 +162,7 @@ rewrites it to edition 2 from the checked types:
 - A string that holds binary data becomes `bytes` when every use is a
   byte operation.
 
-- A package's `tests/groups.lua` becomes `tests/groups.nupp`, the same
+- A package's `groups.lua` becomes `tests/groups.nupp`, the same
   text, when it checks as Nupp. `nupp test` reads either until edition 1
   is deleted, and then only `tests/groups.nupp`.
 
@@ -369,8 +369,8 @@ graph TD
 - [ ] `edition-retire` Delete the old edition and the edition mechanism (**PHASE**)
   - [ ] `edition-migrate-test-groups` Move a package's test groups to Nupp (R4)
     - Depends on spec: `test-suite-reset`
-    - `nupp migrate --edition 2` renames a package's `tests/groups.lua` to `tests/groups.nupp` when it checks as Nupp, and otherwise flags it with the check's diagnostics, each in an in-process test.
-    - Once edition 1 is deleted, `nupp test` reads only `tests/groups.nupp`, and a project with only `tests/groups.lua` gets a diagnostic that names `nupp migrate`.
+    - `nupp migrate --edition 2` renames a package's `groups.lua` to `tests/groups.nupp` when it checks as Nupp, and otherwise flags it with the check's diagnostics, each in an in-process test.
+    - Once edition 1 is deleted, `nupp test` reads only `tests/groups.nupp`, and a project with only `groups.lua` gets a diagnostic that names `nupp migrate`.
   - [ ] `edition-old-removed` Delete edition 1 (R7)
     - Door: one-way: edition 1 programs stop compiling.
     - The compiler refuses `edition = 1` with a diagnostic that names

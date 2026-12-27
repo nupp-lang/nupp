@@ -44,7 +44,7 @@ end
 
 local function fixture(body)
     local name = "nupp.runtime.scalartypeoffixture"
-    return checked("module " .. name .. "\n" .. body, "=scalar-typeof-fixture.nupp", name)
+    return checked(body, "=scalar-typeof-fixture.nupp", name)
 end
 
 local function catalog(module)
@@ -52,7 +52,7 @@ local function catalog(module)
     -- its checked source below remain authoritative.
     coroutineProjection = coroutineProjection
         or checked(
-            "module nupp.runtime.luacoroutine\nexport const value: table = {}",
+            "export const value: table = {}",
             "=scalar-coroutine-projection.nupp",
             "nupp.runtime.luacoroutine"
         )

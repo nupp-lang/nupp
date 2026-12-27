@@ -1,0 +1,255 @@
+-- Saves that hold what changed since a start-up base (`nupp.snapshot.base`).
+local snapshot = require("nupp.snapshot")
+local test = require("assert")
+local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
+local based: any = loader("nupp.runtime.basedsave")
+local host: any = loader("nupp.vm.snapshot")
+local storage: any = loader("nupp.runtime.storage")
+
+local M = {}
+
+local record Actor
+    name: string
+    health: integer
+    target: any
+end
+
+local record Prop
+    name: string
+end
+
+local function world(count: integer): any
+    local actors: {Actor} = {}
+    local byName: {[string]: Actor} = {}
+    for id = 1, count do
+        local actor = Actor(name = "actor" .. tostring(id), health = 100 - id % 7, target = actors[id - 1])
+        actors[id] = actor
+        byName[actor.name] = actor
+    end
+
+    return {actors = actors, byName = byName, places = {1.5, 2.5, 3.5}, title = "start"}
+end
+
+local function graphOf(value: any): string
+    return host.save(value, nil, nil)
+end
+
+-- Saves `after` against `before`, checks that the whole graph returns, and
+-- answers the save.
+local function returns(before: any, after: any): string
+    local graph = graphOf(after)
+    local bytes: string = based.pack(graph, based.baseOf(graphOf(before)))
+    test.eq(based.unpack(bytes, based.baseOf(graphOf(before))), graph)
+
+    return bytes
+end
+
+local function changed(count: integer, change: function(world: any): nil): string
+    local after = world(count)
+    change(after)
+
+    return returns(world(count), after)
+end
+
+function M.anUnchangedWorldIsAReference(): nil
+    assert(
+        #changed(1000, function(_: any): nil
+        end) < 64
+    )
+end
+
+function M.onlyChangedObjectsAreSaved(): nil
+    local whole = #snapshot.save(world(1000))
+    local bytes = changed(1000, function(value: any): nil
+        for id = 100, 1000, 100 do
+            value.actors[id].health = 7
+        end
+    end)
+    assert(#bytes < 250 and #bytes * 20 < whole, tostring(#bytes) .. " of " .. tostring(whole))
+end
+
+function M.objectsComeAndGo(): nil
+    local sizes: {string} = {}
+    for index, change in ipairs({
+        function(value: any): nil
+            table.remove(value.actors, 5)
+        end,
+        function(value: any): nil
+            value.actors[1001] = Actor(name = "new", health = 1, target = value.actors[3])
+        end,
+        function(value: any): nil
+            table.insert(value.actors, 20, Actor(name = "new", health = 1, target = nil))
+        end,
+        function(value: any): nil
+            value.byName.actor9 = nil
+            value.byName.extra = value.actors[9]
+        end,
+        function(value: any): nil
+            value.actors[7], value.actors[8] = value.actors[8], value.actors[7]
+        end
+    } as {function(value: any): nil}) do
+        sizes[index] = changed(1000, change)
+        assert(#sizes[index] < 2500, tostring(index) .. " takes " .. tostring(#sizes[index]))
+    end
+end
+
+function M.everyKindOfChangeReturns(): nil
+    local loop: any = {}
+    loop.self = loop
+    for _, change in ipairs({
+        function(value: any): nil
+            value.title = "changed"
+        end,
+        function(value: any): nil
+            value.title = nil
+            value.places[2] = "text"
+        end,
+        function(value: any): nil
+            value.actors = nil
+        end,
+        function(value: any): nil
+            value.props = {Prop(name = "actor1"), Prop(name = "crate")}
+        end,
+        function(value: any): nil
+            value.actors[2].target = loop
+            value.loop = loop
+        end,
+        function(value: any): nil
+            value.actors[1].target = value
+            legacy.set(value.places, {name = "places"})
+        end,
+        function(value: any): nil
+            local set: any = table.createset()
+            set[value.actors[3]], set["actor4"] = true, true
+            value.marked = set
+        end,
+        function(value: any): nil
+            local numbers: any = storage.allocateArray(storage.scalar("int32"), 4)
+            numbers[0], numbers[1], numbers[2], numbers[3] = 1, 2, 3, 4
+            value.numbers = {numbers, numbers}
+            value.step = function(): any
+                return numbers[0]
+            end
+        end
+    } as {function(value: any): nil}) do
+        changed(12, change)
+        local other = world(12)
+        change(other)
+        returns(other, world(12))
+    end
+end
+
+function M.valuesWithNothingInCommonReturn(): nil
+    local values: {any} = {1, "text", {}, {1, 2}, {{}, {}}, Prop(name = "x"), world(3), false}
+    for _, before in ipairs(values) do
+        for _, after in ipairs(values) do
+            returns(before, after)
+        end
+    end
+    returns(nil, {1})
+    returns({1}, nil)
+end
+
+-- A world changed at random, from a fixed seed, always returns.
+function M.randomChangesReturn(): nil
+    local state: integer = 7
+
+    local function random(limit: integer): integer
+        state = (state * 48271) % 2147483647
+
+        return state % limit + 1
+    end
+
+    for _ = 1, 40 do
+        changed(15, function(value: any): nil
+            for _ = 1, random(6) do
+                local actor = value.actors[random(#value.actors)]
+                local kind = random(6)
+                if kind == 1 then
+                    actor.health = random(50)
+                elseif kind == 2 then
+                    actor.target = value.actors[random(#value.actors)]
+                elseif kind == 3 then
+                    local place = random(#value.actors)
+                    table.remove(value.actors, place)
+                elseif kind == 4 then
+                    table.insert(value.actors, random(#value.actors), Actor(name = "n", health = 0, target = actor))
+                elseif kind == 5 then
+                    value.byName["actor" .. tostring(random(20))] = actor
+                else
+                    value["key" .. tostring(random(9))] = {actor, random(9), {}}
+                end
+            end
+        end)
+    end
+end
+
+function M.aFreshBaseLoadsASave(): nil
+    local running = world(50)
+    local base = snapshot.base(running)
+    running.actors[10].health = 1
+    running.byName.actor3 = nil
+    local bytes = snapshot.save(running, {base = base})
+
+    local fresh = snapshot.base(world(50))
+    test.eq(fresh.id, base.id)
+    local loaded = snapshot.load(bytes, {base = fresh})
+    test.eq(loaded.actors[10].health, 1)
+    test.eq(loaded.actors[11].health, 100 - 11 % 7)
+    assert(loaded.actors[11].target == loaded.actors[10] and loaded.byName.actor10 == loaded.actors[10])
+    assert(loaded.byName.actor3 == nil and loaded.actors[3].name == "actor3")
+    assert(snapshot.load(snapshot.save(running), {base = fresh}).title == "start", "a whole save needs no base")
+end
+
+function M.aSaveNamesTheBaseItNeeds(): nil
+    local base = snapshot.base(world(5))
+    local bytes = snapshot.save(world(5), {base = base})
+    local ok, problem = pcall(snapshot.load, bytes)
+    assert(not ok and tostring(problem):find("needs that base", 1, true), tostring(problem))
+    ok, problem = pcall(snapshot.load, bytes, {base = snapshot.base(world(6))})
+    assert(not ok and tostring(problem):find(base.id, 1, true), tostring(problem))
+    ok, problem = pcall(snapshot.sizes, bytes)
+    assert(not ok and tostring(problem):find("needs that base", 1, true), tostring(problem))
+end
+
+function M.sizesCountWhatChanged(): nil
+    local running = world(100)
+    local base = snapshot.base(running)
+    running.actors[10].health = 1
+    running.actors[20].name = "renamed"
+    local sizes = snapshot.sizes(snapshot.save(running, {base = base}), base)
+    local rows: {[string]: any} = {}
+    for _, size in ipairs(sizes.paths) do
+        rows[size.name] = size
+    end
+    assert(
+        rows["value.actors[]"].count >= 100 and rows["value.actors[]"].bytes < 60 and rows["value.places"].bytes == 0
+    )
+    assert(sizes.encoded < 200, tostring(sizes.encoded))
+end
+
+function M.aDamagedSaveIsRefused(): nil
+    local value = world(6)
+    local base = based.baseOf(graphOf(value))
+    value.actors[2].health, value.extra = 3, {value.actors[4], "new"}
+    local compactsave: any = loader("nupp.runtime.compactsave")
+    local graph = graphOf(value)
+    local body: string = compactsave.body(based.pack(graph, base))
+    for at = 33, #body do
+        for _, byte in ipairs({0, 1, 127, 255}) do
+            if body:byte(at) ~= byte then
+                local bytes: string = compactsave.frame(
+                    body:sub(1, at - 1) .. string.char(byte) .. body:sub(at + 1),
+                    true
+                )
+                local ok, problem = pcall(based.unpack, bytes, base)
+                assert(ok or tostring(problem):find("snapshot: the save", 1, true), tostring(problem))
+            end
+        end
+        local ok = pcall(based.unpack, compactsave.frame(body:sub(1, at - 1), true), base)
+        assert(not ok, "a save cut short is refused")
+    end
+end
+
+return M

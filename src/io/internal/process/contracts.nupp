@@ -18,7 +18,6 @@ closed pipe. waitReady services the requested read/write interests and child
 completion for a bounded interval; now supplies its monotonic millisecond clock.
 Process cleanup must remain valid after cancellation, kill, and partial spawn.
 ]]
-module io.internal.process.contracts
 
 local span = require("bytes.span")
 

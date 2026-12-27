@@ -4,7 +4,6 @@
 The core's global warnings and finalizer failures use `debug.log`'s shared
 warning function. Initialization installs the callback that runs finalizers.
 ]]
-module nupp.runtime.luawarn
 
 const gccalls = require("nupp.runtime.gccalls")
 const log = require("debug.log")

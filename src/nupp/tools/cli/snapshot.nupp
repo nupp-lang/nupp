@@ -1,0 +1,141 @@
+--[[
+`nupp snapshot`: what is in a save.
+
+`nupp snapshot inspect FILE` says where a save's bytes go, by root, by type and
+by field path. The sizes come from `nupp.snapshot.sizes`, which reads the save
+without restoring it, so none of the program that wrote it is needed.
+]]
+
+const cliModule = require("io.cli")
+const report = require("nupp.tools.cli.report")
+
+-- The rows of each list the text report shows. The JSON report has them all.
+const ROWS = 20
+
+const SIZES = {
+    type = "array",
+    description = "From the most bytes to the least.",
+    items = {
+        type = "object",
+        properties = {
+            name = {type = "string"},
+            count = {type = "integer", description = "How many objects these are."},
+            bytes = {type = "integer", description = "The bytes they take before the save is compressed."},
+        },
+        required = {"name", "count", "bytes"},
+    },
+}
+
+const INSPECT_SCHEMA = {
+    type = "object",
+    description = "Where the bytes of one save go.",
+    properties = {
+        ok = report.OK,
+        diagnostics = report.DIAGNOSTICS,
+        file = {type = "string"},
+        bytes = {type = "integer", description = "The save's length."},
+        encoded = {type = "integer", description = "The bytes the lists account for, before compression."},
+        roots = SIZES,
+        types = SIZES,
+        paths = SIZES,
+    },
+    required = {"ok", "file", "diagnostics", "bytes", "encoded", "roots", "types", "paths"},
+}
+
+local function printed(title: string, sizes: {any}): nil
+    io.write(("\n%s\n"):format(title))
+    for index, size in ipairs(sizes) do
+        if index > ROWS then
+            io.write(("  and %d more\n"):format(#sizes - ROWS))
+            return
+        end
+        io.write(("  %10d  %8d  %s\n"):format(size.bytes, size.count, size.name))
+    end
+end
+
+local function inspect(path: string, asJson: boolean): integer
+    local collected: {any}? = asJson and {} or nil
+    local bytes, problem = require("nupp.compiler.fs").readFile(path)
+    if bytes == nil then
+        report.fileFailure(path, problem, "check that the path exists and is readable", collected)
+        return collected ~= nil and report.failure(INSPECT_SCHEMA, collected, {file = path}) or 1
+    end
+    local read, answer = pcall(require("nupp.snapshot").sizes, bytes)
+    if not read then
+        report.fileFailure(path, tostring(answer), "name a file `nupp.snapshot` saved", collected)
+        return collected ~= nil and report.failure(INSPECT_SCHEMA, collected, {file = path}) or 1
+    end
+    local sizes = answer as any
+    if asJson then
+        report.write({
+            ok = true,
+            file = path,
+            diagnostics = {},
+            bytes = sizes.bytes,
+            encoded = sizes.encoded,
+            roots = sizes.roots,
+            types = sizes.types,
+            paths = sizes.paths,
+        })
+        return 0
+    end
+
+    io.write(("%s: %d bytes, %d before compression\n"):format(path, sizes.bytes, sizes.encoded))
+    io.write(("\n  %10s  %8s\n"):format("bytes", "objects"))
+    printed("Roots", sizes.roots)
+    printed("Types", sizes.types)
+    printed("Paths", sizes.paths)
+
+    return 0
+end
+
+--- Read a save that `nupp.snapshot` wrote.
+---
+--- Examples:
+---
+---     nupp snapshot inspect world.save
+@cli(name = "snapshot", group = true)
+@derive(cliModule.command)
+local record Snapshot
+end
+
+--- Show where a save's bytes go.
+---
+--- Lists the save's roots, the types of its objects and the field paths they
+--- sit at, each from the most bytes to the least. The sizes are from before
+--- compression. A path's bytes include those of the paths under it, and `[]`
+--- stands for every entry of a sequence.
+---
+--- Examples:
+---
+---     nupp snapshot inspect world.save
+---     nupp snapshot inspect --json world.save
+@cli("inspect")
+@derive(cliModule.command)
+local record Inspect
+    --- Select the report representation.
+    @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
+    format: "text" | "json" = "text"
+
+    --- Print the JSON Schema of JSON output and exit.
+    schema: boolean = false
+
+    --- Save to read.
+    @cli(positional = "FILE")
+    file: string
+
+    function run(self): integer
+        return inspect(self.file, self.format == "json")
+    end
+end
+
+function Snapshot.subcommands(): {cliModule.CommandType}
+    return {Inspect}
+end
+
+function Inspect.reportSchema(): any
+    return INSPECT_SCHEMA
+end
+
+@allow("private-export-type")
+export const commandType = Snapshot

@@ -5,23 +5,22 @@
 -- chain's fallback), and the evaluator builds each one into the tagged
 -- guest graph. The core runs the fixture (tests/core/guests/run.lua, case
 -- peTaggedHooks).
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local guest = require("nupp.compiler.pe.guest")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local route = require("nupp.compiler.pe.route")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpetaggedhooks"
@@ -131,7 +130,7 @@ end
 -- no checked owner.
 function M.aBindingTheTargetNeverAnswersIsNotBuilt()
     local chunk = require("nupp.compiler.vm.corechunk")
-    local source = [[module scalarcapability
+    local source = [[
 local array = table.Array
 local simd = require("simd")
 local calls: integer = 0
@@ -162,7 +161,7 @@ end
 export const result = guarded(false) + plain(2)
 ]]
 
-    local catalog = assert(chunk.describeModule(source, "scalar-capability.nupp"))
+    local catalog = assert(chunk.describeModule(source, "scalar-capability.nupp", nil, "scalarcapability"))
     local graphs = {}
     local complete = program.compile(catalog, route.profile())
     for index, owner in ipairs(catalog.owners) do
@@ -172,25 +171,6 @@ export const result = guarded(false) + plain(2)
     end
     -- `lanes()` is called; the arm's closure is not made.
     graphops.hold(graphs, {"invoke", "Closure"}, {guarded = "2 0", plain = "1 0"})
-end
-
--- All-known interpretation of the core form answers what the core runs.
--- The host here has no table.sort, so the core cases alone hold
--- descending to its answer.
-function M.interpretationAnswersTheFixture()
-    local function run(name, ...)
-        return interpret.run(core, name, table.pack(...))
-    end
-
-    test.eq(run("upper", "ab1c")[1], "AB1C")
-    local text = run("renamed", "one two three", {one = "1", three = "3"})
-    test.eq(text[1], "1 two 3")
-    test.eq(text[2], 3)
-    test.eq(run("digits", "a1b23")[1], 6)
-    test.eq(run("stepped", 10, 3)[1], 22)
-    test.eq(run("stepped", 10, -1)[1], 0)
-    test.eq(run("chained", 5, 48271)[1], 241355)
-    test.eq(run("chained", 2147483646, 2)[1], 4294967292)
 end
 
 return M

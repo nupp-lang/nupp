@@ -1,7 +1,6 @@
 -- The compiler installs the three namespaces of this record into each
 -- checked environment. The VM and the compiler provide the operations.
 @!internal
-module nupp.prelude
 
 ----------------------------------------------------------------------------
 -- Resources and aliases
@@ -2283,4 +2282,4 @@ record nupp.MathLibrary
     dtangle: function(from: number, to: number): number
 end
 
-export = Namespaces
+return Namespaces

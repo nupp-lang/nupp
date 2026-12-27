@@ -1,5 +1,3 @@
-module nupp.core.optimize.escape
-
 --[[
 Partial escape analysis with scalar replacement (Stadler, Würthinger and
 Mössenböck, "Partial Escape Analysis and Scalar Replacement for Java", 2014).

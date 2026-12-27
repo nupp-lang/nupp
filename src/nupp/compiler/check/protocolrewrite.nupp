@@ -15,7 +15,6 @@ the checker writes the call in place of the source before typing it:
 Each rewrite replaces the node's fields and leaves the node where it stands, so
 every lowering reads an ordinary tree.
 ]]
-module nupp.compiler.check.protocolrewrite
 
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")

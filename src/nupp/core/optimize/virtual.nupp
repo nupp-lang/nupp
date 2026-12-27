@@ -1,5 +1,3 @@
-module nupp.core.optimize.virtual
-
 --[[
 Objects a graph has not made (nupp.core.optimize.escape): what each holds, how one is
 made where it is needed, and what each instruction does to them.

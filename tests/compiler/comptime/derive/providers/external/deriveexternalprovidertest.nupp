@@ -4,9 +4,9 @@
 -- never gained `label` (ER-018).
 local test = require("assert")
 local loader: any = require
-local fixture: any = loader("helpers.deriveprovider")
-local incli: any = loader("helpers.incli")
-local scratchdir: any = loader("helpers.scratchdir")
+local fixture: any = loader("tests.helpers.deriveprovider")
+local incli: any = loader("tests.helpers.incli")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 local M = {}
 
 -- base-passes: moved from `deriveexternalprovidertest.lua`, with this suite's helpers.

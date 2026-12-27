@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.corestructs
 
 --[[
 Structs as the storage library sees them on the native core, where a struct

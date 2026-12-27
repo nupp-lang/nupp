@@ -2,7 +2,6 @@
 The subset's programs by name, each a function from its size and input to its
 output.
 ]]
-module bgame.programs
 
 local binarytrees = require("bgame.binarytrees")
 local fannkuchredux = require("bgame.fannkuchredux")

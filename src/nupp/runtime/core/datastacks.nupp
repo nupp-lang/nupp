@@ -1,5 +1,3 @@
-module nupp.runtime.core.datastacks
-
 --[[
 A task's data stacks (`frames.DataStacks`): bump storage for what its frames hold
 that their windows do not, each reserved on first use with a guard gap past it,

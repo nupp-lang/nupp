@@ -15,7 +15,6 @@ success and failure. Cleanup consumes ownership without suspension. Providers
 define private records satisfying the canonical `State` interface rather than
 substituting its identity.
 ]]
-module nupp.digest.internal.macprovider
 
 local {type State} = require("nupp.digest.internal.digestprovider")
 

@@ -216,7 +216,7 @@ return t[1], u[1], u[2], i
     },
     {
         -- cichangeclassifiertest / partialEvaluatorChangesSelectTheCompilersChecks
-        -- (`dofile("tests/groups.lua")`) and taskstest /
+        -- (`dofile("tests/groups.nupp")`) and taskstest /
         -- runAnswersTheBodysWholeResultPack (`tasks.run`).
         name = "libraryResults",
         text = [[
@@ -2109,7 +2109,7 @@ local function ran(case)
 end
 
 -- The binary chunk of module fragment `case`, its body a function as a
--- fragment's is (tests/program.lua).
+-- fragment's is (tests/program.nupp).
 local function moduleBytes(case)
     local display = "pechunk-" .. case.name .. ".nupp"
     local name = "pechunk" .. case.name

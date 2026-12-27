@@ -7,7 +7,6 @@ Engines charge their steps to an account in batches. An account over its
 limit, or one whose `cancelled` callback answers true when it is polled, stops
 the search with a recoverable error.
 ]]
-module regex.internal.work
 
 --- How much work passes between polls of the cancellation callback.
 export const POLLINTERVAL: integer = 65536

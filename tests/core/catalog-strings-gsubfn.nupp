@@ -1,5 +1,3 @@
-module nupp.core.catalogstringsgsubfn
-
 -- string.gsub with a function replacement: it is called with the captures,
 -- or the whole match without any, and its string or number answer replaces
 -- the match; false or nil keeps it.

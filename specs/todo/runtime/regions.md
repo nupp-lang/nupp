@@ -72,9 +72,18 @@ from that region. A value built and then stored into `level.root` is
 allocated in that level, whether or not the function storing it knows the
 object is in a region.
 
-The allocation opcode names the region by a handle, by an object that lives in
-it, or by the caller's result destination. The runtime finds an object's
-region from the header of the page the object lies on.
+`NEW.HELD` places an object in the region a value slot names, by its handle or by
+an object that lives in it. A typed call can say its result goes in such a region,
+which the callee's `NEW.RESULT` then allocates in
+([caller-chosen storage](../compiler/nogc.md#caller-chosen-storage)). The runtime
+finds an object's region from the header of the block of pages the object lies in.
+`NEW.REGION` is a different class: it allocates on the task's frame storage, in the
+region a loop's pass opens, and has no region to name.
+
+The verifier follows which region each slot's object is in, and refuses a store that
+may put a reference into one region in another. The handle of an owned region is the
+one reference it accepts. `load` refuses `NEW.HELD` in a chunk until `regions-create`
+gives it a check.
 
 ### What the checker proves
 
@@ -105,7 +114,11 @@ without a copy when its `T` is `Send`.
 A region allocates by bumping through its own pages, apart from the task's
 frame storage and the collected heap. Dropping one returns its pages to a
 cache the next region draws from, so a region made and dropped each frame does
-not reach the operating system.
+not reach the operating system. The cache keeps up to 64 MiB, and a drop unmaps what lies free
+past that.
+
+Objects with references go in blocks of their own, apart from raw data. The collector
+scans those blocks as roots and never reads the raw ones.
 
 `limit` caps the bytes of pages a region holds, owned regions included. An
 allocation past it panics, which unwinds to the task boundary and drops the
@@ -233,12 +246,12 @@ graph TD
   - [x] `regions-store-facts` Infer where a value is stored (R3)
     - In-process tests infer a store into another parameter, a return and an escape, carry each through an imported function, and read the fact from an interface method's declaration.
 - [ ] `regions-storage` Give regions storage of their own (**PHASE**)
-  - [ ] `regions-pages` Allocate and free a region's pages (R2, R4)
+  - [x] `regions-pages` Allocate and free a region's pages (R2, R4)
     - Depends on spec: `nogc`
     - In-process tests allocate past one page with every object at a fixed address, honor each alignment up to a page, drop a region with an owned region inside it, and create and drop 1,000 regions without mapping more pages than the first used.
     - Collecting at every allocation while a region holds references gives the same result as with the collector stopped.
-  - [ ] `regions-destinations` Name the region in the allocation opcode (R2)
-    - Door: one-way: the image format's `NEW.REGION` names its region.
+  - [x] `regions-destinations` Name the region in the allocation opcode (R2)
+    - Door: one-way: `NEW.HELD` joins the image format's opcodes, `ref.held` its slot kinds, and `CALLT` gains a fifth place for its result.
     - In-process tests allocate through a handle, beside an object already in a region, and through a caller's result destination.
     - The verifier refuses a store between two regions unless the stored value is the handle of an owned region, by an in-process test.
   - [ ] `regions-cards` Mark a region's stores for snapshots (R6)

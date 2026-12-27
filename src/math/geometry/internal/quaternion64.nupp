@@ -1,5 +1,4 @@
 @!internal
-module math.geometry.internal.quaternion64
 
 const vectors = require("math.geometry.internal.vector64")
 const norm = require("math.geometry.internal.norm")

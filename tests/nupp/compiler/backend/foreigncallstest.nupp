@@ -2,7 +2,6 @@
 -- gets every argument as C sends it, and its result comes back, by the convention of
 -- the platform this runs on. Clang also builds the functions to Windows' own, so
 -- that one runs on any arm64 machine.
-module nupp.compiler.backend.foreigncallstest
 
 local suite: any = (require as any)("assert").suite
 -- The backend's modules come from the compiler running this, which holds them

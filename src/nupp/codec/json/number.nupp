@@ -1,5 +1,4 @@
 @!internal
-module nupp.codec.json.number
 
 -- Syntax validation deliberately does not convert the token to binary64.
 export function valid(text: string): boolean

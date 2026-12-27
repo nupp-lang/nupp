@@ -1,9 +1,7 @@
-module nupp.core.catalogboolean
-
 local function identity(value: boolean): boolean
     return value
 end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = identity(true)
+return identity(true)

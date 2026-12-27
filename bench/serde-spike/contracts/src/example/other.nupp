@@ -1,5 +1,3 @@
-module example.other
-
 const core = require("contract.dispatch")
 
 local record Property is core.Member

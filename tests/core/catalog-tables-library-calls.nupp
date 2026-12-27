@@ -1,5 +1,3 @@
-module nupp.core.catalogtableslibrarycalls
-
 -- The table library calls a function __index, __newindex and __len, as Lua
 -- 5.5's does, in the order Lua's makes its accesses: a proxy's values live
 -- in its store, and a trace names each access. It reads and writes through

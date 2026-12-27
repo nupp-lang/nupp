@@ -1,5 +1,3 @@
-module nupp.core.optimize.inline
-
 --[[
 Builds a function into the graph of one that calls it
 (specs/todo/compiler/optimizing-tier.md, "Devirtualization and inlining").

@@ -1,5 +1,3 @@
-module example.maps
-
 local core = require("serde")
 
 local record Key<M is core.Member> is core.Members<M, integer>

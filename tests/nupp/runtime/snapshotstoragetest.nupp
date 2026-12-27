@@ -1,6 +1,8 @@
 local snapshot = require("nupp.snapshot")
 local storage = require("nupp.runtime.storage")
 local bytes = require("bytes")
+local loader: any = require
+local compactsave: any = loader("nupp.runtime.compactsave")
 local M = {}
 
 local struct Point
@@ -53,14 +55,15 @@ function M.numericStorageRestoresValuesAndKeepsViewsOnOneOwner(): nil
 end
 
 function M.stringBackedStorageStaysReadOnlyAfterRestore(): nil
-    -- One uint8 view whose owner is the four-byte string "a\0bc".
+    -- One uint8 view whose owner is the four-byte string "a\0bc": the graph a save
+    -- holds, since nothing a program can call makes such a view.
     local frame = assert(
         bytes.hexdecode(
             "4e55505053415631004b000000000000009df60b0f000000000000000000000000000000000000000000000000000000"
             .. "000000000000000000000100000001000000000200000011010101000000000000000400000001000400000061006263"
         )
     )
-    local view = snapshot.load(frame)
+    local view: any = snapshot.load(compactsave.pack(frame))
     local value = snapshot.load(snapshot.save({view = view, alias = view}))
     assert(value.view == value.alias and storage.string(value.view, 4) == "a\0bc")
     local ok, problem = pcall(function(): nil

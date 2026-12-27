@@ -1,5 +1,3 @@
-module nupp.compiler.vm.provednumbers
-
 --[[
 Which tagged values of a function's graph a test has proved a number of one kind, in
 each of its blocks, so the typed lowering (nupp.compiler.vm.coregraphexecutable) reads

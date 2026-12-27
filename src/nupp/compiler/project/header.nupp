@@ -14,7 +14,6 @@ generator, and everything they reach. Editing any of them threw away every
 header in the project and made the next command reparse all of it. Here the
 answer is the parser and this file.
 ]]
-module nupp.compiler.project.header
 
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -33,6 +32,9 @@ export type Declaration = {
 
     isAnnotation: boolean?,
     comptimeOnly: boolean?,
+
+    --- The module whose declaration `export a.b.{name}` publishes.
+    publishedFrom: string?,
 
     --- A constant written as a restore policy, `M.policy<T, D>(...)`. The checker
     --- decides whether it is one; the header only says where to look, and for
@@ -58,7 +60,11 @@ export type Header = {
     moduleLocal: string?,
 
     declarations: {Declaration},
-    dependencies: {string}
+    dependencies: {string},
+
+    --- The dependencies the module loads as it initializes: not the ones it reads
+    --- types alone from, nor the ones a function requires when it runs.
+    loads: {string}
 }
 
 local function declarationKind(stat): string
@@ -141,6 +147,16 @@ local function annotatedDeclaration(stat): any, boolean, any, boolean
     return stat, annotationDefinition, deprecated, exported
 end
 
+local function sortedNames(names: {[string]: boolean}?): {string}
+    local sorted: {string} = {}
+    for name in pairs(names or {}) do
+        sorted[#sorted + 1] = name
+    end
+    table.sort(sorted)
+
+    return sorted
+end
+
 --- A declaration's syntax without trivia. Whitespace and comments do not change a
 --- reflected type or a module interface, so they must not invalidate either reader.
 local function declarationSignature(stat, declaration): string
@@ -167,6 +183,29 @@ local function declarationSignature(stat, declaration): string
     end
 
     walk(stat)
+
+    -- A type's functions written below its block are as much of it as the block is. A
+    -- body counts where another module can depend on it: an interface's default is
+    -- copied into the structs that take it, and a result left out is read from it.
+    local function outside(owner)
+        for _, method in ipairs(owner.outsideMembers or {}) do
+            for _, application in ipairs(sortedNames(method.memberAnnotations)) do
+                parts[#parts + 1] = "@" .. application
+            end
+            local body = method.body
+            skippedBody = owner.declKind ~= "interface" and body and body.returnPack and body.body or nil
+            walk(method)
+        end
+        for _, entry in ipairs(owner.entries or {}) do
+            if entry.kind == "recordDecl" then
+                outside(entry)
+            end
+        end
+    end
+
+    if declaration and declaration.kind == "recordDecl" then
+        outside(declaration)
+    end
 
     return table.concat(parts, "\2")
 end
@@ -200,7 +239,7 @@ end
 --- of the project either way, and saying so is what keeps a syntax error from also
 --- reading as a module that vanished.
 export function of(path: string, moduleName: string?, parsed: parser.ParseResult?): Header
-    local produced: Header = {path = path, moduleName = moduleName, declarations = {}, dependencies = {}}
+    local produced: Header = {path = path, moduleName = moduleName, declarations = {}, dependencies = {}, loads = {}}
     if not parsed or #parsed.errors > 0 then
         return produced
     end
@@ -213,10 +252,20 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
         or cst.returnedLocal(parsed.root)
     produced.moduleLocal = moduleLocal
     local dependencySet: {[string]: boolean} = {}
+    local loadSet: {[string]: boolean} = {}
 
-    local function dependencies(node)
+    local function dependencies(node, deferred: boolean?)
         if not node or cst.isToken(node) then
             return
+        end
+        if node.kind == "funcbody" or node.kind == "shortfn" then
+            deferred = true
+        elseif node.kind == "localStmt" and node.pattern and #node.pattern > 0 then
+            local erased = true
+            for _, entry in ipairs(node.pattern) do
+                erased = erased and entry.typeOnly ~= nil
+            end
+            deferred = deferred or erased
         end
         if node.kind == "call"
             and node.obj
@@ -228,10 +277,11 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
             local name = argument and annotationString(argument)
             if name then
                 dependencySet[name] = true
+                loadSet[name] = loadSet[name] or not deferred
             end
         end
         for _, child in ipairs(node) do
-            dependencies(child)
+            dependencies(child, deferred)
         end
     end
 
@@ -240,9 +290,35 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
         produced.dependencies[#produced.dependencies + 1] = name
     end
     table.sort(produced.dependencies)
+    for _, name in ipairs(produced.dependencies) do
+        if loadSet[name] then
+            produced.loads[#produced.loads + 1] = name
+        end
+    end
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
             local declaration, isAnnotation, deprecated, exported = annotatedDeclaration(stat)
+            if stat.kind == "exportStmt" and stat.published then
+                local parts: {string} = {}
+                for index, token in ipairs(stat.publishedPath or {}) do
+                    parts[index] = token.text
+                end
+                local source = table.concat(parts, ".")
+                for _, name in ipairs(stat.publishedNames or {}) do
+                    produced.declarations[
+                        #produced.declarations + 1
+                    ] = {
+                        name = name.text,
+                        kind = "published",
+                        statKind = "exportStmt",
+                        visibility = "module",
+                        token = declarationToken(name),
+                        signature = source .. "." .. name.text,
+                        isAnnotation = false,
+                        publishedFrom = source,
+                    }
+                end
+            end
             local visibility = declaration
                 and (
                     exported and "module"

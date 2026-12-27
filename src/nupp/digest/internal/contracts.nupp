@@ -1,5 +1,4 @@
 @!internal
-module nupp.digest.internal.contracts
 
 local {type ByteWriteSpan} = require("bytes.span")
 

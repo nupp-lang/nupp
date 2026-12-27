@@ -1,5 +1,3 @@
-module nupp.runtime.core.pagemappings
-
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const hostpages = require("nupp.runtime.core.hostpages")

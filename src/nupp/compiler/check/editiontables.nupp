@@ -24,7 +24,6 @@ A table filled by name is not refused. One that has functions or types defined o
 it, or that is written under several names and never read by a key, is a shape as
 `{x = 1, y = "a"}` is, and each name keeps its own type.
 ]]
-module nupp.compiler.check.editiontables
 
 local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")

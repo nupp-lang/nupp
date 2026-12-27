@@ -1,5 +1,3 @@
-module nupp.compiler.vm.recordplan
-
 local library = require("nupp.compiler.vm.corelibrary")
 local kinds = require("nupp.compiler.vm.recordkinds")
 

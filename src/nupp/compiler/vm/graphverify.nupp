@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphverify
-
 --- The closed-block graph's verifier: each block's operations, operands,
 --- classes and edges, and a guest graph's structure.
 local frameverify = require("nupp.compiler.vm.frameverify")

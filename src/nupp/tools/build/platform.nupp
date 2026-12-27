@@ -5,7 +5,6 @@ A C layout model is necessary but not sufficient: this list means a native
 runner publishes a host for the triple and the compiler knows its executable
 and archive rules. Keep it smaller than targetLayout.keys().
 ]]
-module nupp.tools.build.platform
 
 --- The host interface version stored in stub catalogs.
 export const hostAbiVersion = 1

@@ -63,7 +63,7 @@ compile() {
     "$CC" $flags $defines -iquote "$common" -I"$uv/include" -I"$curl/include" -I"$ssl/include" \
         -I"$stage/icu" "$@"
 }
-sources="$common/uv.c $common/worker.c $common/channel.c $common/process.c $common/winpipe.c $common/streamio.c $common/winposix.c
+sources="$common/uv.c $common/worker.c $common/channel.c $common/reports.c $common/process.c $common/winpipe.c $common/streamio.c $common/winposix.c
 $common/netbridge.c $common/tcp.c $common/udp.c $common/tlsbio.c $http/transport.c $http/uriidna.c"
 # The system libraries libuv, libcurl and OpenSSL take when linked statically.
 system="-licu -lws2_32 -lcrypt32 -lbcrypt -liphlpapi -luserenv -ldbghelp -lpsapi -lole32 -lshell32 -luser32
@@ -78,9 +78,8 @@ link_bridge() {
 # table, so a temporary name would make each build of the same sources differ.
 mkdir "$stage/link"
 if [ -n "$owned_runtime" ]; then
-    corec="$ROOT/native/corec"
-    link_bridge -g0 -municode -Wl,--no-insert-timestamp -DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME \
-        -I"$owned_runtime" "$common/main.c" "$corec/entry.c" "$corec/ownedcall.S" "$owned_runtime/runtime.s" \
+    compile_owned "$stage/runtime"
+    link_bridge -g0 -municode -Wl,--no-insert-timestamp -DNUPP_CORE_CATALOG_RUNTIME "$common/main.c" "$stage"/runtime/*.o \
         -o "$stage/link/nupp-core.exe"
 elif [ -n "$c_runtime" ]; then
     compile_runtime "$stage/runtime"
@@ -116,7 +115,7 @@ if [ "$test" = 1 ]; then
     uvsystem="-liphlpapi -luserenv -ldbghelp -lpsapi -lole32 -lshell32 -luser32 -ladvapi32 -lsynchronization"
     contract nupp-loader-contracts -DNUPP_WIN64_PROCESS "$tests/bridgeloaderwin64contract.c" "$common/uv.c" \
         "$common/process.c" "$common/winpipe.c" "$common/streamio.c" "$common/winposix.c" "$common/worker.c" \
-        "$common/channel.c" "$uv/lib/libuv.a" -lws2_32 -lbcrypt
+        "$common/channel.c" "$common/reports.c" "$uv/lib/libuv.a" -lws2_32 -lbcrypt
     contract nupp-process-contracts -DNUPP_WIN64_PROCESS "$tests/processwin64contract.c" "$common/process.c" \
         "$common/uv.c" "$common/winpipe.c" "$common/streamio.c" "$uv/lib/libuv.a" -lws2_32
     contract nupp-tcp-contracts "$tests/tcpcontracts.c" "$common/tcp.c" "$common/streamio.c" \

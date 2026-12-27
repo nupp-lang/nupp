@@ -1,7 +1,6 @@
 -- The lexer's flat token output (specs/todo/compiler/incremental-core.md, task
 -- incr-tokens): kind and start-offset arrays with trivia as tokens of their own,
 -- from which every `.nupp` file in the repository reprints byte for byte.
-module nupp.compiler.syntax.flattokenstest
 
 local test = require("assert")
 local lexer = require("nupp.compiler.syntax.lexer")

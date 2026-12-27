@@ -25,10 +25,13 @@ permissions:
   contents: read
   actions: read
 
-# A second run started on the same ref replaces the first. The event name is in
-# the key, so a run started by hand does not cancel the nightly one.
+# A second run started by hand on the same branch replaces the first. Runs on
+# main never cancel one another: its macOS jobs take over eight hours, and each
+# new run used to stop them before they finished.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{
+    github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
   cancel-in-progress: true
 
 # The VM compiler bootstraps the tree, built from the pinned stage-zero image
@@ -628,6 +631,29 @@ jobs:
       - name: Run x86-64 checked hot loops
         if: matrix.check == 'hot-loops'
         run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+
+  # Every other suite runs on arm64 only. These two build whole projects with
+  # the x86-64 compiler, as a user on that host would.
+  projects-linux-x64:
+    name: Project builds / Linux x64
+    needs: [classify, build-linux-x64]
+    if: needs.classify.outputs.linux-x64 == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux-x64.outputs.compiler-artifact }}
+    timeout-minutes: 120
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Prepare the compiler
+        uses: ./.github/actions/prepare
+
+      - name: Restore the pinned C libraries
+        uses: ./.github/actions/restore-c-libraries
+
+      - name: Build projects on x86-64
+        run: ./bin/nupp test --fresh bundletest projectpathtest
 
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each
@@ -1386,6 +1412,7 @@ jobs:
       - fast-checks
       - build-linux-x64
       - owned-backend-linux-x64
+      - projects-linux-x64
       - integration-linux
       - integration-macos
       - integration-windows-arm64

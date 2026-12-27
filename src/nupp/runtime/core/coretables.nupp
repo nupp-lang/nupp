@@ -1,5 +1,3 @@
-module nupp.runtime.core.coretables
-
 -- Lua tables on the guest heap: a KIND_TABLE object whose body holds an array
 -- part for the keys 1..n and an owned hash part for every other key, in the
 -- layout the collector walks. The header's auxPtr and auxLen mirror the array
@@ -236,6 +234,13 @@ end
 export function packedkind(table: uint64): uint64
     @unsafe do
         return (((native.pointer(table) as heap.Header*).aux as uint64) & KIND_BITS) >> KIND_SHIFT
+    end
+end
+
+-- The address of a packed table's elements (`failurereport`).
+export function packedbase(table: uint64): uint64
+    @unsafe do
+        return packedof(native.pointer(table) as heap.Header*).base
     end
 end
 

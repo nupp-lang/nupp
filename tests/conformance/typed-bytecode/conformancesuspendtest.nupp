@@ -27,10 +27,11 @@ const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1
 -- runner that ran the case on another thread would be suspended with it.
 const ON_THE_MAIN_THREAD = [[
 local _, main = coroutine.running()
-if not main then
-    return "not on the main thread"
+local answer = "not on the main thread"
+if main then
+    answer = tostring(body(1))
 end
-return body(1)
+return answer
 ]]
 
 conformance.case(
@@ -63,6 +64,57 @@ return {
         test.eq(answer.status, "dead")
     end
 )
+
+-- A typed loop that yields a number each time around, and uses what it is resumed with
+-- beside integers and floats it held across the yield.
+local STEPS = [[
+local function steps(n: int64, scale: float64): float64
+    local total: int64 = 0
+    local weighed: float64 = 0.0
+    for i = 1, n do
+        local got: any = coroutine.yield(i * 10)
+        total = total + i
+        if got is int64 then
+            weighed = weighed + scale * (got as float64)
+        end
+    end
+    return weighed + (total as float64)
+end
+local thread = coroutine.create(function(first: any): any
+    return steps(3, 0.5)
+end)
+local seen: {string} = {}
+for i = 1, 4 do
+    local ok, value = coroutine.resume(thread, i)
+    seen[#seen + 1] = tostring(ok) .. " " .. tostring(value)
+end
+return table.concat(seen, ", ")
+]]
+
+conformance.case("typed-bytecode#suspension", "YIELD.V a typed loop keeps its numbers across a yield", function(): nil
+    -- The resumes after the first bring 2, 3 and 4.
+    conformance.lowersTo("YIELD.V", STEPS, "true 10, true 20, true 30, true 10.5")
+    test.eq(conformance.run(STEPS, false), "true 10, true 20, true 30, true 10.5")
+end)
+
+conformance.case("typed-bytecode#suspension", "a yield of other than one value passes a pack", function(): nil
+    local source = [[
+local function pair(n: int64): int64
+    coroutine.yield(n, n + 1)
+    coroutine.yield()
+    return n + 2
+end
+local resume = coroutine.wrap(function(): any
+    return pair(4)
+end)
+local first, second = resume()
+local count = select("#", resume())
+local last = resume()
+return tostring(first) .. " " .. tostring(second) .. " " .. tostring(count) .. " " .. tostring(last)
+]]
+    test.eq(conformance.opcodes(source, true)["YIELD.V"], nil)
+    test.eq(conformance.run(source, true), "4 5 0 6")
+end)
 
 conformance.case("typed-bytecode#suspension", "YIELD.V outside a coroutine is a guest error", function(): nil
     local ok, failure = pcall(conformance.runCode, YIELDS_ITS_ARGUMENT, ON_THE_MAIN_THREAD)
@@ -142,11 +194,8 @@ conformance.case(
     "a suspended typed frame goes in a snapshot beside a record and globals of its chunk",
     function(): nil
         -- The chunk is one `load` runs, so its functions hold its environment.
-        -- The record is held as an `any`, which makes it a table: a save drops the
-        -- numbers of a record the typed lowering builds on the heap, since it takes
-        -- one for a cell.
-        -- Pending: a record held by a suspended typed frame comes back from a
-        -- snapshot without its type. The next batch of compiler changes fixes it.
+        -- One record is held as an `any`, which makes it a table, and the other is an
+        -- object typed code builds on the heap.
         local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
         test.eq(
             conformance.runCode(
@@ -157,9 +206,10 @@ local record Point
     x: integer
 end
 local co = coroutine.create(function(): integer
-    local point: any = Point(x = 5)
+    local point: any, own = Point(x = 5), Point(x = 2)
     local answer = body(7) as integer
     assert(point is Point, "the record keeps its type")
+    assert(own.x == 2, "and the one typed code builds its number")
     return math.max(answer + (point.x as integer), Point(x = 1).x)
 end)
 local ok, sent = coroutine.resume(co)
@@ -172,8 +222,54 @@ return answer as int64
             ),
             12
         )
-    end,
-    {pending = "core-interpreter"}
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "records of numbers, strings and both keep their fields through a snapshot",
+    function(): nil
+        local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const snapshots = require("nupp.vm.snapshot")
+local record Place
+    x: number
+    y: number
+end
+local record Name
+    text: string
+end
+local record Actor
+    name: Name
+    at: Place
+    health: integer
+end
+local co = coroutine.create(function(): string
+    local actor = Actor(name = Name(text = "ada"), at = Place(x = 0.5, y = -0.0), health = -3)
+    local also = actor
+    local answer = body(7) as integer
+    also.health = also.health + answer
+    return ("%s %g %g %d"):format(actor.name.text, actor.at.x, 1.0 / actor.at.y, actor.health)
+end)
+local ok, sent = coroutine.resume(co)
+assert(ok and sent == 7 and coroutine.status(co) == "suspended")
+local bytes = snapshots.saveThread(co)
+local first, second = snapshots.loadThread(bytes), snapshots.loadThread(bytes)
+local expected = "ada 0.5 -inf 4"
+for _, thread in ipairs({first, second, co}) do
+    local resumed, answer = coroutine.resume(thread)
+    assert(resumed, answer)
+    assert(answer == expected, answer)
+end
+return 1
+]]
+            ),
+            1
+        )
+    end
 )
 
 conformance.case(

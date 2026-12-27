@@ -1,13 +1,13 @@
 local test = require("assert")
 local loader: any = require
 local identity: any = loader("nupp.compiler.apiidentity")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local nativeonly: any = loader("nupp.compiler.check.nativeonly")
 local targetLayout: any = loader("nupp.compiler.targetlayout")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
+local checker: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 local M = {}
 local identityContext = {

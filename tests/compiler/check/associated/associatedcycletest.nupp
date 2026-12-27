@@ -6,10 +6,10 @@ local testAssert = require("assert")
 -- bound, so directional subtyping would let one through in silence. It has to be
 -- observed where the answers are, not where they are used.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function codes(source: any): any

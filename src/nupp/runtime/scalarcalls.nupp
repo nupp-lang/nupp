@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.scalarcalls
 
 -- The core's implemented scalar operations, called only by canonical math
 -- function values and typed operators. Requiring the declaration loads no module.
@@ -52,4 +51,4 @@ local record scalarcalls
     u64prefixxor: @nosuspend function(a: uint64): uint64
 end
 
-export = scalarcalls
+return scalarcalls

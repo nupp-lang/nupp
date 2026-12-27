@@ -1,5 +1,4 @@
 -- The contract of a checked compute graph before shader emission.
-module nupp.compiler.gpu.verify
 
 local INTS: {[string]: boolean} = {int32 = true, uint32 = true}
 local FLOATS: {[string]: boolean} = {float32 = true, float32x2 = true, float32x3 = true, float32x4 = true}

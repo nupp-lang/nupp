@@ -1,5 +1,3 @@
-module nupp.core.catalogcallstables
-
 -- Callable tables through every call form: a table with __call is called
 -- through it with the table first, directly, with a spread, under pcall and
 -- under xpcall, and so is a chain of them, up to Lua 5.5's fifteen. What

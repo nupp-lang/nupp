@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestdebug
-
 const reload = require("nupp.runtime.core.guestreload")
 
 -- Lua's debug.getinfo on the core: the DEBUG group's operations

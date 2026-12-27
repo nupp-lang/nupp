@@ -2,7 +2,6 @@
 The managed cell `own.manage(value)` makes on the core: the factory call its
 plan issued, given the value and a table of its cleanups and policy.
 ]]
-module nupp.compiler.vm.managedcells
 
 local managedcalls = require("nupp.compiler.vm.managedcalls")
 local corelibrary = require("nupp.compiler.vm.corelibrary")

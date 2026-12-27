@@ -1,5 +1,3 @@
-module nupp.core.optimize.allocations
-
 --[[
 Where a graph allocates objects that can be followed, and what is done to it before
 they are (nupp.core.optimize.escape): the slots that keep a dead object alive are

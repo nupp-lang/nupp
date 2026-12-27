@@ -42,6 +42,7 @@ NUPP_STENCIL_DOES(nuppstitchgetidx, "nupp.stitch.getidx");
 NUPP_STENCIL_DOES(nuppstitchsetidx, "nupp.stitch.setidx");
 NUPP_STENCIL_DOES(nuppstitcheq, "nupp.stitch.eq");
 NUPP_STENCIL_DOES(nuppstitchconstant, "nupp.stitch.constant");
+NUPP_STENCIL_DOES(nuppstitchlibrary, "nupp.stitch.library");
 
 /* Where the code goes on once the stencil of `from` went to `pc` in another
    frame. */

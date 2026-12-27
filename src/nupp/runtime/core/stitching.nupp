@@ -1,5 +1,3 @@
-module nupp.runtime.core.stitching
-
 --[[
 The first compiled tier at run time (specs/todo/compiler/stencil-tier.md,
 "Stitching and publication"). A program that carries the stitcher
@@ -553,10 +551,20 @@ export function stored(frame: voidptr, pc: voidptr): nil
     typedstorage.markStored(valueAt(frame, pc, STORED))
 end
 
+-- The site whose handler runs opcode `opcode` in a program that runs no stitched code.
+local function interpreting(ctx: voidptr, opcode: uint64): uint64
+    if marking(ctx) and opcodes.storesRaw(opcode) then
+        return STORE
+    end
+
+    return INTERPRETER + opcode
+end
+
 --- The site whose handler runs opcode `opcode` when nothing stops at it:
 --- INTERPRETER and more for the interpreter's own.
 export function site(ctx: voidptr, opcode: uint64): uint64
-    if marking(ctx) and opcodes.storesRaw(opcode) then
+    local otherwise = interpreting(ctx, opcode)
+    if otherwise == STORE then
         return STORE
     end
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
@@ -572,7 +580,7 @@ export function site(ctx: voidptr, opcode: uint64): uint64
         end
     end
 
-    return INTERPRETER + opcode
+    return otherwise
 end
 
 --- The typed call at `pc` in `frame` (nupp.runtime.typed.handlers.call): its
@@ -626,6 +634,15 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     countEntry(ctx, functionOf(native.pointer(child)))
 
     return STARTED
+end
+
+--- Whether the function `frame` runs has code. Every return asks this of the frame it
+--- goes back to, so that one to interpreted code costs little more than without a
+--- stitcher.
+export function stitched(ctx: voidptr, frame: voidptr): boolean
+    local state = stateOf(native.loadPointer(ctx, context.SERVICE_SCOPE), frame)
+
+    return state ~= 0ULL and tiercode.usable(native.load64(native.pointer(state), 0))
 end
 
 --- Whether the code `frame` runs is still its function's, with no breakpoint
@@ -751,16 +768,21 @@ local function redirect(ctx: voidptr): nil
         if not stops then
             chosen = site(ctx, opcode)
         end
-        dispatch(services, opcode, compiled.stitchingHandler(chosen))
+        local handler = compiled.stitchingHandler(chosen)
+        if handler == 0ULL then
+            -- Without NUPP_CORE_JIT=1 there are only the handlers that mark.
+            handler = compiled.stitchingHandler(interpreting(ctx, opcode))
+        end
+        dispatch(services, opcode, handler)
         opcode = opcode + 1ULL
     end
 end
 
--- Whether a program can put its handlers in the dispatch table: a traced
--- entry sends every opcode to the handler that counts, and a runtime without
--- compiled code has none of these.
-local function redirects(services: voidptr): boolean
-    return compiled.stitchingHandler(FIRST_INSTRUCTION) ~= 0ULL
+-- Whether a program can put the handler of `at` in the dispatch table: a traced
+-- entry sends every opcode to the handler that counts, a runtime without
+-- compiled code has none of these, and one without NUPP_CORE_JIT=1 only STORE's.
+local function redirects(services: voidptr, at: uint64): boolean
+    return compiled.stitchingHandler(at) ~= 0ULL
         and field(services, native.fieldOffset<guestscope.Services>("allocationSites")) == 0ULL
 end
 
@@ -769,7 +791,7 @@ end
 --- before is made again on its function's next call or back edge.
 export function remark(ctx: voidptr): boolean
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    if not redirects(services) then
+    if not redirects(services, STORE) then
         return false
     end
     local states = field(services, native.fieldOffset<guestscope.Services>("stitched"))
@@ -824,7 +846,7 @@ local function install(ctx: voidptr, stitcher: uint64): boolean
         native.store64(services, native.fieldOffset<guestscope.Services>("stitcher"), 0ULL)
         return true
     end
-    if not callable(stitcher) or not redirects(services) then
+    if not callable(stitcher) or not redirects(services, FIRST_INSTRUCTION) then
         return false
     end
     if field(services, native.fieldOffset<guestscope.Services>("stitched")) == 0ULL then
@@ -874,7 +896,7 @@ local function stopWith(ctx: voidptr, stopper: uint64): boolean
         native.store64(services, native.fieldOffset<guestscope.Services>("stopper"), 0ULL)
         return true
     end
-    if not callable(stopper) or not redirects(services) then
+    if not callable(stopper) or not redirects(services, FIRST_INSTRUCTION) then
         return false
     end
     if field(services, native.fieldOffset<guestscope.Services>("breakpoints")) == 0ULL then
@@ -1111,8 +1133,10 @@ local function reached(ctx: voidptr): uint64
         nowhere,
         nowhere
     ) + stitchindex.setidx(ctx, nowhere, nowhere, nowhere) + stitchindex.eq(ctx, nowhere, nowhere, nowhere)
+    shared = shared + stitchindex.library(ctx, nowhere, nowhere, nowhere)
     if shared + stitchindex.constant(ctx, nowhere, nowhere, nowhere) == stitchindex.DONE
         or current(ctx, nowhere)
+        or stitched(ctx, nowhere)
         or returns(0ULL)
     then
         return within(ctx, nowhere, nowhere)

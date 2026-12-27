@@ -473,7 +473,7 @@ M.PLACES = {
     {"localFirst", "local a, b = $E, 1 say(a, b)"},
     {"localLast", "local a, b = 1, $E say(a, b)"},
     {"localSpread", "local a, b, c = $E say(a, b, c)"},
-    {"localCaptured", "local a = $E local f = function(): any return a end say(f())"},
+    {"localCaptured", "local a = $E local f: function(): any = function(): any return a end say(f())"},
     {"assigned", "place = $E say(place)"},
     {"assignedAny", "dplace = $E say(dplace)"},
     {"assignedLocal", "local a: any = nil a = $E say(a)"},
@@ -600,7 +600,7 @@ M.STATEMENTS = {
     {"return", "do if off() then return end end say(1)"},
     {"safeAssign", "box?.q = 1 box.w = nil say(box.q)"},
     {"swap", "local a, b = 1, 2 a, b = b, a say(a, b)"},
-    {"closure", "local n = 0 local f = function(): nil n += 1 end f() f() say(n)"},
+    {"closure", "local n = 0 local f: function(): nil = function(): nil n += 1 end f() f() say(n)"},
     {"protected", "say(pcall(function(): nil error(\"no\", 0) end))"},
     {"owner", "local o = open(1) say(o.id)"},
     {"ownerDropped", "local o = open(1) own.drop(o) say(1)"},
@@ -617,7 +617,7 @@ M.STATEMENTS = {
         "local w = coroutine.wrap(consume) w(open(1)) for k = 2, 3 do local o = open(k) say((pcall(function(): any return w(o) end))) end"
     },
     {"ownerInLoop", "for k = 1, 2 do local o = open(k) if k == 1 then continue end say(o.id) end"},
-    {"ownerCaptured", "local o = open(1) local c = function(): nil takes (o) say(o.id) end c()"},
+    {"ownerCaptured", "local o = open(1) local function c(): nil takes (o) say(o.id) end c()"},
     {"ownerPassed", "goto past ::past:: local n = use(open(1)) + use(open(2)) say(n)"},
     {
         "ownerOfATarget",
@@ -670,7 +670,7 @@ M.BLOCKS = {
     {"for", "for u = 1, 2 do $S end"},
     {"forIn", "for _, u in ipairs({1, 2}) do $S end"},
     {"nestedFor", "for u = 1, 2 do for w = 1, 2 do $S end end"},
-    {"closure", "local g = function(): any $S end g()"},
+    {"closure", "local g: function(): any = function(): any $S end g()"},
     {"localFunction", "local function g(): any $S end g()"},
     {"method", "local record G x: integer function go(self): any $S end end G(x = 1):go()"},
     {"shortfn", "local g = || -> do $S return 1 end g()"},
@@ -686,7 +686,7 @@ M.BLOCKS = {
 -- What is around the code in question, at `$C`.
 M.SURROUNDINGS = {
     {"top", "$C"},
-    {"module", "module main\n$D$C"},
+    {"module", "$D$C"},
     {"function", "local function run(...: any): any\n$C\nend\nrun(held)", varargs = true},
     {"topLoop", "for i = 1, 2 do\n$C\nend"},
     {

@@ -1,5 +1,3 @@
-module nupp.core.catalogstringsformat
-
 -- string.format's integer and string conversions with flags, width and
 -- precision, checked as one checksum over everything they wrote.
 local parts: {string} = {}

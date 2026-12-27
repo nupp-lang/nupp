@@ -116,7 +116,6 @@ Both return a value that `write` appends without another walk or validation.
 string-only form accepted by both `key` and `write`; these handles are interned,
 so repeated schema keys share their encoded representation.
 ]==]
-module serde.json
 
 local byteapi = require("nupp.io.internal.bytes")
 
