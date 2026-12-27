@@ -11,6 +11,7 @@ local env: any = loader("nupp.compiler.project.env")
 local program: any = loader("nupp.compiler.vm.programgraph")
 local route: any = loader("nupp.compiler.pe.route")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local writer: any = loader("nupp.compiler.vm.coreartifact")
 local genericversions: any = loader("nupp.compiler.vm.genericversions")
 local recordfactory: any = loader("helpers.recordfactory")
@@ -457,6 +458,9 @@ const KIND_WORD: integer = 2
 const SIGNATURE_WORD: integer = 3
 const VERSION_KIND = 2
 
+-- The opcode that reads a capture in a function that isn't typed (chunkopcodes).
+const GET_UPVAL = 104
+
 function M.aVersionThatDoesNotMatchItsGenericIsRefused(): nil
     if not runtimeRunsTyped() then
         return
@@ -522,6 +526,92 @@ return tostring(whole) .. " " .. tostring(part)
         refused(SIGNATURE_WORD, signature == 0 and 1 or 0, "a signature its generic does not have")
         refused(KIND_WORD, 3, "a kind no record has")
         refused(KIND_WORD, 0, "a version that says it is a main chunk")
+    end
+end
+
+-- Two generics of one signature, of which only the first captures.
+const CAPTURING = [[
+local function step(count: integer): integer
+    return count + 1
+end
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, step(times) do
+        reached = reached + by
+    end
+    return reached
+end
+local function leap<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+    end
+    return reached
+end
+local seen: {string} = {}
+for index = 1, 2 do
+    seen[index] = tostring(climb(index, 2, 3)) .. " " .. tostring(leap(index, 2, 3))
+end
+return table.concat(seen, " ")
+]]
+
+function M.aVersionReadsWhatItsGenericCaptures(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(CAPTURING, "9 7 10 8")
+end
+
+function M.aVersionReadsNoMoreThanItsGenericCaptures(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(CAPTURING)
+    local ids: any = bytecode.typedIds()
+
+    local function wordOf(value: integer, bytes: integer): string
+        local out: {string} = {}
+        for index = 1, bytes do
+            out[index] = string.char(value >> ((index - 1) * 8) & 255)
+        end
+
+        return table.concat(out)
+    end
+
+    -- The versions of `climb`, which read a capture, and the parent of `leap`'s.
+    local reading: {any} = {}
+    local plain: integer? = nil
+    for _, fn in ipairs(functions) do
+        local record: integer, code: integer, count: integer = fn.record, fn.code, fn.count
+        if word(chunk, record + KIND_WORD * 8) == VERSION_KIND then
+            local at: integer? = nil
+            for pc = 0, count - 1 do
+                local place = code + pc * 16
+                local op = chunk:byte(place + 1)
+                if op == ids["GETUPVAL.V"] or op == GET_UPVAL then
+                    at = place
+                end
+            end
+            if at ~= nil then
+                reading[#reading + 1] = {record = record, at = at}
+            else
+                plain = word(chunk, record + PARENT_WORD * 8)
+            end
+        end
+    end
+    test(#reading > 0 and plain ~= nil, "one generic's versions read a capture, and the other's don't")
+    for _, each in ipairs(reading) do
+        local record: integer, read: integer = each.record, each.at
+        local at = read + 4
+        refusedChunk(chunk, name, at, wordOf(1, 4), "a capture past its generic's")
+        refusedChunk(chunk, name, at, wordOf(0x7fffffff, 4), "a capture far past its generic's")
+        refusedChunk(
+            chunk,
+            name,
+            record + PARENT_WORD * 8,
+            wordOf(plain as integer, 8),
+            "a capture of a generic that has none"
+        )
     end
 end
 
