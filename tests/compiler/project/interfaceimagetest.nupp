@@ -833,6 +833,26 @@ function M.aFunctionKeepsTheFieldItsResultPreservesAnArgumentIn(): nil
     testAssert.eq(stable(again), stable(image), "the image written from it")
 end
 
+-- Another session builds the same packs in another order, and has to write the same
+-- interface for a function that returns one or the other.
+function M.alternativeResultsAreOrderedByWhatTheyAre(): nil
+    local function alternatives(first: string, second: string): string
+        local made: {any} = {}
+        for index, name in ipairs({first, second}) do
+            made[index] = T.pack({T.nominal(name, "record", "/project/sample.nupp\0" .. name)})
+        end
+        local names: {string} = {}
+        for index, pack in ipairs(T.packUnion(made).alternatives) do
+            names[index] = pack.head[1].name
+        end
+
+        return table.concat(names, " ")
+    end
+
+    testAssert.eq(alternatives("ResultA", "ResultB"), "ResultA ResultB", "built in order")
+    testAssert.eq(alternatives("ResultD", "ResultC"), "ResultC ResultD", "built the other way round")
+end
+
 function M.completesSharedRecursiveApplicationsInOneDecodeWalk(): nil
     local count = 16
     local parameter = T.typevar("Element", "interface-image:refresh-batch")

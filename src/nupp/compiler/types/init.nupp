@@ -1415,6 +1415,18 @@ local function canonicalOrder(a: Type, b: Type): boolean
     return a.id < b.id
 end
 
+--- Orders the alternatives of a pack union the same way: by what they are made of. An
+--- id says when a pack was built, so another session would write another interface.
+local function packOrder(a: Pack, b: Pack): boolean
+    alike = nil
+    local order = comparePart(a, b)
+    if order ~= 0 then
+        return order < 0
+    end
+
+    return a.id < b.id
+end
+
 --- Records `made` under `key` and gives it an id, unless the key is already taken.
 ---
 --- @param key the canonical key; identical structure gives identical keys
@@ -3133,9 +3145,7 @@ export function packUnion(alternatives: {Pack}): Pack
             end
         end
     end
-    table.sort(flat, function(a: Pack, b: Pack): boolean
-        return a.id < b.id
-    end)
+    table.sort(flat, packOrder)
     if #flat == 1 then
         return flat[1]
     end
