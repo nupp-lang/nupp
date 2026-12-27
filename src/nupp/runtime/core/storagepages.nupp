@@ -4,9 +4,10 @@ snapshot cards (nupp.runtime.vm.snapshotcards), which only say that a buffer did
 
 A buffer of `LARGE_BYTES` or more has a page table, which its descriptor names: a word
 that counts its pages, then a byte for each, set by the runtime's own writes while a
-program marks its stores. A capture makes the table once it has the whole buffer. One
-without a table changed as a whole if its card is marked, so a refused or outgrown
-table costs a copy and never loses a write.
+program marks its stores. A buffer that is there when marking starts gets its table
+then, and one made later once a capture has the whole of it. One without a table
+changed as a whole if its card is marked, so a refused or outgrown table costs a copy
+and never loses a write.
 
 C may keep an address it was given and write there whenever it likes, and no store of
 the runtime sees that. So a buffer whose address C has been given counts as changed,
@@ -199,18 +200,26 @@ export function expose(h: heap.Heap*, o: heap.Header*): nil
     end
 end
 
-local function relist(h: heap.Heap*, seen: heap.Words*, o: heap.Header*): nil
+local function prepare(h: heap.Heap*, seen: heap.Words*, o: heap.Header*): nil
     @unsafe do
         local at = descriptorOf(o)
-        if at ~= 0ULL and (native.pointer(at) as storage.Storage*).exposed ~= 0ULL then
+        if at == 0ULL then
+            return
+        end
+        local d = native.pointer(at) as storage.Storage*
+        if d.exposed ~= 0ULL then
             heap.wordsPush(seen, native.address(o as voidptr))
             heap.wordsPush(seen, heap.identityOf(h, o))
+        elseif d.mode ~= storage.FOREIGN and d.pages == 0ULL and d.len >= LARGE_BYTES then
+            track(h, d)
         end
     end
 end
 
---- Lists every storage C was given an address in before marking was on.
-export function listExposed(h: heap.Heap*): nil
+--- Readies the storage made before marking was on, for the full capture that comes
+--- next: lists each one C was given an address in, and gives every other large buffer
+--- a page table, so that the capture after that has only the pages written since.
+export function start(h: heap.Heap*): nil
     @unsafe do
         local seen = (native.pointer(cards.tracked(h)) as heap.Tracking*).exposed
         seen.count = 0ULL
@@ -221,7 +230,7 @@ export function listExposed(h: heap.Heap*): nil
             local at = base + heap.CHUNK_HEADER_BYTES
             local stop = at + heap.chunkUsed(h, base) * slotBytes
             while at < stop do
-                relist(h, seen, native.pointer(at) as heap.Header*)
+                prepare(h, seen, native.pointer(at) as heap.Header*)
                 at = at + slotBytes
             end
             i = i + 1ULL
