@@ -1,0 +1,146 @@
+--[[
+Programs for the typed interpreter (nupp run --core typed): compiled by the chunk
+compiler with the typed lowering on (nupp.compiler.vm.coretyping), loaded and run in
+this process, where the runtime dispatches the typed opcodes beside today's, and what
+their chunks hold.
+]]
+module tests.helpers.typedchunks
+
+-- The compiler is internal to the `nupp` namespace, so it is reached by name.
+local loader: any = require
+local test = require("assert")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local coretarget: any = loader("nupp.compiler.vm.coretarget")
+
+local serial = 0
+
+--- The chunk `source` compiles to, typed or not, and its display name.
+export function compiled(source: any, typed: any): (any, any)
+    serial = serial + 1
+    local display = ("typedrun%d.nupp"):format(serial)
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    executable.useTyped(false)
+    assert(ok, bytes)
+    assert(bytes, problem)
+
+    return bytes, display
+end
+
+--- Runs `source` as a program, typed or not, and answers what its module
+--- returns, or false and the error it raised.
+export function run(source: any, typed: any): (any, any)
+    local bytes, display = compiled(source, typed)
+
+    return pcall(function()
+        local value, failure = load(bytes, "@" .. display, "b")
+        if failure ~= nil then
+            error(failure, 0)
+        end
+
+        return value
+    end)
+end
+
+--- Whether this process's runtime dispatches every typed opcode: one built by
+--- an older compiler sends them to its invalid handler, and the lowering
+--- leaves them out.
+export function runtimeRunsTyped(): any
+    local snapshot = coretarget.capture()
+    for name, id in pairs(bytecode.typedIds()) do
+        if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- Both interpreters answer the same for `source`.
+export function same(source: any, expected: any): nil
+    local ok, value = run(source, false)
+    assert(ok, value)
+    test.eq(value, expected, "today's interpreter")
+    local typedOk, typedValue = run(source, true)
+    assert(typedOk, typedValue)
+    test.eq(typedValue, expected, "the typed interpreter")
+end
+
+--- The little-endian word at byte `at` (from zero) of `chunk`.
+export function word(chunk: string, at: integer): integer
+    local value: integer = 0
+    for index = 8, 1, -1 do
+        value = (value << 8) | chunk:byte(at + index)
+    end
+
+    return value
+end
+
+--- A chunk's header, whose bytes its artifact follows.
+export const HEADER = 24
+
+-- The words of an artifact's function record, which name its code, and the word of its
+-- descriptor that finds the typed block (guestcatalog).
+const RECORD_WORDS = 15
+const TYPED_WORD = 20
+
+--- `source` compiled for the typed interpreter: its chunk, the name it loads
+--- under, and each typed function's record, code, instruction and value counts, and
+--- row in the typed block.
+export function typedChunk(source: string): (string, string, {any})
+    local made, name = compiled(source, true)
+    local chunk: string = made
+    local enter = bytecode.typedIds()["ENTER"]
+    local functions: {any} = {}
+    -- The typed rows follow the block's header, C signatures and types.
+    local block = HEADER + word(chunk, HEADER + TYPED_WORD * 8)
+    local rows = block + (3 + word(chunk, block + 8) * 4 + word(chunk, block + 16) * 3) * 8
+    for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
+        local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
+        local code = HEADER + word(chunk, record + 5 * 8)
+        if chunk:byte(code + 1) == enter then
+            functions[
+                #functions + 1
+            ] = {
+                record = record,
+                code = code,
+                count = word(chunk, record + 6 * 8),
+                values = word(chunk, record + 7 * 8),
+                typed = rows + owner * 3 * 8
+            }
+        end
+    end
+
+    return chunk, name, functions
+end
+
+--- Checks that `chunk` with `replacement` at byte `at` (from zero) is not one
+--- the core loads.
+export function refusedChunk(chunk: string, name: string, at: integer, replacement: string, why: string): nil
+    local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
+    test(altered ~= chunk, why .. ": nothing altered")
+    local value, reason = load(altered, "@" .. name, "b")
+    test.eq(value, nil, why)
+    assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
+end
+
+--- Where the code of the function each typed call of `functions`, of `chunk`, calls
+--- starts, by the call's place in order.
+export function calledCode(chunk: string, functions: {any}): {integer}
+    local called = bytecode.typedIds()["CALLT"]
+    local out: {integer} = {}
+    for _, fn in ipairs(functions) do
+        local code: integer, count: integer = fn.code, fn.count
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            if chunk:byte(at + 1) == called then
+                local record = HEADER + word(chunk, HEADER + 4 * 8) + word(chunk, at + 8) * RECORD_WORDS * 8
+                out[#out + 1] = HEADER + word(chunk, record + 5 * 8)
+            end
+        end
+    end
+
+    return out
+end

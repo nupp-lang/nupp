@@ -24,9 +24,11 @@ local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")
 local allocate: any = loader("nupp.compiler.backend.allocate")
 local backends: any = loader("nupp.compiler.backend.list")
 local budget = require("tests.compiler.checks.budget")
+local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local graphs = require("tests.compiler.checks.passgraphs")
 local native = require("tests.compiler.checks.passnative")
+local spans = require("tests.compiler.checks.passspans")
 local oracle: any = loader("nupp.compiler.backend.oracle")
 local passes: any = loader("nupp.core.optimize.passes")
 local process: any = loader("nupp.compiler.process")
@@ -45,6 +47,10 @@ const BATCH = 25
 
 -- The registers left when a graph is lowered with few.
 const FEW = 2
+
+-- One graph in this many is a loop over a span, whose bounds check the passes
+-- take out where they can.
+const SPANS = 8
 
 -- More than any random graph takes.
 const FUEL = 1000000
@@ -189,12 +195,13 @@ end
 -- for this processor.
 local function examine(seed: integer): Pending
     local tier = seed % 3 == 0
+    local span = seed % SPANS == 0
 
     -- A pass changes the graph it is given, so each gets the same one anew.
     local function fresh(): (Graph, graphs.Random)
         local next_ = graphs.random(seed)
 
-        return graphs.generate(next_, tier), next_
+        return span and spans.generate(next_) or graphs.generate(next_, tier), next_
     end
 
     local first, next_ = fresh()
@@ -215,6 +222,7 @@ local function examine(seed: integer): Pending
     end
     local optimized = fresh()
     passes.run(optimized)
+    boundscheck.check(optimized, not span)
     requireMeaning("after every pass", optimized, inputs, expected)
     forms[2] = {label = "after every pass", graph = optimized}
     local compiled: {Compiled} = {}
@@ -246,8 +254,10 @@ local function bridgePath(): string
     return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
 end
 
-local check = budget.open()
+-- The run that only loads the check builds the bridge too: from nothing, that
+-- takes longer than the check has.
 local bridge = bridgePath()
+local check = budget.open()
 for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.plan(check, "graph " .. seed)
 end

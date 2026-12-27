@@ -141,20 +141,7 @@ export function main(argv: {string}): integer
         argv = mapped
         name = "version"
     end
-    if name == "__comptime-worker" then
-        local rest: {string} = {}
-        for index = 2, #argv do
-            rest[#rest + 1] = argv[index]
-        end
-
-        local worker = require("nupp.compiler.comptime.worker") as {main: function({string}): integer}
-
-        return worker.main(rest)
-    elseif name == "__comptime-worker-service" then
-        local worker = require("nupp.compiler.comptime.worker") as {serviceMain: function(): integer}
-
-        return worker.serviceMain()
-    elseif name == "__generator-worker" then
+    if name == "__generator-worker" then
         local rest: {string} = {}
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]

@@ -1,0 +1,617 @@
+-- Records typed calls take as arguments (nupp.compiler.vm.objectsignatures): the callee
+-- reads and writes them where its caller has them, and a call without one for every
+-- parameter that takes one passes tables. `load` holds both sides to the signature.
+local test = require("assert")
+local typedchunks = require("tests.helpers.typedchunks")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+
+const {refusedChunk, runtimeRunsTyped, same, typedChunk, word} = typedchunks
+
+local M = {}
+
+-- Where a typed signature flags the value parameters that are objects.
+const FLAGS = 51
+
+-- Two records and functions that take them, which `body` calls.
+local function lending(body: string): string
+    return [[
+local record Pair
+    left: integer
+    right: integer
+end
+
+local record Named
+    name: string
+    pair: integer
+end
+
+local function sum(pair: Pair): integer
+    return pair.left * 10 + pair.right
+end
+
+local function grow(pair: Pair, by: integer): nil
+    pair.left = pair.left + by
+end
+
+local function both(one: Pair, other: Pair): integer
+    one.left = one.left + 1
+    return one.left * 100 + other.left
+end
+
+local function make(left: integer, right: integer): Pair
+    return Pair(left = left, right = right)
+end
+
+]]
+        .. body
+end
+
+-- Which value parameters each typed call of `source` that lends an object lends one
+-- for, in order.
+local function lent(source: string): string
+    local chunk, _, functions = typedChunk(source)
+    local flags: {string} = {}
+    for _, code in ipairs(typedchunks.calledCode(chunk, functions)) do
+        local objects = word(chunk, code + 8) >> FLAGS
+        if objects ~= 0 then
+            flags[#flags + 1] = tostring(objects)
+        end
+    end
+
+    return table.concat(flags, " ")
+end
+
+-- Both interpreters answer `expected` for `body`, whose typed calls lend what `flags`
+-- says.
+local function answers(body: string, flags: string, expected: any): nil
+    local source = lending(body)
+    same(source, expected)
+    if runtimeRunsTyped() then
+        test.eq(lent(source), flags)
+    end
+end
+
+function M.aCalleeReadsAndWritesItsCallersRecord(): nil
+    answers(
+        [[
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    grow(pair, 3)
+    return sum(pair)
+end
+
+return read(5)
+]],
+        "1 1",
+        82
+    )
+end
+
+function M.oneRecordCanBeTwoArguments(): nil
+    answers(
+        [[
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    local other = Pair(left = n, right = 2)
+    return both(pair, pair) * 10000 + both(pair, other)
+end
+
+return read(5)
+]],
+        "3 3",
+        6060705
+    )
+end
+
+function M.aRecordGoesThroughTwoCalls(): nil
+    answers(
+        [[
+local function twice(pair: Pair): integer
+    grow(pair, 1)
+    return sum(pair) * 2
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return twice(pair) + pair.left
+end
+
+return read(5)
+]],
+        "1 1 1",
+        130
+    )
+end
+
+-- A call through a value enters the body that takes tables, whatever it is given, and
+-- that body passes a table on. So a record of another shape is read by its fields'
+-- names, never at the offsets of the one the signature names.
+function M.anotherRecordThroughAnyStaysATable(): nil
+    answers(
+        [[
+local function twice(pair: Pair): integer
+    grow(pair, 1)
+    return sum(pair) * 2
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return twice(pair) + pair.left
+end
+
+local loose: any = twice
+local wider: any = {name = "x", right = 1, other = 9, left = 3}
+local wrong: any = Named(name = "x", pair = 7)
+local fits = loose(wider)
+local failed = pcall(loose, wrong)
+
+return tostring(read(5)) .. " " .. tostring(fits) .. " " .. tostring(wider.left) .. " " .. tostring(failed)
+]],
+        "1 1 1",
+        "130 82 4 false"
+    )
+end
+
+-- What a call builds for its caller is lent on like any other record.
+function M.aResultIsLent(): nil
+    answers(
+        [[
+local function flip(pair: Pair): Pair
+    return Pair(left = pair.right, right = pair.left)
+end
+
+local function read(n: integer): integer
+    local flipped = flip(make(n, 2))
+    return sum(flipped)
+end
+
+return read(5)
+]],
+        "1 1",
+        25
+    )
+end
+
+-- A result built from a record the call was lent is a second object above it: writing
+-- either leaves the other, and a variable may take the result of a call it was lent to.
+function M.aResultBuiltFromALentRecordIsItsOwn(): nil
+    answers(
+        [[
+local function moved(pair: Pair, by: integer): Pair
+    return Pair(left = pair.left + by, right = pair.right)
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    local next = moved(pair, 3)
+    pair.left = 0
+    return sum(next) * 1000 + sum(pair)
+end
+
+return read(5)
+]],
+        "1 1 1",
+        82002
+    )
+    same(
+        lending(
+            [[
+local function moved(pair: Pair, by: integer): Pair
+    return Pair(left = pair.right + by, right = pair.left)
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    pair = moved(pair, 1)
+    pair = moved(pair, 1)
+    for i = 1, 100 do
+        pair = moved(pair, 0)
+    end
+    return sum(pair)
+end
+
+return read(5)
+]]
+        ),
+        63
+    )
+end
+
+function M.aRecordLentInALoopNeedsOnePassOfStorage(): nil
+    answers(
+        [[
+local function read(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local pair = Pair(left = i, right = 1)
+        grow(pair, 1)
+        total = total + sum(pair)
+    end
+    return total
+end
+
+return read(3000000)
+]],
+        "1 1",
+        45000048000000
+    )
+end
+
+-- The callee stores new strings in a record on its caller's stack, which a collection
+-- in either traces.
+function M.aCalleeStoresReferences(): nil
+    answers(
+        [[
+local function mark(named: Named, text: string): nil
+    collectgarbage()
+    named.name = named.name .. text
+    collectgarbage()
+end
+
+local function read(n: integer): string
+    local out = ""
+    for i = 1, n do
+        local named = Named(name = "n" .. tostring(i), pair = i)
+        mark(named, "?")
+        collectgarbage()
+        out = out .. named.name .. tostring(named.pair)
+    end
+    return out
+end
+
+return read(3)
+]],
+        "1",
+        "n1?1n2?2n3?3"
+    )
+end
+
+-- A call that passes and answers no integer names no integer slots, and leaves the
+-- region of the loop around it open.
+function M.aLoopLendsToACallWithoutIntegers(): nil
+    answers(
+        [[
+local function named(one: Named): string
+    return one.name .. "!"
+end
+
+local function half(one: Named): float64
+    return one.pair * 0.5
+end
+
+local function read(n: integer): string
+    local out = ""
+    for i = 1, n do
+        local one = Named(name = "n", pair = i)
+        out = out .. named(one) .. tostring(half(one))
+    end
+    return out
+end
+
+return read(3)
+]],
+        "1 1",
+        "n!0.5n!1.0n!1.5"
+    )
+end
+
+-- What a returned call is given, before the results of an open call too, outlives this
+-- function when the callee keeps it.
+function M.aReturnedCallKeepsWhatItIsGiven(): nil
+    same(
+        lending(
+            [[
+local kept: {Pair} = {}
+
+local function many(): (integer, integer)
+    return 3, 4
+end
+
+local function keep(pair: Pair, ...: integer): integer
+    kept[#kept + 1] = pair
+    return pair.left + select("#", ...)
+end
+
+local function last(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return keep(pair)
+end
+
+local function open(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return keep(pair, many())
+end
+
+local function lendLast(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return sum(pair)
+end
+
+local total = last(5) * 100 + open(6) * 10 + lendLast(7)
+collectgarbage()
+return total + sum(kept[1]) + sum(kept[2])
+]]
+        ),
+        766
+    )
+end
+
+function M.recordsAmongOtherArguments(): nil
+    answers(
+        [[
+local function mixed(text: string, n: integer, pair: Pair, x: float64, named: Named): string
+    pair.right = n
+    return text .. named.name .. tostring(pair.left + pair.right) .. " " .. tostring(x * named.pair)
+end
+
+local function read(n: integer): string
+    local pair = Pair(left = n, right = 0)
+    return mixed("a", 7, pair, 0.5, Named(name = "b", pair = 4)) .. " " .. tostring(pair.right)
+end
+
+return read(5)
+]],
+        "6",
+        "ab12 2.0 7"
+    )
+end
+
+-- A callee that keeps a record takes tables, and so does a call that has only one.
+function M.aRecordSomethingKeepsIsATable(): nil
+    answers(
+        [[
+local kept: {Pair} = {}
+
+local function keep(pair: Pair): nil
+    kept[#kept + 1] = pair
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    keep(pair)
+    pair.left = pair.left + 1
+    return kept[1].left
+end
+
+return read(5)
+]],
+        "",
+        6
+    )
+    local source = lending(
+        [[
+local shared: {Pair} = {Pair(left = 1, right = 2)}
+
+local function read(n: integer): integer
+    return sum(Pair(left = n, right = 2)) + sum(Pair(left = n, right = 3)) + sum(shared[1])
+end
+
+return read(5)
+]]
+    )
+    same(source, 117)
+    if runtimeRunsTyped() then
+        test.eq(lent(source), "1 1", "the table goes by today's call")
+    end
+end
+
+-- A constructor is a call that takes the new record, whose fields it writes.
+function M.aConstructorWritesItsCallersRecord(): nil
+    answers(
+        [[
+local record Span
+    first: integer
+    last: integer
+    label: string
+
+    constructor(self, first: integer, count: integer)
+        self.first = first
+        if count > 0 then
+            self.last = first + count - 1
+        else
+            self.last = first
+        end
+        self.label = "from " .. tostring(self.first)
+    end
+end
+
+local function length(span: Span): integer
+    return span.last - span.first + 1
+end
+
+local function read(n: integer): string
+    local total: integer = 0
+    for i = 1, 3 do
+        local span = Span(n, i)
+        total = total + length(span)
+        span.last = 0
+    end
+    local span = Span(n, 4)
+    return span.label .. " " .. tostring(total) .. " " .. tostring(length(span))
+end
+
+return read(5)
+]],
+        "1 1 1 1",
+        "from 5 6 4"
+    )
+end
+
+-- One that leaves a field unwritten on some path, or reads one first, takes a table,
+-- where the field is nil.
+function M.aConstructorThatLeavesAFieldTakesATable(): nil
+    answers(
+        [[
+local record Named
+    id: integer
+    nick: string?
+
+    constructor(self, id: integer)
+        if id > 5 then
+            self.nick = "big"
+        end
+        self.id = id
+    end
+end
+
+local record Early
+    id: integer
+    seen: string
+
+    constructor(self, id: integer)
+        local before: any = self.id
+        self.seen = tostring(before)
+        self.id = id
+    end
+end
+
+local function read(n: integer): string
+    local named = Named(n)
+    local early = Early(n)
+    return tostring(named.nick) .. " " .. tostring(named.id) .. " " .. early.seen .. " " .. tostring(early.id)
+end
+
+return read(5) .. " " .. read(6)
+]],
+        "",
+        "nil 5 nil 5 big 6 nil 6"
+    )
+end
+
+function M.recursionPassesItsParameterOn(): nil
+    answers(
+        [[
+local function count(pair: Pair, n: integer): integer
+    if n == 0 then
+        return pair.left
+    end
+    pair.left = pair.left + n
+    return count(pair, n - 1)
+end
+
+local function read(n: integer): integer
+    return count(Pair(left = 0, right = 0), n)
+end
+
+return read(100)
+]],
+        "1 1",
+        5050
+    )
+end
+
+function M.aCoroutineYieldsWithARecordLent(): nil
+    same(
+        lending(
+            [[
+local function slow(pair: Pair): integer
+    local got: any = coroutine.yield(pair.left)
+    pair.left = pair.left + (got as integer)
+    return pair.left
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return slow(pair) * 10 + pair.left
+end
+
+local thread = coroutine.create(read)
+local _, first = coroutine.resume(thread, 5)
+collectgarbage()
+local _, last = coroutine.resume(thread, 10)
+return tostring(first) .. " " .. tostring(last)
+]]
+        ),
+        "5 165"
+    )
+end
+
+function M.aPanicLeavesTheRecordUsable(): nil
+    same(
+        lending(
+            [[
+local function broken(pair: Pair): integer
+    pair.left = pair.left + 1
+    if pair.left > 3 then
+        error("no", 0)
+    end
+    return pair.left
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 0)
+    return broken(pair) + pair.left
+end
+
+local passed: integer = 0
+local failed: integer = 0
+for i = 1, 4000 do
+    local ok, value = pcall(read, i % 4)
+    if ok then
+        passed = passed + (value as integer)
+    else
+        failed = failed + 1
+    end
+end
+return tostring(passed) .. " " .. tostring(failed) .. " " .. tostring(read(2))
+]]
+        ),
+        "12000 1000 6"
+    )
+end
+
+-- A typed signature that says a parameter is an object is held to it, by the function
+-- and by its callers.
+function M.alteredObjectParametersAreRefused(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local source = lending(
+        "local function read(n: integer): integer\n"
+        .. "    local pair = Pair(left = n, right = 2)\n    return sum(pair)\nend\n\nreturn read(5)\n"
+    )
+    local chunk, name, functions = typedChunk(source)
+    local ids: any = bytecode.typedIds()
+    local taking, lenders = 0, 0
+    for _, fn in ipairs(functions) do
+        local code: integer, rows: integer = fn.code, fn.typed
+        if word(chunk, code + 8) >> FLAGS == 1 then
+            taking = taking + 1
+            local top = chunk:byte(code + 15)
+            refusedChunk(chunk, name, code + 14, string.char(top & 7), "an object its signature leaves out")
+            refusedChunk(chunk, name, code + 14, string.char(top | 16), "an object past its parameters")
+            refusedChunk(chunk, name, code + 14, string.char(top | 1), "raw words of a result that is no object")
+            refusedChunk(chunk, name, code + 4, "\1\0\0\0", "the table body as the typed one")
+            refusedChunk(chunk, name, rows + 8, "\1", "an object without its size")
+            local pool = typedchunks.HEADER + word(chunk, rows)
+            refusedChunk(chunk, name, pool, "\1", "fields that are a number")
+            refusedChunk(chunk, name, pool + 16, "\2", "a size of another kind")
+            refusedChunk(chunk, name, pool + 25, "\3", "a size its caller's object is not")
+            refusedChunk(chunk, name, pool + 25, "\1", "a size its fields are past")
+            refusedChunk(chunk, name, pool + 26, "\1", "an object that moves its owner")
+            for pc = word(chunk, code) >> 32, fn.count - 1 do
+                local at = code + pc * 16
+                if chunk:byte(at + 1) == ids["LOADF.I64"] then
+                    refusedChunk(chunk, name, at + 3, "\9", "a field past the parameter")
+                elseif chunk:byte(at + 1) == ids["RET.I"] then
+                    refusedChunk(chunk, name, at, string.char(ids["RET.V"], 1), "the parameter returned")
+                end
+            end
+        end
+        for pc = 1, fn.count - 1 do
+            local at = code + pc * 16
+            if chunk:byte(at + 1) == ids["NEW.FRAME"] then
+                lenders = lenders + 1
+                refusedChunk(chunk, name, at + 3, "\3", "a larger object than the callee takes")
+            end
+        end
+    end
+    assert(taking > 0, "no function that takes an object")
+    assert(lenders > 0, "no caller that lends one")
+end
+
+return M

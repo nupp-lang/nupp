@@ -89,9 +89,14 @@ export type State = {
     transportDestinations: {integer},
     transportKinds: {integer},
 
+    --- How a call passes what the platforms place differently.
+    rules: target.StackRules,
+
     --- Where abi puts each argument: its register, or 0 for one on the C
-    --- stack, at its offset with its size; and what a staged call restores.
+    --- stack, at its offset with its size, and the integer register that then
+    --- takes it from there, or 0; and what a staged call restores.
     abiRegisters: {integer},
+    abiHomes: {integer},
     abiOffsets: {integer},
     abiSizes: {integer},
     stagedRegisters: {integer},
@@ -295,8 +300,8 @@ end
 
 --- The state selection of `f` under `a` starts from: its arena frame laid
 --- out, its plan made and nothing emitted. `eagerCallSaves` stores each saved
---- value where it is defined.
-export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean): State
+--- value where it is defined, and `rules` say how a call reaches C.
+export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean, rules: target.StackRules): State
     local code = newCode(f, a)
     local cursor: integer = HEADER_BYTES + a.spillSlots * WORD
     for slot, bytes in ipairs(f.stackBytes) do
@@ -345,7 +350,9 @@ export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
         transportSources = {},
         transportDestinations = {},
         transportKinds = {},
+        rules = rules,
         abiRegisters = {},
+        abiHomes = {},
         abiOffsets = {},
         abiSizes = {},
         stagedRegisters = {},
@@ -725,25 +732,35 @@ export function popStack(s: State, bytes: integer): nil
     end
 end
 
---- Where each argument goes: abiRegisters holds its register, or 0 for
---- one on the C stack at abiOffsets (abiSizes bytes); the answer is the
---- stack's extent. Past the registers, and for each variadic argument,
---- this is Apple's arm64 convention: a named argument at its own
---- alignment, a variadic one in an 8-byte slot.
+--- Where each argument of a call goes: abiRegisters holds its register, or 0
+--- for one stored on the C stack at abiOffsets (abiSizes bytes); the answer is the
+--- stack's extent. A function of more than `fixed` parameters is variadic past
+--- them (target.StackRules). Where a variadic function takes floats as integers,
+--- one bound for a register is stored past the arguments that stay on the stack,
+--- and abiHomes holds the register it is loaded into.
 export function abi(s: State, kinds: {integer}, fixed: integer?): integer
     local ints: integer = 0
     local floats: integer = 0
-    local registers = s.abiRegisters
+    local registers, homes = s.abiRegisters, s.abiHomes
+    local rules = s.rules
     local offset: integer = 0
+    local asIntegers = fixed ~= nil and rules.variadicAsIntegers
     for p, kind in ipairs(kinds) do
         local named = fixed == nil or p <= fixed
         local floating = ir.isFloat(kind)
-        if named and floating and floats < 8 then
+        local passed = named or not rules.variadicOnStack
+        homes[p] = 0
+        if passed and floating and not asIntegers and floats < 8 then
             registers[p], floats = 65 + floats, floats + 1
-        elseif named and not floating and ints < 8 then
-            registers[p], ints = 1 + ints, ints + 1
+        elseif passed and (not floating or asIntegers) and ints < 8 then
+            ints = ints + 1
+            if floating then
+                registers[p], homes[p] = 0, ints
+            else
+                registers[p] = ints
+            end
         else
-            local size = named and shape.bits(kind) // 8 or 8
+            local size = named and rules.packed and shape.bits(kind) // 8 or 8
             offset = shape.align(offset, size)
             registers[p], s.abiOffsets[p], s.abiSizes[p] = 0, offset, size
             offset = offset + size
@@ -751,6 +768,14 @@ export function abi(s: State, kinds: {integer}, fixed: integer?): integer
     end
     for p = #registers, #kinds + 1, -1 do
         registers[p] = nil
+    end
+    offset = shape.align(offset, 8)
+    if asIntegers then
+        for p, kind in ipairs(kinds) do
+            if homes[p] ~= 0 then
+                s.abiOffsets[p], s.abiSizes[p], offset = offset, shape.bits(kind) // 8, offset + 8
+            end
+        end
     end
 
     return shape.align(offset, 16)

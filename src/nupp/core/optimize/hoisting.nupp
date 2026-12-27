@@ -1,0 +1,186 @@
+module nupp.core.optimize.hoisting
+
+--[[
+Loop-invariant hoisting: an operation whose operands a loop does not change
+moves ahead of the loop.
+
+A pure one may run where it did not, so it moves from anywhere in the loop. One
+that may trap or that reads memory moves only from a block every turn runs, so
+that it runs ahead of the loop only when it would have run in it, and a read
+only when nothing in the loop may write.
+
+Only a loop entered at one block has a place ahead of it. A loop a dispatch
+resumes in has none, since what was computed ahead of it is gone by then.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const numbering = require("nupp.core.optimize.numbering")
+const scope = require("nupp.core.optimize.scope")
+const {type Flow, type Loop} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+-- What is known of a loop: its blocks, whether anything in it may write
+-- memory, and by block whether every turn and every way out passes it.
+local type Turns = {
+    inside: {[integer]: boolean},
+    writes: boolean,
+    always: {[integer]: boolean}
+}
+
+local function turnsOf(g: Graph, flow: Flow, loop: Loop): Turns
+    local turns: Turns = {inside = {}, writes = false, always = {}}
+    for _, at in ipairs(loop.blocks) do
+        turns.inside[at] = true
+    end
+    -- The blocks a turn ends in: those that leave the loop or start it again.
+    local ends: {integer} = {}
+    for _, at in ipairs(loop.blocks) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local effect = numbering.effectOf(g, id)
+            turns.writes = turns.writes or effect == "write" or effect == "call"
+            id = g.nexts[id]
+        end
+        turns.writes = turns.writes or g.terminators[at] == "leave"
+        for index = 1, g.edgeCounts[at] do
+            local target = g.targets[flat.edgeOf(g, at, index)]
+            if target == loop.header or not turns.inside[target] then
+                ends[#ends + 1] = at
+                break
+            end
+        end
+    end
+    for _, at in ipairs(loop.blocks) do
+        local always = true
+        for _, last in ipairs(ends) do
+            always = always and flows.dominates(flow, at, last)
+        end
+        turns.always[at] = always
+    end
+
+    return turns
+end
+
+-- Whether instruction `id`, in a loop, gives the same ahead of it and may run
+-- there.
+local function invariant(g: Graph, turns: Turns, id: integer): boolean
+    local result = g.results[id]
+    if result == 0 or g.facts[id] ~= 0 or scope.isConstant(g, result) then
+        return false
+    end
+    local effect = numbering.effectOf(g, id)
+    if effect == "write" or effect == "call" or effect == "read" and turns.writes then
+        return false
+    elseif (effect ~= "pure" or g.operations[id] == "RuntimeCall") and not turns.always[g.owners[id]] then
+        return false
+    end
+    local fixed = true
+    scope.rewriteOperands(g, id, function(operand: integer): integer
+        fixed = fixed and (scope.isConstant(g, operand) or not turns.inside[g.homes[operand]])
+
+        return operand
+    end)
+
+    return fixed
+end
+
+-- Calls `visit` with each instruction of `loop` that is invariant as it is
+-- reached, which may move it.
+local function eachInvariant(g: Graph, loop: Loop, turns: Turns, visit: function(integer): nil): nil
+    for _, at in ipairs(loop.blocks) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local after = g.nexts[id]
+            if invariant(g, turns, id) then
+                visit(id)
+            end
+            id = after
+        end
+    end
+end
+
+-- The block that only goes to `loop`'s header and through which everything
+-- ahead of the loop comes to it, or 0.
+local function ahead(g: Graph, flow: Flow, loop: Loop, inside: {[integer]: boolean}): integer
+    local found: integer = 0
+    for _, from in ipairs(flow.sources[loop.header]) do
+        if not inside[from] then
+            if found ~= 0 or g.terminators[from] ~= "jump" then
+                return 0
+            end
+            found = from
+        end
+    end
+
+    return found
+end
+
+-- Puts a block ahead of `loop`, which takes what the header does and passes it
+-- on.
+local function putAhead(g: Graph, flow: Flow, loop: Loop, inside: {[integer]: boolean}): nil
+    local header = loop.header
+    local made = flat.block(g)
+    for index = 1, g.parameterCounts[header] do
+        flat.parameter(g, made, g.kinds[flat.parameterOf(g, header, index)])
+    end
+    flat.terminate(g, made, "jump", {}, {header}, g.terminatorPositions[header])
+    local edge = flat.edgeOf(g, made, 1)
+    for index = 1, g.parameterCounts[header] do
+        flat.carry(g, edge, flat.parameterOf(g, made, index))
+    end
+    for place, from in ipairs(flow.sources[header]) do
+        if not inside[from] then
+            g.targets[flow.edges[header][place]] = made
+        end
+    end
+end
+
+-- Gives each loop with something to hoist a block ahead of it. Answers whether
+-- the graph's blocks changed.
+local function makeRoom(g: Graph, flow: Flow): boolean
+    local changed = false
+    for _, loop in ipairs(flow.loops) do
+        if loop.header ~= 0 then
+            local turns = turnsOf(g, flow, loop)
+            local found = false
+            eachInvariant(g, loop, turns, function(_: integer): nil
+                found = true
+            end)
+            if found and ahead(g, flow, loop, turns.inside) == 0 then
+                putAhead(g, flow, loop, turns.inside)
+                changed = true
+            end
+        end
+    end
+
+    return changed
+end
+
+--- Moves what each loop does not change ahead of it. Answers whether anything
+--- moved.
+export function run(g: Graph): boolean
+    local flow = flows.of(g)
+    scope.open(g, flow)
+    if makeRoom(g, flow) then
+        flow = flows.of(g)
+    end
+    local moved = false
+    -- From the innermost out, so what leaves one loop may leave the next.
+    for number = #flow.loops, 1, -1 do
+        local loop = flow.loops[number]
+        if loop.header ~= 0 then
+            local turns = turnsOf(g, flow, loop)
+            local to = ahead(g, flow, loop, turns.inside)
+            if to ~= 0 then
+                eachInvariant(g, loop, turns, function(id: integer): nil
+                    flat.moveTo(g, id, to)
+                    moved = true
+                end)
+            end
+        end
+    end
+    scope.close(g, flow)
+
+    return moved
+end

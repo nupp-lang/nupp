@@ -15,7 +15,9 @@ and a slot and kind for each; and a flags word whose low bit is suspension.
 ]]
 
 --- The kinds a slot may have, by their code.
-export const KINDS: {string} = {"raw", "vec", "ref.gc", "ref.frame", "ref.region", "ref.owned", "box"}
+export const KINDS: {
+    string
+} = {"raw", "vec", "ref.gc", "ref.frame", "ref.region", "ref.owned", "box", "ref.result", "ref.param"}
 
 --- The records a cleanup may be, by their code.
 export const CLEANUPS: {string} = {"defer", "affine"}

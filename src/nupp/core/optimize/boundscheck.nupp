@@ -1,0 +1,367 @@
+module nupp.core.optimize.boundscheck
+
+--[[
+Proves again, from a finished graph, each access to a span's element that has
+no bounds check of its own.
+
+An access cites the compare that proves it, and is refused unless that compare
+still does: it orders the access's index below the count of the access's span,
+every way to the access passes the side of a branch where it holds, and the
+index is not below zero. An access that cites nothing must have such a compare
+too, the check it was built with.
+
+This shares no analysis with the passes: a fault in what they work out from is
+one this has to be able to see. It reads the closed graph as it stands, and
+refuses what it cannot prove.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+const COUNT_AT = 32
+const ELEMENTS_AT = 40
+const ELEMENT = 8
+
+-- How deep an address is compared, more than any handler builds.
+const DEPTH = 12
+
+local type Proof = {
+    g: Graph,
+
+    --- By value, the value it always is: for a parameter that every edge gives
+    --- one value, that value, and for any other, itself.
+    same: {[integer]: integer},
+
+    --- By block, the edges into it and the blocks control enters from outside.
+    into: {{integer}},
+    leaves: {[integer]: integer},
+    entries: {integer}
+}
+
+-- What value `id` always is: itself where nothing reaches the block it enters.
+local function alwaysOf(p: Proof, id: integer): integer
+    return p.same[id] or id
+end
+
+local function operand(p: Proof, instruction: integer, index: integer): integer
+    return alwaysOf(p, flat.argument(p.g, instruction, index) as integer)
+end
+
+-- Finds what each parameter always is, from every one being unknown.
+local function settle(p: Proof): nil
+    local g = p.g
+    local entered: {[integer]: boolean} = {}
+    for _, at in ipairs(p.entries) do
+        entered[at] = true
+    end
+    for id = 1, #g.kinds do
+        if id <= g.parameterCount or g.definitions[id] ~= 0 then
+            p.same[id] = id
+        end
+    end
+    repeat
+        local changed = false
+        for at = 1, #g.heads do
+            for index = 1, g.parameterCounts[at] do
+                local id = flat.parameterOf(g, at, index)
+                local only: integer? = entered[at] and id or nil
+                for _, edge in ipairs(p.into[at]) do
+                    local given = not entered[at] and p.same[flat.carriedOf(g, edge, index)] or nil
+                    if given ~= nil then
+                        only = (only == nil or only == given) and given or id
+                    end
+                end
+                if only ~= p.same[id] then
+                    p.same[id], changed = only as integer, true
+                end
+            end
+        end
+    until not changed
+end
+
+local function open(g: Graph): Proof
+    local p: Proof = {g = g, same = {}, into = {}, leaves = {}, entries = {1}}
+    for at = 1, #g.heads do
+        p.into[at] = {}
+    end
+    for at = 1, #g.heads do
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            local target = g.targets[edge]
+            p.into[target][#p.into[target] + 1] = edge
+            p.leaves[edge] = at
+            if g.terminators[at] == "leave" then
+                p.entries[#p.entries + 1] = target
+            end
+        end
+    end
+    settle(p)
+
+    return p
+end
+
+-- The instruction of operation `name` that gives `id` once casts between word
+-- kinds are looked through, or 0.
+local function giving(p: Proof, id: integer, name: string): integer
+    local g = p.g
+    local definition = g.definitions[alwaysOf(p, id)]
+    while definition ~= 0 and g.operations[definition] == "NativeWordCast" do
+        definition = g.definitions[operand(p, definition, 1)]
+    end
+
+    return definition ~= 0 and g.operations[definition] == name and definition or 0
+end
+
+-- Value `id` with its casts looked through.
+local function bare(p: Proof, id: integer): integer
+    local g = p.g
+    id = alwaysOf(p, id)
+    while g.definitions[id] ~= 0 and g.operations[g.definitions[id]] == "NativeWordCast" do
+        id = operand(p, g.definitions[id], 1)
+    end
+
+    return id
+end
+
+local function literal(p: Proof, id: integer): integer?
+    local definition = giving(p, id, "NativeConstant")
+    local value = definition ~= 0 and flat.argument(p.g, definition, 1) or nil
+
+    return math.type(value) == "integer" and value as integer or nil
+end
+
+-- Whether `a` and `b` are one value, or the same pure operations of the same
+-- values.
+local equal: function(Proof, integer, integer, integer): boolean
+equal = function(p: Proof, a: integer, b: integer, depth: integer): boolean
+    a, b = bare(p, a), bare(p, b)
+    if a == b then
+        return true
+    end
+    local g = p.g
+    local first, second = g.definitions[a], g.definitions[b]
+    if first == 0 or second == 0 or depth == 0 or g.operations[first] ~= g.operations[second] then
+        return false
+    end
+    local operation = flat.operationNamed(g.operations[first])
+    if operation.effect ~= "pure"
+        or g.operations[first] == "RuntimeCall"
+        or g.kinds[a] ~= g.kinds[b]
+        or g.argumentCounts[first] ~= g.argumentCounts[second]
+    then
+        return false
+    end
+    for index = 1, g.argumentCounts[first] do
+        local left, right = flat.argument(g, first, index), flat.argument(g, second, index)
+        if flat.isValueClass(flat.operandClass(operation, index)) then
+            if not equal(p, left as integer, right as integer, depth - 1) then
+                return false
+            end
+        elseif left ~= right then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The operand of `id` beside the constant `amount`, where operation `name`
+-- gives it, or 0.
+local function beside(p: Proof, id: integer, name: string, amount: integer): integer
+    local instruction = giving(p, id, name)
+    if instruction == 0 then
+        return 0
+    end
+    local left, right = operand(p, instruction, 1), operand(p, instruction, 2)
+    if literal(p, right) == amount then
+        return left
+    end
+
+    return literal(p, left) == amount and right or 0
+end
+
+-- The blocks control reaches without taking edge `edge`, 0 for all it reaches.
+local function reached(p: Proof, edge: integer): {[integer]: boolean}
+    local g = p.g
+    local seen: {[integer]: boolean} = {}
+    local work: {integer} = {}
+    for _, entry in ipairs(p.entries) do
+        work[#work + 1] = entry
+    end
+    while #work > 0 do
+        local block = table.remove(work) as integer
+        if not seen[block] then
+            seen[block] = true
+            for index = 1, g.edgeCounts[block] do
+                local taken = flat.edgeOf(g, block, index)
+                if taken ~= edge then
+                    work[#work + 1] = g.targets[taken]
+                end
+            end
+        end
+    end
+
+    return seen
+end
+
+-- Calls `accept` with the lesser and greater of what compare `compare` puts in
+-- strict order, and whether as words, on each side of a branch on it that every
+-- way to block `at` passes, until it answers true. Answers whether it did.
+local function ordered(
+    p: Proof,
+    compare: integer,
+    at: integer,
+    accept: function(integer, integer, boolean): boolean
+): boolean
+    local g = p.g
+    if compare < 1 or compare > #g.operations or g.operations[compare] ~= "NativeICmp" then
+        return false
+    end
+    local left, right = flat.argument(g, compare, 1) as integer, flat.argument(g, compare, 2) as integer
+    local op, kind = flat.argument(g, compare, 3) as string, g.kinds[left]
+    if kind ~= "int64" and kind ~= "uint64" then
+        return false
+    end
+    for from = 1, #g.heads do
+        if g.terminators[from] == "branch"
+            and alwaysOf(p, g.arguments[g.terminatorStarts[from]] as integer) == g.results[compare]
+        then
+            for side = 1, 2 do
+                local less: integer, more: integer = 0, 0
+                if op == (side == 1 and "<" or ">=") then
+                    less, more = left, right
+                elseif op == (side == 1 and ">" or "<=") then
+                    less, more = right, left
+                end
+                if less ~= 0
+                    and accept(less, more, kind == "uint64")
+                    and not reached(p, flat.edgeOf(g, from, side))[at]
+                then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
+end
+
+-- Whether `id` is at least zero wherever it is read: a constant, or a parameter
+-- each edge gives such a constant, itself, or itself and one more where a signed
+-- compare had put it below another integer.
+local function atLeastZero(p: Proof, id: integer): boolean
+    local g = p.g
+    local value = literal(p, id)
+    if value ~= nil then
+        return (value as integer) >= 0
+    end
+    id = bare(p, id)
+    local home = g.homes[id]
+    if g.definitions[id] ~= 0 or id <= g.parameterCount then
+        return false
+    end
+    for _, entry in ipairs(p.entries) do
+        if entry == home then
+            return false
+        end
+    end
+    for index = 1, g.parameterCounts[home] do
+        if flat.parameterOf(g, home, index) == id then
+            for _, edge in ipairs(p.into[home]) do
+                local given = flat.carriedOf(g, edge, index)
+                local start = literal(p, given)
+                local fine = bare(p, given) == id or start ~= nil and (start as integer) >= 0
+                local before = fine and 0 or beside(p, given, "IAdd", 1)
+                if before ~= 0 and bare(p, before) == id then
+                    for compare = 1, #g.operations do
+                        fine = fine or g.owners[compare] ~= 0 and ordered(
+                            p,
+                            compare,
+                            p.leaves[edge] as integer,
+                            function(less: integer, _: integer, words: boolean): boolean
+                                return not words and bare(p, less) == id
+                            end
+                        )
+                    end
+                end
+                if not fine then
+                    return false
+                end
+            end
+
+            return #p.into[home] > 0
+        end
+    end
+
+    return false
+end
+
+-- Whether compare `compare` puts `index` inside the span at `span` in block
+-- `at`.
+local function proves(p: Proof, compare: integer, at: integer, span: integer, index: integer): boolean
+    local signed = false
+    local held = ordered(p, compare, at, function(less: integer, more: integer, words: boolean): boolean
+        local count = giving(p, more, "NativeLoad")
+        signed = not words
+
+        return count ~= 0
+            and equal(p, less, index, DEPTH)
+            and flat.argument(p.g, count, 3) == ELEMENT
+            and literal(p, operand(p, count, 2)) == COUNT_AT
+            and equal(p, operand(p, count, 1), span, DEPTH)
+    end)
+
+    return held and (not signed or atLeastZero(p, index))
+end
+
+-- Whether `offset` is as far into an object as a span's elements start and then
+-- an amount that can change.
+local function ofElement(p: Proof, offset: integer): boolean
+    local after = beside(p, offset, "IAdd", ELEMENTS_AT)
+
+    return after ~= 0 and literal(p, offset) == nil and literal(p, after) == nil
+end
+
+--- Refuses `g` unless each access to a span's element is proved inside it: by
+--- the compare it cites, or, where it cites none, by one of the graph's. An
+--- access at any other offset than an element's is not a span's, and is passed over
+--- unless it cites something. With `citedOnly`, so is every access that cites
+--- nothing.
+--- @raises string naming the block and access it refuses
+export function check(g: Graph, citedOnly: boolean?): nil
+    local p = open(g)
+    local live = reached(p, 0)
+    for at = 1, #g.heads do
+        local id = live[at] and g.heads[at] or 0
+        while id ~= 0 do
+            local name, cited = g.operations[id], g.facts[id]
+            if (name == "NativeLoad" or name == "NativeStore")
+                and (cited ~= 0 or not citedOnly and ofElement(p, operand(p, id, 2)))
+            then
+                local width = flat.argument(g, id, name == "NativeLoad" and 3 or 4)
+                local scaled = beside(p, operand(p, id, 2), "IAdd", ELEMENTS_AT)
+                local index = scaled ~= 0 and beside(p, scaled, "NativeIMul", ELEMENT) or 0
+                local proved = false
+                if index ~= 0 and width == ELEMENT then
+                    local span = operand(p, id, 1)
+                    if cited ~= 0 then
+                        proved = proves(p, cited, at, span, index)
+                    else
+                        for compare = 1, #g.operations do
+                            proved = proved or g.owners[compare] ~= 0 and proves(p, compare, at, span, index)
+                        end
+                    end
+                end
+                if not proved then
+                    error(
+                        (
+                            "bounds: block %d: %s %d is not proved inside its span%s"
+                        ):format(at, name, id, cited ~= 0 and (" by compare " .. cited) or ", and cites nothing"),
+                        0
+                    )
+                end
+            end
+            id = g.nexts[id]
+        end
+    end
+end

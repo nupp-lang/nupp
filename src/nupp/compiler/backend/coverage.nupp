@@ -1,0 +1,41 @@
+--[[
+Which operation families (nupp.compiler.backend.family) a backend selects, and
+which it leaves to handler calls: an instruction whose operations it can't
+select runs its handler, written in portable code, and compiled code goes on
+after it. A new processor needs only what a handler call itself is made of.
+]]
+module nupp.compiler.backend.coverage
+
+const {type Backend} = require("nupp.compiler.backend.backend")
+const family = require("nupp.compiler.backend.family")
+const ir = require("nupp.compiler.backend.ir")
+
+--- What a record's `select` holds for a family it leaves to handler calls.
+export function handlerCall(_: any, _: any): nil
+    error("an operation of a family left to handler calls was selected", 0)
+end
+
+--- The families `backend` neither selects nor leaves to handler calls.
+export function missing(backend: Backend): {string}
+    local out: {string} = {}
+    for id, name in ipairs(family.names) do
+        if backend.select[id] == nil then
+            out[#out + 1] = name
+        end
+    end
+
+    return out
+end
+
+--- The name of a family `f` has an operation of and `backend` leaves to handler
+--- calls, or nil when `backend` can select all of `f`.
+export function left(backend: Backend, f: ir.Function): string?
+    for _, op in ipairs(f.op) do
+        local id = family.of[op]
+        if backend.select[id] == handlerCall then
+            return family.names[id]
+        end
+    end
+
+    return nil
+end

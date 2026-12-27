@@ -10,6 +10,7 @@ has to refuse the builds that do reach it, and say how.
 ]]
 module nupp.core.builtinclosure
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local builtins = require("nupp.compiler.project.builtins")
 
 --- The diagnostic code of a build that reaches a builtin it is built without.
@@ -165,26 +166,27 @@ local function refusal(name: string, found: {Step}, headline: string, help: stri
         width = math.max(width, #(step.display .. ":" .. tostring(step.line)))
     end
     local lines = {headline}
-    local related: {any} = {}
+    local related: {diagnosticMod.Related} = {}
     for _, step in ipairs(found) do
         local place = step.display .. ":" .. tostring(step.line)
         lines[#lines + 1] = "  " .. place .. string.rep(" ", width - #place + 2) .. step.text
         related[
             #related + 1
-        ] = {filename = step.file, offset = step.offset, length = step.length, message = "reaches " .. step.reaches,}
+        ] = diagnosticMod.Related(
+            span = diagnosticMod.Span(file = step.file, offset = step.offset, length = step.length),
+            message = "reaches " .. step.reaches
+        )
     end
     local last = found[#found]
 
-    return {
-        code = CODE,
-        builtin = name,
-        msg = table.concat(lines, "\n"),
-        filename = last and last.file or nil,
-        offset = last and last.offset or nil,
-        length = last and last.length or nil,
-        related = related,
-        help = help,
-    }
+    return diagnosticMod.at(
+        last and last.file or nil,
+        last and last.offset or 0,
+        last and last.length or 0,
+        CODE,
+        table.concat(lines, "\n"),
+        {related = related, help = help}
+    )
 end
 
 --- Which registered builtins `modules` carry, and the refusals for those the
@@ -247,6 +249,8 @@ end
 --- nearest name it does, as messages.
 export function unknown(names: {string}): {string}
     local known = builtins.names()
+    known[#known + 1] = builtins.COMPILER
+    table.sort(known)
     local present: {[string]: boolean} = {}
     for _, name in ipairs(known) do
         present[name] = true

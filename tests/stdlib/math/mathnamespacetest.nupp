@@ -15,7 +15,7 @@ local function compile(source: any)
     local parsed = parser.parse(source, "math-namespace.nupp")
     test.eq(#parsed.errors, 0)
     for _, diagnostic in ipairs(check.check(parsed, "math-namespace.nupp", env)) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return parsed, function()

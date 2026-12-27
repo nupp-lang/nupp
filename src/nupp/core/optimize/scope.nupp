@@ -1,0 +1,255 @@
+module nupp.core.optimize.scope
+
+--[[
+A graph's blocks are closed: each reads only what it holds, and what another
+defines is carried to it by its parameters. A pass that shares a value between
+blocks, or moves one, works on an open graph instead, where a block may read
+any value whose definition dominates it. `open` replaces the parameters that
+only carry one value by that value, and `close` carries again what each block
+reads, which is no more than what is still needed there.
+
+A constant is never carried. Each block that reads one has its own, so it holds
+no register between them.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+-- The operations that give the same value wherever they stand, from
+-- immediates or from another such value.
+const CONSTANTS: {
+    [string]: boolean
+} = {NativeConstant = true, NativeBoolean = true, CodeAddress = true, NativeLayout = true}
+const CONVERSIONS: {[string]: boolean} = {NativeFloatFromBits = true, NativeWordCast = true}
+
+--- Whether value `id` is a constant, which `close` makes where it is read.
+export function isConstant(g: Graph, id: integer): boolean
+    local definition = g.definitions[id]
+    if definition == 0 then
+        return false
+    end
+    local name = g.operations[definition]
+
+    return CONSTANTS[name] == true
+        or CONVERSIONS[name] == true and isConstant(g, flat.argument(g, definition, 1) as integer)
+end
+
+--- Calls `change` with each value instruction `id` reads, and has it read what
+--- that answers.
+export function rewriteOperands(g: Graph, id: integer, change: function(integer): integer): nil
+    local operation = flat.operationNamed(g.operations[id])
+    for index = 1, g.argumentCounts[id] do
+        if flat.isValueClass(flat.operandClass(operation, index)) then
+            flat.setArgument(g, id, index, change(flat.argument(g, id, index) as integer))
+        end
+    end
+end
+
+--- `rewriteOperands` for what block `at`'s terminator reads and what its edges
+--- carry.
+export function rewriteEnd(g: Graph, at: integer, change: function(integer): integer): nil
+    for place = g.terminatorStarts[at], g.terminatorStarts[at] + g.terminatorCounts[at] - 1 do
+        g.arguments[place] = change(g.arguments[place] as integer)
+    end
+    for index = 1, g.edgeCounts[at] do
+        local edge = flat.edgeOf(g, at, index)
+        for place = 1, g.carriedCounts[edge] do
+            flat.setCarried(g, edge, place, change(flat.carriedOf(g, edge, place)))
+        end
+    end
+end
+
+--- Has every reached block read `known[id]` in place of each value `id` that
+--- has one, and drops the parameters so replaced.
+export function replace(g: Graph, flow: Flow, known: {[integer]: integer}): nil
+    local function resolved(id: integer): integer
+        return known[id] or id
+    end
+
+    for _, at in ipairs(flow.order) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            rewriteOperands(g, id, resolved)
+            id = g.nexts[id]
+        end
+        rewriteEnd(g, at, resolved)
+    end
+    for _, at in ipairs(flow.order) do
+        for index = g.parameterCounts[at], 1, -1 do
+            if known[flat.parameterOf(g, at, index)] ~= nil then
+                flat.dropParameter(g, at, index)
+                for _, edge in ipairs(flow.edges[at]) do
+                    flat.dropCarried(g, edge, index)
+                end
+            end
+        end
+    end
+end
+
+--- Empties the blocks nothing reaches, so that every edge left is one control
+--- may take.
+export function dropUnreached(g: Graph, flow: Flow): nil
+    for at = 1, #g.heads do
+        if flow.places[at] == 0 then
+            flat.empty(g, at)
+        end
+    end
+end
+
+-- The one value each parameter always carries, itself where it is any of
+-- several. Each round works them out afresh from the last, so what a loop
+-- passes around to itself is seen through.
+local function carriedValues(g: Graph, flow: Flow): {[integer]: integer}
+    local known: {[integer]: integer} = {}
+    local settled = false
+    while not settled do
+        settled = true
+        for _, at in ipairs(flow.order) do
+            for index = 1, g.parameterCounts[at] do
+                local id = flat.parameterOf(g, at, index)
+                local carried: integer? = nil
+                if flow.resumed[at] then
+                    carried = id
+                end
+                for _, edge in ipairs(flow.resumed[at] and {} or flow.edges[at]) do
+                    local passed = flat.carriedOf(g, edge, index)
+                    local value = passed
+                    local unknown = false
+                    if passed > g.parameterCount and g.definitions[passed] == 0 then
+                        value, unknown = known[passed] or 0, known[passed] == nil
+                    end
+                    if not unknown and carried == nil then
+                        carried = value
+                    elseif not unknown and carried ~= value then
+                        carried = id
+                    end
+                end
+                if known[id] ~= carried then
+                    known[id], settled = carried as integer, false
+                end
+            end
+        end
+    end
+    for _, at in ipairs(flow.order) do
+        for index = 1, g.parameterCounts[at] do
+            local id = flat.parameterOf(g, at, index)
+            if known[id] == id then
+                known[id] = nil
+            end
+        end
+    end
+
+    return known
+end
+
+--- Opens `g`, whose flow is `flow`.
+export function open(g: Graph, flow: Flow): nil
+    dropUnreached(g, flow)
+    replace(g, flow, carriedValues(g, flow))
+end
+
+-- What closing a graph works out: by block, the values it reads that others
+-- define, in the order found, and what each is there.
+local type Closing = {
+    wanted: {{integer}},
+    named: {{[integer]: integer}}
+}
+
+-- Notes that block `at` reads value `id`, and so does each block between it
+-- and the value's definition.
+local function want(g: Graph, flow: Flow, closing: Closing, at: integer, id: integer): nil
+    if id <= g.parameterCount or g.homes[id] == at or isConstant(g, id) then
+        return
+    end
+    local work: {integer} = {at}
+    while #work > 0 do
+        local block = table.remove(work) as integer
+        if g.homes[id] ~= block and closing.named[block][id] == nil then
+            if flow.resumed[block] or #flow.sources[block] == 0 then
+                error(("scope: block %d reads value %d, which does not reach it"):format(block, id), 0)
+            end
+            closing.named[block][id] = 0
+            closing.wanted[block][#closing.wanted[block] + 1] = id
+            for _, from in ipairs(flow.sources[block]) do
+                work[#work + 1] = from
+            end
+        end
+    end
+end
+
+-- A copy of constant `id` in block `at`, ahead of instruction `before`, or
+-- last for 0.
+local function copied(g: Graph, closing: Closing, at: integer, before: integer, id: integer): integer
+    local held = closing.named[at][id]
+    if held ~= nil then
+        return held as integer
+    end
+    local definition = g.definitions[id]
+    local operand = flat.argument(g, definition, 1)
+    local name, kind, position = g.operations[definition], g.kinds[id], g.positions[definition]
+    if CONVERSIONS[name] and g.homes[operand as integer] ~= at then
+        operand = copied(g, closing, at, before, operand as integer)
+    end
+    local made = before == 0 and flat.append(g, at, name, kind, position, operand)
+        or flat.insert(g, before, name, kind, position, operand)
+    closing.named[at][id] = g.results[made]
+
+    return g.results[made]
+end
+
+--- Closes `g` again: carries to each block, along every way to it, what it
+--- reads and does not define. `flow` is its flow as it stands.
+--- @raises string when a block reads what does not dominate it
+export function close(g: Graph, flow: Flow): nil
+    local closing: Closing = {wanted = {}, named = {}}
+    for at = 1, #g.heads do
+        closing.wanted[at], closing.named[at] = {}, {}
+    end
+    for _, at in ipairs(flow.order) do
+        local function note(id: integer): integer
+            want(g, flow, closing, at, id)
+
+            return id
+        end
+
+        local id = g.heads[at]
+        while id ~= 0 do
+            rewriteOperands(g, id, note)
+            id = g.nexts[id]
+        end
+        rewriteEnd(g, at, note)
+    end
+    for _, at in ipairs(flow.order) do
+        for _, id in ipairs(closing.wanted[at]) do
+            closing.named[at][id] = flat.parameter(g, at, g.kinds[id])
+        end
+    end
+    for _, at in ipairs(flow.order) do
+        local before: integer = 0
+
+        local function named(id: integer): integer
+            if id <= g.parameterCount or g.homes[id] == at then
+                return id
+            elseif isConstant(g, id) then
+                return copied(g, closing, at, before, id)
+            end
+
+            return closing.named[at][id] as integer
+        end
+
+        before = g.heads[at]
+        while before ~= 0 do
+            local id = before
+            rewriteOperands(g, id, named)
+            before = g.nexts[id]
+        end
+        rewriteEnd(g, at, named)
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            for _, id in ipairs(closing.wanted[g.targets[edge]]) do
+                flat.carry(g, edge, named(id))
+            end
+        end
+    end
+end

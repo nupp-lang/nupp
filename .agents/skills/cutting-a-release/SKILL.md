@@ -89,10 +89,11 @@ accepting seed before compiler sources adopt the feature it accepts.
 
 To move the pins:
 
-1. Push a branch that builds the seed: the release workflow's per-host jobs
-   run the three-stage fixpoint, package `nupp-core-seed-HOST-REVISION.tar.gz`
-   and upload it as a run artifact once a cold bootstrap from the archive
-   reproduces stage three.
+1. Run the release workflow by hand on the commit's branch. It has a job for
+   each host in `STAGE0_CORE_HOSTS`; `-f packages=false` runs only the two
+   ARM64 ones. Each runs the three-stage fixpoint, packages
+   `nupp-core-seed-HOST-REVISION.tar.gz` and uploads it as a run artifact once
+   a cold bootstrap from the archive reproduces stage three.
 2. Download each host's archive from the run, write its `.sha256` file, and
    publish them as a pre-release named `vX.Y.Z-core-seed.N` with
    `gh release create --prerelease`.

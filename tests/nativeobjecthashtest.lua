@@ -20,7 +20,7 @@ local function checkedScope(moduleName, path, source)
     local errors = {}
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
         if diagnostic.severity == "error" then
-            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.msg
+            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.message
         end
     end
     assert(parsed.declaredModuleName == moduleName, "checked leaf module identity")

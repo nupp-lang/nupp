@@ -415,6 +415,23 @@ export function install(c: state.Checker): state.StatHandlers
             end
             return
 
+        elseif written == "nogc" then
+            if valid and targetBody then
+                (targetBody as any).declaredNoGc = true
+                local name = field(view, target, "name")
+                if name and targetKind == "funcStmt" then
+                    local _, member = c.funcOwner(name)
+                    name = member or name
+                end
+                local token = name and syntaxview.firstToken(view, name)
+                local text = token and token.text
+                c.nogc.hold(targetBody, name, text and ("`%s`"):format(text) or "this function")
+            end
+            if decorated then
+                c.checkStat(decorated)
+            end
+            return
+
         elseif written == "inline" then
             if valid and targetBody then
                 (targetBody as any).declaredInline = true

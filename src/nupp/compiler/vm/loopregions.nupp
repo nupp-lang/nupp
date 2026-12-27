@@ -1,0 +1,145 @@
+module nupp.compiler.vm.loopregions
+
+--[[
+Regions around the loops that build typed objects in frame storage
+(specs/todo/compiler/nogc.md#allocation-in-a-loop). A frame object lives until
+its function returns, so a loop that builds one a pass would fill the stack. In
+place of that, each loop around the object gets a region: every edge into the
+loop opens it, every edge back to its header closes it, and the object is a
+region object. A pass then starts where the first one did, and leaving the loop,
+by whatever way, needs nothing: an enclosing loop's close or the function's
+return frees what the last pass built.
+
+An object is dead at the end of the pass that built it unless a parameter of the
+loop's header holds it: a graph's values are used only where their definition
+dominates, and no way back to the header passes the object's definition again
+before the header does.
+]]
+
+local {flow} = require("nupp.compiler.pe.graphcommon")
+
+--- What an edge does to a loop's region: opens region `region`, 0 the first, or
+--- closes it.
+export record Crossing
+    opens: boolean
+    region: integer
+end
+
+--- The regions of a graph: how many, and what each edge of the graph does to one,
+--- by the edge itself.
+export record Regions
+    count: integer
+    edges: {[any]: Crossing}
+end
+
+-- A loop: its header and the blocks that reach an edge back to it.
+local record Loop
+    header: integer
+    body: {[integer]: boolean}
+end
+
+-- Whether block `over` dominates block `block` in `cfg` (graphcommon.flow).
+local function dominates(cfg: any, over: integer, block: integer): boolean
+    while block ~= over and block ~= 1 do
+        block = cfg.idom[block]
+    end
+
+    return block == over
+end
+
+-- The loops of `cfg`, or nil when a cycle has no header that dominates it.
+local function loopsOf(cfg: any): {Loop}?
+    local position: {[integer]: integer} = {}
+    for at, block in ipairs(cfg.rpo) do
+        position[block] = at
+    end
+    local loops: {Loop} = {}
+    for _, header in ipairs(cfg.rpo) do
+        local work: {integer} = {}
+        for _, from in ipairs(cfg.incoming[header] or {}) do
+            if position[from.from] >= position[header] then
+                if not dominates(cfg, header, from.from) then
+                    return nil
+                end
+                work[#work + 1] = from.from
+            end
+        end
+        if #work > 0 then
+            local body: {[integer]: boolean} = {[header] = true}
+            while #work > 0 do
+                local at = table.remove(work) as integer
+                if not body[at] then
+                    body[at] = true
+                    for _, from in ipairs(cfg.incoming[at] or {}) do
+                        work[#work + 1] = from.from
+                    end
+                end
+            end
+            loops[#loops + 1] = Loop(header = header, body = body)
+        end
+    end
+
+    return loops
+end
+
+-- Where an object built in a block of graph `g` is placed: `outside` any loop, in
+-- `inside` regions the loops around it take, or `kept` past a pass.
+local type Placing = "outside" | "inside" | "kept"
+
+--- Places the objects of graph `g` that frame storage would hold, `built` naming
+--- each one's block and the values that hold it, and answers where each goes and
+--- the regions that takes.
+export function plan(g: any, built: {{
+    block: integer,
+    held: {[integer]: boolean}
+}}): ({Placing}, Regions)
+    local placed: {Placing} = {}
+    local regions = Regions(count = 0, edges = {})
+    if #built == 0 then
+        return placed, regions
+    end
+    local cfg = flow(g)
+    local loops = loopsOf(cfg)
+    if loops == nil then
+        for index in ipairs(built) do
+            placed[index] = "kept"
+        end
+
+        return placed, regions
+    end
+    local taken: {[Loop]: boolean} = {}
+    for index, object in ipairs(built) do
+        local around: {Loop} = {}
+        local kept = false
+        for _, loop in ipairs(loops) do
+            if loop.body[object.block] then
+                around[#around + 1] = loop
+                -- No edge enters the first block to open a region at.
+                kept = kept or loop.header == 1
+                for _, param in ipairs(g.blocks[loop.header].params) do
+                    kept = kept or object.held[param] == true
+                end
+            end
+        end
+        if kept then
+            placed[index] = "kept"
+        elseif #around == 0 then
+            placed[index] = "outside"
+        else
+            placed[index] = "inside"
+            for _, loop in ipairs(around) do
+                taken[loop] = true
+            end
+        end
+    end
+    for _, loop in ipairs(loops) do
+        if taken[loop] then
+            for _, from in ipairs(cfg.incoming[loop.header]) do
+                regions.edges[from.edge] = Crossing(opens = not loop.body[from.from], region = regions.count)
+            end
+            regions.count += 1
+        end
+    end
+
+    return placed, regions
+end

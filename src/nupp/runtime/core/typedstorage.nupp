@@ -8,8 +8,8 @@ that allocates:
 
 | Class | Storage | Freed | Its references |
 | --- | --- | --- | --- |
-| Frame | The values data stack (frames.DataStacks) | When the frame returns (`frames.dataMark`) | Traced with the stack |
-| Region | The values data stack, above the start `openRegion` takes | At `closeRegion`, all at once | Traced with the stack |
+| Frame | The frame's own values data stack (frames.DataStacks) | When the frame returns (`frames.dataMark`) | Traced with the stack |
+| Region | The same stack, above the start `openRegion` takes | At `closeRegion`, all at once | Traced with the stack |
 | Owned | A host block of its own | At `releaseOwned`, its cleanup | None: owned storage holds raw words |
 | Collected | Today's heap, as a cell | By the collector | Its first words, the cell's |
 
@@ -28,15 +28,25 @@ it validates as root candidates. Its raw words are such candidates too, so one
 can keep an object alive, never free one. An owned object is untraced, so it
 holds raw words alone.
 
+A result object is one of these, wherever the call that made the running frame
+asked for its result: a frame or region object on that caller's own stack,
+which the running frame's return leaves alone, or a collected object.
+
 Frame and region storage come from one stack, and each class frees only its
 own. A region's close pops the stack back to its start unless the frame that
 opened it allocated a frame object while it was open, which lives until that
 frame returns: the close then pops only what lies above the last such object,
 and the region objects below it, whose references it clears so they keep
 nothing alive, are given back when the frame returns. Every reservation inside
-an open region is the opening frame's own typed object, since a callee's
-reservations are popped at its return before the region can close; a word the
-close cannot read as one stops it popping anything above that word.
+an open region is the opening frame's own typed object or data array
+(nupp.runtime.core.dataarrayaccess), since a callee's reservations are popped at
+its return before the region can close. One block makes and reads a data array, so
+it is done with by the close, which frees it as a region object. A word the close
+cannot read as either stops it popping anything above that word.
+
+A region's start is a depth, not an address: it is kept in an integer register,
+which a checkpoint saves as the number it is and may restore onto a stack
+somewhere else.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -48,6 +58,7 @@ const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
 const guestscope = require("nupp.runtime.core.guestscope")
 const tables = require("nupp.runtime.core.coretables")
+const dataarrayaccess = require("nupp.runtime.core.dataarrayaccess")
 
 cdef function calloc(count: uint64, size: uint64): voidptr
 cdef function free(borrows block: voidptr)
@@ -68,6 +79,7 @@ const REFS_SHIFT: uint64 = 8ULL
 const RAWS_SHIFT: uint64 = 16ULL
 const CLASS_SHIFT: uint64 = 24ULL
 const COUNT_MASK: uint64 = 0xffULL
+const KIND_MASK: uint64 = 0xffULL
 const WORD_BYTES: uint64 = 8ULL
 
 --- The layout word of a `class` object of `refs` reference and `raws` raw
@@ -109,25 +121,25 @@ export function reservedBytes(words: uint64): uint64
     return (objectBytes(words) + 15ULL) & 0xfffffffffffffff0ULL
 end
 
--- The values stack of `state` (frames.DataStack), or 0 for a state without
--- data stacks.
+-- The running frame's own values stack in `state` (frames.DataStack), or 0 for
+-- a state without data stacks.
 local function valuesStack(state: voidptr): uint64
     local data = native.load64(state, native.fieldOffset<frames.State>("data"))
     if data == 0ULL then
         return 0ULL
     end
 
-    return data + stacks.VALUES * native.sizeOf<frames.DataStack>()
+    return data + frames.markedOwn(frames.activeMark(state)) * native.sizeOf<frames.DataStack>()
 end
 
 local function cursorOf(stack: uint64): uint64
     return native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("cursor"))
 end
 
--- A `class` object of `refs` and `raws` words on the values stack of
+-- A `class` object of `refs` and `raws` words on values stack `which` of
 -- `state`; 0 when it has no room.
-local function stacked(state: voidptr, class: uint64, refs: uint64, raws: uint64): uint64
-    local address = stacks.reserveData(state, stacks.VALUES, objectBytes(refs + raws))
+local function stacked(state: voidptr, which: uint64, class: uint64, refs: uint64, raws: uint64): uint64
+    local address = stacks.reserveData(state, which, objectBytes(refs + raws))
     if address == 0ULL then
         return 0ULL
     end
@@ -144,25 +156,25 @@ end
 --- on the values stack of `state`, freed when the running frame returns; 0
 --- when the stack has no room.
 export function frameObjectIn(state: voidptr, refs: uint64, raws: uint64): uint64
-    return stacked(state, CLASS_FRAME, refs, raws)
+    return stacked(state, frames.markedOwn(frames.activeMark(state)), CLASS_FRAME, refs, raws)
 end
 
 --- A region object on the values stack of `state`, freed when the region
 --- open around it closes; 0 when the stack has no room.
 export function regionObjectIn(state: voidptr, refs: uint64, raws: uint64): uint64
-    return stacked(state, CLASS_REGION, refs, raws)
+    return stacked(state, frames.markedOwn(frames.activeMark(state)), CLASS_REGION, refs, raws)
 end
 
---- Opens a region on the values stack of `state`: its start, which its
---- close is given; 0 for a state without data stacks or a stack not yet
---- mapped, whose region starts at the base it is mapped at.
+--- Opens a region on the values stack of `state`: its start, the stack's depth in
+--- bytes, which its close is given; 0 for a state without data stacks or a stack
+--- not yet mapped.
 export function openRegionIn(state: voidptr): uint64
     local stack = valuesStack(state)
     if stack == 0ULL then
         return 0ULL
     end
 
-    return cursorOf(stack)
+    return cursorOf(stack) - native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
 end
 
 --- Closes the region that opened at `start` on the values stack of `state`,
@@ -176,18 +188,13 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
     end
     local cursor = cursorOf(stack)
     local base = native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
-    -- A region opened before the stack's first reservation mapped it starts
-    -- at its base.
-    if start == 0ULL then
-        start = base
-    end
-    if start < base or start > cursor then
+    if start > cursor - base then
         return 0ULL
     end
     -- The end of the last frame object, or of the first word that is no
     -- object of this frame's, above which the close pops.
-    local keep = start
-    local at = start
+    local keep = base + start
+    local at = base + start
     while at < cursor do
         local word = native.load64(native.pointer(at), 0)
         local class = classOf(word)
@@ -207,13 +214,54 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
             at = at + reservedBytes(native.load64(native.pointer(at), STORE_WORDS) & values.PAYLOAD)
             keep = at
         else
-            keep = cursor
-            at = cursor
+            local words = dataarrayaccess.lengthIn(word)
+            if words ~= 0ULL then
+                at = at + dataarrayaccess.reserved(words)
+            else
+                keep = cursor
+                at = cursor
+            end
         end
     end
     frames.popStack(native.pointer(stack), keep)
 
     return 1ULL
+end
+
+--- The bytes of the object or data array at `at`, on a values stack whose cursor
+--- is `top`, and at most what the stack holds; 8 for a word that opens neither.
+export function extentAt(at: uint64, top: uint64): uint64
+    local word = native.load64(native.pointer(at), 0)
+    local class = classOf(word)
+    local bytes = WORD_BYTES
+    if word & KIND_MASK == heap.KIND_FREED then
+        if class == CLASS_STORE then
+            bytes = reservedBytes(native.load64(native.pointer(at), STORE_WORDS) & values.PAYLOAD)
+        elseif class ~= 0ULL then
+            bytes = reservedBytes(refsOf(word) + rawsOf(word))
+        else
+            local length = dataarrayaccess.lengthIn(word)
+            if length ~= 0ULL then
+                bytes = dataarrayaccess.reserved(length)
+            end
+        end
+    end
+    if bytes > top - at then
+        return top - at
+    end
+
+    return bytes
+end
+
+--- The words of the frame or region object at `at` before its raw ones, or 0 for
+--- anything else.
+export function firstRaw(at: uint64): uint64
+    local word = native.load64(native.pointer(at), 0)
+    if word & KIND_MASK ~= heap.KIND_FREED or classOf(word) ~= CLASS_FRAME and classOf(word) ~= CLASS_REGION then
+        return 0ULL
+    end
+
+    return heap.HEADER_BYTES // WORD_BYTES + refsOf(word)
 end
 
 --- A frame object on the values stack of the task `ctx` runs.
@@ -234,6 +282,17 @@ end
 --- Closes the region that opened at `start` for the task `ctx` runs.
 export function closeRegion(ctx: voidptr, start: uint64): uint64
     return closeRegionIn(stateOf(ctx), start)
+end
+
+--- Stores `value` in reference word `word` of `object`, a collected object or a
+--- result, which may be on a values stack: only a collected one takes the barrier.
+export function storeReference(ctx: voidptr, object: uint64, word: uint64, value: uint64): nil
+    local address = object & values.PAYLOAD
+    if native.word(native.load8(native.pointer(address), 0)) & KIND_MASK == heap.KIND_CELL then
+        guestscope.store(ctx, address, word, value)
+        return
+    end
+    native.store64(native.pointer(address), native.index(heap.HEADER_BYTES + word * WORD_BYTES), value)
 end
 
 --- An owned object of `raws` raw words, each zero, in a host block of its
@@ -276,4 +335,20 @@ export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint6
 
         return values.TAG_OBJ | native.address(o as voidptr)
     end
+end
+
+--- An object of `refs` reference and `raws` raw words where the running frame's
+--- result goes (`frames.markedStorage`): a frame or region object of its caller's,
+--- or a collected one. 0 when a stack has no room.
+export function resultObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    local state = stateOf(ctx)
+    local mark = frames.activeMark(state)
+    local storage = frames.markedStorage(mark)
+    if storage == frames.RESULT_FRAME then
+        return stacked(state, frames.markedStorageStack(mark), CLASS_FRAME, refs, raws)
+    elseif storage == frames.RESULT_REGION then
+        return stacked(state, frames.markedStorageStack(mark), CLASS_REGION, refs, raws)
+    end
+
+    return collectedObject(ctx, refs, raws)
 end

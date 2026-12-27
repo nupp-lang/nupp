@@ -15,6 +15,11 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
+    inputs:
+      packages:
+        description: Build the compiler packages and their hosts' seeds, not only the ARM64 seeds
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -25,6 +30,7 @@ jobs:
   # sidecars together on the host where they run.
   build:
     name: ${{ matrix.name }}
+    if: github.event_name == 'push' || inputs.packages
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +62,13 @@ jobs:
       - name: Verify the native fixpoint and package the seed
         shell: bash
         run: ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds"
+
+      - name: Upload the verified core seed
+        uses: actions/upload-artifact@v4
+        with:
+          name: nupp-core-seed-${{ matrix.platform }}
+          path: release/seeds/nupp-core-seed-*.tar.gz
+          if-no-files-found: error
 
       - name: Select macOS release signing
         id: macos-signing
@@ -210,13 +223,6 @@ jobs:
           path: release/${{ matrix.artifact }}.tar.gz
           if-no-files-found: error
 
-      - name: Upload the verified core seed
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-${{ matrix.platform }}
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-
       - name: Notarize the macOS distribution
         if: steps.macos-signing.outputs.enabled == 'true'
         env:
@@ -240,10 +246,49 @@ jobs:
             spctl --assess --type execute --verbose=2 "$runtime"
           done
 
+  # The hosts that bootstrap from a core seed of their own and have no compiler
+  # package.
+  seeds:
+    name: ${{ matrix.name }} seed
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+            platform: aarch64-unknown-linux-gnu
+          - name: Windows arm64
+            os: windows-11-arm
+            platform: aarch64-pc-windows-gnullvm
+    runs-on: ${{ matrix.os }}
+    # Four builds: the compiler and the fixpoint's three stages, then a cold
+    # bootstrap from the archive.
+    timeout-minutes: 180
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Require a native core seed
+        shell: bash
+        run: test "$(sh scripts/stage0-runtime)" = core
+
+      - uses: ./.github/actions/prepare
+
+      - name: Verify the native fixpoint and package the seed
+        shell: bash
+        run: ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds"
+
+      - name: Upload the verified core seed
+        uses: actions/upload-artifact@v4
+        with:
+          name: nupp-core-seed-${{ matrix.platform }}
+          path: release/seeds/nupp-core-seed-*.tar.gz
+          if-no-files-found: error
+
   release:
     name: Add binaries to the release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, seeds]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -49,7 +49,7 @@ local function checkAndKeep(root: any, records: any, names: any): any
     for _, name in ipairs(names) do
         local result = inc.checkFile(root .. "/src/" .. name .. ".nupp")
         for _, diagnostic in ipairs(result.diags) do
-            assert(diagnostic.severity ~= "error", name .. ": " .. tostring(diagnostic.msg))
+            assert(diagnostic.severity ~= "error", name .. ": " .. tostring(diagnostic.message))
         end
     end
     edges.keepChecked(records, inc, {})

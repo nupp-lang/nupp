@@ -17,7 +17,7 @@ local function run(lines)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local diags = check.check(result, "test.nupp", env, check.library("nativetablestest"))
-    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].msg) or ""))
+    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
 
     return program.run(result, "native_tables_test", "test.nupp")
 end

@@ -12,6 +12,8 @@ it. What a live slot's kind makes of it:
 | Kind | Root | Walk |
 | --- | --- | --- |
 | `ref.gc`, `box` | The collected object it holds | `trace`: marked, and its references with it |
+| `ref.result` | The object it holds, wherever the call asked for it | `trace`: marked when it is collected, and scanned with its stack when it is not |
+| `ref.param` | The object a caller lent, wherever it is | `trace`, as a result's |
 | `ref.frame`, `ref.region` | The reference words of the object it holds | `scan`: each is a root, the object itself never collected |
 | `ref.owned` | None: owned storage holds raw words alone | `skip` |
 
@@ -39,7 +41,15 @@ export type Root = {
 
 const WALKS: {
     [string]: string
-} = {["ref.gc"] = TRACE, box = TRACE, ["ref.frame"] = SCAN, ["ref.region"] = SCAN, ["ref.owned"] = SKIP}
+} = {
+    ["ref.gc"] = TRACE,
+    box = TRACE,
+    ["ref.frame"] = SCAN,
+    ["ref.region"] = SCAN,
+    ["ref.owned"] = SKIP,
+    ["ref.result"] = TRACE,
+    ["ref.param"] = TRACE
+}
 
 --- How a collection walks a live slot of kind `kind`.
 --- @raises string when `kind` is not a traced kind

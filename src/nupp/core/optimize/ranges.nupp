@@ -1,0 +1,277 @@
+module nupp.core.optimize.ranges
+
+--[[
+Range-check elimination: a branch whose way a compare ahead of it decides goes
+that way.
+
+A span's bounds check compares an index with the span's count, as words, so
+that an index below zero is past every count. It is known to pass where the
+same check passed on every way here, or where a loop compares its counter with
+the count of the same span and the counter starts at zero or more and goes up
+by one. A span's count never changes, which the bytecode verifier relies on
+too, so it doesn't matter which load of it each compare reads.
+
+Each access the check guarded cites the compare that proves it, and
+nupp.core.optimize.boundscheck proves it again from the finished graph. A check
+that no compare proves stays, so a bad index still panics where it did.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const scope = require("nupp.core.optimize.scope")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+-- The bytes from a span's address to its count and to its first element, and
+-- those of an element (nupp.runtime.typed.handlers.element).
+const SPAN_COUNT = 32
+const SPAN_ELEMENTS = 40
+const ELEMENT_BYTES = 8
+
+-- The instruction that gives value `id`, where it is operation `name`, or 0.
+local function made(g: Graph, id: integer, name: string): integer
+    local definition = g.definitions[id]
+
+    return definition ~= 0 and g.operations[definition] == name and definition or 0
+end
+
+-- `id` without the casts between the two kinds of a 64-bit word.
+local function word(g: Graph, id: integer): integer
+    local cast = made(g, id, "NativeWordCast")
+    while cast ~= 0 do
+        id = flat.argument(g, cast, 1) as integer
+        cast = made(g, id, "NativeWordCast")
+    end
+
+    return id
+end
+
+-- The integer `id` always is, or nil.
+local function known(g: Graph, id: integer): integer?
+    local definition = made(g, word(g, id), "NativeConstant")
+    local value = definition ~= 0 and flat.argument(g, definition, 1) or nil
+
+    return math.type(value) == "integer" and value as integer or nil
+end
+
+-- What `id` is `amount` more than or times, through operation `name`, or 0.
+local function apart(g: Graph, id: integer, name: string, amount: integer): integer
+    local definition = made(g, word(g, id), name)
+    if definition == 0 then
+        return 0
+    end
+    local left, right = flat.argument(g, definition, 1) as integer, flat.argument(g, definition, 2) as integer
+    if known(g, right) == amount then
+        return word(g, left)
+    elseif known(g, left) == amount then
+        return word(g, right)
+    end
+
+    return 0
+end
+
+-- The span whose count `id` is, or 0.
+local function countedSpan(g: Graph, id: integer): integer
+    local load = made(g, word(g, id), "NativeLoad")
+    if load == 0
+        or flat.argument(g, load, 3) ~= ELEMENT_BYTES
+        or known(g, flat.argument(g, load, 2) as integer) ~= SPAN_COUNT
+    then
+        return 0
+    end
+
+    return flat.argument(g, load, 1) as integer
+end
+
+-- What a compare says where it holds or where it does not: `less` is below
+-- `more`, as words or as signed integers.
+local type Order = {
+    less: integer,
+    more: integer,
+    unsigned: boolean
+}
+
+-- What compare `id` orders where it `holds`, or nil when it says no strict
+-- order.
+local function orderOf(g: Graph, id: integer, holds: boolean): Order?
+    if g.operations[id] ~= "NativeICmp" then
+        return nil
+    end
+    local left, right = flat.argument(g, id, 1) as integer, flat.argument(g, id, 2) as integer
+    local op = flat.argument(g, id, 3) as string
+    local kind = g.kinds[left]
+    if kind ~= "int64" and kind ~= "uint64" then
+        return nil
+    end
+    local straight = op == (holds and "<" or ">=")
+    if not straight and op ~= (holds and ">" or "<=") then
+        return nil
+    end
+
+    return {
+        less = word(g, straight and left or right),
+        more = word(g, straight and right or left),
+        unsigned = kind == "uint64"
+    }
+end
+
+-- Calls `visit` with each compare that decided a way to block `at`, and whether
+-- it held, from the closest out, until `visit` answers true. Answers whether it
+-- did.
+local function eachDecided(g: Graph, flow: Flow, at: integer, visit: function(integer, boolean): boolean): boolean
+    while at ~= 0 do
+        local sources = flow.sources[at]
+        if #sources == 1 and not flow.resumed[at] and g.terminators[sources[1]] == "branch" then
+            local from = sources[1]
+            local condition = g.definitions[g.arguments[g.terminatorStarts[from]] as integer]
+            local first, second = g.targets[flat.edgeOf(g, from, 1)], g.targets[flat.edgeOf(g, from, 2)]
+            if condition ~= 0 and first ~= second and visit(condition, first == at) then
+                return true
+            end
+        end
+        at = flow.dominators[at]
+    end
+
+    return false
+end
+
+-- Whether `id` is never below zero: a constant, or a loop's counter that starts
+-- at one and goes up by one from where a signed compare put it below something,
+-- so that it doesn't wrap.
+local function neverNegative(g: Graph, flow: Flow, id: integer): boolean
+    local always = known(g, id)
+    if always ~= nil then
+        return (always as integer) >= 0
+    end
+    local home = g.homes[id]
+    if g.definitions[id] ~= 0 or home < 1 or flow.resumed[home] or #flow.edges[home] == 0 then
+        return false
+    end
+    local place: integer = 0
+    for index = 1, g.parameterCounts[home] do
+        if flat.parameterOf(g, home, index) == id then
+            place = index
+        end
+    end
+    for index, edge in ipairs(flow.edges[home]) do
+        local carried = word(g, flat.carriedOf(g, edge, place))
+        local start = known(g, carried)
+        local steps = apart(g, carried, "IAdd", 1) == id
+            and eachDecided(g, flow, flow.sources[home][index], function(compare: integer, held: boolean): boolean
+            local order = orderOf(g, compare, held)
+
+            return order ~= nil and order.less == id and not order.unsigned
+        end)
+        if carried ~= id and not steps and (start == nil or (start as integer) < 0) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- A bounds check: the index and the span it holds it to.
+local type Check = {
+    index: integer,
+    span: integer
+}
+
+-- What compare `id` checks, where it holds for an index outside the span.
+local function checkOf(g: Graph, id: integer): Check?
+    local order = orderOf(g, id, false)
+    if order == nil or not order.unsigned or flat.argument(g, id, 3) ~= ">=" then
+        return nil
+    end
+    local span = countedSpan(g, order.more)
+
+    return span ~= 0 and {index = order.less, span = span} or nil
+end
+
+-- The compare that proves `check` passes in block `at`, or 0.
+local function provesCheck(g: Graph, flow: Flow, at: integer, check: Check): integer
+    local found: integer = 0
+    eachDecided(g, flow, at, function(compare: integer, held: boolean): boolean
+        local order = orderOf(g, compare, held)
+        if order ~= nil
+            and order.less == check.index
+            and countedSpan(g, order.more) == check.span
+            and (order.unsigned or neverNegative(g, flow, check.index))
+        then
+            found = compare
+        end
+
+        return found ~= 0
+    end)
+
+    return found
+end
+
+-- Has every access to the element `check` guards, in the blocks `at` dominates,
+-- cite `compare`.
+local function citeAccesses(g: Graph, flow: Flow, at: integer, check: Check, compare: integer): nil
+    for _, block in ipairs(flow.order) do
+        local id = flows.dominates(flow, at, block) and g.heads[block] or 0
+        while id ~= 0 do
+            local name = g.operations[id]
+            if (name == "NativeLoad" or name == "NativeStore")
+                and g.facts[id] == 0
+                and flat.argument(g, id, 1) == check.span
+            then
+                local scaled = apart(g, flat.argument(g, id, 2) as integer, "IAdd", SPAN_ELEMENTS)
+                if scaled ~= 0 and apart(g, scaled, "NativeIMul", ELEMENT_BYTES) == check.index then
+                    flat.cite(g, id, compare)
+                end
+            end
+            id = g.nexts[id]
+        end
+    end
+end
+
+-- Has block `at` go on by edge `index` alone.
+local function goBy(g: Graph, at: integer, index: integer): nil
+    g.terminators[at], g.terminatorCounts[at] = "jump", 0
+    g.edgeStarts[at], g.edgeCounts[at] = flat.edgeOf(g, at, index), 1
+end
+
+--- Takes out each branch that a compare ahead of it decides. Answers whether
+--- there was one.
+export function run(g: Graph): boolean
+    local flow = flows.of(g)
+    scope.open(g, flow)
+    local changed = false
+    for _, at in ipairs(flow.order) do
+        local condition = g.terminators[at] == "branch"
+            and g.definitions[g.arguments[g.terminatorStarts[at]] as integer]
+            or 0
+        if condition ~= 0 then
+            local taken: integer, compare: integer = 0, 0
+            eachDecided(g, flow, at, function(decided: integer, held: boolean): boolean
+                if decided == condition then
+                    taken, compare = held and 1 or 2, decided
+                end
+
+                return taken ~= 0
+            end)
+            local check = checkOf(g, condition)
+            if check ~= nil and taken == 0 then
+                compare = provesCheck(g, flow, at, check)
+                taken = compare ~= 0 and 2 or 0
+            end
+            if taken ~= 0 then
+                local target = g.targets[flat.edgeOf(g, at, taken)]
+                if check ~= nil and taken == 2 and #flow.sources[target] == 1 then
+                    citeAccesses(g, flow, target, check, compare)
+                end
+                goBy(g, at, taken)
+                changed = true
+            end
+        end
+    end
+    if changed then
+        flow = flows.of(g)
+        scope.dropUnreached(g, flow)
+    end
+    scope.close(g, flow)
+
+    return changed
+end

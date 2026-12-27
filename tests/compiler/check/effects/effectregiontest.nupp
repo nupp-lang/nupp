@@ -111,7 +111,7 @@ function M.boxedSixtyFourBitArithmeticAllocates(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 4, "each boxed result is an allocation: " .. tostring(found[1] and found[1].msg))
+    testAssert.eq(#found, 4, "each boxed result is an allocation: " .. tostring(found[1] and found[1].message))
     for _, diag in ipairs(found) do
         testAssert.eq(diag.code, "NUPP2710", "allocation diagnostic")
     end
@@ -388,7 +388,7 @@ function M.gainingAGuaranteeInvalidatesARejectedObservation(): nil
             0,
             "the absent observation becomes present: " .. tostring(
                 after.diags[1] and after.diags[1].code
-            ) .. " " .. tostring(after.diags[1] and after.diags[1].msg)
+            ) .. " " .. tostring(after.diags[1] and after.diags[1].message)
         )
         testAssert.eq(inc.q.stats.checkModule, cold + 2, "provider and observer recheck")
     end)
@@ -410,7 +410,7 @@ function M.importedEffectsComposeThroughWrappers(): nil
         function(inc, _, path)
             local checked = inc.checkFile(path)
             for _, diag in ipairs(checked.diags) do
-                assert(diag.code ~= "NUPP2711", diag.msg)
+                assert(diag.code ~= "NUPP2711", diag.message)
             end
             local observed = false
             for _, dep in ipairs(inc.projectDependencies(path)) do

@@ -1,0 +1,427 @@
+module nupp.core.optimize.lower
+
+--[[
+Tier 2's own operations as the ones the owned backends select, for a function
+whose code is placed.
+
+A slot becomes a load or store in its window, a boxed value its bits, and an
+address of the function's bytecode a constant. What is left is native
+operations, runtime calls, and one way out: `fail`.
+
+The code is entered at the function's first instruction and at each
+instruction a dispatch comes back to, always by the handler ABI, so it starts
+by finding the block for the `pc` it was given. It leaves by filling an exit
+record, the ABI's six arguments and the handler to go on in, and returning.
+Whoever called it goes on from there, once it has given back the registers and
+the stack the code ran on: a handler built by another compiler can then follow
+it. A failure returns with the record's handler zero.
+
+A runtime function that can fail takes the service scope after its own
+arguments and leaves its error there. One that cannot takes no notice of an
+argument it doesn't have, so every call passes the scope and is followed by a
+test of it.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const staged = require("nupp.core.optimize.builder")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+--- Where a function's code runs.
+export type Place = {
+    --- The address of the function's bytecode.
+    code: integer,
+
+    --- The opcode each instruction was compiled with, which its byte in memory
+    --- may no longer hold.
+    opcodes: {integer},
+
+    --- The address of the exit record, which the code writes up to the word at
+    --- EXIT_HANDLER.
+    exits: integer,
+
+    --- Where the guest context holds the address of the dispatch table.
+    dispatch: integer,
+
+    --- Where the guest context holds the service scope's address.
+    scope: integer,
+
+    --- What the runtime's layout names `text`.
+    layout: function(string): integer,
+
+    --- The byte of the instruction the graph starts at
+    --- (nupp.core.optimize.construct's `entry`).
+    entry: integer,
+
+    --- By block a dispatch comes back to, the byte of the instruction it comes
+    --- back at (nupp.core.optimize.construct's `resumes`).
+    resumes: {[integer]: integer}
+}
+
+const WORD = 8
+
+--- Where the exit record holds the address of the handler to go on in, after
+--- the arguments it takes.
+export const EXIT_HANDLER = flat.RESUMED * WORD
+
+-- The service scope's word that a failure sets.
+const SCOPE_ERROR = "nupp.runtime.core.servicescope.ServiceScope.error"
+
+const PC = 1
+const CTX = 5
+
+-- The state of one lowering: the graph it reads and the one it makes, and
+-- where each value and block of the first went.
+local type Lowering = {
+    from: Graph,
+    to: Graph,
+    place: Place,
+    values: {integer},
+    blocks: {integer},
+
+    -- By value, whether its place in the first is behind, and by instruction.
+    made: {[integer]: boolean},
+    read: {[integer]: boolean}
+}
+
+local function loweredKind(kind: string): string
+    return kind == "value" and "uint64" or kind
+end
+
+-- Appends operation `name` to block `at` of the made graph.
+local function emit(
+    l: Lowering,
+    at: integer,
+    name: string,
+    kind: string,
+    first: any?,
+    second: any?,
+    third: any?
+): integer
+    return l.to.results[flat.append(l.to, at, name, kind, 0, first, second, third)]
+end
+
+local function word(l: Lowering, at: integer, value: integer): integer
+    return emit(l, at, "NativeConstant", "int64", value)
+end
+
+local function address(l: Lowering, at: integer, value: integer): integer
+    return emit(l, at, "NativePointer", "voidptr", emit(l, at, "NativeConstant", "uint64", value))
+end
+
+local function load(l: Lowering, at: integer, kind: string, base: integer, distance: integer, width: integer): integer
+    return emit(l, at, "NativeLoad", kind, base, distance, width)
+end
+
+local function store(l: Lowering, at: integer, base: integer, offset: integer, id: integer): nil
+    flat.append(l.to, at, "NativeStore", nil, 0, base, word(l, at, offset), id, WORD)
+end
+
+-- The byte of the function's code that value `id` of the read graph is the
+-- address of, or nil when that is not known.
+local function codeByte(g: Graph, id: integer): integer?
+    local definition = g.definitions[id]
+    if definition == 0 or g.operations[definition] ~= "CodeAddress" then
+        return nil
+    end
+
+    return flat.argument(g, definition, 1) as integer
+end
+
+-- The handler of the instruction at `pc`, a value of the read graph: the one
+-- the dispatch table holds for its opcode. For an instruction of this function
+-- that is the opcode it was compiled with, so leaving one to the interpreter
+-- never comes straight back here.
+local function handlerOf(l: Lowering, at: integer, pc: integer, ctx: integer): integer
+    local handlers = emit(
+        l,
+        at,
+        "NativePointer",
+        "voidptr",
+        load(l, at, "uint64", ctx, word(l, at, l.place.dispatch), WORD)
+    )
+    local byte = codeByte(l.from, pc)
+    local slot: integer
+    if byte ~= nil then
+        slot = word(l, at, l.place.opcodes[byte // staged.INSTRUCTION_BYTES + 1] * WORD)
+    else
+        local opcode = load(l, at, "int64", l.values[pc], word(l, at, 0), 1)
+        slot = emit(l, at, "NativeIMul", "int64", opcode, word(l, at, WORD))
+    end
+
+    return load(l, at, "uint64", handlers, slot, WORD)
+end
+
+-- Fills the exit record from the six values a `leave` of the read graph's
+-- block `from` dispatches with.
+local function leave(l: Lowering, from: integer, at: integer): nil
+    local g = l.from
+    local start = g.terminatorStarts[from]
+    local exits = address(l, at, l.place.exits)
+    local pc = g.arguments[start] as integer
+    local ctx = l.values[g.arguments[start + CTX - 1] as integer]
+    store(l, at, exits, EXIT_HANDLER, handlerOf(l, at, pc, ctx))
+    for index = 1, flat.RESUMED do
+        local id = l.values[g.arguments[start + index - 1] as integer]
+        store(l, at, exits, (index - 1) * WORD, emit(l, at, "NativeAddress", "uint64", id))
+    end
+end
+
+-- Instruction `id` of the read graph with its operands renamed, at the end of
+-- block `at`.
+local function copied(l: Lowering, at: integer, id: integer): integer
+    local g = l.from
+    local operation = flat.operationNamed(g.operations[id])
+    local operands: {any} = {}
+    for index = 1, g.argumentCounts[id] do
+        local operand = flat.argument(g, id, index)
+        if flat.isValueClass(flat.operandClass(operation, index)) then
+            operand = l.values[operand as integer]
+        end
+        operands[index] = operand
+    end
+    local result = g.results[id]
+    local kind = result ~= 0 and loweredKind(g.kinds[result]) or nil
+
+    return l.to.results[flat.appendList(l.to, at, g.operations[id], kind, g.positions[id], operands)]
+end
+
+-- The declaration `callee` with each boxed value passed as its bits, and the
+-- service scope last.
+local function unboxed(callee: any): any
+    local params: {string} = {}
+    for index, kind in ipairs(callee.params as {string}) do
+        params[index] = loweredKind(kind)
+    end
+    params[#params + 1] = "voidptr"
+
+    return {
+        module = callee.module,
+        name = callee.name,
+        params = params,
+        result = loweredKind(callee.result as string),
+        effect = callee.effect
+    }
+end
+
+-- By value read in block `from` of the read graph, the instruction that reads
+-- it last, or 0 for the block's end.
+local function lastReads(g: Graph, from: integer): {[integer]: integer}
+    local last: {[integer]: integer} = {}
+    local id = g.heads[from]
+    while id ~= 0 do
+        local operation = flat.operationNamed(g.operations[id])
+        for index = 1, g.argumentCounts[id] do
+            if flat.isValueClass(flat.operandClass(operation, index)) then
+                last[flat.argument(g, id, index) as integer] = id
+            end
+        end
+        id = g.nexts[id]
+    end
+    for index = 1, g.terminatorCounts[from] do
+        last[g.arguments[g.terminatorStarts[from] + index - 1] as integer] = 0
+    end
+    for index = 1, g.edgeCounts[from] do
+        local edge = flat.edgeOf(g, from, index)
+        for place = 1, g.carriedCounts[edge] do
+            last[flat.carriedOf(g, edge, place)] = 0
+        end
+    end
+
+    return last
+end
+
+-- Goes on from block `at` to a block for what follows instruction `id` of the
+-- read graph where `condition` holds, and fails where it does not. The new block
+-- takes each value that is still to be read, since a block reads no other's.
+local function goOn(l: Lowering, at: integer, id: integer, condition: integer, last: {[integer]: integer}): integer
+    local g = l.from
+    local failed, after = flat.block(l.to), flat.block(l.to)
+    local position = g.positions[id]
+    flat.terminate(l.to, at, "branch", {condition}, {after, failed}, position)
+    flat.terminate(l.to, failed, "fail", {}, {}, position)
+    local kept: {integer} = {}
+    for value, reader in pairs(last) do
+        if value > g.parameterCount and l.made[value] and (reader == 0 or not l.read[reader]) then
+            kept[#kept + 1] = value
+        end
+    end
+    table.sort(kept)
+    local edge = flat.edgeOf(l.to, at, 1)
+    for _, value in ipairs(kept) do
+        flat.carry(l.to, edge, l.values[value])
+        l.values[value] = flat.parameter(l.to, after, l.to.kinds[l.values[value]])
+    end
+
+    return after
+end
+
+-- Runtime call `id` of the read graph at the end of block `at`, which a failure
+-- leaves with nowhere to go on. Answers the block after it.
+local function runtimeCall(l: Lowering, at: integer, id: integer, last: {[integer]: integer}): integer
+    local g = l.from
+    local callee = unboxed(flat.argument(g, id, 1))
+    local operands: {any} = {callee}
+    for index = 2, g.argumentCounts[id] do
+        operands[index] = l.values[flat.argument(g, id, index) as integer]
+    end
+    local held = load(l, at, "uint64", CTX, word(l, at, l.place.scope), WORD)
+    local scope = emit(l, at, "NativePointer", "voidptr", held)
+    operands[#operands + 1] = scope
+    local kind = g.results[id] ~= 0 and callee.result as string or nil
+    local made = l.to.results[flat.appendList(l.to, at, "RuntimeCall", kind, g.positions[id], operands)]
+    local problem = load(l, at, "uint64", scope, word(l, at, l.place.layout(SCOPE_ERROR)), WORD)
+    local none = emit(l, at, "NativeConstant", "uint64", 0)
+    if g.results[id] ~= 0 then
+        l.values[g.results[id]] = made
+        l.made[g.results[id]] = true
+    end
+
+    return goOn(l, at, id, emit(l, at, "NativeICmp", "boolean", problem, none, "=="), last)
+end
+
+-- Instruction `id` of the read graph at the end of block `at`. Answers the
+-- block after it.
+local function instruction(l: Lowering, at: integer, id: integer, last: {[integer]: integer}): integer
+    local g = l.from
+    local result = g.results[id]
+
+    local function operand(index: integer): integer
+        return l.values[flat.argument(g, id, index) as integer]
+    end
+
+    if g.operations[id] == "RuntimeCall" then
+        return runtimeCall(l, at, id, last)
+    end
+    local made: integer = switch g.operations[id] do
+        case "ValueOf", "ValueBits" -> operand(1)
+        case "CodeAddress" -> address(l, at, l.place.code + (flat.argument(g, id, 1) as integer))
+        case "NativeLayout" -> word(l, at, l.place.layout(flat.argument(g, id, 1) as string))
+        case "SlotLoad" -> do
+            local offset = word(l, at, (flat.argument(g, id, 2) as integer) * WORD)
+            yield load(l, at, loweredKind(g.kinds[result]), operand(1), offset, WORD)
+        end
+        case "SlotStore" -> do
+            store(l, at, operand(1), (flat.argument(g, id, 3) as integer) * WORD, operand(2))
+            yield 0
+        end
+        else -> copied(l, at, id)
+    end
+    if result ~= 0 then
+        l.values[result] = made
+    end
+
+    return at
+end
+
+local function carry(l: Lowering, edge: integer, made: integer): nil
+    for place = 1, l.from.carriedCounts[edge] do
+        flat.carry(l.to, made, l.values[flat.carriedOf(l.from, edge, place)])
+    end
+end
+
+local function block(l: Lowering, from: integer): nil
+    local g = l.from
+    local at = l.blocks[from]
+    local last = lastReads(g, from)
+    local id = g.heads[from]
+    while id ~= 0 do
+        l.read[id] = true
+        at = instruction(l, at, id, last)
+        if g.results[id] ~= 0 then
+            l.made[g.results[id]] = true
+        end
+        id = g.nexts[id]
+    end
+    local position = g.terminatorPositions[from]
+    if g.terminators[from] == "leave" then
+        leave(l, from, at)
+        flat.terminate(l.to, at, "fail", {}, {}, position)
+        return
+    end
+    local values: {any} = {}
+    for index = 1, g.terminatorCounts[from] do
+        values[index] = l.values[g.arguments[g.terminatorStarts[from] + index - 1] as integer]
+    end
+    local targets: {integer} = {}
+    for index = 1, g.edgeCounts[from] do
+        targets[index] = l.blocks[g.targets[flat.edgeOf(g, from, index)]]
+    end
+    flat.terminate(l.to, at, g.terminators[from], values, targets, position)
+    for index = 1, g.edgeCounts[from] do
+        carry(l, flat.edgeOf(g, from, index), flat.edgeOf(l.to, at, index))
+    end
+end
+
+-- Goes from block `at` to the entry of `entries`, in order of their bytes, that
+-- the first argument is the address of. One of them is.
+local function choose(l: Lowering, at: integer, entries: {integer}, first: integer, last: integer): nil
+    local byte = entries[first]
+    if first == last then
+        local target: integer = 0
+        for from, resumed in pairs(l.place.resumes) do
+            -- Every block a dispatch comes back to at one instruction does the
+            -- same, so which of them is taken only has to be the same each time.
+            if resumed == byte and (target == 0 or l.blocks[from] < target) then
+                target = l.blocks[from]
+            end
+        end
+        local starts = byte == l.place.entry and target == 0
+        flat.terminate(l.to, at, "jump", {}, {starts and l.blocks[1] or target}, 0)
+        if not starts then
+            for index = 1, flat.RESUMED do
+                flat.carry(l.to, flat.edgeOf(l.to, at, 1), index)
+            end
+        end
+        return
+    end
+    local middle = (first + last) // 2
+    local pc = emit(l, at, "NativeAddress", "uint64", PC)
+    local bound = emit(l, at, "NativeConstant", "uint64", l.place.code + entries[middle])
+    local low, high = flat.block(l.to), flat.block(l.to)
+    flat.terminate(l.to, at, "branch", {emit(l, at, "NativeICmp", "boolean", pc, bound, "<=")}, {low, high}, 0)
+    choose(l, low, entries, first, middle)
+    choose(l, high, entries, middle + 1, last)
+end
+
+--- The bytes of the instructions `place`'s function is entered at, in order:
+--- the one its graph starts at, and each a dispatch comes back to.
+export function entriesOf(place: Place): {integer}
+    local seen: {[integer]: boolean} = {[place.entry] = true}
+    local entries: {integer} = {place.entry}
+    for _, byte in pairs(place.resumes) do
+        if not seen[byte] then
+            seen[byte] = true
+            entries[#entries + 1] = byte
+        end
+    end
+    table.sort(entries)
+
+    return entries
+end
+
+--- Graph `g`, a function's from its bytecode, as one the owned backends select,
+--- for the code at `place`. `g` is not changed.
+export function run(g: Graph, place: Place): Graph
+    local to = flat.new(staged.ABI, g.result)
+    local l: Lowering = {from = g, to = to, place = place, values = {}, blocks = {}, made = {}, read = {}}
+    for id = 1, g.parameterCount do
+        l.values[id] = id
+    end
+    local entry = flat.block(to)
+    for from = 1, #g.heads do
+        local at = flat.block(to)
+        l.blocks[from] = at
+        for index = 1, g.parameterCounts[from] do
+            local id = flat.parameterOf(g, from, index)
+            l.values[id] = flat.parameter(to, at, loweredKind(g.kinds[id]))
+            l.made[id] = true
+        end
+    end
+    for from = 1, #g.heads do
+        block(l, from)
+    end
+    local entries = entriesOf(place)
+    choose(l, entry, entries, 1, #entries)
+
+    return to
+end

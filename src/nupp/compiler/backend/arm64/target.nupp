@@ -68,6 +68,29 @@ export const internalIntegerPreserved = {25, 26, 27, 28, 29}
 export const internalFloatPreserved = {}
 export const stackAlignment = 16
 
+--- What the three platforms' C conventions differ in: how a call passes what
+--- the argument registers don't hold, and a variadic function's arguments. None
+--- of them lets a program use x18. Only Apple's has the caller extend an argument
+--- narrower than 32 bits, which the others allow (ir.Signature).
+export type StackRules = {
+    --- A declared argument on the stack takes its own size, at its own
+    --- alignment, rather than a word.
+    packed: boolean,
+
+    --- A variadic argument goes on the stack, whatever registers are left.
+    variadicOnStack: boolean,
+
+    --- A variadic function takes all its arguments, declared ones too, as though
+    --- they were integers.
+    variadicAsIntegers: boolean
+}
+
+--- AAPCS64, which Linux follows.
+export const standardRules: StackRules = {packed = false, variadicOnStack = false, variadicAsIntegers = false}
+
+export const appleRules: StackRules = {packed = true, variadicOnStack = true, variadicAsIntegers = false}
+export const windowsRules: StackRules = {packed = false, variadicOnStack = false, variadicAsIntegers = true}
+
 export function register(physical: integer): integer
     if physical >= 1 and physical <= 32 then
         return physical - 1

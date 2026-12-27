@@ -112,6 +112,7 @@ entry of its own can still be resolved this far.
 | `NUPP4001` | Formatting could not safely produce the requested result. |
 | `NUPP4002` | A file is not formatted the way `nupp fmt` writes it. |
 | `NUPP5xxx` | A development-time change requires a restart. |
+| `NUPP6xxx` | Source given to the running compiler made no unit. |
 
 ## Codes by area
 
@@ -133,12 +134,13 @@ that page:
 | Constrained types | [constrained.md](../learn/language/types/constrained.md) | `NUPP2001`, `NUPP2013`, `NUPP2422` |
 | Derives | [derives.md](derives.md) | `NUPP2810` |
 | Editions | [build.md](../learn/projects/build.md#editions) | `NUPP2152` through `NUPP2157` |
-| Effect contracts | [effects.md](../learn/language/effects.md) | `NUPP2112`, `NUPP2710`, `NUPP2711` |
+| Effect contracts | [effects.md](../learn/language/effects.md) | `NUPP2112`, `NUPP2710`, `NUPP2711`, `NUPP2712` |
 | File types | [file-types.md](../learn/language/file-types.md) | `NUPP1006`, `NUPP1008`, `NUPP2105`, `NUPP2106` |
 | Files | [](os.stat) | `NUPP2701` |
 | Formatter | [fmt.md](../learn/tooling/formatter.md) | `NUPP4001` |
 | Generics | [generics.md](../learn/language/types/generics.md) | `NUPP2003`, `NUPP2116`, `NUPP2122`, `NUPP2146`, `NUPP2148` |
 | Hot reload | [hot-reload.md](../learn/projects/hot-reload.md) | `NUPP5001` |
+| Compiling source at run time | [compiling-source.md](../learn/runtime/compiling-source.md) | `NUPP6001` to `NUPP6007` |
 | Interfaces | [interfaces.md](../learn/language/types/interfaces.md) | `NUPP2116`, `NUPP2117`, `NUPP2118`, `NUPP2136`, `NUPP3001` |
 | Intersections and overloads | [intersections.md](../learn/language/types/intersections.md) | `NUPP2124`, `NUPP2125`, `NUPP2126`, `NUPP2208` |
 | Lints | [lints.md](lints.md) | `NUPP2107`, `NUPP2120`, `NUPP2501`, `NUPP2506` through `NUPP2513`, `NUPP2516` through `NUPP2518` |

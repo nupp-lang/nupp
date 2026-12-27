@@ -217,7 +217,7 @@ local function mention(queries: Queries, parents: {[any]: any}, value: any, kind
             end
             return borrows(queries, call, index)
         end
-    elseif use == "returnStmt" then
+    elseif use == "returnStmt" or use == "shortfn" and parent.expr == value then
         if returning then
             return nil
         end

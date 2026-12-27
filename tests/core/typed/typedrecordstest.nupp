@@ -46,6 +46,12 @@ local function block(id: integer, params: {integer}, ops: {any}, term: any): any
     return made
 end
 
+-- The plan for graph `g` and its constructions, which calls nothing that gives or takes
+-- objects unless `callees` says so, by block; `own` is its own signature.
+local function planned(g: any, constructions: any, callees: any?, own: any?): any
+    return typedrecords.plan(typedrecords.reader(g, IMMEDIATES, false), constructions, callees or {}, own)
+end
+
 local SETMETATABLE = corelibrary.id("SETMETATABLE")
 
 -- A function of one parameter, the metatable, that builds a Counter in value
@@ -74,7 +80,7 @@ local function building(term: any?, extra: {any}?): any
 end
 
 function M.aConstructionOnlyFieldsSeeIsATypedObject(): nil
-    local plan = typedrecords.plan(building(), {[2] = counter("frame")}, IMMEDIATES)
+    local plan = planned(building(), {[2] = counter("frame")})
     test.eq(plan.count, 1)
     local at = plan.at[1]
     test.eq(at[1].kind, "new")
@@ -116,7 +122,7 @@ function M.referencesComeBeforeRawWords(): nil
     table.insert(ops.dst, 8, 0)
     table.insert(ops.args, 8, {2, 8, 1})
     table.insert(ops.pos, 8, 0)
-    local plan = typedrecords.plan(g, {[2] = made}, IMMEDIATES)
+    local plan = planned(g, {[2] = made})
     test.eq(plan.count, 1)
     local object = plan.at[1][1].object
     test.eq(object.opcode, "NEW.GC")
@@ -128,40 +134,231 @@ function M.referencesComeBeforeRawWords(): nil
     test.eq(plan.at[1][6].word, "V")
 end
 
+-- A field written with a value that branches takes its key from a block parameter,
+-- which names the field when every edge brings the same string.
+function M.aKeyABranchCarriesNamesItsField(): nil
+    local function branching(other: integer): any
+        return {
+            nparams = 1,
+            constants = {
+                {kind = "str", value = "count"},
+                {kind = "int64", value = "7"},
+                {kind = "str", value = "size"}
+            },
+            blocks = {
+                block(1, {}, {{"NewTable", 2}, {"K", 3, 0}, {"K", 4, 1}, {"K", 5, other}}, {
+                    kind = "branch",
+                    value = 1,
+                    edges = {{target = 2, args = {4, 3}}, {target = 3, args = {5}}}
+                }),
+                -- A loop that carries the key round.
+                block(2, {6, 7}, {}, {
+                    kind = "branch",
+                    value = 1,
+                    edges = {{target = 2, args = {6, 7}}, {target = 4, args = {6, 7}}}
+                }),
+                block(3, {8}, {{"K", 9, 1}}, {kind = "jump", edges = {{target = 4, args = {9, 8}}}}),
+                block(4, {10, 11}, {{"SetIdx", 0, 2, 11, 10}, {"K", 12, 0}, {"GetIdx", 13, 2, 12}}, {
+                    kind = "return",
+                    values = {13},
+                    edges = {}
+                })
+            }
+        }
+    end
+
+    local plan = planned(branching(0), {[2] = counter("frame")})
+    test.eq(plan.count, 1)
+    test.eq(plan.at[4][1].kind, "store")
+    test.eq(planned(branching(2), {[2] = counter("frame")}).count, 0, "two names")
+    local unknown = branching(0)
+    unknown.blocks[1].term.edges[1].args[2] = 1
+    test.eq(planned(unknown, {[2] = counter("frame")}).count, 0, "a name and an argument")
+end
+
 function M.anObjectAnythingElseSeesKeepsItsTable(): nil
     local returned = building({kind = "return", values = {2}, edges = {}})
-    test.eq(typedrecords.plan(returned, {[2] = counter("frame")}, IMMEDIATES).count, 0, "returned")
+    test.eq(planned(returned, {[2] = counter("frame")}).count, 0, "returned")
     local passed = building({kind = "invoke", callee = 1, args = {2}, edges = {}})
-    test.eq(typedrecords.plan(passed, {[2] = counter("frame")}, IMMEDIATES).count, 0, "an argument")
+    test.eq(planned(passed, {[2] = counter("frame")}).count, 0, "an argument")
     local stored = building(nil, {{"SetIdx", 0, 1, 3, 2}})
-    test.eq(typedrecords.plan(stored, {[2] = counter("frame")}, IMMEDIATES).count, 0, "stored")
+    test.eq(planned(stored, {[2] = counter("frame")}).count, 0, "stored")
     local compared = building(nil, {{"Eq", 9, 2, 1}})
-    test.eq(typedrecords.plan(compared, {[2] = counter("frame")}, IMMEDIATES).count, 0, "compared")
+    test.eq(planned(compared, {[2] = counter("frame")}).count, 0, "compared")
     local kept = building(nil, {{"Move", 9, 5}})
-    test.eq(typedrecords.plan(kept, {[2] = counter("frame")}, IMMEDIATES).count, 0, "setmetatable's answer read")
+    test.eq(planned(kept, {[2] = counter("frame")}).count, 0, "setmetatable's answer read")
+    for name, term in pairs({
+        ["called"] = {kind = "invoke", callee = 2, args = {1}, edges = {}},
+        ["setmetatable's answer called"] = {kind = "invoke", callee = 5, args = {1}, edges = {}},
+        ["the rest of a call's arguments"] = {kind = "invoke", callee = 1, args = {}, spread = 2, edges = {}},
+        ["the rest of a return's values"] = {kind = "return", spread = 2, edges = {}},
+        ["setmetatable's answer as the rest"] = {kind = "return", spread = 5, edges = {}}
+    }) do
+        test.eq(planned(building(term), {[2] = counter("frame")}).count, 0, name)
+    end
+end
+
+-- A call of a function that takes a Counter as argument 2 borrows it, and nothing else
+-- may see it.
+function M.anObjectACallBorrowsStaysAnObject(): nil
+    local taken = typedrecords.layout(counter("gc"))
+    local takes = {params = {[2] = taken}, fills = {}}
+
+    local function calling(args: {integer}): any
+        local g = building({kind = "invoke", callee = 1, args = args, edges = {{target = 2, args = {}}}})
+        g.blocks[2] = block(2, {}, {}, {kind = "return", values = {1}, edges = {}})
+
+        return g
+    end
+
+    local plan = planned(calling({1, 2}), {[2] = counter("gc")}, {[1] = takes})
+    test.eq(plan.taken[1], true)
+    test.eq(plan.at[1][1].object.opcode, "NEW.FRAME", "the callee keeps nothing, so its frame holds it")
+    test.eq(plan.offers[1].params[2], true)
+    local both = planned(calling({2, 2}), {[2] = counter("gc")}, {[1] = takes})
+    test.eq(both.count, 0, "it is argument 1 too")
+    test(both.taken[1] == nil, "so the call passes tables")
+    local other = typedrecords.layout(counter("gc", {{"total", "I64"}}))
+    local unlike = planned(calling({1, 2}), {[2] = counter("gc")}, {[1] = {params = {[2] = other}, fills = {}}})
+    test.eq(unlike.count, 0, "another record")
+    local without = planned(calling({1, 1}), {[2] = counter("frame")}, {[1] = takes})
+    test(without.taken[1] == nil, "no object to pass")
+    test.eq(without.offers[1].params[2], false)
+    test.eq(without.count, 1, "its own record is still one")
+end
+
+-- A call that lacks one object passes none, so what it would have borrowed is a table.
+function M.aCallPassesEveryObjectOrNone(): nil
+    local taken = typedrecords.layout(counter("gc"))
+    local g = building({kind = "invoke", callee = 1, args = {2, 1}, edges = {{target = 2, args = {}}}})
+    g.blocks[2] = block(2, {}, {}, {kind = "return", values = {1}, edges = {}})
+    local plan = planned(g, {[2] = counter("frame")}, {[1] = {params = {taken, taken}, fills = {}}})
+    test(plan.taken[1] == nil)
+    test.eq(plan.count, 0)
+    test.eq(plan.offers[1].params[1], true, "it had the first")
+    test.eq(plan.offers[1].params[2], false)
+end
+
+-- A parameter is an object in the body typed calls enter, which may not return it.
+function M.aParameterIsItsCallersObject(): nil
+    local taken = typedrecords.layout(counter("gc"))
+    local reading: any = {
+        nparams = 1,
+        constants = {{kind = "str", value = "count"}},
+        blocks = {block(1, {}, {{"K", 2, 0}, {"GetIdx", 3, 1, 2}}, {kind = "return", values = {3}, edges = {}})}
+    }
+    local plan = planned(reading, {}, {}, {params = {taken}, fills = {}})
+    test.eq(plan.at[1][2].kind, "load")
+    test.eq(plan.params[1].class, "param")
+    test.eq(plan.regions.count, 0)
+    test.eq(planned(reading, {}).count, 0, "today's calls pass a table")
+    reading.blocks[1].term.values = {1}
+    test.eq(planned(reading, {}, {}, {params = {taken}, result = taken, fills = {}}).count, 0, "returned")
 end
 
 function M.anObjectAnEdgeCarriesIsFollowed(): nil
     local g = building({kind = "jump", edges = {{target = 2, args = {2}}}})
     g.blocks[2] = block(2, {9}, {{"GetIdx", 10, 9, 3}}, {kind = "return", values = {10}, edges = {}})
-    local plan = typedrecords.plan(g, {[2] = counter("frame")}, IMMEDIATES)
+    local plan = planned(g, {[2] = counter("frame")})
     test.eq(plan.count, 1)
     test.eq(plan.at[2][1].kind, "load")
     -- A parameter another edge brings something else into is not the object.
     g.blocks[1].term = {kind = "branch", value = 1, edges = {{target = 2, args = {2}}, {target = 2, args = {1}}}}
-    test.eq(typedrecords.plan(g, {[2] = counter("frame")}, IMMEDIATES).count, 0)
+    test.eq(planned(g, {[2] = counter("frame")}).count, 0)
+end
+
+-- A function that enters a loop from block 1, builds a Counter in value 2 in each
+-- pass of block 2 and goes round again from block 3, or leaves for block 4. The
+-- header takes `params`, which both ways in pass `entering` and `round`.
+local function looping(params: {integer}, entering: {integer}, round: {integer}): any
+    local g = building({kind = "branch", value = 1, edges = {{target = 3, args = {}}, {target = 4, args = {}}}})
+    local body = g.blocks[1]
+    body.id, body.params = 2, params
+    g.blocks = {
+        block(1, {}, {}, {
+            kind = "jump",
+            edges = {{target = 2, args = entering}}
+        }),
+        body,
+        block(3, {}, {}, {
+            kind = "jump",
+            edges = {{target = 2, args = round}}
+        }),
+        block(4, {}, {}, {kind = "return", values = {1}, edges = {}})
+    }
+
+    return g
+end
+
+function M.anObjectBuiltInALoopGoesInItsRegion(): nil
+    local g = looping({}, {}, {})
+    local plan = planned(g, {[2] = counter("frame")})
+    test.eq(plan.at[2][1].object.opcode, "NEW.REGION")
+    test.eq(plan.at[2][1].object.class, "region")
+    test.eq(plan.regions.count, 1)
+    local entering, back = g.blocks[1].term.edges[1], g.blocks[3].term.edges[1]
+    test.eq(plan.regions.edges[entering].opens, true)
+    test.eq(plan.regions.edges[back].opens, false)
+    test(plan.regions.edges[g.blocks[2].term.edges[2]] == nil, "leaving the loop closes nothing")
+
+    typedrecords.collect(plan)
+    test.eq(plan.at[2][1].object.opcode, "NEW.GC")
+    test.eq(plan.regions.count, 0)
+    test(plan.regions.edges[entering] == nil, "a function with no register for the region has none")
+end
+
+function M.everyLoopAroundAnObjectTakesARegion(): nil
+    -- Block 4 goes round an outer loop headed by block 1's successor, block 5.
+    local g = looping({}, {}, {})
+    g.blocks[1].term.edges[1].target = 5
+    g.blocks[4].term = {kind = "branch", value = 1, edges = {{target = 5, args = {}}, {target = 6, args = {}}}}
+    g.blocks[5] = block(5, {}, {}, {kind = "jump", edges = {{target = 2, args = {}}}})
+    g.blocks[6] = block(6, {}, {}, {kind = "return", values = {1}, edges = {}})
+    local plan = planned(g, {[2] = counter("frame")})
+    local edges = plan.regions.edges
+    test.eq(plan.regions.count, 2)
+    local outer = edges[g.blocks[1].term.edges[1]]
+    local inner = edges[g.blocks[5].term.edges[1]]
+    test(outer.opens and inner.opens and outer.region ~= inner.region, "each loop opens its own")
+    local again = edges[g.blocks[4].term.edges[1]]
+    test(not again.opens and again.region == outer.region, "the outer loop closes its own")
+end
+
+function M.aCollectedObjectInALoopTakesNoRegion(): nil
+    local plan = planned(looping({}, {}, {}), {[2] = counter("gc")})
+    test.eq(plan.at[2][1].object.opcode, "NEW.GC")
+    test.eq(plan.regions.count, 0)
+end
+
+function M.anObjectTheNextPassReadsKeepsItsTable(): nil
+    -- The header's parameter holds the last pass's object, or the metatable.
+    local plan = planned(looping({9}, {1}, {2}), {[2] = counter("frame")})
+    test.eq(plan.count, 0)
 end
 
 function M.aFieldReadBeforeItIsWrittenKeepsTheTable(): nil
     local made = counter("frame", {{"count", "I64"}, {"label", "V"}})
-    test.eq(typedrecords.plan(building(), {[2] = made}, IMMEDIATES).count, 0)
+    test.eq(planned(building(), {[2] = made}).count, 1, "nothing reads the label")
+    local g = building(nil, {{"K", 7, 2}, {"GetIdx", 8, 2, 7}})
+    g.constants[3] = {kind = "str", value = "label"}
+    test.eq(planned(g, {[2] = made}).count, 0)
+end
+
+-- An affine record goes to its function's caller, or stays, and never needs storage of
+-- its own.
+function M.anOwnedObjectGoesToItsFunctionsCaller(): nil
+    local answer = typedrecords.layout(counter("owned"))
+    local returned = building({kind = "return", values = {2}, edges = {}})
+    local plan = planned(returned, {[2] = counter("owned")}, {}, {params = {}, result = answer})
+    test.eq(plan.at[1][1].object.opcode, "NEW.RESULT")
+    test.eq(planned(returned, {[2] = counter("owned")}).count, 0, "today's calls get a table")
+    test.eq(planned(building(), {[2] = counter("owned")}).at[1][1].object.opcode, "NEW.FRAME")
 end
 
 function M.classesTheLoweringDoesNotWriteKeepTheTable(): nil
-    test.eq(typedrecords.plan(building(), {[2] = counter("owned")}, IMMEDIATES).count, 0)
     local unboxed = counter("frame")
     unboxed.proof = {class = "unboxed", opcode = nil, reason = "a struct", refused = {}}
-    test.eq(typedrecords.plan(building(), {[2] = unboxed}, IMMEDIATES).count, 0)
+    test.eq(planned(building(), {[2] = unboxed}).count, 0)
 end
 
 return M

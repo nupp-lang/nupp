@@ -2,17 +2,12 @@
 -- source set. A manifest is read once for each canonical project directory.
 module nupp.tools.build.projectgraph
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 const fs = require("nupp.compiler.fs")
 const packagemanifest = require("nupp.compiler.packagemanifest")
 const paths = require("io.internal.path")
 
-export type Failure = {
-    code: string,
-    filename: string,
-    msg: string,
-    help: string,
-    notes: {string}
-}
+export type Failure = diagnosticMod.Diagnostic
 export type Project<Config> = {
     root: string,
     label: string,
@@ -47,13 +42,15 @@ local function missing<Config>(
         ) .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
     end
 
-    return {
-        code = "NUPP0007",
-        filename = fs.join(display(root, project.root), packagemanifest.named(project.root)),
-        msg = ("dependency %q names %s%s"):format(key, display(root, target), detail),
-        help = "point dependencies." .. key .. ".path at a directory that holds a usable " .. packagemanifest.FILE,
-        notes = notes,
-    }
+    return diagnosticMod.about(
+        fs.join(display(root, project.root), packagemanifest.named(project.root)),
+        "NUPP0007",
+        ("dependency %q names %s%s"):format(key, display(root, target), detail),
+        {
+            help = "point dependencies." .. key .. ".path at a directory that holds a usable " .. packagemanifest.FILE,
+            notes = notes,
+        }
+    )
 end
 
 local function cycle<Config>(root: string, stack: {Project<Config>}, active: integer, key: string): Failure
@@ -72,13 +69,12 @@ local function cycle<Config>(root: string, stack: {Project<Config>}, active: int
         help = "remove one of the dependencies in the cycle"
     end
 
-    return {
-        code = "NUPP0008",
-        filename = fs.join(display(root, owner.root), packagemanifest.named(owner.root)),
-        msg = message,
-        help = help,
-        notes = {},
-    }
+    return diagnosticMod.about(
+        fs.join(display(root, owner.root), packagemanifest.named(owner.root)),
+        "NUPP0008",
+        message,
+        {help = help}
+    )
 end
 
 export function resolve<Config>(
@@ -145,11 +141,11 @@ export function resolve<Config>(
 end
 
 export function format(problem: Failure): string
-    local text = {("%s: error: %s: %s"):format(problem.filename, problem.code, problem.msg)}
-    for _, note in ipairs(problem.notes) do
+    local text = {("%s: error: %s: %s"):format(problem.span.file, problem.code, problem.message)}
+    for _, note in ipairs(problem.notes or {}) do
         text[#text + 1] = "note: " .. note
     end
-    text[#text + 1] = "help: " .. problem.help
+    text[#text + 1] = "help: " .. (problem.help or "")
 
     return table.concat(text, "\n")
 end

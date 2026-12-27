@@ -159,7 +159,10 @@ composer.platforms = {
                 shards = 2,
                 jobs = 1
             }),
-            deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_EXCLUSIONS)),
+            -- At thirty-two suites a set, the four workers left 451 MB of the
+            -- runner's 15.9 GB free, and in the next run (51951212133) used all
+            -- of it and the swap, and the runner was shut down.
+            deadline(35, lane("shared", GROUPED, 4, 16, 0, false, SHARED_EXCLUSIONS)),
             deadline(25, caseLeg("shared cases", SHARED_CASES, 7)),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.

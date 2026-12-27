@@ -297,6 +297,14 @@ local BUILTINS = {
         docsPath = "docs/learn/language/effects.md#allocation-and-raising-checks",
     },
     {
+        name = "nogc",
+        arguments = "none",
+        builtin = true,
+        targets = {"type", "function"},
+        doc = "Requires a function or callable type that allocates nothing on the collected heap.",
+        docsPath = "docs/learn/language/effects.md#allocation-and-raising-checks",
+    },
+    {
         name = "noraise",
         arguments = "none",
         builtin = true,

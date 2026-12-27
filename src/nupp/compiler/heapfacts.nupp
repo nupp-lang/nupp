@@ -11,9 +11,10 @@ Growing a collection a function was given allocates wherever the caller keeps it
 That is not the function's answer to give, so the fact records the parameter and
 each caller answers for its own argument.
 
-A body that is not visible answers by its contract. An interface method, a function
-value and an unknown callee answer nothing, so a call to one may allocate: no type can
-promise otherwise until a program can write `@nogc`.
+A body that is not visible answers by its contract. An interface method and a function
+value answer with their type: `@nogc` there says a call allocates nothing of its own, and
+it may still grow a collection the call gives it. A callee whose type says nothing may
+allocate.
 Raising an error is not counted: it ends the work the answer is about.
 ]]
 module nupp.compiler.heapfacts
@@ -226,6 +227,48 @@ local function declaredReach(summary: any, call: any): Reach?
     return nil
 end
 
+-- Whether the type a call is made through says it is `@nogc`.
+local function promised(call: any): boolean
+    local t = plain(call.signatureType or call.calleeType)
+
+    return t ~= nil and t.tag == "func" and t.noGc == true
+end
+
+-- Whether a callee given a value of type `t` could add to a collection that is that
+-- value. One held in a record is the callee's own to answer for.
+local function growable(t: any): boolean
+    local raw = plain(t)
+    if raw == nil then
+        return true
+    elseif raw.tag == "union" then
+        for _, member in ipairs(raw.members or {}) do
+            if growable(member) then
+                return true
+            end
+        end
+        return false
+    end
+
+    return raw.tag ~= "nominal" and raw.tag ~= "func" and raw.tag ~= "nil" and not printsAlone(raw)
+end
+
+-- Joins a call whose callee may grow any collection it is given, and does no more.
+local function given(body: Body, call: any): boolean
+    local args = storeeffects.arguments(call)
+    if args == nil then
+        body.fact.reach = reachAt(call, nameOf(call) .. " may grow a collection it is given")
+        return true
+    end
+    local changed = false
+    for _, value in ipairs(args) do
+        if body.fact.reach == nil and growable(value.inferredType) then
+            changed = grow(body, value, call) or changed
+        end
+    end
+
+    return changed
+end
+
 -- Joins what one call does into `body`. Answers whether anything changed.
 local function join(body: Body, call: any, callee: any): boolean
     if call.scalarIntrinsic
@@ -237,11 +280,17 @@ local function join(body: Body, call: any, callee: any): boolean
         return false
     end
     if callee == nil then
+        if promised(call) then
+            return given(body, call)
+        end
         body.fact.reach = reachAt(call, nameOf(call) .. " has no body to read")
         return true
     end
     local fact = callee.summary.heap as Fact?
     if fact == nil then
+        if promised(call) then
+            return given(body, call)
+        end
         body.fact.reach = declaredReach(callee.summary, call)
         return body.fact.reach ~= nil
     elseif fact.reach ~= nil then

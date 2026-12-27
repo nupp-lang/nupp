@@ -185,7 +185,7 @@ M.DECLARED = {
     },
     stencilstest = {
         seconds = 60,
-        reason = "new on 26 December 2026, before a hosted-runner time: it checks the typed step function and derives every handler from it, in 1.8 times what declarationstest takes beside it"
+        reason = "84 s on a hosted Linux arm64 runner on 26 December 2026, loading excluded, before its setup stopped parsing every source file, which took two fifths of it: it checks the typed step function and derives every handler from it"
     },
     streamadapterstest = {
         seconds = 60,

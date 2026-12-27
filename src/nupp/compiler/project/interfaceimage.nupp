@@ -601,6 +601,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         elseif tag == "func" then
             out.sendable = t.sendable or false
             out.unsafeCall = t.unsafeCall or false
+            out.noGc = t.noGc or false
             if t.equalities ~= nil then
                 out.equalities = {}
                 for index, equality in ipairs(t.equalities) do
@@ -1155,7 +1156,8 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.sendable == true,
                 node.borrowedResult,
                 equalities,
-                node.unsafeCall == true
+                node.unsafeCall == true,
+                node.noGc == true
             )
         elseif kind == "genericAlias" then
             made = T.genericAlias(
@@ -1566,4 +1568,35 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
     end
 
     return semantics, nil
+end
+
+-- The module and export a lone type is carried as.
+const TYPE_MODULE = "nupp.type"
+const TYPE_EXPORT = "type"
+
+--- Encodes one type with every declaration it reaches. The same type gives the same
+--- image in every process, so a built program that holds one is reproducible.
+export function encodeType(t: any): (any?, string?)
+    local image, problem = encode({[TYPE_MODULE] = {exports = {types = {[TYPE_EXPORT] = t}}}}, nil)
+    if image ~= nil then
+        image.fingerprint = TYPE_MODULE
+    end
+
+    return image, problem
+end
+
+--- The type `encodeType` encoded, made of the reader's own declarations where
+--- `options` finds them.
+export function decodeType(image: any, options: DecodeOptions?): (any?, string?)
+    local decoded, problem = decode(image, options)
+    if decoded == nil then
+        return nil, problem
+    end
+    local held = decoded[TYPE_MODULE]
+    local t = held and held.exports and held.exports.types[TYPE_EXPORT]
+    if t == nil then
+        return nil, "the image holds no type"
+    end
+
+    return t, nil
 end

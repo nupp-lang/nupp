@@ -13,7 +13,7 @@ local P = "local struct P\n    x: float\n    y: float\nend"
 
 local function diagsOf(src: any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env)) do
         out[j] = d.code
@@ -194,6 +194,26 @@ function M.aGuardedCdefStillDeclares(): nil
         ),
         "",
         "a guarded declaration is still a declaration"
+    )
+end
+
+-- `ffi.declare` is the name `ffi.cdef` has once `cdef` is a keyword.
+function M.declareReadsABlockAsCdefDoes(): nil
+    const use = "local ffi = require(\"ffi\")\n%s\nlocal n: integer = ffi.C.%s(1)"
+    testAssert.eq(
+        diagsOf(use:format("ffi.declare([[int nuppDeclareProbe(int);]])", "nuppDeclareProbe")),
+        "",
+        "a literal block declares"
+    )
+    testAssert.eq(
+        diagsOf(use:format("pcall(ffi.declare, \"int nuppDeclareGuarded(int);\")", "nuppDeclareGuarded")),
+        "",
+        "a guarded block declares"
+    )
+    testAssert.eq(
+        diagsOf("local ffi = require(\"ffi\")\nffi.declare([[ this is not C ]])"),
+        "NUPP2303",
+        "a block that is not C is refused"
     )
 end
 

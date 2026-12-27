@@ -240,7 +240,7 @@ local function joinedMethod(owner: T.Type, signatures: {T.Type}): T.Type?
     if not (first.paramNames and first.paramNames[1] == "self") then
         return nil
     end
-    local noYield, sendable, noreturn = true, true, true
+    local noYield, noGc, sendable, noreturn = true, true, true, true
     for _, signature in ipairs(signatures) do
         local one = signature as T.Func
         if one.tag ~= "func"
@@ -278,6 +278,7 @@ local function joinedMethod(owner: T.Type, signatures: {T.Type}): T.Type?
             end
         end
         noYield = noYield and one.noYield == true
+        noGc = noGc and one.noGc == true
         sendable = sendable and one.sendable == true
         noreturn = noreturn and one.noreturn == true
     end
@@ -304,6 +305,7 @@ local function joinedMethod(owner: T.Type, signatures: {T.Type}): T.Type?
         paramPack = T.pack(params, nil, first.paramModes),
         retPack = T.pack(rets),
         noYield = noYield or false,
+        noGc = noGc or false,
         sendable = sendable or false,
         noreturn = noreturn or false,
     })

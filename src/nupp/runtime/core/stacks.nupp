@@ -215,10 +215,11 @@ export function trim(state: voidptr): nil
     end
 end
 
--- A task's data stacks (`frames.DataStacks`): VALUES holds tagged words,
--- which the collector traces, and RAW holds bytes it never reads.
+-- A task's data stacks (`frames.DataStacks`): VALUES and OTHER hold tagged
+-- words, which the collector traces, and RAW holds bytes it never reads.
 export const VALUES: uint64 = 0ULL
-export const RAW: uint64 = 1ULL
+export const OTHER: uint64 = 1ULL
+export const RAW: uint64 = 2ULL
 
 -- How far past its cursor a data stack's storage is committed at a time.
 const COMMIT_STEP: uint64 = 65536ULL
@@ -272,29 +273,30 @@ local function commitTo(stack: voidptr, finish: uint64): uint64
 end
 
 -- Registers the roots of a thread that starts running: its frame stack,
--- from the first chunk `chain`, and the values stack of its data stacks
--- at `data` (`frames.DataStacks`), from its base to its cursor. Both change
+-- from the first chunk `chain`, and the values stacks of its data stacks at
+-- `data` (`frames.DataStacks`), each from its base to its cursor. All change
 -- without the barrier while it runs, so marking rescans them until
--- `unroot` ends them, the last two registered: the threads running nest.
+-- `unroot` ends them, the last three registered: the threads running nest.
 export function root(h: heap.Heap*, chain: uint64, data: uint64): nil
     collector.registerChain(h, chain)
     collector.registerSegment(h, data + native.word(native.fieldOffset<frames.DataStacks>("values")))
+    collector.registerSegment(h, data + native.word(native.fieldOffset<frames.DataStacks>("other")))
 end
 
 export function unroot(h: heap.Heap*): nil
     @unsafe do
         local at: uint64 = 0ULL
-        while at < 4ULL do
+        while at < 6ULL do
             heap.wordsPop(h.ranges)
             at = at + 1ULL
         end
     end
 end
 
--- Reserves `bytes` on the data stack `which` (VALUES or RAW) of the task
+-- Reserves `bytes` on the data stack `which` (VALUES, OTHER or RAW) of the task
 -- `state` runs, its first use mapping the stack: the address of the
--- 16-byte-aligned reservation, its words nil on VALUES and its bytes as
--- they were on RAW. Answers 0, with nothing on the stack written, for a
+-- 16-byte-aligned reservation, its words nil on VALUES and OTHER and its bytes
+-- as they were on RAW. Answers 0, with nothing on the stack written, for a
 -- state without data stacks, a reservation that would cross the guard gap
 -- or a mapping the system refuses. A frame's return pops what it reserved
 -- (`frames.dataMark`); a block pops sooner with `frames.restoreData`.
@@ -314,7 +316,7 @@ export function reserveData(state: voidptr, which: uint64, bytes: uint64): uint6
     then
         return 0ULL
     end
-    if which == VALUES then
+    if which ~= RAW then
         local at: uint64 = 0ULL
         while at < need do
             native.store64(native.pointer(cursor), native.index(at), values.NIL)

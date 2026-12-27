@@ -141,7 +141,7 @@ export function spangetF64Bounds(
 
         return native.fail()
     end
-    slots.writeFloat(frame, floats, fieldA(pc), native.loadFloat(span, elementOffset(index)))
+    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(native.load64(span, elementOffset(index))))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -206,7 +206,7 @@ export function spansetF64Bounds(
 
         return native.fail()
     end
-    native.storeFloat(span, elementOffset(index), slots.readFloat(frame, floats, fieldC(pc)))
+    native.store64(span, elementOffset(index), native.bits(slots.readFloat(frame, floats, fieldC(pc))))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -267,7 +267,7 @@ export function spangetF64Cited(
 ): uint64
     local span = objectAt(slots.readValue(frame, regs, fieldB(pc)))
     local index = slots.readInteger(frame, ints, fieldC(pc))
-    slots.writeFloat(frame, floats, fieldA(pc), native.loadFloat(span, elementOffset(index)))
+    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(native.load64(span, elementOffset(index))))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -314,7 +314,7 @@ export function spansetF64Cited(
     local object = slots.readValue(frame, regs, fieldA(pc))
     local span = objectAt(object)
     local index = slots.readInteger(frame, ints, fieldB(pc))
-    native.storeFloat(span, elementOffset(index), slots.readFloat(frame, floats, fieldC(pc)))
+    native.store64(span, elementOffset(index), native.bits(slots.readFloat(frame, floats, fieldC(pc))))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

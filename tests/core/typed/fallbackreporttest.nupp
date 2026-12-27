@@ -38,10 +38,19 @@ end
 export function counts(a: integer, b: integer): integer
     return a + b
 end
+
+export record Batch
+    samples: {integer}
+end
+
+export function batch(a: integer, b: integer): Batch
+    local samples: {integer} = {a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b}
+    return Batch(samples = samples)
+end
 ]]
 
 -- The line of SOURCE each function the report names starts on.
-const STARTS: {[string]: integer} = {returned = 13, items = 17, joined = 23}
+const STARTS: {[string]: integer} = {returned = 13, items = 17, joined = 23, batch = 35}
 
 -- The report of SOURCE: each function's lines and reasons.
 local function reported(): {[string]: string}
@@ -67,6 +76,8 @@ function M.listsWhatTheBytecodeLeavesOnTheCollectedHeap(): nil
     test.eq(found.counts, nil, "a function that allocates nothing")
     test.eq(found.returned, "14 a record: it is returned")
     test.eq(found.joined, "24 a string: it is returned")
+    -- Twenty elements alone would go on the raw stack, which the return frees.
+    test.eq(found.batch, "36 an array: it is used as a value; 37 a record: it is returned")
     test.eq(found.items, "18 an array: placement gives it frame storage, which the bytecode has no form for yet")
 end
 
@@ -74,6 +85,37 @@ function M.leavesOutWhatTheLoweringAdds(): nil
     for name in pairs(reported()) do
         test.eq(SOURCE:find("function " .. name, 1, true) ~= nil, true, name)
     end
+end
+
+-- A callee that builds its result where the call says leaves the answer to the call.
+function M.aCallThatGivesNoStorageIsReported(): nil
+    local catalog = {
+        modules = {{parsed = {root = {}, analysis = {functions = {}, byDefinition = {}, bodies = {}}}}},
+        owners = {{name = "make", kind = "function"}, {name = "use", kind = "function"}}
+    }
+
+    local function report(destination: integer, result: integer): any
+        return fallbackreport.of(
+            {
+                functions = {
+                    {
+                        owner = 0,
+                        instructions = {{"ENTER", 0, 0, 0, 1, 1 << 32 | result << 40}, {"NEW.RESULT", 0, 0, 1, 1}},
+                        lines = {2, 2}
+                    },
+                    {owner = 1, instructions = {{"CALLT", 0, 0, 0, destination << 8, 0}, {"Ret", 0}}, lines = {5, 5}}
+                }
+            },
+            catalog
+        )
+    end
+
+    local found = report(0, 1)
+    test.eq(#found, 1)
+    test.eq(found[1].name, "use")
+    test.eq(found[1].reason, "the record make builds for this call, which keeps no storage for it")
+    test.eq(#report(1, 1), 0, "a call for frame storage")
+    test.eq(#report(0, 0), 0, "a call with no object result")
 end
 
 -- An instruction this list does not know must not pass for one that allocates nothing.

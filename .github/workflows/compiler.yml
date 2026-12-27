@@ -389,7 +389,7 @@ jobs:
         env:
           KEY: >-
             nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
-            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**', 'tests/run.lua',
+            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**',
             '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
             '.github/actions/windows-arm64-tools/action.yml') }}
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
@@ -672,6 +672,10 @@ jobs:
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
+
+      # The random pass check runs its machine code in the bridge, which links them.
+      - name: Restore the pinned C libraries
+        uses: ./.github/actions/restore-c-libraries
 
       - name: Run the compiler check within 60 seconds
         shell: bash

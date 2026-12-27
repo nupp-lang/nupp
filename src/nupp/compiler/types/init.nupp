@@ -465,6 +465,11 @@ export record Func
     --- whether calling this may suspend.
     noYield: boolean?
 
+    --- Whether calling it provably allocates nothing on the collected heap, written
+    --- `@nogc` (nupp.compiler.check.nogc). A positive guarantee like `noYield`. A
+    --- collection it is given may still grow, wherever its caller keeps that.
+    noGc: boolean?
+
     --- Whether another isolated Lua state can reproduce this callable.
     ---
     --- A positive guarantee like `noYield`: omitting it is the conservative answer, so
@@ -1181,6 +1186,209 @@ local function inheritedMarks(key: string): string
     return marks
 end
 
+local EMPTY: {any} = {}
+
+-- The first difference between two values a type is made of: numbers, strings and
+-- flags, where a missing one comes first.
+local function compareText(a: any, b: any): integer
+    if a == b then
+        return 0
+    end
+
+    local left, right = tostring(a), tostring(b)
+    if left == right then
+        -- The string "1" and the number 1.
+        left, right = type(a), type(b)
+    end
+
+    return left == right and 0 or left < right and -1 or 1
+end
+
+-- Pairs of parts one comparison found alike although they are not the same object, so
+-- a part many others share is compared once.
+local alike: {[string]: boolean}? = nil
+
+local comparePart: function(a: any, b: any): integer
+
+local function compareList(a: any, b: any): integer
+    local left, right = a or EMPTY, b or EMPTY
+    if left == right then
+        return 0
+    end
+    if #left ~= #right then
+        return #left < #right and -1 or 1
+    end
+    for j = 1, #left do
+        local x, y = left[j], right[j]
+        local order = type(x) == "table" and type(y) == "table" and comparePart(x, y) or compareText(x, y)
+        if order ~= 0 then
+            return order
+        end
+    end
+
+    return 0
+end
+
+-- What each tag is made of, in the order two of one tag are compared by: its texts,
+-- its parts, then its lists of either.
+local TEXTS: {
+    [string]: {string}
+} = {
+    literal = {"constant"},
+    nominal = {"name", "declarationKey"},
+    constrained = {"constraintKey", "label"},
+    typevar = {"name", "identity"},
+    packvar = {"name", "identity"},
+    constVar = {"name", "domain", "identity"},
+    constLiteral = {"domain", "value"},
+    constOp = {"operation"},
+    carray = {"count"},
+    array = {"fresh"},
+    map = {"readable"},
+    shape = {"closed", "fresh"},
+    affine = {"transferOnly"},
+    genericAlias = {"name"},
+    projection = {"name"},
+    neutral = {"op", "capability", "comptimeIdentity", "comptimeResultPack"},
+    func = {
+        "noreturn",
+        "noYield",
+        "sendable",
+        "unsafeCall",
+        "comptimeOnly",
+        "foreign",
+        "borrowsParam",
+        "borrowsResult",
+        "borrowsSelf",
+    },
+}
+local PARTS: {
+    [string]: {string}
+} = {
+    array = {"elem"},
+    map = {"key", "value", "writeKey", "writeValue"},
+    shape = {"indexReadKey", "indexReadValue", "indexWriteKey", "indexWriteValue"},
+    ptr = {"elem"},
+    carray = {"elem", "countTerm"},
+    affine = {"inner"},
+    borrowed = {"inner"},
+    selfcontained = {"inner"},
+    pinned = {"inner"},
+    const = {"inner"},
+    ctype = {"of"},
+    metatable = {"of"},
+    typeobject = {"of"},
+    projection = {"of"},
+    literal = {"base"},
+    constrained = {"base"},
+    typeHandle = {"bound"},
+    packResult = {"pack"},
+    protocolThread = {"startPack", "resumePack", "yieldPack", "returnPack"},
+    genericAlias = {"body"},
+    neutral = {"subject", "key", "binder", "keys", "value", "remap", "constTerm", "comptimeBound"},
+    func = {"paramPack", "retPack", "yieldPack", "resumePack"},
+}
+local LISTS: {
+    [string]: {string}
+} = {
+    array = {"elems"},
+    tuple = {"elems"},
+    union = {"members"},
+    intersection = {"members"},
+    nominal = {"typeArgs", "packArgs", "constArgs"},
+    pack = {"head", "modes", "names", "alternatives"},
+    constOp = {"operands"},
+    genericAlias = {"typeParams", "typeBounds", "packParams", "constParams", "paramKinds"},
+    neutral = {"templateParts"},
+    func = {
+        "rets",
+        "typeParams",
+        "typeBounds",
+        "packParams",
+        "constParams",
+        "paramKinds",
+        "paramModes",
+        "paramNames",
+        "borrowsParams",
+    },
+}
+
+-- The first difference between two types, packs or const terms, or 0 when they are
+-- alike in everything looked at. Interning makes parts that are the same the same
+-- object, so this follows one difference down and never writes a type out: a type
+-- that shares its parts can be exponentially longer written than it is held.
+comparePart = function(a: any, b: any): integer
+    if a == b then
+        return 0
+    end
+    if a == nil or b == nil then
+        return a == nil and -1 or 1
+    end
+    if a.tag ~= b.tag then
+        return a.tag < b.tag and -1 or 1
+    end
+    local pair = a.id .. "|" .. b.id
+    if alike and alike[pair] then
+        return 0
+    end
+    for _, name in ipairs(TEXTS[a.tag] or EMPTY) do
+        local order = compareText(a[name], b[name])
+        if order ~= 0 then
+            return order
+        end
+    end
+    if a.tag == "shape" then
+        if #a.fields ~= #b.fields then
+            return #a.fields < #b.fields and -1 or 1
+        end
+        for j, field in ipairs(a.fields) do
+            local other = b.fields[j]
+            local order = compareText(field.name, other.name)
+            if order == 0 then
+                order = comparePart(field.read, other.read)
+            end
+            if order == 0 then
+                order = comparePart(field.write, other.write)
+            end
+            if order ~= 0 then
+                return order
+            end
+        end
+    elseif a.tag == "pack" and a.tail ~= b.tail then
+        local left, right = a.tail or EMPTY, b.tail or EMPTY
+        local order = compareText(left.kind, right.kind)
+        if order == 0 then
+            order = compareText(left.mode, right.mode)
+        end
+        if order == 0 then
+            order = comparePart(left.type, right.type)
+        end
+        if order == 0 then
+            order = comparePart(left.var, right.var)
+        end
+        if order ~= 0 then
+            return order
+        end
+    end
+    for _, name in ipairs(PARTS[a.tag] or EMPTY) do
+        local order = comparePart(a[name], b[name])
+        if order ~= 0 then
+            return order
+        end
+    end
+    for _, name in ipairs(LISTS[a.tag] or EMPTY) do
+        local order = compareList(a[name], b[name])
+        if order ~= 0 then
+            return order
+        end
+    end
+    local known: {[string]: boolean} = alike or {}
+    alike = known
+    known[pair] = true
+
+    return 0
+end
+
 --- Orders the members of a union or an intersection.
 ---
 --- Canonical order is what makes `string | integer` and `integer | string` the same
@@ -1191,24 +1399,17 @@ end
 ---
 --- Tag first, which for a primitive is its name and for everything else groups by
 --- constructor -- the same first-level order the old structural ids gave, since those
---- began with the constructor too. Then a leaf's own spelling. Then the serial, so that
---- two members that are alike this far still have some total order to fall into.
+--- began with the constructor too. Then what each is made of, a leaf's spelling and a
+--- nominal's name first. Then the serial, so that two members that are alike this far
+--- still have some total order to fall into.
 local function canonicalOrder(a: Type, b: Type): boolean
     if a.tag ~= b.tag then
         return a.tag < b.tag
     end
-    if a.tag == "literal" then
-        local left = tostring((a as Literal).constant)
-        local right = tostring((b as Literal).constant)
-        if left ~= right then
-            return left < right
-        end
-    end
-    if a.tag == "nominal" then
-        local left, right = (a as Nominal).name, (b as Nominal).name
-        if left ~= right then
-            return left < right
-        end
+    alike = nil
+    local order = comparePart(a, b)
+    if order ~= 0 then
+        return order < 0
     end
 
     return a.id < b.id
@@ -3099,7 +3300,15 @@ local function parameterNames(params: {Type}, paramNames: {string}?): {string}
 end
 
 --- Nothing, for iterating an absent list without making one.
-local EMPTY: {any} = {}
+
+-- `part`, or nil when it says nothing.
+local function stated<T>(part: T?): T?
+    if part == nil or next(part as any) == nil then
+        return nil
+    end
+
+    return part
+end
 
 export function func(
     params: {Type},
@@ -3132,7 +3341,8 @@ export function func(
     sendable: boolean?,
     borrowsResult: integer?,
     equalities: {TypeEquality}?,
-    unsafeCall: boolean?
+    unsafeCall: boolean?,
+    noGc: boolean?
 ): Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3140,6 +3350,19 @@ export function func(
     if #rets == 1 and rets[1] == never then
         noreturn = true
     end
+    -- An empty part says what a missing one does, and the key reads both alike, so
+    -- each is spelled one way. Otherwise a process that made the empty spelling
+    -- first would write another interface image than one that made the missing one.
+    typeParams = stated(typeParams)
+    typeBounds = typeParams and stated(typeBounds) or nil
+    borrowsParams = stated(borrowsParams)
+    packParams = stated(packParams)
+    constParams = stated(constParams)
+    paramKinds = stated(paramKinds)
+    preservesResults = stated(preservesResults)
+    explicitPreserves = stated(explicitPreserves)
+    partitionResults = stated(partitionResults)
+    equalities = stated(equalities)
     -- What the function keeps of its modes and names is built when the key needs it
     -- or the arena misses, not on every call: most functions asked for exist.
     local modes: {string}? = nil
@@ -3278,6 +3501,9 @@ export function func(
     if noYield then
         key = key .. "|noyield"
     end
+    if noGc then
+        key = key .. "|nogc"
+    end
     if foreign then
         key = key .. "|foreign"
     end
@@ -3360,7 +3586,8 @@ export function func(
             resumePack = resumePack,
             comptimeOnly = comptimeOnly or nil,
             sendable = sendable or nil,
-            unsafeCall = unsafeCall or nil
+            unsafeCall = unsafeCall or nil,
+            noGc = noGc or nil
         )
     )
 end
@@ -3402,6 +3629,7 @@ local FUNC_FIELDS: {
     "borrowsResult",
     "equalities",
     "unsafeCall",
+    "noGc",
 }
 
 --- The same names as a set, for refusing a misspelled override.
@@ -3476,7 +3704,8 @@ function constructors.funcWith(fn: Func, overrides: {[string]: any}): Type
         pick(overrides, "sendable", fn.sendable),
         pick(overrides, "borrowsResult", fn.borrowsResult),
         pick(overrides, "equalities", fn.equalities),
-        pick(overrides, "unsafeCall", fn.unsafeCall)
+        pick(overrides, "unsafeCall", fn.unsafeCall),
+        pick(overrides, "noGc", fn.noGc)
     )
 end
 
@@ -4413,7 +4642,9 @@ function constructors.tostring(t: Type): string
         -- Printed, where the suspension guarantee is not, because this one is the whole
         -- subject of the message that reports it: two functions of the same shape
         -- differ only in whether another state can reconstruct the value.
-        local sendable = (t.unsafeCall and "@unsafe " or "") .. (t.sendable and "sendable " or "")
+        local sendable = (
+            t.unsafeCall and "@unsafe " or ""
+        ) .. (t.noGc and "@nogc " or "") .. (t.sendable and "sendable " or "")
 
         local constraints = ""
         if t.equalities ~= nil and #t.equalities > 0 then

@@ -16,6 +16,7 @@ const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
+local compilercalls = require("nupp.compiler.check.compilercalls")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local LAYOUT_INTRINSICS: {
     [string]: string
@@ -525,6 +526,7 @@ export function install(c: state.Checker): state.ExprHandlers
     end
 
     handlers.call = function(node: cst.Call | cst.SafeCall): Type
+        local compilerCall = compilercalls.redirect(c, node)
         if c.edition == 2 then
             -- A library position is 1-based; edition 2's are shifted or refused.
             editionindex.rewriteCall(c, node)
@@ -1523,6 +1525,9 @@ export function install(c: state.Checker): state.ExprHandlers
             c.checkMetatableLiteral(argExprs[2], nil, T.metatable(T.any))
         end
         local first, rets, pack = c.inferCall(node, calleeT, syntaxview.field(c.view, node, "args"), knownAts)
+        if compilerCall ~= nil then
+            compilercalls.called(c, node, compilerCall)
+        end
         forwardProtocol(node)
         if selectedExport
             and apiidentity.canonical(selectedExport.module) == "simd"
