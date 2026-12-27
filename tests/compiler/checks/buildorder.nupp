@@ -1,0 +1,49 @@
+-- Checks the modules NAME... of the project in DIRECTORY, in that order, and prints for
+-- each, by name, digests of the interface it shows and the piece it compiles to.
+-- `bin/nupp run tests/compiler/checks/buildorder.nupp DIRECTORY NAME...` must print the
+-- same for every order of the names.
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local checkinputs: any = loader("nupp.compiler.project.checkinputs")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local corepiece: any = loader("nupp.compiler.vm.corepiece")
+local checkedProgram: any = loader("tests.helpers.checkedprogram")
+local stable: any = loader("nupp.compiler.stable")
+
+local args: any = {...}
+local directory = args[1] as string
+local project: any = incremental.new(directory, {config = {include = {"src"}}, cache = false})
+local digest: any = fingerprint.contentDigest(true)
+local sources: {any} = {}
+local names: {string} = {}
+for index = 2, #args do
+    local name = args[index] as string
+    local path = assert(project.modulePath(name), "no module " .. name)
+    for _, found in ipairs(project.checkFile(path).diags) do
+        assert(found.severity ~= "error", found.message)
+    end
+    sources[#sources + 1] = {name = name, text = assert(project.fileText(path))}
+    names[#names + 1] = name
+end
+local written: {string} = {}
+for index, name in ipairs(names) do
+    written[index] = name
+end
+table.sort(written)
+
+local _, interfaceOf = checkinputs.readers(project, true)
+local order: {integer} = {}
+for index, name in ipairs(written) do
+    for at, source in ipairs(sources) do
+        if source.name == name then
+            order[index] = at
+        end
+    end
+end
+-- The program's entry is the last module in both orders.
+sources[#sources + 1] = {name = "zz.entry", text = "export const done = true\n"}
+order[#order + 1] = #sources
+local pieces: any = corepiece.compile(checkedProgram(sources, order))
+for index, name in ipairs(written) do
+    print(name, interfaceOf(name), digest(stable(pieces[index])))
+end
