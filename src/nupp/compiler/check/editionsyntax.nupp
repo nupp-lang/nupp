@@ -72,6 +72,21 @@ export function binop(lhs: any, op: string, rhs: any, at: any): any
     return {lhs, token, rhs, kind = "binop", inserted = true, lhs = lhs, op = token, rhs = rhs}
 end
 
+--- The conditional expression `cond ? yes : no`, placed at `at`.
+export function ternary(cond: any, yes: any, no: any, at: any): any
+    return {
+        cond,
+        tokenAt(at, "?", "?"),
+        yes,
+        tokenAt(at, ":", ":"),
+        no,
+        kind = "ternary",
+        cond = cond,
+        ifTrue = yes,
+        ifFalse = no
+    }
+end
+
 --- A parenthesized argument list of `exprs`, placed at `at`.
 export function argsNode(at: any, exprs: {any}): any
     local node: any = {tokenAt(at, "(", "("), kind = "args", exprs = exprs}

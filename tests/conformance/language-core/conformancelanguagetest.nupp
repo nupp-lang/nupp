@@ -259,7 +259,7 @@ conformance.case(
     function(): nil
         conformance.refuses("local fine = \"\\x7f\"\nreturn fine\n", "local broken = \"\\xff\"\nreturn broken\n")
     end,
-    {edition = 2}
+    EDITION_TWO
 )
 
 conformance.case(
@@ -277,7 +277,7 @@ return a.x
 ]]
         test.eq(conformance.run(source), 1)
     end,
-    {edition = 2}
+    EDITION_TWO
 )
 
 conformance.case("language-core#records-structs-and-interfaces", "a record is shared on assignment", function(): nil
@@ -435,7 +435,7 @@ return Point(x = 1, y = 2) == Point(x = 1, y = 2)
 ]]
         test.eq(conformance.run(source), true)
     end,
-    {edition = 2}
+    EDITION_TWO
 )
 
 conformance.case(
