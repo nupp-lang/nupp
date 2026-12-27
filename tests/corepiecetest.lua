@@ -62,14 +62,14 @@ local function checkedProgram(sources, order, directory)
         local file = source.name .. ".nupp"
         local path = directory and directory .. "/" .. file or "=" .. file
         local parsed = parser.parse(source.text, path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local diagnostics, moduleType = checker.check(parsed, path, env, {
             moduleName = source.name,
             strict = false,
             lints = {["unused-binding"] = "off"}
         })
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.message)
         end
         declared[source.name] = true
         env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}

@@ -90,10 +90,10 @@ end
 
 local function compile(text)
     local tree = parser.parse(text, "ownership-benchmark.nupp")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
     local diagnostics, moduleType = check.check(tree, "ownership-benchmark.nupp", envMod.new("."))
     for _, diagnostic in ipairs(diagnostics) do
-        assert(not diagnostic.code:match("^NUPP[123]"), diagnostic.code .. ": " .. diagnostic.msg)
+        assert(not diagnostic.code:match("^NUPP[123]"), diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return moduleType
@@ -141,7 +141,7 @@ local function checkProject()
             stats = stats,
             diagnostics = diagnostics
         }) == 0,
-        diagnostics[1] and diagnostics[1].msg
+        diagnostics[1] and diagnostics[1].message
     )
 
     return stats

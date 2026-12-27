@@ -14,7 +14,7 @@ local P = table.concat({"local struct P", "    x: float", "    y: float", "end",
 
 local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env)) do
         out[j] = d.code
@@ -31,7 +31,7 @@ local function run(src: any): any
     local result = parser.parse(src, name .. ".nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local diags = check.check(result, name .. ".nupp", env, {moduleName = name})
-    testAssert.eq(#diags, 0, "check: " .. (diags[1] and diags[1].msg or ""))
+    testAssert.eq(#diags, 0, "check: " .. (diags[1] and diags[1].message or ""))
 
     return program.run(result, name)
 end

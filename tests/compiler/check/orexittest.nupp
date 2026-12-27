@@ -25,14 +25,14 @@ end
 
 local function checked(source: any): (any, any)
     local tree = parsed(source)
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
     local diagnostics = check.check(tree, FILE, sharedEnv)
     return tree, diagnostics
 end
 
 local function run(source: any): ...any
     local tree, diagnostics = checked(source)
-    assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].msg)
+    assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].message)
 
     return program.run(tree, "or_exit", FILE)
 end
@@ -54,7 +54,7 @@ local function codesOf(diagnostics: any): ...any
 end
 
 local function firstMessage(diagnostics: any): any
-    return diagnostics[1] and diagnostics[1].msg or "no diagnostic"
+    return diagnostics[1] and diagnostics[1].message or "no diagnostic"
 end
 
 local assertClean: any = assertions.clean
@@ -105,7 +105,7 @@ function M.everyPositionParses(): nil
         "local value = ok(1) or return",
     }) do
         local tree = parsed(HELPER .. "local value = 0\n" .. form .. "\n")
-        assert(#tree.errors == 0, form .. ": " .. (tree.errors[1] and tree.errors[1].msg or ""))
+        assert(#tree.errors == 0, form .. ": " .. (tree.errors[1] and tree.errors[1].message or ""))
     end
 end
 
@@ -115,7 +115,7 @@ function M.precedenceKeepsTheLooseBinding(): nil
     -- makes the program a type error: `1 + ok(n)` adds to an optional. That is
     -- the reading to have, and the parentheses that fix it are the reader's.
     local tree = parsed(HELPER .. "local sum = 1 + ok(1) or return\n")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
     local found: any = nil
 
     local function walk(node: any): any
@@ -139,7 +139,7 @@ function M.precedenceKeepsTheLooseBinding(): nil
     -- reason, which is also why its forwarded pack leads with `false`: that is
     -- what `and` can answer.
     local conjunction = parsed(HELPER .. "local flag = true\nlocal value = flag and ok(1) or return\n")
-    assert(#conjunction.errors == 0, conjunction.errors[1] and conjunction.errors[1].msg)
+    assert(#conjunction.errors == 0, conjunction.errors[1] and conjunction.errors[1].message)
     found = nil
     walk(conjunction.root)
     assert(found and found.operand and found.operand.kind == "binop", "the operand is the conjunction")
@@ -164,7 +164,7 @@ end
 --- A ternary's own associativity stays in charge without parentheses.
 function M.aTernaryArmTakesTheSuffixWithoutParentheses(): nil
     local tree = parsed(HELPER .. "local flag = true\nlocal value = flag ? 1 : ok(1) or return\n")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
     local ternary: any = nil
 
     local function walk(node: any): any
@@ -198,18 +198,18 @@ end
 --- An `or` may still open a continuation line when its exit word comes with it.
 function M.theOrMayOpenAContinuationLine(): nil
     local tree = parsed(HELPER .. "local value = ok(1)\n    or return\n")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
 end
 
 --- `continue` is reserved, so `a or continue` can only be the suffix.
 function M.aVariableCannotBeNamedContinue(): nil
     local failure = assertSyntaxError("local continue = 1\nreturn 1\n")
-    assert(failure.msg:find("name expected", 1, true), failure.msg)
+    assert(failure.message:find("name expected", 1, true), failure.message)
     local outside = assertSyntaxError("local value = nil or continue\nreturn value\n")
-    assert(outside.msg:find("no loop to continue", 1, true), outside.msg)
+    assert(outside.message:find("no loop to continue", 1, true), outside.message)
     -- Plain Lua keeps the word as a name.
     local tree: any = parser.parse("local continue = 1\nreturn continue + continue\n", "plain.lua")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
 end
 
 --- `break` and `continue` do not cross a function boundary or leave a loopless
@@ -228,13 +228,13 @@ function M.loopExitsAreRefusedWhereTheyHaveNoTarget(): nil
     -- `or break` in that same condition is admitted; it targets the loop around
     -- the repeat, the way the generator already treats a lowered condition.
     local tree = parsed(HELPER .. "for _ = 1, 2 do repeat until (ok(1) or break) > 0 end\n")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
 end
 
 --- The suffix is typed syntax, so a plain `.lua` file refuses it.
 function M.plainLuaRefusesTheSuffix(): nil
     local tree = parser.parse("local value = f() or return\nreturn value\n", "plain.lua")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
+    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
     local diagnostics = check.check(tree, "plain.lua", nil, {})
     assert(diagnostics[1] and diagnostics[1].code == "NUPP1006", codesOf(diagnostics))
 end
