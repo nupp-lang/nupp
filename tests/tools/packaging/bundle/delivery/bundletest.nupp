@@ -1715,6 +1715,54 @@ return true
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- An entry whose record another module of its require cycle hands back: checked
+-- under two spellings of its path, it would have two of the record.
+function M.anEntryInARequireCycleHasOneOfEachType(): nil
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {
+   include = {"src"},
+   build = {default = "app", targets = {app = {
+      kind = "binary", stub = "nupp", entries = {"app.main"}, outDir = "build",
+   }}},
+}
+]],
+        [
+            "src/app/main.nupp"
+        ] = [[
+export record Plan
+    text: string
+end
+
+export function plan(text: string): (Plan?, string?)
+    if text == "" then
+        return require("app.other").plan("empty")
+    end
+
+    return Plan(text = text), nil
+end
+
+print("ready")
+]],
+        [
+            "src/app/other.nupp"
+        ] = [[
+local main = require("app.main")
+
+export function plan(text: string): (main.Plan?, string?)
+    return main.Plan(text = text), nil
+end
+]],
+    })
+    local out, ok = run(dir, "'" .. NUPP .. "' build")
+    assert(ok, "the program builds: " .. out)
+    local answer = run(dir, EXECUTABLE)
+    loader("tests.helpers.scratchdir").remove(dir)
+    test.eq(answer, "ready\n")
+end
+
 function M.aBinaryNamesTheNuppRuntimeAsItsStub(): nil
     local dir = tempProject({
         [
