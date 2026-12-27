@@ -78,12 +78,11 @@ const operations = require("nupp.runtime.operations")
 local installed = coroutines.localMap("installed")
 -- Sources retain their identity: two libraries may both call theirs "io".
 local providerState = coroutines.localState("suspension", function(): any
-    return {sources = {}, sourceSequence = 0, sourcesVersion = 0, turnGeneration = 0, turnWaiters = {}}
+    return {sources = {}, sourceSequence = 0, turnGeneration = 0, turnWaiters = {}}
 end) as {
     mainInstalled: any,
     sources: {any},
     sourceSequence: integer,
-    sourcesVersion: integer,
     turnGeneration: integer,
     turnWaiters: {function(boolean)},
     turnSource: Source?
@@ -126,6 +125,12 @@ local function effectiveInstallation()
     return current
 end
 
+local function setInstalled(co: thread, installation: any): nil
+    operations.change()
+    installed[co] = installation
+    operations.changed()
+end
+
 local function effective()
     local current = effectiveInstallation()
 
@@ -144,7 +149,8 @@ local function sourceBefore(left: any, right: any): boolean
 end
 
 -- The first slot whose source follows this one. Sources have a unique registration
--- sequence, so this is both the insertion point and the place a mutating poll resumes.
+-- sequence, so this is both the insertion point and the place a poll goes on from. The
+-- place holds only inside the change it was found in.
 local function firstSourceAfter(source: any): integer
     local first: integer = 1
     local last: integer = (#providerState.sources + 1) as integer
@@ -168,13 +174,17 @@ function SourceMT.release(self: any): nil
         return
     end
     self._released = true
-    for index = 1, #providerState.sources do
-        if providerState.sources[index] == self then
-            table.remove(providerState.sources, index)
-            providerState.sourcesVersion = providerState.sourcesVersion + 1
-            break
-        end
-    end
+    operations.remove(providerState.sources, self)
+end
+
+-- Puts `source` in the running instance's list, last of those registered so far.
+local function register(source: any): nil
+    operations.change()
+    providerState.sourceSequence = providerState.sourceSequence + 1
+    source._sequence = providerState.sourceSequence
+    source._instance = operations.instance()
+    table.insert(providerState.sources, firstSourceAfter(source), source)
+    operations.changed()
 end
 
 local function addSource(
@@ -184,7 +194,6 @@ local function addSource(
     wait: (function(integer): integer)?,
     active: (function(Source): boolean)?
 ): any
-    providerState.sourceSequence = providerState.sourceSequence + 1
     local source = metatable.set(
         {
             release = SourceMT.release,
@@ -194,13 +203,11 @@ local function addSource(
             wait = wait,
             active = active,
             _released = false,
-            _sequence = providerState.sourceSequence,
-            _instance = operations.instance(),
+            _sequence = 0,
         },
         contract.Source as any
     )
-    table.insert(providerState.sources, firstSourceAfter(source), source)
-    providerState.sourcesVersion = providerState.sourcesVersion + 1
+    register(source)
 
     return source
 end
@@ -232,6 +239,21 @@ export function source(
     return addSource(name, order, poll, wait, active) as Source
 end
 
+-- The first source of a pass after `visited`, or of the whole list for nil, that was
+-- registered by `boundary`.
+local function nextSource(visited: any, boundary: integer): any
+    operations.change()
+    local index: integer = visited == nil and 1 or firstSourceAfter(visited)
+    local found = providerState.sources[index]
+    while found ~= nil and found._sequence > boundary do
+        index = (index + 1) as integer
+        found = providerState.sources[index]
+    end
+    operations.changed()
+
+    return found
+end
+
 --- Drives every registered pump once, and returns how many things settled.
 ---
 --- Public because a host with its own loop drives the same pumps rather than a
@@ -244,26 +266,15 @@ export function poll(): integer
     -- reached after the pass see the same new generation.
     providerState.turnGeneration = providerState.turnGeneration + 1
     local settled = 0
-    -- A registration sequence is the pass boundary: additions are ordered into the
-    -- live list immediately but do not run until the next pass. When a callback adds
-    -- or releases a source, binary search finds the first source after the one just
-    -- visited. Each source is polled once unless a callback changes the list.
+    -- A registration sequence is the pass boundary: additions are ordered into the live
+    -- list immediately but do not run until the next pass. A callback may add or
+    -- release a source, and a capture during one resumes with another instance's list,
+    -- so each step finds its place again by the source just visited.
     local boundary = providerState.sourceSequence
-    local version = providerState.sourcesVersion
-    local index: integer = 1
-    while index <= #providerState.sources do
-        local src = providerState.sources[index]
-        if src._sequence > boundary then
-            index = (index + 1) as integer
-        else
-            settled = settled + (src.poll() or 0)
-            if providerState.sourcesVersion == version then
-                index = (index + 1) as integer
-            else
-                index = firstSourceAfter(src)
-                version = providerState.sourcesVersion
-            end
-        end
+    local src = nextSource(nil, boundary)
+    while src ~= nil do
+        settled = settled + (src.poll() or 0)
+        src = nextSource(src, boundary)
     end
 
     return settled as integer
@@ -279,8 +290,7 @@ local function waitCandidates(waiting: any): {any}
     local associated = waiting.context and waiting.context._associated
     local preferred = {}
     if associated ~= nil then
-        for index = 1, #providerState.sources do
-            local src = providerState.sources[index]
+        for _, src in ipairs(providerState.sources) do
             local isActive = src.active
             if associated[src] and not src._released and src.wait ~= nil and (isActive == nil or isActive(src)) then
                 preferred[#preferred + 1] = src.wait
@@ -292,8 +302,7 @@ local function waitCandidates(waiting: any): {any}
     end
 
     local fallback = {}
-    for index = 1, #providerState.sources do
-        local src = providerState.sources[index]
+    for _, src in ipairs(providerState.sources) do
         local isActive = src.active
         if not src._released and src.wait ~= nil and (isActive == nil or isActive(src)) then
             fallback[#fallback + 1] = src.wait
@@ -325,8 +334,7 @@ end
 
 -- Whether polling can still complete a pending wait.
 export function hasActiveSources(): boolean
-    for index = 1, #providerState.sources do
-        local src = providerState.sources[index]
+    for _, src in ipairs(providerState.sources) do
         local isActive = src.active
         if not src._released and (isActive == nil or isActive(src)) then
             return true
@@ -340,7 +348,24 @@ end
 -- blocks inside another's wait.
 local blockedWaits: {[any]: boolean} = {}
 
-local function blockingPark(waiting: any): nil
+-- Starting a wait is one change to the runtime's lists: `subscribe` may put the wait in
+-- one that a restored game doesn't have, and until the wait is parked nothing says so
+-- to a capture. `start` is the wait's state, and this ends the change, once, when the
+-- wait's waker is set, it blocks, or it ends.
+local function begun(start: any): nil
+    if start.starting then
+        start.starting = false
+        operations.changed()
+    end
+end
+
+--- Lets a capture fall inside `waiting`'s start again, for a driver that runs something
+--- else before it parks.
+export function beginning(waiting: any): nil
+    begun(waiting.start)
+end
+
+local function drivePark(waiting: any): nil
     while not waiting:ready() do
         if waiting.interrupted then
             error(operations.interrupted(waiting.operation), 0)
@@ -355,6 +380,28 @@ local function blockingPark(waiting: any): nil
             poll()
         end
     end
+end
+
+local function blockingPark(waiting: any): nil
+    operations.change()
+    blockedWaits[waiting] = true
+    operations.changed()
+    begun(waiting.start)
+    local ok, problem = pcall(drivePark, waiting)
+    blockedWaits[waiting] = nil
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+-- Hands `waiting` to an installation's handler. Only the scheduler goes on with the
+-- wait's start: another handler need not set a waker, and may run anything first.
+local function parkOn(installation: any, waiting: any, cancel: function(): nil): nil
+    if not installation._schedules then
+        begun(waiting.start)
+    end
+    local handler = installation.handler
+    handler.park(handler, waiting, cancel)
 end
 
 local WaitingMT = {}
@@ -374,11 +421,7 @@ local function registerHere(src: any): nil
     if src._instance == operations.instance() then
         return
     end
-    src._instance = operations.instance()
-    providerState.sourceSequence = providerState.sourceSequence + 1
-    src._sequence = providerState.sourceSequence
-    table.insert(providerState.sources, firstSourceAfter(src), src)
-    providerState.sourcesVersion = providerState.sourcesVersion + 1
+    register(src)
 end
 
 local ContextMT = {}
@@ -478,7 +521,7 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
     -- The ready path's cost: one table for the state a cancellation also has to reach,
     -- one closure, and the context the subscription is entitled to see. No waiting
     -- view, no owned list, no park.
-    local state = {resumed = false, value = nil, cancelled = false, reason = nil, waker = nil}
+    local state = {resumed = false, value = nil, cancelled = false, reason = nil, waker = nil, starting = true}
 
     local function resume(answer: T): nil
         if state.resumed or state.cancelled then
@@ -495,29 +538,38 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
     local context = metatable.set({_handler = handler, owned = nil, _associated = nil}, ContextMT)
     -- Protected, because a subscription that registers a pump and *then* raises would
     -- otherwise leave that pump polling for a wait nobody is doing.
+    operations.change()
     local subscribed, cancel = pcall(subscribe, resume, context as Context)
     if not subscribed then
+        begun(state)
         releaseOwned(context)
         error(cancel, 0)
     end
     if state.resumed then
         -- The subscription answered during the call. Nothing was parked and no handler
         -- was woken; any pump it registered has served its purpose.
+        begun(state)
         releaseOwned(context)
 
         return state.value as T
     end
 
     if not cancel then
+        begun(state)
         releaseOwned(context)
         error(
             ("nupp: %s did not resume and answered no cancellation, so it could never be abandoned"):format(operation),
             0
         )
     end
-    if not contextCanPark(context) then
+    local asked, permitted = pcall(contextCanPark, context)
+    if not asked or not permitted then
+        begun(state)
         pcall(cancel)
         releaseOwned(context)
+        if not asked then
+            error(permitted, 0)
+        end
         error(("nupp: %s cannot suspend here"):format(operation), 0)
     end
 
@@ -574,6 +626,7 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
         {
             operation = operation,
             context = context,
+            start = state,
             origin = operations.tracking() and operations.origin() or nil,
             waitCursor = 1,
             isReady = function()
@@ -586,11 +639,13 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
                 -- instead of re-arming inside a recheck loop to cover the window
                 -- between arming and the check that follows it.
                 if state.resumed or state.cancelled then
+                    begun(state)
                     wake()
 
                     return
                 end
                 state.waker = wake
+                begun(state)
             end,
         },
         WaitingMT
@@ -602,12 +657,11 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
     -- not, so the failure is caught here and told what it was doing.
     local ok, err
     if handler then
-        ok, err = pcall(handler.park, handler, waiting as Waiting, cancelOnce)
+        ok, err = pcall(parkOn, current, waiting, cancelOnce)
     else
-        blockedWaits[waiting] = true
         ok, err = pcall(blockingPark, waiting)
-        blockedWaits[waiting] = nil
     end
+    begun(state)
     -- The acknowledgement. Reaching here is what "this park finished" means, whether it
     -- resumed, was cancelled, or failed; until then the ticket stays registered so a
     -- releasing extent can see it is still outstanding.
@@ -666,7 +720,7 @@ local function closeInstallation(self: any): nil
         if self._co == nil then
             providerState.mainInstalled = self._previous
         else
-            installed[self._co] = self._previous
+            setInstalled(self._co, self._previous)
         end
     end
 
@@ -733,7 +787,7 @@ end
 -- What `install` and `installdriver` share. A driver differs only in not bounding a
 -- host turn, which is one flag in the extent's own state rather than a parameter
 -- either entry point asks its caller about.
-local function installHandler(handler: Handler, transparent: boolean): affine(contract.Installed)
+local function installHandler(handler: Handler, transparent: boolean, schedules: boolean): affine(contract.Installed)
     local co = running()
     local previous
     if co == nil then
@@ -758,13 +812,14 @@ local function installHandler(handler: Handler, transparent: boolean): affine(co
     installation._co = co
     installation._previous = previous
     installation.transparent = transparent
+    installation._schedules = schedules
     installation._restored = false
     installation._released = false
     installation._parks = {}
     if co == nil then
         providerState.mainInstalled = installation
     else
-        installed[co] = installation
+        setInstalled(co, installation)
     end
 
     return installation as contract.Installed
@@ -791,7 +846,7 @@ end
 --- @param handler what answers suspensions inside the scope
 --- @return the installation, owned by the caller
 export function install(handler: Handler): affine(contract.Installed)
-    return installHandler(handler, false)
+    return installHandler(handler, false, false)
 end
 
 --- Installs a driver's handler, which stands in front of a host rather than being one.
@@ -803,7 +858,13 @@ end
 --- @param handler what answers suspensions inside the scope
 --- @return the installation, owned by the caller
 export function installdriver(handler: Handler): affine(contract.Installed)
-    return installHandler(handler, true)
+    return installHandler(handler, true, false)
+end
+
+--- Installs the runtime scheduler's driver, whose waits stay in their start until it
+--- has them in a list of its own.
+export function installscheduler(handler: Handler): affine(contract.Installed)
+    return installHandler(handler, true, true)
 end
 
 --- Creates a coroutine that inherits the handler installed where it was created.
@@ -912,13 +973,12 @@ export function delegatedpark(): function(Waiting, function(): nil): nil
         while current ~= nil and current._restored do
             current = current._previous
         end
-        const outer = current and current.handler or nil
-        if outer == nil then
+        if current == nil then
             blockingPark(waiting)
 
             return
         end
-        outer.park(outer, waiting, cancel)
+        parkOn(current, waiting, cancel)
     end
 end
 
@@ -1015,13 +1075,7 @@ export function deferturn(): nil
         providerState.turnWaiters[#providerState.turnWaiters + 1] = resume
 
         return function(): nil
-            for index = #providerState.turnWaiters, 1, -1 do
-                if providerState.turnWaiters[index] == resume then
-                    table.remove(providerState.turnWaiters, index)
-
-                    break
-                end
-            end
+            operations.remove(providerState.turnWaiters, resume)
         end
     end)
 end
@@ -1049,6 +1103,8 @@ export function derive(base: Waiting, ready: function(): boolean, arm: function(
         {
             operation = base.operation,
             context = src.context,
+            start = src.start,
+            origin = src.origin,
             waitCursor = 1,
             isReady = function(): boolean
                 return base:ready() or ready()

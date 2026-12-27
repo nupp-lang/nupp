@@ -1456,4 +1456,83 @@ end
     assert(os.remove(directory, true))
 end
 
+-- A worker has another module's bodies only when it checked that module itself, and its
+-- interface otherwise. A call of an overloaded method names the one it chose, body and
+-- all.
+function M.anotherModulesOverloadIsReadFromItsInterface(): nil
+    local incremental: any = loader("nupp.compiler.project.incremental")
+    local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
+    local directory = loader("tests.helpers.tempproject").directory()
+    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(
+        directory .. "/src/split/counter.nupp",
+        [[
+export record Counter
+    n: integer
+
+    function step(self): integer
+        return self.n + 1
+    end
+
+    function step(self, by: integer): integer
+        return self.n + by
+    end
+
+    function hold(self, exclusive out: {Counter}): nil
+        out[#out + 1] = self
+    end
+
+    function hold(self, exclusive out: {Counter}, at: integer): nil
+        out[at] = self
+    end
+end
+]]
+    )
+    write(
+        directory .. "/src/split/caller.nupp",
+        [[
+const counter = require("split.counter")
+
+export function step(of: counter.Counter): integer
+    return of:step() + of:step(2)
+end
+
+export function hold(of: counter.Counter, exclusive out: {counter.Counter}): nil
+    of:hold(out)
+end
+]]
+    )
+
+    local function open(): any
+        -- Its own declarations keep it from sharing the other's checked modules.
+        return incremental.new(directory, {config = {include = {"src"}}, cache = false, projectNominals = {}})
+    end
+
+    -- What the callers are recorded to do.
+    local function factsOf(project: any): string
+        local result = project.checkFile(project.modulePath("split.caller"))
+        for _, found in ipairs(result.diags) do
+            assert(found.severity ~= "error", found.message)
+        end
+
+        return stable(assert(result.exports.callGuarantees, "no facts were recorded"))
+    end
+
+    local both = open()
+    local path = both.modulePath("split.counter")
+    local semantic = both.moduleSemantic("split.counter", path)
+    local described = {
+        ["interface"] = semantic["interface"],
+        exports = semantic.exports,
+        diags = {},
+        annotations = semantic.annotations,
+        path = path
+    }
+    local image = assert(interfaceimage.encode({["split.counter"] = described}, {projectPaths = {path}}))
+    local reader = open()
+    reader.importModules(assert(interfaceimage.decode(image)))
+    testAssert.eq(factsOf(both), factsOf(reader))
+    assert(os.remove(directory, true))
+end
+
 return M
