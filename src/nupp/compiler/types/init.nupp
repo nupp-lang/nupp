@@ -3342,7 +3342,8 @@ export function func(
     borrowsResult: integer?,
     equalities: {TypeEquality}?,
     unsafeCall: boolean?,
-    noGc: boolean?
+    noGc: boolean?,
+    knownPaths: {[integer]: {string}}?
 ): Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3469,7 +3470,14 @@ export function func(
             local source = preservesResults[result]
             if source then
                 key = key .. "|preserves" .. tostring(result) .. ":" .. tostring(source)
-                local path = params[source] and preservationPath(rets[result], params[source]) or nil
+                -- An interface read back says its paths: a result that is an applied
+                -- generic has no fields to look through until the whole of it is read.
+                local path: {string}? = nil
+                if knownPaths then
+                    path = knownPaths[result]
+                elseif params[source] then
+                    path = preservationPath(rets[result], params[source])
+                end
                 if path then
                     preservesPaths = preservesPaths or {}
                     preservesPaths[result] = path

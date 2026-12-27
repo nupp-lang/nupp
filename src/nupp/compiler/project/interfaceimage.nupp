@@ -1161,7 +1161,8 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.borrowedResult,
                 equalities,
                 node.unsafeCall == true,
-                node.noGc == true
+                node.noGc == true,
+                node.preservesPaths
             )
         elseif kind == "genericAlias" then
             made = T.genericAlias(
