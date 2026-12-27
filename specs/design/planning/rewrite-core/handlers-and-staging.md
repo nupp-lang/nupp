@@ -343,7 +343,7 @@ literals and lifts its refusals of sharing, cycles and NaN. A runtime
 function with a static parameter is specialized by its builders, with
 results cached by the hash of the static argument values and a fuel limit
 reported as a diagnostic. Comptime then shares the one implementation, and
-`src/nupp/compiler/pe/interpret.nupp` is deleted.
+the evaluator of calls with all their arguments known is gone.
 
 ### Tiers by platform
 
