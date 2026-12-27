@@ -19,6 +19,10 @@ them: in the registers of an ordinary call, or in the ones newer compilers give
 them from wherever the guest context and a compiled instruction's address both
 are, and leaves them there for the next handler.
 
+Every other opcode gets the interpreter's own handler back. `NUPP_CORE_JIT=1` turns
+the first tier on too, which would run stitched code here, and whose handlers read
+their opcode from the bytecode, where a marked instruction has another.
+
 Nothing here asks the runtime for help: its functions are found in its
 executable's symbol table, and its context by the layout the entry point lays
 its scratch out in (native/corec/entry.c). `NUPP_CORE_JIT=1` has to be set, or
@@ -512,9 +516,23 @@ local function installed(bytes: string): integer
     return at
 end
 
---- Puts the entry in this process's dispatch table.
+-- Has the interpreter run every opcode of this process, with none of the first
+-- tier's handlers in its place.
+local function interpretAll(runtime: Runtime): nil
+    for index, name in ipairs(runtime.handlers) do
+        if index - 1 ~= runtime.spare then
+            local own = runtime.symbols["step_" .. name] or runtime.symbols["gueststep_" .. name]
+            assert(own ~= nil, "the runtime has no handler " .. name)
+            poke(runtime.dispatch + (index - 1) * WORD, wordBytes(own))
+        end
+    end
+end
+
+--- Puts the entry in this process's dispatch table, and the interpreter's own handlers
+--- everywhere else.
 export function open(): Live
     local runtime = findRuntime()
+    interpretAll(runtime)
     local machine = (targetlayout.hostKey() as string):match("^[^-]+") as string
     local entries, arena = map(ENTRIES * 2 * WORD), map(ARENA_BYTES)
     local exits = arena + ARENA_BYTES - 128

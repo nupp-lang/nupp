@@ -244,13 +244,13 @@ local function rawStores(): {string}
         "-- value slot is its first byte (nupp.core.stencils.variants).",
         "export function storesRaw(op: uint64): boolean"
     }
-    local first = true
+    local tests: {string} = {}
     for _, opcode in ipairs(typedtable.LIST) do
         if not opcode.extended and variants.storesRaw(opcode) then
-            lines[#lines + 1] = (first and "    return op == " or "        or op == ") .. opcode.number .. "ULL"
-            first = false
+            tests[#tests + 1] = "op == " .. opcode.number .. "ULL"
         end
     end
+    lines[#lines + 1] = "    return " .. table.concat(tests, " or ")
     lines[#lines + 1] = "end"
 
     return lines
