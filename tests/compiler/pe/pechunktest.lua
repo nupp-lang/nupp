@@ -547,8 +547,8 @@ end
 
     for _, shape in ipairs(FOREIGN) do
         check(shape[1], shape[2], shape[3])
-        -- The same past a return the module might have taken.
-        check(shape[1] .. ", after a return", "if #out > 0 then return nil end\n" .. shape[2], shape[3])
+        -- The same past an error the module might have raised.
+        check(shape[1] .. ", after an error", "if #out > 0 then error(\"unreached\") end\n" .. shape[2], shape[3])
     end
     test.eq(#differing, 0, table.concat(differing, "\n"))
 end

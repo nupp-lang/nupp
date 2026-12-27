@@ -120,8 +120,9 @@ callers of callers.
 ### Scope and speed
 
 The search covers the project's own sources, tests included. `--deps` adds
-the standard library and the packages the project uses, and a definition
-there is always found, since that is where a name often leads.
+what the standard library and the packages the project uses export, and an
+exported definition there is always found, since that is where a name often
+leads. A private one is found only by its full name.
 
 Only uses need types, so only they need a check. Everything else comes from
 parsed source:

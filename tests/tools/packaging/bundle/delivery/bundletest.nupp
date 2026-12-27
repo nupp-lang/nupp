@@ -1235,6 +1235,18 @@ local function journal(): string
     return "wrote " .. written
 end
 
+-- What the journal's file holds, or "" before the first write.
+local function part(number: integer): string
+    local file = io.open("part" .. number, "rb")
+    if file == nil then
+        return ""
+    end
+    local text = assert(file:read("*a"))
+    file:close()
+
+    return text
+end
+
 local function advance(borrows game: any, now: number): (string, any)
     game:step(game:generation(), now)
     for _ = 1, 4000 do
@@ -1296,9 +1308,7 @@ do
         end
         local image, report = snapshot.capture(game, {drain = 5})
         assert(image ~= nil and report == nil, tostring(report))
-        local first = assert(io.open("part1", "rb")):read("*a")
-        local second = assert(io.open("part2", "rb")):read("*a")
-        assert(first == second, "a capture fell between two writes")
+        assert(part(1) == part(2), "a capture fell between two writes")
     end
     assert(finish(game, 0) == "wrote 400")
 end
