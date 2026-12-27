@@ -7181,6 +7181,25 @@ export type Process = implementation.Process
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- The compiler's own copy of a prelude file and the checkout's have the same page.
+function M.aCheckoutsPreludeFileDocumentsItsNamespaces(): nil
+    local root = HERE .. "/.."
+    for _, path in ipairs({root .. "/vm/prelude/namespaces.nupp", "prelude/namespaces.nupp"}) do
+        local source = readFile(root .. "/vm/prelude/namespaces.nupp")
+        local module, errors, namespaces = doc.extract(source, path, "vm.prelude.namespaces")
+        assert(module, errors and errors[1] and errors[1].message)
+        local paths = {}
+        for _, namespace in ipairs(namespaces) do
+            for _, item in ipairs(namespace.items) do
+                paths[item.path] = true
+            end
+        end
+        for _, name in ipairs({"math.lerp", "math.f32.add", "math.vec2.dot"}) do
+            assert(paths[name], path .. " documents no " .. name)
+        end
+    end
+end
+
 -- Every module the site publishes says something. A page with neither a blurb nor a
 -- documented member is a name in the index that answers nothing when followed, and it
 -- reaches the site by default: the extractor publishes whatever is not `@!internal`.
