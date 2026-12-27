@@ -60,12 +60,8 @@ function M.aLiteralWhereAMapIsExpectedIsOne(): nil
         [[
 local names: Map<i64, string> = {[1] = "lamp", [7] = "desk"}
 local ages: HashMap<string, i64> = {ada = 36, ["alan"] = 41}
-local lamp = names[1]
-if lamp == nil then
-    return "none"
-end
 ages["ada"] = 37
-return lamp .. #names .. tostring(names[2]) .. tostring(ages["ada"]) .. #ages
+return (names[1] ?? "none") .. #names .. tostring(names[2]) .. tostring(ages["ada"]) .. #ages
 ]],
         "lamp2nil372"
     )

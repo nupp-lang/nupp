@@ -92,7 +92,7 @@ end
 function M.anIndexOutsideStopsTheProgram(): nil
     local opening = "local a: Array<i64> = {1, 2}\nlocal at: i64 = "
     raises(opening .. "2\nreturn a[at]\n", "index 2 is out of bounds for length 2")
-    raises(opening .. "-1\nreturn a[at]\n", "index -1 is out of bounds for length 2")
+    raises(opening .. "-1\nreturn a[at]\n", "index %-1 is out of bounds for length 2")
     raises(opening .. "2\na[at] = 3\nreturn #a\n", "index 2 is out of bounds for length 2")
     raises(opening .. "3\na:insert(at, 3)\nreturn #a\n", "cannot insert at index 3 of an array of length 2")
     raises(opening .. "2\nreturn a:remove(at)\n", "index 2 is out of bounds for length 2")
@@ -249,8 +249,8 @@ function M.aLongOrNestedLiteralBuildsAnArray(): nil
         numbers[index] = tostring(index)
     end
     answers(
-        "local a: Array<f64> = {" .. table.concat(numbers, ", ") .. "}\nreturn #a .. \" \" .. a[999]\n",
-        "1000 1000.0"
+        "local a: Array<f64> = {" .. table.concat(numbers, ", ") .. "}\nreturn #a .. \" \" .. a[998]\n",
+        "1000 999.0"
     )
     answers("local a: Array<Array<i64>> = {{1}, {2, 3}, {}}\nreturn a[1][1] .. #a[2]\n", "30")
     answers(

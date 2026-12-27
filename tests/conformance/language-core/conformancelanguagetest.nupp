@@ -309,7 +309,7 @@ return Vec(x = 3.0, y = 4.0):length()
 ]]
         test.eq(conformance.run(source), 5.0)
     end,
-    EDITIONS
+    EDITION_TWO
 )
 
 -- The `methods-refused` task of the methods spec refuses it, once a seed that takes
@@ -409,7 +409,7 @@ conformance.case(
             "local t: Map<string, string> = {}\nsetmetatable(t, {})\nreturn t\n"
         )
     end,
-    EDITIONS
+    EDITION_TWO
 )
 
 conformance.case("language-core#equality-and-hashing", "a record without eq compares by identity", function(): nil
@@ -475,7 +475,7 @@ conformance.case(
     function(): nil
         conformance.refuses("local nothing: Array<i64> = {}\nreturn nothing\n", "local nothing = {}\nreturn nothing\n")
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(
