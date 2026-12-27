@@ -715,8 +715,13 @@ local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
 local clock = require("nupp.vm.clock")
 local identity = require("nupp.internal.identity")
+local world = require("nupp.internal.world")
+
+-- Made here, so the game's instance meets the types before anything loads their module.
+local held = world.create("held")
 
 local function player(name: string): string
+    held:visit()
     -- The library's functions, and a coroutine one made, live across the capture.
     local wrap: any, create: any = coroutine.wrap, coroutine.create
     local running: any = wrap(function(): integer
@@ -733,6 +738,8 @@ local function player(name: string): string
     end
     assert(n == 32000)
     assert(running() == 2)
+    held:visit()
+    assert(held.visits == 2 and held.home.name == "held", "the game's record is the one it began with")
     assert(wrap == coroutine.wrap and create == coroutine.create, "the game's functions are the library's")
     local after: any = wrap(function(): integer
         return 3
@@ -817,6 +824,28 @@ export const policy = snapshot.policy<Identity, IdentityState>({
 ]]
     )
     identity:close()
+    local world = assert(io.open(dir .. "/src/nupp/internal/world.nupp", "wb"))
+    world:write(
+        [[
+export record Place
+    name: string
+end
+
+export record World
+    home: Place
+    visits: integer
+
+    function visit(exclusive self): nil
+        self.visits = self.visits + 1
+    end
+end
+
+export function create(name: string): World
+    return World(home = Place(name = name), visits = 0)
+end
+]]
+    )
+    world:close()
     local built, builtOk = run(dir, "'" .. NUPP .. "' build")
     assert(builtOk, "the restore mode binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)

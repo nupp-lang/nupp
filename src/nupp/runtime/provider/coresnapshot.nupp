@@ -262,11 +262,43 @@ end
 
 local primitive: {[string]: string} = {num = "number", str = "string", bool = "boolean"}
 
-local function namedRecord(shapes: {[any]: any}, name: string, key: string?): any
+-- Loads the module that makes declaration `key`, when this program's image has it. A
+-- save can hold a value whose type only the saving instance had loaded: a game's
+-- instance starts without the modules of the program that starts it.
+local function declare(key: string): nil
+    local module = reflection.declaringModule(key)
+    if module ~= nil then
+        restorepolicies.loadFor(libraries.imageModule, module)
+    end
+end
+
+local function knownRecord(shapes: {[any]: any}, name: string, key: string?): any
     local found: any = nil
     for owner, shape in pairs(shapes) do
         if shape.name == name and (key == nil or shape.key == key) and not reflection.superseded(owner, shape) then
             assert(found == nil, "snapshot: ambiguous record " .. name)
+            found = owner
+        end
+    end
+
+    return found
+end
+
+local function namedRecord(shapes: {[any]: any}, name: string, key: string?): any
+    local found = knownRecord(shapes, name, key)
+    if found == nil and key ~= nil then
+        declare(key)
+        found = knownRecord(shapes, name, key)
+    end
+
+    return found
+end
+
+local function declaredRecord(shapes: {[any]: any}, key: string): any
+    local found: any = nil
+    for owner, shape in pairs(shapes) do
+        if shape.key == key and not reflection.superseded(owner, shape) then
+            assert(found == nil, "snapshot: ambiguous record declaration " .. key)
             found = owner
         end
     end
@@ -390,13 +422,11 @@ local function recordCodec(
 
     local function ownerNamed(name: string): any
         if name:sub(1, #DECLARATION_PREFIX) == DECLARATION_PREFIX then
-            local found: any = nil
             local key = name:sub(#DECLARATION_PREFIX + 1)
-            for owner, shape in pairs(shapes) do
-                if shape.key == key and not reflection.superseded(owner, shape) then
-                    assert(found == nil, "snapshot: ambiguous record declaration " .. key)
-                    found = owner
-                end
+            local found = declaredRecord(shapes, key)
+            if found == nil then
+                declare(key)
+                found = declaredRecord(shapes, key)
             end
 
             return found
@@ -514,7 +544,7 @@ local function recordCodec(
             if covered ~= nil then
                 return covered as codec.RecordBinding
             end
-            local layout = layouts.binding(saved)
+            local layout = layouts.binding(saved, declare)
             if layout ~= nil then
                 return layout as codec.RecordBinding
             end
