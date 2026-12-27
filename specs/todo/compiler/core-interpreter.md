@@ -782,7 +782,7 @@ graph TD
   - [ ] `interp-typed-references` Give an `any` and an interface value typed objects
     - An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.
     - An interface method called on a typed object is found through the type's method table, by the number `CALLI` names, and a table still answers through its metatable.
-    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The two pending `ANYCAST` conformance cases pass.
+    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The `ANYCAST.I64` and `ANYCAST.F64` part is done: a number a type test has proved is narrowed where arithmetic uses it, and the two pending conformance cases pass. The record part waits for tier 2, and for a measurement that shows it is worth it.
   - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
     - This waits for `interp-typed-references`: until then an interface's value is a table, whose method lookup is already cached, and there is no `ANYCAST.REF`.
     - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized form, chosen from the profile records tier 2 reads and never by changing the bytecode, and a miss runs the generic one, each in an in-process test.

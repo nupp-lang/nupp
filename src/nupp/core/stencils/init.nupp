@@ -101,38 +101,78 @@ export function runtime(root: string): any
     return {catalog = units.catalog, session = units.session}
 end
 
--- What stands for an instruction without a stencil: it goes out of stitched
--- code to the interpreter, at that instruction.
-local function leave(): Source
-    local name = variants.LEAVE.constant .. "__0"
+-- The stencil of `opcode`, whose C is `body` and not a handler's.
+local function written(opcode: any, clobbers: boolean, body: string): Source
+    local name = opcode.constant .. "__0"
 
     return {
         name = name,
         stencil = {
-            opcode = variants.LEAVE.name,
+            opcode = opcode.name,
             variant = variants.GENERIC,
-            clobbers = false,
+            clobbers = clobbers,
             graph = {blocks = {}},
             cold = {}
         },
-        text = "NUPP_STENCIL "
-        .. name
-        .. " (NUPP_STENCIL_PARAMS) {\n"
-        .. "  uint64_t window = (uint64_t)(uintptr_t)regs;\n"
-        .. "  NUPP_MUSTTAIL return NUPP_HOLE_EXIT(frame, regs, ctx, NUPP_WORD64(NUPP_HOLE_PC),\n"
-        .. "      window + NUPP_WORD32(NUPP_HOLE_INTEGERS), window + NUPP_WORD32(NUPP_HOLE_FLOATS), i3, f0, f1);\n"
-        .. "}\n"
+        text = "NUPP_STENCIL " .. name .. " (NUPP_STENCIL_PARAMS) {\n" .. body .. "}\n"
     }
 end
 
+-- Goes out of stitched code to the interpreter, at this instruction.
+local function leave(): Source
+    return written(
+        variants.LEAVE,
+        false,
+        "  uint64_t window = (uint64_t)(uintptr_t)regs;\n"
+        .. "  NUPP_MUSTTAIL return NUPP_HOLE_EXIT(frame, regs, ctx, NUPP_WORD64(NUPP_HOLE_PC),\n"
+        .. "      window + NUPP_WORD32(NUPP_HOLE_INTEGERS), window + NUPP_WORD32(NUPP_HOLE_FLOATS), i3, f0, f1);\n"
+    )
+end
+
+-- The opcodes stitched code calls one copy of, by the function that does each: a copy
+-- in every place would be several hundred bytes.
+const SHARED: {
+    [string]: string
+} = {
+    ["GETKEY.V"] = "nuppstitchgetkey",
+    ["SETKEY.V"] = "nuppstitchsetkey",
+    ["GETIDX.V"] = "nuppstitchgetidx",
+    ["SETIDX.V"] = "nuppstitchsetidx",
+    ["EQ.V"] = "nuppstitcheq"
+}
+
+-- Has the runtime's function `does` do this instruction, then goes on after it, or
+-- in the code or the interpreter where the program is then.
+local function have(opcode: any, does: string): Source
+    return written(opcode, true, "  NUPP_STENCIL_HAVE(" .. does .. ");\n")
+end
+
+-- What goes before a store of a raw word while stores mark snapshot cards.
+local function mark(): Source
+    return written(
+        variants.MARK,
+        false,
+        "  nuppmarkcard(NUPP_SLOT_WORD(NUPP_HOLE_SLOT_V_A, 0));\n"
+        .. "  NUPP_MUSTTAIL return NUPP_HOLE_NEXT(NUPP_STENCIL_ARGS);\n"
+    )
+end
+
 --- Every stencil of `from` (`runtime`), in opcode order, each opcode's
---- generic one first, then the one that leaves.
+--- generic one first, then the one that leaves, the one that has the
+--- interpreter run an instruction, the one that marks and the one that loads a
+--- constant.
 --- @raises string at the position of a handler a stencil cannot be made of
 export function sources(from: any): {Source}
     local out: {Source} = {}
     for _, opcode in ipairs(opcodes.LIST) do
-        local graph = handlers.dispatched(from, opcode.constant)
-        for index, variant in ipairs(variants.of(opcode)) do
+        local shared = SHARED[opcode.name as string]
+        local graph: any = nil
+        if shared ~= nil then
+            out[#out + 1] = have(opcode, shared)
+        else
+            graph = handlers.dispatched(from, opcode.constant)
+        end
+        for index, variant in ipairs(graph ~= nil and variants.of(opcode) or {}) do
             out[
                 #out + 1
             ] = {
@@ -143,6 +183,9 @@ export function sources(from: any): {Source}
         end
     end
     out[#out + 1] = leave()
+    out[#out + 1] = have(variants.STEP, "nuppstitchstep")
+    out[#out + 1] = mark()
+    out[#out + 1] = have(variants.CONSTANT, "nuppstitchconstant")
 
     return out
 end
@@ -303,7 +346,8 @@ export function build(root: string, clang: string, machine: string, stencils: {S
         source = digest(root, machine, text),
         registers = convention.registers(object),
         stencils = {},
-        byName = {}
+        byName = {},
+        unread = {}
     }
     for _, item in ipairs(stencils) do
         local stencil = item.stencil

@@ -985,7 +985,7 @@ static int jitallowed (void) {
  * stitched code reaches what its stencils name by the `bytes` at `code`
  * (native/corec/stencilcalls.h), and CODE_HANDLER that of the interpreter's
  * handler that goes into it at site `bytes`. Both answer 0 when this runtime
- * runs none.
+ * runs none. CODE_COUNT answers what `nuppstitchcount` does for `bytes`.
  *
  * CODE_ADD puts more code in pages already sealed, so that many functions
  * share them. The first word at `code`, which can be any memory, is where to

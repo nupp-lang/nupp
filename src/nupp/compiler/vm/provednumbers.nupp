@@ -1,0 +1,205 @@
+module nupp.compiler.vm.provednumbers
+
+--[[
+Which tagged values of a function's graph a test has proved a number of one kind, in
+each of its blocks, so the typed lowering (nupp.compiler.vm.coregraphexecutable) reads
+one by `ANYCAST` where today's operation would check its tag:
+
+- `v is int64` is `math.type(v) == "integer"` in the graph, and `v is float64` is
+  `type(v) == "number"`, which an integer passes too. So a float is proved only where
+  the first test has failed and the second passed, or by `math.type(v) == "float"`;
+- the edge a branch takes proves what its test says, through any `Not`s;
+- a block knows what every edge into it knows, and a block parameter what every edge
+  knows of the value it passes.
+
+A graph's values never change, so nothing ends what a test proved. `ANYCAST` checks the
+tag itself, so a mistake here raises an error and never misreads a value.
+]]
+
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+
+-- What a value may still be, one bit each: 4 is anything but a number.
+const INTEGER = 1
+const FLOAT = 2
+const NUMBER = 3
+const ANYTHING = 7
+
+--- What a test says of `value`: it is one of `kinds` when the test holds, and none of
+--- them when it fails.
+local type Test = {
+    value: integer,
+    kinds: integer
+}
+
+--- A call that answers what `value` is, and what each of its answers says.
+local type Question = {
+    value: integer,
+    texts: {[string]: integer}
+}
+
+-- By library call and the text it is compared with, what an equal answer says.
+const ANSWERS: {
+    [string]: {[string]: integer}
+} = {MATH_TYPE = {integer = INTEGER, float = FLOAT}, TYPE = {number = NUMBER}}
+
+-- The tests of `g`, by the value each makes.
+local function testsOf(g: any): {[integer]: Test}
+    local answers: {[integer]: {[string]: integer}} = {}
+    for name, texts in pairs(ANSWERS) do
+        answers[corelibrary.id(name)] = texts
+    end
+    local constants: {[integer]: string} = {}
+    local asked: {[integer]: {
+        value: integer,
+        texts: {[string]: integer}
+    }} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst, args = block.dst[at], block.args[at]
+            if op == "K" then
+                local constant = g.constants[(args[1] as integer) + 1]
+                if constant ~= nil and constant.kind == "str" then
+                    constants[dst] = constant.value as string
+                end
+            elseif op == "LibCall" and #args == 2 then
+                local id, method, forward = corelibrary.split(args[1])
+                local texts = answers[id as integer]
+                if texts ~= nil and not method and not forward then
+                    asked[dst] = {value = args[2] as integer, texts = texts as {[string]: integer}}
+                end
+            end
+        end
+    end
+    local tests: {[integer]: Test} = {}
+    if next(asked) == nil then
+        return tests
+    end
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Eq" then
+                local args = block.args[at]
+                for side = 1, 2 do
+                    local question, text = asked[args[side]], constants[args[3 - side]]
+                    if question ~= nil and text ~= nil then
+                        local kinds = question.texts[text]
+                        if kinds ~= nil then
+                            tests[block.dst[at]] = {value = question.value, kinds = kinds}
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return tests
+end
+
+--- By block of `g`, the class (`i` or `f`) of each value the tests before it have
+--- proved a number of that kind. Empty where the graph tests none.
+export function of(g: any): {[integer]: {[integer]: string}}
+    local proved: {[integer]: {[integer]: string}} = {}
+    local tests = testsOf(g)
+    if next(tests) == nil then
+        return proved
+    end
+    -- The value each `Not` turns around.
+    local negated: {[integer]: integer} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Not" then
+                negated[block.dst[at]] = block.args[at][1]
+            end
+        end
+    end
+
+    -- What each block reached so far knows: the kinds a value may still have, without
+    -- those it knows nothing of. A block no edge has reached has no entry.
+    local known: {[integer]: {[integer]: integer}} = {{}}
+
+    -- What `term` proves on its edge `which`: the value and its kinds.
+    local function proves(term: any, which: integer): (integer?, integer)
+        if term.kind ~= "branch" then
+            return nil, ANYTHING
+        end
+        local holds = which == 1
+        local value = term.value as integer
+        while negated[value] ~= nil do
+            value, holds = negated[value], not holds
+        end
+        local test = tests[value]
+        if test == nil then
+            return nil, ANYTHING
+        end
+
+        return test.value, holds and test.kinds or ANYTHING & ~test.kinds
+    end
+
+    -- Joins what block `target` knows with `facts`, answering whether it now knows
+    -- less.
+    local function join(target: integer, facts: {[integer]: integer}): boolean
+        local held = known[target]
+        if held == nil then
+            known[target] = facts
+            return true
+        end
+        local changed = false
+        local next: {[integer]: integer} = {}
+        for value, kinds in pairs(held as {[integer]: integer}) do
+            local both = kinds | (facts[value] or ANYTHING)
+            if both ~= ANYTHING then
+                next[value] = both
+            end
+            changed = changed or both ~= kinds
+        end
+        known[target] = next
+
+        return changed
+    end
+
+    local changed = true
+    while changed do
+        changed = false
+        for index, block in ipairs(g.blocks) do
+            local facts = known[index]
+            for which, edge in ipairs(facts ~= nil and block.term.edges or {}) do
+                local value, kinds = proves(block.term, which)
+                local passed: {[integer]: integer} = {}
+                for each, held in pairs(facts as {[integer]: integer}) do
+                    passed[each] = held
+                end
+                if value ~= nil then
+                    passed[value] = (passed[value] or ANYTHING) & kinds
+                end
+                local params = g.blocks[edge.target].params
+                local offset = #params - #edge.args
+                local taken: {[integer]: integer} = {}
+                for at, each in ipairs(edge.args) do
+                    taken[params[at + offset]] = passed[each] or ANYTHING
+                end
+                for _, param in ipairs(params) do
+                    local held = taken[param] or ANYTHING
+                    if held ~= ANYTHING then
+                        passed[param] = held
+                    else
+                        passed[param] = nil
+                    end
+                end
+                changed = join(edge.target, passed) or changed
+            end
+        end
+    end
+
+    for index, facts in pairs(known) do
+        local classes: {[integer]: string} = {}
+        for value, kinds in pairs(facts) do
+            if kinds == INTEGER then
+                classes[value] = "i"
+            elseif kinds == FLOAT then
+                classes[value] = "f"
+            end
+        end
+        proved[index] = classes
+    end
+
+    return proved
+end

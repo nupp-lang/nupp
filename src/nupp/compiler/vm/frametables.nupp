@@ -37,6 +37,18 @@ export record Candidate
     entries: integer
 end
 
+--- The integer a graph's constant `constant` holds, or nil for another kind and for one
+--- outside 0 to 65535, which nothing here needs. The catalog keeps one as its
+--- little-endian bytes.
+export function smallInteger(constant: any): integer?
+    if constant == nil or constant.kind ~= "int64" or constant.value:sub(3) ~= "\0\0\0\0\0\0" then
+        return nil
+    end
+    local low, high = constant.value:byte(1, 2)
+
+    return (low + high * 256) as integer
+end
+
 -- The integer value `value` of graph `g` always is, or nil. `where` is where each value
 -- is made.
 local function integerAt(g: any, where: {[integer]: {integer}}, value: integer?): integer?
@@ -48,14 +60,8 @@ local function integerAt(g: any, where: {[integer]: {integer}}, value: integer?)
     if block.op[site[2]] ~= "K" then
         return nil
     end
-    local constant = g.constants[(block.args[site[2]][1] as integer) + 1]
-    -- The catalog keeps one as its little-endian bytes. Nothing here needs a large one.
-    if constant == nil or constant.kind ~= "int64" or constant.value:sub(3) ~= "\0\0\0\0\0\0" then
-        return nil
-    end
-    local low, high = constant.value:byte(1, 2)
 
-    return (low + high * 256) as integer
+    return smallInteger(g.constants[(block.args[site[2]][1] as integer) + 1])
 end
 
 -- The table operation `at` of `block` makes, its uses yet to be looked at, or nil when

@@ -23,6 +23,12 @@ struct stitchedexit {
   void *floats;
 };
 
+/** Where stitched code goes on once the runtime did an instruction for it. */
+struct stitchedmove {
+  struct stitchedexit to;
+  uint64_t code; /**< The code to jump to, which may be the way out. */
+};
+
 /**
  * @brief Runs stitched code from one of its flushed entries.
  *
@@ -52,10 +58,62 @@ uint64_t nuppstencilcall (const char *name, size_t bytes);
  * @brief Finds a handler that goes into stitched code (stitchhandlers.c).
  *
  * @param site 0 for a typed function's first instruction, 1 for a jump, 2
- * for any instruction while there are breakpoints, 3 for a typed call, and 256
+ * for any instruction while there are breakpoints, 3 for a typed call, 4 for a
+ * store of a raw word while stores mark snapshot cards, 5 for a return, and 256
  * and more for the interpreter's own handler of each opcode.
  * @return The handler's address, for an entry's dispatch table, or 0.
  */
 uint64_t nuppstitchhandler (uint64_t site);
+
+/**
+ * @brief Does an instruction stitched code has no stencil for: makes a typed
+ * call, takes a back edge, or runs the interpreter's own handler.
+ *
+ * @param ctx The context.
+ * @param at The active frame, which holds every slot.
+ * @param pc The instruction.
+ * @return Null when the code goes on at the instruction after it. Otherwise
+ * where it goes on, until this thread's next call: the code of another frame or
+ * place, or out to the interpreter.
+ */
+const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc);
+
+/** @brief One opcode's function of nupp.runtime.core.stitchindex for stitched
+ * code, which answers as `nuppstitchstep` does. */
+#define NUPP_STITCH_SHARED(name)                                               \
+  const struct stitchedmove *nuppstitch##name(void *ctx, void *at, void *pc)
+
+NUPP_STITCH_SHARED(getkey);
+NUPP_STITCH_SHARED(setkey);
+NUPP_STITCH_SHARED(getidx);
+NUPP_STITCH_SHARED(setidx);
+NUPP_STITCH_SHARED(eq);
+NUPP_STITCH_SHARED(constant);
+
+/**
+ * @brief Finds where stitched code goes on once an instruction of its own went
+ * to another frame.
+ *
+ * @param ctx The context.
+ * @param at The frame that is active now.
+ * @param pc The instruction it goes on at.
+ * @param from The instruction that went there.
+ * @return As `nuppstitchstep`, never null.
+ */
+const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
+                                             const void *from);
+
+/** @brief The way out of stitched code, which it jumps to. */
+extern void nuppstitchedleave (void);
+
+/**
+ * @brief Counts what this thread's program did in stitched code.
+ *
+ * @param which An opcode for how often the code had the runtime do it, 256 for
+ * how often the program went into code, 257 for how many instructions it passed
+ * there, those a branch skipped too, and 258 for how often the interpreter went
+ * on from there.
+ */
+uint64_t nuppstitchcount (uint64_t which);
 
 #endif

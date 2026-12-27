@@ -484,6 +484,8 @@ stdlibsurfacestest            | keep        | -                     | integratio
 stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
 stencilstest                  | keep        | -                     | the first compiled tier's stencils: variants, refusals, object files, layout and the checked-in tables
 firstcalltest                 | keep        | -                     | the first compiled tier in a running program: the first call, the hot loop and the no-JIT gate
+provednumberstest             | keep        | -                     | which numbers a type test proves, on the edges it takes, and what arithmetic on them wraps to
+typedforeigntest              | keep        | -                     | calls of the C library from typed code, by what they pass and answer
 stitchtest                    | keep        | -                     | the first compiled tier's stitcher: registers, write-backs, the position map and the holes
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type

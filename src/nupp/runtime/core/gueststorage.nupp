@@ -89,7 +89,7 @@ local function pointerbits(ctx: voidptr, value: uint64): uint64
             error("nupp: stale or closed storage for a C pointer field")
         end
 
-        return corestorage.storagebase(source)
+        return corestorage.lentbase(guestvalues.guestheap(ctx), source)
     elseif value == values.NIL then
         return 0ULL
     end
@@ -156,6 +156,8 @@ export function storageset(ctx: voidptr, subject: uint64, key: uint64, value: ui
         return 1ULL
     end
     local kind = corestorage.elementkind(object)
+    local width = corestorage.elementwidth(kind)
+    corestorage.written(guestvalues.guestheap(ctx), object, corestorage.storagebase(object) + index * width, width)
     if kind == corestorage.POINTER then
         return corestorage.writeelement(object, index, pointerbits(ctx, value))
     elseif kind == corestorage.BOOLEAN then
@@ -242,6 +244,7 @@ end
 export function storePointer(ctx: voidptr, destination: uint64, value: uint64): uint64
     local cell = storageargument(ctx, destination, 1ULL)
     local address = pointerbits(ctx, value)
+    corestorage.written(guestvalues.guestheap(ctx), cell, corestorage.storagebase(cell), 8ULL)
     if corestorage.elementkind(cell) ~= corestorage.UINT64 or corestorage.writeelement(cell, 0ULL, address) ~= 0ULL then
         error("nupp: a C pointer field needs a writable address slot")
     end
@@ -313,6 +316,27 @@ export function loadat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint
     end
 end
 
+-- Checks that a scalar can be written through `subject`, writable storage or an
+-- address.
+local function target(ctx: voidptr, subject: uint64): nil
+    if ints.isInteger(subject) then
+        return
+    end
+    local object = storageargument(ctx, subject, 1ULL)
+    if not corestorage.iswritable(object) then
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
+    end
+end
+
+-- Marks as written the element of kind `code` at `base`, a place in `subject` that
+-- `target` allows.
+local function mark(ctx: voidptr, subject: uint64, code: uint64, base: uint64): nil
+    if not ints.isInteger(subject) then
+        local object = subject & values.PAYLOAD
+        corestorage.written(guestvalues.guestheap(ctx), object, base, corestorage.elementwidth(code))
+    end
+end
+
 -- Writes `value` as the element of kind `code` at `base`, converted as C
 -- converts it: a pointer kind stores the address of what it names.
 local function storescalar(ctx: voidptr, code: uint64, base: uint64, value: uint64): uint64
@@ -335,11 +359,11 @@ end
 -- of `kind` at byte `offset` of `subject`, a pointer kind storing the
 -- address of what it names.
 export function storeat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64, value: uint64): uint64
-    if not ints.isInteger(subject) and not corestorage.iswritable(storageargument(ctx, subject, 1ULL)) then
-        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
-    end
+    target(ctx, subject)
+    local base = fieldaddress(ctx, subject, kind, offset)
+    mark(ctx, subject, ints.bitsOf(kind), base)
 
-    return storescalar(ctx, ints.bitsOf(kind), fieldaddress(ctx, subject, kind, offset), value)
+    return storescalar(ctx, ints.bitsOf(kind), base, value)
 end
 
 -- The element index `key` names from a pointer, a whole number that may be
@@ -427,12 +451,12 @@ end
 
 -- `pointer[index] = value` for a scalar element of `kind` (POINTER_STORE).
 export function pointerstore(ctx: voidptr, subject: uint64, kind: uint64, index: uint64, value: uint64): uint64
-    if not ints.isInteger(subject) and not corestorage.iswritable(storageargument(ctx, subject, 1ULL)) then
-        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
-    end
+    target(ctx, subject)
     local code = ints.bitsOf(kind)
+    local base = pointerplace(ctx, subject, code, index)
+    mark(ctx, subject, code, base)
 
-    return storescalar(ctx, code, pointerplace(ctx, subject, code, index), value)
+    return storescalar(ctx, code, base, value)
 end
 
 -- The pointer to element `index` (POINTER_AT): an address, or a view of the
@@ -587,7 +611,9 @@ export function storagecall(ctx: voidptr, id: uint64, n: uint64, a: uint64, b: u
                 end
                 from = corestorage.storagebase(source)
             end
-            corestorage.copybytes(corestorage.storagebase(object), from, count)
+            local base = corestorage.storagebase(object)
+            corestorage.written(h, object, base, count)
+            corestorage.copybytes(base, from, count)
             return values.NIL
         elseif id == librarycalls.STORAGE_FILL then
             if not corestorage.iswritable(object) then
@@ -598,7 +624,9 @@ export function storagecall(ctx: voidptr, id: uint64, n: uint64, a: uint64, b: u
             if ints.isInteger(c) then
                 byte = ints.bitsOf(c)
             end
-            corestorage.fillbytes(corestorage.storagebase(object), count, byte)
+            local base = corestorage.storagebase(object)
+            corestorage.written(h, object, base, count)
+            corestorage.fillbytes(base, count, byte)
             return values.NIL
         end
         -- STORAGE_TEXT: the first `count` bytes as a string.

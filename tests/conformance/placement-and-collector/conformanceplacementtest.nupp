@@ -11,26 +11,21 @@ local REGIONS = {pending = "regions"}
 
 local NO_ESCAPE = [[
 local record Pair
-    left: i64
-    right: i64
+    left: int64
+    right: int64
 end
-local function sum(n: i64): i64
+local function sum(n: int64): int64
     local pair = Pair(left = n, right = n)
     return pair.left + pair.right
 end
 return sum(21)
 ]]
 
-conformance.case(
-    "placement-and-collector#storage-classes",
-    "a value that does not escape is never collected",
-    function(): nil
-        local counts = conformance.opcodes(NO_ESCAPE, true)
-        test(counts["ADD.I64"] ~= nil, "the sum is typed")
-        test(counts["NEW.GC"] == nil, "the pair takes a class above the collected heap")
-    end,
-    INTERPRETER
-)
+conformance.case("placement-and-collector#storage-classes", "a value that does not escape is never collected", function(): nil
+    local counts = conformance.opcodes(NO_ESCAPE, true)
+    test(counts["ADD.I64"] ~= nil, "the sum is typed")
+    test(counts["NEW.GC"] == nil, "the pair takes a class above the collected heap")
+end)
 
 conformance.case(
     "placement-and-collector#placement-in-bytecode",
@@ -39,11 +34,11 @@ conformance.case(
         local counts = conformance.opcodes(
             [[
 local record Pair
-    left: i64
+    left: int64
 end
-local kept: Array<Pair> = {}
-local function keep(n: i64): nil
-    kept:push(Pair(left = n))
+local kept: {Pair} = {}
+local function keep(n: int64): nil
+    kept[#kept + 1] = Pair(left = n + 1)
 end
 return keep
 ]],
@@ -117,6 +112,7 @@ conformance.case(
     function(): nil
         local counts = conformance.opcodes(NO_ESCAPE, true)
         test(counts["ADD.I64"] ~= nil, "the sum is typed")
+        conformance.present("src/nupp/runtime/core/cards.nupp")
         test(counts["BARRIER"] == nil, "no store here can need a barrier")
     end,
     COLLECTOR
@@ -191,14 +187,14 @@ conformance.case(
     "a comptime result lives in the frozen region",
     function(): nil
         local source = [[
-local table = comptime do
-    local squares: Array<i64> = {}
-    for i = 0, 9 do
-        squares:push(i * i)
+local squares = comptime do
+    local first: {int64} = {}
+    for i = 1, 9 do
+        first[i] = i * i
     end
-    return squares
+    return {first, first}
 end
-return table[9]
+return squares[1] == squares[2] and squares[2][9]
 ]]
         test.eq(conformance.run(source), 81)
     end,
@@ -219,7 +215,7 @@ return again.name
 ]]
         test.eq(conformance.run(source), "shared")
     end,
-    INTERPRETER
+    COLLECTOR
 )
 
 conformance.case(
@@ -261,14 +257,9 @@ conformance.case(
     COLLECTOR
 )
 
-conformance.case(
-    "placement-and-collector#layout-descriptions",
-    "each type has one layout description",
-    function(): nil
-        conformance.present("src/nupp/core/bytecode/layouts.nupp")
-    end,
-    INTERPRETER
-)
+conformance.case("placement-and-collector#layout-descriptions", "each type has one layout description", function(): nil
+    conformance.present("src/nupp/core/bytecode/layout.nupp")
+end)
 
 conformance.case("placement-and-collector#budgets", "the fallback report has a gate", function(): nil
     conformance.present("bench/gates/src/gates/fallbacks.nupp")
