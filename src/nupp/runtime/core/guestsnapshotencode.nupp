@@ -45,6 +45,7 @@ const guestvalues = require("nupp.runtime.core.guestvalues")
 const tables = require("nupp.runtime.core.coretables")
 const strings = require("nupp.runtime.core.corestrings")
 const storage = require("nupp.runtime.core.corestorage")
+const storagelayout = require("nupp.runtime.core.storagelayout")
 const guestsnapshot = require("nupp.runtime.core.guestsnapshot")
 const loader = require("nupp.runtime.core.guestloader")
 const snapshotstorage = require("nupp.runtime.core.guestsnapshotstorage")
@@ -115,7 +116,7 @@ const DIGEST_BYTES: uint64 = 32ULL
 const GAP: uint64 = 4096ULL
 
 -- The codec's limits on a frame and on any one collection.
-const LIMIT: uint64 = 268435456ULL
+export const LIMIT: uint64 = 268435456ULL
 const ITEMS: uint64 = 4000000ULL
 
 -- Object kinds.
@@ -144,10 +145,20 @@ const KEYED: uint64 = 1ULL
 const METATABLE: uint64 = 2ULL
 const FLAG_SHIFT: uint64 = 8ULL
 
+-- A recording's marks: an object numbered since the last capture, one left to
+-- write, one the guest classifies at every capture, and one made, written or run
+-- since the last. A buffer's length when it was last written whole is above
+-- LENGTH_SHIFT, plus one.
+export const MARK_NEW: uint64 = 4ULL
+export const MARK_QUEUED: uint64 = 8ULL
+export const MARK_ASKED: uint64 = 16ULL
+export const MARK_CHANGED: uint64 = 32ULL
+export const LENGTH_SHIFT: uint64 = 8ULL
+
 -- How writing an object went.
-const WRITTEN: uint64 = 0ULL
-const ASK: uint64 = 1ULL
-const REFUSED: uint64 = 2ULL
+export const WRITTEN: uint64 = 0ULL
+export const ASK: uint64 = 1ULL
+export const REFUSED: uint64 = 2ULL
 
 const NONE: uint64 = 0xffffffffffffffffULL
 -- The bytes at each end of a long string its dedupe key reads.
@@ -160,15 +171,21 @@ local function encoderOf(ctx: voidptr): uint64
     return scope.snapshotScratch(ctx) + native.word(native.fieldOffset<scratch.Scratch>("encoder"))
 end
 
+-- Whether `e` numbers objects for a recording (guestsnapshotrecord), whose reader
+-- finds which strings are keys and which are equal.
+local function recording(e: voidptr): boolean
+    return native.load64(e, native.fieldOffset<scratch.Encoder>("recording")) ~= 0ULL
+end
+
 local function run(e: voidptr, field: int64): voidptr
     return native.offset(e, field)
 end
 
-local function objectsOf(e: voidptr): voidptr
+export function objectsOf(e: voidptr): voidptr
     return run(e, native.fieldOffset<scratch.Encoder>("objects"))
 end
 
-local function marksOf(e: voidptr): voidptr
+export function marksOf(e: voidptr): voidptr
     return run(e, native.fieldOffset<scratch.Encoder>("marks"))
 end
 
@@ -176,15 +193,15 @@ local function slotsOf(e: voidptr): voidptr
     return run(e, native.fieldOffset<scratch.Encoder>("slots"))
 end
 
-local function bodyOf(e: voidptr): voidptr
+export function bodyOf(e: voidptr): voidptr
     return run(e, native.fieldOffset<scratch.Encoder>("body"))
 end
 
-local function fail(e: voidptr): nil
+export function fail(e: voidptr): nil
     native.store64(e, native.fieldOffset<scratch.Encoder>("failed"), 1ULL)
 end
 
-local function failed(e: voidptr): boolean
+export function failed(e: voidptr): boolean
     return native.load64(e, native.fieldOffset<scratch.Encoder>("failed")) ~= 0ULL
 end
 
@@ -223,8 +240,48 @@ local function interned(s: uint64): boolean
         & heap.F_INTERNED ~= 0ULL
 end
 
+local function append(words: voidptr, word: uint64): nil
+    local _ = scratch.push(words, word)
+end
+
+-- Numbers `value`, met for the first time by a recording, with a number a freed
+-- object gave back when there is one, and queues it to be written.
+local function admitRecorded(e: voidptr, value: uint64): uint64
+    local spare = run(e, native.fieldOffset<scratch.Encoder>("spare"))
+    local serials = run(e, native.fieldOffset<scratch.Encoder>("serials"))
+    local serial: uint64 = 0ULL
+    @unsafe do
+        serial = heap.identityOf(
+            native.pointer(native.load64(e, native.fieldOffset<scratch.Encoder>("heap"))) as heap.Heap*,
+            native.pointer(value & values.PAYLOAD) as heap.Header*
+        )
+    end
+    local free = scratch.words(spare)
+    local id: uint64 = 0ULL
+    if free ~= 0ULL then
+        id = scratch.wordAt(spare, free - 1ULL)
+        scratch.setRunLength(spare, (free - 1ULL) * 8ULL)
+        scratch.setWordAt(objectsOf(e), id, value)
+        scratch.setWordAt(marksOf(e), id, MARK_NEW | MARK_CHANGED | MARK_QUEUED)
+        scratch.setWordAt(serials, id, serial)
+    else
+        id = scratch.push(objectsOf(e), value)
+        append(marksOf(e), MARK_NEW | MARK_CHANGED | MARK_QUEUED)
+        append(serials, serial)
+    end
+    local _ = scratch.push(run(e, native.fieldOffset<scratch.Encoder>("queue")), id)
+    if id >= ITEMS then
+        fail(e)
+    end
+
+    return id
+end
+
 -- Numbers `value`, met for the first time.
 local function admit(e: voidptr, value: uint64): uint64
+    if recording(e) then
+        return admitRecorded(e, value)
+    end
     local id = scratch.push(objectsOf(e), value)
     local _ = scratch.push(marksOf(e), 0ULL)
     if id >= ITEMS then
@@ -275,8 +332,8 @@ local function textNumber(e: voidptr, value: uint64): uint64
 end
 
 -- The number of object `value`, numbering it when it is new.
-local function number(e: voidptr, value: uint64): uint64
-    if guestvalues.objkind(value) == heap.KIND_STR and not interned(value & values.PAYLOAD) then
+export function number(e: voidptr, value: uint64): uint64
+    if not recording(e) and guestvalues.objkind(value) == heap.KIND_STR and not interned(value & values.PAYLOAD) then
         return textNumber(e, value)
     end
     local map = run(e, native.fieldOffset<scratch.Encoder>("ids"))
@@ -313,29 +370,29 @@ local function wrote(e: voidptr, count: uint64): nil
     scratch.setRunLength(body, scratch.runLength(body) + count)
 end
 
-local function putByte(e: voidptr, byte: uint64): nil
+export function putByte(e: voidptr, byte: uint64): nil
     native.store8(native.pointer(room(e, 1ULL)), 0, byte)
     wrote(e, 1ULL)
 end
 
-local function putWord(e: voidptr, word: uint64): nil
+export function putWord(e: voidptr, word: uint64): nil
     native.store32(native.pointer(room(e, 4ULL)), 0, native.index(word & 0xffffffffULL))
     wrote(e, 4ULL)
 end
 
 -- Reserves a count's word; answers where it is, for `patch`.
-local function placeholder(e: voidptr): uint64
+export function placeholder(e: voidptr): uint64
     local at = scratch.runLength(bodyOf(e))
     putWord(e, 0ULL)
 
     return at
 end
 
-local function patch(e: voidptr, at: uint64, word: uint64): nil
+export function patch(e: voidptr, at: uint64, word: uint64): nil
     native.store32(native.pointer(scratch.runBase(bodyOf(e)) + at), 0, native.index(word & 0xffffffffULL))
 end
 
-local function putBytes(e: voidptr, source: uint64, count: uint64): nil
+export function putBytes(e: voidptr, source: uint64, count: uint64): nil
     scratch.copy(room(e, count), source, count)
     wrote(e, count)
 end
@@ -365,7 +422,7 @@ end
 
 -- A reference to `value`; answers the number of the object it names, or
 -- NONE for an immediate.
-local function putRef(e: voidptr, value: uint64): uint64
+export function putRef(e: voidptr, value: uint64): uint64
     local at = room(e, REF_BYTES)
     if immediate(value) then
         wrote(e, refAt(e, at, value))
@@ -384,6 +441,11 @@ end
 local function writeString(e: voidptr, id: uint64, value: uint64): nil
     local s = value & values.PAYLOAD
     putByte(e, KIND_STR)
+    if recording(e) then
+        putByte(e, 0ULL)
+        putText(e, s)
+        return
+    end
     local flag = scratch.runLength(bodyOf(e))
     local marks = marksOf(e)
     local marked = scratch.wordAt(marks, id)
@@ -396,7 +458,7 @@ end
 local function keyed(e: voidptr, id: uint64): nil
     local marks = marksOf(e)
     local marked = scratch.wordAt(marks, id)
-    if marked & KEYED ~= 0ULL then
+    if recording(e) or marked & KEYED ~= 0ULL then
         return
     end
     scratch.setWordAt(marks, id, marked | KEYED)
@@ -822,9 +884,9 @@ local function writeCallable(ctx: voidptr, e: voidptr, value: uint64): uint64
     local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
     local slots = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
     if guestvalues.objkind(value) == heap.KIND_CELL then
-        local raws = guestsnapshot.rawWords(header)
-        if raws ~= 0ULL or length ~= 1ULL then
-            return writeTypedObject(e, slots, length, raws)
+        local at = value & values.PAYLOAD
+        if guestsnapshot.isTypedObject(at) then
+            return writeTypedObject(e, slots, length, storagelayout.rawWords(at))
         end
         needCode(e)
         putByte(e, KIND_CELL)
@@ -902,7 +964,7 @@ local function nativeStorage(e: voidptr, value: uint64): uint64
 end
 
 -- Writes object `id`, `value`, when nothing about it takes the guest.
-local function writeNative(ctx: voidptr, e: voidptr, id: uint64, value: uint64): uint64
+export function writeNative(ctx: voidptr, e: voidptr, id: uint64, value: uint64): uint64
     local kind = guestvalues.objkind(value)
     if scratch.wordAt(marksOf(e), id) & METATABLE ~= 0ULL and kind ~= heap.KIND_TABLE then
         return REFUSED
@@ -958,11 +1020,12 @@ local function configured(config: uint64, key: uint64): uint64
     return tables.get(config & values.PAYLOAD, values.TAG_INTEGER | key)
 end
 
-local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
+-- Has `e` write as the guest's table `config` says, and stops the collector until
+-- `rest`.
+export function configure(ctx: voidptr, e: voidptr, config: uint64): nil
     if guestvalues.objkind(config) ~= heap.KIND_TABLE then
         error("snapshot: an encoding takes a configuration table")
     end
-    local e = native.pointer(encoderOf(ctx))
     if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) ~= 0ULL then
         error("snapshot: a checkpoint encoding is already running")
     end
@@ -988,15 +1051,8 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     native.store64(e, native.fieldOffset<scratch.Encoder>("checks"), checks)
     native.store64(e, native.fieldOffset<scratch.Encoder>("callables"), configured(config, CONFIG_CALLABLES))
     native.store64(e, native.fieldOffset<scratch.Encoder>("storage"), configured(config, CONFIG_STORAGE))
-    scratch.setRunLength(objectsOf(e), 0ULL)
-    scratch.setRunLength(marksOf(e), 0ULL)
     scratch.setRunLength(slotsOf(e), 0ULL)
-    scratch.clear(run(e, native.fieldOffset<scratch.Encoder>("ids")))
-    scratch.clear(run(e, native.fieldOffset<scratch.Encoder>("texts")))
-    local body = bodyOf(e)
-    local _ = scratch.reserveBytes(body, GAP)
-    scratch.setRunLength(body, GAP)
-    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), 0ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("lastMeta"), 0ULL)
     native.store64(e, native.fieldOffset<scratch.Encoder>("shape"), NONE)
     native.store64(e, native.fieldOffset<scratch.Encoder>("legacy"), 0ULL)
     native.store64(e, native.fieldOffset<scratch.Encoder>("executable"), 0ULL)
@@ -1007,6 +1063,10 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
         h.automatic = false
     end
     native.store64(e, native.fieldOffset<scratch.Encoder>("active"), 1ULL)
+end
+
+-- Keeps the root's reference, numbering the object it names.
+export function setRoot(e: voidptr, root: uint64): nil
     if immediate(root) then
         native.store64(e, native.fieldOffset<scratch.Encoder>("rootObject"), 0ULL)
         native.store64(e, native.fieldOffset<scratch.Encoder>("root"), immediateBits(root))
@@ -1014,6 +1074,20 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
         native.store64(e, native.fieldOffset<scratch.Encoder>("rootObject"), 1ULL)
         native.store64(e, native.fieldOffset<scratch.Encoder>("root"), number(e, root))
     end
+end
+
+local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
+    local e = native.pointer(encoderOf(ctx))
+    configure(ctx, e, config)
+    scratch.setRunLength(objectsOf(e), 0ULL)
+    scratch.setRunLength(marksOf(e), 0ULL)
+    scratch.clear(run(e, native.fieldOffset<scratch.Encoder>("ids")))
+    scratch.clear(run(e, native.fieldOffset<scratch.Encoder>("texts")))
+    local body = bodyOf(e)
+    local _ = scratch.reserveBytes(body, GAP)
+    scratch.setRunLength(body, GAP)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), 0ULL)
+    setRoot(e, root)
 
     return walk(ctx, e)
 end
@@ -1022,13 +1096,12 @@ local function answered(answer: uint64, key: uint64): uint64
     return tables.get(answer & values.PAYLOAD, values.TAG_INTEGER | key)
 end
 
--- Writes the object at the cursor as the guest's `answer` says.
-local function writeAnswer(ctx: voidptr, e: voidptr, answer: uint64): uint64
-    local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
-    local value = scratch.wordAt(objectsOf(e), cursor)
+-- Writes object `id` as the guest's `answer` says.
+export function writeAnswer(ctx: voidptr, e: voidptr, id: uint64, answer: uint64): uint64
+    local value = scratch.wordAt(objectsOf(e), id)
     local kind = answered(answer, ANSWER_KIND) & values.PAYLOAD
     local tableKind = kind == KIND_TABLE or kind == KIND_SET or kind == KIND_RECORD
-    if scratch.wordAt(marksOf(e), cursor) & METATABLE ~= 0ULL and not tableKind then
+    if scratch.wordAt(marksOf(e), id) & METATABLE ~= 0ULL and not tableKind then
         return REFUSED
     end
     local source = value
@@ -1111,15 +1184,12 @@ local function resume(ctx: voidptr, answer: uint64): uint64
     if failed(e) then
         return values.FALSE
     end
-    if writeAnswer(ctx, e, answer) ~= WRITTEN then
+    local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
+    if writeAnswer(ctx, e, cursor, answer) ~= WRITTEN then
         fail(e)
         return values.FALSE
     end
-    native.store64(
-        e,
-        native.fieldOffset<scratch.Encoder>("cursor"),
-        native.load64(e, native.fieldOffset<scratch.Encoder>("cursor")) + 1ULL
-    )
+    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), cursor + 1ULL)
 
     return walk(ctx, e)
 end
@@ -1214,8 +1284,8 @@ local function finish(ctx: voidptr, schemas: uint64): uint64
     return values.TAG_OBJ | made
 end
 
-local function release(ctx: voidptr): uint64
-    local e = native.pointer(encoderOf(ctx))
+-- Ends what `configure` began, if anything: the collector goes on as it was.
+export function rest(ctx: voidptr, e: voidptr): uint64
     if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL then
         return values.NIL
     end
@@ -1239,7 +1309,7 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uin
     elseif operation == (values.TAG_INTEGER | FINISH) then
         return finish(ctx, a)
     elseif operation == (values.TAG_INTEGER | RELEASE) then
-        return release(ctx)
+        return rest(ctx, native.pointer(encoderOf(ctx)))
     end
     error("snapshot: no such encoding operation")
 

@@ -17,7 +17,7 @@ nothing keeps past its frame or region there, with its backing, and on the colle
 heap when that has little room (nupp.runtime.core.framedtables). Those, `NEW.RESULT` and `NEW.GC` may collect,
 and so are the safepoints. `b` and `c` are the
 object's reference and raw words and `d` its type, whose layout description
-they are until the image carries one.
+they are (nupp.runtime.core.storagelayout).
 
 A frame, region, held or owned allocation the storage has no room for panics.
 ]]
