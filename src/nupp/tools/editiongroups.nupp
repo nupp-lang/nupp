@@ -1,0 +1,108 @@
+--[[
+Moves a package's test groups from `tests/groups.lua` to `tests/groups.nupp`.
+
+The file is configuration that `nupp test` loads, so its text stays as it is and
+only its name changes. It moves when it checks as Nupp and means the same in
+either edition. Otherwise it stays, and each thing in the way is flagged at its
+position in `groups.lua`.
+]]
+module nupp.tools.editiongroups
+
+local fs = require("nupp.compiler.fs")
+local parser = require("nupp.compiler.syntax.parser")
+
+--- The name `nupp test` reads groups under.
+const FILE = "tests/groups.nupp"
+
+--- The name edition 1 packages gave them.
+export const LUA_FILE = "tests/groups.lua"
+
+--- The rule a flag about this file is reported under.
+export const RULE = "groups"
+
+--- The file to rename, or what is in the way of renaming it.
+export type Plan = {
+    source: string,
+    destination: string,
+    text: string,
+
+    --- Empty when the file moves.
+    problems: {{
+        message: string,
+        code: string,
+
+        --- The byte of the text it is at, or 0 for no place in it.
+        offset: integer
+    }}
+}
+
+--- What to do with the test groups of the package rooted at `root`, or nil when
+--- there is no `tests/groups.lua`, or a `tests/groups.nupp` is read in its place.
+---
+--- @param env the environment the package is checked in
+--- @param readDifferently the first site edition 2 would read differently, as the
+---     rule and byte offset of one, or nil
+export function plan(
+    root: string,
+    env: any,
+    readDifferently: function(source: string, path: string): (string?, integer?)
+): Plan?
+    local source, destination = fs.join(root, LUA_FILE), fs.join(root, FILE)
+    local text = fs.readFile(source)
+    if text == nil or fs.exists(destination) then
+        return nil
+    end
+    local planned: Plan = {source = source, destination = destination, text = text as string, problems = {}}
+
+    local function refused(diagnostics: {any}): nil
+        for _, diagnostic in ipairs(diagnostics) do
+            if diagnostic.severity ~= "warning" then
+                planned.problems[
+                    #planned.problems + 1
+                ] = {
+                    message = "as Nupp, " .. diagnostic.message,
+                    code = diagnostic.code,
+                    offset = diagnostic.span.offset
+                }
+            end
+        end
+    end
+
+    local parsed = parser.parse(text as string, destination)
+    if #parsed.errors > 0 then
+        refused(parsed.errors)
+
+        return planned
+    end
+    refused((require("nupp.compiler.check").check(parsed, destination, env, {edition = 1})))
+    if #planned.problems == 0 then
+        local rule, offset = readDifferently(text as string, destination)
+        if rule ~= nil then
+            planned.problems[
+                1
+            ] = {
+                message = "edition 2 reads this differently, and the file is loaded as it is written; write the groups out as data",
+                code = rule as string,
+                offset = offset or 0
+            }
+        end
+    end
+
+    return planned
+end
+
+--- Give the file its new name.
+---
+--- @return nil, or the path that could not be written and why
+export function move(planned: Plan): (string?, string?)
+    local wrote, problem = fs.writeFile(planned.destination, planned.text)
+    if not wrote then
+        return planned.destination, tostring(problem)
+    end
+    local removed, why = os.remove(planned.source)
+    if not removed then
+        return planned.source, tostring(why)
+    end
+
+    return nil, nil
+end

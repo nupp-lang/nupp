@@ -1,0 +1,5 @@
+return Manifest(
+    edition = 1,
+    include = {"src"},
+    build = {kind = "binary", stub = "nupp", entries = {"main"}, output = "build/table-memory"}
+)
