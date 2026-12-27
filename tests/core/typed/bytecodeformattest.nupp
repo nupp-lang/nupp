@@ -250,9 +250,10 @@ function M.poolEntriesKeepTheirKindAndBits(): nil
 end
 
 function M.frameLayoutTablesRoundTrip(): nil
+    -- Every kind once, then references, so a new kind leaves the safepoints' slots so.
     local kinds = {}
     for index = 1, 40 do
-        kinds[index] = layout.KINDS[(index - 1) % #layout.KINDS + 1]
+        kinds[index] = layout.KINDS[index] or "ref.gc"
     end
     local frame = {
         kinds = kinds,
