@@ -1838,7 +1838,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
             }
             local entry = typedentries.entryOf(
                 g,
-                normalized.signatures[normalized.catalog[(g.programOwner as integer) + 1].signature + 1].params,
+                normalized.signatures[normalized.catalog[(g.programOwner as integer) + 1].signature + 1],
                 classes
             )
             if entry ~= nil then
