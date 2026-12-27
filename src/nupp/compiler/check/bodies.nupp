@@ -299,6 +299,7 @@ export function install(c: state.Checker, store: Store): Ops
         local moduleWrites = c.moduleWrites
         -- A registration is held to a file no function's check reads.
         local registrations = c.durableTypes.met()
+        local namespaceUses = c.cNamespaceUses
         c.reads, result.effects = {}, {}
         local external = #(result.externalInputs or {})
         local compilerCalls = #(result.compilerCalls or {})
@@ -333,6 +334,7 @@ export function install(c: state.Checker, store: Store): Ops
             or #c.cleanupBindings > cleanups
             or c.moduleWrites > moduleWrites
             or c.durableTypes.met() > registrations
+            or c.cNamespaceUses > namespaceUses
         then
             return checked
         end
