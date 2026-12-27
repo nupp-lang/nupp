@@ -51,7 +51,7 @@ It runs after chunkadmission has held every register to its window and every
 branch to its function.
 ]]
 
-const frames = require("nupp.runtime.core.frames")
+const datamarks = require("nupp.runtime.core.datamarks")
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
@@ -704,12 +704,12 @@ local function takeResult(w: voidptr, d: voidptr, at: uint64): boolean
     local destination = signedAt(d, at) >> DESTINATION_SHIFT
     local class = CLASS_GC
     local inside: uint64 = 0ULL
-    if destination == frames.RESULT_FRAME then
+    if destination == datamarks.RESULT_FRAME then
         class = CLASS_FRAME
-    elseif destination == frames.RESULT_REGION then
+    elseif destination == datamarks.RESULT_REGION then
         class = CLASS_REGION
         inside = cellAt(w, OPEN_CELL)
-    elseif destination == frames.RESULT_FORWARD then
+    elseif destination == datamarks.RESULT_FORWARD then
         class = CLASS_RESULT
     end
     local made = stateOf(w, layout - CLASS_RESULT + class)

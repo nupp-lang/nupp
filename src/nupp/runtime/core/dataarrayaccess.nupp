@@ -4,6 +4,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const frames = require("nupp.runtime.core.frames")
+const datamarks = require("nupp.runtime.core.datamarks")
 const datastacks = require("nupp.runtime.core.datastacks")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 
@@ -70,7 +71,7 @@ export function reserve(state: voidptr, length: uint64): uint64
     if length == 0ULL or length > opcodes.DATA_ARRAY_LIMIT then
         return 0ULL
     end
-    local address = datastacks.reserveData(state, frames.markedOwn(frames.activeMark(state)), reserved(length))
+    local address = datastacks.reserveData(state, datamarks.markedOwn(frames.activeMark(state)), reserved(length))
     if address == 0ULL then
         return 0ULL
     end

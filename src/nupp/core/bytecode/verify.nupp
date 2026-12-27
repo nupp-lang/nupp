@@ -431,8 +431,8 @@ local function callee(fn: Function, item: Decoded, entry: pool.Entry, image: Ima
 end
 
 -- Where a typed call names the storage its result goes in, past its vector slot in the
--- same operand: a code (nupp.runtime.core.frames.RESULT_HEAP and on), and for one in a
--- region the program holds the value slot that names it.
+-- same operand: a code (nupp.runtime.core.datamarks.RESULT_HEAP and on), and for one in
+-- a region the program holds the value slot that names it.
 const DESTINATION_SHIFT = 8
 const DESTINATION_MASK = 7
 const HELD_DESTINATION = 4

@@ -19,7 +19,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const objectadmission = require("nupp.runtime.core.objectadmission")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
-const frames = require("nupp.runtime.core.frames")
+const datamarks = require("nupp.runtime.core.datamarks")
 const framearrays = require("nupp.runtime.core.framearrayaccess")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
@@ -278,7 +278,7 @@ const RESULT_MASK: uint64 = 15ULL
 const RESULT_LIMIT: uint64 = 14ULL
 const RESULT_BITS: uint64 = 2ULL
 const CLASS_MASK: uint64 = 3ULL
--- Where a typed call names its result's storage (frames.RESULT_ codes), past its
+-- Where a typed call names its result's storage (datamarks.RESULT_ codes), past its
 -- vector slot.
 const DESTINATION_SHIFT: uint64 = 8ULL
 -- The register classes a signature numbers.
@@ -415,7 +415,7 @@ end
 local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts: uint64, site: voidptr): boolean
     local target = native.load64(d, native.index(at + FUNCTION_FIELD))
     if target >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
-        or signedAt(d, at) >> DESTINATION_SHIFT > frames.RESULT_FORWARD
+        or signedAt(d, at) >> DESTINATION_SHIFT > datamarks.RESULT_FORWARD
     then
         return false
     end
