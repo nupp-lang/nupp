@@ -721,7 +721,7 @@ graph TD
   - [x] `interp-verifier` Verify images by one linear pass (R5)
     - The verifier checks every rule in [verification and trust](../../design/planning/rewrite-core/typed-bytecode.md#verification-and-trust), and an in-process test feeds it one image breaking each rule.
 - [ ] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
-  - [ ] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
+  - [x] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
     - Every declaration in those families has a handler and a conformance case, and integer forms trap on overflow where `WADD` and `SADD` wrap and saturate.
   - [ ] `interp-handlers-memory` Write the field, element and allocation handlers (R4)
     - Each storage class allocates in its own storage, the collector finds roots through frame layout tables at every safepoint, and an in-process test collects during a frame that holds every reference kind.
