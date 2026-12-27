@@ -241,14 +241,11 @@ function M.preservesCommentsAndStrings(): nil
     end)
 end
 
-function M.importsFollowModuleHeaderAndPreserveDocblocks(): nil
+function M.importsFollowTheFilesCommentAndPreserveDocblocks(): nil
     local output = userOrganized(
-        "module app.reader -- module comment\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read(\"a\")\nend\n"
+        "-- What this file is for.\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read(\"a\")\nend\n"
     )
-    assert(
-        output:find("module app.reader -- module comment\n\nconst files = require(\"app.files\")\n\n--- Read", 1, true),
-        output
-    )
+    assert(output:find("-- What this file is for.\nconst files = require(\"app.files\")\n\n", 1, true), output)
     assert(output:find("--- Read a file.\nexport function read", 1, true), output)
 end
 
@@ -351,9 +348,9 @@ function M.constructsTheSameRecordThroughItsBuiltinNamespace(): nil
     assert(legacy.get(original) == legacy.get(qualified))
 end
 
-function M.preservesCodeOnTheModuleHeadersLine(): nil
+function M.preservesCodeOnTheInnerAnnotationsLine(): nil
     local output = userOrganized(
-        "module app; export function read(): (string?, string?) return app.files.read(\"a\") end\n"
+        "@!internal export function read(): (string?, string?) return app.files.read(\"a\") end\n"
     )
     assert(output:find("const files = require(\"app.files\")", 1, true), output)
     assert(output:find("return files.read(\"a\")", 1, true), output)

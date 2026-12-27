@@ -461,7 +461,7 @@ end
 -- A closure that takes the file it captures, which closes as it runs.
 local function captured(id: integer): integer
     local f = open(id)
-    local run = function(): integer takes (f)
+    local function run(): integer takes (f)
         return consume(f)
     end
     return run()
@@ -470,7 +470,7 @@ end
 -- One that never runs, which closes the file as it is released.
 local function uncalled(id: integer): integer
     local f = open(id)
-    local run = function(): integer takes (f)
+    local function run(): integer takes (f)
         return consume(f)
     end
     return id

@@ -72,8 +72,10 @@ local function reportedFor(aot: any, edition: any): any
     end
     manifest:close()
     -- A missing require is visible only when the project really contains the
-    -- module the unresolved name would bind.
-    local module = assert(io.open(dir .. "/mathutil.nupp", "wb"))
+    -- module the unresolved name would bind. It is in a folder, because the
+    -- name of one at the top is its whole path, which is valid source.
+    assert(fs.mkdir(dir .. "/lib"))
+    local module = assert(io.open(dir .. "/lib/mathutil.nupp", "wb"))
     module:write(
         "local mathutil = {}\n"
         .. "function mathutil.double(value: number): number return value * 2 end\n"

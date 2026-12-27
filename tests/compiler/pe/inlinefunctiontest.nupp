@@ -210,7 +210,7 @@ function M.anErrorNamesTheLineInTheBody(): nil
         return checked("x")
     end)
     test.eq(ok, false)
-    test.eq(tostring(problem):match(":(%d+): not a number"), "200")
+    test.eq(tostring(problem):match(":(%d+): not a number"), "202")
 end
 
 local closed: integer = 0

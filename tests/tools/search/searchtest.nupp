@@ -84,6 +84,33 @@ end
 export const LIMIT = 4
 ]==]
 
+local OUTSIDE = [==[
+export interface Shut
+    close: function(takes self): nil
+    both: function(self): nil
+end
+export record Door is Shut
+    name: string
+end
+function Door.constructor(self, name: string)
+    self.name = name
+end
+--- Shuts it.
+function Door.close(takes self): nil
+    print(self.name)
+end
+function Door.open(name: string): Door
+    return Door(name)
+end
+@default
+function Shut.both(self): nil
+    self:close()
+end
+export function use(): nil
+    Door.open("front"):close()
+end
+]==]
+
 local POOL = [==[
 local shapes = require("shapes")
 export function drain(item: shapes.Closeable, file: shapes.File, other: shapes.Other, loose: any): nil
@@ -210,24 +237,24 @@ function M.aQualifiedNameFindsItsUsesAndNoOthers(): nil
     local definition = only("foo.gpu.install")
     test.eq(definition.file, "foo/gpu.nupp")
     test.eq(definition.kind, "function")
-    test.eq(definition.range.start.line, 3)
+    test.eq(definition.range.start.line, 2)
     test.eq(definition.range.start.column, 17)
     test.eq(definition.text, "export function install(): nil")
     test.deepeq(listed(definition), {
-        "call foo/gpu.nupp:6 install()",
-        "reference app.nupp:3 local {install as setup} = require(\"foo.gpu\")",
+        "call foo/gpu.nupp:5 install()",
+        "reference app.nupp:2 local {install as setup} = require(\"foo.gpu\")",
+        "call app.nupp:4 gpu.install()",
         "call app.nupp:5 gpu.install()",
-        "call app.nupp:6 gpu.install()",
-        "reference app.nupp:9 const onReady = gpu.install",
-        "local app.nupp:10 onReady() through onReady",
-        "reference app.nupp:11 local again = gpu.install",
-        "local app.nupp:12 again() through again",
-        "local app.nupp:13 setup() through setup",
+        "reference app.nupp:8 const onReady = gpu.install",
+        "local app.nupp:9 onReady() through onReady",
+        "reference app.nupp:10 local again = gpu.install",
+        "local app.nupp:11 again() through again",
+        "local app.nupp:12 setup() through setup",
         -- `changing` is assigned again, so only what it first holds is listed. So is a
         -- function passed on or stored in a table.
-        "reference app.nupp:16 local changing = gpu.install",
-        "reference app.nupp:22 run(gpu.install)",
-        "reference app.nupp:23 local handlers = {ready = gpu.install}",
+        "reference app.nupp:15 local changing = gpu.install",
+        "reference app.nupp:21 run(gpu.install)",
+        "reference app.nupp:22 local handlers = {ready = gpu.install}",
     })
 end
 
@@ -241,14 +268,44 @@ end
 
 function M.typesOfOneMethodNameShareNoUse(): nil
     local file = only("File.close")
-    test.deepeq(listed(file), {"interface pool.nupp:4 item:close()", "call pool.nupp:5 file:close()",})
+    test.deepeq(listed(file), {"interface pool.nupp:3 item:close()", "call pool.nupp:4 file:close()",})
     test.eq(file.uses[1].name, "shapes.Closeable.close")
-    test.deepeq(listed((only("Other.close"))), {"call pool.nupp:6 other:close()"})
+    test.deepeq(listed((only("Other.close"))), {"call pool.nupp:5 other:close()"})
+end
+
+-- A method written outside its type's block belongs to the type as one in it does.
+function M.methodsOutsideTheBlockBelongToTheirType(): nil
+    local search = opened(projectOf({["shape.nupp"] = OUTSIDE}))
+    for name, kind in pairs({
+        ["Door.close"] = "method",
+        ["Door.open"] = "function",
+        ["Door.constructor"] = "constructor",
+        ["Shut.both"] = "method",
+    }) do
+        local result = assert(search.find("shape." .. name, {definitionsOnly = true}))
+        test.eq(#result.definitions, 1, name)
+        test.eq(result.definitions[1].kind, kind, name)
+    end
+    local shown = assert(search.find("Door.close", {show = true})).definitions[1]
+    test.eq(shown.source, "--- Shuts it.\nfunction Door.close(takes self): nil\n    print(self.name)\nend")
+    local result = assert(search.find("Door.close", {}))
+    test.deepeq(result.incomplete, {})
+    test.deepeq(listed(result.definitions[1]), {
+        "interface shape.nupp:20 self:close()",
+        "call shape.nupp:23 Door.open(\"front\"):close()",
+    })
+    local callers = assert(search.find("Door.open", {callers = true})).definitions[1].callers
+    test.eq(callers[1].name, "shape.use")
+    local members: {string} = {}
+    for _, member in ipairs(assert(search.find("shape.Door", {outline = true})).definitions[1].members) do
+        members[#members + 1] = member.name
+    end
+    test.deepeq(members, {"name", "constructor", "close", "open"})
 end
 
 function M.anInterfaceMethodListsWhatImplementsIt(): nil
     local definition = only("Closeable.close")
-    test.deepeq(listed(definition), {"call pool.nupp:4 item:close()"})
+    test.deepeq(listed(definition), {"call pool.nupp:3 item:close()"})
     test.deepeq(namesOf(definition.implementations), {"shapes.File.close"})
 end
 
@@ -393,9 +450,9 @@ function M.aBrokenFileIsNamedAndTheRestAnswered(): nil
     table.sort(result.incomplete)
     test.deepeq(result.incomplete, {"bad.nupp", "torn.nupp"})
     test.deepeq(listed(result.definitions[1]), {
-        "call bad.nupp:4 x:close()",
-        "interface pool.nupp:4 item:close()",
-        "call pool.nupp:5 file:close()",
+        "call bad.nupp:3 x:close()",
+        "interface pool.nupp:3 item:close()",
+        "call pool.nupp:4 file:close()",
     })
 end
 
@@ -490,10 +547,10 @@ function M.textGroupsUsesByHowTheyReachIt(): nil
             {
                 "shapes.nupp:10    function close(self)",
                 "",
-                "pool.nupp:5    file:close()",
+                "pool.nupp:4    file:close()",
                 "",
                 "through an interface:",
-                "pool.nupp:4    item:close()    Closeable.close",
+                "pool.nupp:3    item:close()    Closeable.close",
                 "",
                 "1 call of this name on values of unknown type. --any lists them.",
                 "",

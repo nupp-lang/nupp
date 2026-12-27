@@ -359,7 +359,7 @@ local right: b.shared.Item = 1
 end
 
 -- A module is reached by requiring it. Its basename is not a name in scope, so
--- adding src/mathutil.nupp cannot give a bare `mathutil` a meaning somewhere
+-- adding src/lib/mathutil.nupp cannot give a bare `mathutil` a meaning somewhere
 -- else in the project. Using one without requiring it is a program that does
 -- not work, so a build refuses it rather than leaving it to run time; it is
 -- still reported once per name.
@@ -367,7 +367,7 @@ function M.refusesAModuleUsedWithoutRequiringIt(): nil
     withProject(
         {
             [
-                "src/mathutil.nupp"
+                "src/lib/mathutil.nupp"
             ] = "local mathutil = {}\n"
             .. "function mathutil.double(v: number): number return v * 2 end\n"
             .. "return mathutil\n",
@@ -383,7 +383,7 @@ function M.refusesAModuleUsedWithoutRequiringIt(): nil
                 "a build refuses it rather than deferring the failure to run time"
             )
             assert(
-                diags[1].message:find("require(\"mathutil\")", 1, true),
+                diags[1].message:find("require(\"lib.mathutil\")", 1, true),
                 "the message names the require to write: " .. diags[1].message
             )
         end
@@ -397,13 +397,13 @@ function M.givesNoRequireAdviceWhenThereIsNothingToFix(): nil
     withProject(
         {
             [
-                "src/mathutil.nupp"
+                "src/lib/mathutil.nupp"
             ] = "local mathutil = {}\n"
             .. "function mathutil.double(v: number): number return v * 2 end\n"
             .. "return mathutil\n",
             [
                 "src/fixed.nupp"
-            ] = "local mathutil = require(\"mathutil\")\n" .. "local a: number = mathutil.double(21)\n",
+            ] = "local mathutil = require(\"lib.mathutil\")\n" .. "local a: number = mathutil.double(21)\n",
             ["src/selfref.nupp"] = "local m = {}\nlocal x = selfref\nreturn m\n",
         },
         function(dir)
@@ -421,7 +421,7 @@ end
 function M.reportsUnknownNamesThatAreNotModules(): nil
     withProject(
         {
-            ["src/mathutil.nupp"] = "local mathutil = {}\nreturn mathutil\n",
+            ["src/lib/mathutil.nupp"] = "local mathutil = {}\nreturn mathutil\n",
             [
                 "src/use.nupp"
             ] = "local a = mathutil.double(21)\n" .. "local b = mathutil.double(1)\n" .. "local c = neverHeardOf\n",

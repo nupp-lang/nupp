@@ -6,9 +6,27 @@
 local test = require("assert")
 local chunkfiles = require("nupp.runtime.chunkfiles")
 local fs = require("nupp.compiler.fs")
+local corechunk = require("nupp.compiler.vm.corechunk")
+local scratchdir = require("tests.helpers.scratchdir")
 local withVariables = require("tests.helpers.variables").with
 
 local M = {}
+
+-- The runner has this process check module instances in the project
+-- (`useEnvironment`), which keeps nothing. This suite checks them as a fresh
+-- process does, and puts the project back after. Once for the suite: every
+-- switch drops the checking session, and a new one holds almost 2 GB.
+local project = nil
+
+function M.beforeAll()
+    project = corechunk.environmentInUse()
+    corechunk.useEnvironment(nil)
+end
+
+function M.afterAll()
+    corechunk.useEnvironment(project)
+    collectgarbage()
+end
 
 local TEXT = "export function one(): integer return 1 end\n"
 
@@ -86,9 +104,8 @@ local MODULE = "src/nupp/runtime/chunkfiles.nupp"
 -- Compiles MODULE's `text` through the core chunk compiler, keeps it in a fresh
 -- directory and calls `body` with what it needs to ask for it again.
 local function keptFixture(body, facts, fixture)
-    local ok, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
     local root = os.getenv("NUPP_COMPILER_ROOT")
-    if not ok or root == nil or rawget(_G, "__nupp_load_image") ~= nil then
+    if root == nil or rawget(_G, "__nupp_load_image") ~= nil then
         test.suite.skip("needs the core and its chunk compiler")
     end
     if require("nupp.compiler.project.fingerprint").coreCompilerIdentity() == nil then
@@ -99,11 +116,6 @@ local function keptFixture(body, facts, fixture)
     assert(fs.mkdir(directory))
     local home = directory .. "/home"
     assert(fs.mkdir(home))
-    -- A shared-lane process that ran a Nupp suite checks module instances in that
-    -- suite's project (`useEnvironment`), which keeps nothing; this checks them
-    -- as a fresh process does, and puts the project back after.
-    local project = corechunk.checksInProject()
-    local previous = corechunk.environmentInUse()
     local variables = {NUPP_CACHE_HOME = home}
     local factsPath
     if facts then
@@ -113,10 +125,6 @@ local function keptFixture(body, facts, fixture)
         variables.NUPP_CORE_SELF_BUILD_TARGET = false
     end
     withVariables(variables, function()
-        -- Inside, since a run that can't set variables skips before this.
-        if project then
-            corechunk.useEnvironment(nil)
-        end
         local relative = fixture and "src/nupp/cachefixture.nupp" or MODULE
         local display = fixture and directory .. "/fixture/" .. relative or relative
         local path = fixture and display or root .. "/" .. relative
@@ -135,12 +143,9 @@ local function keptFixture(body, facts, fixture)
         assert(fs.writeFile(directory .. "/chunks/" .. edges.contentDigest(path) .. "-stale.buf", "old"))
         corechunk.keepModule(directory, path, key, text, chunk)
         local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk, factsPath, display)
-        if project then
-            corechunk.useEnvironment(previous)
-        end
         assert(ran, problem)
     end)
-    require("tests.helpers.scratchdir").remove(directory)
+    scratchdir.remove(directory)
 end
 
 function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()
@@ -252,6 +257,8 @@ function M.aChunkMissesOnceALibraryResolvesElsewhere()
         local function afresh()
             corechunk.useEnvironment({})
             corechunk.useEnvironment(nil)
+            -- Two sessions at once would double what this suite holds.
+            collectgarbage()
         end
 
         withVariables({NUPP_CRC_LIBRARY = path}, function()

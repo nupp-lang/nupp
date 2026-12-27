@@ -250,7 +250,7 @@ export function install(c: state.Checker): nil
         node.sendableMember = ("__nuppSendable_%d"):format(token and token.offset or 0)
         if not node.sendableModule then
             c.diag("NUPP2006", node, "a sendable function literal must be written in a declared module", nil, {
-                help = "add a module declaration so another Lua state can load the outlined body"
+                help = "write the function in a module's file, so another worker can load its body"
             })
         end
         c.result.sendableLiterals = c.result.sendableLiterals or {}

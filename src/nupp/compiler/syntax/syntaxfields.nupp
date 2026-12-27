@@ -137,6 +137,21 @@ function ExportStmt.stat(view: View, record: any): any
     return node(view, record, 5, 4, "stat", "ExportStmt.stat")
 end
 
+--- The module path of `export a.b.{x}`.
+function ExportStmt.publishedPath(view: View, record: any): {any}?
+    return tokens(view, record, 5, 5, "publishedPath", "ExportStmt.publishedPath")
+end
+
+--- The names `export a.b.{x}` publishes.
+function ExportStmt.publishedNames(view: View, record: any): {any}?
+    return tokens(view, record, 5, 6, "publishedNames", "ExportStmt.publishedNames")
+end
+
+--- The single exports those names stand for.
+function ExportStmt.published(view: View, record: any): {any}?
+    return nodes(view, record, 5, 7, "published", "ExportStmt.published")
+end
+
 syntaxfields.ExportStmt = ExportStmt
 
 --- An `if` and everything that belongs to it.
@@ -462,7 +477,7 @@ end
 
 syntaxfields.LocalFuncStmt = LocalFuncStmt
 
---- `local a, b: T = ...`, and its `const` spelling.
+--- `local a, b: T = ...`, its `const` spelling, and `import a.b`.
 local LocalStmt = {}
 
 --- The kind code of `localStmt` nodes.
@@ -497,6 +512,16 @@ end
 --- The one value selected by a binding pattern.
 function LocalStmt.patternSource(view: View, record: any): any
     return node(view, record, 18, 5, "patternSource", "LocalStmt.patternSource")
+end
+
+--- The `import` that opens the statement, when it is one.
+function LocalStmt.importTok(view: View, record: any): any
+    return token(view, record, 18, 6, "importTok", "LocalStmt.importTok")
+end
+
+--- The names of an import's module path.
+function LocalStmt.importPath(view: View, record: any): {any}?
+    return tokens(view, record, 18, 7, "importPath", "LocalStmt.importPath")
 end
 
 syntaxfields.LocalStmt = LocalStmt

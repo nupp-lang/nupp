@@ -2193,7 +2193,8 @@ function M.reportsAMissingRequireGentlyWhileEditing(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
     assert(loader("nupp.compiler.fs").mkdir(projectDir))
-    local modPath = projectDir .. "/mathutil.nupp"
+    assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/lib"))
+    local modPath = projectDir .. "/lib/mathutil.nupp"
     local modFile = assert(io.open(modPath, "wb"))
     modFile:write(
         "local mathutil = {}\n"
@@ -4517,20 +4518,21 @@ end
 -- carries as trivia.
 function M.codeActionAddsTheMissingRequire(): nil
     local projectDir = tempProject()
+    assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/lib"))
     writeFile(
-        projectDir .. "/mathutil.nupp",
+        projectDir .. "/lib/mathutil.nupp",
         "local mathutil = {}\n"
         .. "function mathutil.double(v: number): number return v * 2 end\n"
         .. "return mathutil\n"
     )
-    local source = "--- Uses the math helpers.\nlocal helper = require(\"mathutil\")\n\n"
+    local source = "--- Uses the math helpers.\nlocal helper = require(\"lib.mathutil\")\n\n"
         .. "local a: number = mathutil.double(21)\nreturn a, helper\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
         "use.nupp",
         source,
         {line = 3, character = 20},
-        "require(\"mathutil\")"
+        "require(\"lib.mathutil\")"
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
 
@@ -4538,7 +4540,7 @@ function M.codeActionAddsTheMissingRequire(): nil
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
     assertContains(
         rewritten,
-        "local helper = require(\"mathutil\")\nlocal mathutil = require(\"mathutil\")",
+        "local helper = require(\"lib.mathutil\")\nlocal mathutil = require(\"lib.mathutil\")",
         "the require joins the ones already there"
     )
     assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")

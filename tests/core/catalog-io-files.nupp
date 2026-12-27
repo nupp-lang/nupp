@@ -30,7 +30,7 @@ do
     local closedOk, closedMessage = pcall(function(): any
         return f:read("a")
     end)
-    check(not closedOk and ends(closedMessage, ":33: attempt to use a closed file"))
+    check(not closedOk and ends(closedMessage, ":31: attempt to use a closed file"))
 end
 
 -- Reading every format; "n" leaves the byte it stopped at.

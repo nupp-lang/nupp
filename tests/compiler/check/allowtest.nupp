@@ -249,6 +249,18 @@ local lintFixtures = {
             [[return snapshot.save({}, {policies = {{shape = "Cache"}}})]]
         ),
     },
+    NUPP2523 = {
+        reports = source(
+            "const harness = require(\"harness\")",
+            "const parent = harness.parent",
+            "return parent(\"a/b\")"
+        ),
+        quiet = source(
+            "const harness = require(\"harness\")",
+            "const directory = harness.parent",
+            "return directory(\"a/b\")"
+        ),
+    },
 }
 
 local M = {}
@@ -307,14 +319,14 @@ function M.everyLintIsWellFormed(): nil
         assert(lint.code and lint.code:match("^NUPP%d+$"), at .. ": code must be NUPPnnnn")
         assert(check.lintCategories[lint.category], at .. ": no such category: " .. tostring(lint.category))
         categoryMembers[lint.category] = true
-        -- `off` is a legal default for an opt-in category only. Everywhere else it
-        -- would make a lint nothing reports and nobody meets, which is the same as
-        -- not writing it; in an opt-in category being quiet is the entry's point,
-        -- and `nupp lints` is where it is still met.
+        -- `off` is a legal default for an opt-in category or lint only. Everywhere else
+        -- it would make a lint nothing reports and nobody meets, which is the same as
+        -- not writing it; where a lint is opt-in being quiet is the entry's point, and
+        -- `nupp lints` is where it is still met.
         assert(check.lintLevels[lint.level], at .. ": no such default level: " .. tostring(lint.level))
         assert(
-            lint.level ~= "off" or check.lintOptIn[lint.category],
-            at .. ": only an opt-in category may default to off"
+            lint.level ~= "off" or check.lintOptIn[lint.category] or lint.optIn,
+            at .. ": only an opt-in category or lint may default to off"
         )
         assert(lint.summary and lint.summary ~= "", at .. ": needs a summary")
         assert(not seen[lint.name], at .. ": duplicate name")

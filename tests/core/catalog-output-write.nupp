@@ -18,7 +18,7 @@ local ok, err = pcall(function(): nil
 end)
 io.write("\n")
 local score = 0
-local suffix = ":19: bad argument #2 to 'write' (string expected, got table)"
+local suffix = ":17: bad argument #2 to 'write' (string expected, got table)"
 if not ok and string.sub(tostring(err), -#suffix) == suffix then
     score = score + 1
 end

@@ -223,7 +223,7 @@ function M.anUnsupportedConstructIsACompileErrorAtItsPlace()
         "cannot compile function `f`: unsupported `...` outside a variadic function at peroutevararg.nupp:2:5"
     )
     test.eq(
-        refused("local held = function(): any\n    return ...\nend\nreturn held", "peroutenameless"),
+        refused("local held: function(): any = function(): any\n    return ...\nend\nreturn held", "peroutenameless"),
         "cannot compile a function: unsupported `...` outside a variadic function at peroutenameless.nupp:2:5"
     )
 end
@@ -435,14 +435,12 @@ end
 function M.aLibraryValueIsLoadedBeforeTheArgumentsOfItsCall()
     local name = "nupp.runtime.libraryvalues"
     local catalog, problem = corechunk.describeModule(
-        "module "
-        .. name
-        .. "\nexport const functions: {[string]: any} = {\n"
+        "export const functions: {[string]: any} = {\n"
         .. "    refuse = function(value: any): any\n"
         .. "        error(string.format(\"got %s\", type(value)), 2)\n    end\n}\n",
         "libraryvalues.nupp",
         "@libraryvalues.nupp",
-        "libraryvalues"
+        name
     )
     assert(catalog, problem)
     local profile = route.profile()

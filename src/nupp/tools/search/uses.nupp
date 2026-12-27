@@ -241,6 +241,13 @@ local function rolesOf(root: any): Roles
                 assign(node.target)
                 yield true
             end
+            case "inlineMethod", "constructorDecl" -> do
+                -- The type one written outside its block names.
+                for _, token in ipairs(node.qualifiers or {}) do
+                    roles.declared[token.offset] = true
+                end
+                yield true
+            end
             case "funcStmt" -> do
                 for _, child in ipairs(node.name or {}) do
                     if cst.isToken(child) and (child as lexer.Token).kind == "name" then

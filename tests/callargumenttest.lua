@@ -42,7 +42,7 @@ return nil
         -- Metadata tests do not execute this deliberately empty host table.
         local libraryName = 'nupp.runtime.libraryvalues'
         local libraryPath = '=call_arguments_library.nupp'
-        local library = parser.parse('module ' .. libraryName .. '\nexport const functions = {_G = {}}\n', libraryPath)
+        local library = parser.parse('export const functions = {_G = {}}\n', libraryPath)
         assert(#library.errors == 0)
         local diagnostics = checker.check(library, libraryPath, env, {moduleName = libraryName, strict = false})
         for _, diagnostic in ipairs(diagnostics) do
@@ -79,15 +79,13 @@ end
 
 function M.profileEightWithoutPrimitiveHasNoDiagnostics()
     local output = executable.fromChecked(
-        checked(
-            [[
+        checked([[
 local function plain(value: any): nil
     return nil
 end
 plain(nil)
 return nil
-]]
-        ),
+]]),
         8
     )
     executable.validate(output)
@@ -226,10 +224,7 @@ return nil
 end
 
 function M.onlyCheckedStandardWrapperHostBindingsForwardDiagnostics()
-    local _, rows = contracts.normalize(
-        checked(forwardingSource('read'), 'nupp.runtime.standardio'),
-        8
-    )
+    local _, rows = contracts.normalize(checked(forwardingSource('read'), 'nupp.runtime.standardio'), 8)
     local plain, receiver = 0, 0
     for _, row in ipairs(rows) do
         if row.forward == 1 then

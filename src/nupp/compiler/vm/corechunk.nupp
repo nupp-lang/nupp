@@ -606,12 +606,29 @@ local function locatedFactory(tree: any, name: string, source: string, at: integ
     return error("record factory opening lost its declaration")
 end
 
+-- The module the Nupp file at `path` is when its caller names none: what a
+-- project calls it, below its roots or the working directory, or else the
+-- file's own name. A declaration file is no module.
+local function fileModule(path: string): string?
+    if path:match("%.d%.nupp$") then
+        return nil
+    end
+    const roots: {string} = {"."}
+    for _, root in ipairs(sourceRoots()) do
+        roots[#roots + 1] = root
+    end
+
+    return environment.moduleNameInRoots(roots, path)
+        or path:gsub("%.nupp$", ""):gsub("[/\\]init$", ""):match("([^/\\]+)$")
+end
+
 -- The program catalog of Nupp module source `text` as a chunk, its checked
 -- types honored, or nil and a message where it does not parse or check:
 -- its value is the module's, and its requires and globals go through its
 -- environment. `display` names it in errors and `source` is its Lua source,
 -- "@" and `display` without it. A source with no module statement outside a
 -- checkout's src/ is module `named`, where it is given: a program run as one.
+-- Without that, it is the module its file is (fileModule).
 export function describeModule(
     text: string,
     display: string,
@@ -676,7 +693,7 @@ export function describeModule(
         if relative ~= nil and token ~= nil then
             name = (string.gsub(string.gsub(relative as string, "/init$", ""), "/", "."))
         elseif token ~= nil then
-            name = named
+            name = named ?? fileModule(path)
         end
         if name ~= nil and token ~= nil then
             openingAt = token.offset
@@ -684,7 +701,7 @@ export function describeModule(
         end
     end
     if name == nil or wrapped == nil then
-        return nil, positioned(display, 0, "a module instance needs a module declaration")
+        return nil, positioned(display, 0, "nothing in this file runs as a module")
     end
     local tree, wrappedProblem = parsed(wrapped as string, path, display)
     if tree == nil then

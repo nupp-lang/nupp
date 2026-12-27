@@ -2659,7 +2659,7 @@ local function initializer(st: any, root: any): any
     local named = false
     for _, part in ipairs(root.blocks) do
         for _, stat in ipairs(part.stats or {}) do
-            if graphcalls.exportedStatement(stat) then
+            if graphcalls.exportsByName(stat) then
                 named = true
             end
             local token = graphcalls.hoistedFunctionName(stat)

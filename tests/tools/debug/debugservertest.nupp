@@ -6,6 +6,7 @@ local written = require("tests.helpers.failurereports")
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local json: any = loader("serde.json")
+local launch: any = loader("nupp.tools.debug.launch")
 local operations: any = loader("nupp.tools.debug.operations")
 local encoding: any = loader("nupp.tools.cli.report")
 local runs: any = loader("nupp.tools.debug.runs")
@@ -264,34 +265,59 @@ function M.whatIsNotARequestIsAnsweredAsTheProtocolSays(): nil
     end)
 end
 
--- A program that ends when it is told to, in place of a real one.
-local function pretend(host: any, name: string): any
-    local job: any = {run = {name = name}, done = false, stopped = nil}
-    function job.poll(self: any, _: integer): boolean
-        return self.done or self.stopped ~= nil
+-- A job whose program ends when it is told to, in place of a real one, and its program.
+local function pretend(host: any, name: string): (any, any)
+    local program: any = {done = false, stdout = {}}
+    function program.stdout.poll(_: any, _: integer, _: integer): string
+        return ""
     end
 
-    function job.stop(self: any, why: string): nil
-        self.stopped = why
+    function program.stdout.isended(_: any): boolean
+        return true
     end
 
-    return job
+    function program.isrunning(self: any): boolean
+        return not self.done
+    end
+
+    function program.kill(self: any, _: boolean): nil
+        self.done = true
+    end
+
+    function program.wait(_: any): any
+        return {exitcode = 1}
+    end
+
+    function program.close(_: any): nil
+    end
+
+    local output: any = {}
+    function output.write(_: any, _: string): nil
+    end
+
+    function output.close(_: any): nil
+    end
+
+    local run: any = assert(host.store:find(name))
+
+    return launch.watch(host.store, run, program, output, 60000), program
 end
 
 function M.oneCallHoldsUpNoOther(): nil
     within(written.sample(), function(host: any, name: string): nil
         local server, sent = serving(host)
-        local first, second = pretend(host, name), pretend(host, name)
+        local first, program = pretend(host, name)
+        local second = pretend(host, name)
         server.calls = {{id = 1, modern = true, job = first}, {id = 2, modern = true, job = second}}
         server:step()
         ask(server, 3, "tools/call", {_meta = MODERN, name = "overview", arguments = {run = name}})
         test.eq(sent[1].id, 3)
         server:receive("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}")
         server:step()
-        test.eq(second.stopped, "cancelled")
+        test.eq(second.run.status, "cancelled")
         test.eq(#sent, 1, "a call that is called off has no answer")
         test.eq(#server.calls, 1)
-        first.done = true
+        program.done = true
         server:step()
         test.eq(sent[2].id, 1)
         test.eq(#server.calls, 0)
@@ -304,7 +330,7 @@ function M.closingStopsWhatItStarted(): nil
         local job = pretend(host, name)
         server.calls = {{id = 1, modern = true, job = job}}
         server:close()
-        test.eq(job.stopped, "cancelled")
+        test.eq(job.run.status, "cancelled")
         test.eq(#sent, 0)
     end)
 end

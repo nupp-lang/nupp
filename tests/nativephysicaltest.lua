@@ -165,6 +165,8 @@ local function write(address: uint64, seed: uint64): uint64
         return borrowed.value
     end
 end
+-- A file is a module, which a native unit holds, once it exports something.
+export const REVISION: uint64 = 1ULL
 ]]
     )
     file:close()

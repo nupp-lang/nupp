@@ -42,7 +42,7 @@ return api
     test.matches(result, "%-%-%- A point%.")
     test.eq(result:find("export =", 1, true), nil)
     test.eq(result:find("api.", 1, true), nil)
-    test.eq(refactor.plan(result).reason, "no export assignment")
+    test.eq(refactor.plan(result).reason, "no module value")
 end
 
 function M.stringsCommentsAndOtherObjectsKeepTheirText(): nil

@@ -51,7 +51,7 @@ local chain = coroutine.wrap(function(): string
     return tostring(fine) .. ":" .. tostring(message)
 end)
 local chained = chain()
-if string.sub(chained, 1, 6) == "false:" and string.sub(chained, -10) == ":50: again" then
+if string.sub(chained, 1, 6) == "false:" and string.sub(chained, -10) == ":48: again" then
     score = score + 8
 end
 
