@@ -715,7 +715,7 @@ local function capturesOf(closure: any): Captures
     return known
 end
 
-local function runtimeBindings(): ({[any]: string}, {[string]: any})
+local function nameRuntime(): ({[any]: string}, {[string]: any})
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
     local closures: {any} = {}
@@ -816,6 +816,32 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
             local name = cellName(bestId, bestSlot)
             bindings[cell], objects[name] = name, cell
         end
+    end
+
+    return bindings, objects
+end
+
+-- What `nameRuntime` found first here. What a game does can put functions of its own
+-- where the walk reaches them, or load a module that does. An instance that restores
+-- the game has done neither, so a save names only what was there before the game ran.
+local runtimeNames: {[any]: string}? = nil
+local runtimeObjects: {[string]: any} = {}
+
+-- What a checkpoint binds, by object and by name.
+local function runtimeBindings(): ({[any]: string}, {[string]: any})
+    local scheduler = require("nupp.runtime.scheduler")
+    local names = runtimeNames
+    if names == nil then
+        names, runtimeObjects = nameRuntime()
+        runtimeNames = names
+    end
+    local bindings: {[any]: string} = {}
+    local objects: {[string]: any} = {}
+    for object, name in pairs(names as {[any]: string}) do
+        bindings[object] = name
+    end
+    for name, object in pairs(runtimeObjects) do
+        objects[name] = object
     end
     for object, name in pairs(scheduler.snapshotTables()) do
         bindings[object], objects[name] = name, object
