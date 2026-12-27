@@ -1,5 +1,6 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
+const chunkmap = require("nupp.runtime.vm.chunkmap")
 const arena = require("nupp.runtime.vm.arena")
 const values = require("nupp.runtime.vm.values")
 const index = require("nupp.runtime.vm.weakindex")
@@ -50,7 +51,6 @@ export function ownedWeakIndexes(count: uint64): int64
             if index.weakInsert(h, old) ~= 0ULL then
                 wrong = wrong + 1
             end
-            old.epoch = 0
             if index.weakStringLookup(h, native.pointer(old.auxPtr), 2ULL, 2, 2ULL) ~= 0ULL then
                 wrong = wrong + 1
             end
@@ -67,7 +67,8 @@ export function ownedWeakIndexes(count: uint64): int64
             if index.weakStringPeek(h, native.pointer(fresh.auxPtr), 2ULL) ~= native.address(fresh as voidptr) then
                 wrong = wrong + 1
             end
-            fresh.color = 0
+            local state = chunkmap.stateAt(h.chunkMap, native.address(fresh as voidptr))
+            chunkmap.store(state, chunkmap.LIVE)
             if index.weakStringLookup(
                 h,
                 native.pointer(fresh.auxPtr),
@@ -77,7 +78,11 @@ export function ownedWeakIndexes(count: uint64): int64
             ) ~= native.address(fresh as voidptr) then
                 wrong = wrong + 1
             end
-            if h.stats.barrierGrays ~= 1ULL or heap.grayPop(h) ~= native.address(fresh as voidptr) then
+            -- Marked at once: it holds nothing to scan.
+            if h.stats.barrierGrays ~= 1ULL
+                or heap.grayPop(h) ~= 0ULL
+                or heap.colorOf(h, fresh) ~= heap.COLOR_BLACK
+            then
                 wrong = wrong + 1
             end
             heap.destroy(h)

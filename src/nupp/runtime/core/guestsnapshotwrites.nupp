@@ -48,7 +48,7 @@ local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
         end
         cards.trackStores(h, storage, on)
         if on then
-            storagepages.listExposed(h)
+            storagepages.start(h)
         end
         if not stitching.remark(ctx) and on then
             cards.trackStores(h, storage, false)

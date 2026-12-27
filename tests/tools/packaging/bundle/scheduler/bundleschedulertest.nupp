@@ -631,43 +631,59 @@ local function drive(thread: thread): integer
     error("the game did not finish")
 end
 
+-- A capture of a game, and how far its tasks had come.
+local type Capture = {bytes: string, count: integer}
+
+const SETTLE_STEP = 16
+const SETTLE_LIMIT = 4096
+
+-- Runs `thread` to its end, capturing it every `quantum` instructions, and answers the
+-- captures and what it returned. One that stopped as the scheduler changed its waits
+-- is refused until it has run on a little, as a supervised game's is.
+local function capturing(thread: thread, quantum: integer): ({Capture}, integer)
+    local captures: {Capture} = {}
+    local step = quantum
+    local left: integer = SETTLE_LIMIT
+    while true do
+        local status = snapshot.stepThread(thread, step)
+        if status[1] == 1 then
+            return captures, status[2] as integer
+        end
+        assert(status[1] == 5, tostring(status[2]))
+        local saved, bytes = pcall(snapshot.saveThread, thread)
+        if saved then
+            captures[#captures + 1] = {bytes = bytes as string, count = progress.count}
+            step, left = quantum, SETTLE_LIMIT
+        elseif left > 0 and tostring(bytes):find("the scheduler is changing its waits", 1, true) ~= nil then
+            step = SETTLE_STEP
+            left -= SETTLE_STEP
+        else
+            error(bytes, 0)
+        end
+    end
+
+    return captures, 0
+end
+
 local input = io.open("tasks.bin", "rb")
 if input == nil then
     -- A task parked inside a wrapped coroutine travels whole. Its answer has a digit
     -- for each step in order, then how many there were.
     do
-        local thread = coroutine.create(wrapped)
-        local parked: {string} = {}
-        while true do
-            local status = snapshot.stepThread(thread, 50)
-            if status[1] == 1 then
-                assert(status[2] == 12344)
-                break
-            end
-            parked[#parked + 1] = snapshot.saveThread(thread)
-        end
-        assert(#parked > 0)
-        for _, bytes in ipairs(parked) do
-            assert(drive(snapshot.loadThread(bytes)) == 12344)
+        local captures, answer = capturing(coroutine.create(wrapped), 50)
+        assert(answer == 12344)
+        assert(#captures > 0)
+        for _, capture in ipairs(captures) do
+            assert(drive(snapshot.loadThread(capture.bytes)) == 12344)
         end
     end
     -- A sleeping task's timer travels with it, and so does a scope's deadline.
     -- So does one inside a call whose caller takes every result.
     for _, body in ipairs({sleeper, limited, spreading}) do
-        local thread = coroutine.create(body)
-        local sleeping: {string} = {}
-        local answer: integer = 0
-        while true do
-            local status = snapshot.stepThread(thread, 50)
-            if status[1] == 1 then
-                answer = status[2] as integer
-                break
-            end
-            sleeping[#sleeping + 1] = snapshot.saveThread(thread)
-        end
-        assert(#sleeping > 0)
-        for _, bytes in ipairs(sleeping) do
-            assert(drive(snapshot.loadThread(bytes)) == answer)
+        local captures, answer = capturing(coroutine.create(body), 50)
+        assert(#captures > 0)
+        for _, capture in ipairs(captures) do
+            assert(drive(snapshot.loadThread(capture.bytes)) == answer)
         end
     end
     const expected = drive(coroutine.create(game))
@@ -675,35 +691,19 @@ if input == nil then
     -- a call its Destroy made, which no callsite records: the last capture
     -- of each quantum loads and runs on to the same answer.
     for quantum = 40, 60 do
-        local thread = coroutine.create(game)
-        local last: string? = nil
-        while true do
-            local status = snapshot.stepThread(thread, quantum)
-            if status[1] == 1 then
-                break
-            end
-            last = snapshot.saveThread(thread)
-        end
-        assert(drive(snapshot.loadThread(assert(last))) == expected)
+        local captures = capturing(coroutine.create(game), quantum)
+        assert(drive(snapshot.loadThread(captures[#captures].bytes)) == expected)
     end
     progress.count = 0
-    local original = coroutine.create(game)
-    local captures: {string} = {}
+    local captures, answer = capturing(coroutine.create(game), 50)
+    assert(answer == expected)
+    assert(#captures > 4)
     local parked: string? = nil
-    while true do
-        local status = snapshot.stepThread(original, 50)
-        if status[1] == 1 then
-            assert(status[2] == expected)
-            break
+    for _, capture in ipairs(captures) do
+        if parked == nil and capture.count > 2 and capture.count < 6 then
+            parked = capture.bytes
         end
-        captures[#captures + 1] = snapshot.saveThread(original)
-        if parked == nil and progress.count > 2 and progress.count < 6 then
-            parked = captures[#captures]
-        end
-    end
-    assert(#captures > 4 and parked ~= nil)
-    for _, bytes in ipairs(captures) do
-        assert(drive(snapshot.loadThread(bytes)) == expected)
+        assert(drive(snapshot.loadThread(capture.bytes)) == expected)
     end
     local file = assert(io.open("tasks.bin", "wb"))
     file:write(assert(parked))

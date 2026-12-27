@@ -224,7 +224,8 @@ end
 -- Bits: a large buffer is taken whole, then not at all, then as the pages written, up
 -- to its last byte; a range given back is taken again; a write while marking is off is
 -- not marked; one whose address C was given is taken whole each time, card and all; and
--- storage under 64 KiB has no ranges.
+-- storage under 64 KiB has no ranges. A large buffer made before marking starts is
+-- taken as the pages written since.
 export function ranges(): uint64
     local answer: uint64 = 0ULL
     do
@@ -256,7 +257,7 @@ export function ranges(): uint64
             answer = answer | bit(whole and takesOne(h, out, buffer, 0ULL, BYTES), 5ULL)
             out.count = 0ULL
             local _ = cards.take(h, out)
-            storagepages.listExposed(h)
+            storagepages.start(h)
             storagepages.markExposed(h)
             out.count = 0ULL
             _ = cards.take(h, out)
@@ -265,6 +266,62 @@ export function ranges(): uint64
             local narrow = corestorage.newstorage(h, corestorage.UINT8, 1000ULL)
             collector.scopePush(h, values.TAG_OBJ | narrow)
             answer = answer | bit(takes(h, out, narrow, 0ULL), 7ULL)
+
+            cards.trackStores(h, a, false)
+            local before = corestorage.newstorage(h, corestorage.UINT8, BYTES)
+            collector.scopePush(h, values.TAG_OBJ | before)
+            cards.trackStores(h, a, true)
+            storagepages.start(h)
+            corestorage.written(h, before, corestorage.storagebase(before) + 8192ULL, 1ULL)
+            answer = answer | bit(takesOne(h, out, before, 8192ULL, 4096ULL), 8ULL)
+            collector.scopeClose(h, mark)
+            heap.wordsRelease(out)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Bits, for storage made before stores were marked: a narrow buffer written after the
+-- first capture is taken, and so is a large one, as the page written; a third the
+-- program left alone is not; and the next capture finds neither.
+export function madeBefore(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = tracked(a)
+            local mark = collector.scopeOpen(h)
+            local out = heap.zeroWords(a)
+            local narrow = corestorage.newstorage(h, corestorage.UINT8, 1000ULL)
+            collector.scopePush(h, values.TAG_OBJ | narrow)
+            local large = corestorage.newstorage(h, corestorage.UINT8, 100000ULL)
+            collector.scopePush(h, values.TAG_OBJ | large)
+            -- The third lies two cards on, past other storage, which shares their
+            -- chunk, so that the others' cards never cover it.
+            local i: uint64 = 0ULL
+            while i < 64ULL do
+                local _filler = corestorage.newstorage(h, corestorage.UINT8, 16ULL)
+                i = i + 1ULL
+            end
+            local still = corestorage.newstorage(h, corestorage.UINT8, 100000ULL)
+            collector.scopePush(h, values.TAG_OBJ | still)
+            cards.trackStores(h, a, true)
+            local _ = cards.take(h, out)
+            out.count = 0ULL
+            storagepages.take(h, large, out)
+
+            corestorage.written(h, narrow, corestorage.storagebase(narrow) + 10ULL, 1ULL)
+            corestorage.written(h, large, corestorage.storagebase(large) + 8192ULL, 1ULL)
+            out.count = 0ULL
+            _ = cards.take(h, out)
+            answer = bit(names(h, out, narrow), 0ULL) | bit(names(h, out, large), 1ULL)
+            answer = answer | bit(not names(h, out, still), 2ULL)
+            answer = answer | bit(takesOne(h, out, large, 8192ULL, 4096ULL), 3ULL)
+            out.count = 0ULL
+            _ = cards.take(h, out)
+            answer = answer | bit(not names(h, out, narrow) and not names(h, out, large), 4ULL)
             collector.scopeClose(h, mark)
             heap.wordsRelease(out)
             heap.destroy(h)

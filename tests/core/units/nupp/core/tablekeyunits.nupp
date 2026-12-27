@@ -525,9 +525,7 @@ export function removedyoung(count: uint64): uint64
             cycle(h, 1ULL)
             local o = native.pointer(table) as heap.Header*
             wrong = wrong + miss((o.flags as uint64) & heap.F_OLD ~= 0ULL)
-            wrong = wrong + miss(
-                ((native.pointer(query & values.PAYLOAD) as heap.Header*).flags as uint64) & heap.F_OLD ~= 0ULL
-            )
+            wrong = wrong + miss(heap.ageAt(h, query & values.PAYLOAD) & heap.F_OLD ~= 0ULL)
             local key = string(h, 1ULL, LARGE_STRING)
             native.store64(roots, 16, key)
             local t = hashpart(table)

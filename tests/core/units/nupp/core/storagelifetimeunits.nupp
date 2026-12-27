@@ -223,9 +223,8 @@ export function relocation(minor: uint64): uint64
                 )
             wrong = wrong + collect(h, 1ULL) + collect(h, 1ULL)
             local o = native.pointer(owner) as heap.Header*
-            local v = native.pointer(nested) as heap.Header*
             answer = answer
-                | bit((o.flags as uint64) & heap.F_OLD ~= 0ULL and (v.flags as uint64) & heap.F_OLD ~= 0ULL, 64ULL)
+                | bit(heap.ageAt(h, owner) & heap.F_OLD ~= 0ULL and heap.ageAt(h, nested) & heap.F_OLD ~= 0ULL, 64ULL)
             native.store64(native.pointer(roots), 0, values.NIL)
             wrong = wrong + collect(h, 1ULL)
             answer = answer | bit(live(h, owner) and live(h, nested), 128ULL)

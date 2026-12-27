@@ -1,5 +1,6 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
+const chunkmap = require("nupp.runtime.vm.chunkmap")
 
 -- Enumeration borrows the heap. Allocation and release may happen between calls;
 -- compacting or destroying the heap invalidates an active cursor.
@@ -12,6 +13,22 @@ export struct Cursor
     header: uint64
 end
 
+-- Whether the slot at `address`, in a chunk whose map word is `word`, or the large
+-- object there, taken as TRACED, is live: its state says, or its header.
+local function occupied(h: heap.Heap*, word: uint64, address: uint64): boolean
+    @unsafe do
+        if word ~= chunkmap.TRACED then
+            return chunkmap.load(chunkmap.stateIn(word, address)) & chunkmap.LIVE ~= 0ULL
+        end
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            metrics.headerVisits = metrics.headerVisits + 1ULL
+        end
+
+        return (native.pointer(address) as heap.Header*).kind as uint64 ~= heap.KIND_FREED
+    end
+end
+
 -- Yields live slots in chunk order followed by large allocation order.
 export function objectNext(h: heap.Heap*, cursor: Cursor*): uint64
     @unsafe do
@@ -20,11 +37,12 @@ export function objectNext(h: heap.Heap*, cursor: Cursor*): uint64
             local base = heap.wordAt(h.chunks, cursor.chunk)
             local chunk = native.pointer(base) as heap.ChunkHeader*
             local used = heap.chunkUsed(h, base)
+            local word = chunkmap.chunkWord(h.chunkMap, base)
             while cursor.slot < used do
                 local address = base + heap.CHUNK_HEADER_BYTES + cursor.slot * (chunk.slotSize as uint64)
                 cursor.slot = cursor.slot + 1ULL
                 cursor.chunkSlots = cursor.chunkSlots + 1ULL
-                if (native.pointer(address) as heap.Header*).kind as uint64 ~= heap.KIND_FREED then
+                if occupied(h, word, address) then
                     if cursor.slot >= used then
                         cursor.chunk = cursor.chunk + 1ULL
                         cursor.slot = 0ULL
@@ -40,7 +58,7 @@ export function objectNext(h: heap.Heap*, cursor: Cursor*): uint64
             local address = heap.wordAt(h.large, cursor.large)
             cursor.large = cursor.large + 1ULL
             cursor.largeSlots = cursor.largeSlots + 1ULL
-            if address ~= 0ULL and (native.pointer(address) as heap.Header*).kind as uint64 ~= heap.KIND_FREED then
+            if address ~= 0ULL and occupied(h, chunkmap.TRACED, address) then
                 cursor.header = address
                 return 1ULL
             end
@@ -73,6 +91,16 @@ export function sweepNext(h: heap.Heap*, result: Cursor*): uint64
         h.sweepLarge = result.large
         if found == 0ULL then
             return 0ULL
+        end
+        local state = chunkmap.stateAt(h.chunkMap, result.header)
+        if state ~= 0ULL then
+            local bits = chunkmap.load(state)
+            if bits & chunkmap.MARKED == 0ULL then
+                return 1ULL
+            end
+            chunkmap.store(state, bits & ~chunkmap.MARKED)
+
+            return 2ULL
         end
         local o = native.pointer(result.header) as heap.Header*
         if o.color as uint64 == heap.COLOR_WHITE then

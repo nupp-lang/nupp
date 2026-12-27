@@ -84,7 +84,7 @@ local function probe(index: heap.WeakIndex*, hash: uint64, bytes: voidptr, count
     end
 end
 
--- The same cyclic backward-shift rule as heap.WordSet: the moved entry stays
+-- The same cyclic backward-shift rule as wordset.WordSet: the moved entry stays
 -- when its home lies in (hole, from], with wraparound. No tombstone key exists.
 local function eraseAt(index: heap.WeakIndex*, bucket: uint64): nil
     @unsafe do
