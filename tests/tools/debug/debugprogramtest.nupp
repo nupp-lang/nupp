@@ -124,14 +124,25 @@ function M.aFailureIsReadAsItWasRaised(): nil
     end)
 end
 
--- A built-in function's frame is named as its caller names it, and has no place.
+-- A built-in function's frame is named as its caller names it, and has no place. A
+-- direct call of `table.sort` has none, since its loop is compiled into the caller.
 function M.aBuiltInFrameHasTheNameItWasCalledBy(): nil
     run(
-        "local function order(values: {integer}): nil\n    table.sort(values, function(a: integer, b: integer): boolean\n"
-        .. "        error(\"no order\")\n    end)\n    print(#values)\nend\norder({3, 1, 2})\n",
+        [==[
+local function order(
+    values: {integer},
+    sort: function(list: {integer}, before: function(a: integer, b: integer): boolean): nil
+): nil
+    sort(values, function(a: integer, b: integer): boolean
+        error("no order")
+    end)
+    print(#values)
+end
+order({3, 1, 2}, table.sort)
+]==],
         function(host: any, reply: any): nil
             test.eq(reply.status, "failed", reply.output)
-            test.contains(reply.failures[1].position, "main.nupp:3")
+            test.contains(reply.failures[1].position, "main.nupp:6")
             local found = false
             for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
                 if frame["function"] == "sort" then
@@ -363,10 +374,12 @@ outer()
     )
     run(
         [==[
-local step: any = coroutine.wrap(function(count: integer): nil
+local function untyped(value: any): any
+    return value
+end
+untyped(coroutine.wrap(function(count: integer): nil
     print(count)
-end)
-step("none")
+end))("none")
 ]==],
         function(host: any, reply: any): nil
             test.eq(reply.status, "failed", reply.output)
@@ -394,6 +407,7 @@ local function totals(count: integer): integer
         if index == 3 and coroutine.isyieldable() then
             error("three " .. tostring(pair[2]))
         end
+        sum = sum + pair[2]
     end
     local step = coroutine.wrap(function(): nil
         totals(5)

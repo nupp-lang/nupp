@@ -543,13 +543,17 @@ local function wrapped(): integer
     do
         local scope = coroutine.scope()
         const task = scope:spawn(function(): integer
+            local before: integer = 0
             local generator = coroutine.wrap(function(): integer
-                for _ = 1, 4 do
+                local digits: integer = 0
+                for step = 1, 4 do
+                    digits = digits * 10 + step
+                    before += 1
                     progress.count += 1
                     coroutine.checkpoint()
                 end
 
-                return 9
+                return digits * 10 + before
             end)
 
             return generator() as integer
@@ -629,21 +633,22 @@ end
 
 local input = io.open("tasks.bin", "rb")
 if input == nil then
-    -- A task parked inside a wrapped coroutine travels whole.
+    -- A task parked inside a wrapped coroutine travels whole. Its answer has a digit
+    -- for each step in order, then how many there were.
     do
         local thread = coroutine.create(wrapped)
         local parked: {string} = {}
         while true do
             local status = snapshot.stepThread(thread, 50)
             if status[1] == 1 then
-                assert(status[2] == 9)
+                assert(status[2] == 12344)
                 break
             end
             parked[#parked + 1] = snapshot.saveThread(thread)
         end
         assert(#parked > 0)
         for _, bytes in ipairs(parked) do
-            assert(drive(snapshot.loadThread(bytes)) == 9)
+            assert(drive(snapshot.loadThread(bytes)) == 12344)
         end
     end
     -- A sleeping task's timer travels with it, and so does a scope's deadline.
