@@ -192,7 +192,7 @@ local function receive(body: any, owner: Owner, written: Spelling, implicit: boo
     elseif not named or first.type == nil then
         return nil
     elseif not namesOwner(first.type, owner) then
-        return ("its `self` is a %s, and a method's is the type"):format(compact(first.type))
+        return ("its `self` is written as `%s`, and a method's is the type"):format(compact(first.type))
     end
     for _, child in ipairs(first) do
         if child == first.type or cst.isToken(child) and child.kind == ":" then
