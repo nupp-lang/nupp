@@ -195,7 +195,7 @@ end
 local function freedBy(base: uint64, start: uint64, at: uint64, word: uint64): boolean
     local class = storagelayout.classOf(word)
     if class == storagelayout.CLASS_REGION then
-        local refs = storagelayout.refsOf(word)
+        local refs = storagelayout.referenceWords(at)
         local index: uint64 = 0ULL
         while index < refs do
             native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
@@ -272,7 +272,7 @@ export function firstRaw(at: uint64): uint64
         return 0ULL
     end
 
-    return heap.HEADER_BYTES // WORD_BYTES + storagelayout.refsOf(word)
+    return heap.HEADER_BYTES // WORD_BYTES + storagelayout.referenceWords(at)
 end
 
 --- A frame object on the values stack of the task `ctx` runs.
@@ -335,10 +335,9 @@ export function releaseOwned(ctx: voidptr, object: uint64): nil
 end
 
 --- A collected object of `refs` reference words, each nil, and `raws` raw
---- words, each zero: a cell whose traced words are the references.
-export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+--- words, each zero, on heap `h`: a cell whose traced words are the references.
+export function collectedObjectIn(h: heap.Heap*, refs: uint64, raws: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
         tables.drain(h)
         local o = collector.allocate(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES)
         o.auxLen = refs
@@ -355,6 +354,11 @@ export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint6
 
         return values.TAG_OBJ | native.address(o as voidptr)
     end
+end
+
+--- A collected object on the heap of the task `ctx` runs.
+export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    return collectedObjectIn(@unsafe native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, refs, raws)
 end
 
 --- An object of `refs` reference and `raws` raw words where the running frame's

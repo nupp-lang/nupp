@@ -524,6 +524,7 @@ UNITS[#UNITS + 1] = {
     modules = {"typedstorageunits", "unitentry"},
     entries = {
         {"typedstorageunits", "regions", 2},
+        {"typedstorageunits", "oneLayout", 0},
         {"typedstorageunits", "pages", 2},
         {"typedstorageunits", "growth", 3},
         {"typedstorageunits", "tableInRegion", 1},
@@ -538,6 +539,7 @@ UNITS[#UNITS + 1] = {
             {"regions", {1, 1}, 0},
             {"regions", {0, 0}, 0},
             {"regions", {0, 1}, 0},
+            {"oneLayout", {}, 0},
             -- 4 MiB of frame objects, given back at every return.
             {"pages", {5000, 1}, 0},
             {"pages", {5000, 1000}, 0},

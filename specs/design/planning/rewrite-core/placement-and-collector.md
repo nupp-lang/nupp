@@ -301,10 +301,10 @@ object unreachable once a delta is applied is garbage in the restored heap.
 
 ### Layout descriptions
 
-Each type has one layout description: its size, alignment, and which fields
-hold references. Tracing, worker transfer and snapshot walks all read it, in
-every storage class, so a suspended coroutine's frame and region objects are
-walked the same way as collected ones.
+Each type has one layout description: how many reference words and how many raw
+words it has, references first. Tracing, worker transfer and snapshot walks all
+read it, in every storage class, so a suspended coroutine's frame and region
+objects are walked the same way as collected ones.
 
 ### Budgets
 

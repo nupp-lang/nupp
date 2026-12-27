@@ -47,6 +47,7 @@ const guestvalues = require("nupp.runtime.core.guestvalues")
 const tables = require("nupp.runtime.core.coretables")
 const strings = require("nupp.runtime.core.corestrings")
 const storage = require("nupp.runtime.core.corestorage")
+const storagelayout = require("nupp.runtime.core.storagelayout")
 const guestsnapshot = require("nupp.runtime.core.guestsnapshot")
 const loader = require("nupp.runtime.core.guestloader")
 const snapshotstorage = require("nupp.runtime.core.guestsnapshotstorage")
@@ -824,9 +825,9 @@ local function writeCallable(ctx: voidptr, e: voidptr, value: uint64): uint64
     local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
     local slots = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
     if guestvalues.objkind(value) == heap.KIND_CELL then
-        local raws = guestsnapshot.rawWords(header)
-        if raws ~= 0ULL or length ~= 1ULL then
-            return writeTypedObject(e, slots, length, raws)
+        local at = value & values.PAYLOAD
+        if guestsnapshot.isTypedObject(at) then
+            return writeTypedObject(e, slots, length, storagelayout.rawWords(at))
         end
         needCode(e)
         putByte(e, KIND_CELL)
