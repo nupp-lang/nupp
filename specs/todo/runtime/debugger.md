@@ -84,6 +84,12 @@ protected call above it, following resumers out of a coroutine, is in a
 boundary or missing. An error that leaves a task is reported there, even if
 the program that waits for the task then takes it.
 
+A protected call that restores something and raises the error again looks like
+one that takes it, so by the time the error is seen as a failure the frames
+above that call are gone. `luaload` has one left, around a required source
+module while it loads: an error raised there is saved without the program's
+frames.
+
 ### Taking a report
 
 `guestlanding` finds where an error lands before it unwinds anything, and
