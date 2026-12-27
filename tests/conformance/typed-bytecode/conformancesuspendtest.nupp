@@ -183,7 +183,8 @@ conformance.case(
         -- The restored copy counts apart from the thread it was saved from, in the
         -- closure that was running and in the frame that made it.
         const source = [[
-local snapshots = require("nupp.vm.snapshot")
+local loader: any = require
+local snapshots: any = loader("nupp.vm.snapshot")
 local function count(n: integer): string
     local text = "n" .. n
     local calls: integer = 0
