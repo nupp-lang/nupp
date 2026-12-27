@@ -12,6 +12,7 @@ it is the profiles kept there that say what is hot.
 module nupp.core.optimize.service
 
 const pages = require("nupp.core.stitch.pages")
+const phases = require("nupp.core.optimize.phases")
 const program = require("nupp.core.stitch.program")
 const publish = require("nupp.core.optimize.publish")
 const source = require("nupp.core.optimize.source")
@@ -243,6 +244,8 @@ export function stop(): Counts
     calls.requester(nil)
     calls.profile(false)
     kit = nil
+    phases.add(counts.phases, refusals.phases)
+    refusals = compile.none()
     if lane ~= nil then
         sender:close()
         local outcome = lanes.finish(lane as integer, channels.MESSAGE)
@@ -254,6 +257,7 @@ export function stop(): Counts
             counts.made += answered.made as integer
             counts.inlined += answered.inlined as integer
             counts.seconds += answered.seconds as number
+            phases.add(counts.phases, answered.phases)
             for _, problem in ipairs(answered.refused as {string}) do
                 counts.refused[#counts.refused + 1] = problem
             end

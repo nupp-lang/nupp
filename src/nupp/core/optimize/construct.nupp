@@ -26,6 +26,8 @@ const flat = require("nupp.compiler.vm.graphflat")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const opcodes = require("nupp.core.bytecode.opcodes")
 const variants = require("nupp.core.stencils.variants")
+const phases = require("nupp.core.optimize.phases")
+const {type Phases} = require("nupp.core.optimize.phases")
 const {type Callee} = require("nupp.core.optimize.inline")
 const {type Builder, type Facts, type Operands, type Scope} = require("nupp.core.optimize.builder")
 
@@ -81,7 +83,10 @@ export type Options = {
 
     --- Whether each store of a raw word marks the snapshot card of what it writes
     --- (nupp.runtime.vm.snapshotcards).
-    marks: boolean?
+    marks: boolean?,
+
+    --- Where to add the seconds this took.
+    phases: Phases?
 }
 
 --- A function to build into its caller's graph, with its instructions.
@@ -257,6 +262,8 @@ end
 --- @raises string when an instruction has no builder and no flow, or a jump
 --- leaves the function
 export function build(instructions: {Instruction}, builders: Builders, options: Options?): Result
+    local spent: Phases = options ~= nil and options.phases or {}
+    local started = os.clock()
     local bodies: {[integer]: Body} = {[0] = bodyOf(instructions, 0)}
     local blocks: {{integer}} = {}
     for index in ipairs(instructions) do
@@ -492,7 +499,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         staged.seal(b, point.block)
     end
     local graph = staged.finish(b)
+    started = phases.lap(spent, "build", started)
     flatverify.verify(graph)
+    phases.lap(spent, "verify", started)
 
     return {graph = graph, entry = starts, built = built, inlined = inlined, blocks = blocks, resumes = b.resumes}
 end

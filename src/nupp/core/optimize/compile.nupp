@@ -15,7 +15,9 @@ const boundscheck = require("nupp.core.optimize.boundscheck")
 const construct = require("nupp.core.optimize.construct")
 const guards = require("nupp.core.optimize.guards")
 const passes = require("nupp.core.optimize.passes")
+const phases = require("nupp.core.optimize.phases")
 const safepoints = require("nupp.core.optimize.safepoints")
+const {type Phases} = require("nupp.core.optimize.phases")
 const {type Maps} = require("nupp.core.optimize.safepoints")
 const {type Builders, type Flow, type Inlined, type Instruction, type Result} = require("nupp.core.optimize.construct")
 
@@ -27,10 +29,12 @@ export type Refused = {
     problem: string
 }
 
---- The functions refused so far, by id, and how many each rule refused.
+--- The functions refused so far, by id, how many each rule refused, and the seconds
+--- each step took over every function.
 export type Refusals = {
     functions: {[integer]: Refused},
-    rules: {[string]: integer}
+    rules: {[string]: integer},
+    phases: Phases
 }
 
 --- A function to compile.
@@ -62,12 +66,13 @@ export type Request = {
 
     --- Makes the code of a graph the passes and checks are done with, given the slots
     --- of its live references at each call that may collect. It checks the
-    --- registers it gives (nupp.compiler.backend.allocationcheck).
+    --- registers it gives (nupp.compiler.backend.allocationcheck), and adds what its
+    --- steps took to the refusals' `phases`.
     emit: function(Result, Maps): any
 }
 
 export function none(): Refusals
-    return {functions = {}, rules = {}}
+    return {functions = {}, rules = {}, phases = {}}
 end
 
 --- Has function `id` compiled again when it is next asked for: its code changed.
@@ -82,6 +87,7 @@ export function run(refusals: Refusals, request: Request): any
         return nil
     end
     local rule = "build"
+    local spent = refusals.phases
     local ok, answer = pcall(function(): any
         local built = construct.build(request.instructions, request.builders, {
             flowOf = request.flowOf,
@@ -89,18 +95,24 @@ export function run(refusals: Refusals, request: Request): any
             assumed = request.assumed,
             targets = request.targets,
             callee = request.callee,
-            marks = request.marks
+            marks = request.marks,
+            phases = spent
         })
         rule = "guards"
+        local started = os.clock()
         guards.check(built)
+        started = phases.lap(spent, rule, started)
         if request.plain ~= true then
             rule = "passes"
-            passes.run(built.graph)
+            passes.run(built.graph, spent)
+            started = os.clock()
         end
         rule = "bounds"
         boundscheck.check(built.graph)
+        started = phases.lap(spent, rule, started)
         rule = "safepoints"
         local maps = safepoints.find(built.graph)
+        phases.lap(spent, rule, started)
         rule = "code"
 
         return request.emit(built, maps)

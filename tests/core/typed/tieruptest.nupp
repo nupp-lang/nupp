@@ -8,6 +8,7 @@ local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local hot = require("tests.helpers.hotreload")
 local legacy: any = loader("tests.helpers.legacymetatables")
 local optimizer: any = loader("nupp.core.optimize.service")
+local phases: any = loader("nupp.core.optimize.phases")
 local stitcher: any = loader("nupp.core.stitch.service")
 local writes: any = loader("nupp.runtime.provider.snapshotwrites")
 
@@ -1001,6 +1002,11 @@ return all
     test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
     test.eq(value, run(source))
     assert(counts.made >= 1, "the worker made nothing")
+    for _, step in ipairs({"build", "number-values", "verify", "bounds", "safepoints", "check", "select"}) do
+        assert(counts.phases[step] ~= nil, "nothing says how long this took: " .. step)
+    end
+    local checks, all = phases.checking(counts.phases)
+    assert(checks > 0.0 and checks < all, ("checking took %f of %f"):format(checks, all))
 end
 
 return hot.guard(M) as {[string]: function(): nil}
