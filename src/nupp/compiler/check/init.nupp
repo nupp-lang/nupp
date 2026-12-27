@@ -1466,8 +1466,12 @@ export function check(
         return declared
     end
 
+    -- A fix that several reports carry stays one fix.
+    local madeFixes: {[any]: diagnosticMod.Fix} = {}
+    local storedFixes: {[diagnosticMod.Fix]: diagnosticMod.StoredFix} = {}
+
     c.keep = function(value: diagnosticMod.Diagnostic): nil
-        c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf)
+        c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf, storedFixes)
     end
 
     c.placeOf = function(value: diagnosticMod.Stored): integer
@@ -1494,6 +1498,7 @@ export function check(
                 lint = lint and S.field(view, lint, "name") or nil,
                 severity = severity,
                 fixes = fixes,
+                made = madeFixes,
                 help = details and details.help or nil,
                 notes = details and details.notes or nil,
                 related = details and details.related or nil,

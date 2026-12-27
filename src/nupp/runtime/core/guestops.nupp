@@ -90,6 +90,36 @@ export function allocationSite(ctx: voidptr, frame: voidptr, pc: voidptr): nil
     end
 end
 
+-- The address of capture `index` of the closure `frame` runs, or zero when it
+-- runs none or one with fewer. The first word of a closure's body is its
+-- function.
+export function capture(frame: voidptr, index: uint64): uint64
+    local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+    if closure & values.TAG_MASK ~= values.TAG_OBJ then
+        return 0ULL
+    end
+    local header = native.pointer(closure & values.PAYLOAD)
+    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE then
+        return 0ULL
+    end
+    local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+    if index >= length or index + 1ULL >= length then
+        return 0ULL
+    end
+
+    return native.load64(header, native.fieldOffset<heap.Header>("auxPtr")) + (index + 1ULL) * 8ULL
+end
+
+-- The string entry `index` of the typed pool of the function `frame` runs
+-- names, as a value. A chunk's check keeps the index inside the pool and at an
+-- entry of that kind (chunkadmission).
+export function pooledString(ctx: voidptr, frame: voidptr, index: uint64): uint64
+    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+    local entry = catalog.poolEntry(native.loadPointer(ctx, context.CATALOG), owner, index)
+
+    return values.TAG_OBJ | guestscope.stringConstant(ctx, owner, native.load64(native.pointer(entry), 8))
+end
+
 -- The header of a cell value, or zero: what GetCell and SetCell read and
 -- write through.
 export function cellHeader(value: uint64): uint64

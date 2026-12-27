@@ -77,6 +77,10 @@ export type Details = {
     notes: {string}?,
     related: {any}?,
     fixes: {any}?,
+
+    --- The records already made, by the table each was made from. Diagnostics given
+    --- one table share the fix one of them carries rather than each copying it.
+    made: {[any]: Fix}?,
     lint: string?
 }
 
@@ -92,23 +96,28 @@ end
 
 -- Fixes as records. The passes that build an edit write the bytes it replaces
 -- and its text, and leave out the file when it is the one being checked.
-local function fixesIn(file: string, fixes: {any}?): {Fix}?
+local function fixesIn(file: string, fixes: {any}?, made: {[any]: Fix}): {Fix}?
     if fixes == nil or #fixes == 0 then
         return nil
     end
     local out: {Fix} = {}
     for index, fix in ipairs(fixes) do
-        local edits: {Edit} = {}
-        for _, edit in ipairs(fix.edits or {}) do
-            local span: any = edit.span or edit
-            edits[
-                #edits + 1
-            ] = Edit(
-                span = Span(file = span.file or file, offset = span.offset, length = span.length),
-                newText = edit.newText
-            )
+        local record = made[fix]
+        if record == nil then
+            local edits: {Edit} = {}
+            for _, edit in ipairs(fix.edits or {}) do
+                local span: any = edit.span or edit
+                edits[
+                    #edits + 1
+                ] = Edit(
+                    span = Span(file = span.file or file, offset = span.offset, length = span.length),
+                    newText = edit.newText
+                )
+            end
+            record = Fix(title = fix.title, edits = edits)
+            made[fix] = record
         end
-        out[index] = Fix(title = fix.title, edits = edits)
+        out[index] = record
     end
 
     return out
@@ -153,7 +162,7 @@ export function at(
         help = more.help,
         notes = more.notes ~= nil and #more.notes > 0 and more.notes or nil,
         related = relatedIn(name, more.related),
-        fixes = fixesIn(name, more.fixes),
+        fixes = fixesIn(name, more.fixes, more.made or {}),
         lint = more.lint
     )
 end
@@ -318,7 +327,10 @@ end
 --- `value` as a check keeps it.
 ---
 --- @param anchorsOf the declarations of a file, or nil when they are not known
-export function store(value: Diagnostic, anchorsOf: function(file: string): Anchors?): Stored
+--- @param made the fixes already stored, which diagnostics that share one share here
+export function store(value: Diagnostic, anchorsOf: function(file: string): Anchors?, made: {[Fix]: StoredFix}?): Stored
+    local storedFixes: {[Fix]: StoredFix} = made or {}
+
     local function kept(span: Span): StoredSpan
         return relativeTo(span, anchorsOf(span.file))
     end
@@ -335,11 +347,16 @@ export function store(value: Diagnostic, anchorsOf: function(file: string): Anch
     if value.fixes ~= nil then
         local out: {StoredFix} = {}
         for index, fix in ipairs(value.fixes) do
-            local edits: {StoredEdit} = {}
-            for position, edit in ipairs(fix.edits) do
-                edits[position] = StoredEdit(span = kept(edit.span), newText = edit.newText)
+            local record = storedFixes[fix]
+            if record == nil then
+                local edits: {StoredEdit} = {}
+                for position, edit in ipairs(fix.edits) do
+                    edits[position] = StoredEdit(span = kept(edit.span), newText = edit.newText)
+                end
+                record = StoredFix(title = fix.title, edits = edits)
+                storedFixes[fix] = record
             end
-            out[index] = StoredFix(title = fix.title, edits = edits)
+            out[index] = record
         end
         fixes = out
     end
@@ -359,7 +376,15 @@ export function store(value: Diagnostic, anchorsOf: function(file: string): Anch
 end
 
 --- `value` with every place counted from the start of its file.
-export function absolute(value: Stored, anchorsOf: function(file: string): Anchors?): Diagnostic
+---
+--- @param made the fixes already placed, which diagnostics that share one share here
+export function absolute(
+    value: Stored,
+    anchorsOf: function(file: string): Anchors?,
+    made: {[StoredFix]: Fix}?
+): Diagnostic
+    local placedFixes: {[StoredFix]: Fix} = made or {}
+
     local function placed(span: StoredSpan): Span
         return absoluteFrom(span, anchorsOf(span.file))
     end
@@ -376,11 +401,16 @@ export function absolute(value: Stored, anchorsOf: function(file: string): Ancho
     if value.fixes ~= nil then
         local out: {Fix} = {}
         for index, fix in ipairs(value.fixes) do
-            local edits: {Edit} = {}
-            for position, edit in ipairs(fix.edits) do
-                edits[position] = Edit(span = placed(edit.span), newText = edit.newText)
+            local record = placedFixes[fix]
+            if record == nil then
+                local edits: {Edit} = {}
+                for position, edit in ipairs(fix.edits) do
+                    edits[position] = Edit(span = placed(edit.span), newText = edit.newText)
+                end
+                record = Fix(title = fix.title, edits = edits)
+                placedFixes[fix] = record
             end
-            out[index] = Fix(title = fix.title, edits = edits)
+            out[index] = record
         end
         fixes = out
     end
@@ -403,8 +433,9 @@ end
 export function gathered(values: {Stored}, anchorsOf: function(file: string): Anchors?): {Diagnostic}
     local out: {Diagnostic} = {}
     local reported: {[any]: integer} = {}
+    local made: {[StoredFix]: Fix} = {}
     for index, value in ipairs(values) do
-        local placed = absolute(value, anchorsOf)
+        local placed = absolute(value, anchorsOf, made)
         out[index] = placed
         reported[placed] = index
     end

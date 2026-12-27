@@ -130,6 +130,7 @@ conformancememorytest         | keep        | -                     | the typed 
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
 conformancescalartest         | keep        | -                     | the typed bytecode contract's scalar opcodes, a case for each declaration of the control, arithmetic, compare and convert families
 conformancesuspendtest        | keep        | -                     | the typed bytecode contract's suspension opcodes, a case for each declaration of their family and the frames they suspend
+conformancevaluetest          | keep        | -                     | the typed bytecode contract's opcodes on tagged values: constants, cells, captures, jumps, indexing and equality, with metamethods and errors
 conformancevectortest         | keep        | -                     | the typed bytecode contract's vector opcodes, a case for each declaration of the vector families at each vector type
 conststrtest                  | keep        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | keep        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure
