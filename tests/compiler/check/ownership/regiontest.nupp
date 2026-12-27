@@ -37,7 +37,7 @@ end
 
 local function accepts(source: string): any
     local result, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].code .. " " .. diagnostics[1].msg or "check")
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].code .. " " .. diagnostics[1].message or "check")
 
     return result
 end
@@ -45,9 +45,9 @@ end
 -- Holds the only error of `source` to `code` and to a message that has `text` in it.
 local function refuses(source: string, code: string, text: string): nil
     local _, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 1, diagnostics[2] and diagnostics[2].msg or "one error")
+    testAssert.eq(#diagnostics, 1, diagnostics[2] and diagnostics[2].message or "one error")
     testAssert.eq(diagnostics[1].code, code)
-    assert(string.find(diagnostics[1].msg, text, 1, true), diagnostics[1].msg)
+    assert(string.find(diagnostics[1].message, text, 1, true), diagnostics[1].message)
 end
 
 function M.aRegionHoldsItsRootUntilItIsDropped(): nil
