@@ -663,4 +663,38 @@ function M.callsBetweenTheProgramsFunctionsAnswer(): nil
     )
 end
 
+const GUARDED: string = [[
+local function graded(n: integer, strict: boolean): string
+    return switch n do
+        case 1 where strict -> "strict"
+        case 1, 2 -> "low"
+        else -> "high"
+    end
+end
+local function find(n: integer): integer?
+    if n > 2 then
+        return n * 10
+    end
+
+    return nil
+end
+local function lookup(n: integer): string
+    if near = find(n) then
+        return "at " .. tostring(near)
+    elseif far = find(n + 2) then
+        return "past " .. tostring(far)
+    end
+
+    return "absent"
+end
+return {graded(1, true), graded(1, false), graded(3, true), lookup(5), lookup(1), lookup(0)}
+]]
+
+-- A guard that fails goes on to the next arm, and a clause that binds a name
+-- gives it to its block.
+function M.guardsAndBindingClausesAnswerAsAtRunTime(): nil
+    local answers = program.run(checked(GUARDED, "foldguarded"), "foldguarded")
+    testAssert.eq(table.concat(answers, ","), "strict,low,high,at 50,past 30,absent")
+end
+
 return M
