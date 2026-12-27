@@ -8,9 +8,6 @@ local admittedCode = require("nupp.runtime.coderecipe")
 local storagecalls = require("nupp.runtime.storagecalls")
 local lanes = require("nupp.runtime.workerlanes")
 local raw = require("nupp.runtime.rawcoroutine")
--- A coroutine restored may call functions of `coroutine.wrap`, which the core
--- knows once this has loaded, whatever else the program restoring it uses.
-local _constructors = require("nupp.runtime.coroutineconstructors")
 local libraries = require("nupp.runtime.libraryvalues")
 local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
@@ -19,6 +16,9 @@ local streams = require("nupp.runtime.luastreams")
 -- process restoring a checkpoint has to bind what the one that saved it did.
 local files = require("nupp.runtime.luaio")
 local _os = require("nupp.runtime.luaos")
+-- This one replaces `coroutine.create` and `coroutine.wrap`, and the core knows the
+-- functions `wrap` makes once it has loaded.
+local _coroutine = require("nupp.runtime.luacoroutine")
 local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
 local metatable = require("nupp.internal.metatable")

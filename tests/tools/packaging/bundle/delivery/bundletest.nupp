@@ -717,6 +717,13 @@ local clock = require("nupp.vm.clock")
 local identity = require("nupp.internal.identity")
 
 local function player(name: string): string
+    -- The library's functions, and a coroutine one made, live across the capture.
+    local wrap: any, create: any = coroutine.wrap, coroutine.create
+    local running: any = wrap(function(): integer
+        coroutine.yield(1)
+        return 2
+    end)
+    assert(running() == 1)
     local mine = identity.Identity(name = name, made = "first")
     math.randomseed(7)
     local before = math.random(1000000)
@@ -725,6 +732,16 @@ local function player(name: string): string
         n = n + ((i % 5) as integer)
     end
     assert(n == 32000)
+    assert(running() == 2)
+    assert(wrap == coroutine.wrap and create == coroutine.create, "the game's functions are the library's")
+    local after: any = wrap(function(): integer
+        return 3
+    end)
+    assert(after() == 3)
+    local ok, made = coroutine.resume(create(function(): integer
+        return 4
+    end))
+    assert(ok and made == 4)
     return mine.made .. " " .. before .. " " .. math.random(1000000) .. " " .. math.random(1000000)
 end
 
