@@ -594,7 +594,7 @@ export function linksWith(op: string, provider: string, consumer: string): nil
     for index, text in ipairs({provider, consumer}) do
         sources[index] = {name = ({"conformance.provider", "conformance.consumer"})[index], text = text}
     end
-    local checked = carried("helpers.checkedprogram")(sources)
+    local checked = carried("tests.helpers.checkedprogram")(sources)
     local executable = carried("nupp.compiler.vm.coregraphexecutable")
     local profile = carried("nupp.compiler.pe.route").profile()
     executable.useTyped(true)
