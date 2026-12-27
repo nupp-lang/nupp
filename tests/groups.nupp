@@ -953,6 +953,7 @@ local processes = {
         serdecontracttest = "exit codes",
         worktreetest = "exit codes",
         clidoctest = "stdout and stderr",
+        debugprogramtest = "stdout and stderr",
         duplicateclitest = "stdout and stderr",
         jsonschematest = "stdout and stderr",
         lsptest = "stdout and stderr",
