@@ -31,16 +31,18 @@ const SAME: {
 -- Today's jumps, and what each is forward.
 const FORWARD: {[string]: string} = {Jmp = "JMP", JmpIf = "JT.V", JmpIfNot = "JF.V"}
 
---- The constants of a graph that only its instructions' typed forms read: the
---- string each value that names a field holds, and the values that are nil.
+--- The constants of a graph that only its instructions' typed forms read: the string
+--- each value that names a field holds, and the values that are nil. `numbers` are the
+--- values that are integer constants, folded or not.
 export record Folded
     keys: {[integer]: string}
     nils: {[integer]: boolean}
+    numbers: {[integer]: boolean}
 end
 
 --- A graph with no constant folded.
 export function none(): Folded
-    return Folded(keys = {}, nils = {})
+    return Folded(keys = {}, nils = {}, numbers = {})
 end
 
 -- Whether operation `at` of block `block` reads or writes `array`.
@@ -67,6 +69,8 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
                 local constant = g.constants[(block.args[at][1] as integer) + 1]
                 if constant ~= nil and constant.kind == "str" then
                     found.keys[value as integer] = constant.value as string
+                elseif constant ~= nil and constant.kind == "int64" then
+                    found.numbers[value as integer] = true
                 end
             end
         end

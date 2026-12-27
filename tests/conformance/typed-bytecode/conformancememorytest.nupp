@@ -9,7 +9,9 @@
 local conformance = require("tests.helpers.conformance")
 local test = require("assert")
 
-local INTERPRETER = {pending = "core-interpreter"}
+-- Spans come with the new edition's `Array<T>`. A list is a table, and has the
+-- instructions of its own below.
+local SPANS = {pending = "editions-and-migration"}
 
 -- A record a callee borrows and never keeps: its identity is needed, its
 -- lifetime the frame's.
@@ -361,7 +363,7 @@ conformance.case(
         conformance.lowersTo("SPANLEN", SUM, 10)
         conformance.lowersTo("SPANGET.I64.CITED", SUM, 10)
     end,
-    INTERPRETER
+    SPANS
 )
 
 conformance.case(
@@ -379,7 +381,7 @@ return at({1, 2, 3}, 4)
             "out of bounds"
         )
     end,
-    INTERPRETER
+    SPANS
 )
 
 conformance.case(
@@ -398,7 +400,7 @@ return put({1.0, 2.0}, 2, 3.5)
             3.5
         )
     end,
-    INTERPRETER
+    SPANS
 )
 
 conformance.case(
@@ -419,8 +421,190 @@ return fill({"a", "b"})
             "x"
         )
     end,
-    INTERPRETER
+    SPANS
 )
+
+-- Runs `source` with today's instructions and as typed code, where opcode `op` must be
+-- written, and answers what both give.
+local function agrees(op: string, source: string): any
+    local plain = conformance.run(source)
+    conformance.lowersTo(op, source, plain)
+
+    return plain
+end
+
+conformance.case("typed-bytecode#typed-opcodes", "LISTLEN and LISTGET.I64 sum a list of integers", function(): nil
+    conformance.lowersTo("LISTLEN", SUM, 10)
+    conformance.lowersTo("LISTGET.I64", SUM, 10)
+end)
+
+conformance.case("typed-bytecode#typed-opcodes", "LISTGET.F64 and LISTSET.F64 scale a list of floats in place", function(): nil
+    local source = [[
+local function scale(values: {float64}, by: float64): float64
+    local sum = 0.0
+    for i = 1, #values do
+        values[i] = values[i] * by
+        sum = sum + values[i]
+    end
+    return sum
+end
+return scale({1.0, 2.5, -4.0}, 0.5)
+]]
+    test.eq(agrees("LISTGET.F64", source), -0.25)
+    test.eq(agrees("LISTSET.F64", source), -0.25)
+end)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "an index past a list's end is nil, which arithmetic refuses as today",
+    function(): nil
+        local source = [[
+local function at(values: {int64}, index: int64): int64
+    return values[index] + 1
+end
+return at({1, 2, 3}, %d)
+]]
+        test.eq(agrees("LISTGET.I64", source:format(3)), 4)
+        for _, index in ipairs({0, 4, -1}) do
+            conformance.trapsIn("LISTGET.I64", source:format(index), "attempt to perform arithmetic on a nil value")
+        end
+    end
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "LISTGET.V and LISTSET.V read and write a list of values", function(): nil
+    local source = [[
+local function reversed(names: {string}): string
+    local last = #names
+    for i = 1, last // 2 do
+        local first = names[i]
+        names[i] = names[last + 1 - i]
+        names[last + 1 - i] = first
+    end
+    return table.concat(names, " ")
+end
+return reversed({"a", "b", "c", "d", "e"})
+]]
+    test.eq(agrees("LISTGET.V", source), "e d c b a")
+    test.eq(agrees("LISTSET.V", source), "e d c b a")
+    -- The row a list of lists answers takes the list's own slot.
+    test.eq(
+        agrees(
+            "LISTGET.V",
+            [[
+local function corner(grid: {{int64}}, x: int64, y: int64): int64
+    local row = grid[y]
+    return row[x] + grid[x][y]
+end
+return corner({{1, 2}, {30, 40}}, 1, 2)
+]]
+        ),
+        32
+    )
+end)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "LISTSET.I64 appends to a list that grows during the loop over it",
+    function(): nil
+        local source = [[
+local function grown(values: {int64}, count: int64): int64
+    local at: int64 = 1
+    while at <= #values do
+        if #values < count then
+            values[#values + 1] = values[at] % 1000 + 3
+        end
+        at = at + 1
+    end
+    local sum: int64 = 0
+    for i = 1, #values do
+        sum = (sum * 7 + values[i]) % 1000003
+    end
+    return sum * 10000 + #values
+end
+return grown({1, 2}, 500)
+]]
+        test.eq(agrees("LISTSET.I64", source) % 10000, 500)
+        test.eq(agrees("LISTGET.I64", source) % 10000, 500)
+    end
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "a list whose elements are kept another way reads and writes as today",
+    function(): nil
+        -- What plain code did to the list its type does not say: a string among the
+        -- integers, a hole, a metatable on either side of an access, and no list at
+        -- all.
+        local source = [[
+local function read(values: {int64}, index: int64): int64
+    return values[index] + 0
+end
+local function write(values: {int64}, index: int64, value: int64): nil
+    values[index] = value + 0
+end
+local function length(values: {int64}): int64
+    return #values + 0
+end
+local out: {string} = {}
+local function note(body: function(): any): nil
+    local ok, answer = pcall(body)
+    out[#out + 1] = tostring(ok) .. ":" .. (tostring(answer):gsub("^.-:%d+: ", ""))
+end
+local loose: any = {1, 2, 3} as {int64}
+loose[2] = "two"
+note(function(): any return read(loose, 1) end)
+note(function(): any return read(loose, 2) end)
+write(loose, 2, 20)
+note(function(): any return read(loose, 2) end)
+local holed: any = {1, 2, 3} as {int64}
+holed[2] = nil
+note(function(): any return read(holed, 2) end)
+note(function(): any return read(holed, 3) end)
+write(holed, 9, 90)
+note(function(): any return read(holed, 9) end)
+local wide: {int64} = {1 << 62, math.mininteger}
+note(function(): any return read(wide, 1) end)
+note(function(): any return read(wide, 2) end)
+note(function(): any return read("none" as any, 1) end)
+note(function(): any return read(nil as any, 1) end)
+note(function(): any return write(nil as any, 1, 1) end)
+note(function(): any return length(7 as any) end)
+local frozen: {int64} = table.freeze({5, 6} as {int64})
+note(function(): any return write(frozen, 1, 1) end)
+note(function(): any return read(frozen, 1) end)
+note(function(): any return length(frozen) end)
+return table.concat(out, "\n")
+]]
+        for _, op in ipairs({"LISTGET.I64", "LISTSET.I64", "LISTLEN"}) do
+            agrees(op, source)
+        end
+    end
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "what LISTSET.V stores in an old list outlives a collection", function(): nil
+    local source = [[
+local function fill(names: {string}, round: int64): nil
+    for i = 1, #names do
+        names[i] = "name " .. tostring(round * 1000 + i)
+    end
+end
+local names: {string} = {}
+for i = 1, 200 do
+    names[i] = "first " .. tostring(i)
+end
+collectgarbage("collect")
+collectgarbage("collect")
+for round = 1, 20 do
+    fill(names, round)
+    for _ = 1, 50 do
+        collectgarbage("step")
+    end
+end
+collectgarbage("collect")
+return names[1] .. ", " .. names[200]
+]]
+    test.eq(agrees("LISTSET.V", source), "name 20001, name 20200")
+end)
 
 conformance.case(
     "placement-and-collector#storage-classes",

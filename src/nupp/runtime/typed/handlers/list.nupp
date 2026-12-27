@@ -1,0 +1,247 @@
+--[[
+The elements and the length of a list, a table whose keys count from one
+(nupp.runtime.core.coretables), with an index and an element that stay in their typed
+slots.
+
+Each does the plain case and jumps past the instructions after it, which are today's for
+the same access: the index boxed, `GETIDX.V` or `SETIDX.V`, and the element unboxed. What
+is no plain case runs those: a table with a metatable, an index outside the list, a list
+whose elements are kept another way than its type says, and one that must grow. So none
+of these raises, allocates or calls, and what an access means is said once, in
+nupp.runtime.core.guestindex.
+
+A list of `int64` or `float64` packs its elements, and `.I64` and `.F64` read and write
+them there. `.V` is for a list of values. One that doesn't jump still defines `a`, with
+something a slot of its class may hold, so what follows may count on it either way.
+
+| Opcode | Operands |
+| --- | --- |
+| `LISTLEN` | `a` defined as the length of the list in slot `b`, then a jump by `d` |
+| `LISTGET.T` | `a` defined from element `c` of the list in slot `b`, then a jump by `d` |
+| `LISTSET.T` | element `b` of the list in slot `a` set to slot `c`, then a jump by `d` |
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const corestorage = require("nupp.runtime.core.corestorage")
+const guestindex = require("nupp.runtime.core.guestindex")
+local {fieldA, fieldB, fieldC, fieldD, nextInstruction, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
+local {
+    LIST_ELEMENTS,
+    LIST_LENGTH,
+    LIST_PACKED,
+    PACKED_BYTES,
+    PACKED_ELEMENTS,
+    isTable,
+    listBefore,
+    listForm,
+    listOffset,
+    objectAt
+} = require("nupp.runtime.typed.handlers.objects")
+
+--- Integer slot `a` holding the length of the list in value slot `b`.
+export const LISTLEN = declare.family({
+    name = "LISTLEN",
+    operands = {a = "out i", b = "v", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+--- Typed slot `a` holding element `c` of the list in value slot `b`.
+export const LISTGET = declare.family({
+    name = "LISTGET",
+    types = {"I64", "F64", "V"},
+    operands = {a = "out t", b = "v", c = "i", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+--- Element `b` of the list in value slot `a` set to typed slot `c`.
+export const LISTSET = declare.family({
+    name = "LISTSET",
+    types = {"I64", "F64", "V"},
+    operands = {a = "v", b = "i", c = "t", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+export function listlen(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local length = guestindex.count(slots.readValue(frame, regs, fieldB(pc)))
+    if length ~= guestindex.MISSING then
+        slots.writeIntegerBits(frame, ints, fieldA(pc), length)
+
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), 0ULL)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function listgetI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local list = slots.readValue(frame, regs, fieldB(pc))
+    local index = slots.readInteger(frame, ints, fieldC(pc))
+    if list & values.TAG_MASK == values.TAG_OBJ then
+        local object = objectAt(list)
+        if native.both(isTable(object), listForm(object) == corestorage.INT64) then
+            local packed = native.loadPointer(object, LIST_PACKED)
+            if listBefore(index) < native.load64(packed, PACKED_BYTES) // 8ULL then
+                local elements = native.loadPointer(packed, PACKED_ELEMENTS)
+                slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(elements, listOffset(listBefore(index))))
+
+                return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+            end
+        end
+    end
+    -- The index, which the instructions after this one still read where `a` is its
+    -- slot.
+    slots.writeIntegerBits(frame, ints, fieldA(pc), native.word(index))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function listgetF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local list = slots.readValue(frame, regs, fieldB(pc))
+    local index = slots.readInteger(frame, ints, fieldC(pc))
+    if list & values.TAG_MASK == values.TAG_OBJ then
+        local object = objectAt(list)
+        if native.both(isTable(object), listForm(object) == corestorage.FLOAT64) then
+            local packed = native.loadPointer(object, LIST_PACKED)
+            if listBefore(index) < native.load64(packed, PACKED_BYTES) // 8ULL then
+                local elements = native.loadPointer(packed, PACKED_ELEMENTS)
+                slots.writeFloat(
+                    frame,
+                    floats,
+                    fieldA(pc),
+                    native.fromBits(native.load64(elements, listOffset(listBefore(index))))
+                )
+
+                return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+            end
+        end
+    end
+    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(0ULL))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function listgetV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local list = slots.readValue(frame, regs, fieldB(pc))
+    local index = slots.readInteger(frame, ints, fieldC(pc))
+    if list & values.TAG_MASK == values.TAG_OBJ then
+        local object = objectAt(list)
+        if native.both(isTable(object), listForm(object) == 0ULL) then
+            if listBefore(index) < native.load64(object, LIST_LENGTH) then
+                local value = native.load64(native.loadPointer(object, LIST_ELEMENTS), listOffset(listBefore(index)))
+                if value ~= values.NIL then
+                    slots.writeValue(frame, regs, fieldA(pc), value)
+
+                    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+                end
+            end
+        end
+    end
+    -- The list, which the instructions after this one still read where `a` is its slot.
+    slots.writeValue(frame, regs, fieldA(pc), list)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function listsetI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if guestindex.storeWord(
+        ctx,
+        slots.readValue(frame, regs, fieldA(pc)),
+        corestorage.INT64,
+        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        slots.readIntegerBits(frame, ints, fieldC(pc))
+    ) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function listsetF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local bits = native.bits(slots.readFloat(frame, floats, fieldC(pc)))
+    -- Every NaN is the one NaN value, as in a value slot.
+    if bits & values.QNAN == values.QNAN then
+        bits = values.QNAN
+    end
+    if guestindex.storeWord(
+        ctx,
+        slots.readValue(frame, regs, fieldA(pc)),
+        corestorage.FLOAT64,
+        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        bits
+    ) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function listsetV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if guestindex.storeElement(
+        ctx,
+        slots.readValue(frame, regs, fieldA(pc)),
+        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        slots.readValue(frame, regs, fieldC(pc))
+    ) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
