@@ -869,6 +869,7 @@ nupp/compiler/intern
 nupp/compiler/queries
 nupp/compiler/s0
 nupp/compiler/backend
+nupp/compiler/project
 nupp/compiler/types
 nupp/test
 ]]
