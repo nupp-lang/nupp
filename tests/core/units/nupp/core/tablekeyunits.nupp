@@ -345,6 +345,110 @@ export function scans(minor: uint64): uint64
     return wrong
 end
 
+-- A key deleted and scanned, then stored again through an equal string in
+-- another object: both strings find the one live entry, not the marker the
+-- first left, and a store or a removal through either is seen through both.
+export function replaced(minor: uint64, listed: uint64): uint64
+    local wrong: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.generational = collector.GENERATIONAL
+            h.automatic = false
+            local table = tables.create(h)
+            local key = string(h, 1ULL, 80ULL)
+            local query = string(h, 1ULL, 80ULL)
+            local following = string(h, 2ULL, 80ULL)
+            local roots = arena.alloc(a, 32ULL, 8ULL)
+            if roots == nil then
+                error("table keys: no root slots")
+            end
+            native.store64(roots, 0, values.TAG_OBJ | table)
+            native.store64(roots, 8, key)
+            native.store64(roots, 16, query)
+            native.store64(roots, 24, following)
+            collector.register(h, native.address(roots), 4ULL)
+            local t = hashpart(table)
+            wrong = initialize(t, h, listed)
+            wrong = wrong + tables.set(h, table, key, values.TRUE) + tables.set(h, table, following, values.TRUE)
+            wrong = wrong + tables.set(h, table, key, values.NIL)
+            cycle(h, minor)
+            wrong = wrong + miss(resident(t, 0ULL) ~= key)
+            wrong = wrong + tables.set(h, table, query, values.TRUE)
+            wrong = wrong + miss(t.length == 3ULL and resident(t, 2ULL) == query)
+            wrong = wrong + miss(tables.get(table, key) == values.TRUE and tables.get(table, query) == values.TRUE)
+            wrong = wrong + miss(get(t, key) == values.TRUE and hashes.coregetvalue(t, key) == values.TRUE)
+            wrong = wrong + miss(hashes.coreposition(t, key) == 2ULL and hashes.coreposition(t, query) == 2ULL)
+            wrong = wrong + miss(hashes.corebucket(t, key) == hashes.tableOwnedEntryBucket(t, 2ULL))
+            wrong = wrong + miss(hashes.corenext(t, key) == MAXIMUM and hashes.corenext(t, query) == MAXIMUM)
+            wrong = wrong + tables.set(h, table, key, values.FALSE)
+            wrong = wrong + miss(t.length == 3ULL and resident(t, 0ULL) ~= key)
+            wrong = wrong + miss(tables.get(table, key) == values.FALSE and tables.get(table, query) == values.FALSE)
+            wrong = wrong + miss(tables.nextKey(table, values.NIL) == following)
+            wrong = wrong + miss(tables.nextKey(table, following) == query)
+            wrong = wrong + miss(tables.nextKey(table, query) == values.NIL)
+            wrong = wrong + miss(tables.nextKey(table, key) == values.NIL)
+            wrong = wrong + tables.set(h, table, key, values.NIL)
+            wrong = wrong + miss(tables.get(table, key) == values.NIL and tables.get(table, query) == values.NIL)
+            -- With both entries markers, a string takes its own back.
+            cycle(h, minor)
+            wrong = wrong + tables.set(h, table, key, values.TRUE)
+            wrong = wrong + miss(t.length == 3ULL and resident(t, 0ULL) == key)
+            wrong = wrong + miss(tables.get(table, key) == values.TRUE and tables.get(table, query) == values.TRUE)
+            wrong = wrong + miss(hashes.listed(t) == (listed ~= 0ULL))
+            -- Growth drops the marker and keeps the live entry.
+            wrong = wrong + hashes.coregrow(t)
+            wrong = wrong + miss(t.length == 2ULL and resident(t, 0ULL) == key)
+            wrong = wrong + tables.set(h, table, key, values.NIL)
+            cycle(h, minor)
+            wrong = wrong + tables.set(h, table, query, values.TRUE)
+            wrong = wrong + hashes.coregrow(t)
+            wrong = wrong + miss(t.length == 2ULL and resident(t, 1ULL) == query)
+            wrong = wrong + miss(tables.get(table, key) == values.TRUE and tables.get(table, query) == values.TRUE)
+            heap.destroy(h)
+        end
+    end
+
+    return wrong
+end
+
+-- The same in a set, whose count follows its members and not its markers.
+export function replacedset(minor: uint64, capacity: uint64): uint64
+    local wrong: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.generational = collector.GENERATIONAL
+            h.automatic = false
+            local table = tables.createSet(h, capacity)
+            local count = heap.tableSetCount(native.pointer(table) as heap.Header*)
+            local key = string(h, 1ULL, 80ULL)
+            local query = string(h, 1ULL, 80ULL)
+            local roots = arena.alloc(a, 24ULL, 8ULL)
+            if roots == nil then
+                error("table keys: no root slots")
+            end
+            native.store64(roots, 0, values.TAG_OBJ | table)
+            native.store64(roots, 8, key)
+            native.store64(roots, 16, query)
+            collector.register(h, native.address(roots), 3ULL)
+            local t = hashpart(table)
+            wrong = tables.set(h, table, key, values.TRUE) + tables.set(h, table, key, values.NIL)
+            cycle(h, minor)
+            wrong = wrong + tables.set(h, table, query, values.TRUE) + tables.set(h, table, key, values.TRUE)
+            wrong = wrong + miss(hashes.listed(t) == (capacity <= hashes.LISTED_ENTRIES))
+            wrong = wrong + miss(native.load64(count, 0) == 1ULL and tables.get(table, key) == values.TRUE)
+            wrong = wrong + tables.set(h, table, key, values.NIL)
+            wrong = wrong + miss(native.load64(count, 0) == 0ULL and tables.get(table, query) == values.NIL)
+            heap.destroy(h)
+        end
+    end
+
+    return wrong
+end
+
 -- Both weak clear routes must make newly NIL keys opaque before sweeping.
 -- Weak keys use a nonstring object to ensure tagging never classifies headers.
 export function weakclears(minor: uint64, mode: uint64): uint64

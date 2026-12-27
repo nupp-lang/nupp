@@ -402,7 +402,7 @@ end
 function M.theNativeAdapterRetainsLegacyAndExplicitSystemErrors(): nil
     local name = "nupp.runtime.provider.nativeprocess"
     local answer
-    local provider = loader("helpers.providerstate").instance({[name] = true}, {
+    local provider = loader("tests.helpers.providerstate").instance({[name] = true}, {
         ["nupp.vm.process"] = {
             spawn = function()
                 return table.unpack(answer, 1, answer.n)

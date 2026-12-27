@@ -2,7 +2,7 @@ local loader: any = require
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 local text: any = loader("nupp.tools.lsp.text")
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 local M = {}
 
 local BODY = "local total = value + 1\nlocal twice = total * 2\nreturn twice\n"

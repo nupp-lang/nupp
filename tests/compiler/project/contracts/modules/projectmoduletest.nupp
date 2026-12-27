@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local compilerEnv: any = fixture.compilerEnv
 local tempProject: any = fixture.tempProject
@@ -246,12 +246,9 @@ function M.moduleSourceCheckFailuresReleaseTheirPendingEntry(): nil
         not replaced and env.loaded.sample == completed and env.loadedPaths[path] == completed,
         "a thrown replacement restores the completed record it temporarily owned"
     )
-    local _, broken = compilerEnv.checkModuleSource(
-        env,
-        path,
-        "export const value: integer = \"bad\"\n",
-        {moduleName = "sample"}
-    )
+    local _, broken = compilerEnv.checkModuleSource(env, path, "export const value: integer = \"bad\"\n", {
+        moduleName = "sample"
+    })
     assert(#broken > 0 and not env.loaded.sample.inProgress, "diagnostic failures complete their module record")
     local _, recovered = compilerEnv.checkModuleSource(env, path, source, {moduleName = "sample"})
     testAssert.eq(#recovered, 0, "corrected source can replace the failed check")

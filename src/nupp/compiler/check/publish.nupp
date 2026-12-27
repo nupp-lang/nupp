@@ -91,7 +91,8 @@ export function noteAlias(c: state.Checker, stat: any): nil
     end
 end
 
--- Reports an export that gives `module.member` a second name.
+-- Reports an export that gives `module.member` a second name, or that publishes an
+-- internal module's declaration without `export module.{member}`.
 local function second(c: state.Checker, at: any, name: string, module: string, member: string?): nil
     local here = c.result.moduleName or c.result.declaredModuleName
     if not here or not isPublic(c, here) then
@@ -106,18 +107,17 @@ local function second(c: state.Checker, at: any, name: string, module: string, m
         return
     end
     local theirs = module .. "." .. member
+    local problem = ("`%s` publishes `%s` without the export form"):format(mine, theirs)
     local help = nil
     if isPublic(c, module) then
+        problem = ("`%s` would be a second name for `%s`"):format(mine, theirs)
         help = ("callers use `%s`; delete this export"):format(theirs)
     elseif member == name then
         help = ("write `export %s.{%s}` to publish it"):format(module, name)
     else
         help = ("rename it to `%s` in `%s`, then write `export %s.{%s}`"):format(name, module, module, name)
     end
-    c.diag("NUPP2168", at, ("`%s` would be a second name for `%s`"):format(mine, theirs), nil, {
-        help = help,
-        severity = c.edition == 2 and "error" or "warning"
-    })
+    c.diag("NUPP2168", at, problem, nil, {help = help, severity = c.edition == 2 and "error" or "warning"})
 end
 
 --- Reports an `export const` that only names another module's declaration.

@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local hash: any = fixture.hash
@@ -11,9 +11,9 @@ local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 local libraryName: any = fixture.libraryName
 local staticLibraryName: any = fixture.staticLibraryName
-local answerFrom: any = loader("helpers.projectanswer").answerFrom
+local answerFrom: any = loader("tests.helpers.projectanswer").answerFrom
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
 
 local M = {}

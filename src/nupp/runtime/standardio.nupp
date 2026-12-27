@@ -49,6 +49,7 @@ errors.
 --- @namespace io
 
 local source1 = require("nupp.io")
+
 const {type Path as PathType} = require("io.internal.pathtypes")
 local uriTypes = require("io.internal.uritypes")
 local metatable = require("nupp.internal.metatable")

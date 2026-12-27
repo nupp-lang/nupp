@@ -383,7 +383,7 @@ function composer.compose(platform, full, core, surfaces)
     return entries
 end
 
--- Whether suite `name` is one of the entries of a `tests/groups.lua` group:
+-- Whether suite `name` is one of the entries of a `tests/groups.nupp` group:
 -- a name, or a `*` glob over names.
 local function inGroup(entries, name)
     for _, entry in ipairs(entries or {}) do

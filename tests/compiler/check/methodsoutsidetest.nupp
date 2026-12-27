@@ -7,12 +7,12 @@ local test = require("assert")
 local shelved = require("tests.helpers.shelved")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local header: any = loader("nupp.compiler.project.header")
 
-local env: any = envMod.new(loader("helpers.paths").tests .. "/..")
+local env: any = envMod.new(loader("tests.helpers.paths").tests .. "/..")
 local M = {}
 
 -- Types that take the defaults of an interface in another module.

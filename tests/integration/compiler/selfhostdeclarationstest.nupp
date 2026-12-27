@@ -6,9 +6,9 @@
 local testAssert = require("assert")
 local loader: any = require
 local {parse, diagsOf} = require("tests.helpers.selfhostcheck")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 local M = {}
 

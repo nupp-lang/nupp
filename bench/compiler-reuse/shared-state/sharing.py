@@ -159,7 +159,7 @@ def compiler_identity(work):
     """The identity a client names at initialize, worked out once."""
     script = here / "runs" / "identity.lua"
     script.write_text(
-        'local shared = dofile(os.getenv("SCS_CHECKOUT") .. "/tests/helpers/sharedserver.lua")\n'
+        'local shared = dofile(os.getenv("SCS_CHECKOUT") .. "/tests/helpers/sharedserver.nupp")\n'
         "io.write(shared.compilerIdentity())\n"
     )
     value, stdout = timed([nupp, "run", str(script)], root(work), {"SCS_CHECKOUT": str(checkout)})

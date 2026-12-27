@@ -6,7 +6,7 @@ local program: any = loader("nupp.compiler.vm.programgraph")
 local route: any = loader("nupp.compiler.pe.route")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local contracts: any = loader("nupp.compiler.vm.coregraphcontracts")
-local recordfactory: any = loader("helpers.recordfactory")
+local recordfactory: any = loader("tests.helpers.recordfactory")
 local M = {}
 
 local function refuses(f: any, text: any)

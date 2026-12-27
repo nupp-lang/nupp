@@ -1,7 +1,7 @@
 -- The public comptime forwarding recipe, end to end: the consumer checks and
 -- runs, a local provider runs, and each malformed provider is refused.
 local loader: any = require
-local fixture: any = loader("helpers.deriveprovider")
+local fixture: any = loader("tests.helpers.deriveprovider")
 local M = {}
 
 function M.runsThePublicComptimeForwardingRecipeEndToEnd(): nil

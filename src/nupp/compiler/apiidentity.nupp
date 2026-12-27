@@ -137,6 +137,12 @@ export function sourceExpression(c: any, node: any): string?
         return node.qualifiedModule .. (#members > 0 and "." .. table.concat(members, ".") or "")
     end
     if node.kind == "name" and node.token then
+        -- A pass that runs once the scopes have closed still asks about a parameter or
+        -- a local. Its spelling alone would find a public root of the same name, and
+        -- load the module that root names.
+        if definition and definition.lexical and c.lookupEntry(node.token.text) == nil then
+            return definition.requiredModule
+        end
         return sourcePath(c, node.token.text)
     elseif node.kind == "dotIndex" and node.name then
         local base = sourceExpression(c, node.obj)

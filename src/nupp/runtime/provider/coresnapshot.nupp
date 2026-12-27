@@ -12,10 +12,17 @@ local _constructors = require("nupp.runtime.coroutineconstructors")
 local libraries = require("nupp.runtime.libraryvalues")
 local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
+-- Loaded with this module. A game that reached one first would load it inside
+-- its own coroutine, and a checkpoint could then find it half made; and a
+-- process restoring a checkpoint has to bind what the one that saved it did.
+local files = require("nupp.runtime.luaio")
+local _os = require("nupp.runtime.luaos")
 local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
 local metatable = require("nupp.internal.metatable")
 local encoder = require("nupp.runtime.provider.checkpointencoder")
+local coveredvalues = require("nupp.runtime.provider.corecovered")
+local layouts = require("nupp.runtime.provider.corelayouts")
 local tracked = metatable.weak("k") as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -50,7 +57,9 @@ local callables: codec.CallableBindings = {
 -- instead of copying them, so a restored game has one scheduler: `bindings`
 -- names each bound object, `objects` finds it by name. The state those modules
 -- keep for the game travels in its threads' checkpoints under RUNTIME_STATE:
--- each coroutine's scopes and handler, and with the `root` the ready queue.
+-- each coroutine's scopes and handler, and with the `root` the ready queue, the
+-- timers and the default files the game chose. The library functions a frame stopped in
+-- are bound the same way, and the standard files by name.
 -- `restored` collects the threads a load filled to hand it back,
 -- `channels` the channels it made again and `tasks` the live worker tasks
 -- it starts once those channels are made.
@@ -59,6 +68,7 @@ local type Checkpointing = {
     bindings: {[any]: string},
     objects: {[string]: any},
     checked: boolean,
+    timers: boolean?,
     restored: {{any}},
     channels: channels.Rebuilt,
     tasks: {any},
@@ -77,18 +87,28 @@ local threadBindings: codec.ThreadBindings = {
         end
         local scheduler = require("nupp.runtime.scheduler")
         local scopes = scheduler.threadScopes(value)
+        local root = value == active.root
+        -- The timers are the game's when its own thread runs tasks. Otherwise
+        -- they may belong to tasks outside the graph.
+        local timers = root and (scopes ~= nil or scheduler.istask(value)) and scheduler.captureTimers() or nil
+        if timers ~= nil then
+            active.timers = true
+        end
         if not active.checked and (scopes ~= nil or scheduler.istask(value)) then
             -- What would wake a task outside the graph cannot travel with it.
             active.checked = true
-            local problem = scheduler.captureProblem()
+            local problem = scheduler.captureProblem(active.timers == true)
             if problem ~= nil then
                 error("snapshot: the game's tasks cannot be captured: " .. problem, 0)
             end
         end
         local installation = require("nupp.suspension.internal.provider").installedOn(value)
-        local queue = value == active.root and scheduler.captureQueue() or nil
-        if scopes ~= nil or installation ~= nil or queue ~= nil then
-            state[RUNTIME_STATE] = {scopes = scopes, installed = installation, queue = queue}
+        local queue = root and scheduler.captureQueue() or nil
+        local defaults = root and files.captureDefaults() or nil
+        if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil then
+            state[
+                RUNTIME_STATE
+            ] = {scopes = scopes, installed = installation, queue = queue, timers = timers, defaults = defaults}
         end
 
         return state
@@ -285,7 +305,19 @@ local function runHook(name: string, hook: any, value: any): any
     return result
 end
 
-local CHECKPOINT_RECORD_PREFIX = "declaration:"
+const DECLARATION_PREFIX = "declaration:"
+
+-- Whether another record of this program has the name of `owner`'s.
+local function nameShared(shapes: {[any]: any}, owner: any): boolean
+    local name = shapes[owner].name
+    for other, shape in pairs(shapes) do
+        if other ~= owner and shape.name == name then
+            return true
+        end
+    end
+
+    return false
+end
 
 -- The native walk's check of a field of `tag` (checkpointencoder), or nil
 -- for one only the guest's check makes.
@@ -309,7 +341,13 @@ local function nativeCheck(tag: string, target: any): any
     return nil
 end
 
-local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolean?): any
+-- `stage` is told each value a restore policy prepared, with its `discard`.
+local function recordCodec(
+    policies: any,
+    isolated: boolean?,
+    checkpoint: boolean?,
+    stage: (function(any, any): nil)?
+): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
     local schemas: {[any]: codec.RecordSchema} = {}
@@ -321,17 +359,17 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
             return policy.name
         end
         local shape = shapes[owner]
-        if checkpoint and shape.key ~= nil then
-            return CHECKPOINT_RECORD_PREFIX .. shape.key
+        if shape.key ~= nil and (checkpoint or nameShared(shapes, owner)) then
+            return DECLARATION_PREFIX .. shape.key
         end
 
         return shape.name
     end
 
     local function ownerNamed(name: string): any
-        if checkpoint and name:sub(1, #CHECKPOINT_RECORD_PREFIX) == CHECKPOINT_RECORD_PREFIX then
+        if name:sub(1, #DECLARATION_PREFIX) == DECLARATION_PREFIX then
             local found: any = nil
-            local key = name:sub(#CHECKPOINT_RECORD_PREFIX + 1)
+            local key = name:sub(#DECLARATION_PREFIX + 1)
             for owner, shape in pairs(shapes) do
                 if shape.key == key then
                     assert(found == nil, "snapshot: ambiguous record declaration " .. key)
@@ -392,7 +430,7 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
             then
                 local matches = target ~= nil and type(slot) == "table" and metatable.get(slot) == target
                     or target == nil and type(slot) == primitive[tag]
-                assert(matches, "snapshot: invalid typed field " .. schema.name .. "." .. field)
+                assert(matches, "snapshot: invalid typed field " .. shapes[owner].name .. "." .. field)
             end
         end
     end
@@ -448,12 +486,28 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
             return fields
         end,
         bindRecord = function(saved: codec.RecordSchema): codec.RecordBinding
+            local covered = coveredvalues.binding(saved, runHook, stage)
+            if covered ~= nil then
+                return covered as codec.RecordBinding
+            end
+            local layout = layouts.binding(saved)
+            if layout ~= nil then
+                return layout as codec.RecordBinding
+            end
             local owner = assert(ownerNamed(saved.name), "snapshot: unknown shape " .. saved.name)
             local schema = schemaFor(owner)
             local problem = "snapshot: shape schema changed: " .. saved.name
             assert(#schema.fields == #saved.fields, problem)
             for index, field in ipairs(schema.fields) do
-                assert(saved.fields[index] == field and saved.types[index] == schema.types[index], problem)
+                assert(saved.fields[index] == field, problem)
+                local tag, target = saved.types[index], targets[owner][index]
+                -- A record is named by its declaration only where its name is
+                -- shared, which the save and this program may differ in.
+                assert(
+                    tag == schema.types[index]
+                    or target ~= nil and tag:sub(1, 4) == "rec:" and ownerNamed(tag:sub(5)) == target,
+                    problem
+                )
             end
             local policy = byOwner[owner]
 
@@ -470,43 +524,73 @@ end
 
 local type ResourceDescriptors = {[any]: string}
 
--- Loaded closures can capture the default environment and the original
--- builtin functions used by guarded calls. The scratch instance has its own
--- copies, with no application globals written into them.
-local AMBIENT = "nupp.scratch.environment"
+-- A closure of a chunk loaded from source captures the default environment and
+-- the original library functions its guarded calls use, and any closure may hold
+-- a library's table. They belong to the running program, down to its standard
+-- streams, so a graph that can hold code names them and is given the restoring
+-- program's own. Nothing a program wrote into them travels, whichever way its
+-- code reaches them.
+const ENVIRONMENT = "nupp.environment"
 
-local function captureScratchBinding(object: any): (string?, string?)
-    if object == libraries.functions._G then
-        return AMBIENT, "globals"
-    elseif object == libraries.originals then
-        return AMBIENT, "originals"
-    elseif object == libraries.functions._G.require then
-        return AMBIENT, "require"
-    elseif object == libraries.originals["require"] then
-        return AMBIENT, "originalRequire"
+-- The environment's objects by name. A program can replace a global, so they
+-- are read again for each save and load.
+local function environmentObjects(): {[string]: any}
+    local globals = libraries.functions._G
+    local objects: {
+        [string]: any
+    } = {
+        globals = globals,
+        originals = libraries.originals,
+        namespace = globals.nupp,
+        require = globals.require,
+        originalRequire = libraries.originals["require"]
+    }
+    for name, value in pairs(libraries.functions) do
+        if type(value) == "table" and value ~= globals then
+            objects["library " .. name] = value
+        end
     end
 
-    return nil, nil
+    return objects
 end
 
-local function bindScratchResource(kind: string, descriptor: string): any
-    if kind ~= AMBIENT then
+-- The name of each. One object can have two names when nothing replaced it;
+-- the lesser one is kept, so a save writes the same bytes each time.
+local function environmentNames(): {[any]: string}
+    local names: {[any]: string} = {}
+    for name, object in pairs(environmentObjects()) do
+        local known = names[object]
+        if known == nil or name < known then
+            names[object] = name
+        end
+    end
+
+    return names
+end
+
+local function environmentCapture(): function(any): (string?, string?)
+    local names = environmentNames()
+
+    return function(object: any): (string?, string?)
+        local name = names[object]
+        if name == nil then
+            return nil, nil
+        end
+
+        return ENVIRONMENT, name
+    end
+end
+
+local function bindEnvironment(kind: string, descriptor: string): any
+    if kind ~= ENVIRONMENT then
         return nil
     end
-    if descriptor == "globals" then
-        return libraries.functions._G
-    elseif descriptor == "originals" then
-        return libraries.originals
+    local object = environmentObjects()[descriptor]
+    if object == nil then
+        error("snapshot: this program has no " .. descriptor, 0)
     end
-    local loader: any = nil
-    if descriptor == "require" then
-        loader = libraries.functions._G.require
-    elseif descriptor == "originalRequire" then
-        loader = libraries.originals["require"]
-    end
-    assert(type(loader) == "function", "snapshot: invalid or missing scratch loader")
 
-    return loader
+    return object
 end
 
 const STREAM_BINDING = "nupp.checkpoint.stream"
@@ -655,7 +739,9 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
             end
         end
     end
-    for _, module in ipairs({scheduler as any, provider as any, workers as any}) do
+    -- A game stopped inside a library function holds that function and what it
+    -- captures, down to the standard files.
+    for _, module in ipairs({scheduler as any, provider as any, workers as any, libraries.originals}) do
         for _, item in next, module do
             visit(item, 1)
         end
@@ -705,6 +791,21 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
         if bestId >= 0 then
             local name = cellName(bestId, bestSlot)
             bindings[cell], objects[name] = name, cell
+        end
+    end
+    for object, name in pairs(scheduler.snapshotTables()) do
+        bindings[object], objects[name] = name, object
+    end
+    for name, handle in pairs(files.standard) do
+        bindings[handle], objects[name] = name, handle
+    end
+    -- Every name is known here, whichever of an object's two a save wrote.
+    for name, object in pairs(environmentObjects()) do
+        objects[name] = object
+    end
+    for object, name in pairs(environmentNames()) do
+        if bindings[object] == nil then
+            bindings[object] = name
         end
     end
 
@@ -779,7 +880,7 @@ local function encodeCheckpoint(value: any, graphOptions: codec.Options, record:
     local bytes = encoder.encode(value, graphOptions, {
         bound = active.bindings,
         boundKind = RUNTIME_BINDING,
-        asks = {tracked, endpoints, states},
+        asks = {tracked, endpoints, states, require("nupp.runtime.scheduler").snapshotTables()},
         askMetatables = {[workers.taskMetatable()] = true},
         recordFields = record.recordFields
     })
@@ -809,17 +910,26 @@ local function saveGraph(
 ): string
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
     local byKind = registrations(resources)
+    local covering = coveredvalues.capturer(runHook, copyTableField ~= nil)
+    local structs = layouts.capture(copyTableField ~= nil)
     local graphOptions: codec.Options = {
         strict = true,
         checksum = options.checksum,
         recordSchema = record and record.recordSchema,
         captureSlots = record and record.captureSlots,
+        captureCovered = function(object: any): (codec.RecordSchema?, {any}?)
+            local schema, slots = covering(object)
+            if schema == nil and type(object) == "userdata" then
+                return structs.captured(object)
+            end
+
+            return schema, slots
+        end,
+        trailer = structs.trailer,
         tableMetatable = tableMetatable,
         sets = setBindings,
         copyTableField = copyTableField,
-        captureBinding = checkpoint and captureCheckpointBinding
-        or copyTableField ~= nil and captureScratchBinding
-        or nil,
+        captureBinding = checkpoint and captureCheckpointBinding or executable and environmentCapture() or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
@@ -899,22 +1009,28 @@ local function prepareGraph(
     prepareTables: (function(any, {[integer]: any}): nil)?,
     checkpoint: boolean?
 ): (any, {any})
-    local record = recordCodec(policies, nil, checkpoint)
+    local byKind = registrations(resources)
+    local staged: {any} = {}
+    local record = recordCodec(policies, nil, checkpoint, function(object: any, discard: any): nil
+        staged[#staged + 1] = {object = object, discard = discard}
+    end)
     local expected: any = nil
     if shape ~= nil then
         expected = assert(record.expectedOwner(shape), "snapshot: unknown shape " .. shape)
     end
-    local byKind = registrations(resources)
-    local staged: {any} = {}
     local saved: table? = nil
     local ok, value = pcall(codec.decode, bytes, {
         strict = true,
         checksum = options.checksum,
         bindRecord = record.bindRecord,
+        readTrailer = layouts.link,
+        completeCovered = function(kept: {{any}}): nil
+            coveredvalues.complete(kept, runHook)
+        end,
         tableMetatable = tableMetatable,
         sets = setBindings,
         prepareTables = prepareTables,
-        bindResource = checkpoint and bindCheckpointResource or prepareTables ~= nil and bindScratchResource or nil,
+        bindResource = checkpoint and bindCheckpointResource or executable and bindEnvironment or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
@@ -1012,6 +1128,7 @@ export function saveThread(value: thread, mode: CheckpointMode?): string
         pcall(saveGraph, value, nil, nil, true, nil, nil, true)
         active.reached = nil
         active.checked = false
+        active.timers = nil
     end
     local saved, bytes = pcall(function(): string
         workers.pauseAll(reached)
@@ -1072,6 +1189,8 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
     -- The scheduler and the provider take back what the game kept in them.
     local scopes: {[thread]: any} = {}
     local queue: any = nil
+    local timers: any = nil
+    local defaults: any = nil
     for _, entry in ipairs(active.restored) do
         local thread = entry[1] as thread
         local carried = (entry[2] as any)[RUNTIME_STATE]
@@ -1081,10 +1200,15 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
             end
             if thread == restored then
                 queue = carried.queue
+                timers = carried.timers
+                defaults = carried.defaults
             end
         end
     end
-    scheduler.adopt(scopes, queue)
+    scheduler.adopt(scopes, queue, timers)
+    if defaults ~= nil then
+        files.restoreDefaults(defaults)
+    end
     for _, entry in ipairs(active.restored) do
         local carried = (entry[2] as any)[RUNTIME_STATE]
         if carried ~= nil and carried.installed ~= nil then
@@ -1233,7 +1357,15 @@ local function registerCopiedShapes(root: any, objects: {[integer]: any}): nil
 end
 
 local function scratchPayload(bytes: string, carried: ResourceDescriptors): any
-    local value = prepareGraph(bytes, nil, nil, nil, nil, true, carried, registerCopiedShapes)
+    local value = prepareGraph(bytes, nil, nil, nil, nil, true, carried, function(
+        root: any,
+        objects: {[integer]: any}
+    ): nil
+        registerCopiedShapes(root, objects)
+    end)
+    -- Setting a metatable freezes it, so this waits until each owner has its own.
+    coveredvalues.dressStandins()
+
     return value
 end
 

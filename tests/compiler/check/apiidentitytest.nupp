@@ -3,13 +3,13 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local test = require("assert")
 local identities: any = loader("nupp.compiler.apiidentity")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
-local program: any = loader("program")
+local checker: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local T: any = loader("nupp.compiler.types")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local M = {}
 
 local sharedEnv: any
@@ -319,7 +319,7 @@ local function withProject(source: any, callback: any): any
     file:write(source)
     file:close()
     local ok, failure = pcall(callback, finalEnv(dir))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(failure, 0)
     end
@@ -780,6 +780,34 @@ return value, kept
     test.eq(errors, "", errors)
 end
 
+-- A pass that runs after a check asks about names whose scopes have closed.
+function M.aBindingOutOfScopeNamesNoPublicRoot(): nil
+    local loaded: {string} = {}
+    local c: any = {
+        lookupEntry = function(_: string): any
+            return nil
+        end,
+        env = {
+            bundled = legacy.set({}, {
+                __index = function(_: any, name: string): any
+                    loaded[#loaded + 1] = name
+                    return {declared = true}
+                end
+            })
+        },
+    }
+
+    local function identity(definition: any): any
+        return identities.expression(c, {kind = "name", token = {text = "compiler", definition = definition}})
+    end
+
+    test.eq(identity({lexical = true}), nil)
+    test.eq(#loaded, 0, "a local named compiler loaded the module")
+    test.eq(identity({lexical = true, requiredModule = "game.log"}), "game.log")
+    test.eq(identity(nil), "compiler")
+    test.eq(#loaded, 1)
+end
+
 function M.recognizesDeclaredRootsWithoutAnAmbientBinding(): nil
     withProject([[
 export const answer: integer = 17
@@ -957,7 +985,7 @@ export const identity: function(integer): integer = implementation.Identity
     for name, old in pairs(saved) do
         package.loaded[name], package.preload[name] = old.loaded, old.preload
     end
-    loader("helpers.scratchdir").remove(root)
+    loader("tests.helpers.scratchdir").remove(root)
     assert(ok, failure)
 end
 

@@ -85,6 +85,7 @@ to the turn.
 --- @namespace coroutine
 
 local source1 = require("nupp.tasks")
+
 local suspension = require("nupp.suspension")
 local constructors = require("nupp.runtime.coroutineconstructors")
 local cancellation = require("nupp.suspension.cancellation")

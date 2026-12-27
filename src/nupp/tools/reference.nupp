@@ -2144,7 +2144,8 @@ slices use the inclusive `first, first - 1` convention.
 An element is read and written through the indexer, `view[index]` and
 `view[index] = value`, each bounds-checked; a struct element's field is written
 in place as `view[index].field = value`. `WriteSpan.splitat(mid)` creates
-audited disjoint regions.
+two audited disjoint regions, and `WriteSpan.chunks(size)` as many regions of
+`size` elements as the view holds, read as `chunks[index]`.
 
 `indexed.range(first, last, ...)` validates one inclusive range against every
 supplied trusted `Span` or SoA view and returns ordinary `first` and `last`
@@ -2335,7 +2336,17 @@ return m
 
     Section(
         title = "Modules",
-        codes = {"NUPP1002", "NUPP2004", "NUPP2101", "NUPP2164", "NUPP2165", "NUPP2166", "NUPP2167", "NUPP2168", "NUPP2169"},
+        codes = {
+            "NUPP1002",
+            "NUPP2004",
+            "NUPP2101",
+            "NUPP2164",
+            "NUPP2165",
+            "NUPP2166",
+            "NUPP2167",
+            "NUPP2168",
+            "NUPP2169"
+        },
         body = [=[
 A file is the module its path names. Declarations are private unless marked
 `export`; the compiler creates the module's stable export table, publishes it

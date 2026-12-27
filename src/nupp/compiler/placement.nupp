@@ -8,7 +8,7 @@ tries the classes in order and takes the first its proof admits:
 
 | Class | Admitted when |
 | --- | --- |
-| Unboxed | nothing is allocated: a struct, a closure that captures nothing, or a constant `any` |
+| Unboxed | nothing is allocated: a struct, or an `any` that is a constant or no integer |
 | Frame | the value stays in the body that builds it |
 | Region | a scope the program names holds it; none can be named yet |
 | Owned | the value is affine and only leaves the body by being returned |
@@ -27,7 +27,8 @@ leave out (nupp.compiler.analysis): every mention of the binding is the
 object of a field access, or an argument to a call that neither keeps nor
 returns that parameter nor puts it in something it builds. The store facts
 (nupp.compiler.storeeffects) say so. They leave strings out, so a string passed to
-a call is collected. A value no local binds stays when the operation that reads it
+a call is collected. An array, map, set or table is held to less: only its own
+function may use it, by index, length or loop (`moves`). A value no local binds stays when the operation that reads it
 is one of these, or copies what it needs. A
 nested function that names it, an assignment to it, and every other use as a
 value fail closed, as do a construction not bound by `local` and a
@@ -193,16 +194,44 @@ local function reads(parents: {[any]: any}, value: any, kind: string): boolean
     return parent.cond == value
 end
 
+-- The kinds of site that build a table.
+const TABLES: {[string]: boolean} = {array = true, map = true, set = true, table = true}
+
+-- Nil when the lowering can keep a table in frame storage across the use `value`, or
+-- why it can't (nupp.compiler.vm.frametables). Only the table's own function reads it
+-- there, since it moves when it outgrows its storage: a callee, a comparison or a test
+-- would hold an address that stops being the table's.
+local function moves(parents: {[any]: any}, value: any): string?
+    local parent = parents[value]
+    local use = parent.kind
+    if use == "args" then
+        local call = parents[parent]
+        local library = call.resolvedGlobal
+        if library == "type" or reads(parents, value, "table") and (library == "ipairs" or library == "pairs") then
+            return nil
+        end
+        return "it is a collection passed to a call"
+    elseif use == "methodCall" then
+        return "it is a collection passed to a call"
+    elseif use == "binop" or use == "unop" and parent.op.kind ~= "#" then
+        return "an operator compares or tests it"
+    elseif use == "safeIndex" or use == "safeBracket" or parent.cond == value then
+        return "it is tested"
+    end
+
+    return nil
+end
+
 -- Nil when the use `value` keeps a value of `kind` in the body, or why it does
 -- not. `parents` holds the node around each node. A return is allowed when
 -- `returning` is set.
-local function mention(queries: Queries, parents: {[any]: any}, value: any, kind: string, returning: boolean): string?
+local function kept(queries: Queries, parents: {[any]: any}, value: any, kind: string, returning: boolean): string?
     local parent = parents[value]
     local use = parent.kind
     if INDEX[use] and parent.obj == value or reads(parents, value, kind) then
         return nil
     elseif use == "paren" then
-        return mention(queries, parents, parent, kind, returning)
+        return kept(queries, parents, parent, kind, returning)
     elseif use == "call" and parent.obj == value and kind == "closure" then
         return nil
     elseif use == "methodCall" and parent.obj == value and kind ~= "string" then
@@ -226,6 +255,21 @@ local function mention(queries: Queries, parents: {[any]: any}, value: any, kind
     end
 
     return "it is used as a value"
+end
+
+-- The same, for a table also why the lowering would have to put it on the collected
+-- heap.
+local function mention(queries: Queries, parents: {[any]: any}, value: any, kind: string, returning: boolean): string?
+    local why = kept(queries, parents, value, kind, returning)
+    if why ~= nil or not TABLES[kind] then
+        return why
+    end
+    local use = value
+    while parents[use].kind == "paren" do
+        use = parents[use]
+    end
+
+    return moves(parents, use)
 end
 
 --- Nil when every mention of `definition` in `body` keeps the value there,
@@ -278,6 +322,44 @@ local function affine(t: any): boolean
     return t ~= nil and types.capabilityKind(types.capability(t)) == "affine"
 end
 
+-- The types whose values are never integers.
+const SLOTTED: {
+    [string]: boolean
+} = {
+    string = true,
+    boolean = true,
+    float = true,
+    ["nil"] = true,
+    array = true,
+    map = true,
+    table = true,
+    shape = true,
+    func = true
+}
+
+-- Whether a value of type `t` may be an integer, the one kind of value that can be too
+-- wide for a value slot.
+local function integral(t: any): boolean
+    local raw = t and types.unwrapOwnership(t)
+    while raw and raw.tag == "const" do
+        raw = types.unwrapOwnership(raw.inner)
+    end
+    if raw == nil then
+        return true
+    elseif raw.tag == "union" then
+        for _, member in ipairs(raw.members or {}) do
+            if integral(member) then
+                return true
+            end
+        end
+        return false
+    elseif raw.tag == "nominal" then
+        return raw.declKind ~= "record" and raw.declKind ~= "interface"
+    end
+
+    return not SLOTTED[raw.tag]
+end
+
 -- Why a site of each kind is never allocated, or why it is.
 local type Unboxing = function(site: allocationsites.Site): (string?, string)
 
@@ -302,10 +384,14 @@ export const RULES: {[string]: Unboxing} = {
         return nil, "its bytes are built at run time"
     end,
     closure = |site| -> do
-        return not site.captures and "it captures nothing, so one serves every use" or nil, "it captures a local"
+        return nil, site.captures and "it captures a local" or "each use makes a new one"
     end,
     any = |site| -> do
-        return site.constant and "it is a constant" or nil, "its value is known only at run time"
+        if site.constant then
+            return "it is a constant", ""
+        end
+        return not integral(site.node.inferredType) and "a value slot holds it as it is"
+        or nil, "it may be an integer too wide for a value slot"
     end
 }
 
@@ -360,8 +446,17 @@ export function decide(queries: Queries, site: Site): Proof
     end)
 end
 
+-- Why the kinds the lowering has no frame storage for go on the collected heap even
+-- when they stay in their body.
+const COLLECTED: {
+    [string]: string
+} = {
+    string = "a string built at run time is interned with the others",
+    closure = "a closure is made on the collected heap"
+}
+
 -- Nil when the value of `site` stays in its body, or why it does not.
-local function leaves(
+local function escaped(
     queries: Queries,
     found: allocationsites.Found,
     site: allocationsites.Site,
@@ -384,6 +479,16 @@ local function leaves(
     end
 
     return mention(queries, found.parents, site.node, site.kind, returning)
+end
+
+-- Nil when the value of `site` can go in frame storage, or why it can't.
+local function leaves(
+    queries: Queries,
+    found: allocationsites.Found,
+    site: allocationsites.Site,
+    returning: boolean
+): string?
+    return escaped(queries, found, site, returning) or COLLECTED[site.kind]
 end
 
 -- What each kind of allocation is called in a sentence.

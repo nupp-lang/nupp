@@ -8,13 +8,13 @@ local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local fmt: any = loader("nupp.tools.fmt")
 local semantic: any = loader("nupp.tools.lsp.semantic")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
 local fs: any = loader("nupp.compiler.fs")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function parse(src: any): any

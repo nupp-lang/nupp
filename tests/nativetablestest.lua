@@ -5,8 +5,8 @@
 -- answers the same programs, which is what makes the suite differential.
 local testAssert = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
+local check = require("tests.helpers.fragment")
+local program = require("tests.program")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
@@ -466,6 +466,50 @@ function M.storesDuringCollectionKeepTheirValues()
     })
     testAssert.eq(kept, math.floor(20000 / 7), "every value stored while cycles ran survives")
     testAssert.eq(hashKept, math.floor(20000 / 11), "every hash entry stored while cycles ran survives")
+end
+
+function M.equalLongStringsShareAKeyAfterACollection()
+    for _, padding in ipairs({0, 20}) do
+        local read, stored, visits, removed = run({
+            "local function make(): string return table.concat({(\"x\"):rep(60), \"key\"}, \"/\") end",
+            "local first, second = make(), make()",
+            "local m: {[string]: integer} = {}",
+            "for i = 1, " .. padding .. " do m[\"pad\" .. i] = i end",
+            "m[first] = 1",
+            "m[first] = nil",
+            "collectgarbage(\"collect\")",
+            "m[second] = 2",
+            "local read = m[first]",
+            "m[first] = 3",
+            "local stored = m[second]",
+            "local visits = 0",
+            "for _ in pairs(m) do visits = visits + 1; if visits > 100 then break end end",
+            "m[second] = nil",
+            "return read, stored, visits, m[first] == nil",
+        })
+        testAssert.eq(read, 2, "the first string finds what the second stored")
+        testAssert.eq(stored, 3, "the second string finds what the first stored")
+        testAssert.eq(visits, padding + 1, "a traversal visits the key once")
+        testAssert.eq(removed, true, "removing it through one string removes it for both")
+    end
+end
+
+function M.aTraversalGoesOnPastALongKeyRemovedAndCollected()
+    for _, count in ipairs({6, 40}) do
+        local visits, left = run({
+            "local m: {[string]: integer} = {}",
+            "for i = 1, " .. count .. " do m[(\"x\"):rep(60) .. i] = i end",
+            "local visits = 0",
+            "for k in pairs(m) do",
+            "    visits = visits + 1",
+            "    m[k] = nil",
+            "    collectgarbage(\"collect\")",
+            "end",
+            "return visits, next(m) == nil",
+        })
+        testAssert.eq(visits, count, "every key is visited once")
+        testAssert.eq(left, true, "none is left")
+    end
 end
 
 return M

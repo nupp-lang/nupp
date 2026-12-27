@@ -1,9 +1,9 @@
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
-local env: any = loader("nupp.compiler.project.env").new(loader("helpers.paths").tests .. "/..")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
+local env: any = loader("nupp.compiler.project.env").new(loader("tests.helpers.paths").tests .. "/..")
 
 local function compile(source: any): (any, any)
     local parsed = parser.parse(source, "callable.nupp")

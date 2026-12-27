@@ -10,7 +10,7 @@ local loader: any = require
 local net
 
 local function install(provider: any)
-    net = loader("helpers.providerstate").load("net", provider)
+    net = loader("tests.helpers.providerstate").load("net", provider)
 end
 
 local io_: any = loader("io")
@@ -212,7 +212,7 @@ function M.publicNetworkImportDoesNotInitializeTls(): nil
         connect = function()
         end
     }
-    local load = loader("helpers.providerstate").instance({["io.net"] = true}, {["nupp.io.net"] = underlying,}, {
+    local load = loader("tests.helpers.providerstate").instance({["io.net"] = true}, {["nupp.io.net"] = underlying,}, {
         ["io.net.internal.tls"] = function()
             error("plain network import initialized TLS")
         end,
@@ -702,6 +702,31 @@ function M.netAndTlsSelectTheUnifiedRustProvider(): nil
     local expanded = native.expand({["native.tls"] = true})
     assert(expanded["native.net"], "TLS omitted its Rust transport")
     assert(expanded["runtime.native"], "networking omitted the native ABI runtime")
+end
+
+function M.aRestoredSocketFailsOnFirstUseWithoutReconnecting(): nil
+    local transport: any = loader("nupp.io.net")
+    local context: any = {mode = "resume", path = "conn"}
+    local stream: any = transport.streamRestore.prepare({closed = false, shutdown = false, highWater = 1024}, context)
+    local bytes, why = stream:read(1)
+    assert(bytes == nil and tostring(why):find("did not survive a snapshot restore", 1, true), tostring(why))
+    local wrote, unsent = stream:write("x")
+    assert(not wrote and tostring(unsent):find("did not survive a snapshot restore", 1, true), tostring(unsent))
+    stream:close()
+    assert(stream:isreleased())
+    local listener: any = transport.listenerRestore.prepare({closed = false, highWater = 1024}, context)
+    local accepted, refused = listener:accept()
+    assert(accepted == nil and tostring(refused):find("did not survive a snapshot restore", 1, true))
+    listener:close()
+    local writer: any = transport.directionRestore.prepare({writing = true, ended = false, highWater = 512}, context)
+    local sent, unwritten = writer:write("x")
+    assert(not sent and tostring(unwritten):find("did not survive a snapshot restore", 1, true), tostring(unwritten))
+    local saved: any = transport.directionRestore.capture(writer)
+    assert(saved.writing and not saved.ended and saved.highWater == 512)
+    local datagram: any = transport.datagramRestore.prepare({closed = false}, context)
+    testAssert.eq(datagram:port(), -1, "a restored datagram socket is bound to no port")
+    datagram:close()
+    assert(transport.datagramRestore.capture(datagram).closed)
 end
 
 return M

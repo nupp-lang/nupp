@@ -1,14 +1,14 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 local windows = package.config:sub(1, 1) == "\\"
 local darwin = (loader("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 -- One environment for the whole suite.
 --
@@ -217,7 +217,7 @@ function M.countedPointersExecuteBoundsOffsetsCountsAndSharedDowngrades(): nil
         run,
         source
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(a, 0)
     end
@@ -288,7 +288,7 @@ function M.countedByteSpansCarryNulBothWays(): nil
     )
 
     local ok, digest, sentBytes, received = pcall(run, source)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(digest, 0)
     end

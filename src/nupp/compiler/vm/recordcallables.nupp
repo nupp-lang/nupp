@@ -1,5 +1,6 @@
 local cst = require("nupp.compiler.syntax.cst")
 local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+local T = require("nupp.compiler.types")
 local constructors = require("nupp.compiler.constructors")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local values = require("nupp.compiler.vm.taggedvalues")
@@ -513,7 +514,7 @@ local function snapshotSlots(node: any): {any}
         local key: string? = nil
         if declared ~= nil and declared.tag == "nominal" and declared.declKind == "record" then
             tag = "rec:" .. (declared.name:match("([%w_]+)$") or declared.name)
-            key = declared.declarationKey
+            key = T.snapshotKey(declared)
         end
         slots[#slots + 1] = {name = name, tag = tag, key = key}
     end
@@ -594,7 +595,7 @@ local function spec(plan: any): any
     if plan.snapshot then
         made.snapshotName = node.name.text
         made.snapshotSlots = snapshotSlots(node)
-        made.snapshotKey = nominal.declarationKey
+        made.snapshotKey = T.snapshotKey(nominal)
     end
     for position, field in ipairs(nominal.fieldOrder or {}) do
         local declared = nominal.byname and nominal.byname[field]

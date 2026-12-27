@@ -4,9 +4,9 @@ local M = {}
 
 local loader: any = require
 local parser = loader("nupp.compiler.syntax.parser")
-local check = loader("helpers.fragment")
+local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")
-local HERE: string = loader("helpers.paths").tests
+local HERE: string = loader("tests.helpers.paths").tests
 
 local environment: any
 
@@ -195,6 +195,11 @@ end
 local function ownArray(n: integer): integer
     local items: {integer} = {}
     items[1] = n
+    items[2] = n
+    return items[1] + #items
+end
+local function lends(n: integer): integer
+    local items: {integer} = {}
     fill(items, n)
     return items[1]
 end
@@ -202,7 +207,13 @@ local function given(cell: Cell, n: integer): nil
     cell.n = n
 end
 ]],
-        {fill = "grows 1", pass = "grows 2", ownArray = "clear", given = "clear"}
+        {
+            fill = "grows 1",
+            pass = "grows 2",
+            ownArray = "clear",
+            lends = "14: it builds an array and it is a collection passed to a call",
+            given = "clear"
+        }
     )
 end
 
@@ -238,6 +249,33 @@ end
 ]]
     ).printed
     assert(printed ~= "clear", "a string built by the library is not clear")
+end
+
+function M.aLibraryCallThatAnswersANumberIsClear(): nil
+    expect(
+        "heaplibrarycalls",
+        [[
+local floor = math.floor
+local function halves(n: number): number
+    return floor(n / 2) + math.max(1, 2)
+end
+local function first(text: string): integer
+    return string.byte(text, 1) + (text:byte(2) or 0) + string.len(text)
+end
+local function several(text: string): integer
+    return string.byte(text, 1, 2)
+end
+local function part(text: string): string
+    return text:sub(1, 2)
+end
+]],
+        {
+            halves = "clear",
+            first = "clear",
+            several = "9: byte has no body to read",
+            part = "12: sub has no body to read"
+        }
+    )
 end
 
 function M.anInterfaceCarriesTheFact(): nil

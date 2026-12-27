@@ -7,11 +7,11 @@ local testAssert = require("assert")
 -- so the derive worker and the generated initializer are exercised as shipped.
 
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
-local incli: any = loader("helpers.incli")
+local HERE: any = loader("tests.helpers.paths").tests
+local incli: any = loader("tests.helpers.incli")
 
 -- `nupp ARGV...` in this process: its status and both streams, in order.
 local function nupp(argv: any): (any, any)

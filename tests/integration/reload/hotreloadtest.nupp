@@ -16,7 +16,7 @@ local {
 local M = {}
 
 -- Exercise `nupp run --watch` through the launcher used by this test run.
-local ROOT: any = loader("helpers.paths").root
+local ROOT: any = loader("tests.helpers.paths").root
 
 local function runCli(nupp: any, directory: any, option: any)
     local process = loader("nupp.compiler.process")
