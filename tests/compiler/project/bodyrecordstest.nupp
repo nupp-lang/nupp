@@ -297,7 +297,9 @@ end
 
 function M.importsAndFunctionsOutsideATypeAreFollowed(): nil
     for _, edit in ipairs({
-        {MAIN, "return self.total + by", "return self.total - by", 0},
+        -- Readers of a type see all of a function written outside its block, so an edit
+        -- to its body walks them too.
+        {MAIN, "return self.total + by", "return self.total - by", 3},
         {MAIN, "by: integer", "by: string", 3},
         {MAIN, "Counter.zero(): Counter", "Counter.zero(): integer", 3},
         {SHAPES, "{width: integer,", "{width: string,", 2},
@@ -413,7 +415,7 @@ end
 -- A saved type is compared with a file no function's record covers.
 function M.aFunctionThatRegistersASavedTypeIsAlwaysWalked(): nil
     local source = [[
-local record Settings
+export record Settings
     level: integer
 end
 
