@@ -1,8 +1,8 @@
 """Convert the Rust regex crate's test data into a corpus the regex suites read.
 
     python3 scripts/convert-regex-corpus.py REGEX_CRATE_DIRECTORY \
-        > tests/stdlib/regex/rustcorpus.lua
-    ./bin/nupp fmt --write tests/stdlib/regex/rustcorpus.lua
+        > tests/stdlib/regex/rustcorpus.nupp
+    ./bin/nupp fmt --write tests/stdlib/regex/rustcorpus.nupp
 
 REGEX_CRATE_DIRECTORY is an unpacked `regex` crate, whose `testdata/*.toml`
 files hold the cases. Only cases with Nupp's semantics are kept: one pattern,
@@ -90,7 +90,7 @@ def main() -> None:
     print("-- the Rust regex crate " + VERSION + ", (c) The Rust Project Developers,")
     print("-- MIT or Apache-2.0; see notices/rust-regex-LICENSE-MIT.txt. Offsets are")
     print("-- zero-based with exclusive ends; a group that did not take part is -1.")
-    print("return {")
+    print("local CASES: {any} = {")
     for path in sorted(root.glob("*.toml")):
         # regex-lite is another crate, ASCII-only by design.
         if path.stem == "regex-lite":
@@ -127,6 +127,8 @@ def main() -> None:
             fields.append("matches = {" + rendered + "}")
             print("    {" + ", ".join(fields) + "},")
     print("}")
+    print("")
+    print("return CASES")
 
 
 main()

@@ -1,0 +1,64 @@
+module tests.helpers.places
+
+-- Where a diagnostic is, as a test names it. A diagnostic holds byte offsets, so
+-- a line needs the source the test checked, or the file on disk without it.
+
+local loader: any = require
+local source: any = loader("nupp.compiler.diagnosticsource")
+local fs: any = loader("nupp.compiler.fs")
+
+local function textOf(diagnostic: any, text: any): any
+    if text ~= nil then
+        return text
+    end
+
+    return assert(fs.readFile(diagnostic.span.file))
+end
+
+--- The line and byte column `diagnostic`, or anything else with a span, starts at.
+export function at(diagnostic: any, text: any?): (any, any)
+    local line, column = source.lineAndColumn(textOf(diagnostic, text), diagnostic.span.offset)
+
+    return line, column
+end
+
+--- The line alone.
+export function line(diagnostic: any, text: any?): any
+    return (at(diagnostic, text))
+end
+
+--- The column alone.
+export function col(diagnostic: any, text: any?): any
+    local _, column = at(diagnostic, text)
+
+    return column
+end
+
+--- `diagnostics` about `text`, each with the `line` and `col` it starts at.
+export function seen(diagnostics: any, text: any?): {any}
+    local found: {any} = {}
+    for index, diagnostic in ipairs(diagnostics) do
+        local row, column = at(diagnostic, text)
+        local related: {any} = {}
+        for place, item in ipairs(diagnostic.related or {}) do
+            local itemRow, itemColumn = at(item, text)
+            related[place] = {span = item.span, message = item.message, line = itemRow, col = itemColumn}
+        end
+        local entry: any = {
+            severity = diagnostic.severity,
+            code = diagnostic.code,
+            message = diagnostic.message,
+            span = diagnostic.span,
+            help = diagnostic.help,
+            notes = diagnostic.notes,
+            related = related,
+            fixes = diagnostic.fixes,
+            lint = diagnostic.lint,
+            line = row,
+            col = column,
+        }
+        found[index] = entry
+    end
+
+    return found
+end

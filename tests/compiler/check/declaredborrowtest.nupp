@@ -4,7 +4,7 @@ local diagnosticMod: any = loader("nupp.compiler.diagnostics")
 local environment: any = loader("nupp.compiler.project.env")
 local generics: any = loader("nupp.compiler.types.generics")
 local T: any = loader("nupp.compiler.types")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local M, serial = {}, 0
 local sharedEnv = environment.new(HERE .. "/..", {cache = false})
 

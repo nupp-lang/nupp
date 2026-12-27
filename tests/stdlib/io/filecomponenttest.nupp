@@ -5,7 +5,7 @@ local process: any = loader("nupp.compiler.process")
 local M = {}
 
 local function testsDirectory(): string
-    local here: string = loader("helpers.paths").tests
+    local here: string = loader("tests.helpers.paths").tests
     if not here:match("^/") then
         here = (assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")) .. "/" .. here
     end
@@ -76,7 +76,7 @@ assert(fixture.read("lines.txt") == string.rep("x", 70000) .. "\n\nlast\n")
 ]]
     )
     local ran, runOutput = process.capture({compiler, "run", "read.nupp"}, {cwd = directory})
-    loader("helpers.scratchdir").remove(directory)
+    loader("tests.helpers.scratchdir").remove(directory)
     test.eq(status, 0, output)
     test.eq(ran, 0, runOutput)
 end

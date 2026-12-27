@@ -1,0 +1,87 @@
+--[[
+A queue of test pieces that worker processes take from, as a directory of files.
+
+A run is not packed in advance, because that needs every suite's cost known: the
+record is what the last run measured under its own load, and packed from it the
+busiest worker came out near twice the mean. A worker takes the next piece when it
+has finished the last, so a wrong estimate costs its difference and no more.
+
+A piece is a suite's name, or `name#index/count` for one slice of a suite too
+heavy to be left whole.
+]]
+module nupp.tools.test.queue
+
+const fs = require("nupp.compiler.fs")
+const host = require("nupp.tools.test.host")
+
+--- Which slice of a suite to run, counted from 0.
+export type Slice = {
+    index: integer,
+    count: integer
+}
+
+--- The suite a piece is of, and which slice.
+export function read(spec: string): (string, Slice?)
+    local name, index, count = spec:match("^(.-)#(%d+)/(%d+)$")
+    if name == nil then
+        return spec, nil
+    end
+
+    return name, {index = math.tointeger(tonumber(index)) or 0, count = math.tointeger(tonumber(count)) or 1}
+end
+
+--- The slices of each suite a list of pieces names. A list per suite: a list may
+--- hold two slices of one, and keyed singly the second replaced the first and took
+--- its cases with it.
+export function bySuite(specs: {string}): {[string]: {Slice}}
+    local wanted: {[string]: {Slice}} = {}
+    for _, spec in ipairs(specs) do
+        local name, slice = read(spec)
+        local slices = wanted[name] or {}
+        wanted[name] = slices
+        slices[#slices + 1] = slice or {index = 0, count = 1}
+    end
+
+    return wanted
+end
+
+local function write(path: string, text: string): nil
+    local wrote, problem = fs.writeFile(path, text)
+    if not wrote then
+        error(("cannot write %s: %s"):format(path, tostring(problem)), 0)
+    end
+end
+
+--- Fills the empty directory at `path` with pieces to take in order.
+export function fill(path: string, specs: {string}): nil
+    write(path .. "/order", table.concat(specs, "\n") .. "\n")
+    for index, spec in ipairs(specs) do
+        write(("%s/piece-%d"):format(path, index), spec .. "\n")
+    end
+end
+
+--- Iterates the pieces this process claims from the queue at `path`, until none is
+--- left.
+---
+--- A claim is a file created exclusively, which only one process can do on every
+--- host: two renames of one source have both reported success on Windows.
+export function claims(path: string): function(): string?
+    local specs: {string} = {}
+    for line in (fs.readFile(path .. "/order") or ""):gmatch("[^\n]+") do
+        specs[#specs + 1] = line
+    end
+    local at: integer = 0
+
+    return function(): string?
+        while at < #specs do
+            at = at + 1
+            if host.createExclusively(("%s/taken-%d"):format(path, at)) then
+                assert(os.remove(("%s/piece-%d"):format(path, at)), "cannot retire a claimed test queue piece")
+
+                return specs[at]
+            end
+        end
+
+        return nil
+    end
+end

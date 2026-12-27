@@ -7,7 +7,7 @@ local interfacehash: any = loader("nupp.compiler.project.interfacehash")
 local reflection: any = loader("nupp.compiler.reflection")
 local stable: any = loader("nupp.compiler.stable")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local PROJECT_PATHS = {"/project/producer.nupp", "/project/consumer.nupp", "/project/sample.nupp"}
 
 local function semantic(name: any, exported: any): any
@@ -932,7 +932,7 @@ end
 
 function M.checkedConstDefaultsSurviveInterfaceTransport(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local envMod = loader("nupp.compiler.project.env")
     local env = envMod.new(HERE .. "/..", {cache = false})
     local path = "/project/producer.nupp"
@@ -985,7 +985,7 @@ end
 
 function M.inferredRetentionSurvivesWorkerInterfacesAndImportCalls(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local escape = loader("nupp.compiler.escapeeffects")
     local protocol = loader("nupp.tools.build.parallelcheckprotocol")
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..", {cache = false, memoryOnly = true})
@@ -1061,7 +1061,7 @@ end
 
 function M.refusesUnsupportedWrittenDefaults(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..", {cache = false})
     local path = "/project/producer.nupp"
     local parsed = parser.parse("module producer\nexport type Pair<T, U = T> = U", path)
@@ -1075,7 +1075,7 @@ end
 
 function M.keepsTransportStateOutOfThePublicDescriptor(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local envMod = loader("nupp.compiler.project.env")
     local env = envMod.new(HERE .. "/..")
 
@@ -1117,8 +1117,8 @@ end
 
 function M.fragmentRuntimeIdentitiesBelongToTheCheckedModule(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
-    local program = loader("program")
+    local check = loader("tests.helpers.fragment")
+    local program = loader("tests.program")
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
     local source = [[
 local struct Value

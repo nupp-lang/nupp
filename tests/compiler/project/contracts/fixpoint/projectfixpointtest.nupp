@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local process: any = loader("nupp.compiler.process")
@@ -9,7 +9,7 @@ local read: any = fixture.read
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 
 local filesystem: any = loader("nupp.runtime.filesystem")
 
@@ -201,7 +201,7 @@ end
 -- The compiler's own recipe builds every stage with scripts/core-self-build,
 -- whose switch names the command that emits the compiler as a core bundle.
 function M.compilerRecipeBuildsWithTheSelfBuildSwitch(): nil
-    local root = loader("helpers.paths").absoluteTests .. "/.."
+    local root = loader("tests.helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({["manifest.json"] = "{\n  \"format\": \"nupp-core-seed-1\",\n}\n"})
     local recipe = corefixpoint.compilerRecipe(root, dir, "/bin/echo")
     remove(dir)
@@ -223,7 +223,7 @@ local function coreSelfBuild(legacy: any, fewer: any?): any
     if package.config:sub(1, 1) == "\\" then
         return
     end
-    local root = loader("helpers.paths").absoluteTests .. "/.."
+    local root = loader("tests.helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({
         ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
         ["scripts/available-memory"] = "printf \"7168\\n\"\n",
@@ -379,7 +379,7 @@ function M.workerAndKeptBuildsEmitWhatASerialBuildEmits(): nil
     if not nightly and os.getenv("NUPP_GUEST_REBUILDS") ~= "1" then
         return
     end
-    local root = loader("nupp.compiler.fs").absolute(loader("helpers.paths").absoluteTests .. "/..")
+    local root = loader("nupp.compiler.fs").absolute(loader("tests.helpers.paths").absoluteTests .. "/..")
     local status, output = process.capture({root .. "/bin/nupp", "run", "tests/core/guests/incremental.lua"}, {
         cwd = root,
         env = {NUPP_RUNTIME = "core", NUPP_COMPILER_ROOT = root},

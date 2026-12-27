@@ -1,0 +1,191 @@
+--[[
+What the test runner shows while it runs: a mark for each finished case or piece,
+and the details of a failure as soon as it is known.
+
+Marks go to a saved descriptor, because a case being run owns the usual streams.
+A worker is told one its parent shares: its own standard error is a file kept to
+ask why it died, and a mark written there is a mark nobody sees.
+]]
+module nupp.tools.test.console
+
+const host = require("nupp.tools.test.host")
+const shell = require("nupp.tools.test.shell")
+
+const RESET = "\27[0m"
+const LINE_WIDTH = 80
+const STDERR: integer = 2
+
+--- What a finished case or piece is shown as: passed, skipped, not executed or
+--- failed.
+export type Mark = "." | "S" | "N" | "E"
+
+local progressDescriptor = STDERR
+local sharedStream = false
+local quietMarks = false
+local color = false
+local width = 0
+
+local function requested(name: string): boolean
+    local value = os.getenv(name)
+
+    return value ~= nil and value ~= "" and value ~= "0"
+end
+
+local function wantsColor(mode: "always" | "never" | "auto"): boolean
+    if mode == "always" then
+        return true
+    elseif mode == "never" or requested("NO_COLOR") then
+        return false
+    elseif requested("CLICOLOR_FORCE") then
+        return true
+    end
+
+    return host.isTerminal(progressDescriptor) and os.getenv("TERM") ~= "dumb"
+end
+
+--- Opens the progress stream.
+---
+--- @param mode whether to color what is shown
+--- @param quiet whether this process leaves marking to the one that started it
+export function start(mode: "always" | "never" | "auto", quiet: boolean): nil
+    local named = math.tointeger(tonumber(os.getenv("NUPP_TEST_PROGRESS_FD") or ""))
+    sharedStream = named ~= nil
+    -- Windows workers report through inherited standard error: a descriptor
+    -- number there is local to one process.
+    progressDescriptor = host.duplicate(shell.windows and STDERR or named or STDERR)
+    -- For this process and not for the commands its tests start, or a nested
+    -- `nupp test` would write into this progress line past the test's capture.
+    host.stopExporting("NUPP_TEST_PROGRESS_FD")
+    quietMarks = quiet
+    color = wantsColor(mode)
+end
+
+--- The descriptor a worker is to mark on.
+export function descriptorForWorker(): integer
+    return shell.windows and STDERR or progressDescriptor
+end
+
+--- Whether a parent shares the stream this process marks on.
+export function isShared(): boolean
+    return sharedStream
+end
+
+export function paint(code: string, text: string): string
+    return color and "\27[" .. code .. "m" .. text .. RESET or text
+end
+
+--- Writes `text` to the progress stream.
+export function progress(text: string): nil
+    if not quietMarks then
+        host.write(progressDescriptor, text)
+    end
+end
+
+--- Ends the line of marks being written, if there is one.
+export function endLine(): nil
+    if width ~= 0 then
+        progress("\n")
+        width = 0
+    end
+end
+
+--- Shows one finished case or piece.
+---
+--- A worker leaves wrapping to the run that owns the stream. The column its own
+--- marks would be at is not the column the stream is at, and thirty six workers
+--- each wrapping at their own eightieth mark break it anywhere.
+export function mark(symbol: Mark): nil
+    local code = symbol == "." and "32" or symbol == "E" and "1;31" or "1;33"
+    progress(paint(code, symbol))
+    if not sharedStream then
+        width = width + 1
+        if width == LINE_WIDTH then
+            endLine()
+        end
+    end
+end
+
+--- Starts a phase of a parallel run on a line of its own.
+export function heading(text: string): nil
+    progress(paint("1;36", text) .. "\n")
+    width = 0
+end
+
+--- `text` with every line after the first behind `prefix`.
+export function indentContinuation(text: string, prefix: string): string
+    return (text:gsub("\n", "\n" .. prefix))
+end
+
+--- Where and how a failed record failed. An error that carries no position is
+--- placed at the case's definition.
+export function failureText(record: any): string
+    local failure = record.failure
+    local file, line = failure.file, failure.line
+    local suffix = ""
+    if file == nil then
+        file, line = record.file, record.line
+        suffix = file ~= nil and " (case definition)" or ""
+    end
+    local where = file ~= nil and line ~= nil and ("%s:%d%s: "):format(file, line, suffix) or ""
+
+    return where .. tostring(failure.message)
+end
+
+local function capturedStream(name: string, text: string): string
+    return "    " .. name .. ":\n      " .. (text:gsub("\n", "\n      "):gsub("      $", ""))
+end
+
+--- What a record's case printed, for a person, or an empty string.
+export function captured(record: any): string
+    local output = record.output
+    if output == nil or (output.stdout == "" and output.stderr == "") then
+        return ""
+    end
+    local lines = {"\n  Output from " .. record.suite .. " / " .. record.name .. ":\n"}
+    for _, name in ipairs({"stdout", "stderr"}) do
+        if output[name] ~= "" then
+            lines[#lines + 1] = capturedStream(name, output[name] as string)
+        end
+    end
+    if lines[#lines]:sub(-1) ~= "\n" then
+        lines[#lines + 1] = "\n"
+    end
+
+    return table.concat(lines)
+end
+
+--- Shows a failure at once. A worker can finish a failing suite while its parent
+--- is still collecting a slower sibling, and waiting for the final report hides
+--- the useful diagnostic. It is shown even where marks are not.
+export function reportFailure(record: any): nil
+    host.write(
+        progressDescriptor,
+        (
+            "\n  %s / %s\n      %s\n%s"
+        ):format(record.suite, record.name, indentContinuation(failureText(record), "      "), captured(record))
+    )
+    width = 0
+end
+
+--- Writes a case's captured output, for `--verbose`.
+---
+--- @param toStderr whether standard output holds the JSON report
+export function showCaptured(record: any, toStderr: boolean): nil
+    local text = captured(record)
+    if text == "" then
+        return
+    end
+    if toStderr then
+        io.stderr:write(text)
+        io.stderr:flush()
+    else
+        io.stdout:write(text)
+        io.stdout:flush()
+    end
+end
+
+--- Names what this process is starting, on standard error, so a worker that dies
+--- says where it was: its parent keeps that stream for exactly this question.
+export function trace(kind: "suite" | "case" | "failure", text: string): nil
+    io.stderr:write("__" .. kind .. "__:", text, "\n")
+end

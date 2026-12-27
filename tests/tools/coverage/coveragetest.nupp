@@ -13,7 +13,7 @@ if not ROOT then
 end
 
 -- Started as processes: `nupp test` runs the runner and its workers.
-local NUPP: any = loader("helpers.nuppcommand").command
+local NUPP: any = loader("tests.helpers.nuppcommand").command
 
 local function read(path: any): any
     local f = assert(io.open(path, "rb"))
@@ -114,7 +114,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     assert(index:find("data-key=missedFunctions", 1, true), "missed functions are sortable")
     assert(index:find("data-key=missedArms", 1, true), "missed arms are sortable")
     test.matches(read(out .. "/lcov.info"), "SF:src/nupp/compiler/")
-    loader("helpers.scratchdir").remove(out)
+    loader("tests.helpers.scratchdir").remove(out)
 end
 
 -- Building and reporting over an instrumented compiler is coverage work, not a
@@ -277,7 +277,7 @@ local function lowered(path: any, name: any, covered: any, source: any): (any, a
     local version = 8
     local ok, bytes = pcall(function()
         local catalog = loader(
-            "helpers.recordfactory"
+            "tests.helpers.recordfactory"
         ).describe({{name = name, path = path, parsed = result, diagnostics = {}}}, name)
         local graphs = loader(
             "nupp.compiler.vm.programgraph"

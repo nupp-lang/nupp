@@ -8,7 +8,7 @@ local graph = require("nupp.compiler.vm.graph")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local route = require("nupp.compiler.pe.route")
 local json = require("serde.json")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 
 local function checked(source, name, preparedEnvironment, path)

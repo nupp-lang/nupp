@@ -1,11 +1,11 @@
 local testAssert = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local nextFragment = 0
@@ -71,8 +71,8 @@ end
 local M = {}
 
 function M.allocatorFollowsTheLayoutAndBufferGrowth(): nil
-    local root = loader("helpers.paths").absoluteTests .. "/fixtures/allocator-storage"
-    loader("helpers.contractproject").open(root).run("src/main.nupp")
+    local root = loader("tests.helpers.paths").absoluteTests .. "/fixtures/allocator-storage"
+    loader("tests.helpers.contractproject").open(root).run("src/main.nupp")
 end
 
 function M.directFieldsAndWholeRowsKeepValueSemantics(): nil

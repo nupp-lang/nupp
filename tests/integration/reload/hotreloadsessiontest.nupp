@@ -11,7 +11,7 @@ local M = {}
 
 function M.thePublicReloadNamespaceKeepsItsCanonicalTypedPollResult(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
+    local checker = loader("tests.helpers.fragment")
     local environment = loader("nupp.compiler.project.env").new(".")
     local parsed = parser.parse(
         [[

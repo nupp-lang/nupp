@@ -6,14 +6,14 @@ once and module fixtures resolve.
 module tests.helpers.stdlibcheck
 
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert: any = loader("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local fragment: any = loader("helpers.fragment")
+local fragment: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
-local HERE: any = loader("helpers.paths").tests
+local program: any = loader("tests.program")
+local HERE: any = loader("tests.helpers.paths").tests
 
 --- The shared environment.
 export const env: any = envMod.new(HERE)

@@ -50,7 +50,7 @@ function M.afterAll(): nil
         installedBootstrap = false
     end
     if root then
-        loader("helpers.scratchdir").remove(root)
+        loader("tests.helpers.scratchdir").remove(root)
     end
 end
 
@@ -292,7 +292,7 @@ function M.absolutizingADriveRelativePathRequiresTheCurrentDrive(): nil
         end,
     }
     local load = loader(
-        "helpers.providerstate"
+        "tests.helpers.providerstate"
     ).instance({["io.internal.path"] = true, ["io.internal.pathtypes"] = true}, {
         ["nupp.io.path.provider"] = windowsProvider
     })

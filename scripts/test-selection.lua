@@ -50,7 +50,7 @@ function M.suitesReached(paths, suites)
     end
     -- These suites hold every suite file to the tree's own records, which an
     -- added, renamed or removed suite can break: `cichangeclassifiertest` to
-    -- `tests/groups.lua`, and `testcachetest` to a package policy for its
+    -- `tests/groups.nupp`, and `testcachetest` to a package policy for its
     -- directory.
     for _, checker in ipairs({
         "tests/tools/repository/cichangeclassifiertest.nupp",

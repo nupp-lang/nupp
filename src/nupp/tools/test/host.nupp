@@ -1,0 +1,239 @@
+--[[
+The system calls the test runner makes: descriptors, for capturing what a case
+prints and for the progress marks that must stay visible meanwhile; environment
+variables; and processes.
+
+`nupp.tools.cli.testhost` binds them under each platform's C names. This is the
+one place that knows both sets of names.
+]]
+module nupp.tools.test.host
+
+const shell = require("nupp.tools.test.shell")
+const tempnames = require("nupp.tools.test.tempnames")
+const testhost = require("nupp.tools.cli.testhost")
+
+const windows = shell.windows
+const calls: {[string]: any} = testhost.calls()
+const darwin: boolean = not windows and os.info().platform == "macos"
+
+-- `open` flags, which each platform numbers for itself.
+const WRITE_ONLY = 1
+const CREATE = windows and 0x100 or (darwin and 0x200 or 0x40)
+const EXCLUSIVE = windows and 0x400 or (darwin and 0x800 or 0x80)
+const TRUNCATE = windows and 0x200 or (darwin and 0x400 or 0x200)
+const BINARY = windows and 0x8000 or 0
+-- Read and write for the owner alone.
+const PRIVATE = 384
+
+const STDIN: integer = 0
+const STDOUT: integer = 1
+const STDERR: integer = 2
+
+const HANGUP_GRACE_SECONDS = 7
+
+--- The host calls by their C names, for the suites that make them too.
+export function rawCalls(): {[string]: any}
+    return calls
+end
+
+local function dup(descriptor: integer): integer
+    return (windows and calls._dup or calls.dup)(descriptor)
+end
+
+local function dup2(descriptor: integer, target: integer): integer
+    return (windows and calls._dup2 or calls.dup2)(descriptor, target)
+end
+
+local function open(path: string, flags: integer): integer
+    return (windows and calls._open or calls.open)(path, flags + BINARY, PRIVATE)
+end
+
+local function close(descriptor: integer): nil
+    local call = windows and calls._close or calls.close
+    call(descriptor)
+end
+
+--- A second descriptor for what `descriptor` names.
+export function duplicate(descriptor: integer): integer
+    return dup(descriptor)
+end
+
+--- Writes `text` to `descriptor`, and answers how many bytes went.
+export function write(descriptor: integer, text: string): integer
+    return (windows and calls._write or calls.write)(descriptor, text, #text)
+end
+
+export function isTerminal(descriptor: integer): boolean
+    return (windows and calls._isatty or calls.isatty)(descriptor) ~= 0
+end
+
+--- Sets environment variable `name`, or clears it when `value` is nil, for this
+--- process and what it starts.
+export function setEnvironment(name: string, value: string?): nil
+    if windows then
+        calls._putenv_s(name, value or "")
+    elseif value ~= nil then
+        calls.setenv(name, value, 1)
+    else
+        calls.unsetenv(name)
+    end
+end
+
+--- Clears a setting meant for this process alone, so nothing it starts takes the
+--- setting for its own.
+export function stopExporting(name: string): nil
+    if os.getenv(name) ~= nil then
+        setEnvironment(name, nil)
+    end
+end
+
+--- Waits a moment between two looks at a file another process writes.
+export function pause(): nil
+    if windows then
+        calls.Sleep(20)
+    else
+        calls.usleep(20000)
+    end
+end
+
+--- Creates `path` for this process alone, stamped with when and by whom: a waiter
+--- keeps waiting on a holder that is still running and reclaims the lock of one
+--- that is not. Answers false when the file is already there.
+export function createExclusively(path: string): boolean
+    local descriptor = open(path, WRITE_ONLY + CREATE + EXCLUSIVE)
+    if descriptor < 0 then
+        return false
+    end
+    local holder = tempnames.processId
+    local stamp = tostring(os.time()) .. (holder ~= nil and " " .. tostring(holder) or "") .. "\n"
+    local stamped = write(descriptor, stamp) == #stamp
+    close(descriptor)
+    if not stamped then
+        os.remove(path)
+        error("cannot timestamp exclusive lock " .. path, 0)
+    end
+
+    return true
+end
+
+--- Whether process `pid` is still running, or nil where this host cannot ask.
+export function isRunning(pid: integer): boolean?
+    if windows then
+        return nil
+    end
+    if calls.kill(pid, 0) == 0 then
+        return true
+    end
+
+    -- A process another user owns refuses the signal and is still running.
+
+    return shell.execute(("ps -p %d >/dev/null 2>&1"):format(pid)) == 0
+end
+
+local function flush(): nil
+    io.stdout:flush()
+    io.stderr:flush()
+    calls.fflush(nil)
+end
+
+local function readCaptured(path: string): string
+    local file = assert(io.open(path, "rb"), "cannot read captured test output")
+    local text = file:read("*a") or ""
+    file:close()
+    os.remove(path)
+
+    return text
+end
+
+--- Runs `body` with standard output and error held back.
+---
+--- Lua's `io.output` cannot capture what a command a test runs prints, so the
+--- descriptors themselves are redirected.
+---
+--- @return whether `body` returned, and what it raised otherwise
+--- @return what `body` raised
+--- @return what went to standard output
+--- @return what went to standard error
+export function capture(body: function(): nil): (boolean, any, string, string)
+    -- The runner's own names (tempnames), which replace the library's.
+    local system: any = os
+    local outPath, errPath = system.tmpname() as string, system.tmpname() as string
+    flush()
+    local savedOut, savedErr = dup(STDOUT), dup(STDERR)
+    local out = open(outPath, WRITE_ONLY + CREATE + TRUNCATE)
+    local err = open(errPath, WRITE_ONLY + CREATE + TRUNCATE)
+    assert(savedOut >= 0 and savedErr >= 0 and out >= 0 and err >= 0, "cannot capture test output")
+    assert(dup2(out, STDOUT) >= 0 and dup2(err, STDERR) >= 0, "cannot redirect test output")
+    close(out)
+    close(err)
+    local ok, problem = pcall(body)
+    flush()
+    assert(dup2(savedOut, STDOUT) >= 0 and dup2(savedErr, STDERR) >= 0, "cannot restore test output")
+    close(savedOut)
+    close(savedErr)
+
+    return ok, problem, readCaptured(outPath), readCaptured(errPath)
+end
+
+--- Whether none of the standard streams is a terminal.
+export function detached(): boolean
+    return not isTerminal(STDIN) and not isTerminal(STDOUT) and not isTerminal(STDERR)
+end
+
+--- Makes this process the leader of a process group of its own, which everything
+--- it starts is born into.
+export function leadGroup(): nil
+    if not windows then
+        calls.setpgid(0, 0)
+    end
+end
+
+-- A shell test for whether `pid` is running. A process another user owns answers
+-- `kill -0` with a refusal, and `ps` settles it.
+local function aliveTest(pid: integer): string
+    return ("{ kill -0 %d 2>/dev/null || ps -p %d >/dev/null 2>&1; }"):format(pid, pid)
+end
+
+--- Starts a watcher that ends this process's group once this process, the one
+--- that started it, or `command`, which asked for the run, is gone.
+---
+--- A lone suite runs in this process rather than in a worker, and what a killed
+--- `nupp test` started is otherwise left running with nobody to report to. One run
+--- under a wrapper that timed out and killed only the command left a suite
+--- spinning for a day and a half. The watcher is started first, outside the group
+--- this process is about to lead.
+export function watchGroup(command: integer?, depth: integer): nil
+    local own = tempnames.processId
+    if windows or own == nil then
+        return
+    end
+    local watched: {string} = {aliveTest(own)}
+    -- Started by init, or by a launcher that has already gone, there is no parent
+    -- left to lose.
+    local parent = calls.getppid() as integer
+    if parent > 1 then
+        watched[#watched + 1] = aliveTest(parent)
+    end
+    if command ~= nil and command > 1 and command ~= parent then
+        watched[#watched + 1] = aliveTest(command)
+    end
+    -- The workers this run starts give their own groups a grace a second shorter,
+    -- so theirs are ended first.
+    local grace = math.max(2, HANGUP_GRACE_SECONDS - depth)
+    shell.execute(
+        table.concat(
+            {
+                "( trap '' HUP INT TERM",
+                "exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-",
+                "while " .. table.concat(watched, " && ") .. "; do sleep 1; done",
+                ("kill -0 -%d 2>/dev/null || exit 0"):format(own),
+                ("kill -TERM -%d 2>/dev/null"):format(own),
+                "waited=0",
+                ("while kill -0 -%d 2>/dev/null && [ $waited -lt %d ]"):format(own, grace),
+                "do sleep 1; waited=$((waited + 1)); done",
+                ("kill -KILL -%d 2>/dev/null ) </dev/null >/dev/null 2>&1 &"):format(own),
+            },
+            "; "
+        )
+    )
+end

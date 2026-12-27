@@ -61,11 +61,14 @@ suite_inputs() {
         case "$path" in tests/*test.lua|tests/*test.nupp) ;; *) return 0 ;; esac
     done < "$work/paths"
     git cat-file -e "$base:scripts/test-selection.lua" 2>/dev/null || return 0
-    git cat-file -e "$base:tests/groups.lua" 2>/dev/null || return 0
+    # A base older than the Nupp test runner names its groups in Lua.
+    local groups=tests/groups.nupp
+    git cat-file -e "$base:$groups" 2>/dev/null || groups="${groups%.nupp}.lua"
+    git cat-file -e "$base:$groups" 2>/dev/null || return 0
     git -c core.quotePath=true ls-tree -r "$candidate" -- tests > "$work/files"
     if grep -Eq $'\t"|^(120000|160000) ' "$work/files"; then return 0; fi
     git show "$base:scripts/test-selection.lua" > "$work/selector.lua"
-    git show "$base:tests/groups.lua" > "$work/groups.lua"
+    git show "$base:$groups" > "$work/groups.lua"
     awk -F '\t' '/\/[a-zA-Z0-9_]+test\.(lua|nupp)$/ {split($1, meta, " "); print meta[3], $2}' "$work/files" |
         git cat-file --batch='%(objectsize) %(rest)' > "$work/suites"
 }

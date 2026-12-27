@@ -1,7 +1,7 @@
 local testAssert = require("assert")
 local loader: any = require
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local currentDir = assert((assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")))
 local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. HERE .. "/..")
 
@@ -28,7 +28,7 @@ local function withProject(files: any, callback: any)
         writeFile(dir .. "/" .. path, text)
     end
     local ok, result = pcall(callback, dir)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(result, 0)
     end

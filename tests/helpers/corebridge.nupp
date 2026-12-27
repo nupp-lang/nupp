@@ -1,0 +1,43 @@
+--[[
+Builds the C bridge once per test worker when no runner is supplied.
+]]
+module tests.helpers.corebridge
+
+local loader: any = require
+local paths: any = loader("tests.helpers.paths")
+local process: any = loader("nupp.compiler.process")
+local targetlayout: any = loader("nupp.compiler.targetlayout")
+local windows: any = package.config:sub(1, 1) == "\\"
+local built: any
+
+local function bridge(): string
+    local given = os.getenv("NUPP_CORE_BRIDGE")
+    if given then
+        return given
+    end
+    if built then
+        return built
+    end
+
+    local command: any = {"sh", "scripts/core-bridge"}
+    local environment: any
+    if windows then
+        command = {
+            assert(os.getenv("NUPP_TEST_BASH")),
+            "-c",
+            "bridge=$(sh scripts/core-bridge) && cygpath -m \"$bridge/nupp-core.exe\""
+        }
+        local target = targetlayout.hostKey()
+        if target == "x86_64-pc-windows-msvc" then
+            environment = {NUPP_NATIVE_TARGET = target}
+        end
+    end
+    local status, output = process.captureIsolated(command, {cwd = paths.root, env = environment})
+    assert(status == 0, "bridge build failed: " .. output)
+    local path = assert(output:match("([^\r\n]+)\r?\n?$"), "bridge build returned no path")
+    built = windows and path or path .. "/nupp-core"
+
+    return built
+end
+
+export = bridge

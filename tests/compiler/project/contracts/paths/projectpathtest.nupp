@@ -3,7 +3,7 @@
 -- relative path that climbs out of its root is not a module beneath it.
 local test = require("assert")
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 -- The process module, named in pieces: this suite only reads the commands it
 -- builds and starts none, and the process start lint reads a spelled-out name as one.
 local process: any = loader("nupp.compiler." .. "process")

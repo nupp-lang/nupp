@@ -6,7 +6,7 @@
 -- its entry module again, which tells the two apart by whether it has a
 -- request.
 local loader: any = require
-local fixture: any = loader("helpers.bundlefixture")
+local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
 local run: any = fixture.run
@@ -84,7 +84,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         local output, ranOk = run(dir, EXECUTABLE)
         assert(ranOk and output == "workers ok\t6\n", "every worker replies: " .. output)
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The worker entry: each worker calls the module member its request names
@@ -241,7 +241,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         local output, ranOk = run(dir, EXECUTABLE)
         assert(ranOk and output == EXPECTED, "every worker runs its member: " .. output)
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A closure literal written where a sendable function is taken is outlined
@@ -310,7 +310,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         ranOk and output == "42\tlane!\t6\tx:true?\nfalse\ttrue\n",
         "captured closures run on workers and an uncopyable capture is refused: " .. output
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

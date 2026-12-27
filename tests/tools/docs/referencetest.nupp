@@ -15,8 +15,8 @@ local json: any = loader("testjson")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 
-local HERE: any = loader("helpers.paths").absoluteTests
-local incli: any = loader("helpers.incli")
+local HERE: any = loader("tests.helpers.paths").absoluteTests
+local incli: any = loader("tests.helpers.incli")
 
 local M: {[string]: any} = {}
 
@@ -97,7 +97,7 @@ local function diagnosticsFor(section: any): any
     local dir, relative = tempProject(section)
     local diagnostics = {}
     project.check(dir, {strict = true, paths = {dir .. "/" .. relative}, diagnostics = diagnostics,})
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 
     return diagnostics
 end
@@ -233,7 +233,7 @@ function M.everyReferenceOutputBranchReportsWriteFailure(): nil
             assert(output:find("nupp:", 1, true), command .. " reports the failed write: " .. output)
         end
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 --- A reader who knows which construct they are asking about should not have to

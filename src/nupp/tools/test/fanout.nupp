@@ -1,0 +1,312 @@
+--[[
+Splits a run across worker processes and gathers what they report.
+
+The suites of each lane are one phase: a queue every worker of the phase takes
+from. Isolated suites go first. Shared and shell suites may then run beside each
+other when both fit in the workers there are.
+]]
+module nupp.tools.test.fanout
+
+const clock = require("nupp.vm.clock")
+const console = require("nupp.tools.test.console")
+const lanes = require("nupp.tools.test.lanes")
+const queue = require("nupp.tools.test.queue")
+const shell = require("nupp.tools.test.shell")
+const suites = require("nupp.tools.test.suites")
+const tallies = require("nupp.tools.test.tally")
+const timings = require("nupp.tools.test.timings")
+const workers = require("nupp.tools.test.workers")
+const {type Lane, type Options} = require("nupp.tools.test.options")
+const {type Prediction, type Timings} = require("nupp.tools.test.timings")
+const {type Suite} = require("nupp.tools.test.suites")
+const {type Tally} = require("nupp.tools.test.tally")
+
+-- What a phase's workers are told of how to run what they take.
+const LANE_SETTINGS: {
+    [string]: string
+} = {isolated = "NUPP_TEST_FRESH_QUEUE_PIECES=1 ", shared = "NUPP_TEST_SHARED_LANE=1 ", shell = ""}
+
+--- What there is to split.
+export type Request = {
+    options: Options,
+    catalog: suites.Catalog,
+    timings: Timings,
+    suites: {Suite},
+
+    --- Where workers and queues keep their files.
+    cacheRoot: string,
+    pool: workers.Pool,
+
+    --- The most workers at a time.
+    workers: integer,
+
+    --- When the run started.
+    started: number,
+    tally: Tally
+}
+
+--- What the plan said each lane's phase could not finish under.
+export type Predictions = {
+    isolated: Prediction?,
+    shared: Prediction?,
+    shell: Prediction?
+}
+
+-- One lane's suites, ready for its workers to take from.
+local type Phase = {
+    lane: Lane,
+    suites: integer,
+    order: {string},
+
+    --- How many workers take from it.
+    workers: integer,
+    path: string,
+    prediction: Prediction
+}
+
+-- A worker that was started, and when.
+local type Running = {
+    worker: workers.Worker,
+    index: integer,
+    label: string,
+    startedAt: number
+}
+
+--- How many workers to start by default: one a processor. Two was measured faster
+--- on eight cores, but on eighteen it leaves the longest test competing with
+--- thirty-five others for the machine it needs.
+export function defaultWorkers(): integer
+    return math.max(1, os.info().parallelism or 4)
+end
+
+--- How many workers a single suite is worth, or nil when it runs in this process.
+--- It is split only where a lane or a worker count asks for it and there are case
+--- times to split it by.
+export function workersForOne(options: Options, recorded: Timings, suite: Suite): integer?
+    if options.jobs == 1 or options.jobs == nil and options.lane == nil then
+        return nil
+    end
+    local cases = recorded.cases[suite.name] or {}
+    local first = next(cases)
+    if first == nil or next(cases, first) == nil then
+        return nil
+    end
+    local count = options.jobs or defaultWorkers()
+
+    return count > 1 and count or nil
+end
+
+-- Whether a package's result may be reused, which only a whole one's can be.
+local function isReusable(catalog: suites.Catalog, suite: Suite): boolean
+    local packages = catalog.policy ~= nil and catalog.policy.packages or nil
+    local policy = packages ~= nil and packages[suites.packageOf(suite)] or nil
+
+    return policy ~= nil and policy.cache == true
+end
+
+-- Plans a lane's suites and queues them, for at most `limit` workers.
+local function prepare(request: Request, lane: Lane, selected: {Suite}, limit: integer): Phase?
+    if #selected == 0 then
+        return nil
+    end
+    local planned = #request.suites == 1 and request.workers or math.min(request.workers, #selected)
+    local order, prediction = timings.plan(request.timings, selected, planned, function(suite: Suite): boolean
+        return isReusable(request.catalog, suite)
+    end)
+    local count = math.min(limit, #order)
+    local path = workers.reserve(request.cacheRoot, "queue")
+    queue.fill(path, order)
+
+    return {
+        lane = lane,
+        suites = #selected,
+        order = order,
+        workers = count,
+        path = path,
+        prediction = timings.onLanes(prediction, count)
+    }
+end
+
+-- The phases of a run, in the order they start.
+local type Phases = {
+    isolated: Phase?,
+    shared: Phase?,
+    shell: Phase?,
+    overlap: boolean
+}
+
+-- Claiming a piece does not free its worker, so starting a second full pool when
+-- the first has claimed its last pieces can double the workers. The shared and
+-- shell phases overlap only when both fit, with a worker for every shell suite.
+local function plan(request: Request): Phases
+    local byLane: {[string]: {Suite}} = {isolated = {}, shared = {}, shell = {}}
+    for _, suite in ipairs(request.suites) do
+        local list = byLane[lanes.of(request.catalog.root, suite)] as {Suite}
+        list[#list + 1] = suite
+    end
+    local shared, shelling = byLane["shared"] as {Suite}, byLane["shell"] as {Suite}
+    local limit = request.workers
+    local overlap = #shared > 0 and #shelling > 0 and #shared + #shelling <= limit
+    local isolatedPhase = prepare(request, "isolated", byLane["isolated"] as {Suite}, limit)
+    local sharedPhase = prepare(request, "shared", shared, overlap and limit - #shelling or limit)
+    local shellPhase = prepare(request, "shell", shelling, overlap and limit - (sharedPhase as Phase).workers or limit)
+
+    return {isolated = isolatedPhase, shared = sharedPhase, shell = shellPhase, overlap = overlap}
+end
+
+-- The state of a run as its phases go by.
+local type Progress = {
+    request: Request,
+
+    --- How many workers have been started, which numbers them.
+    children: integer,
+
+    --- Whether a phase has been named, so a line of marks is open.
+    marked: boolean
+}
+
+-- Starts a phase's line of marks. Workers mark without ending the line, because
+-- none can know whether another has a mark left.
+local function announce(progress: Progress, phase: Phase, joining: boolean): nil
+    if progress.marked then
+        console.progress("\n")
+    end
+    progress.marked = true
+    local what = phase.lane == "isolated" and "isolated suites"
+        or phase.lane == "shared" and "suites"
+        or joining and "shell suites joining"
+        or "shell suites"
+    local who = phase.lane == "shared" and "core processes" or "process workers"
+    console.heading(("%d %s across %d %s"):format(phase.suites, what, phase.workers, who))
+end
+
+-- Starts a phase's workers. Every one is running before any is waited for.
+--
+-- Each has a content-keyed store of its own. Every suite that runs `nupp` in a
+-- temporary project otherwise starts that project's store cold, and what is most
+-- expensive in it is the same for all of them. One each rather than one between
+-- them, because a store is written whole.
+local function start(progress: Progress, phase: Phase): {Running}
+    local request = progress.request
+    local running: {Running} = {}
+    for lane = 1, phase.workers do
+        progress.children = progress.children + 1
+        local store = (
+            "NUPP_CACHE_DIR=%s "
+        ):format(shell.quote(("%s/shard-%d"):format(request.cacheRoot, progress.children)))
+        running[
+            lane
+        ] = {
+            index = progress.children,
+            label = ("%s worker %d"):format(phase.lane, lane),
+            startedAt = clock.now() - request.started,
+            worker = workers.start(request.pool, {
+                environment = store .. (LANE_SETTINGS[phase.lane] or ""),
+                arguments = "--queue=" .. shell.quote(phase.path),
+                color = request.options.color,
+                verbose = request.options.verbose,
+                forward = false
+            }),
+        }
+    end
+
+    return running
+end
+
+-- Adds a worker's report, with which worker it was and when it ran. Its own
+-- `durationMs` is the honest measure of that: reports are read in order, so when
+-- this end noticed says more about the order than about the worker.
+local function absorb(request: Request, phase: Phase, child: Running, report: any): nil
+    local tally = request.tally
+    local alone = phase.lane ~= "shared" or nil
+    for _, row in ipairs(report.suites as {any}) do
+        row.shard, row.alone, row.executionLane = child.index, alone, phase.lane
+    end
+    tallies.addReport(tally, report)
+    -- A worker's output is captured, so what --verbose shows of a passing case is
+    -- shown here. A failure's is with the failure already.
+    if request.options.verbose then
+        for _, record in ipairs(report.tests as {any}) do
+            if record.status ~= "failed" and record.output ~= nil then
+                console.showCaptured(record, request.options.json)
+            end
+        end
+    end
+    tally.shards[
+        #tally.shards + 1
+    ] = {
+        index = child.index,
+        specs = report.claimed ~= nil and report.claimed or {child.label},
+        alone = alone,
+        executionLane = phase.lane,
+        durationMs = report.durationMs,
+        startedAt = child.startedAt,
+        collectedAt = clock.now() - request.started,
+        tests = report.total,
+    }
+end
+
+-- Waits for a phase's workers and adds what they report. A worker that died is a
+-- failure of its own, and so is each piece nobody reported running: doing less
+-- than was asked must not pass.
+local function collect(request: Request, phase: Phase, running: {Running}): nil
+    local ran: {[string]: boolean} = {}
+    for _, child in ipairs(running) do
+        local report, problem = workers.collect(child.worker)
+        if problem ~= nil then
+            console.reportFailure(tallies.addFailure(request.tally, child.label, "<shard>", problem))
+            continue
+        end
+        absorb(request, phase, child, report)
+        for _, spec in ipairs((report.claimed or {}) as {string}) do
+            ran[spec] = true
+        end
+    end
+    os.remove(phase.path, true)
+    for _, spec in ipairs(phase.order) do
+        if not ran[spec] then
+            local suite = queue.read(spec)
+            console.reportFailure(
+                tallies.addFailure(request.tally, suite, "<unrun>", "no worker reported running " .. spec)
+            )
+        end
+    end
+end
+
+-- Runs one phase to its end.
+local function complete(progress: Progress, phase: Phase): nil
+    announce(progress, phase, false)
+    collect(progress.request, phase, start(progress, phase))
+end
+
+--- Runs the suites on worker processes and adds their rows to the tally.
+export function run(request: Request): Predictions
+    local phases = plan(request)
+    local progress: Progress = {request = request, children = 0, marked = false}
+    if phases.isolated ~= nil then
+        complete(progress, phases.isolated)
+    end
+    if phases.overlap then
+        local shared, shelling = phases.shared as Phase, phases.shell as Phase
+        announce(progress, shared, false)
+        local sharing = start(progress, shared)
+        announce(progress, shelling, true)
+        local joined = start(progress, shelling)
+        collect(request, shared, sharing)
+        collect(request, shelling, joined)
+    else
+        if phases.shared ~= nil then
+            complete(progress, phases.shared)
+        end
+        if phases.shell ~= nil then
+            complete(progress, phases.shell)
+        end
+    end
+    console.progress("\n")
+
+    return {
+        isolated = phases.isolated ~= nil and phases.isolated.prediction or nil,
+        shared = phases.shared ~= nil and phases.shared.prediction or nil,
+        shell = phases.shell ~= nil and phases.shell.prediction or nil
+    }
+end

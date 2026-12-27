@@ -1,0 +1,576 @@
+--[[
+The test runner: selects a project's suites, runs them here or on worker
+processes, and reports what they came to.
+
+`nupp test` starts one in the project. A parallel run starts more of the same
+program, each given a queue to take suites from or a list to run.
+]]
+module nupp.tools.test.runner
+
+const audit = require("nupp.tools.test.audit")
+const budgets = require("nupp.tools.test.budgets")
+const cache = require("nupp.tools.test.cache")
+const casetrace = require("nupp.tools.test.casetrace")
+const clock = require("nupp.vm.clock")
+const console = require("nupp.tools.test.console")
+const coveragefile = require("nupp.tools.test.coveragefile")
+const fanout = require("nupp.tools.test.fanout")
+const files = require("io.internal.files")
+const fingerprint = require("nupp.compiler.project.fingerprint")
+const fixtures = require("nupp.tools.test.fixtures")
+const fs = require("nupp.compiler.fs")
+const host = require("nupp.tools.test.host")
+const json = require("nupp.tools.test.json")
+const lanes = require("nupp.tools.test.lanes")
+const options = require("nupp.tools.test.options")
+const queue = require("nupp.tools.test.queue")
+const queuework = require("nupp.tools.test.queuework")
+const reports = require("nupp.tools.test.report")
+const shell = require("nupp.tools.test.shell")
+const suiteload = require("nupp.tools.test.suiteload")
+const suiterun = require("nupp.tools.test.suiterun")
+const suites = require("nupp.tools.test.suites")
+const tallies = require("nupp.tools.test.tally")
+const tempnames = require("nupp.tools.test.tempnames")
+const timings = require("nupp.tools.test.timings")
+const workers = require("nupp.tools.test.workers")
+const {type Options} = require("nupp.tools.test.options")
+const {type Suite} = require("nupp.tools.test.suites")
+
+-- The exit statuses: every case passed, one did not, and a refused command line.
+const PASSED = 0
+const FAILED = 1
+const REFUSED = 2
+
+-- What the process that started this one says of it. Each is read once and not
+-- passed on: a nested `nupp test` a case starts is not this process, and must not
+-- mark in its line, take its lane or leave its process group.
+local type Role = {
+    --- Whether this process runs what another one planned.
+    child: boolean,
+
+    --- Whether it runs one piece, which whoever took it marks.
+    supervised: boolean,
+
+    --- Whether it is to lead a process group its parent ends.
+    grouped: boolean,
+
+    --- The command that asked for the run, whose end ends it.
+    command: integer?,
+    lane: "isolated" | "shared" | "shell",
+
+    --- Whether to name each case on standard error, for whoever reads the log of
+    --- a run that was killed.
+    traced: boolean
+}
+
+-- One run as it goes along.
+local type Run = {
+    options: Options,
+    role: Role,
+    catalog: suites.Catalog,
+    session: suiterun.Session,
+    pool: workers.Pool,
+    build: string,
+    cacheRoot: string,
+    started: number,
+    coverage: coveragefile.Counters?
+}
+
+local function readRole(chosen: Options): Role
+    local fresh = os.getenv("NUPP_TEST_FRESH_QUEUE_PIECES") == "1"
+    local shared = os.getenv("NUPP_TEST_SHARED_LANE") == "1"
+    local role: Role = {
+        child = chosen.queue ~= nil or #chosen.shard > 0,
+        supervised = os.getenv("NUPP_TEST_SUPERVISED_PIECE") == "1",
+        grouped = os.getenv("NUPP_TEST_PROCESS_GROUP") == "1",
+        command = math.tointeger(tonumber(os.getenv("NUPP_TEST_WATCH_PID") or "")),
+        lane = fresh and "isolated" or shared and "shared" or "shell",
+        traced = os.getenv("NUPP_TEST_TRACE_CASES") ~= nil,
+    }
+    for _, name in ipairs({
+        "NUPP_TEST_FRESH_QUEUE_PIECES",
+        "NUPP_TEST_SHARED_LANE",
+        "NUPP_TEST_SUPERVISED_PIECE",
+        "NUPP_TEST_PROCESS_GROUP",
+        "NUPP_TEST_WATCH_PID",
+        "NUPP_TEST_TRACE_CASES"
+    }) do
+        host.stopExporting(name)
+    end
+
+    return role
+end
+
+-- Has what the cases start end with this process.
+--
+-- A worker leads the group its parent ends. A run started by neither a worker nor
+-- a terminal has nobody to do that, so it starts a watcher first. From a terminal
+-- the run belongs to the shell's foreground job, which leading a group would take
+-- it out of.
+local function joinGroup(role: Role): nil
+    if role.grouped then
+        host.leadGroup()
+    elseif not role.child and host.detached() then
+        host.watchGroup(role.command, workers.depth)
+        host.leadGroup()
+    end
+end
+
+-- Lets Lua files the suites load find built modules and the test directory's own.
+local function extendPath(root: string, build: string): nil
+    local library: any = package
+    library.path = ("%s/?.lua;%s/?.lua;%s"):format(build, root, library.path)
+end
+
+-- Keeps the modules that every process of a run would otherwise compile from
+-- source, some for over a minute, in one place. The first runner names it and what
+-- it starts inherits it. NUPP_TEST_MODULE_CACHE=0 keeps nothing.
+local function keepModules(cacheRoot: string): nil
+    if os.getenv("NUPP_CORE_MODULE_CACHE") ~= nil then
+        return
+    elseif os.getenv("NUPP_TEST_MODULE_CACHE") == "0" then
+        host.setEnvironment("NUPP_COMPILE_CACHE", "0")
+        return
+    end
+    local directory = fs.absolute(cacheRoot .. "/modules")
+    if files.mkdir(directory) then
+        host.setEnvironment("NUPP_CORE_MODULE_CACHE", directory)
+    end
+end
+
+local function buildRoot(root: string): string
+    local named = os.getenv("NUPP_COVERAGE_BUILD") or os.getenv("NUPP_TEST_BUILD") or "build"
+    if named:match("^[/\\]") ~= nil or named:match("^%a:[/\\]") ~= nil then
+        return named
+    end
+
+    return root .. "/../" .. named
+end
+
+-- Settles this process's streams, group and library, before any suite can see
+-- them.
+local function begin(root: string, chosen: Options): Run
+    local role = readRole(chosen)
+    require("nupp.runtime.standardos")
+    shell.install()
+    tempnames.install()
+    json.preload()
+    -- For the test helpers that make them too.
+    rawset(_G, "__NUPP_TEST_HOST_CALLS", host.rawCalls())
+    console.start(chosen.color, role.supervised)
+    joinGroup(role)
+    casetrace.start()
+    suiterun.start()
+    local build = buildRoot(root)
+    extendPath(root, build)
+    local cacheRoot = build .. "/.nupp-test-cache"
+    keepModules(cacheRoot)
+    local catalog = suites.read(root)
+    suites.validate(catalog, chosen)
+    -- A worker's parent, or the run that shares its progress stream, reads its log.
+    local watched = chosen.workerReport ~= nil or console.isShared()
+
+    return {
+        options = chosen,
+        role = role,
+        catalog = catalog,
+        build = build,
+        cacheRoot = cacheRoot,
+        pool = workers.pool(cacheRoot),
+        started = clock.now(),
+        coverage = coveragefile.find(),
+        session = {
+            catalog = catalog,
+            options = chosen,
+            tally = tallies.new(),
+            timings = timings.read(build),
+            fixtures = build .. "/test-fixtures",
+            announces = {suites = watched, cases = watched or role.traced, failures = role.traced},
+            marksCases = chosen.queue == nil,
+            loaded = {},
+        }
+    }
+end
+
+-- The suites to run, and those this host cannot run with the reason why.
+local function selectSuites(run: Run, wanted: {[string]: any}?): ({Suite}, {{
+    name: string,
+    reason: string
+}})
+    local kept: {Suite}, held: {{
+        name: string,
+        reason: string
+    }} = {}, {}
+    for _, suite in ipairs(suites.select(run.catalog, run.options, wanted)) do
+        if run.options.lane ~= nil and lanes.of(run.catalog.root, suite) ~= run.options.lane then
+            continue
+        end
+        local reason = suites.unavailable(run.catalog, suite.name)
+        if reason ~= nil then
+            held[#held + 1] = {name = suite.name, reason = reason}
+        else
+            kept[#kept + 1] = suite
+        end
+    end
+
+    return kept, held
+end
+
+local function printLines(lines: {string}): nil
+    for _, line in ipairs(lines) do
+        io.stdout:write(line, "\n")
+    end
+end
+
+-- The stable ids of the selected suites' cases.
+local function caseIds(run: Run, selected: {Suite}): {string}
+    local ids: {string} = {}
+    for _, suite in ipairs(selected) do
+        local loaded = suiteload.load(run.catalog.root, suite)
+        for _, name in ipairs(loaded.cases) do
+            local id = suite.name .. "/" .. name
+            if run.options.caseCount == 0 or run.options.cases[id] then
+                ids[#ids + 1] = id
+            end
+        end
+        if loaded.release ~= nil then
+            loaded.release()
+        end
+    end
+
+    return ids
+end
+
+-- Prints what a listing option asks for.
+local function list(run: Run, selected: {Suite}): nil
+    local listing = run.options.listing
+    if listing == "groups" then
+        printLines(suites.groupLines(run.catalog))
+    elseif listing == "cases" then
+        printLines(caseIds(run, selected))
+    elseif listing == "budgets" then
+        if run.catalog.budgets == nil then
+            options.refuse("this project has no test budgets")
+        end
+        printLines(budgets.lines(run.catalog, selected, run.session.timings.suites))
+    else
+        for _, suite in ipairs(selected) do
+            io.stdout:write(suite.name, "\n")
+        end
+    end
+end
+
+-- Refuses a case id that names no case, before any hook or case runs. The suites
+-- stay loaded, so their top level does not run twice.
+local function checkCases(run: Run, selected: {Suite}, held: {{
+    name: string,
+    reason: string
+}}): nil
+    local chosen = run.options
+    local missing: {[string]: boolean} = {}
+    for id in pairs(chosen.cases) do
+        missing[id] = true
+    end
+    for _, suite in ipairs(held) do
+        for id in pairs(chosen.cases) do
+            if id:match("^[^/]+") == suite.name then
+                missing[id] = nil
+            end
+        end
+    end
+    for _, suite in ipairs(selected) do
+        local before = clock.now()
+        local loaded = suiteload.load(run.catalog.root, suite)
+        run.session.loaded[suite.name] = {suite = loaded, ms = clock.now() - before}
+        for _, name in ipairs(loaded.cases) do
+            missing[suite.name .. "/" .. name] = nil
+        end
+    end
+    local names: {string} = {}
+    for id in pairs(missing) do
+        names[#names + 1] = id
+    end
+    if #names > 0 then
+        for _, loaded in pairs(run.session.loaded) do
+            if loaded.suite.release ~= nil then
+                loaded.suite.release()
+            end
+        end
+        table.sort(names)
+        options.refuse("no test case named " .. table.concat(names, ", "))
+    end
+end
+
+-- Whether passing results may be looked up: for a whole run, of whole suites.
+local function mayReuse(run: Run): boolean
+    local chosen = run.options
+    local policy = run.catalog.policy
+
+    return not run.role.child
+        and chosen.caseCount == 0
+        and chosen.rerun == nil
+        and run.coverage == nil
+        and (not chosen.fresh or chosen.audit)
+        and policy ~= nil
+        and policy.packages ~= nil
+end
+
+-- Opens the result cache, or answers nil. A cache that cannot be read costs a
+-- fresh run and never fails one.
+local function openCache(run: Run, arguments: {string}, selected: {Suite}): cache.Cache?
+    if not mayReuse(run) then
+        return nil
+    end
+    local ok, opened = pcall(cache.open, {
+        root = run.catalog.root,
+        build = run.build,
+        policies = run.catalog.policy.packages,
+        catalog = run.catalog.all,
+        selected = selected,
+        runner = fingerprint.subsystemFingerprint(
+            {"nupp.tools.test.runner"},
+            nil,
+            fingerprint.contentDigest()
+        ) .. run.catalog.configuration,
+        flags = cache.flags(arguments)
+    })
+    if not run.options.verbose then
+        return ok and opened as cache.Cache? or nil
+    elseif not ok or opened == nil then
+        io.stderr:write("result cache unavailable: " .. tostring(opened) .. "\n")
+        return nil
+    end
+    local reasons = (opened as cache.Cache).reasons
+    local names: {string} = {}
+    for name in pairs(reasons) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        io.stderr:write("result cache " .. name .. ": " .. tostring(reasons[name]) .. "\n")
+    end
+
+    return opened as cache.Cache
+end
+
+-- The suites whose package has no passing result to reuse.
+local function withoutHits(from: cache.Cache, selected: {Suite}): {Suite}
+    local kept: {Suite} = {}
+    for _, suite in ipairs(selected) do
+        local package = from.packages[suites.packageOf(suite)]
+        if package == nil or package.hit == nil then
+            kept[#kept + 1] = suite
+        end
+    end
+
+    return kept
+end
+
+-- Stores what passed, and adds the results that were reused.
+local function settleCache(run: Run, from: cache.Cache): nil
+    local tally = run.session.tally
+    pcall(cache.save, from, tally.tests, tally.suites)
+    for _, package in pairs(from.packages) do
+        local hit = package.hit
+        if hit == nil then
+            continue
+        end
+        tally.cachedPackages = tally.cachedPackages + 1
+        for _, record in ipairs(hit.tests) do
+            record.status = "cached"
+            tallies.add(tally, record)
+        end
+        for _, row in ipairs(hit.suites) do
+            row.status = "cached"
+            tally.suites[#tally.suites + 1] = row
+        end
+    end
+end
+
+-- How many worker processes to split the suites across, or nil to run them here.
+local function workerCount(run: Run, selected: {Suite}): integer?
+    local chosen = run.options
+    if run.role.child or chosen.caseCount > 0 or chosen.audit
+        -- Every worker would write the one counter file.
+        or run.coverage ~= nil or #selected == 0 then
+        return nil
+    elseif #selected == 1 then
+        return fanout.workersForOne(chosen, run.session.timings, selected[1])
+    elseif chosen.jobs == 1 then
+        -- An isolated suite among others needs a process of its own even so.
+        for _, suite in ipairs(selected) do
+            if lanes.of(run.catalog.root, suite) == "isolated" then
+                return 1
+            end
+        end
+
+        return nil
+    end
+
+    return math.max(1, chosen.jobs or fanout.defaultWorkers())
+end
+
+-- Runs the suites, here or on workers.
+local function execute(run: Run, selected: {Suite}, wanted: {[string]: {queue.Slice}}?): fanout.Predictions
+    local count = workerCount(run, selected)
+    if run.options.queue ~= nil then
+        queuework.run(run.session, run.options.queue as string, run.pool, run.role.lane)
+    elseif count ~= nil then
+        return fanout.run({
+            options = run.options,
+            catalog = run.catalog,
+            timings = run.session.timings,
+            suites = selected,
+            cacheRoot = run.cacheRoot,
+            pool = run.pool,
+            workers = count,
+            started = run.started,
+            tally = run.session.tally
+        })
+    else
+        for _, suite in ipairs(selected) do
+            if run.session.announces.suites then
+                console.trace("suite", suite.name)
+            end
+            suiterun.run(run.session, suite, wanted ~= nil and wanted[suite.name] or nil)
+        end
+    end
+
+    return {}
+end
+
+-- Records what the run measured, for the next one to plan from. Only the process
+-- that saw the whole selection does: one worker ran whichever pieces it took.
+local function remember(run: Run): nil
+    local chosen = run.options
+    timings.remember(
+        run.session.timings,
+        run.session.tally.suites,
+        run.session.tally.tests,
+        function(suite: string): boolean
+            return run.catalog.byName[suite] ~= nil
+        end,
+        function(suite: string): boolean
+            return chosen.caseCount > 0 and not chosen.wholeSuites[suite]
+        end
+    )
+end
+
+-- Judges the run's suites by their budgets, adding a failure for each that fails.
+local function judgeBudgets(run: Run): {budgets.Over}
+    if run.role.child then
+        return {}
+    end
+    local over = budgets.over(run.catalog, run.session.tally.suites)
+    for _, failure in ipairs(budgets.failures(run.catalog, over)) do
+        tallies.addFailure(run.session.tally, failure.suite, "<budget>", failure.message)
+    end
+
+    return over
+end
+
+-- Writes the report where it was asked for.
+local function write(run: Run, finished: reports.Finished): nil
+    if not run.options.json then
+        io.stdout:write(reports.text(finished))
+        return
+    end
+    local document = reports.document(finished)
+    if run.options.workerReport == nil then
+        io.stdout:write(document)
+        return
+    end
+    -- The parent made the directory, so a path without one is a mistake to say.
+    local file, problem = io.open(run.options.workerReport as string, "wb")
+    if file == nil then
+        error("cannot write the worker report: " .. tostring(problem), 0)
+    end
+    local wrote, why = file:write(document)
+    file:close()
+    if not wrote then
+        error("cannot write the worker report: " .. tostring(why), 0)
+    end
+end
+
+-- Runs what `selected` names and reports it. Answers the exit status.
+local function runSuites(run: Run, arguments: {string}, selected: {Suite}, held: {{
+    name: string,
+    reason: string
+}}, wanted: {[string]: {queue.Slice}}?): integer
+    local tally = run.session.tally
+    if run.options.caseCount > 0 then
+        checkCases(run, selected, held)
+    end
+    for _, suite in ipairs(held) do
+        suiterun.recordUnavailable(run.session, suite.name, suite.reason)
+    end
+    local reused = openCache(run, arguments, selected)
+    local audited = run.options.audit
+    local stopAudit = reused ~= nil and audited and audit.start(reused) or nil
+    local remaining = reused ~= nil and not audited and withoutHits(reused, selected) or selected
+    local predictions = execute(run, remaining, wanted)
+    local durationMs = clock.now() - run.started
+    if not run.role.child then
+        remember(run)
+    end
+    if stopAudit ~= nil then
+        stopAudit()
+    elseif reused ~= nil then
+        settleCache(run, reused)
+    end
+    if run.coverage ~= nil then
+        coveragefile.save(run.coverage as coveragefile.Counters)
+    end
+    console.endLine()
+    reports.sort(tally)
+    local over = judgeBudgets(run)
+    write(run, {
+        tally = tally,
+        durationMs = durationMs,
+        predictions = predictions,
+        overBudget = over,
+        undeclared = budgets.undeclared(run.catalog, over),
+        timingRows = run.options.timingRows
+    })
+    -- A run that found nothing is broken rather than passing. A child is not asked:
+    -- a slice of a suite with hooks may hold nothing.
+    if tally.total == 0 and not run.role.child then
+        io.stderr:write("nupp: no tests were discovered\n")
+        return FAILED
+    end
+
+    return tally.failed == 0 and PASSED or FAILED
+end
+
+local function start(root: string, arguments: {string}): integer
+    local chosen = options.parse(arguments)
+    local run = begin(root, chosen)
+    local wanted = #chosen.shard > 0 and queue.bySuite(chosen.shard) or nil
+    local selected, held = selectSuites(run, wanted)
+    if chosen.listing ~= nil then
+        list(run, selected)
+
+        return PASSED
+    end
+    if not run.role.child then
+        -- A store that cannot be swept is swept by the next run.
+        pcall(fixtures.reap, run.session.fixtures)
+    end
+
+    return runSuites(run, arguments, selected, held, wanted)
+end
+
+--- Runs the suites under `root` as `arguments` say, and answers the exit status.
+--- What a suite asks for temporary names is removed by then.
+export function run(root: string, arguments: {string}): integer
+    local ok, answer = pcall(start, root, arguments)
+    if not ok then
+        local usage = type(answer) == "table" and (answer as any).usage or nil
+        io.stderr:write("nupp: " .. tostring(usage or answer) .. "\n")
+        answer = usage ~= nil and REFUSED or FAILED
+    end
+    tempnames.cleanup()
+
+    return answer as integer
+end

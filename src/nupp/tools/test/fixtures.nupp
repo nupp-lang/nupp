@@ -1,0 +1,380 @@
+--[[
+Content-addressed fixtures: immutable directories a case produces once and every
+other case, in this run and later ones, reuses.
+
+The lock is a file created exclusively rather than a directory whose existence is
+checked. Making a directory is deliberately idempotent on every provider, so it
+cannot say which worker won.
+]]
+module nupp.tools.test.fixtures
+
+const files = require("io.internal.files")
+const fingerprint = require("nupp.compiler.project.fingerprint")
+const fs = require("nupp.compiler.fs")
+const host = require("nupp.tools.test.host")
+const json = require("nupp.tools.test.json")
+const tempnames = require("nupp.tools.test.tempnames")
+
+const METADATA = ".nupp-fixture.json"
+const METADATA_VERSION = 1
+-- How long a lock that names no holder this host can ask about is waited on.
+const UNKNOWN_HOLDER_SECONDS = 10 * 60
+-- How old such a lock is when a new run takes it for abandoned.
+const LEASE_SECONDS = 15 * 60
+-- How long a consumer waits on a producer that is still running. Not a budget
+-- for the producer, which is as slow as its work is: only a bound on trusting a
+-- process id that may since have been handed to something else.
+const LIVE_PRODUCER_SECONDS = 3 * 60 * 60
+
+const digest = fingerprint.contentDigest(true)
+
+--- Makes a fixture in the directory it is given, and answers a JSON value.
+export type Producer = function(directory: string): any
+
+local type Entry = {
+    path: string,
+    kind: "file" | "directory",
+    digest: string?
+}
+
+-- When a lock was taken and by which process. One being written may say neither.
+local type Stamp = {
+    created: integer?,
+    holder: integer?
+}
+
+-- Where one fixture's files are.
+local type Slot = {
+    root: string,
+    name: string,
+    key: string,
+    published: string,
+    failure: string,
+    lock: string
+}
+
+-- Adds everything under `directory` to `manifest`, by its path below the
+-- fixture's root. Answers why it cannot, or nil.
+local function walk(directory: string, prefix: string, manifest: {Entry}): string?
+    for name, kind in fs.children(directory) do
+        local child = name as string
+        local relative = prefix == "" and child or prefix .. "/" .. child
+        local path = directory .. "/" .. child
+        if relative == METADATA then
+            continue
+        elseif kind == "directory" then
+            manifest[#manifest + 1] = {path = relative, kind = "directory"}
+            local problem = walk(path, relative, manifest)
+            if problem ~= nil then
+                return problem
+            end
+        elseif kind == "file" then
+            local content, problem = fs.readFile(path)
+            if content == nil then
+                return "cannot read fixture artifact " .. path .. ": " .. tostring(problem)
+            end
+            manifest[#manifest + 1] = {path = relative, kind = "file", digest = digest(content)}
+        else
+            return "fixture artifacts must be regular files or directories: " .. path
+        end
+    end
+
+    return nil
+end
+
+local function manifestOf(root: string): ({Entry}?, string?)
+    local manifest: {Entry} = {}
+    local problem = walk(root, "", manifest)
+    if problem ~= nil then
+        return nil, problem
+    end
+    table.sort(manifest, function(a: Entry, b: Entry): boolean
+        return a.path < b.path
+    end)
+
+    return manifest, nil
+end
+
+-- How many entries `list` holds, or nil when it is not a plain array.
+local function arrayLength(list: any): integer?
+    if type(list) ~= "table" then
+        return nil
+    end
+    local count: integer = 0
+    for index in pairs(list) do
+        if type(index) ~= "number" or index < 1 or index ~= math.floor(index) then
+            return nil
+        end
+        count = count + 1
+    end
+
+    return count
+end
+
+-- What the fixture's record says of it, when the record is whole and the files
+-- are the ones it was published with.
+local function published(slot: Slot): any
+    local record = json.readFile(slot.published .. "/" .. METADATA)
+    if type(record) ~= "table" or record.version ~= METADATA_VERSION or record.key ~= slot.key then
+        return nil
+    end
+    local count = arrayLength(record.files)
+    local actual = manifestOf(slot.published)
+    if actual == nil or #actual ~= count then
+        return nil
+    end
+    for index, found in ipairs(actual) do
+        local expected = record.files[index]
+        if type(expected) ~= "table"
+            or expected.path ~= found.path
+            or expected.kind ~= found.kind
+            or expected.digest ~= found.digest
+        then
+            return nil
+        end
+    end
+
+    return record
+end
+
+-- Raises the failure an earlier producer of this run recorded, if one did.
+local function raiseRecordedFailure(slot: Slot): nil
+    local failed = json.readFile(slot.failure)
+    if failed ~= nil then
+        error("fixture " .. slot.key .. " failed: " .. tostring(failed.message), 0)
+    end
+end
+
+local function lockStamp(path: string): Stamp?
+    local text = fs.readFile(path)
+    if text == nil then
+        return nil
+    end
+    local created, holder = text:match("^(%d+)[^%S\n]*(%d*)")
+
+    return {created = math.tointeger(tonumber(created or "")), holder = math.tointeger(tonumber(holder or ""))}
+end
+
+-- Whether the lock's holder is running, or nil when there is no saying. Unknown
+-- is not dead: such a lock is judged by its age instead.
+local function holderRuns(stamp: Stamp?): boolean?
+    if stamp == nil or stamp.holder == nil then
+        return nil
+    end
+
+    return host.isRunning(stamp.holder as integer)
+end
+
+-- Takes a lock away from a holder that is gone. A rename, so of two processes
+-- that try, one does.
+local function reclaim(lock: string): nil
+    local claimed = lock .. ".dead-" .. tempnames.unique()
+    if os.rename(lock, claimed) then
+        os.remove(claimed)
+    end
+end
+
+-- Moves a published directory whose record is missing or corrupt out of the way.
+-- Corruption costs one cold production, and never a repair by hand.
+local function quarantine(slot: Slot): nil
+    local aside = slot.root .. "/." .. slot.name .. ".corrupt-" .. tempnames.unique()
+    os.remove(aside, true)
+    local moved, moveProblem = os.rename(slot.published, aside)
+    if not moved then
+        error("cannot quarantine corrupt fixture " .. slot.key .. ": " .. tostring(moveProblem), 0)
+    end
+    local removed, removeProblem = os.remove(aside, true)
+    if not removed then
+        error("cannot remove corrupt fixture " .. slot.key .. ": " .. tostring(removeProblem), 0)
+    end
+end
+
+-- Runs the producer in `directory` and records what it made there.
+local function record(slot: Slot, directory: string, produce: Producer): any
+    local value = produce(directory)
+    local manifest, problem = manifestOf(directory)
+    if manifest == nil then
+        error("fixture artifacts cannot be recorded: " .. tostring(problem), 0)
+    end
+    local encoded, document = pcall(json.encode, {
+        version = METADATA_VERSION,
+        key = slot.key,
+        value = value,
+        files = manifest
+    })
+    if not encoded then
+        error("fixture value is not JSON-compatible: " .. tostring(document), 0)
+    end
+    local wrote, writeProblem = fs.writeFile(directory .. "/" .. METADATA, document .. "\n")
+    if not wrote then
+        error(("cannot write %s: %s"):format(directory .. "/" .. METADATA, tostring(writeProblem)), 0)
+    end
+
+    return value
+end
+
+-- Makes the fixture, holding its lock.
+local function make(slot: Slot, produce: Producer): any
+    if files.exists(slot.published) then
+        quarantine(slot)
+    end
+    local temporary = slot.root .. "/." .. slot.name .. ".tmp-" .. tempnames.unique()
+    os.remove(temporary, true)
+    local prepared, prepareProblem = files.mkdir(temporary)
+    if not prepared then
+        error("cannot prepare fixture " .. slot.key .. ": " .. tostring(prepareProblem), 0)
+    end
+    local ok, value = pcall(record, slot, temporary, produce)
+    if not ok then
+        os.remove(temporary, true)
+        local written, problem = fs.writeFile(slot.failure, json.encode({message = tostring(value)}) .. "\n")
+        if not written then
+            error("fixture " .. slot.key .. " failed and its result could not be published: " .. tostring(problem), 0)
+        end
+        error("fixture " .. slot.key .. " failed: " .. tostring(value), 0)
+    end
+    local moved, moveProblem = os.rename(temporary, slot.published)
+    if not moved then
+        os.remove(temporary, true)
+        error("cannot publish fixture " .. slot.key .. ": " .. tostring(moveProblem), 0)
+    end
+
+    return value
+end
+
+-- What waiting on another producer came to: the fixture's record, or nil when the
+-- lock is free to take.
+local function await(slot: Slot): any
+    -- The wait follows the producer rather than the clock: one compiling wasmtime
+    -- from source on a cold machine took more than fifteen minutes. A producer
+    -- that is gone without publishing died holding the lock.
+    local began = os.time()
+    local stamp: Stamp? = nil
+    while true do
+        local found = published(slot)
+        if found ~= nil then
+            return found
+        end
+        raiseRecordedFailure(slot)
+        stamp = lockStamp(slot.lock)
+        if stamp == nil then
+            -- Released since the looks above. Whatever the producer left is there
+            -- now, and otherwise the lock is free.
+            return published(slot)
+        end
+        local running = holderRuns(stamp)
+        if running == false then
+            reclaim(slot.lock)
+            return nil
+        end
+        local waited = os.time() - began
+        if waited >= LIVE_PRODUCER_SECONDS or (waited >= UNKNOWN_HOLDER_SECONDS and running == nil) then
+            break
+        end
+        host.pause()
+    end
+    local holder = stamp ~= nil and stamp.holder or nil
+    local waited = os.time() - began
+    if holder ~= nil then
+        error(
+            (
+                "timed out after %ds waiting for fixture %s; pid %d still holds %s and is still running"
+            ):format(waited, slot.key, holder, slot.lock),
+            0
+        )
+    end
+    error(
+        (
+            "timed out after %ds waiting for fixture %s; %s does not name its producer, "
+            .. "and a run started once it is %d minutes old reclaims it"
+        ):format(waited, slot.key, slot.lock, LEASE_SECONDS // 60),
+        0
+    )
+end
+
+--- Finds or produces the fixture `key` in the store at `root`.
+---
+--- @return the published directory
+--- @return the producer's value
+--- @return whether it was already published
+export function resolve(root: string, key: string, produce: Producer): (string, any, boolean)
+    if type(key) ~= "string" or key:match("^[A-Za-z0-9._-]+$") == nil then
+        error("fixture keys must contain only letters, digits, dot, underscore, and hyphen", 2)
+    elseif type(produce) ~= "function" then
+        error("fixture producer must be a function", 2)
+    end
+    local made, problem = files.mkdir(root)
+    if not made then
+        error("cannot create fixture store: " .. tostring(problem), 2)
+    end
+    local name = "fixture-" .. digest("nupp-test-fixture\0" .. key)
+    local slot: Slot = {
+        root = root,
+        name = name,
+        key = key,
+        published = root .. "/" .. name,
+        failure = root .. "/" .. name .. ".failed.json",
+        lock = root .. "/" .. name .. ".lock",
+    }
+    while true do
+        local found = published(slot)
+        if found ~= nil then
+            return slot.published, found.value, true
+        end
+        raiseRecordedFailure(slot)
+        if host.createExclusively(slot.lock) then
+            -- Another producer may have published between the look and the lock.
+            found = published(slot)
+            local ok, value = true, nil
+            if found == nil then
+                ok, value = pcall(make, slot, produce)
+            end
+            os.remove(slot.lock)
+            if not ok then
+                error(value, 2)
+            end
+
+            return slot.published, (found as any)?.value ?? value, found ~= nil
+        end
+        found = await(slot)
+        if found ~= nil then
+            return slot.published, (found as any).value, true
+        end
+    end
+end
+
+-- Whether a lock left at `path` holds nothing up any more.
+local function abandoned(path: string): boolean
+    local stamp = lockStamp(path)
+    local running = holderRuns(stamp)
+    if running ~= nil then
+        return not running
+    end
+    local created: number? = stamp ~= nil and stamp.created or nil
+    if created == nil then
+        local _, _, modified = files.stat(path)
+        created = modified ~= nil and modified / 1000 or nil
+    end
+
+    return created ~= nil and created <= os.time() - LEASE_SECONDS
+end
+
+--- Clears what an earlier run left in the store at `root`.
+---
+--- A failed producer's result reaches every consumer in one run, and a new run
+--- gets one new attempt. A killed one can leave its lock behind. Published
+--- fixtures stay, and so does the lock of a producer that is still working.
+export function reap(root: string): nil
+    if not files.exists(root) then
+        return
+    end
+    for entry in fs.children(root) do
+        local name = entry as string
+        local path = root .. "/" .. name
+        if name:match("%.failed%.json$") ~= nil then
+            os.remove(path)
+        elseif name:match("%.lock$") ~= nil and abandoned(path) then
+            reclaim(path)
+        end
+    end
+end

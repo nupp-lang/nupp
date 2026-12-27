@@ -5,7 +5,7 @@
 -- (graphrun.lua) over a memory that holds the array and nothing past it, so
 -- a load the scalar loop would not make fails.
 local test = require("assert")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local graphrun = dofile(paths.tests .. "/compiler/pe/graphrun.lua")

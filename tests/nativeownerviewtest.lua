@@ -45,7 +45,7 @@ local function fixture(action)
         local s = unit.session(dir, {{path = path, moduleName = "model"}}, TARGET, {"src"})
         action(s, s.module("model").functions)
     end)
-    require("helpers.scratchdir").remove(dir)
+    require("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

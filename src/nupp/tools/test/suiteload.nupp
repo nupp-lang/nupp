@@ -1,0 +1,143 @@
+--[[
+Loads a suite's file and reads its hooks and cases.
+]]
+module nupp.tools.test.suiteload
+
+const audit = require("nupp.tools.test.audit")
+const corechunk = require("nupp.compiler.vm.corechunk")
+const environment = require("nupp.compiler.project.env")
+const fs = require("nupp.compiler.fs")
+const {SYNTHETIC_CASES} = require("nupp.tools.test.options")
+const {type Suite} = require("nupp.tools.test.suites")
+
+--- A case or a lifecycle hook.
+export type Body = function(): nil
+
+export type Hooks = {
+    beforeAll: Body?,
+    afterAll: Body?,
+    beforeEach: Body?,
+    afterEach: Body?
+}
+
+--- A suite that is ready to run.
+export type Loaded = {
+    hooks: Hooks,
+
+    --- The cases' names, sorted.
+    cases: {string},
+    bodies: {[string]: Body},
+
+    --- What a Lua suite answers second, to call when it is done.
+    release: Body?
+}
+
+-- Loading it puts the `require` that finds a project's own modules in the globals,
+-- which have to hold it before a queue worker records what to go back to.
+require("nupp.runtime.luaload")
+
+const HOOKS: {[string]: boolean} = {beforeAll = true, afterAll = true, beforeEach = true, afterEach = true}
+
+local prepared = false
+
+-- Has this process check what it compiles in the project around the test directory,
+-- whose environment is then made once for every suite.
+local function useProject(root: string): nil
+    if not prepared then
+        prepared = true
+        corechunk.useEnvironment(environment.new(fs.dirname(fs.absolute(root))))
+    end
+end
+
+-- Compiles a Nupp suite as a module of the project and runs it.
+local function loadNupp(suite: Suite, path: string): any
+    -- A suite of the compiler's own packages keeps its place among them, which is
+    -- what lets it read their private modules.
+    local name = suite.path:match("^nupp/") ~= nil and suite.path:gsub("%.nupp$", ""):gsub("/", ".") or suite.name
+    local text = assert(fs.readFile(path))
+    local bytes, problem = corechunk.compileProgram(text, path, "@" .. path, name)
+    if bytes == nil then
+        error("cannot compile Nupp test suite " .. path .. ": " .. tostring(problem), 0)
+    end
+    local ok, value = audit.during(function(): any
+        local loadBytes: any = load
+        local loaded, failure = loadBytes(bytes, "@" .. path, "b")
+        if failure ~= nil then
+            error(failure, 0)
+        end
+
+        return loaded
+    end)
+    if not ok then
+        error(value, 0)
+    end
+
+    return value
+end
+
+local function loadLua(path: string): (any, Body?)
+    local run: any = dofile
+    local release: Body? = nil
+    local ok, value = audit.during(function(): any
+        local loaded, second = run(path)
+        release = second
+
+        return loaded
+    end)
+    if not ok then
+        error(value, 0)
+    end
+
+    return value, release
+end
+
+-- Sorts a suite's entries into hooks and cases.
+local function parts(name: string, entries: any): (Hooks, {string}, {[string]: Body})
+    if type(entries) ~= "table" then
+        error(("test suite %s returned %s, not a table of cases"):format(name, type(entries)), 0)
+    end
+    local hooks: any = {}
+    local cases: {string}, bodies: {[string]: Body} = {}, {}
+    for key, body in pairs(entries as {[any]: any}) do
+        if type(key) ~= "string" or key == "" then
+            error(("test suite %s has a case whose name is not a non-empty string"):format(name), 0)
+        elseif key:find("[%c]") ~= nil then
+            error(("test suite %s has a case name containing a control character"):format(name), 0)
+        elseif SYNTHETIC_CASES[key] then
+            error(("test suite %s uses reserved case name %s"):format(name, key), 0)
+        elseif type(body) ~= "function" then
+            error(("test suite %s entry %s is not a function"):format(name, key), 0)
+        elseif HOOKS[key] then
+            hooks[key] = body
+        else
+            cases[#cases + 1] = key
+            bodies[key] = body
+        end
+    end
+    table.sort(cases)
+
+    return hooks, cases, bodies
+end
+
+--- Loads `suite` from the test directory at `root`. Raises what is wrong with it.
+export function load(root: string, suite: Suite): Loaded
+    local path = root .. "/" .. suite.path
+    local entries: any = nil
+    local release: Body? = nil
+    -- A Lua suite's helpers are Nupp modules of the project too.
+    useProject(root)
+    if suite.extension == "lua" then
+        entries, release = loadLua(path)
+    else
+        entries = loadNupp(suite, path)
+    end
+    local ok, hooks, cases, bodies = pcall(parts, suite.name, entries)
+    if not ok then
+        if release ~= nil then
+            release()
+        end
+        error(hooks, 0)
+    end
+
+    return {hooks = hooks as Hooks, cases = cases as {string}, bodies = bodies as {[string]: Body}, release = release}
+end

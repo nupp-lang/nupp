@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local write: any = fixture.write
@@ -7,7 +7,7 @@ local read: any = fixture.read
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local compiledRuntimeSources: any = loader("helpers.projectfixture").compiledRuntimeSources
+local compiledRuntimeSources: any = loader("tests.helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
 
