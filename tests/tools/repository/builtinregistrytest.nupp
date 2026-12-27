@@ -171,8 +171,8 @@ local function libraryOwnerOf(registry: any, library: any): any
 end
 
 --- Every place `text` reaches a builtin it is not part of, as `path:line` lines:
---- a require of one of its modules, static or literal dynamic, a qualified path
---- through one, an `@requires-dynamically` naming one, and a `cdef` binding one
+--- a require of one of its modules, static or literal dynamic, an import or a
+--- qualified path of one, an `@requires-dynamically` naming one, and a `cdef` binding one
 --- of its libraries.
 local function reaches(registry: any, text: any, path: any, display: any): any
     local own = ownerOf(registry, moduleOf(text, path))
@@ -200,11 +200,10 @@ local function reaches(registry: any, text: any, path: any, display: any): any
             end
         elseif token.kind == "name"
             and not (previous and (previous.text == "." or previous.text == ":" or previous.text == "local"))
-            and following
-            and following.text == "."
+            and (following and following.text == "." or previous and previous.text == "import")
         then
-            -- A dotted path, as long as it goes: the shortest prefix a builtin
-            -- owns is the module it reaches.
+            -- An import's path or a dotted one, as long as it goes: the shortest
+            -- prefix a builtin owns is the module it reaches.
             local parts, at = {token.text}, index
             while tokens[at + 1] and tokens[at + 1].text == "." and tokens[at + 2] and tokens[at + 2].kind == "name" do
                 parts[#parts + 1] = tokens[at + 2].text
@@ -314,11 +313,13 @@ function M.theScanReportsEachWayOfReachingABuiltin(): nil
     local found = scan(SEEDED, FIXTURES .. "/src")
     local text = table.concat(found, "\n")
     local expected = {
-        "src/facade/init.nupp:3 requires seededbuiltin, which is builtin seeded's",
-        "src/facade/init.nupp:4 requires seededbuiltin.reader, which is builtin seeded's",
-        "src/facade/init.nupp:7 reaches seededbuiltin, which is builtin seeded's",
-        "src/facade/init.nupp:10 requires nupp.runtime.provider.seeded dynamically, which is builtin seeded's",
-        "src/facade/init.nupp:13 binds nuppseeded, which is builtin seeded's",
+        "src/facade/init.nupp:1 requires seededbuiltin, which is builtin seeded's",
+        "src/facade/init.nupp:2 requires seededbuiltin.reader, which is builtin seeded's",
+        "src/facade/init.nupp:5 reaches seededbuiltin, which is builtin seeded's",
+        "src/facade/init.nupp:8 requires nupp.runtime.provider.seeded dynamically, which is builtin seeded's",
+        "src/facade/init.nupp:11 binds nuppseeded, which is builtin seeded's",
+        "src/importer.nupp:1 reaches seededbuiltin, which is builtin seeded's",
+        "src/importer.nupp:2 reaches seededbuiltin, which is builtin seeded's",
     }
     for _, line in ipairs(expected) do
         assert(text:find(line, 1, true), "the scan missed " .. line .. ":\n" .. text)
