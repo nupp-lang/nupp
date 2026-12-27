@@ -104,9 +104,6 @@ local function keptFixture(body, facts, fixture)
     -- as a fresh process does, and puts the project back after.
     local project = corechunk.checksInProject()
     local previous = corechunk.environmentInUse()
-    if project then
-        corechunk.useEnvironment(nil)
-    end
     local variables = {NUPP_CACHE_HOME = home}
     local factsPath
     if facts then
@@ -116,6 +113,10 @@ local function keptFixture(body, facts, fixture)
         variables.NUPP_CORE_SELF_BUILD_TARGET = false
     end
     withVariables(variables, function()
+        -- Inside, since a run that can't set variables skips before this.
+        if project then
+            corechunk.useEnvironment(nil)
+        end
         local relative = fixture and "src/nupp/cachefixture.nupp" or MODULE
         local display = fixture and directory .. "/fixture/" .. relative or relative
         local path = fixture and display or root .. "/" .. relative
