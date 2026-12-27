@@ -153,7 +153,7 @@ local record Point
 end
 local co = coroutine.create(function(): integer
     local point = Point(x = 5)
-    local answer = body(7)
+    local answer = body(7) as integer
     assert(point is Point, "the record keeps its type")
     return math.max(answer + point.x, Point(x = 1).x)
 end)
