@@ -578,6 +578,10 @@ local function switchForm(state, node)
             end)
         else
             local selected = switchArm(state, node, arm)
+            if arm.guard then
+                -- A guard that fails goes on to the next arm.
+                selected = choose(expression(state, arm.guard.expr), selected, nextArm)
+            end
             local values = arm.values or {}
             for position = #values, 1, -1 do
                 local matches = {kind = "binop", op = "==", lhs = subject, rhs = expression(state, values[position])}
@@ -1094,12 +1098,34 @@ end
 
 local STOP = {{kind = "break"}}
 
+-- An `if NAME = EXPR then` clause: taken when the value is not nil, which its
+-- block reads by the name.
+local function bindingClause(state, clause, otherwise)
+    local held
+    local present = operation(
+        function(value)
+            held = value
+
+            return value ~= nil
+        end,
+        {expression(state, clause.cond)}
+    )
+    local body = scoped(state, blockForm(state, clause.body), nil, function(inner)
+        declare(inner, clause.binding.text, held)
+    end)
+
+    return test(present, {body}, otherwise)
+end
+
 local function branch(state, stat)
     local otherwise = stat.elseClause and {scoped(state, blockForm(state, stat.elseClause.body))} or {}
     local clauses = stat.clauses or {}
     for index = #clauses, 1, -1 do
         local clause = clauses[index]
-        otherwise = {test(expression(state, clause.cond), {scoped(state, blockForm(state, clause.body))}, otherwise)}
+        otherwise = {
+            clause.binding and bindingClause(state, clause, otherwise)
+            or test(expression(state, clause.cond), {scoped(state, blockForm(state, clause.body))}, otherwise)
+        }
     end
 
     return otherwise[1]
