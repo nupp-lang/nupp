@@ -283,9 +283,12 @@ local function repaired(source: string): string
 end
 
 function M.aModuleLineIsRefusedWithItsDeletion(): nil
-    testAssert.eq(repaired("export const x = 1\n"), "export const x = 1\n")
-    testAssert.eq(repaired("--- About the file.\nexport const x = 1\n"), "--- About the file.\n\nexport const x = 1\n")
-    testAssert.eq(repaired("@!internal\n"), "@!internal\n")
+    testAssert.eq(repaired("module a.b\n\nexport const x = 1\n"), "export const x = 1\n")
+    testAssert.eq(
+        repaired("--- About the file.\nmodule a\n\nexport const x = 1\n"),
+        "--- About the file.\n\nexport const x = 1\n"
+    )
+    testAssert.eq(repaired("@!internal\nmodule a\n"), "@!internal\n")
 end
 
 function M.anExportAssignmentIsRefusedWithAReturn(): nil
@@ -791,7 +794,7 @@ local function consume(...: unpackof nupp.workers.contracts.Submitted(function(s
 end
 
 function M.bareBundledModuleRootsKeepCanonicalCachedIdentity(): nil
-    withProject({["src/app.nupp"] = "export const api = serde\n"}, function(dir)
+    withProject({["src/app.nupp"] = "export function api(): unknown\n    return serde\nend\n"}, function(dir)
         local env = projectEnv(dir)
         assert(not env.ensureProjectIndex(env).declaredModules.serde, "fixture must use the bundled serde root")
         local source = readFile(dir .. "/src/app.nupp")
@@ -801,7 +804,7 @@ function M.bareBundledModuleRootsKeepCanonicalCachedIdentity(): nil
         -- Run before the VM image is made: its lowering adds statements to
         -- the checked tree, which the core's would then find there.
         local published = program.run(parsed, "app", dir .. "/src/app.nupp")
-        testAssert.eq(published.api, loader("serde"), "the cached canonical module instance")
+        testAssert.eq(published.api(), loader("serde"), "the cached canonical module instance")
         local image = program.image(parsed, "app", dir .. "/src/app.nupp")
         assert(program.names(image, "serde"), "the bundled root keeps its canonical name")
         assert(not program.names(image, "nupp.serde"), "the retired root is absent")
@@ -1453,13 +1456,8 @@ function M.mergedSpanFacadeKeepsTrustedRangeProofsAndRefusals(): nil
             [
                 "src/bytes/span.nupp"
             ] = [[
-local spans = require("nupp.mem.span")
-local indexed = require("nupp.mem.indexed")
-export type Span<T> = spans.Span<T>
-export type WriteSpan<T> = spans.WriteSpan<T>
-export type Range = indexed.Range
-export const range = indexed.range
-export const writecarray = spans.writeCarray
+export nupp.mem.span.{Span, WriteSpan, writeCarray}
+export nupp.mem.indexed.{Range, range}
 ]],
             [
                 "src/main.nupp"
@@ -1474,7 +1472,7 @@ export function work(exclusive output: span.WriteSpan<Cell>): nil
     end
 end
 export function fill(exclusive storage: Cell[?], count: integer): nil
-    const values = span.writecarray(storage, count)
+    const values = span.writeCarray(storage, count)
     for index = 1, #values do
         values[index].value = 7
     end
@@ -1537,7 +1535,7 @@ local main = require("main")
 local span = require("bytes.span")
 const storage = carray(main.Cell, 2)
 main.fill(storage, 2)
-const values = span.writecarray(storage, 2)
+const values = span.writeCarray(storage, 2)
 main.work(values)
 local result = values[1].value + values[2].value
 own.drop(values)
