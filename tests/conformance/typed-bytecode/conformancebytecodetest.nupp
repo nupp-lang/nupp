@@ -5,7 +5,7 @@
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
-local EDITIONS = {pending = "editions-and-migration"}
+local TYPES = {pending = "edition-two-types"}
 
 local ADD = [[
 local function add(a: int64, b: int64): int64
@@ -67,10 +67,9 @@ conformance.case(
             [[
 local struct Money
     cents: i64
-
-    function __add(self, other: Money): Money
-        return Money(cents = self.cents + other.cents)
-    end
+end
+function Money.__add(self, other: Money): Money
+    return Money(cents = self.cents + other.cents)
 end
 local function sum(a: Money, b: Money): Money
     return a + b
@@ -81,7 +80,7 @@ return sum
         )
         test(counts["CALL"] ~= nil, "the operator is a direct call to its method")
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case("typed-bytecode#frame-layout-table", "each function carries a frame layout table", function(): nil

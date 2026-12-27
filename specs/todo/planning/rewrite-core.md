@@ -146,7 +146,7 @@ the waits its own spec names are met.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
-| 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, test-suite-reset, then core-interpreter, incremental-core, nogc, snapshot-cards, regions, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core. |
+| 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, edition-two-types, test-suite-reset, then core-interpreter, incremental-core, nogc, snapshot-cards, regions, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core. |
 | 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, os-filesystem, compression, copy-reduction, debugger's first release | They do not depend on the route being replaced. |
 | 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the optimizing tier and the new collector, or are language features, which wait for core-interpreter. |
 
@@ -156,7 +156,8 @@ landed.
 
 These are the waits between specs beyond each member spec's own:
 
-- editions-and-migration waits on retire-metatables landing on `main`.
+- editions-and-migration waits on retire-metatables landing on `main`, and its
+  seed on edition-two-types, so the flip rewrites each module once.
 - core-interpreter and incremental-core run beside editions-and-migration and
   test-suite-reset. The lowering reads whichever edition a package declares,
   and the interpreter runs the conformance cases that exist when it starts.
@@ -182,6 +183,7 @@ These are the waits between specs beyond each member spec's own:
 graph TD
   performance_gates["performance-gates"] --> editions_and_migration["editions-and-migration"]
   retire_metatables["retire-metatables"] --> editions_and_migration
+  edition_two_types["edition-two-types"] --> editions_and_migration
   editions_and_migration --> test_suite_reset["test-suite-reset"]
   performance_gates --> core_interpreter["core-interpreter"]
   performance_gates --> incremental_core["incremental-core"]

@@ -5,6 +5,7 @@ local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
 local EDITIONS = {pending = "editions-and-migration"}
+local TYPES = {pending = "edition-two-types"}
 local COLLECTOR = {pending = "collector-and-barrier"}
 
 -- Runs `body`, statements over `a` and `b`, two `uint64` parameters no fold
@@ -43,7 +44,7 @@ return half
         )
         test.eq(half, 1.5)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -64,7 +65,7 @@ conformance.case(
             (1 << 40) + 255
         )
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -73,7 +74,7 @@ conformance.case(
     function(): nil
         conformance.refuses("local fits: u8 = 255\nreturn fits\n", "local tooBig: u8 = 256\nreturn tooBig\n")
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -85,7 +86,7 @@ conformance.case(
             "local a: i32 = 1\nlocal b: i64 = 2\nreturn a + b\n"
         )
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case("language-core#arithmetic-and-conversion", "integer overflow traps", function(): nil
@@ -216,7 +217,7 @@ return scores[#scores - 1]
         )
         test.eq(last, 30)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -225,7 +226,7 @@ conformance.case(
     function(): nil
         conformance.traps("local scores: Array<i32> = {10, 20, 30}\nlocal at: i64 = 3\nreturn scores[at]\n")
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case("language-core#nil-and-optionals", "a type does not include nil", function(): nil
@@ -273,7 +274,7 @@ return a.x
 ]]
         test.eq(conformance.run(source), 1)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case("language-core#records-structs-and-interfaces", "a record is shared on assignment", function(): nil
@@ -393,7 +394,7 @@ return sum.x + sum.y
 ]]
         test.eq(conformance.run(source), 10.0)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -431,7 +432,7 @@ return Point(x = 1, y = 2) == Point(x = 1, y = 2)
 ]]
         test.eq(conformance.run(source), true)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -448,7 +449,7 @@ return #names
 ]]
         test.eq(conformance.run(source), 2)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -462,7 +463,7 @@ return names:contains("ada") and ages["ada"] == 36
 ]]
         test.eq(conformance.run(source), true)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -471,7 +472,7 @@ conformance.case(
     function(): nil
         conformance.refuses("local nothing: Array<i64> = {}\nreturn nothing\n", "local nothing = {}\nreturn nothing\n")
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case(
@@ -487,7 +488,7 @@ return #items + items[99]
 ]]
         test.eq(conformance.run(source), 199)
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case("language-core#errors", "a failed assert panics with its message", function(): nil
@@ -662,7 +663,7 @@ return total
         test(counts["SPANGET.I64.CITED"] ~= nil, "the element read is an unchecked span read")
         test(counts["SPANGET.I64.BOUNDS"] == nil, "the loop's index is proved in range")
     end,
-    EDITIONS
+    TYPES
 )
 
 conformance.case("language-core#compile-time-evaluation", "a comptime block runs at compile time", function(): nil
@@ -703,7 +704,7 @@ conformance.case(
             "local a: i64 = 7\nlocal b: i64 = 2\nreturn a / b\n"
         )
     end,
-    EDITIONS
+    TYPES
 )
 
 return conformance.suite()
