@@ -29,7 +29,9 @@ local record hostcalls
     snapshotthreadstate: function(value: thread): any
     snapshotnewthread: function(main: boolean?): thread
     snapshotrestorethread: function(value: any): thread
-    snapshotfillthread: function(value: thread, state: any): nil
+    -- `value` is a thread to fill with `state`, or, with no state, one to put back
+    -- in its chain or a restored state whose modules are then loaded.
+    snapshotfillthread: function(value: any, state: any): nil
     snapshotstepthread: function(value: thread, instructions: integer): {[integer]: any}
     -- Checkpoint tests' probe of the running coroutine's data stacks
     -- (`nupp.runtime.core.datasnapshot`'s `probe`): 0 pushes a value and

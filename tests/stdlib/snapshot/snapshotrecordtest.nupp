@@ -188,6 +188,34 @@ function M.aRestoredRecordIsOfTheTypeItsCodeNames(): nil
     assert(saved.track.voice:label() == "voice bass")
 end
 
+--- Code loaded from source holds the globals. A stopped coroutine's save names
+--- them, so it takes nothing a program put there and restores to the same table.
+function M.aStoppedCoroutinesSaveNamesTheGlobals(): nil
+    local loader: any = require
+    local snapshots = loader("nupp.runtime.provider.coresnapshot")
+    local source = [[
+        local function step(name)
+            local given = coroutine.yield(name)
+            return _G, _G[name] == given
+        end
+        return step
+    ]]
+    local step = assert(load(source, "=globals", "t"))() as any
+    local paused = coroutine.create(step)
+    local name = "snapshotrecordtest.held"
+    assert(coroutine.resume(paused, name))
+    local before = snapshots.saveThread(paused, "only")
+    local globals = _G as any
+    globals[name] = {}
+    local saved, bytes = pcall(snapshots.saveThread, paused, "only")
+    local held = globals[name]
+    local resumed, seen, same = coroutine.resume(snapshots.loadThread(before), held)
+    globals[name] = nil
+    assert(saved and bytes == before, "a global the program set changes no save")
+    assert(before == snapshots.saveThread(paused, "reference"), "both encoders write the same bytes")
+    assert(resumed and seen == globals and same, "the restored coroutine reads the running program's globals")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))
@@ -612,6 +640,40 @@ function M.aDeclarationMadeAgainSavesAndLoadsBeforeACollection(): nil
     end)
     collectgarbage("restart")
     assert(ok, tostring(problem))
+end
+
+-- A game's instance hasn't loaded the program's modules, and learns of their policies
+-- from the checkpoint it restores.
+function M.aCheckpointsPoliciesLoadWhenAValueNeedsThem(): nil
+    local loader: any = require
+    local restorepolicies: any = loader("nupp.runtime.restorepolicies")
+    local module = "tests.stdlib.snapshot.latepolicy"
+    local key, name = module .. "\0runtime\0" .. "1", module .. ":Late"
+    restorepolicies.adopt({key, name})
+    assert(package.loaded[module] == nil, "a checkpoint loads no module by itself")
+    local carried: {string} = restorepolicies.carried()
+    local at: integer? = nil
+    for index = 1, #carried, 2 do
+        if carried[index] == key then
+            at = index
+        end
+    end
+    assert(at ~= nil and carried[at + 1] == name, "a save of the game names the policy again")
+    assert(restorepolicies.covering(key).name == name)
+end
+
+-- A save names a record's type by its declaration, and a restore loads the declaring
+-- module from the program's image alone.
+function M.aDeclarationsKeySaysWhichModuleMakesIt(): nil
+    local loader: any = require
+    local reflection: any = loader("nupp.runtime.provider.corereflection")
+    local libraries: any = loader("nupp.runtime.libraryvalues")
+    assert(reflection.declaringModule("app.world\0runtime\0" .. "2") == "app.world")
+    assert(reflection.declaringModule("nupp.chunk\0runtime\0" .. "2") == nil, "every chunk of load has this name")
+    assert(reflection.declaringModule("src/app/world.nupp\0nested\0" .. "40") == nil)
+    assert(libraries.imageModule("nupp.runtime.provider.corereflection") ~= nil)
+    -- This project has the file, and the program running the suite doesn't carry it.
+    assert(not pcall(libraries.imageModule, "tests.stdlib.snapshot.latepolicy"))
 end
 
 return M

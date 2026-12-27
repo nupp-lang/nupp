@@ -316,6 +316,8 @@ function M.typedCallsAndReturnsNameTheirHandlers(): nil
         ["CALLT"] = "callt",
         ["NEW.HELD"] = "newHeld",
         ["NEW.RESULT"] = "newResult",
+        ["NEWCELL.FRAME"] = "newcellFrame",
+        ["NEWCLOSURE.FRAME"] = "newclosureFrame",
         ["NEWTABLE.FRAME"] = "newtableFrame",
         ["NEWTABLE.REGION"] = "newtableRegion",
         ["RET.0"] = "ret0",

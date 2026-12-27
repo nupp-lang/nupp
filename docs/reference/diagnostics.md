@@ -151,7 +151,7 @@ that page:
 | Named and plucked arguments | [calls.md](../learn/language/named-arguments.md) | `NUPP2004`, `NUPP2006`, `NUPP2125` |
 | Narrowing | [narrowing.md](../learn/language/types/narrowing.md) | `NUPP2002`, `NUPP2109`, `NUPP2110` |
 | Overloads and overrides | [overloads.md](../learn/language/types/overloads.md) | `NUPP2118`, `NUPP2125`, `NUPP2126`, `NUPP2208` |
-| Ownership | [ownership.md](../learn/runtime/ownership/borrowing.md) | `NUPP2601`, `NUPP2602`, `NUPP2603`, `NUPP2606` through `NUPP2615`, `NUPP2620` |
+| Ownership | [ownership.md](../learn/runtime/ownership/borrowing.md) | `NUPP2601`, `NUPP2602`, `NUPP2603`, `NUPP2606` through `NUPP2615`, `NUPP2620`, `NUPP2623` |
 | Primitive types | [primitives.md](../learn/language/types/primitives.md) | `NUPP2001`, `NUPP2002`, `NUPP2004`, `NUPP2006`, `NUPP2106`, `NUPP2115` |
 | Property capabilities | [properties.md](../learn/language/types/properties.md) | `NUPP2009`, `NUPP2118` |
 | Records and structs | [records.md](../learn/language/types/records-and-structs.md) | `NUPP2118`, `NUPP2201`, `NUPP2202`, `NUPP2204`, `NUPP2205` |

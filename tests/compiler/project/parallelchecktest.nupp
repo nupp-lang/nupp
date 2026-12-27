@@ -1,6 +1,7 @@
 local loader: any = require
 local testAssert = require("assert")
 local cache: any = loader("nupp.tools.build.cache")
+local checkstate: any = loader("nupp.tools.build.checkstate")
 local fingerprint: any = loader("nupp.compiler.project.fingerprint")
 local fs: any = loader("nupp.compiler.fs")
 local json: any = loader("testjson")
@@ -195,15 +196,22 @@ local function checkState(directory: any): ...any
             reader,
             [[
 local cache = require("nupp.tools.build.cache")
+local checkstate = require("nupp.tools.build.checkstate")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local store = require("nupp.compiler.project.store")
 local stable = require("nupp.compiler.stable")
 local directory = assert(arg[1])
 local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
 local moduleHash = cache.moduleRecordFingerprint(contentCache, fingerprint.contentDigest(true))
-local saved = store.openValue(directory .. "/build/cache/checks.buf", "checks/1\0" .. moduleHash).value
-assert(saved, "the check did not persist its state")
-print(stable(saved))
+local saved = checkstate.open(directory .. "/build/cache", moduleHash)
+assert(#saved.names > 0, "the check did not persist its state")
+local modules = {}
+for _, name in ipairs(saved.names) do
+    local record = saved.state.modules[name]
+    local bodies = record.sourcePath and saved.bodiesOf(record.sourcePath, saved.state.configHash)
+    modules[name] = {record, bodies and store.plain.decode(bodies) or false}
+end
+print(stable({saved.state.configHash, saved.state.dependencies, modules}))
 ]]
         )
         local code, output = process.capture({NUPP, "run", reader, directory}, {cwd = directory})
@@ -212,10 +220,16 @@ print(stable(saved))
     end
     local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
     local moduleHash = cache.moduleRecordFingerprint(contentCache, fingerprint.contentDigest(true))
-    local saved = store.openValue(directory .. "/build/cache/checks.buf", "checks/1\0" .. moduleHash).value
-    assert(saved, "the check did not persist its state")
+    local saved = checkstate.open(directory .. "/build/cache", moduleHash)
+    assert(#saved.names > 0, "the check did not persist its state")
+    local found: {[string]: any} = {}
+    for _, name in ipairs(saved.names) do
+        local record = saved.state.modules[name]
+        local bodies = record.sourcePath and saved.bodiesOf(record.sourcePath, saved.state.configHash)
+        found[name] = {record, bodies and store.plain.decode(bodies) or false}
+    end
 
-    return stable(saved)
+    return stable({saved.state.configHash, saved.state.dependencies, found})
 end
 
 local function workerPids(path: any): any
@@ -531,7 +545,7 @@ end
 
 -- A worker's build and a serial one name a module by the same digest, so one that
 -- does not encode, which is another in every session, names nothing in either.
--- tests/core/guests/incremental.lua holds the whole bundles to each other.
+-- tests/core/guests/incremental.nupp holds the whole bundles to each other.
 function M.aModuleIsNamedByAnInterfaceThatEncodes(): nil
     local checkinputs = loader("nupp.compiler.project.checkinputs")
     testAssert.eq(checkinputs.named("0123abcd"), "0123abcd")
@@ -1170,8 +1184,9 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
 
     -- `exit` stops a worker before the scan, `hang` outlives the request deadline,
     -- `interface` damages every interface a worker sends so the consumer's decode
-    -- refuses it, and `crash` stops a worker in every check, restarted or not.
-    for _, failure in ipairs({"exit", "hang", "interface", "crash"}) do
+    -- refuses it, `crash` stops a worker in every check, restarted or not, and
+    -- `compiler` answers as another compiler does.
+    for _, failure in ipairs({"exit", "hang", "interface", "crash", "compiler"}) do
         local code, report, state = coldCheck(directory, {
             NUPP_CHECK_JOBS = "2",
             NUPP_TEST_PARALLEL_CHECK_FAILURE = failure,
@@ -1186,6 +1201,9 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
             assert(reason:find("encodedBytes=", 1, true), "timeout identifies wire volume")
             assert(reason:find("elapsedMs=", 1, true), "timeout records elapsed time")
             assert(reason:find("paths=", 1, true), "timeout identifies assigned paths")
+        end
+        if failure == "compiler" then
+            assert(report.timing.parallel.reason:find("runs another compiler", 1, true), "the reason names the cause")
         end
         if failure == "crash" then
             assert(report.timing.parallel.retries >= 1, "a crashed worker was restarted before falling back")

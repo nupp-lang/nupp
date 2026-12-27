@@ -135,7 +135,7 @@ end
 --- @param name what to call it
 --- @param fn computes the value for a key
 --- @param eq decides "did the value really change", for the early cutoff
-function Q:define(name: string, fn: function(q: any, key: any): any, eq: (function(a: any, b: any): boolean)?)
+function Q:define(name: string, fn: function(q: any, key: any): any, eq: (function(a: any, b: any): boolean)?): nil
     self.defs[name] = Def(fn = fn, eq = eq)
 end
 
@@ -145,20 +145,36 @@ end
 ---
 --- @param name what to call it
 --- @param fn computes the value for a key
-function Q:defineKept(name: string, fn: function(q: any, key: any): any)
+function Q:defineKept(name: string, fn: function(q: any, key: any): any): nil
     self.defs[name] = Def(fn = fn, keepsOpen = true)
 end
 
 --- Sets an input, which bumps the revision and so invalidates whatever depended on it.
-function Q:setInput(name: string, key: any, value: any)
+function Q:setInput(name: string, key: any, value: any): nil
     self.revision = self.revision + 1
     local byName = self.inputs[name] or {}
     self.inputs[name] = byName
     byName[key] = Input(value = value, changedAt = self.revision)
 end
 
+--- Sets an input that may never have been read. One nobody has read yet can have
+--- changed no answer, so the revision stays where it is and every answer verified at
+--- it stays verified. An answer worked out inside an import cycle holds lookups that
+--- would come out differently now, and a new revision would throw it away for them.
+function Q:supplyInput(name: string, key: any, value: any): nil
+    local byInput, byMemo = self.inputs[name], self.memo[name]
+    if (byInput and byInput[key] or byMemo and byMemo[key]) ~= nil then
+        self:setInput(name, key, value)
+
+        return
+    end
+    byInput = byInput or {}
+    self.inputs[name] = byInput
+    byInput[key] = Input(value = value, changedAt = self.revision)
+end
+
 --- Removes an overlay, so a derived definition (a disk read, say) takes over again.
-function Q:clearInput(name: string, key: any)
+function Q:clearInput(name: string, key: any): nil
     self.revision = self.revision + 1
     local byName = self.inputs[name]
     if byName then

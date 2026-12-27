@@ -2,7 +2,7 @@
 -- functions and records another module declares, through the partial
 -- evaluator: every function owner of the core guest fixture is built by the
 -- evaluator into the tagged guest graph, and the program verifies whole. The
--- core runs the fixture (tests/core/guests/run.lua, case peCasts).
+-- core runs the fixture (tests/core/guests/run.nupp, case peCasts).
 local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")

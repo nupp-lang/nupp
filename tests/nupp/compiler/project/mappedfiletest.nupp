@@ -1,0 +1,65 @@
+-- A file read a piece at a time through the runtime's read-only mapping, and
+-- what is answered where there is nothing to read.
+
+const fs = require("nupp.compiler.fs")
+const mappedfile = require("nupp.compiler.project.mappedfile")
+
+-- More than one page on every host, and no two pages alike.
+const LINES = 8000
+
+local function written(): string
+    local lines: {string} = {}
+    for index = 1, LINES do
+        lines[index] = ("line %08d"):format(index)
+    end
+
+    return table.concat(lines, "\n")
+end
+
+local function withFile(text: string, body: function(path: string): nil): nil
+    local scratch = assert(os.mktemp("mappedfile-"))
+    const path = tostring(scratch:path())
+    assert(fs.writeFile(path, text))
+    body(path)
+end
+
+export function piecesAreTheFilesBytes(): nil
+    const text = written()
+    withFile(text, function(path)
+        const file = assert(mappedfile.open(path))
+        assert(file:mapped(), "this runtime did not map the file")
+        assert(file.bytes == #text)
+        assert(file:read(0, #text) == text)
+        assert(file:read(65530, 40) == text:sub(65531, 65570))
+        assert(file:read(#text - 3, 3) == text:sub(-3))
+        assert(file:read(#text, 0) == "")
+        file:close()
+    end)
+end
+
+export function nothingIsReadPastTheEndOrAfterClosing(): nil
+    withFile("abc", function(path)
+        const file = assert(mappedfile.open(path))
+        assert(file:read(1, 3) == nil)
+        assert(file:read(4, 0) == nil)
+        assert(file:read(-1, 1) == nil)
+        file:close()
+        file:close()
+        assert(file:read(0, 1) == nil)
+        assert(not file:mapped())
+    end)
+end
+
+export function anEmptyFileIsEmpty(): nil
+    withFile("", function(path)
+        const file = assert(mappedfile.open(path))
+        assert(file.bytes == 0 and file:read(0, 0) == "")
+        file:close()
+    end)
+end
+
+export function aMissingFileIsNil(): nil
+    withFile("abc", function(path)
+        assert(mappedfile.open(path .. ".missing") == nil)
+    end)
+end

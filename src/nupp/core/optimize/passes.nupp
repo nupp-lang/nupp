@@ -18,7 +18,10 @@ export type Pass = {
     name: string,
 
     --- Changes the graph in place, and answers whether it did.
-    run: function(Graph): boolean
+    run: function(Graph): boolean,
+
+    --- Whether it writes vector operations, which not every backend selects.
+    vectors: boolean?
 }
 
 export const PASSES: {
@@ -29,17 +32,21 @@ export const PASSES: {
     {name = "hoist-invariants", run = hoisting.run},
     {name = "remove-decided", run = ranges.run},
     {name = "join-blocks", run = joining.run},
-    {name = "vectorize-loops", run = loopvectors.run},
-    {name = "pack-words", run = superwords.run},
+    {name = "vectorize-loops", run = loopvectors.run, vectors = true},
+    {name = "pack-words", run = superwords.run, vectors = true},
     {name = "remove-unread", run = cleanup.removeUnread}
 }
 
---- Runs every pass on `g`, and adds the seconds each took to `spent`.
-export function run(g: Graph, spent: Phases?): nil
+--- Runs every pass on `g`, and adds the seconds each took to `spent`. With `scalar`,
+--- for a backend that leaves vector operations to handler calls, those that write them
+--- don't run: no handler stands for what they write.
+export function run(g: Graph, scalar: boolean?, spent: Phases?): nil
     local into: Phases = spent or {}
     local started = os.clock()
     for _, pass in ipairs(PASSES) do
-        pass.run(g)
-        started = phases.lap(into, pass.name, started)
+        if not (scalar and pass.vectors) then
+            pass.run(g)
+            started = phases.lap(into, pass.name, started)
+        end
     end
 end

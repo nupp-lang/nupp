@@ -21,6 +21,34 @@ export type Recipe = {
 -- to each instance. A worker receives these descriptions, not that state.
 export const sources: {[string]: Source} = {}
 
+--- The functions that start a chunk, by name. A save of a coroutine paused as one
+--- starts names them, as it does the library's, and copies none.
+export const starters: {[string]: any} = {}
+
+-- The environment given to the chunk each coroutine is starting, until that
+-- chunk reads it.
+local environments: {[thread]: table?} = {}
+
+--- Gives the chunk this coroutine starts next environment `env`, or none.
+export function give(env: table?): nil
+    environments[assert(coroutine.running())] = env
+end
+
+--- The environment this coroutine's chunk was given, once.
+export function given(): table?
+    local running = assert(coroutine.running())
+    local env = environments[running]
+    environments[running] = nil
+
+    return env
+end
+
+--- Whether `value` stopped between giving a chunk its environment and that chunk
+--- reading it.
+export function starting(value: thread): boolean
+    return environments[value] ~= nil
+end
+
 export function capture(): Recipe
     local chunks: {string} = {}
     local cursor: integer? = nil

@@ -3,7 +3,7 @@
 -- one, cards on a large old table across growth and rehash, frozen tables,
 -- weak tables across generations, cycles running young to old and back, and
 -- minor collections interleaved with whole and incremental full ones. Each
--- answers counts run.lua works out on its own, plus a billion for every check
+-- answers counts run.nupp works out on its own, plus a billion for every check
 -- that failed or disagreement the collector's reachability oracle reports.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")

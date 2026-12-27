@@ -138,7 +138,12 @@ export function emit(path: string, parsed: any, header: any, index: any): any
                 dependencySet[intrinsicModule] = true
             end
             local required = globalRequire(node)
-            if required and index.declaredModules and index.declaredModules[required] then
+            if required
+                and (
+                    index.declaredModules and index.declaredModules[required]
+                    or index.valueModules and index.valueModules[required]
+                )
+            then
                 depend(required as string)
                 builtinExtensions.dependencies(required as string, depend)
             end

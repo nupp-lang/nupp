@@ -1,0 +1,8 @@
+# The number of every query kind (nupp.build.declarations.queries), which the
+# records on disk carry. One kind a line, numbered from one; each is a file of
+# its name under kinds/. A new kind appends a line. Moving or deleting a line
+# renumbers the kinds after it, which takes a new format version.
+format 1
+source
+checkcache
+module

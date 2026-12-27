@@ -459,6 +459,7 @@ local function install(id: integer, form: Form): nil
         builders = own,
         assumed = assumed,
         plain = form == "built",
+        scalar = form == "partial",
         emit = emit
     })
     compiledCount += 1
