@@ -2028,7 +2028,8 @@ end
 local unrunnableByModule: {[any]: {[integer]: boolean}} = metatable.weak("k")
 
 -- Whether core node `x` is something only the running program has: a module,
--- a record or a table it holds, or a global a build does not answer.
+-- a record or a table it holds, a global a build does not answer, or a count
+-- a coverage build makes as it runs.
 local function runTimeOnly(ev: any, x: any): boolean
     local kind = x.kind
     if kind == "var" then
@@ -2038,7 +2039,11 @@ local function runTimeOnly(ev: any, x: any): boolean
         return not folding.reads(x.name)
     end
 
-    return kind == "module" or kind == "new" or kind == "store" and x["global"] ~= nil or x.rowField ~= nil
+    return kind == "module"
+        or kind == "new"
+        or kind == "probe"
+        or kind == "store" and x["global"] ~= nil
+        or x.rowField ~= nil
 end
 
 local function unrunnable(ev: any): {[integer]: boolean}
