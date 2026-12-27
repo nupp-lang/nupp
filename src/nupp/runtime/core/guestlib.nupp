@@ -512,9 +512,16 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == snapshotlibrary.SNAPSHOT_RESTORE_THREAD then
         local thread = threads.newCheckpoint(ctx)
         threads.restoreCheckpoint(ctx, thread, a)
+        guestscope.hold(ctx, thread)
+        threads.publishModules(ctx, a)
+        guestscope.release(ctx)
         return thread
     elseif id == snapshotlibrary.SNAPSHOT_FILL_THREAD then
         if b == values.NIL then
+            if guestvalues.objkind(a) == heap.KIND_TABLE then
+                return threads.publishModules(ctx, a)
+            end
+
             return threads.activateCheckpoint(a)
         end
 

@@ -10,6 +10,7 @@ an argument no caller writes.
 
 const diagnosticMod = require("nupp.compiler.diagnostic")
 const diagnosticsMod = require("nupp.compiler.diagnostics")
+const admittedCode = require("nupp.runtime.coderecipe")
 const files = require("nupp.runtime.files")
 const luaload = require("nupp.runtime.luaload")
 
@@ -43,6 +44,24 @@ local type Installed = {
 -- saved with the program's state, and a save never names code by where it was put.
 local installed: {[string]: Installed} = {}
 
+-- What starts the unit `key` names, once its imports are found to be right. `run`
+-- holds nothing else of the compiler's, so a save made while the source starts does
+-- not either.
+local function starter(key: string, imports: any): function(any): any
+    local code = installed[key]
+    if code == nil then
+        error("cannot run the unit: this program has not compiled its source", 3)
+    end
+    local problem = code.refuse(imports)
+    if problem ~= nil then
+        error("cannot run the unit: " .. problem, 3)
+    end
+
+    return code.start
+end
+
+admittedCode.starters[#admittedCode.starters + 1] = starter
+
 --- Source that compiled: something to run, any number of times.
 export record Unit<T, I>
     --- The warnings and notes. A unit has no errors.
@@ -59,16 +78,9 @@ export record Unit<T, I>
     --- @raises string when an import is missing or has another type, or when this unit
     ---     came from a save and the program has not compiled its source
     function run(self, imports: I): T
-        local code = installed[self.key]
-        if code == nil then
-            error("cannot run the unit: this program has not compiled its source", 2)
-        end
-        local problem = code.refuse(imports)
-        if problem ~= nil then
-            error("cannot run the unit: " .. problem, 2)
-        end
+        local start = starter(self.key, imports)
 
-        return code.start(imports) as T
+        return start(imports) as T
     end
 end
 

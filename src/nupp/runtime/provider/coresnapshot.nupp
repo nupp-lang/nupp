@@ -82,6 +82,10 @@ const RUNTIME_STATE = "nupp.runtime"
 
 local threadBindings: codec.ThreadBindings = {
     describe = function(value: thread): any
+        assert(
+            not admittedCode.starting(value),
+            "snapshot: a source is about to start in the coroutine, which can be saved once it has"
+        )
         local state = hostcalls.snapshotthreadstate(value)
         local active = checkpointing
         if state == nil or active == nil then
@@ -756,7 +760,13 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
     end
     -- A game stopped inside a library function holds that function and what it
     -- captures, down to the standard files.
-    for _, module in ipairs({scheduler as any, provider as any, workers as any, libraries.originals}) do
+    for _, module in ipairs({
+        scheduler as any,
+        provider as any,
+        workers as any,
+        libraries.originals,
+        admittedCode.starters
+    }) do
         for _, item in next, module do
             visit(item, 1)
         end
@@ -1224,6 +1234,9 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?, mode: res
         workers.discardTasks(active.tasks)
         channels.discardRebuilt(active.channels)
         error(restored, 0)
+    end
+    for _, entry in ipairs(active.restored) do
+        hostcalls.snapshotfillthread(entry[2], nil)
     end
     -- The scheduler and the provider take back what the game kept in them.
     local scopes: {[thread]: any} = {}

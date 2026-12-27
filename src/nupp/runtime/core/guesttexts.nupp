@@ -93,6 +93,35 @@ export function moduleNotFound(ctx: voidptr, name: uint64): nil
     end
 end
 
+-- Raises that a save cannot be restored because its module `name`, paused in its
+-- first run, is loaded here; `name` is nil for one the image keeps no name of.
+export function moduleLoaded(ctx: voidptr, name: uint64): nil
+    if strings.header(name) == 0ULL then
+        error("snapshot: a module paused in its first run is already loaded")
+    end
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestHeap(ctx)
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        local refused = strings.appendWord(h, builder, 0x746f687370616e73ULL, 8ULL)
+            | strings.appendWord(h, builder, 0x656c75646f6d203aULL, 8ULL)
+            | strings.appendWord(h, builder, 0x2720ULL, 2ULL)
+            | strings.appendString(h, builder, strings.header(name))
+            | strings.appendWord(h, builder, 0x726c612073692027ULL, 8ULL)
+            | strings.appendWord(h, builder, 0x616f6c2079646165ULL, 8ULL)
+            | strings.appendWord(h, builder, 0x646564ULL, 3ULL)
+        if refused ~= 0ULL then
+            strings.release(builder)
+            error("not enough memory")
+        end
+        local message = values.TAG_OBJ | strings.finish(h, builder)
+        guestscope.raiseLibrary(ctx, message)
+        guestscope.raise(ctx, message, 0ULL)
+        error("library error")
+    end
+end
+
 -- Raises an ordinary Nupp library's error from its original checked call.
 -- Inputs remain rooted in the active guest frame throughout construction.
 export function argumenterror(ctx: voidptr, position: uint64, fallback: uint64, detail: uint64, level: uint64): nil

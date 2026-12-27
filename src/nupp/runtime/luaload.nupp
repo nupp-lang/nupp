@@ -20,19 +20,12 @@ const files = require("nupp.runtime.files")
 const corecallvalues = require("nupp.runtime.corecallvalues")
 const scalarSimd = require("nupp.runtime.provider.coresimd")
 
--- The environment (Lua's _ENV) `load` was given for the chunk now starting,
--- until that chunk reads it.
-local pending: table? = nil
-
 --- The environment a chunk the compiler wrote reads its globals from, as it
 --- starts: the table `load` was given, else the running program's `_G`; and
 --- the library functions as the program started, which the chunk calls the
 --- core for directly while its environment holds them.
 export function environment(): (any, any)
-    local given = pending
-    pending = nil
-
-    return given or libraryvalues.functions._G, libraryvalues.originals
+    return admittedCode.given() or libraryvalues.functions._G, libraryvalues.originals
 end
 
 -- The compiler a text chunk compiles with, required by a name the program
@@ -246,16 +239,16 @@ local function gather(chunk: any): (string?, string?)
     return table.concat(pieces), nil
 end
 
--- A chunk reads its environment before anything else it does, so one that raises
--- leaves nothing here to put back. No protected call is made for that: an error
--- would then have left the program before anything saw it (`failurereport`).
+-- A chunk reads its environment before anything else it does, so nothing here is
+-- put back after it. No protected call is made: an error would then have left the
+-- program before anything saw it (`failurereport`).
 export function startInstalled(entry: integer, env: table?): any
-    pending = env
-    local value = hostcalls.start(entry)
-    pending = nil
+    admittedCode.give(env)
 
-    return value
+    return hostcalls.start(entry)
 end
+
+admittedCode.starters[#admittedCode.starters + 1] = startInstalled
 
 local function startSource(name: string, source: admittedCode.Source): any
     if source.module then
@@ -571,9 +564,7 @@ export function unitStarter(chunk: string, name: string, builtins: {string}): fu
             globals[key] = value
         end
 
-        return (unpublished(function(): (any, string?)
-            return startInstalled(installed, globals), nil
-        end))
+        return startInstalled(installed, globals)
     end
 end
 

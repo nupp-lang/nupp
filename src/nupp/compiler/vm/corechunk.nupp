@@ -991,7 +991,14 @@ export function compileUnit(unit: CheckedUnit): (string?, string?)
                     }
                 },
                 unit.module,
-                {chunk = true, module = true, environment = ENVIRONMENT, builtins = BUILTINS, recordFactory = factory}
+                {
+                    chunk = true,
+                    module = true,
+                    unit = true,
+                    environment = ENVIRONMENT,
+                    builtins = BUILTINS,
+                    recordFactory = factory
+                }
             ), nil
         end,
         "",
