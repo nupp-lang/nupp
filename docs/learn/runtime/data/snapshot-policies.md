@@ -197,6 +197,11 @@ asking twice is safe.
 
 An HTTP request is in flight until its response is read to the end or closed.
 
+A capture can miss one kind of wait: one made by a coroutine that a task created
+with `coroutine.create`, while the task itself waits for something else. The
+report doesn't list it, and in the restored game it may never finish. Start such
+work as a task of a scope, or keep it inside `nupp.snapshot.atomic`.
+
 `nupp.snapshot.atomic` keeps a step of several operations whole. No capture
 falls inside it, and a drain lets it finish:
 

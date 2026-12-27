@@ -168,7 +168,7 @@ end
 -- Weak values: the array keeps a rooted node and a string and loses an
 -- unrooted node, trimmed off its end; the hash part loses the entry naming an
 -- unrooted node and keeps the one naming the rooted node.
-local function weakValues(): uint64
+export function weakValues(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -204,7 +204,7 @@ end
 -- Weak keys, as ephemerons: an unrooted key loses its entry and its value;
 -- a rooted key keeps its value, which holds the key of an earlier entry,
 -- whose value survives once marking revisits the table.
-local function ephemerons(): uint64
+export function ephemerons(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -241,7 +241,7 @@ end
 
 -- Both sides weak: an entry goes when either side is a dead object; a
 -- string side never makes an entry go.
-local function weakBoth(): uint64
+export function weakBoth(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -269,7 +269,7 @@ end
 -- The read barrier (4.12): a white hit while marking is grayed and survives
 -- its cycle; while sweeping, a white object from an earlier cycle is a miss,
 -- and one the sweep already passed and whitened is a hit.
-local function lookupBarrier(): uint64
+export function lookupBarrier(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -310,7 +310,7 @@ end
 -- The released list: a dead table with parts waits there with its payload
 -- and former kind until recycled, and its slot is reused only then; a dead
 -- table without parts is reclaimed at once.
-local function released(): uint64
+export function released(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -341,7 +341,7 @@ end
 -- a weak-values table fills with nodes, every third also held by a list from
 -- a root. Answers the oracle's disagreements, a million times, plus the
 -- table's surviving array entries.
-local function interleavedWeak(count: uint64): uint64
+export function interleavedWeak(count: uint64): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -398,7 +398,7 @@ local function interleavedWeak(count: uint64): uint64
 end
 
 -- An unchanged weak-value array keeps its existing logical extent.
-local function unchangedWeakExtent(): uint64
+export function unchangedWeakExtent(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -418,7 +418,7 @@ local function unchangedWeakExtent(): uint64
 end
 
 -- The remembered mode belongs to this cycle even when the header changes.
-local function cycleModeSnapshot(): uint64
+export function cycleModeSnapshot(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);

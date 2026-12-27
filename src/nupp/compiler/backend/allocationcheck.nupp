@@ -1,30 +1,67 @@
+--[[
+Whether an allocation keeps every value where it says it is
+(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+
+`run` goes over the function's blocks once, holding what each register and slot
+has as the allocation's own words would leave it, and refuses a use, an edge or a
+call that would find something else there. What is live into each block comes from
+a dataflow of its own: it takes nothing from the allocator's intervals.
+
+A value with a save slot is in its register and its slot at once. A call that takes
+the register leaves the slot, where nothing else may have gone meanwhile, and the
+selector stores and reloads by the lists the allocation gives it of what is live
+across each call and out of each block, so a value missing from either is lost.
+]]
+
 local ir = require("nupp.compiler.backend.ir")
 local allocate = require("nupp.compiler.backend.allocate")
 
+const CALL, INDIRECT = ir.opcode("call"), ir.opcode("call_indirect")
+const ICONST = ir.opcode("iconst")
+
+-- The registers a location may name; a slot's place follows them.
+const REGISTERS = 96
+
+-- Bit sets of values are words of this many, a power of two.
+const SET_SHIFT = 6
+const SET_MASK = 63
+
 local function slot(location: integer): integer
     assert(location ~= 0, "S0 checker: missing location")
-    return location > 0 and location or 96 - location
+    return location > 0 and location or REGISTERS - location
 end
 
 -- The block parameters something reads, directly or through an edge into
 -- one that is read; an edge need not assign the others.
 local function readParameters(f: ir.Function): {boolean}
     local read: {boolean} = {}
-    for i = 1, #f.op do
-        for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
-            read[f.args[p]] = true
+    -- By parameter, the values edges pass it.
+    local passed: {[integer]: {integer}} = {}
+    for e = 1, #f.edgeTarget do
+        for p = 0, f.edgeNargs[e] - 1 do
+            local parameter = f.params[f.firstParam[f.edgeTarget[e]] + p]
+            local values = passed[parameter] or {}
+            values[#values + 1] = f.edgeArgs[f.edgeFirstArg[e] + p]
+            passed[parameter] = values
         end
     end
-    local changed = true
-    while changed do
-        changed = false
-        for e = 1, #f.edgeTarget do
-            for p = 0, f.edgeNargs[e] - 1 do
-                local value = f.edgeArgs[f.edgeFirstArg[e] + p]
-                if read[f.params[f.firstParam[f.edgeTarget[e]] + p]] and not read[value] then
-                    read[value], changed = true, true
-                end
-            end
+    local work: {integer} = {}
+
+    local function note(value: integer): nil
+        if not read[value] then
+            read[value] = true
+            work[#work + 1] = value
+        end
+    end
+
+    for i = 1, #f.op do
+        for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
+            note(f.args[p])
+        end
+    end
+    while #work > 0 do
+        for _, value in ipairs(passed[table.remove(work) as integer] or {}) do
+            note(value)
         end
     end
 
@@ -39,104 +76,159 @@ local function literalEdge(f: ir.Function, target: allocate.Target, parameter: i
 
     return target.saveAcrossCalls == true
         and definition > 0
-        and f.op[definition] == ir.opcode("iconst")
+        and f.op[definition] == ICONST
         and not ir.isFloat(f.valueKinds[parameter])
 end
 
--- The values live on entry to block `b`, given what is live into each
--- block so far, by a walk back over it. `atCall` is shown what is live
--- across each call: after it, its results apart.
-local function walkBack(
+-- Shows `each` the values block `b` reads and makes, from its end back to its
+-- start: a value and whether it is made there. `atCall` is shown each call, after its
+-- results and before its operands.
+local function backward(
     f: ir.Function,
     read: {boolean},
     target: allocate.Target,
-    live: {{boolean}},
     b: integer,
-    atCall: (function(at: integer, values: {boolean}): nil)?
-): {boolean}
-    local values: {boolean} = {}
+    each: function(integer, boolean): nil,
+    atCall: (function(): nil)?
+): nil
     for i = f.blockEnd[b], f.blockStart[b], -1 do
         for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-            local into = f.edgeTarget[e]
-            for v = 1, #f.valueKinds do
-                if live[into][v] then
-                    values[v] = true
-                end
-            end
             for p = 0, f.edgeNargs[e] - 1 do
-                local parameter, value = f.params[f.firstParam[into] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
+                local parameter, value = f.params[f.firstParam[f.edgeTarget[e]] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
                 if read[parameter] and not literalEdge(f, target, parameter, value) then
-                    values[value] = true
+                    each(value, false)
                 end
             end
         end
         if f.result[i] ~= 0 then
-            values[f.result[i]] = false
+            each(f.result[i], true)
         end
         if f.result2[i] ~= 0 then
-            values[f.result2[i]] = false
+            each(f.result2[i], true)
         end
-        if atCall ~= nil and (f.op[i] == ir.opcode("call") or f.op[i] == ir.opcode("call_indirect")) then
-            atCall(i, values)
+        if atCall ~= nil and (f.op[i] == CALL or f.op[i] == INDIRECT) then
+            atCall()
         end
         for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
-            values[f.args[p]] = true
+            each(f.args[p], false)
         end
     end
     for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
-        values[f.params[p]] = false
+        each(f.params[p], true)
     end
-
-    return values
 end
 
--- Independent backwards dataflow is intentionally confined to the checker.
--- It neither consumes production intervals nor trusts production live-in sets.
-local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target): {{boolean}}
-    local live: {{boolean}} = {}
-    for b = 1, #f.blockStart do
-        live[b] = {}
-    end
-    local changed = true
-    while changed do
-        changed = false
-        for b = #f.blockStart, 1, -1 do
-            local values = walkBack(f, read, target, live, b, nil)
-            for v = 1, #f.valueKinds do
-                if values[v] and not live[b][v] then
-                    live[b][v], changed = true, true
+-- The values live into each block, in order. A block is looked at again only when
+-- more turns out to be live into one it goes to.
+local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target): {{integer}}
+    local blocks = #f.blockStart
+    local words = #f.valueKinds >> SET_SHIFT
+    -- By block, what it reads before making it, what it makes, and what is live into
+    -- it.
+    local needs: {{integer}}, makes: {{integer}}, live: {{integer}} = {}, {}, {}
+    local sources: {{integer}} = {}
+    for b = 1, blocks do
+        local need: {integer}, make: {integer} = {}, {}
+        for w = 0, words do
+            need[w], make[w] = 0, 0
+        end
+        backward(
+            f,
+            read,
+            target,
+            b,
+            function(value: integer, made: boolean): nil
+                local w, bit = value >> SET_SHIFT, 1 << (value & SET_MASK)
+                if made then
+                    need[w], make[w] = need[w] & ~bit, make[w] | bit
+                else
+                    need[w] = need[w] | bit
                 end
+            end,
+            nil
+        )
+        needs[b], makes[b], live[b] = need, make, table.move(need, 0, words, 0, {})
+        sources[b] = sources[b] or {}
+        for i = f.blockStart[b], f.blockEnd[b] do
+            for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+                local into = sources[f.edgeTarget[e]] or {}
+                into[#into + 1] = b
+                sources[f.edgeTarget[e]] = into
             end
         end
     end
+    local work: {integer}, waiting: {boolean} = {}, {}
+    for b = 1, blocks do
+        work[b], waiting[b] = b, true
+    end
+    while #work > 0 do
+        local b = table.remove(work) as integer
+        waiting[b] = false
+        local into = live[b]
+        for _, from in ipairs(sources[b]) do
+            local before, make = live[from], makes[from]
+            local grew = false
+            for w = 0, words do
+                local more = into[w] & ~make[w] & ~before[w]
+                if more ~= 0 then
+                    before[w], grew = before[w] | more, true
+                end
+            end
+            if grew and not waiting[from] then
+                work[#work + 1], waiting[from] = from, true
+            end
+        end
+    end
+    local lists: {{integer}} = {}
+    for b = 1, blocks do
+        local list: {integer} = {}
+        for w = 0, words do
+            local bits = live[b][w]
+            local value = w << SET_SHIFT
+            while bits ~= 0 do
+                if bits & 1 ~= 0 then
+                    list[#list + 1] = value
+                end
+                bits, value = bits >> 1, value + 1
+            end
+        end
+        lists[b] = list
+    end
 
-    return live
+    return lists
 end
 
 -- No vector is live across a call, whatever register it is in: one a call
 -- preserves keeps only its low half, and a vector has no save slot.
-local function vectorsAvoidCalls(f: ir.Function, read: {boolean}, target: allocate.Target, live: {{boolean}}): nil
+local function vectorsAvoidCalls(f: ir.Function, read: {boolean}, target: allocate.Target, live: {{integer}}): nil
     for b = 1, #f.blockStart do
-        walkBack(f, read, target, live, b, function(at: integer, values: {boolean}): nil
-            for v, kind in ipairs(f.valueKinds) do
-                assert(kind ~= ir.V128 or not values[v], "S0 checker: a vector value is live across a call")
+        local vectors: {[integer]: boolean} = {}
+
+        local function note(value: integer, made: boolean): nil
+            if f.valueKinds[value] == ir.V128 then
+                if made then
+                    vectors[value] = nil
+                else
+                    vectors[value] = true
+                end
             end
+        end
+
+        for i = f.blockStart[b], f.blockEnd[b] do
+            for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+                for _, value in ipairs(live[f.edgeTarget[e]]) do
+                    note(value, false)
+                end
+            end
+        end
+        backward(f, read, target, b, note, function(): nil
+            assert(next(vectors) == nil, "S0 checker: a vector value is live across a call")
         end)
     end
 end
 
-export function run(f: ir.Function, target: allocate.Target, a: allocate.Allocation): boolean
-    local read = readParameters(f)
-    local live = liveIn(f, read, target)
-    if ir.hasVectors(f) then
-        vectorsAvoidCalls(f, read, target, live)
-    end
-    for v, slot in ipairs(a.saveSlot) do
-        assert(
-            slot == 0 or a.location[v] > 0 and slot <= a.spillSlots and target.saveAcrossCalls == true,
-            "S0 checker: invalid save slot"
-        )
-    end
+-- Holds each value to a location of its own kind that there is.
+local function places(f: ir.Function, target: allocate.Target, a: allocate.Allocation): nil
     local valid: {boolean} = {}
     for _, r in ipairs(target.integerRegisters) do
         valid[r] = true
@@ -145,125 +237,193 @@ export function run(f: ir.Function, target: allocate.Target, a: allocate.Allocat
         valid[r] = true
     end
     for v = 1, #f.valueKinds do
+        local saved = a.saveSlot[v]
+        assert(
+            saved == 0 or saved > 0 and a.location[v] > 0 and saved <= a.spillSlots and target.saveAcrossCalls == true,
+            "S0 checker: invalid save slot"
+        )
         if f.valueKinds[v] ~= 0 then
             local location = a.location[v]
             assert(location ~= 0 and (location < 0 or valid[location]), "S0 checker: unavailable register")
             assert(location < 0 or ir.floatBank(f.valueKinds[v]) == (location >= 65), "S0 checker: register class")
-            assert(
-                f.valueKinds[v] ~= ir.V128 or location > 0 and a.saveSlot[v] == 0,
-                "S0 checker: a vector value is spilled"
-            )
+            assert(f.valueKinds[v] ~= ir.V128 or location > 0 and saved == 0, "S0 checker: a vector value is spilled")
             assert(location >= 0 or -location <= a.spillSlots, "S0 checker: invalid spill slot")
         end
     end
-    for b = 1, #f.blockStart do
-        local state: {integer} = {}
+end
 
-        local function place(v: integer): nil
-            local at = slot(a.location[v])
-            if state[at] ~= nil and state[at] ~= v then
-                error(
-                    (
-                        "S0 checker: live-in interference in %s block %d: values %d and %d at %d"
-                    ):format(f.name, b, state[at] as integer, v, at)
-                )
+-- What one block's instructions find and leave.
+local type Replay = {
+    f: ir.Function,
+    target: allocate.Target,
+    a: allocate.Allocation,
+    read: {boolean},
+    block: integer,
+
+    -- By place, the value it holds.
+    state: {[integer]: integer},
+
+    -- The values a call in this block took the register of, whose slots have them.
+    saved: {[integer]: boolean}
+}
+
+-- Refuses value `v` where something else, live too, has its place.
+local function enter(r: Replay, v: integer, at: integer): nil
+    local held = r.state[at]
+    if held ~= nil and held ~= v then
+        error(
+            (
+                "S0 checker: live-in interference in %s block %d: values %d and %d at %d"
+            ):format(r.f.name, r.block, held, v, at),
+            0
+        )
+    end
+    r.state[at] = v
+end
+
+-- Puts value `v`, just made, in its places.
+local function make(r: Replay, v: integer): nil
+    r.state[slot(r.a.location[v])] = v
+    if r.a.saveSlot[v] ~= 0 then
+        r.state[REGISTERS + r.a.saveSlot[v]] = v
+    end
+end
+
+local function use(r: Replay, v: integer): nil
+    if r.state[slot(r.a.location[v])] ~= v then
+        error("S0 checker: use reads another value in " .. r.f.name .. " value " .. tostring(v), 0)
+    end
+end
+
+-- Leaves what the call `i` preserves, and what the selector has in a save slot: it
+-- stores the values the allocation lists as live across the call.
+local function call(r: Replay, i: integer): nil
+    local f, a = r.f, r.a
+    local signature = f.op[i] == CALL and f.importSignatures[f.aux[i]] or f.aux[i]
+    local internal = f.signatures[signature].convention == ir.INTERNAL
+    local preserved = internal and r.target.preservedInternal or r.target.preservedC
+    local stored: {[integer]: boolean} = {}
+    for _, v in ipairs(a.callLive[i] or {}) do
+        stored[v] = true
+    end
+    for register = 1, REGISTERS do
+        local v = r.state[register]
+        if v ~= nil and not preserved[register] then
+            if a.saveSlot[v] ~= 0 and stored[v] and r.state[REGISTERS + a.saveSlot[v]] == v then
+                r.saved[v] = true
+            else
+                r.state[register] = nil
             end
-            state[at] = v
         end
+    end
+end
 
-        for v = 1, #f.valueKinds do
-            if live[b][v] then
-                place(v)
+-- Holds edge `e` to passing each parameter its value, and to keeping what is live
+-- past it. `listed` is what the selector reloads at the block's end.
+local function edge(r: Replay, e: integer, live: {integer}, listed: {[integer]: boolean}): nil
+    local f, a = r.f, r.a
+    local into = f.edgeTarget[e]
+    for p = 0, f.edgeNargs[e] - 1 do
+        local parameter, value = f.params[f.firstParam[into] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
+        if r.read[parameter] and not literalEdge(f, r.target, parameter, value) then
+            use(r, value)
+        end
+    end
+    -- What the edge's moves change: -1 for a place that then holds nothing known.
+    local after: {[integer]: integer} = {}
+
+    local function held(at: integer): integer
+        return after[at] or r.state[at] or -1
+    end
+
+    for m = a.firstMove[e], a.firstMove[e] + a.nmoves[e] - 1 do
+        local s, d = a.moveSource[m], a.moveTarget[m]
+        assert(d < 0 or ir.floatBank(a.moveKind[m]) == (d >= 65), "S0 checker: move destination class")
+        assert(a.moveKind[m] ~= ir.V128 or d > 0 and s > 0, "S0 checker: a vector move through a slot")
+        if s == 0 then
+            -- A literal made where it goes: what its definition makes.
+            local made = a.moveLiteral[m]
+            assert(
+                made ~= nil and made > 0 and f.op[made] == ICONST and d ~= 0,
+                "S0 checker: a literal move names no literal"
+            )
+            after[slot(d)] = f.result[made]
+        else
+            -- A move may read what nothing holds, for a parameter
+            -- nothing reads: what is read is held to its value below.
+            assert(s < 0 or ir.floatBank(a.moveKind[m]) == (s >= 65), "S0 checker: move source class")
+            after[slot(d)] = held(slot(s))
+        end
+    end
+    for _, v in ipairs(live) do
+        local kept = held(slot(a.location[v])) == v
+            and (a.saveSlot[v] == 0 or held(REGISTERS + a.saveSlot[v]) == v)
+            and (not r.saved[v] or listed[v] == true)
+        if not kept then
+            error(
+                (
+                    "S0 checker: edge %d of block %d in %s loses live value %d at %d"
+                ):format(e, r.block, f.name, v, a.location[v]),
+                0
+            )
+        end
+    end
+    for p = 0, f.edgeNargs[e] - 1 do
+        local value, parameter = f.edgeArgs[f.edgeFirstArg[e] + p], f.params[f.firstParam[into] + p]
+        assert(
+            not r.read[parameter] or held(slot(a.location[parameter])) == value,
+            "S0 checker: parallel edge assignment"
+        )
+    end
+end
+
+--- Holds allocation `a` of `f` to keeping each value where it says.
+--- @raises string naming what it loses
+export function run(f: ir.Function, target: allocate.Target, a: allocate.Allocation): boolean
+    local read = readParameters(f)
+    local live = liveIn(f, read, target)
+    if ir.hasVectors(f) then
+        vectorsAvoidCalls(f, read, target, live)
+    end
+    places(f, target, a)
+    for b = 1, #f.blockStart do
+        local r: Replay = {f = f, target = target, a = a, read = read, block = b, state = {}, saved = {}}
+        for _, v in ipairs(live[b]) do
+            enter(r, v, slot(a.location[v]))
+            if a.saveSlot[v] ~= 0 then
+                enter(r, v, REGISTERS + a.saveSlot[v])
             end
         end
         -- An edge into a parameter nothing reads writes nothing, so it has no
         -- register to itself. The entry's are written by the caller.
         for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
-            if b == 1 or read[f.params[p]] then
-                place(f.params[p])
+            local v = f.params[p]
+            if b == 1 or read[v] then
+                enter(r, v, slot(a.location[v]))
+                if a.saveSlot[v] ~= 0 then
+                    enter(r, v, REGISTERS + a.saveSlot[v])
+                end
             end
         end
-
-        local function use(v: integer): nil
-            assert(
-                state[slot(a.location[v])] == v,
-                "S0 checker: use reads another value in " .. f.name .. " value " .. tostring(v)
-            )
+        local listed: {[integer]: boolean} = {}
+        for _, v in ipairs(a.liveOut[b] or {}) do
+            listed[v] = true
         end
-
         for i = f.blockStart[b], f.blockEnd[b] do
             for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
-                use(f.args[p])
+                use(r, f.args[p])
             end
             for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                for p = 0, f.edgeNargs[e] - 1 do
-                    local parameter, value = f.params[
-                        f.firstParam[f.edgeTarget[e]] + p
-                    ], f.edgeArgs[f.edgeFirstArg[e] + p]
-                    if read[parameter] and not literalEdge(f, target, parameter, value) then
-                        use(value)
-                    end
-                end
-                local after: {integer} = {}
-                for at, value in pairs(state) do
-                    after[at] = value
-                end
-                for m = a.firstMove[e], a.firstMove[e] + a.nmoves[e] - 1 do
-                    local s, d = a.moveSource[m], a.moveTarget[m]
-                    assert(d < 0 or ir.floatBank(a.moveKind[m]) == (d >= 65), "S0 checker: move destination class")
-                    assert(a.moveKind[m] ~= ir.V128 or d > 0 and s > 0, "S0 checker: a vector move through a slot")
-                    if s == 0 then
-                        -- A literal made where it goes: what its definition makes.
-                        local made = a.moveLiteral[m]
-                        assert(
-                            made ~= nil and made > 0 and f.op[made] == ir.opcode("iconst") and d ~= 0,
-                            "S0 checker: a literal move names no literal"
-                        )
-                        after[slot(d)] = f.result[made]
-                    else
-                        -- A move may read what nothing holds, for a parameter
-                        -- nothing reads: what is read is held to its value below.
-                        assert(s < 0 or ir.floatBank(a.moveKind[m]) == (s >= 65), "S0 checker: move source class")
-                        after[slot(d)] = after[slot(s)]
-                    end
-                end
-                local destination = f.edgeTarget[e]
-                for v = 1, #f.valueKinds do
-                    if live[destination][v] then
-                        if after[slot(a.location[v])] ~= v then
-                            error(
-                                (
-                                    "S0 checker: edge %d of block %d in %s loses live value %d at %d"
-                                ):format(e, b, f.name, v, a.location[v])
-                            )
-                        end
-                    end
-                end
-                for p = 0, f.edgeNargs[e] - 1 do
-                    local value = f.edgeArgs[f.edgeFirstArg[e] + p]
-                    local parameter = f.params[f.firstParam[destination] + p]
-                    assert(
-                        not read[parameter] or after[slot(a.location[parameter])] == value,
-                        "S0 checker: parallel edge assignment"
-                    )
-                end
+                edge(r, e, live[f.edgeTarget[e]], listed)
             end
-            if f.op[i] == ir.opcode("call") or f.op[i] == ir.opcode("call_indirect") then
-                local signature = f.op[i] == ir.opcode("call") and f.importSignatures[f.aux[i]] or f.aux[i]
-                local preserved = f.signatures[signature].convention == ir.INTERNAL and target.preservedInternal
-                    or target.preservedC
-                -- A value with a save slot is reloaded into its own register.
-                for r = 1, 96 do
-                    if not preserved[r] and (state[r] == nil or a.saveSlot[state[r] as integer] == 0) then
-                        state[r] = nil
-                    end
-                end
+            if f.op[i] == CALL or f.op[i] == INDIRECT then
+                call(r, i)
             end
             if f.result[i] ~= 0 then
-                state[slot(a.location[f.result[i]])] = f.result[i]
+                make(r, f.result[i])
             end
             if f.result2[i] ~= 0 then
-                state[slot(a.location[f.result2[i]])] = f.result2[i]
+                make(r, f.result2[i])
             end
         end
     end

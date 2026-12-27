@@ -1,0 +1,39 @@
+--[[
+The processor seconds each step of tier 2's compiles took, by the step's name, so that
+what checking costs is known apart from what compiling does
+(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+]]
+
+export type Phases = {[string]: number}
+
+-- The steps that check what the others made. `check` is the allocation's
+-- (nupp.compiler.pe.graphstage).
+const CHECKS = {"verify", "guards", "bounds", "safepoints", "check"}
+
+--- Adds to `name` the seconds since `started`, a time of `os.clock`: the time now.
+export function lap(phases: Phases, name: string, started: number): number
+    local now = os.clock()
+    phases[name] = (phases[name] or 0.0) + now - started
+
+    return now
+end
+
+--- Adds what `more` has to `phases`.
+export function add(phases: Phases, more: Phases): nil
+    for name, seconds in pairs(more) do
+        phases[name] = (phases[name] or 0.0) + seconds
+    end
+end
+
+--- The seconds checking took, and those of every step.
+export function checking(phases: Phases): (number, number)
+    local checks, all = 0.0, 0.0
+    for _, seconds in pairs(phases) do
+        all += seconds
+    end
+    for _, name in ipairs(CHECKS) do
+        checks += phases[name] or 0.0
+    end
+
+    return checks, all
+end

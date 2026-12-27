@@ -1,0 +1,333 @@
+-- Code compiled ahead of time (nupp.core.native): every typed function of a program is
+-- compiled for both machines, its section says where each is and holds no address, the
+-- next build compiles only what changed or what a profile says otherwise of, and a
+-- program runs on its image's code.
+local loader: any = require
+local test = require("assert")
+local projects = require("tests.helpers.tempproject")
+local typedchunks = require("tests.helpers.typedchunks")
+local commands: any = loader("helpers.incli")
+local native: any = loader("nupp.core.native.section")
+local profiles: any = loader("nupp.core.native.profiles")
+local publish: any = loader("nupp.core.optimize.publish")
+local release: any = loader("nupp.core.native.release")
+
+const MACHINES = {"aarch64", "x86_64"}
+
+const WORD = 8
+const INSTRUCTION_BYTES = 16
+
+-- The words of a section's header, from 0.
+const FUNCTIONS = 6
+const TABLE = 7
+const NAMES = 8
+const NAME_COUNT = 9
+const CODE = 10
+const CODE_BYTES = 11
+const SLOTS = 12
+
+const SOURCE = [[
+local record Point
+    x: integer
+    y: number
+end
+
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + (i ~ 5) * 3
+    end
+
+    return total
+end
+
+local function moved(p: Point, by: number): number
+    p.x = p.x + 1
+    p.y = p.y * by
+
+    return p.y
+end
+
+local function deep(n: integer): integer
+    if n == 0 then
+        return 1
+    end
+
+    return deep(n - 1) + n
+end
+
+local function listed(values: {integer}): integer
+    local total: integer = 0
+    for index = 1, #values do
+        total = total + values[index]
+    end
+
+    return total
+end
+
+local p = Point(1, 2.5)
+local all: number = 0
+for i = 1, 50 do
+    all = all + moved(p, 1.25) + sum(i)
+end
+
+return ("%d %.6g %d %d"):format(p.x, all, deep(60), listed({1, 2, 3, 4}))
+]]
+
+local M = {}
+
+-- The functions of `source` by id from 1, or nil where this compiler has nothing to
+-- compile them with, and the ids of the typed ones. The others have no code here.
+local function functionsOf(source: string): ({any}?, {integer})
+    local ids: {integer} = {}
+    if publish.kitFor(MACHINES[1]) == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return nil, ids
+    end
+    local chunk, _, typed = typedchunks.typedChunk(source)
+    local functions: {any} = {}
+    for index, fn in ipairs(typed) do
+        local id = fn.id as integer
+        ids[index] = id + 1
+        for before = #functions + 1, id do
+            functions[before] = {code = "", valueCount = 1, symbol = ""}
+        end
+        functions[
+            id + 1
+        ] = {
+            code = chunk:sub(fn.code + 1, fn.code + fn.count * INSTRUCTION_BYTES),
+            valueCount = fn.values,
+            symbol = "f" .. fn.id
+        }
+    end
+
+    return functions, ids
+end
+
+local function build(functions: {any}, machine: string, options: any?): (string, any, any)
+    local asked = options or {}
+    asked.machine = machine
+    asked.runtime = publish.kitFor(machine).runtime
+    local piece, report, kept = release.build(functions, asked)
+    assert(piece, "no code")
+
+    return native.encode(piece), report, kept
+end
+
+local function field(section: string, word: integer): integer
+    return typedchunks.word(section, word * WORD)
+end
+
+function M.everyTypedFunctionIsCompiledForEachMachine(): nil
+    local functions, ids = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    assert(#ids >= 4, "the program has its typed functions")
+    for _, machine in ipairs(MACHINES) do
+        local _, report = build(functions, machine)
+        test.eq(table.concat(release.lines(report), "\n", 2), "", machine)
+        test.eq(report.compiled, #ids, machine)
+        test.eq(report.made, #ids, machine)
+    end
+end
+
+function M.aSectionSaysWhereEachFunctionIs(): nil
+    local functions, ids = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    local left = ids[2]
+    for _, machine in ipairs(MACHINES) do
+        -- One has no code here, as one the compiler refuses.
+        local section = build(functions, machine, {
+            chosen = function(id: integer): boolean
+                return id ~= left
+            end
+        })
+        test.eq(field(section, 0), native.MAGIC)
+        test.eq(field(section, 2), #section)
+        test.eq(field(section, FUNCTIONS), #functions)
+        local code, bytes = field(section, CODE), field(section, CODE_BYTES)
+        for id, fn in ipairs(functions) do
+            local at = typedchunks.word(section, field(section, TABLE) + (id - 1) * WORD)
+            test.eq(at == 0, id == left or fn.code == "", "function " .. id)
+            if at ~= 0 then
+                assert(at < bytes, "a function is in the code")
+                test.eq(typedchunks.word(section, code + at + WORD), #fn.code // INSTRUCTION_BYTES)
+                local first = typedchunks.word(section, code + at + 2 * WORD) & 0xffffffff
+                assert(first > 0 and at + first < bytes, "a typed call enters it")
+            end
+        end
+        local count = field(section, NAME_COUNT)
+        test.eq(field(section, SLOTS) + count * WORD, bytes)
+        for index = 0, count - 1 do
+            local row = field(section, NAMES) + index * 2 * WORD
+            local at, length = typedchunks.word(section, row), typedchunks.word(section, row + WORD)
+            assert(section:sub(at + 1, at + length):find("^nupp"), "a name of the runtime's")
+            test.eq(typedchunks.word(section, code + field(section, SLOTS) + index * WORD), 0, "no address")
+        end
+    end
+end
+
+function M.theNextBuildCompilesOnlyWhatChanged(): nil
+    local functions = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    for _, machine in ipairs(MACHINES) do
+        local first, all, kept = build(functions, machine)
+        local again, report = build(functions, machine, {kept = kept})
+        test.eq(report.made, 0, machine)
+        assert(again == first, "kept code makes the same section")
+        -- The function that changed and those it is built into.
+        local changed = functionsOf(SOURCE:gsub("%* 3", "* 7") as string)
+        local _, edited = build(changed as {any}, machine, {kept = kept})
+        assert(edited.made > 0 and edited.made < all.made, ("%s: %d compiled"):format(machine, edited.made))
+    end
+end
+
+function M.anotherRuntimeGetsNoCode(): nil
+    local functions = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    local machine = MACHINES[1]
+    local piece = release.build(functions, {machine = machine, runtime = publish.kitFor(machine).runtime + 2})
+    test.eq(piece, nil)
+end
+
+-- A program whose calls are of a function in a variable, which nothing but a run says
+-- which it is.
+const CALLING = [[
+local function twice(n: integer): integer
+    return n * 2
+end
+
+local function applied(f: function(integer): integer, n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + f(i)
+    end
+
+    return total
+end
+
+return applied(twice, 100)
+]]
+
+function M.aProfileSaysWhatToGuess(): nil
+    local functions = functionsOf(CALLING)
+    if functions == nil then
+        return
+    end
+    if not profiles.begin() then
+        test.suite.skip("this runtime records nothing")
+        return
+    end
+    local ok, answer = typedchunks.run(CALLING, true)
+    local found = profiles.finish()
+    assert(ok, answer)
+    test.eq(answer, 10100)
+    local read = profiles.decode(profiles.encode(found))
+    test.deepeq(read, found)
+
+    local names: {any} = {}
+    for id, fn in ipairs(functions) do
+        -- The build knows them by the symbols the run did.
+        fn.symbol = nil
+        for _, profile in ipairs(found) do
+            if profile.name.digest == profiles.digest(fn.code) then
+                fn.symbol = profile.name.symbol
+            end
+        end
+        names[id] = {digest = profiles.digest(fn.code), symbol = fn.symbol or ""}
+    end
+    local callers: integer = 0
+    for id, expected in pairs(profiles.guessed(found, names)) do
+        for _, site in pairs(expected) do
+            assert(site.seen > 0 and site.seen ~= id, "the function called is another")
+            test.deepeq(site.targets, {site.seen}, "it is the only one called")
+            callers += 1
+        end
+    end
+    test.eq(callers, 1, "the call of a variable has a guess")
+
+    -- One whose opcodes changed has none.
+    for _, name in ipairs(names) do
+        name.digest += 1
+    end
+    test.eq(next(profiles.guessed(found, names)), nil)
+
+    for _, machine in ipairs(MACHINES) do
+        local plain, _, kept = build(functions, machine)
+        local guessing, report = build(functions, machine, {profile = found, kept = kept})
+        test.eq(report.made, 1, "only the caller is another")
+        assert(guessing ~= plain, "its code guesses")
+        local guarded: integer = 0
+        for id in ipairs(functions) do
+            local at = typedchunks.word(guessing, field(guessing, TABLE) + (id - 1) * WORD)
+            if at ~= 0 then
+                guarded += typedchunks.word(guessing, field(guessing, CODE) + at)
+            end
+        end
+        test.eq(guarded, 1, "and says so")
+    end
+end
+
+function M.aProfileThatIsNoneIsRefused(): nil
+    for _, text in ipairs({
+        "",
+        "nupp-profile 0\n",
+        "nupp-profile 1\nsite 1 2 3 4 5 f\n",
+        "nupp-profile 1\nfunction x\n"
+    }) do
+        test.eq((pcall(profiles.decode, text)), false, text)
+    end
+end
+
+-- A program of one binary. Its module is of the compiler's own namespace, so it may ask
+-- the runtime how much of its image's code there is.
+const MANIFEST = [[
+return {
+   include = { "src" },
+   build = {
+      outDir = "build",
+      default = "app",
+      targets = { app = { kind = "binary", stub = "nupp", entries = { "nupp.probe" } } },
+   },
+}
+]]
+
+-- What a build of `source` prints with `variables` set, and what the program it builds
+-- prints then.
+local function built(source: string, variables: {[string]: string}): (string, string)
+    local directory: string = projects.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = source})
+    local status, _, _, said = commands.run({"build"}, {cwd = directory, env = variables, merge = true})
+    test.eq(status, 0, said)
+    local program = directory .. "/build/app"
+    local pipe = assert(io.popen(("\"%s\" 2>&1"):format(program)))
+    local printed = (pipe:read("*a") as string):gsub("\r\n", "\n")
+    pipe:close()
+
+    return said as string, printed as string
+end
+
+function M.aProgramRunsTheCodeItsImageCarries(): nil
+    if functionsOf(SOURCE) == nil then
+        return
+    end
+    local source = "module nupp.probe\n\nlocal calls = require(\"nupp.runtime.stitchcalls\")\n" .. SOURCE:gsub(
+        "return %(\"(.-)\"%)(.-)\n$",
+        "print((\"%1\")%2)\n"
+    ) .. "print(\"carried\", calls.request(13))\n"
+    local _, interpreted = built(source, {NUPP_CORE_RELEASE = "0"})
+    local said, released = built(source, {NUPP_CORE_RELEASE = "1"})
+    local answer = interpreted:match("^(.-)\ncarried\t0\n$")
+    assert(answer ~= nil, interpreted)
+    local compiled = tonumber(said:match("release code: (%d+) functions") or "0") as number
+    assert(compiled > 0, said)
+    test.eq(released, ("%s\ncarried\t%d\n"):format(answer as string, compiled))
+end
+
+return M

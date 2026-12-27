@@ -1798,13 +1798,14 @@ end
 
 --- Whether a build is for the typed interpreter: as `useTyped` chose, and else
 --- unless NUPP_CORE_TYPED=0 is in the environment, which lasts as long as the untyped
---- bytecode does.
+--- bytecode does. A release build always is (nupp.core.native.release), since only typed
+--- functions compile ahead of time.
 export function typedRequested(): boolean
     if typedChosen ~= nil then
         return typedChosen as boolean
     end
 
-    return os.getenv("NUPP_CORE_TYPED") ~= "0"
+    return os.getenv("NUPP_CORE_TYPED") ~= "0" or os.getenv("NUPP_CORE_RELEASE") == "1"
 end
 
 --- Whether a build for runtime `target` lowers for the typed interpreter: this process

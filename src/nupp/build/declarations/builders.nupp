@@ -22,6 +22,7 @@ const bindingtimes = require("nupp.build.declarations.bindingtimes")
 const nativegraph = require("nupp.compiler.vm.nativegraph")
 const oracle = require("nupp.compiler.backend.oracle")
 const ir = require("nupp.compiler.backend.ir")
+const layouts = require("nupp.build.declarations.layouts")
 
 --- A handler to compile: its opcode, and the number its arm tests for.
 export type Arm = {
@@ -34,8 +35,8 @@ export type Arm = {
 }
 
 -- What a runtime function may do that a graph pass must know. `read` reads
--- state no slot holds; any function not named here may do anything
--- (nupp.core.optimize.builder.Runtime).
+-- state no slot holds and `write` changes some; any function not named here may
+-- do anything (nupp.core.optimize.builder.Runtime).
 const EFFECTS: {
     [string]: string
 } = {
@@ -44,6 +45,14 @@ const EFFECTS: {
     ["nupp.runtime.core.coreintegers.integralFloat"] = "pure",
     ["nupp.runtime.core.coreintegers.floatToBits"] = "pure",
     ["nupp.runtime.core.guestscope.integer"] = "safepoint",
+    ["nupp.runtime.core.guestops.pooledString"] = "safepoint",
+    ["nupp.runtime.core.guestindex.direct"] = "write",
+    ["nupp.runtime.core.guestops.capture"] = "read",
+    ["nupp.runtime.core.guestops.cellHeader"] = "read",
+    ["nupp.runtime.core.guestscope.store"] = "write",
+    ["nupp.runtime.core.typedstorage.storeReference"] = "write",
+    ["nupp.runtime.core.typedstorage.collectedObject"] = "safepoint",
+    ["nupp.runtime.core.guestops.checkpoint"] = "write",
     ["nupp.runtime.core.guestops.state"] = "read",
     ["nupp.runtime.core.frameaccess.active"] = "read",
     ["nupp.runtime.core.frameaccess.values"] = "read",
@@ -52,9 +61,37 @@ const EFFECTS: {
     ["nupp.runtime.core.frameaccess.pc"] = "read"
 }
 
+--- The runtime module with the scope a failed call leaves its error in, which no
+--- handler names.
+export const SCOPES = "nupp.runtime.core.servicescope"
+
+const FRAMES = "nupp.runtime.core.frames"
+
+--- The runtime module with the table of functions, which no handler names either.
+export const CATALOGS = "nupp.runtime.core.guestcatalog"
+
+-- The fields compiled code reads besides those the handlers name: the error, where a
+-- function's bytecode is (nupp.core.optimize.lower), and a frame's windows
+-- (nupp.core.optimize.entries). A struct alone stands for its size.
+const FIELDS: {
+    {string}
+} = {
+    {SCOPES, "ServiceScope", "error"},
+    {FRAMES, "Frame", "code"},
+    {FRAMES, "Frame", "integers"},
+    {FRAMES, "Frame", "floats"},
+    {FRAMES, "FunctionInfo", "code"},
+    {FRAMES, "FunctionInfo"},
+    {CATALOGS, "Catalog", "infos"}
+}
+
 const SLOTS = "nupp.runtime.vm.slots"
 const PROGRAM = "nupp.runtime.vm.program"
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
+
+-- The module whose `assume` makes a guard, and which argument that is of.
+const GUESSES = "nupp.runtime.core.guestops"
+const ASSUMED = 4
 
 -- Each slot access: the builder's operation, and the kind a store takes.
 const SLOT_ACCESSES: {
@@ -99,7 +136,10 @@ local type Module = {
     signatures: {[string]: Signature},
 
     --- The runtime's constants read so far.
-    literals: {[string]: Constant}
+    literals: {[string]: Constant},
+
+    --- The struct fields named so far, each as its module, struct and name.
+    fields: {[string]: {string}}
 }
 
 -- One function being compiled.
@@ -362,10 +402,13 @@ static = function(unit: Unit, node: any): string
         local name, field = memberOf(unit, node.obj)
         local arguments = bindingtimes.arguments(node)
         if name == INTRINSICS and field == "offset" then
-            return static(unit, arguments[1]) .. " + " .. static(unit, arguments[2])
+            return ("(%s + %s)"):format(static(unit, arguments[1]), static(unit, arguments[2]))
         elseif name == INTRINSICS then
-            -- `word` and `index` change what an integer's bits mean, not them.
-            return static(unit, arguments[1])
+            -- `word` and `index` change what an integer's bits mean, not them. What was
+            -- an argument may now be an operand.
+            local inner = static(unit, arguments[1])
+
+            return arguments[1].kind == "binop" and "(" .. inner .. ")" or inner
         elseif name == PROGRAM then
             -- A static float is its bits.
             return (
@@ -405,8 +448,12 @@ local function layoutName(unit: Unit, node: any, field: string): string
     parts[1], parts[2] = owner as string, last.text as string
     local named = bindingtimes.arguments(node)[1]
     parts[3] = named ~= nil and (named.token.text:sub(2, -2) as string) or field
+    local text = table.concat(parts, ".")
+    if named ~= nil then
+        unit.module.fields[text] = parts
+    end
 
-    return table.concat(parts, ".")
+    return text
 end
 
 -- A call of `native.field`.
@@ -453,6 +500,14 @@ local function intrinsic(unit: Unit, node: any, field: string): string
     return ("staged.binary(b, %q, %s)"):format(field == "both" and "and" or "or", table.concat(operands, ", "))
 end
 
+-- A call of `ops.assume`, of a value something may read when `read` is set. What
+-- it assumes is built only where the builder needs it.
+local function guessed(unit: Unit, node: any, read: boolean): string
+    return (
+        "staged.guess(b, function(): integer return %s end, %s)"
+    ):format(lifted(unit, bindingtimes.arguments(node)[ASSUMED], "uint64"), tostring(read))
+end
+
 -- A call: of a slot, an intrinsic, a helper of the step or a runtime function.
 local function called(unit: Unit, node: any): string
     local arguments = bindingtimes.arguments(node)
@@ -484,6 +539,9 @@ local function called(unit: Unit, node: any): string
             return ("staged.%s(b, %s)"):format(access[1], slot)
         end
         return ("staged.%s(b, %s, %s)"):format(access[1], slot, lifted(unit, arguments[4], access[2]))
+    end
+    if name == GUESSES and field == "assume" then
+        return guessed(unit, node, true)
     end
     local signature = runtimeSignature(unit, node, name as string, field as string)
     local operands: {string} = {}
@@ -725,7 +783,10 @@ local function statement(unit: Unit, node: any): nil
             yield nil
         end
         case "callStmt" -> do
-            put(unit, called(unit, node.call or node.expr))
+            local call = node.call or node.expr
+            local name, field = memberOf(unit, call.obj)
+            local guesses = name == GUESSES and field == "assume"
+            put(unit, guesses and guessed(unit, call, false) or called(unit, call))
             yield nil
         end
         case "returnStmt" -> do
@@ -904,6 +965,62 @@ local function readTop(module: Module, node: any, helpers: {any}, arms: {[string
     end
 end
 
+-- Writes where each field compiled code reads is, by the name it goes by there, for
+-- the modules of the runtime the generator was given.
+local function writeLayout(module: Module, out: {string}): nil
+    for _, parts in ipairs(FIELDS) do
+        module.fields[table.concat(parts, ".")] = parts
+    end
+    local names: {string} = {}
+    for name in pairs(module.fields) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    out[#out + 1] = "--- The byte of each field of the runtime's structs that compiled code reads."
+    out[#out + 1] = "export const LAYOUT: {[string]: integer} = {"
+    for _, name in ipairs(names) do
+        local parts = module.fields[name] as {string}
+        local source = module.runtime[parts[1]]
+        if source ~= nil then
+            local offset = layouts.offsetOf(source, parts[2], parts[3])
+            if offset == nil then
+                error("declarations: no field " .. name, 0)
+            end
+            out[#out + 1] = ("    [%q] = %d,"):format(name, offset as integer)
+        end
+    end
+    out[#out + 1] = "}"
+    out[#out + 1] = ""
+end
+
+-- FNV-1a's numbers for 64 bits.
+const SEED: integer = 0xcbf29ce484222325
+const PRIME: integer = 0x100000001b3
+
+-- What DIGEST of a builder module is: never 0, which stands for a runtime that has
+-- none.
+local function digestOf(text: string): integer
+    local hash = SEED
+    for at = 1, #text do
+        hash = (hash ~ (text:byte(at) as integer)) * PRIME
+    end
+
+    return hash & math.maxinteger | 1
+end
+
+--- The digest a generated builder module `text` has: the runtime it was made from, as
+--- far as code built with it can tell. It covers the layouts the code reads and what
+--- each handler does.
+--- @raises string when the text has none
+export function digestIn(text: string): integer
+    local found = text:match("\nexport const DIGEST: integer = (%d+)\n")
+    if found == nil then
+        error("declarations: the builders have no digest", 0)
+    end
+
+    return math.tointeger(tonumber(found)) as integer
+end
+
 --- The builder module's text for `wanted`, from the typed step module `step`
 --- and the text of each runtime module it requires, by name.
 --- @raises string when a handler does something the graph has no operation
@@ -921,7 +1038,8 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
         declared = {},
         declarations = {},
         signatures = {},
-        literals = {}
+        literals = {},
+        fields = {}
     }
     local helpers: {any} = {}
     local arms: {[string]: any} = {}
@@ -968,6 +1086,10 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
     for _, text in ipairs(body) do
         out[#out + 1] = text
     end
+    writeLayout(module, out)
+    out[#out + 1] = "--- Which runtime code built with these is for."
+    out[#out + 1] = ("export const DIGEST: integer = %d"):format(digestOf(table.concat(out, "\n")))
+    out[#out + 1] = ""
 
     return table.concat(out, "\n")
 end

@@ -958,14 +958,135 @@ static int jitallowed (void) {
   return setting && !strcmp(setting, "1");
 }
 
-/* CODE_HANDLER's sites that go into no compiled code: a store that marks a
- * snapshot card, and from the second on the interpreter's own handlers
+#ifdef NUPP_CORE_STITCHES
+
+/* Whether NUPP_CORE_JIT=deny asks that no page be mapped executable, not even
+ * for the image's own code, as systems that allow none would have it. */
+static int mappingdenied (void) {
+  const char *setting = getenv("NUPP_CORE_JIT");
+
+  return setting && !strcmp(setting, "deny");
+}
+
+/* A copy of an image's code, which every thread that runs the image shares and
+ * which stays until the process ends. */
+struct imagecopy {
+  uint64_t identity;
+  unsigned char *pages;
+};
+
+static _Atomic(struct imagecopy *) sharedcopy;
+
+/* The shared copy of the code `identity` names, or 0. */
+static unsigned char *sharedpages (uint64_t identity) {
+  struct imagecopy *held = atomic_load(&sharedcopy);
+
+  return held && held->identity == identity ? held->pages : 0;
+}
+
+/* Shares the copy at `pages`, unless there is one of some image already. */
+static void sharepages (uint64_t identity, unsigned char *pages) {
+  struct imagecopy *none = 0;
+  struct imagecopy *made = malloc(sizeof(*made));
+
+  if (!made) {
+    return;
+  }
+
+  made->identity = identity;
+  made->pages = pages;
+
+  if (!atomic_compare_exchange_strong(&sharedcopy, &none, made)) {
+    free(made);
+  }
+}
+
+/* Whether the code at `code` outlives the entry that runs it. */
+static int staysmapped (const void *code) {
+  struct imagecopy *held = atomic_load(&sharedcopy);
+
+  return nuppnativeislinked(code) || (held && held->pages == code);
+}
+
+/* CODE_IMAGE: runs the code of the native code section at `section`, which
+ * the program's image carries: the program's own where it is linked in, or
+ * else a copy, the one another thread made where there is one. Answers where
+ * the code is, or 0. */
+static uint64_t imagecode (const void *section) {
+  size_t page;
+  size_t bytes = section ? nuppnativebytes(section) : 0;
+
+  if (!bytes) {
+    return 0;
+  }
+
+  const void *linked = nuppnativelinkedcode(section);
+
+  if (linked) {
+    return (uint64_t)(uintptr_t)linked;
+  }
+
+  uint64_t identity = nuppnativeidentity(section);
+  unsigned char *shared = sharedpages(identity);
+
+  if (shared) {
+    return (uint64_t)(uintptr_t)shared;
+  }
+
+  if (mappingdenied() || bytes > REGION || pagesize(&page)) {
+    return 0;
+  }
+
+  size_t mapped = (bytes + page - 1) & ~(page - 1);
+  unsigned char *pages = mapregion(mapped);
+
+  if (!pages) {
+    return 0;
+  }
+
+  nuppnativecopy(section, pages);
+
+  if (keepcodepages(pages, mapped)) {
+    unmap_region(pages, mapped);
+
+    return 0;
+  }
+
+  sealcodepages(pages, mapped);
+
+  if (sealcode(pages, mapped)) {
+    dropcodepages(pages, mapped);
+    unmap_region(pages, mapped);
+
+    return 0;
+  }
+
+  sharepages(identity, pages);
+
+  return (uint64_t)(uintptr_t)pages;
+}
+
+#endif
+
+/* Whether the program runs code its image carries. */
+static atomic_bool imageruns;
+
+/* The handlers that go into no code: the store that marks snapshot cards, and
+ * the interpreter's own of each opcode, which is what goes back in its place
  * (nupp.runtime.core.stitching). */
 enum { SITE_STORE = 4, SITE_INTERPRETER = 256 };
 
-static int interprets (uint64_t operation, uint64_t site) {
-  return operation == CODE_HANDLER &&
-         (site == SITE_STORE || site >= SITE_INTERPRETER);
+/* Whether `operation` at `site` is done without the JIT: running the code the
+ * program's image carries, which is no more compiled at run time than the
+ * bundle's own, finding the handlers that go into it or into no code, and
+ * unmapping it. */
+static int aheadoftime (uint64_t operation, uint64_t site) {
+  if (operation == CODE_HANDLER) {
+    return site == SITE_STORE || site >= SITE_INTERPRETER ||
+           atomic_load(&imageruns);
+  }
+
+  return operation == CODE_IMAGE || operation == CODE_FREE;
 }
 
 /** Publishes code compiled at run time (partial-evaluation compiler,
@@ -979,8 +1100,8 @@ static int interprets (uint64_t operation, uint64_t site) {
  * what goes in the pages and who holds them (nupp.runtime.core.compiledcode).
  *
  * The rest are the channel between a running program and the compiler it
- * carries, refused under the no-JIT gate like the others, but for the handlers
- * `interprets` names. CODE_REQUEST queues the request record of `bytes` (at
+ * carries, refused under the no-JIT gate like the others, but for what
+ * `aheadoftime` names. CODE_REQUEST queues the request record of `bytes` (at
  * most CODE_RECORD_BYTES) at `code` for this thread and answers 1, or 0 when
  * the queue is full; CODE_TAKE answers the oldest queued record, or 0 for
  * none; CODE_FORGET drops every queued or taken record in the `bytes` at
@@ -995,25 +1116,47 @@ static int interprets (uint64_t operation, uint64_t site) {
  * answers the address stitched code reaches what its stencils name by the
  * `bytes` at `code` (native/corec/stencilcalls.h), and CODE_HANDLER that of
  * the interpreter's handler that goes into it at site `bytes`. Both answer 0
- * when this runtime runs none, and CODE_HANDLER answers under the no-JIT gate
- * too for a site where nothing compiled runs. CODE_COUNT answers what
- * `nuppstitchcount` does for `bytes`.
+ * when this runtime runs none. CODE_COUNT answers what `nuppstitchcount` does
+ * for `bytes`.
  *
  * CODE_ADD puts more code in pages already sealed, so that many functions
  * share them. The first word at `code`, which can be any memory, is where to
  * copy the rest of the `bytes` to, which must lie wholly in one mapping
  * CODE_PROTECT sealed. The pages it lands in are writable and not executable
  * until this answers 1, so only the thread that runs their code may add to
- * them. */
+ * them.
+ *
+ * CODE_IMAGE maps the code of the native code section at `code`
+ * (native/corec/nativecode.h) and answers its address, or 0 when this runtime
+ * cannot run it. It and CODE_FREE are done without the JIT too, and so is
+ * CODE_HANDLER once an image's code runs. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
 uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
   size_t page;
 
-  if (!jitallowed() && !interprets(operation, bytes)) {
+  if (!aheadoftime(operation, bytes) && !jitallowed()) {
     return 0;
   }
+
+#ifdef NUPP_CORE_STITCHES
+
+  if (operation == CODE_IMAGE) {
+    uint64_t pages = imagecode(code);
+
+    if (pages) {
+      atomic_store(&imageruns, true);
+    }
+
+    return pages;
+  }
+
+  if (operation == CODE_FREE && staysmapped(code)) {
+    return 1;
+  }
+
+#endif
 
   if (operation == CODE_ADD) {
     return addcode(code, bytes);

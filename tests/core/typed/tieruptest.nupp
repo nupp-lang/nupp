@@ -1,0 +1,1012 @@
+-- Tier 2 in a running program (nupp.core.optimize.service): a function or a loop that
+-- turns hot is compiled by the optimizer, goes on in that code, and answers what the
+-- interpreter does. Most tests have each compile finish before the program goes on.
+local loader: any = require
+local test = require("assert")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local hot = require("tests.helpers.hotreload")
+local legacy: any = loader("tests.helpers.legacymetatables")
+local optimizer: any = loader("nupp.core.optimize.service")
+local phases: any = loader("nupp.core.optimize.phases")
+local stitcher: any = loader("nupp.core.stitch.service")
+local writes: any = loader("tests.helpers.snapshotwrites")
+
+const JIT = "NUPP_CORE_JIT"
+
+-- Where a program leaves the function a test asks the profile of.
+const WATCHED = "__nupp_tierup_watched"
+
+-- A profile's words ahead of its loops, those of each loop, and where a site has its
+-- own (nupp.runtime.core.profiles).
+const HEAD_WORDS = 3
+const LOOP_WORDS = 2
+const REPEATS = 2
+const CHANGES = 3
+const FAILURES = 4
+
+local M = {}
+
+local serial = 0
+
+-- Sets the variable the bridge reads each time it is asked for code. The suite has its
+-- process to itself (PROCESS_ISOLATED in src/nupp/tools/test/lanes.nupp).
+local function allow(value: string): nil
+    local calls = legacy.rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if calls.setenv ~= nil then
+        calls.setenv(JIT, value, 1)
+    else
+        calls._putenv_s(JIT, value)
+    end
+end
+
+-- Runs `source` as a typed program and answers what it returns.
+local function run(source: string): any
+    serial += 1
+    local display = ("tierup%d.nupp"):format(serial)
+    executable.useTyped(true)
+    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    executable.useTyped(false)
+    assert(ok, bytes)
+    assert(bytes, problem)
+    local value, failure = load(bytes, "@" .. display, "b")
+    if failure ~= nil then
+        error(failure, 0)
+    end
+
+    return value
+end
+
+-- What `source` answers with tier 2 on, and what tier 2 did; nil for the second where
+-- this program has none.
+local function optimized(source: string, waiting: boolean, after: integer?): (any, any)
+    allow("1")
+    if not stitcher.start(nil, after or 1) then
+        allow("0")
+        return nil, nil
+    end
+    if not optimizer.start(waiting) then
+        stitcher.stop()
+        allow("0")
+        return nil, nil
+    end
+    local ok, value = pcall(run, source)
+    local counts = optimizer.stop()
+    stitcher.stop()
+    if not ok then
+        error(value, 0)
+    end
+
+    return value, counts
+end
+
+-- Tier 2 answers for `source` what the interpreter does, and compiles at least `made`
+-- pieces of it: whether this program has a tier 2.
+local function same(source: string, made: integer): boolean
+    local expected = run(source)
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return false
+    end
+    local refused = table.concat(counts.refused as {string}, "; ")
+    test.eq(refused, "", "what tier 2 refused")
+    test.eq(value, expected, "tier 2")
+    assert(counts.made >= made, ("tier 2 made %d of %d"):format(counts.made as integer, made))
+
+    return true
+end
+
+-- Word `index` of the profile of the function the last program left to be watched.
+local function recorded(index: integer): integer
+    return stitcher.recorded(legacy.rawget(_G, WATCHED), index) as integer
+end
+
+-- How many back edges the lower tiers took in the watched function's only loop.
+local function counted(): integer
+    test.eq(recorded(1), 1, "its loops")
+
+    return recorded(HEAD_WORDS + 1)
+end
+
+-- The words of the watched function's only site, from its instruction.
+local function site(word: integer): integer
+    test.eq(recorded(2), 1, "its sites")
+
+    return recorded(HEAD_WORDS + recorded(1) * LOOP_WORDS + word)
+end
+
+function M.aHotFunctionRunsInTierTwo(): nil
+    if same(
+        [[
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i * 3
+    end
+    return total
+end
+(_G as any).]]
+        .. WATCHED
+        .. [[ = sum
+
+local all: integer = 0
+for i = 1, 4000 do
+    all = all + sum(8) - i
+end
+return all
+]],
+        1
+    ) then
+        assert(counted() < 16000, ("the lower tiers went round %d times"):format(counted()))
+    end
+end
+
+-- It is entered once, so only its loop can turn it hot.
+function M.aHotLoopGoesOnInTierTwo(): nil
+    if same(
+        [[
+local function work(n: integer): integer
+    local total: integer = 7
+    local other: float64 = 0.5
+    for i = 1, n do
+        total = total ~ i * 5
+        other = other + 0.25
+    end
+    return total + math.floor(other)
+end
+(_G as any).]]
+        .. WATCHED
+        .. [[ = work
+
+return work(100000)
+]],
+        1
+    ) then
+        assert(counted() < 50000, ("the lower tiers went round %d times"):format(counted()))
+    end
+end
+
+function M.floatsAndConditionsAgree(): nil
+    same(
+        [[
+local function mix(n: integer, x: float64): float64
+    local even: integer = 0
+    for i = 1, n do
+        if i % 3 == 0 then
+            x = x * 0.5
+            even = even + 1
+        elseif i % 5 == 0 then
+            x = -x
+        else
+            x = x + 1.25
+        end
+    end
+    return x + even
+end
+
+local out: {string} = {}
+for i = 1, 900 do
+    out[#out + 1] = ("%a"):format(mix(i % 23, i * 0.125))
+end
+return table.concat(out, " ")
+]],
+        1
+    )
+end
+
+-- A function of any number of arguments is not built into its callers, whose guess at
+-- it is then a guard.
+const CALLING = [[
+local function once(n: integer, ...: any): integer
+    return n + 1
+end
+local function twice(n: integer, ...: any): integer
+    return n * 2
+end
+local function apply(f: function(integer): integer, n: integer): integer
+    return f(n) + 1
+end
+(_G as any).]]
+    .. WATCHED
+    .. [[ = apply
+
+local total: integer = 0
+]]
+
+function M.aGuessedCallHolds(): nil
+    if same(
+        CALLING .. [[
+for i = 1, 5000 do
+    total = total + apply(once, i)
+end
+return total + apply(twice, 1)
+]],
+        1
+    ) then
+        assert(site(REPEATS) < 4000, ("the lower tiers saw %d calls"):format(site(REPEATS)))
+        test.eq(site(FAILURES), 1, "how often the guess was wrong")
+    end
+end
+
+-- The third wrong guess has the function compiled again without it, and it is not
+-- guessed at after that.
+function M.aGuessWrongThriceIsNotMadeAgain(): nil
+    if same(
+        CALLING
+        .. [[
+for i = 1, 3000 do
+    total = total + apply(once, i)
+end
+for i = 1, 3000 do
+    total = total + apply(twice, i) - apply(once, i)
+end
+return total
+]],
+        2
+    ) then
+        test.eq(site(FAILURES), 3, "how often the guess was wrong")
+        assert(site(CHANGES) < 6000, "calls after the last guess")
+    end
+end
+
+-- A call that runs three functions in turn never has one long enough to guess, and goes
+-- into each of them all the same. The one it runs once is called.
+function M.aCallOfAFewFunctionsGoesIntoEach(): nil
+    local source = [[
+local function one(n: integer): integer return n + 1 end
+local function two(n: integer): integer return n * 2 end
+local function three(n: integer): integer return n ~ 3 end
+local function rare(n: integer): integer return -n end
+local function apply(what: function(integer): integer, n: integer): integer
+    return what(n)
+end
+local all = {one, two, three}
+local total: integer = 0
+for i = 1, 6000 do
+    total = total + apply(all[i % 3 + 1], i)
+end
+return total + apply(rare, 7)
+]]
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, run(source))
+    assert(counts.inlined >= 3, ("%d calls were built in"):format(counts.inlined as integer))
+end
+
+function M.failuresAreTheInterpretersOwn(): nil
+    same(
+        [[
+local function grow(value: integer, n: integer): integer
+    for _ = 1, n do
+        value = value + 1
+    end
+    return value
+end
+
+local total: integer = 0
+for i = 1, 1000 do
+    total = total + grow(i, 10)
+end
+local ok, problem = pcall(grow, math.maxinteger - 5, 10)
+
+-- Each run names its own chunk; the message after it is the same.
+return total .. tostring(ok) .. (tostring(problem):match(":%d+: .*$") or "")
+]],
+        1
+    )
+end
+
+-- Its strings and tables are reached from the compiled frame alone when the collector
+-- runs.
+function M.whatItAllocatesIsKept(): nil
+    same(
+        [[
+local function build(n: integer): string
+    local parts: {string} = {}
+    local text = ""
+    for i = 1, n do
+        parts[#parts + 1] = "p" .. i
+        text = text .. (parts[i] or "?")
+    end
+    return text
+end
+
+local last = ""
+for i = 1, 1200 do
+    last = build(i % 40)
+    if i % 100 == 0 then
+        collectgarbage()
+    end
+end
+return last
+]],
+        1
+    )
+end
+
+function M.functionsCallEachOtherAcrossTiers(): nil
+    same(
+        [[
+local function fib(n: integer): integer
+    if n < 2 then
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+return fib(20)
+]],
+        1
+    )
+end
+
+-- What a program calls to have every instruction of a function counted from there on.
+const MARK = "__nupp_tierup_mark"
+
+-- The function and the loop are in tier 2's code when they get their breakpoints, the
+-- second from a call it makes itself.
+function M.aBreakpointStopsWhatTierTwoRan(): nil
+    local source = [[
+local mark = (_G as any).]]
+        .. MARK
+        .. [[ as function(any): nil
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i * 3
+    end
+    return total
+end
+local function work(n: integer, at: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total ~ i * 5
+        if i == at then
+            mark(work)
+        end
+    end
+    return total
+end
+
+local all: integer = 0
+for i = 1, 2000 do
+    all = all + sum(8)
+    if i == 1500 then
+        mark(sum)
+    end
+end
+return all + work(3000, 2000)
+]]
+    local stops: {integer} = {}
+    local functions: {any} = {}
+    legacy.rawset(_G, MARK, function(_: any): nil
+    end)
+    local expected = run(source)
+    legacy.rawset(_G, MARK, function(fn: any): nil
+        local which = #functions + 1
+        functions[which], stops[which] = fn, 0
+        local index: integer = 1
+        while stitcher.setBreakpoint(fn, index, function(): nil
+            stops[which] += 1
+        end) do
+            index += 1
+        end
+    end)
+    local value, counts = optimized(source, true)
+    legacy.rawset(_G, MARK, nil)
+    for _, fn in ipairs(functions) do
+        for index = 1, 100 do
+            stitcher.clearBreakpoint(fn, index)
+        end
+    end
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(value, expected)
+    assert(counts.made >= 2, "both were compiled")
+    assert((stops[1] or 0) >= 500 * 8 * 2, ("the function stopped %d times"):format(stops[1] or 0))
+    assert((stops[2] or 0) >= 1000 * 2, ("the loop stopped %d times"):format(stops[2] or 0))
+end
+
+-- As `same`, for a program some of whose calls are built into what calls them.
+local function sameInlined(source: string, inlined: integer): nil
+    local expected = run(source)
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, expected, "tier 2")
+    assert(counts.inlined >= inlined, ("tier 2 inlined %d calls of %d"):format(counts.inlined as integer, inlined))
+end
+
+-- None of these needs a frame, so their values never leave the registers.
+function M.smallFunctionsAreBuiltIntoTheirCallers(): nil
+    sameInlined(
+        [[
+local bias: integer = 3
+local scale: float64 = 0.5
+local function lift(n: integer): integer
+    return n * 3 + bias
+end
+local function both(n: integer, x: float64): (integer, float64)
+    if n % 2 == 0 then
+        return lift(n), x * scale
+    end
+    return n - 1, x + 1.5
+end
+local function round(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + lift(i)
+    end
+    return total
+end
+local function work(n: integer): string
+    local total: integer, other: float64 = 0, 1.0
+    for i = 1, n do
+        local a, b = both(i, other)
+        total = total + a + round(i % 4)
+        other = b
+        if i == n // 2 then
+            bias = 11
+        end
+    end
+    return total .. ("%a"):format(other)
+end
+
+local out: {string} = {}
+for i = 1, 700 do
+    out[i] = work(i % 30)
+end
+return table.concat(out, " ")
+]],
+        3
+    )
+end
+
+-- The function's frame is made on one path and not on the other, and both go on to the
+-- rest of it and back to the caller.
+function M.anInlinedFunctionMakesAFrameWhereItNeedsOne(): nil
+    sameInlined(
+        [[
+local kept: {string} = {}
+local function note(n: integer, before: string): string
+    local text = before
+    if n % 7 == 0 then
+        text = before .. n
+        kept[#kept % 50 + 1] = text
+    end
+    if n % 11 == 0 then
+        text = text .. "!"
+    end
+    return text
+end
+local function pass(n: integer, before: string): string
+    local text = note(n, before)
+    if #text > 40 then
+        return "" .. n
+    end
+    return text
+end
+local function work(n: integer): string
+    local text = "start"
+    for i = 1, n do
+        text = pass(i, text)
+    end
+    return text
+end
+
+local out: {string} = {}
+for i = 1, 900 do
+    out[i % 60 + 1] = work(i % 50)
+    if i % 100 == 0 then
+        collectgarbage()
+    end
+end
+return table.concat(out, " ") .. #kept .. (kept[3] or "")
+]],
+        2
+    )
+end
+
+-- The error names the line in the function that raised it, and the trace has each
+-- function it was called through.
+function M.whatAnInlinedFunctionRaisesIsItsOwn(): nil
+    sameInlined(
+        [[
+local function step(value: integer, by: integer): integer
+    return value + by
+end
+local function twice(value: integer, by: integer): integer
+    local once = step(value, by)
+
+    return step(once, by)
+end
+local function work(value: integer, by: integer): integer
+    local last = twice(value, by)
+
+    return last
+end
+
+local total: integer = 0
+for i = 1, 2000 do
+    total = total + work(i, 2)
+end
+local out: {string} = {tostring(total)}
+for near = 0, 5 do
+    local ok, problem = xpcall(work, debug.traceback, math.maxinteger - near, 2)
+    local text = tostring(problem):gsub("tierup%d+", "tierup")
+    out[#out + 1] = tostring(ok) .. text
+end
+return table.concat(out, "\n")
+]],
+        2
+    )
+end
+
+-- What it calls through a value is called from a frame of its own, which goes on in its
+-- own code when that returns.
+function M.anInlinedFunctionCallsOthers(): nil
+    sameInlined(
+        [[
+local function once(n: integer): integer
+    return n + 1
+end
+local function never(n: integer): integer
+    error("at " .. n)
+end
+local function apply(f: function(integer): integer, n: integer): integer
+    local before = n * 2
+    if n % 5 == 0 then
+        before = before + f(n)
+    end
+    return before + 1
+end
+local function work(f: function(integer): integer, n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + apply(f, i)
+    end
+    return total
+end
+
+local total: integer = 0
+for i = 1, 1500 do
+    total = total + work(once, i % 13)
+end
+local small = pcall(work, never, 3)
+local held, problem = pcall(work, never, 9)
+return total .. tostring(small) .. tostring(held) .. tostring(problem)
+]],
+        1
+    )
+end
+
+-- The function it is built into goes on without being compiled again.
+function M.aGuessedCallIsBuiltIn(): nil
+    sameInlined(
+        [[
+local bias: integer = 2
+local function first(n: integer): integer
+    return n * bias
+end
+local function second(n: integer): integer
+    if n % 9 == 0 then
+        bias = bias + #(n .. "")
+    end
+    return n - bias
+end
+local function pair(n: integer): (integer, float64)
+    return n + 1, n / 2
+end
+local function apply(f: function(integer): integer, n: integer): integer
+    return f(n) + 1
+end
+local function both(f: function(integer): (integer, float64), n: integer): float64
+    local a, b = f(n)
+    return a + b
+end
+local function loose(f: any, n: any): any
+    return f(n, n), f()
+end
+local function twice(a: any, b: any): any
+    if b == nil then
+        return a == nil
+    end
+    return a + b
+end
+local function never(n: integer): integer
+    error("at " .. n)
+end
+
+local total: integer, other: float64 = 0, 0.0
+local out: {string} = {}
+for i = 1, 3000 do
+    total = total + apply(first, i) + apply(first, i % 5)
+    other = other + both(pair, i)
+    local sum, none = loose(twice, i)
+    if i % 100 == 0 then
+        out[#out + 1] = tostring(sum) .. tostring(none)
+    end
+end
+for i = 1, 3000 do
+    total = total + apply(second, i)
+end
+local function tried(held: boolean, problem: any): nil
+    out[#out + 1] = tostring(held) .. tostring(problem)
+end
+tried(pcall(apply, never, 7))
+tried(pcall(loose, twice, "x"))
+tried(pcall(loose, nil, 1))
+return total .. " " .. ("%a"):format(other) .. table.concat(out, " ")
+]],
+        3
+    )
+end
+
+-- A record goes in its caller's frame, in the region of a loop, through a function that
+-- passes it on, or on the heap, with nothing or a collection in between.
+function M.aReturnedRecordGoesWhereItsCallerSays(): nil
+    sameInlined(
+        [[
+local record Pair
+    left: integer
+    right: integer
+end
+local record Named
+    name: string
+    pair: integer
+end
+local function make(left: integer, right: integer): Pair
+    return Pair(left = left, right = right)
+end
+local function swap(left: integer, right: integer): Pair
+    return make(right, left)
+end
+local function name(text: string, n: integer): Named
+    if n % 97 == 0 then
+        return Named(name = text .. "!", pair = n)
+    end
+    return Named(name = text, pair = n)
+end
+local function broken(n: integer): Pair
+    local pair = Pair(left = n, right = 0)
+    if n > 5000 then
+        error("no " .. n, 0)
+    end
+    pair.right = n
+    return pair
+end
+local function framed(n: integer): integer
+    local pair = make(n, 2)
+    local other = swap(pair.left, pair.right)
+    pair.left = pair.left + other.left * 10
+    local last = broken(n)
+    return pair.left * pair.right + other.right + last.right
+end
+local function looped(n: integer): string
+    local total: integer = 0
+    local text = ""
+    for i = 1, n do
+        local pair = swap(i, total)
+        local named = name("n", i + n)
+        if i % 3 == 0 then
+            pair.left = pair.left + named.pair
+        end
+        total = (total + pair.left + pair.right) % 1000003
+        if i % 25 == 0 then
+            text = text .. named.name
+        end
+    end
+    return text .. total
+end
+local kept: {Pair} = {}
+local function keep(n: integer): nil
+    kept[n % 40 + 1] = swap(n, n + 1)
+end
+
+local out: {string} = {}
+local total: integer = 0
+for i = 1, 3000 do
+    total = total + framed(i)
+    keep(i)
+    if i % 10 == 0 then
+        out[#out + 1] = looped(i % 200)
+    end
+end
+for _, pair in ipairs(kept) do
+    total = total + pair.left * 3 + pair.right
+end
+local held, problem = pcall(framed, 6000)
+out[#out + 1] = tostring(held) .. tostring(problem) .. framed(4)
+return total .. " " .. table.concat(out, " ")
+]],
+        5
+    )
+end
+
+function M.aReloadReplacesWhatWasInlined(): nil
+    local source = [[
+local function step(n: integer): integer
+    return n + %d
+end
+local function work(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + step(i)
+    end
+    return total
+end
+return {work = work}
+]]
+    allow("1")
+    if not stitcher.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this program stitches nothing")
+        return
+    end
+    if not optimizer.start(true) then
+        stitcher.stop()
+        allow("0")
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    local answers: {integer} = {}
+    executable.useTyped(true)
+    local ok, problem = pcall(function(): nil
+        local value, state = hot.running(source:format(1))
+        for _ = 1, 1000 do
+            answers[1] = value.work(10)
+        end
+        hot.commit(state, source:format(100))
+        answers[2] = value.work(10)
+        for _ = 1, 1000 do
+            answers[3] = value.work(10)
+        end
+    end)
+    executable.useTyped(false)
+    local counts = optimizer.stop()
+    stitcher.stop()
+    assert(ok, problem)
+    test.eq(table.concat(answers, " "), "65 1055 1055")
+    assert(counts.inlined >= 1, "nothing was inlined")
+end
+
+const ONE_LOOP = [[
+local function work(n: integer): string
+    local total: integer = 7
+    local last: float64 = 0.5
+    local text = "none"
+    for i = 1, n do
+        total = total ~ i * 5
+        last = last + i / 4
+        if i % 1000 == 0 then
+            text = text .. total
+        end
+    end
+    return tostring(total) .. text .. last
+end
+return work(3500)
+]]
+
+-- The one call that loops starts in the interpreter, or in tier 1's code, and moves to
+-- tier 2 at the loop's header with every slot it had.
+function M.aLoopIsEnteredFromEachLowerTier(): nil
+    local expected = run(ONE_LOOP)
+    -- Fewer passes than it takes to stitch the function, and at its first call.
+    for _, after in ipairs({16384, 1}) do
+        local before = stitcher.report().stitched
+        local value, counts = optimized(ONE_LOOP, true, after)
+        if counts == nil then
+            test.suite.skip("this compiler carries no tier 2")
+            return
+        end
+        test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+        test.eq(value, expected, "after " .. after)
+        assert(counts.made >= 1, "nothing was compiled after " .. after)
+        test.eq(stitcher.report().stitched > before, after == 1, "whether tier 1 had it after " .. after)
+    end
+end
+
+-- A task that waits in a function goes on in the code it is in when another body
+-- replaces that function, and what is called after runs the new one.
+function M.aWaitingTaskKeepsItsFunctionAcrossAReload(): nil
+    local source = [[
+local function step(n: integer): integer
+    return n + %d
+end
+local function work(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + step(i)
+        if i == 900 then
+            coroutine.yield(total)
+        end
+    end
+    return total
+end
+return {work = work}
+]]
+    allow("1")
+    if not stitcher.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this program stitches nothing")
+        return
+    end
+    if not optimizer.start(true) then
+        stitcher.stop()
+        allow("0")
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    local answers: {any} = {}
+    executable.useTyped(true)
+    local ok, problem = pcall(function(): nil
+        local value, state = hot.running(source:format(1))
+        local waiting = coroutine.create(value.work)
+        local _, before = coroutine.resume(waiting, 1000)
+        hot.commit(state, source:format(100))
+        local _, after = coroutine.resume(waiting)
+        answers = {before, after, value.work(10)}
+    end)
+    executable.useTyped(false)
+    optimizer.stop()
+    stitcher.stop()
+    assert(ok, problem)
+    -- The last hundred passes call the new `step`.
+    test.eq(answers[1], 406350)
+    test.eq(answers[2], 511400)
+    test.eq(answers[3], 1055)
+end
+
+-- Writes a number in each of `NODES` records the collector owns.
+const NODES = 2000
+const WRITING = [[
+local record Node
+    value: integer
+    share: float64
+    next: Node?
+end
+
+local head = Node{value = 0, share = 0.5}
+for i = 1, 1999 do
+    head = Node{value = i, share = 0.5, next = head}
+end
+
+return function(): integer
+    local total: integer = 0
+    local at: Node? = head
+    while at ~= nil do
+        at.value = at.value + 1
+        at.share = at.share * 2.0
+        total = total + at.value
+        at = at.next
+    end
+    return total
+end
+]]
+
+-- What was compiled before stores mark snapshot cards marks none, so it is dropped when
+-- they start to, and made again with marks.
+function M.storesMarkSnapshotCardsOnceAProgramAsks(): nil
+    local able, reason = pcall(writes.mark, true)
+    if not able then
+        test.suite.skip(tostring(reason))
+        return
+    end
+    writes.mark(false)
+    allow("1")
+    if not stitcher.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this program stitches nothing")
+        return
+    end
+    if not optimizer.start(true) then
+        stitcher.stop()
+        allow("0")
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    local ok, problem = pcall(function(): nil
+        local work = run(WRITING)
+        for _ = 1, 8 do
+            work()
+        end
+        writes.mark(true)
+        for pass = 1, 8 do
+            writes.take()
+            work()
+            local seen = #writes.objects(writes.take()) // 2
+            assert(seen >= NODES, ("pass %d marked %d"):format(pass, seen))
+        end
+    end)
+    writes.mark(false)
+    local counts = optimizer.stop()
+    stitcher.stop()
+    allow("0")
+    assert(ok, problem)
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    assert(counts.made >= 2, "compiled again to mark, not " .. tostring(counts.made))
+end
+
+-- An interface's method goes into each record's own. One that is replaced after that,
+-- and one of a receiver made after it, are what the call runs from then on.
+function M.anInterfaceCallRunsWhatItsReceiverHasNow(): nil
+    local source = [[
+local interface Shape
+    area: function(self): integer
+end
+local record Square is Shape
+    side: integer
+    function area(self): integer return self.side * self.side end
+end
+local record Strip is Shape
+    long: integer
+    function area(self): integer return self.long * 2 end
+end
+local function sum(shape: Shape, n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + shape:area() + i
+    end
+    return total
+end
+local shapes: {Shape} = {Square(side = 3), Strip(long = 5)}
+local all: integer = 0
+for i = 1, 3000 do
+    all = all + sum(shapes[i % 2 + 1], 4)
+end
+local late: any = {area = function(self: any): integer return 1000 end}
+return ("%d %d"):format(all, sum(late, 4))
+]]
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, "144000 4010")
+    assert(counts.inlined >= 2, ("%d calls were built in"):format(counts.inlined as integer))
+end
+
+-- The program goes on while a worker compiles, so what it answers can't depend on when
+-- the code arrives.
+function M.aWorkerCompilesWhileTheProgramRuns(): nil
+    local source = [[
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i * 3
+    end
+    return total
+end
+
+local all: integer = 0
+for i = 1, 200000 do
+    all = all + sum(8) - i
+end
+return all
+]]
+    local value, counts = optimized(source, false)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, run(source))
+    assert(counts.made >= 1, "the worker made nothing")
+    for _, step in ipairs({"build", "number-values", "verify", "bounds", "safepoints", "check", "select"}) do
+        assert(counts.phases[step] ~= nil, "nothing says how long this took: " .. step)
+    end
+    local checks, all = phases.checking(counts.phases)
+    assert(checks > 0.0 and checks < all, ("checking took %f of %f"):format(checks, all))
+end
+
+return hot.guard(M) as {[string]: function(): nil}

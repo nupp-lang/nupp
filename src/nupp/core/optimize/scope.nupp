@@ -18,7 +18,7 @@ const {type Graph} = require("nupp.compiler.vm.graphflat")
 -- immediates or from another such value.
 const CONSTANTS: {
     [string]: boolean
-} = {NativeConstant = true, NativeBoolean = true, CodeAddress = true, NativeLayout = true}
+} = {NativeConstant = true, NativeBoolean = true, CodeAddress = true, FunctionAddress = true, NativeLayout = true}
 const CONVERSIONS: {[string]: boolean} = {NativeFloatFromBits = true, NativeWordCast = true}
 
 --- Whether value `id` is a constant, which `close` makes where it is read.
@@ -189,8 +189,10 @@ local function copied(g: Graph, closing: Closing, at: integer, before: integer, 
     if CONVERSIONS[name] and g.homes[operand as integer] ~= at then
         operand = copied(g, closing, at, before, operand as integer)
     end
-    local made = before == 0 and flat.append(g, at, name, kind, position, operand)
-        or flat.insert(g, before, name, kind, position, operand)
+    -- Only a FunctionAddress has another, which no value is.
+    local second = g.argumentCounts[definition] > 1 and flat.argument(g, definition, 2) or nil
+    local made = before == 0 and flat.append(g, at, name, kind, position, operand, second)
+        or flat.insert(g, before, name, kind, position, operand, second)
     closing.named[at][id] = g.results[made]
 
     return g.results[made]

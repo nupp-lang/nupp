@@ -42,6 +42,8 @@ export struct WindowPlan
     vectors: uint64
     objects: uint64
     spills: uint64
+    -- What was recorded of the function (`profiles`), or 0 for nothing yet.
+    profile: uint64
 end
 
 export struct Frame
@@ -1139,6 +1141,16 @@ local function prepared(state: voidptr, child: voidptr): uint64
     end
 
     return 1ULL
+end
+
+--- Whether `state` has room for `count` more frames of `bytes` in all, one called by
+--- another, without its stack growing.
+export function fits(state: voidptr, count: uint64, bytes: uint64): boolean
+    return native.load64(
+        state,
+        native.fieldOffset<State>("depth")
+    ) + count <= native.load64(state, native.fieldOffset<State>("limit"))
+        and arena.fits(native.loadPointer(state, native.fieldOffset<State>("segment")), count, bytes)
 end
 
 -- Publication is the final store of an initialized child and its root extent.

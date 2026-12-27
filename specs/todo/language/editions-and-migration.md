@@ -241,6 +241,7 @@ graph TD
     edition_literals["edition-literals Type {} and constants by their destination (R2)"]
     edition_no_number["edition-no-number Refuse number in edition 2 (R2)"]
     edition_utf8["edition-utf8 Validate strings in edition 2 (R2)"]
+    edition_text_literals["edition-text-literals Refuse a literal that is not UTF-8 (R2)"]
   end
   subgraph phase_edition_migration["edition-migration Build the migration tool and size the flip"]
     edition_migrate_tool["edition-migrate-tool Rewrite a package to edition 2 (R4)"]
@@ -275,7 +276,8 @@ graph TD
   edition_indexing --> edition_literals
   edition_literals --> edition_no_number
   edition_no_number --> edition_utf8
-  edition_utf8 --> edition_migrate_tool
+  edition_utf8 --> edition_text_literals
+  edition_text_literals --> edition_migrate_tool
   edition_migrate_tool --> edition_dry_run
   edition_dry_run --> edition_seed_release
   edition_seed_release --> edition_pin_move
@@ -341,6 +343,9 @@ graph TD
     - The offsets of the string and `utf8` helpers on `main` are 0-based
       under edition 2, and the reference sections for strings state both
       editions. Text matching's helpers take theirs as they land.
+  - [x] `edition-text-literals` Refuse a literal that is not UTF-8 (R2)
+    - Each form of string literal whose bytes are not valid UTF-8 is an error
+      at the literal in edition 2, and `nupp migrate --edition 2` flags it.
 - [ ] `edition-migration` Build the migration tool and size the flip (**PHASE**)
   - [x] `edition-migrate-tool` Rewrite a package to edition 2 (R4)
     - Door: one-way: `nupp migrate --edition 2` is a CLI command outside packages call.

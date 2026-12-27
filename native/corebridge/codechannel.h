@@ -15,6 +15,13 @@
 
 #ifdef NUPP_CORE_CATALOG_RUNTIME
 #include "../corec/stencilcalls.h"
+
+/* Code an image carries calls the runtime a C compiler built. */
+#ifndef NUPP_CORE_OWNED_RUNTIME
+#define NUPP_CORE_STITCHES
+#include "../corec/nativecode.h"
+#endif
+
 #endif
 
 /* What nupp_core_code does. */
@@ -32,7 +39,8 @@ enum codeoperation {
   CODE_CALL,
   CODE_HANDLER,
   CODE_ADD,
-  CODE_COUNT
+  CODE_COUNT,
+  CODE_IMAGE
 };
 
 /* The compile requests a thread's running program has made and its compiler

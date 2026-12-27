@@ -53,27 +53,21 @@ conformance.case(
     "assume is the one way a runtime value becomes static",
     function(): nil
         test(handlersHold("assume("), "a handler assumes on a profiled operand")
-    end,
-    OPTIMIZING
+    end
 )
 
 conformance.case(
     "handlers-and-staging#specialization-keys-and-termination",
     "a position takes a bounded number of fact sets",
     function(): nil
-        conformance.present("src/nupp/core/tier2/*.nupp")
-    end,
-    OPTIMIZING
+        conformance.holds("src/nupp/core/optimize/construct.nupp", "#blocks[index] >= FACT_SETS")
+    end
 )
 
-conformance.case(
-    "handlers-and-staging#devirtualization",
-    "a call through an interface one constructed type reaches is direct",
-    function(): nil
-        conformance.present("src/nupp/core/tier2/devirtualize.nupp")
-    end,
-    OPTIMIZING
-)
+conformance.case("handlers-and-staging#devirtualization", "a call goes into the functions it usually runs", function(): nil
+    conformance.present("src/nupp/core/optimize/inline.nupp")
+    conformance.holds("src/nupp/runtime/core/guestops.nupp", "export function inlines(")
+end)
 
 conformance.case(
     "handlers-and-staging#frames-virtualize-by-construction",
@@ -83,14 +77,9 @@ conformance.case(
     end
 )
 
-conformance.case(
-    "handlers-and-staging#builder-functions",
-    "each handler has a builder function",
-    function(): nil
-        conformance.present("build/generated/nupp/core/builders*.nupp")
-    end,
-    OPTIMIZING
-)
+conformance.case("handlers-and-staging#builder-functions", "each handler has a builder function", function(): nil
+    conformance.holds("src/nupp/build/declarations/init.nupp", "build/generated/nupp/core/optimize/builders.nupp")
+end)
 
 conformance.case("handlers-and-staging#slow-paths", "a panic leaves through the runtime", function(): nil
     conformance.traps("local function fail(): nil\n    error(\"slow path\")\nend\nfail()\n", "slow path")
@@ -127,23 +116,17 @@ conformance.case("handlers-and-staging#stencils", "stencils are built from the h
     conformance.present("src/nupp/core/stencils/*.nupp")
 end)
 
-conformance.case(
-    "handlers-and-staging#tier-2",
-    "tier 2 builds graphs by running builders",
-    function(): nil
-        conformance.present("src/nupp/core/tier2/*.nupp")
-        conformance.present("src/nupp/compiler/vm/graph.nupp")
-    end,
-    OPTIMIZING
-)
+conformance.case("handlers-and-staging#tier-2", "tier 2 builds graphs by running builders", function(): nil
+    conformance.holds("src/nupp/core/optimize/construct.nupp", "nupp.core.optimize.builders")
+    conformance.present("src/nupp/compiler/vm/graphflat.nupp")
+end)
 
 conformance.case(
     "handlers-and-staging#ahead-of-time-code",
     "release builds compile with types as the only facts",
     function(): nil
-        conformance.present("src/nupp/core/tier2/aot.nupp")
-    end,
-    OPTIMIZING
+        conformance.present("src/nupp/core/native/release.nupp")
+    end
 )
 
 conformance.case("handlers-and-staging#comptime", "comptime shares the interpreter", function(): nil
@@ -155,23 +138,15 @@ conformance.case("handlers-and-staging#tiers-by-platform", "code loaded at run t
     test.eq(conformance.run("local chunk = load(\"return 1 + 1\")\nreturn chunk()\n"), 2)
 end)
 
-conformance.case(
-    "handlers-and-staging#tier-up",
-    "a hot function is compiled in the background",
-    function(): nil
-        conformance.present("src/nupp/core/tier2/tierup.nupp")
-    end,
-    OPTIMIZING
-)
+conformance.case("handlers-and-staging#tier-up", "a hot function is compiled in the background", function(): nil
+    conformance.present("src/nupp/core/optimize/worker.nupp")
+    conformance.present("src/nupp/runtime/core/tiercode.nupp")
+end)
 
-conformance.case(
-    "handlers-and-staging#deopt-and-recovery",
-    "a failed guard resumes in a lower tier",
-    function(): nil
-        conformance.present("src/nupp/core/tier2/deopt.nupp")
-    end,
-    OPTIMIZING
-)
+conformance.case("handlers-and-staging#deopt-and-recovery", "a failed guard resumes in a lower tier", function(): nil
+    conformance.present("src/nupp/core/optimize/guards.nupp")
+    conformance.holds("src/nupp/runtime/core/stitching.nupp", "function afterGuess(")
+end)
 
 conformance.case("handlers-and-staging#debugging-and-profiling", "a failure reports its source line", function(): nil
     conformance.traps("local x = 1\nerror(\"line two\")\n", ":2:")

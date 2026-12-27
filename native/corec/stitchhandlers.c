@@ -302,7 +302,7 @@ static const struct stitchedmove *onward (uint64_t answer, void *ctx,
     }
 
     answer =
-        checked(scope, stitching_resume(ctx, next->frame, next->pc, scope));
+        checked(scope, stitching_resume(ctx, next->frame, next->pc, 0, scope));
   }
 
   if (answer == STITCHING_FAILED) {
@@ -328,7 +328,7 @@ const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
 
   depart(from);
 
-  return onward(checked(scope, stitching_resume(ctx, at, pc, scope)), ctx,
+  return onward(checked(scope, stitching_resume(ctx, at, pc, 0, scope)), ctx,
                 &next);
 }
 
@@ -360,7 +360,7 @@ const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
     return go(&next, STITCHING_INTERPRET);
   }
 
-  answer = checked(scope, stitching_resume(ctx, next.frame, next.pc, scope));
+  answer = checked(scope, stitching_resume(ctx, next.frame, next.pc, 0, scope));
 
   return onward(answer, ctx, &next);
 }
@@ -461,8 +461,10 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
       }
     }
 
-    answer =
-        checked(scope, stitching_resume(ctx, next->frame, next->pc, scope));
+    uint64_t failed = next->failed;
+    next->failed = 0;
+    answer = checked(
+        scope, stitching_resume(ctx, next->frame, next->pc, failed, scope));
   }
 
   return 0;
@@ -475,7 +477,7 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
 
 /* Does what `answer` says from here, then goes on in the interpreter. */
 #define FOLLOW(answer)                                                         \
-  struct stitchedexit next = {pc, frame, regs, ints, floats};                  \
+  struct stitchedexit next = {pc, frame, regs, ints, floats, 0};               \
   uint64_t result = follow((answer), ctx, &next);                              \
                                                                                \
   if (!next.pc) {                                                              \
@@ -549,8 +551,8 @@ static HANDLER uint64_t returned (void *pc, void *regs, void *ints,
 
   if ((uint64_t)(uintptr_t)next.frame == caller) {
     result = follow(
-        checked(scope, stitching_resume(ctx, next.frame, next.pc, scope)), ctx,
-        &next);
+        checked(scope, stitching_resume(ctx, next.frame, next.pc, 0, scope)),
+        ctx, &next);
 
     if (!next.pc) {
       return result;

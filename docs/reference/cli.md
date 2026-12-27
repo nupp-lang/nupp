@@ -1008,6 +1008,8 @@ Options:
   --host HOST           Runtime host services.
   --without NAMES       Strip these builtins, comma-separated; reaching one
                         fails the build.
+  --profile FILE        Compile ahead of time, guessing from what `nupp run
+                        --write-profile` wrote.
   --progress[=WHEN], -q, --quiet
                         When to report progress and timing.
   --format FORMAT, --json, --text
@@ -1024,6 +1026,21 @@ Options:
 the target's own `without` list. A program that reaches one fails with
 `NUPP0006`, naming the requires that reach it. See
 [builtin libraries](../learn/projects/builtins.md#stripping-a-builtin).
+
+#### Building from a profile
+
+`--profile` compiles the program's typed functions ahead of time, using what an
+earlier `nupp run --write-profile FILE` recorded. A call of a function in a
+variable goes straight to the one the run nearly always saw there, once a check
+that it still is. A function that changed since the run is compiled without its
+profile, so an old one costs speed and never changes a result:
+
+```bash
+nupp run --write-profile app.profile src/main.nupp
+nupp build --target app --profile app.profile
+```
+
+A program that ends with `os.exit` writes no profile.
 
 #### Output directories
 
@@ -1908,14 +1925,16 @@ Arguments:
   ARG   Arguments passed to the program.
 
 Options:
-  --root DIR          Project directory, overriding manifest discovery.
-  --watch             Keep named function identities patchable at poll points.
-  --debug             Save each failure's stack and variables for `nupp debug`.
-  --gpu-costs PATH    Write GPU operation costs and device timestamps to this
-                      JSONL file.
-  -h, --help          Show this help
-  --color[=WHEN]      When to color output: always, never, or auto
-  --no-color          Never color output
+  --root DIR            Project directory, overriding manifest discovery.
+  --watch               Keep named function identities patchable at poll points.
+  --debug               Save each failure's stack and variables for `nupp debug`.
+  --gpu-costs PATH      Write GPU operation costs and device timestamps to this
+                        JSONL file.
+  --write-profile FILE  Write what the program's functions did, for `nupp build
+                        --profile` to guess from.
+  -h, --help            Show this help
+  --color[=WHEN]        When to color output: always, never, or auto
+  --no-color            Never color output
 ```
 
 The first non-option argument names the program. The remaining arguments,
