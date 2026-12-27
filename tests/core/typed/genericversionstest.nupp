@@ -247,11 +247,11 @@ function M.aModulesVersionsHaveALimitedSizeTogether(): nil
     for index = 1, 5 do
         local name = "sum" .. tostring(index)
         lines[#lines + 1] = "local function " .. name .. "<T is number>(value: T, by: T): T"
-        lines[#lines + 1] = "    local held = value"
+        lines[#lines + 1] = "    local held = value\n    for _ = 1, 2 do"
         for _ = 1, 1000 do
-            lines[#lines + 1] = "    held = held + by"
+            lines[#lines + 1] = "        held = held + by"
         end
-        lines[#lines + 1] = "    return held\nend"
+        lines[#lines + 1] = "    end\n    return held\nend"
         calls[#calls + 1] = ("    print(%s(step, 1), %s(0.5, 0.25))"):format(name, name)
     end
     lines[#lines + 1] = "for step = 1, 2 do"
