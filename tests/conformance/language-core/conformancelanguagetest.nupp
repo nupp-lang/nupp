@@ -670,11 +670,8 @@ conformance.case("language-core#compile-time-evaluation", "a comptime block runs
     )
 end)
 
-conformance.case(
-    "language-core#compile-time-evaluation",
-    "a comptime result may share and cycle",
-    function(): nil
-        local source = [[
+conformance.case("language-core#compile-time-evaluation", "a comptime result may share and cycle", function(): nil
+    local source = [[
 const ring: any = comptime do
     local first, second = {}, {}
     first.next, second.next = second, first
@@ -682,10 +679,8 @@ const ring: any = comptime do
 end
 return ring.next.next == ring
 ]]
-        test.eq(conformance.run(source), true)
-    end,
-    INTERPRETER
-)
+    test.eq(conformance.run(source), true)
+end)
 
 conformance.case("language-core#run-time-evaluation", "source compiled while running is checked", function(): nil
     local source = [[
