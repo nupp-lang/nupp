@@ -135,7 +135,7 @@ local function builders(): any
             only[name] = true
         end
         local text = declarations.buildersFor(declarations.sourcesAt("."), only)
-        local bytes, problem = corechunk.compileModule(text, "builders.nupp")
+        local bytes, problem = corechunk.compileModule(text, "src/nupp/core/optimize/builders.nupp")
         assert(bytes ~= nil, problem)
         local module, failure = load(bytes, "@builders.nupp", "b")
         assert(failure == nil, failure)
