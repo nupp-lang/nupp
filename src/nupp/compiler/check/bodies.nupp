@@ -256,6 +256,9 @@ export function install(c: state.Checker, store: Store): Ops
     local restored: {[Unit]: Record} = {}
     -- What the walk of each function left to record, or false for one that cannot be.
     local walked: {[Unit]: any} = {}
+    -- What its callers see of a function that is not recorded because it said
+    -- something.
+    local shapeOf: {[Unit]: string} = {}
     -- What each function was found to be this time, by what a record calls it.
     local infoKeys: {[any]: string} = {}
     local infoOf: {[string]: any} = {}
@@ -327,7 +330,6 @@ export function install(c: state.Checker, store: Store): Ops
             or #(result.compilerCalls or {}) > compilerCalls
             or next(body.mutatesCapturedEntries or {}) ~= nil
             or signature ~= checked
-            or #c.diags > diagnostics
             or #(body.borrowCaptures or {}) > 0
             or #(body.takenCaptures or {}) > 0
             or #(result.sendableLiterals or {}) > sendable
@@ -367,6 +369,23 @@ export function install(c: state.Checker, store: Store): Ops
             end
             fields[field] = copy
         end
+        local shape = store.digest(
+            table.concat(
+                {
+                    T.tostring(checked),
+                    stable({
+                        fields,
+                        capturedPaths,
+                        c.callMayMutate == true
+                    })
+                },
+                "\0"
+            )
+        )
+        if #c.diags > diagnostics then
+            shapeOf[unit] = shape
+            return checked
+        end
         walked[
             unit
         ] = {
@@ -375,19 +394,7 @@ export function install(c: state.Checker, store: Store): Ops
             mayMutate = c.callMayMutate == true,
             fields = fields,
             capturedPaths = capturedPaths,
-            shape = store.digest(
-                table.concat(
-                    {
-                        T.tostring(checked),
-                        stable({
-                            fields,
-                            capturedPaths,
-                            c.callMayMutate == true
-                        })
-                    },
-                    "\0"
-                )
-            ),
+            shape = shape,
             outside = outside,
             replaces = {},
             told = "",
@@ -780,7 +787,7 @@ export function install(c: state.Checker, store: Store): Ops
             outlineMod.settle(outlined(), unit)
             named[unit.name] = unit
             local record: any = restored[unit] or walked[unit]
-            shapes[unit.name] = record and record.shape or store.digest(
+            shapes[unit.name] = record and record.shape or shapeOf[unit] or store.digest(
                 stable({
                     T.tostring(unit.body.signatureType or T.any),
                     (plain({unit.body.mutatesParams, unit.body.mutatesParamPaths, unit.body.mutatesSelf})),

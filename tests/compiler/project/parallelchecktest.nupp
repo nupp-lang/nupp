@@ -1184,8 +1184,9 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
 
     -- `exit` stops a worker before the scan, `hang` outlives the request deadline,
     -- `interface` damages every interface a worker sends so the consumer's decode
-    -- refuses it, and `crash` stops a worker in every check, restarted or not.
-    for _, failure in ipairs({"exit", "hang", "interface", "crash"}) do
+    -- refuses it, `crash` stops a worker in every check, restarted or not, and
+    -- `compiler` answers as another compiler does.
+    for _, failure in ipairs({"exit", "hang", "interface", "crash", "compiler"}) do
         local code, report, state = coldCheck(directory, {
             NUPP_CHECK_JOBS = "2",
             NUPP_TEST_PARALLEL_CHECK_FAILURE = failure,
@@ -1200,6 +1201,9 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
             assert(reason:find("encodedBytes=", 1, true), "timeout identifies wire volume")
             assert(reason:find("elapsedMs=", 1, true), "timeout records elapsed time")
             assert(reason:find("paths=", 1, true), "timeout identifies assigned paths")
+        end
+        if failure == "compiler" then
+            assert(report.timing.parallel.reason:find("runs another compiler", 1, true), "the reason names the cause")
         end
         if failure == "crash" then
             assert(report.timing.parallel.retries >= 1, "a crashed worker was restarted before falling back")
