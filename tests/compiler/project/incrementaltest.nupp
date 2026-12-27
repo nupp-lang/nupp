@@ -275,6 +275,85 @@ local function pointProject(): (any, any, any)
     return inc, shapes, lib
 end
 
+-- A worker checks the modules of an import cycle together, then imports what other
+-- workers checked. Those imports answer nothing the cycle asked, so its modules are
+-- not checked again.
+function M.anImportNothingReadLeavesAFinishedCycleAlone(): nil
+    local shared = "export function other(value: integer): integer\n    return value\nend\n"
+    local producer = incremental.new(".", {memoryOnly = true, cache = false})
+    producer.openDocument("shared.nupp", shared)
+    testAssert.eq(#producer.checkReadyFile("shared.nupp").diags, 0)
+    local checked: {string} = {}
+    local worker = incremental.new(".", {
+        memoryOnly = true,
+        cache = false,
+        observe = {
+            checking = function(path: string): nil
+                checked[#checked + 1] = path
+            end,
+            checked = function(_: string): nil
+            end,
+        },
+    })
+    worker.openDocument(
+        "first.nupp",
+        [[
+export record Box
+    value: integer
+end
+
+export function first(box: Box): integer
+    local second = require("second")
+
+    return second.second(box)
+end
+
+export function plain(value: integer): integer
+    return value + 1
+end
+]]
+    )
+    worker.openDocument(
+        "second.nupp",
+        [[
+local first = require("first")
+
+export function second(box: first.Box): integer
+    return first.plain(box.value)
+end
+
+export function third(value: integer): integer
+    return first.first(first.Box(value = value))
+end
+]]
+    )
+    worker.openDocument(
+        "reader.nupp",
+        [[
+local second = require("second")
+local shared = require("shared")
+
+export function use(value: integer): integer
+    return second.third(shared.other(value))
+end
+]]
+    )
+    testAssert.eq(#worker.checkReadyFile("first.nupp").diags, 0)
+    testAssert.eq(#worker.checkReadyFile("second.nupp").diags, 0)
+    testAssert.eq(table.concat(checked, " "), "first.nupp second.nupp")
+
+    worker.importModules({shared = producer.moduleSemantic("shared", "shared.nupp")})
+    testAssert.eq(#worker.checkReadyFile("reader.nupp").diags, 0)
+    testAssert.eq(table.concat(checked, " "), "first.nupp second.nupp reader.nupp")
+
+    -- One that was read has answered something, and importing it asks again.
+    local edited = incremental.new(".", {memoryOnly = true, cache = false})
+    edited.openDocument("shared.nupp", (shared:gsub("integer", "string")))
+    testAssert.eq(#edited.checkReadyFile("shared.nupp").diags, 0)
+    worker.importModules({shared = edited.moduleSemantic("shared", "shared.nupp")})
+    assert(#worker.checkReadyFile("reader.nupp").diags > 0, "an import that changed is read again")
+end
+
 function M.importingAnInterfaceKeepsItsRecordDependencies(): nil
     local producer = pointProject()
     testAssert.eq(#producer.checkFile("main.nupp").diags, 0)

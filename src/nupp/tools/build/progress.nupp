@@ -174,6 +174,10 @@ export record Reporter
     --- Whether anything at all is written.
     showing: boolean
 
+    --- Whether the caller asked for silence, as `--json` does, rather than there being
+    --- no terminal to narrate to.
+    quiet: boolean
+
     --- Whether a step line replaces the one before it. False on a terminal that does
     --- not take escapes, where each step is a line of its own instead.
     rewriting: boolean
@@ -321,6 +325,14 @@ export record Reporter
         self.aotFacts = facts
     end
 
+    --- Writes a warning that stays, whether or not steps are shown.
+    function warn(self, text: string): nil
+        if not self.quiet then
+            self:clear()
+            self.stream:write("nupp: warning: " .. text .. "\n")
+        end
+    end
+
     --- Records how a cold check or build used or declined workers.
     function parallelCounted(self, facts: ParallelFacts): nil
         self.parallelFacts = facts
@@ -453,6 +465,7 @@ export function new(mode: string?, stream: io.File?): Reporter
     return Reporter(
         stream = target,
         showing = showing,
+        quiet = mode == "never",
         -- Rewriting a line needs the escapes that color needs, so one answer settles
         -- both. A terminal that has said it cannot take them gets a line per step.
         rewriting = showing and terminal.colorenabled(target),

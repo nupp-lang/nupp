@@ -561,9 +561,13 @@ export function run(input: any): (any?, string?)
             reason = tostring(reason),
         })
         report:at("resolve")
+        -- One process gives the same answers and can take several times as long, so a
+        -- run that ends up there says why. What a worker printed is for a trace.
         if tracing() then
             io.stderr:write("parallel cold check fell back: " .. tostring(reason) .. "\n")
         end
+        local why = tostring(reason):gsub("; worker said .*$", "]")
+        report:warn("continuing in one process, workers stopped: " .. why)
 
         return nil, tostring(reason)
     end

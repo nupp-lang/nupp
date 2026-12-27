@@ -1617,7 +1617,7 @@ export function new(rootDir: string, opts: table?): Inc
             for _, definition in ipairs(semantic.annotations or {}) do
                 env.annotations:define(definition)
             end
-            q:setInput("importedModule", name, semantic)
+            q:supplyInput("importedModule", name, semantic)
         end
     end
 
