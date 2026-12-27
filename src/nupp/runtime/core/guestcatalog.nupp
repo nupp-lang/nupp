@@ -1457,8 +1457,18 @@ export function initialOwners(c: voidptr): uint64
     return native.load64(program, native.fieldOffset<DescriptorV1>("ownerCount"))
 end
 
--- Whether function `id` is a version of the generic that `resolved` is one more than,
--- and so runs in frames that hold its generic's closure.
+-- Whether function `id` is a version of a generic. Its frames hold the closure it was
+-- called by: its generic's, or what replaced that.
+export function isVersion(c: voidptr, id: uint64): boolean
+    local fn = native.offset(
+        native.loadPointer(c, native.fieldOffset<Catalog>("records")),
+        native.index(id * native.sizeOf<Function>())
+    )
+
+    return native.load64(fn, native.fieldOffset<Function>("kind")) == VERSION
+end
+
+-- Whether function `id` is a version of the generic that `resolved` is one more than.
 export function versionOf(c: voidptr, id: uint64, resolved: uint64): boolean
     local fn = native.offset(
         native.loadPointer(c, native.fieldOffset<Catalog>("records")),

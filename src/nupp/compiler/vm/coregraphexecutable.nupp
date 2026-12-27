@@ -319,6 +319,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
     need(g.nparams <= 63, "fixed parameter capacity")
+    -- A version calls what replaced its generic with the arguments it was given.
+    local ofGeneric = typing ~= nil and typing.version ~= nil and entry ~= nil
+    if ofGeneric then
+        need(signature == nil, "a version passes typed objects")
+        maximumArguments = math.max(maximumArguments, (g.nparams as integer) + CALL_CHAIN) as integer
+    end
     local valueBase = (g.nparams as integer) + 2
     local slotOf, slotCount = objectSlots(g, bodies, lands or checks)
     -- The frame's private object range sits below call scratch, so the
@@ -857,13 +863,56 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
+    -- Where a typed call of a version starts it when its callee is no longer the
+    -- generic, which slot 0 then holds (nupp.runtime.core.guestops.prepareTyped): calls
+    -- that as any function value, and answers in the version's class. Only a typed call
+    -- enters a version, so this is where its boxed entry would be.
+    local function callReplacement(): nil
+        emit({"Move", callBase, 0}, 0)
+        for value, class in ipairs((own as TypedEntry).params) do
+            if class == "v" then
+                emit({"Move", callBase + value, paramSlot[value]}, 0)
+            else
+                emit({class == "i" and "BOX.I" or "BOX.F", callBase + value, register(value)}, 0)
+            end
+        end
+        local nargs = g.nparams as integer
+        local at = emit({"CallK", catalog.schema.absent, callBase, callBase, nargs, 1}, 0)
+        calls[
+            #calls + 1
+        ] = {
+            pc = at - 1,
+            resumePC = at,
+            contract = extents.REPLACED,
+            target = catalog.schema.absent,
+            signature = catalog.catalog[(g.programOwner as integer) + 1].signature,
+            argumentBase = callBase,
+            argumentCount = nargs,
+            resultSlot = callBase + 1,
+            wanted = 1,
+            spread = false,
+            discarded = false,
+            inLoop = false
+        }
+        local class = (own as TypedEntry).result
+        if class == "v" then
+            emit({"RET.V", callBase + 1}, 0)
+        else
+            emit({class == "i" and "UNBOX.I" or "UNBOX.F", 0, callBase + 1}, 0)
+            emit({class == "i" and "RET.I" or "RET.F", 0}, 0)
+        end
+    end
+
     -- A typed function starts with its frame's integer and float counts and
     -- unboxes its typed parameters.
     local frameAt: integer? = nil
     local entryAt: integer = 0
     if typedValues then
         frameAt = emit({"ENTER", 0, 0, 0, 0, 0}, 0)
-        for value = 1, g.nparams as integer do
+        if ofGeneric then
+            callReplacement()
+        end
+        for value = 1, ofGeneric and 0 or g.nparams as integer do
             if typedClass[value] ~= nil then
                 emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 0)
             end
@@ -872,7 +921,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             -- Each value parameter's slot is at or below where today's
             -- calls put it, so in order none is written before it is read.
             for value, class in ipairs((own as TypedEntry).params) do
-                if class == "v" then
+                if class == "v" and not ofGeneric then
                     emit({"Move", paramSlot[value], value}, 0)
                 end
             end

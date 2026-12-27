@@ -526,8 +526,8 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         local firstCall = #origins
         for _, made in ipairs(fn.calls) do
             local contract = made.contract as integer
-            local origin: integer = extents.RELEASE
-            if contract ~= origin then
+            local origin = contract
+            if contract >= 0 then
                 need(contract >= range[1] and contract < range[1] + range[2], "piece calls differ from its contracts")
                 origin = (before + contract - range[1]) as integer
             end

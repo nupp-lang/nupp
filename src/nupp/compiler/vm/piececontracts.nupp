@@ -282,7 +282,7 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
     )
     list(fn.calls)
     local made: {[integer]: boolean} = {}
-    local named: integer = 0
+    local named: integer, replaced: integer = 0, 0
     for _, call in ipairs(fn.calls) do
         need(math.type(call.contract) == "integer", "a call names no contract")
         if call.contract == extents.RELEASE then
@@ -293,6 +293,14 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
                 and callee(piece, call.target) == call.signature,
                 "a cleanup call names no function of its piece"
             )
+            continue
+        end
+        if call.contract == extents.REPLACED then
+            need(
+                position > #piece.owners and call.target == absent and call.signature == owner.signature,
+                "only a version calls what replaced its generic"
+            )
+            replaced += 1
             continue
         end
         local contract = piece.contracts[(call.contract as integer) + 1]
@@ -323,7 +331,7 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
         )
     end
     need(
-        owner.effect == 1 or #fn.calls == 0 and #(fn.requires or {}) == 0 and not fn.anyModule,
+        owner.effect == 1 or #fn.calls == replaced and #(fn.requires or {}) == 0 and not fn.anyModule,
         "a pure owner has effects"
     )
     local places = piece.relocations[position]
