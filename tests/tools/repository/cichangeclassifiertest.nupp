@@ -755,7 +755,8 @@ function M.toolchainAndWorkflowChangesSelectEverything(): nil
         "scripts/toolchain",
         "scripts/toolchain.pins",
         ".github/workflows/compiler.yml",
-        "nupp.lua"
+        "nupp.lua",
+        "package.nupp"
     }) do
         selects(path, broadJobs())
     end
@@ -1195,7 +1196,8 @@ function M.everyTierUpInputReachesTheTierUpSurface(): nil
         "src/nupp/compiler/backend/nativegraph.nupp",
         "src/nupp/compiler/vm/nativeservice.nupp",
         "native/corebridge/main.c",
-        "src/nupp/core/guestshim.nupp",
+        "src/nupp/compiler/backend/arm64/guestentry.nupp",
+        "src/nupp/compiler/backend/arm64/runtimelink.nupp",
         "src/nupp/core/x64runtime.nupp",
         "src/nupp/runtime/core/guestscope.nupp",
     }) do

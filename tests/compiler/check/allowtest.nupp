@@ -27,7 +27,7 @@ end
 
 local function checkOf(src: any, opts: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local merged = {}
     for key, value in pairs(opts or {}) do
         merged[key] = value
@@ -52,10 +52,10 @@ local function applyFix(source: any, fix: any): any
         edits[#edits + 1] = edit
     end
     table.sort(edits, function(a, b)
-        return a.offset > b.offset
+        return a.span.offset > b.span.offset
     end)
     for _, edit in ipairs(edits) do
-        source = source:sub(1, edit.offset - 1) .. edit.newText .. source:sub(edit.offset + edit.length)
+        source = source:sub(1, edit.span.offset - 1) .. edit.newText .. source:sub(edit.span.offset + edit.span.length)
     end
 
     return source
@@ -269,16 +269,11 @@ local function environmentWithPreludeDiagnostic(severity: any): (any, any, any)
         if opts and opts.declareGlobals then
             diags[
                 #diags + 1
-            ] = {
-                code = "TEST",
-                severity = severity == "warning" and "warning" or "error",
-                msg = "injected prelude diagnostic",
-                filename = "nupp:globals.nupp",
-                line = 1,
-                col = 1,
-                offset = 1,
-                length = 1,
-            }
+            ] = loader(
+                "nupp.compiler.diagnostic"
+            ).at("nupp:globals.nupp", 1, 1, "TEST", "injected prelude diagnostic", {
+                severity = severity == "warning" and "warning" or "error"
+            })
         end
 
         return diags, moduleType, exports
@@ -430,7 +425,7 @@ function M.anErrorCannotBeAllowed(): nil
     -- and naming it is itself reported.
     testAssert.eq(diagsOf("@allow(NUPP2001)\nlocal x: number = \"no\""), "NUPP2108 NUPP2001")
     local d = checkOf("@allow(NUPP2001)\nlocal x: number = \"no\"")[1]
-    assert(d.msg:find("not a lint", 1, true), "says why: " .. d.msg)
+    assert(d.message:find("not a lint", 1, true), "says why: " .. d.message)
 end
 
 -- A lint is a judgement, so a statement may disagree with one at any level --

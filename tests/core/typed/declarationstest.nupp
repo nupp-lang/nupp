@@ -98,6 +98,9 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     local second = declarations.generate(sources)
     test.eq(first[declarations.STEP_PATH], second[declarations.STEP_PATH])
     test.eq(first[declarations.TABLE_PATH], second[declarations.TABLE_PATH])
+    local alone = declarations.generate(sources, {declarations.STEP_PATH})
+    test.eq(alone[declarations.STEP_PATH], first[declarations.STEP_PATH], "an output asked for alone")
+    test.eq(alone[declarations.TABLE_PATH], nil)
     local step = first[declarations.STEP_PATH]
     test(step:find("if opcode == 0 then -- NOP", 1, true) ~= nil)
     test(step:find("export const OPCODES = \"NOP=0\"", 1, true) ~= nil, step)
@@ -328,6 +331,42 @@ function M.typedCallsAndReturnsNameTheirHandlers(): nil
         constants[#constants + 1] = declaration.constant
     end
     test.eq(table.concat(constants, " "), "RET RETX RET0 RETN")
+end
+
+-- Each instruction on tagged values is run by the handler its name gives, and only
+-- those that may call a metamethod charge for the call.
+function M.valueInstructionsNameTheirHandlers(): nil
+    local plain = {
+        ["GETCELL.V"] = "getcellV",
+        ["SETCELL.V"] = "setcellV",
+        ["GETUPVAL.V"] = "getupvalV",
+        ["KV"] = "kv",
+        ["KSTR"] = "kstr",
+        ["JT.V"] = "jtV",
+        ["JF.V"] = "jfV",
+        ["NOT.V"] = "notV",
+        ["ISNIL.V"] = "isnilV"
+    }
+    local calling = {
+        ["GETKEY.V"] = "getkeyV",
+        ["SETKEY.V"] = "setkeyV",
+        ["GETIDX.V"] = "getidxV",
+        ["SETIDX.V"] = "setidxV",
+        ["EQ.V"] = "eqV"
+    }
+    local bodies = handlerBodies()
+
+    local function named(expected: {[string]: string}, charges: boolean): nil
+        for opcode, handler in pairs(expected) do
+            test.eq(declarations.handlerName(opcode), handler)
+            local body = bodies[handler]
+            test(body ~= nil, handler .. " is a handler")
+            test.eq(body:find("ops.charge(", 1, true) ~= nil, charges, handler)
+        end
+    end
+
+    named(plain, false)
+    named(calling, true)
 end
 
 function M.onlyAnycastReadsABoxsTypeId(): nil

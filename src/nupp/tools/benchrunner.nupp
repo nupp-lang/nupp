@@ -1368,7 +1368,7 @@ end
 --- A reason as the diagnostic a `--json` document carries: coded, and positioned at
 --- nothing, because what failed is the run rather than a line of a program.
 local function problem(code: string, message: string, file: string?): any
-    return {filename = file, code = code, msg = message}
+    return require("nupp.compiler.diagnostic").about(file, code, message)
 end
 
 --- The document a `--json` run writes to stdout: what it measured, if anything, with

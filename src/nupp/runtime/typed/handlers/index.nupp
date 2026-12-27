@@ -1,0 +1,261 @@
+module nupp.runtime.typed.handlers.index
+
+--[[
+Indexing and equality of values whose type is known only when the program runs.
+Each means what today's instruction it stands for does, metamethods and errors
+too, and shares its one copy (nupp.runtime.core.guestindex).
+
+Each may start a metamethod's call, which is staged in the frame's last four value
+slots and whose result lands where the instruction's would. The program then goes
+on in the metamethod's frame, and may suspend there. `GETKEY.V` and `SETKEY.V`
+index by a string constant, an entry of the function's typed pool, which is most
+of what programs index by.
+
+| Opcode | Operands |
+| --- | --- |
+| `GETKEY.V` | `a` defined from slot `b` indexed by string `d` of the function's typed pool |
+| `SETKEY.V` | slot `a` indexed by that string set to slot `b` |
+| `GETIDX.V` | `a` defined from slot `b` indexed by slot `c` |
+| `SETIDX.V` | slot `a` indexed by slot `b` set to slot `c` |
+| `EQ.V` | `a` defined as whether slots `b` and `c` are equal |
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const guestindex = require("nupp.runtime.core.guestindex")
+local {fieldA, fieldB, fieldC, fieldD, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Value slot `a` holding slot `b`'s field named by string `d`.
+export const GETKEY = declare.family({
+    name = "GETKEY",
+    types = {"V"},
+    operands = {a = "out v", b = "v", d = "k"},
+    allocates = true,
+    suspends = true,
+    pool = "string"
+})
+
+--- Slot `a`'s field named by string `d` set to slot `b`.
+export const SETKEY = declare.family({
+    name = "SETKEY",
+    types = {"V"},
+    operands = {a = "v", b = "v", d = "k"},
+    allocates = true,
+    suspends = true,
+    pool = "string"
+})
+
+--- Value slot `a` holding slot `b` indexed by slot `c`.
+export const GETIDX = declare.family({
+    name = "GETIDX",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Slot `a` indexed by slot `b` set to slot `c`.
+export const SETIDX = declare.family({
+    name = "SETIDX",
+    types = {"V"},
+    operands = {a = "v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Value slot `a` holding whether slots `b` and `c` are equal.
+export const EQ = declare.family({
+    name = "EQ",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+export function getkeyV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local subject = slots.readValue(frame, regs, fieldB(pc))
+    local key = ops.pooledString(ctx, frame, native.word(fieldD(pc)))
+    local value = guestindex.direct(ctx, pc, subject, key)
+    if value == guestindex.MISSING then
+        value = guestindex.read(ctx, frame, pc, subject, key, native.word(fieldA(pc)))
+    end
+    if value == guestindex.FAILED then
+        return native.fail()
+    elseif value == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), value)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function setkeyV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local key = ops.pooledString(ctx, frame, native.word(fieldD(pc)))
+    local stored = guestindex.write(
+        ctx,
+        frame,
+        pc,
+        slots.readValue(frame, regs, fieldA(pc)),
+        key,
+        slots.readValue(frame, regs, fieldB(pc))
+    )
+    if stored == guestindex.FAILED then
+        return native.fail()
+    elseif stored == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function getidxV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local subject = slots.readValue(frame, regs, fieldB(pc))
+    local key = slots.readValue(frame, regs, fieldC(pc))
+    local value = guestindex.direct(ctx, pc, subject, key)
+    if value == guestindex.MISSING then
+        value = guestindex.read(ctx, frame, pc, subject, key, native.word(fieldA(pc)))
+    end
+    if value == guestindex.FAILED then
+        return native.fail()
+    elseif value == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), value)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function setidxV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local stored = guestindex.write(
+        ctx,
+        frame,
+        pc,
+        slots.readValue(frame, regs, fieldA(pc)),
+        slots.readValue(frame, regs, fieldB(pc)),
+        slots.readValue(frame, regs, fieldC(pc))
+    )
+    if stored == guestindex.FAILED then
+        return native.fail()
+    elseif stored == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local result = guestindex.equal(
+        ctx,
+        frame,
+        pc,
+        slots.readValue(frame, regs, fieldB(pc)),
+        slots.readValue(frame, regs, fieldC(pc)),
+        native.word(fieldA(pc))
+    )
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

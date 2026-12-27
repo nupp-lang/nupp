@@ -26,7 +26,7 @@ local function checked()
     local parsed = parser.parse(source(), NAME .. ".nupp")
     test.eq(#parsed.errors, 0, "corpus syntax")
     for _, diagnostic in ipairs(checker.check(parsed, NAME .. ".nupp", env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return parsed
@@ -268,9 +268,9 @@ return settled + chosen(true)
 -- and a function's do expression, are core statements: nothing is refused.
 function M.theInitializerReadsNestedRecordsConstantFieldsAndDoExpressions()
     local parsed = parser.parse(INITIALIZED, "peinitialized.nupp")
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     for _, diagnostic in ipairs(checker.check(parsed, "peinitialized.nupp", env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local refused = {}
     local made = coreform.desugar(parsed.root, "peinitialized.nupp", refused)
@@ -335,9 +335,9 @@ function M.aDoExpressionAssignedToAFieldHoldsItsPlaceFirst()
         .. "    local t = a\n    local k: integer = 1\n    t[k] = do\n        t = b\n        k = k + 1\n"
         .. "        yield 7\n    end\nend\nreturn f\n"
     local parsed = parser.parse(source, "peplaced.nupp")
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     for _, diagnostic in ipairs(checker.check(parsed, "peplaced.nupp", env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local made = coreform.desugar(parsed.root, "peplaced.nupp")
     local body = made.byName.f.body
@@ -365,7 +365,7 @@ end
 -- The core form of the checked module `source`; `refused` as `desugar` takes it.
 local function desugared(source, filename, refused)
     local parsed = parser.parse(source, filename)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     checker.check(parsed, filename, env)
 
     return coreform.desugar(parsed.root, filename, refused), parsed

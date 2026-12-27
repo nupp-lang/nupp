@@ -131,7 +131,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
         or type(envelope.payload) ~= "table"
         or type(envelope.fingerprint) ~= "string"
     then
-        return nil, failure("the comptime worker returned a malformed type blueprint envelope")
+        return nil, failure("comptime evaluation returned a malformed type blueprint envelope")
     end
     local payload, nodes = envelope.payload, envelope.payload.nodes
     local nodeCount = denseArrayLength(nodes, MAX_NODES)

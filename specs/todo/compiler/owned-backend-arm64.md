@@ -88,6 +88,8 @@ so the compiler sees through every call.
 | `allocate` | The allocator's `allocate.Target` and the allocator to run |
 | `encode` | Machine IR to bytes and relocations |
 | `write` | Placement in executable pages, entries of the image's native code section, and assembler data for the platform linker |
+| `runtime` | The runtime's own functions, selected with every relocation they have and written as assembler text |
+| `guest` | Linking and entering images of runtime functions with no C code around them, or nil where the bridge's C code enters them |
 
 The object writer writes no Mach-O, ELF or COFF, as the owned backend's
 [non-goals](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#non-goals)
@@ -102,9 +104,9 @@ placed by the bridge or the image loader.
 | `src/nupp/compiler/backend/arm64/` | The arm64 target, selection split by operation family into files under a thousand lines, the encoder and veneer placement |
 | `src/nupp/compiler/backend/x64/` | The x86-64 target, selection, scalar and conversion forms, the encoder and the System V and Win64 C boundaries |
 
-`src/nupp/compiler/s0/` is gone. Callers in `pe/` reach a target only through
-the list. Those in `core/`, such as `core/link.nupp` and `core/x64runtime.nupp`,
-still require target modules until `arm64-x64-moved`.
+`src/nupp/compiler/s0/` is gone. Callers in `pe/` and `core/` reach a target only
+through the list. What `core/` kept that wrote arm64 words, the runtime linker and
+the entries of guests, audits and test units, is in `backend/arm64/`.
 
 ### Selection and the handler call
 
@@ -116,6 +118,9 @@ instruction reads to their canonical slots, calls the instruction's handler
 with the handler ABI and reads its results back, so a new instruction is
 correct on every backend the day it lands. The completeness test enumerates
 the families from the graph's declarations and every backend in the list.
+`optimize/handlercalls.nupp` leaves out the graph builders of the opcodes that
+need a family the backend names so, and the interpreter's handler runs those, by
+the path every opcode without a builder takes.
 
 ### Conventions
 
@@ -127,10 +132,13 @@ Windows reserve it. Platform conventions apply only at C calls, by signature:
 | Platform | Differences the C boundary handles |
 | --- | --- |
 | Linux arm64 | AAPCS64 |
-| macOS arm64 | The caller extends arguments narrower than 32 bits, and variadic arguments go on the stack |
-| Windows on Arm | `x18` holds the thread block, and variadic float arguments travel in integer registers |
+| macOS arm64 | The caller extends arguments narrower than 32 bits, declared arguments on the stack take their own size, and variadic arguments go on the stack |
+| Windows on Arm | `x18` holds the thread block, and a variadic function's float arguments, declared ones too, travel in integer registers |
 
-All three preserve only the low 64 bits of `v8` to `v15`.
+All three preserve only the low 64 bits of `v8` to `v15`. The machine IR's caller
+extends a narrow argument on every platform, which is right on all of them. The
+runtime's own bundle runs on all three unchanged, so its calls to C stay ones
+they place alike.
 
 ### Measurement
 
@@ -185,9 +193,9 @@ graph TD
     - `src/nupp/compiler/backend/backend.nupp` declares the record's six fields and `list.nupp` lists the backends the build includes as a constant, and an in-process test lowers one graph through each listed backend by the record alone.
   - [x] `arm64-directory` Move the arm64 backend into its own directory (R1, R2)
     - `src/nupp/compiler/backend/arm64/` implements the record with no file over a thousand lines, the shared modules are in `src/nupp/compiler/backend/`, and `s0arm64test`, `s0selectiontest` and `nativegraphcontracttest` pass with the assembler cases' golden data unchanged.
-  - [ ] `arm64-x64-moved` Move the x86-64 backend onto the same record (R2, R4)
+  - [x] `arm64-x64-moved` Move the x86-64 backend onto the same record (R2, R4)
     - `src/nupp/compiler/backend/x64/` implements the record, every x86-64 golden encoding and the System V and Win64 boundary tests pass byte for byte, `src/nupp/compiler/s0/` is gone, and no module outside `src/nupp/compiler/backend/` requires a target's modules.
-  - [ ] `arm64-completeness` Test that every backend covers every graph operation (R3)
+  - [x] `arm64-completeness` Test that every backend covers every graph operation (R3)
     - A test fails when a listed backend has neither a selection nor a handler call for a graph operation family, a fixture backend that drops one fails it, and a fixture backend that leaves a family to the handler call passes it and runs that family's conformance cases to the interpreter's results.
 - [ ] `arm64-conventions` Call C by each arm64 platform's convention (**PHASE**)
   - [ ] `arm64-c-boundary` Follow the Linux, Apple and Windows on Arm C conventions (R5)

@@ -1,11 +1,12 @@
-module nupp.core.guestshim
+-- The C entry of a guest program: the words that prepare its context and storage,
+-- run its modules and publish the result, linked to the runtime.
+module nupp.compiler.backend.arm64.guestentry
 
 local arm = require("nupp.compiler.backend.arm64.encode")
 local selector = require("nupp.compiler.backend.arm64.select")
-local linker = require("nupp.core.link")
+local linker = require("nupp.compiler.backend.arm64.runtimelink")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local guestlayout = require("nupp.core.guestlayout")
-local guestaot = require("nupp.core.guestaot")
 local handlers = require("nupp.compiler.pe.handlers")
 local context = require("nupp.runtime.core.context")
 
@@ -459,7 +460,7 @@ export function build(
             aotKeys[#aotKeys + 1] = #words + 1
             emit(arm.adr(4, 0))
             emit(arm.ldr(8, 16, 4, 0))
-            emit(arm.cmp_imm(64, 16, guestaot.VERSION, 0))
+            emit(arm.cmp_imm(64, 16, guestlayout.AOT_VERSION, 0))
             local versionDiffers = #words + 1
             emit(arm.b_cond(1, 0))
             emit(arm.add_imm(64, 4, 4, 8, 0))
@@ -741,10 +742,10 @@ export function build(
         words[missing] = arm.cbz(64, 13, (interpretFrame - missing) * 4)
         words[otherCode] = arm.b_cond(1, (interpretFrame - otherCode) * 4)
         local keyHeader = #words + 1
-        emit(guestaot.VERSION)
+        emit(guestlayout.AOT_VERSION)
         emit(0)
         aotKey = #words + 1
-        for _ = 1, guestaot.KEY_WORDS do
+        for _ = 1, guestlayout.AOT_KEY_WORDS do
             emit(0)
         end
         aotMap = #words + 1

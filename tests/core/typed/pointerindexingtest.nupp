@@ -1,0 +1,365 @@
+-- What a C pointer points at, read and written by index (`p[i]`), on both
+-- interpreters: each program is compiled by the chunk compiler with the typed
+-- lowering off and on, and run in this process. A pointer is an address C
+-- gave, or the storage of a struct or C array the program passed as one.
+local loader: any = require
+local test = require("assert")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+
+local M = {}
+
+local serial = 0
+
+-- 256 zeroed bytes from C, freed once the program is done with them.
+const MEMORY = [[
+cdef function malloc(bytes: uint64): voidptr
+cdef function memset(borrows p: voidptr, c: int32, n: uint64): voidptr
+cdef function free(takes p: voidptr)
+local m = malloc(256ULL)
+memset(m, 0, 256ULL)
+]]
+
+-- Runs `source` as a program, typed or not, and answers what it returns, or
+-- false and the error it raised.
+local function run(source: any, typed: any): (any, any)
+    serial = serial + 1
+    local display = ("pointerindexing%d.nupp"):format(serial)
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    executable.useTyped(false)
+    assert(ok, bytes)
+    assert(bytes, problem)
+
+    return pcall(function()
+        local value, failure = load(bytes, "@" .. display, "b")
+        if failure ~= nil then
+            error(failure, 0)
+        end
+
+        return value
+    end)
+end
+
+-- Both interpreters answer `expected` for `source`.
+local function same(source: any, expected: any): nil
+    for _, typed in ipairs({false, true}) do
+        local ok, value = run(source, typed)
+        assert(ok, value)
+        test.eq(value, expected, typed and "typed code" or "ordinary code")
+    end
+end
+
+-- Both interpreters stop `source` with an error naming `message`.
+local function stops(source: any, message: string): nil
+    for _, typed in ipairs({false, true}) do
+        local ok, problem = run(source, typed)
+        assert(not ok, "nothing stopped it")
+        assert(tostring(problem):find(message, 1, true) ~= nil, tostring(problem))
+    end
+end
+
+-- Each width is written and read at its own stride, wraps as C converts it
+-- and leaves its neighbors alone.
+function M.everyIntegerWidth(): nil
+    for _, case in ipairs({
+        {"int8", 1, "300", "44"},
+        {"uint8", 1, "-1", "255"},
+        {"int16", 2, "40000", "-25536"},
+        {"uint16", 2, "-1", "65535"},
+        {"int32", 4, "-7", "-7"},
+        {"uint32", 4, "4294967295", "4294967295"},
+        {"int64", 8, "-7", "-7"},
+        {"uint64", 8, "7", "7"}
+    }) do
+        local source = MEMORY
+            .. (
+                [[
+local out = ""
+@unsafe do
+    local p = m as TYPE*
+    local bytes = m as uint8*
+    local given: integer = VALUE
+    p[2] = given
+    out = tostring(p[2]) .. " " .. tostring(p[1]) .. " " .. tostring(p[3])
+    p[2] = 1
+    out = out .. " " .. tostring(bytes[2 * SIZE])
+end
+free(m)
+return out
+]]
+            ):gsub("TYPE", case[1] as string)
+            :gsub("SIZE", tostring(case[2]))
+            :gsub("VALUE", case[3] as string)
+        same(source, case[4] as string .. " 0 0 1")
+    end
+end
+
+function M.floatsAndBooleans(): nil
+    same(
+        MEMORY
+        .. [[
+local out = ""
+@unsafe do
+    local singles = m as float32*
+    singles[1] = 0.1
+    local doubles = m as float64*
+    doubles[1] = 0.1
+    doubles[2] = 3
+    local flags = m as boolean*
+    flags[40] = true
+    out = tostring(singles[1] ~= 0.1 and singles[1] > 0.099) .. tostring(doubles[1] == 0.1)
+        .. tostring(doubles[2] == 3.0) .. tostring(flags[40]) .. tostring(flags[41])
+end
+free(m)
+return out
+]],
+        "truetruetruetruefalse"
+    )
+end
+
+function M.negativeAndComputedIndexes(): nil
+    same(
+        MEMORY
+        .. [[
+local function total(borrows start: int32*): number
+    local sum = 0
+    @unsafe do
+        for i = 0, 7 do
+            start[i] = i * i
+        end
+        local p = start + 4
+        for i = -4, 3 do
+            sum = sum + p[i]
+        end
+        local back = start - -2
+        sum = sum * 100 + back[0] * 10 + back[-1]
+    end
+    return sum
+end
+local sum = 0
+@unsafe do
+    sum = total(m as int32*)
+end
+free(m)
+return sum
+]],
+        14041
+    )
+end
+
+-- A compound assignment evaluates its pointer and its index once.
+function M.compoundAssignment(): nil
+    same(
+        MEMORY
+        .. [[
+local calls = 0
+local function at(): integer
+    calls = calls + 1
+    return 3
+end
+local out = 0
+@unsafe do
+    local p = m as int32*
+    p[3] = 5
+    p[at()] += 2
+    p[at()] *= 3
+    p[at()] -= 1
+    out = p[3] * 10 + calls
+end
+free(m)
+return out
+]],
+        203
+    )
+end
+
+function M.pointersToPointers(): nil
+    same(
+        MEMORY
+        .. [[
+local out = ""
+@unsafe do
+    local rows = m as int32**
+    local cells = m as int32*
+    rows[1] = cells
+    rows[1][20] = 9
+    local maybe = m as int32*?*
+    out = tostring(cells[20]) .. tostring(rows[1][20]) .. tostring(maybe[0] == nil) .. tostring(maybe[1] ~= nil)
+    maybe[1] = nil
+    out = out .. tostring(maybe[1] == nil)
+end
+free(m)
+return out
+]],
+        "99truetruetrue"
+    )
+end
+
+const STRUCTS = MEMORY
+    .. [[
+cdef struct Q
+    a: int32
+    b: int32
+end
+cdef struct P
+    x: int32
+    y: float64
+    next: P*?
+    q: Q
+    r: int32[3]
+end
+]]
+
+function M.structElements(): nil
+    same(
+        STRUCTS
+        .. [[
+local out = ""
+@unsafe do
+    local ps = m as P*
+    ps[1].x = 4
+    ps[1].x += 1
+    ps[1].y = 2.5
+    ps[0].next = ps
+    ps[2] = ps[1]
+    ps[1].x = 8
+    local whole = ps[1]
+    whole.y = 3.5
+    local next = ps[0].next
+    out = ps[1].x .. " " .. ps[1].y .. " " .. ps[2].x .. " " .. ps[2].y .. " " .. ps[0].x
+    if next ~= nil then
+        out = out .. " " .. next.x .. " " .. next[2].x
+    end
+end
+free(m)
+return out
+]],
+        "8 3.5 5 2.5 0 0 5"
+    )
+end
+
+-- A nested struct or array is a view of the bytes the pointer names.
+function M.nestedStructsAndArraysThroughAPointer(): nil
+    same(
+        STRUCTS
+        .. [[
+local out = ""
+@unsafe do
+    local ps = m as P*
+    ps.q.a = 1
+    ps[1].q.b = 2
+    ps[1].q.b += 5
+    ps[1].r[2] = 3
+    ps[1].r[2] += 1
+    ps[2].q = ps[1].q
+    ps[2].r = ps[1].r
+    local q = ps[1].q
+    q.a = 6
+    out = ps.q.a .. ps[1].q.a .. ps[1].q.b .. ps[1].r[2] .. ps[2].q.a .. ps[2].q.b .. ps[2].r[2] .. ps[2].r[1]
+end
+free(m)
+return out
+]],
+        "16740740"
+    )
+end
+
+-- A struct or C array the program owns, taken as a pointer, reads and writes
+-- the program's own bytes, within its bounds.
+function M.storageTakenAsAPointer(): nil
+    same(
+        STRUCTS
+        .. [[
+local function second(borrows p: int32*): integer
+    @unsafe do
+        local q = p + 1
+        q[1] += 1
+        return q[0] * 10 + q[-1]
+    end
+end
+local function bump(exclusive p: P*): nil
+    @unsafe do
+        p[0].x += 2
+        p[0].q.b = 9
+    end
+end
+local whole = P()
+whole.r[0] = 1
+whole.r[1] = 5
+whole.r[2] = 7
+local answer = second(whole.r)
+bump(whole)
+free(m)
+return answer .. " " .. whole.r[2] .. " " .. whole.x .. " " .. whole.q.b
+]],
+        "51 8 2 9"
+    )
+    stops(
+        STRUCTS
+        .. [[
+local function past(borrows p: int32*): integer
+    @unsafe do return p[3] end
+end
+local whole = P()
+free(m)
+return past(whole.r)
+]],
+        "pointer index out of range"
+    )
+end
+
+-- A slice of a byte span lends C the address its first byte is at, whether the
+-- span is over memory C gave or a C array of the program's.
+function M.aSliceOfAByteSpanStartsAtItsFirstByte(): nil
+    same(
+        [[
+const span = require("bytes.span")
+]]
+        .. MEMORY
+        .. [[
+cdef function memchr(borrows p: voidptr, c: int32, n: uint64): voidptr?
+cdef struct Held
+    bytes: uint8[16]
+end
+local out = ""
+@unsafe do
+    local bytes = m as uint8*
+    bytes[2] = 7
+    local whole = span.fromcarray(bytes as uint8[?], 16)
+    local part = whole:slice(3, 8)
+    local p, n = part:ref()
+    out = tostring(memchr(p, 7, 1ULL) ~= nil) .. n
+    local held = Held()
+    held.bytes[2] = 7
+    local own = span.fromcarray(held.bytes, 16):slice(3, 8)
+    local q, count = own:ref()
+    out = out .. tostring(memchr(q, 7, 1ULL) ~= nil) .. count
+end
+free(m)
+return out
+]],
+        "true6true6"
+    )
+end
+
+function M.aNullPointerAndAFractionStopClearly(): nil
+    stops([[
+@unsafe do
+    local p = 0ULL as any as int32*
+    return p[1]
+end
+]], "a null pointer was indexed")
+    stops(
+        MEMORY .. [[
+local at: number = 1.5
+@unsafe do
+    local p = m as int32*
+    return p[at]
+end
+]],
+        "a pointer index must be a whole number"
+    )
+end
+
+return M

@@ -49,9 +49,9 @@ local function execute(kind: string): nil
     local name = "vmdefaultmethodtest." .. kind
     local path = ROOT .. "/tests/" .. name .. ".nupp"
     local result: any = parser.parse(source(kind), path)
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message)
     local diagnostics: any = checker.check(result, path, environment.new(ROOT), {moduleName = name, strict = false})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     -- The core loads a fragment's chunk in the running program's globals,
     -- so the marker is one of those while its methods run.
     local globals: any = _G
