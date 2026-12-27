@@ -62,12 +62,14 @@ export function summing(base: integer): function(integer): integer
     end
 end
 
+local sub = string.sub
+
 export function begins(text: string, with: string): boolean
-    return string.sub(text, 1, 1) == with
+    return sub(text, 1, 1) == with
 end
 
 export function lasts(text: string): boolean
-    return "." ~= string.sub(text, -1)
+    return "." ~= sub(text, -1)
 end
 ]]
 
