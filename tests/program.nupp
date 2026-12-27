@@ -7,6 +7,10 @@ local loader: any = require
 local function hasModuleSyntax(result: any): ...any
     for _, block in ipairs(result.root.blocks) do
         for _, stat in ipairs(block.stats) do
+            -- Through the annotations before it: `@comptime export function f()`.
+            while stat.kind == "pragmaStmt" and stat.stat do
+                stat = stat.stat
+            end
             if stat.kind == "moduleStmt" or stat.kind == "exportStmt" then
                 return true
             end
