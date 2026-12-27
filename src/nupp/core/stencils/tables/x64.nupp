@@ -9,7 +9,7 @@ export const TEXT: {
 format 1
 machine x64
 clang 23.1.1
-source c5901d668c08dd075cb99e9e7633d2c880b27cb45fa0ff3edb45e412db666a60
+source 064fefa9f87ed18653620164d70d80f56a52508df6aa707121ecd408a592e279
 register frame r12
 register regs r13
 register ctx r14
@@ -2095,30 +2095,30 @@ code 31c0c3
 ]],
     [[
 stencil CALLF generic clobbers
-code 554883ec1049bf0000000000000000498b5e784c89f74c89e64c89fa4889d9e80000000048837b08000f85c400000048
-code 83f8010f85c4000000b80000000089c1b8000000004189c041b9000000004183f9014183d1004c89f74c89e64c89fa53
-code 6a00e8000000004883c41048837b08000f85910000004883f8010f85910000004c89f7e8000000004889c34889c7e800
-code 0000004989c44889df4889c6e8000000004989c54889df4c89e6e80000000048894424084889df4c89e6e80000000048
-code 89c54889df4c89e6e8000000004989c74889df4c89e64c89f2e800000000488b7c24084889ee0f28c84883c4105de900
-code 0000004883c4105de9000000004883c4105de9000000004883c4105de9000000004883c4105de900000000
+code 554883ec1049bf0000000000000000498b5e784c89f74c89e64c89fa4889d9e80000000048837b08000f85c100000048
+code 83f8010f85c1000000b80000000089c1b8000000004189c041b9000000004183f9014183d10048891c244c89f74c89e6
+code 4c89fae80000000048837b08000f85910000004883f8010f85910000004c89f7e8000000004889c34889c7e800000000
+code 4989c44889df4889c6e8000000004989c54889df4c89e6e80000000048894424084889df4c89e6e8000000004889c548
+code 89df4c89e6e8000000004989c74889df4c89e64c89f2e800000000488b7c24084889ee0f28c84883c4105de900000000
+code 4883c4105de9000000004883c4105de9000000004883c4105de9000000004883c4105de900000000
 hole 7 abs64 NUPP_HOLE_PC 0
 hole 32 rel32 nupp.runtime.core.guestops.charge -4
 hole 58 abs32 NUPP_HOLE_OPERAND_A 0
 hole 65 abs32 NUPP_HOLE_OPERAND_B 0
 hole 74 abs32 NUPP_HOLE_OPERAND_C 0
-hole 99 rel32 nupp.runtime.core.guestops.callTable -4
-hole 132 rel32 nupp.runtime.core.guestops.state -4
-hole 143 rel32 nupp.runtime.core.frameaccess.active -4
-hole 157 rel32 nupp.runtime.core.frameaccess.values -4
-hole 171 rel32 nupp.runtime.core.frameaccess.integers -4
-hole 187 rel32 nupp.runtime.core.frameaccess.floats -4
-hole 201 rel32 nupp.runtime.core.frameaccess.pc -4
-hole 218 rel32 nupp.runtime.core.frameaccess.refresh -4
-hole 239 rel32 NUPP_HOLE_EXIT -4
-hole 249 rel32 cold2 -4
-hole 259 rel32 cold4 -4
-hole 269 rel32 cold6 -4
-hole 279 rel32 cold8 -4
+hole 100 rel32 nupp.runtime.core.guestops.callValue -4
+hole 129 rel32 nupp.runtime.core.guestops.state -4
+hole 140 rel32 nupp.runtime.core.frameaccess.active -4
+hole 154 rel32 nupp.runtime.core.frameaccess.values -4
+hole 168 rel32 nupp.runtime.core.frameaccess.integers -4
+hole 184 rel32 nupp.runtime.core.frameaccess.floats -4
+hole 198 rel32 nupp.runtime.core.frameaccess.pc -4
+hole 215 rel32 nupp.runtime.core.frameaccess.refresh -4
+hole 236 rel32 NUPP_HOLE_EXIT -4
+hole 246 rel32 cold2 -4
+hole 256 rel32 cold4 -4
+hole 266 rel32 cold6 -4
+hole 276 rel32 cold8 -4
 cold cold2
 code 31c0c3
 cold cold4
@@ -2130,30 +2130,30 @@ code 31c0c3
 ]],
     [[
 stencil CALLI generic clobbers
-code 554883ec1049bf0000000000000000498b5e784c89f74c89e64c89fa4889d9e80000000048837b08000f85c400000048
-code 83f8010f85c4000000b80000000089c1b8000000004189c041b9000000004183f9014183d1004c89f74c89e64c89fa53
-code 6a00e8000000004883c41048837b08000f85910000004883f8010f85910000004c89f7e8000000004889c34889c7e800
-code 0000004989c44889df4889c6e8000000004989c54889df4c89e6e80000000048894424084889df4c89e6e80000000048
-code 89c54889df4c89e6e8000000004989c74889df4c89e64c89f2e800000000488b7c24084889ee0f28c84883c4105de900
-code 0000004883c4105de9000000004883c4105de9000000004883c4105de9000000004883c4105de900000000
+code 554883ec1049bf0000000000000000498b5e784c89f74c89e64c89fa4889d9e80000000048837b08000f85c100000048
+code 83f8010f85c1000000b80000000089c1b8000000004189c041b9000000004183f9014183d10048891c244c89f74c89e6
+code 4c89fae80000000048837b08000f85910000004883f8010f85910000004c89f7e8000000004889c34889c7e800000000
+code 4989c44889df4889c6e8000000004989c54889df4c89e6e80000000048894424084889df4c89e6e8000000004889c548
+code 89df4c89e6e8000000004989c74889df4c89e64c89f2e800000000488b7c24084889ee0f28c84883c4105de900000000
+code 4883c4105de9000000004883c4105de9000000004883c4105de9000000004883c4105de900000000
 hole 7 abs64 NUPP_HOLE_PC 0
 hole 32 rel32 nupp.runtime.core.guestops.charge -4
 hole 58 abs32 NUPP_HOLE_OPERAND_A 0
 hole 65 abs32 NUPP_HOLE_OPERAND_B 0
 hole 74 abs32 NUPP_HOLE_OPERAND_C 0
-hole 99 rel32 nupp.runtime.core.guestops.callTable -4
-hole 132 rel32 nupp.runtime.core.guestops.state -4
-hole 143 rel32 nupp.runtime.core.frameaccess.active -4
-hole 157 rel32 nupp.runtime.core.frameaccess.values -4
-hole 171 rel32 nupp.runtime.core.frameaccess.integers -4
-hole 187 rel32 nupp.runtime.core.frameaccess.floats -4
-hole 201 rel32 nupp.runtime.core.frameaccess.pc -4
-hole 218 rel32 nupp.runtime.core.frameaccess.refresh -4
-hole 239 rel32 NUPP_HOLE_EXIT -4
-hole 249 rel32 cold2 -4
-hole 259 rel32 cold4 -4
-hole 269 rel32 cold6 -4
-hole 279 rel32 cold8 -4
+hole 100 rel32 nupp.runtime.core.guestops.callValue -4
+hole 129 rel32 nupp.runtime.core.guestops.state -4
+hole 140 rel32 nupp.runtime.core.frameaccess.active -4
+hole 154 rel32 nupp.runtime.core.frameaccess.values -4
+hole 168 rel32 nupp.runtime.core.frameaccess.integers -4
+hole 184 rel32 nupp.runtime.core.frameaccess.floats -4
+hole 198 rel32 nupp.runtime.core.frameaccess.pc -4
+hole 215 rel32 nupp.runtime.core.frameaccess.refresh -4
+hole 236 rel32 NUPP_HOLE_EXIT -4
+hole 246 rel32 cold2 -4
+hole 256 rel32 cold4 -4
+hole 266 rel32 cold6 -4
+hole 276 rel32 cold8 -4
 cold cold2
 code 31c0c3
 cold cold4
@@ -5863,40 +5863,44 @@ code 31c0c3
 ]],
     [[
 stencil EQ.V generic clobbers
-code 554883ec1049bf0000000000000000498b5e784c89f74c89e64c89fa4889d9e80000000048837b080075704883f80175
-code 74498b8d000000004d8b8500000000b8000000004189c148891c244c89f74c89e64c89fae80000000048837b0800754f
-code 48b9000000000000fd7f4839c8744a48b9010000000000fd7f4839c87445498985000000004989ff4889fa4889fe0f28
-code c84883c4105de9000000004883c4105de9000000004883c4105de9000000004883c4105de9000000004883c4105de900
-code 0000004c89f7e8000000004889c34889c7e8000000004989c44889df4889c6e8000000004989c54889df4c89e6e80000
-code 000048894424084889df4c89e6e8000000004889c54889df4c89e6e8000000004989c74889df4c89e64c89f2e8000000
-code 00488b7c24084889ee0f28c84883c4105de900000000
+code 554883ec1049bf0000000000000000498b5e784c89f74c89e64c89fa4889d9e80000000048837b08000f857101000048
+code 83f8010f857101000048b8000000000000ff7f48bd000000000000fb7f48be010000000000f87f498b8d000000004d8b
+code 85000000004889ca4821c24839f272084c21c04839f0733a4889cf4c89c6e8000000004883f80148b8000000000000fa
+code 7f480f45e84989ad000000004989ff4889fa4889fe0f28c84883c4105de9000000004c39c174de48be000000000000fd
+code 7f4831f24831f04809d00f85c1000000b8000000004189c148891c244c89f74c89e64c89fae80000000048837b08000f
+code 85c90000004889c548b8000000000000fd7f4839c50f84a900000048b8010000000000fd7f4839c50f8577ffffff4c89
+code f7e8000000004889c34889c7e8000000004989c44889df4889c6e8000000004989c54889df4c89e6e800000000488944
+code 24084889df4c89e6e8000000004889c54889df4c89e6e8000000004989c74889df4c89e64c89f2e800000000488b7c24
+code 084889ee0f28c84883c4105de90000000048bd000000000000fa7fe9f5feffff4883c4105de9000000004883c4105de9
+code 000000004883c4105de9000000004883c4105de900000000
 hole 7 abs64 NUPP_HOLE_PC 0
 hole 32 rel32 nupp.runtime.core.guestops.charge -4
-hole 52 abs32 NUPP_HOLE_SLOT_V_B 0
-hole 59 abs32 NUPP_HOLE_SLOT_V_C 0
-hole 64 abs32 NUPP_HOLE_OPERAND_A 0
-hole 85 rel32 nupp.runtime.core.guestindex.equal -4
-hole 129 abs32 NUPP_HOLE_SLOT_V_A 0
-hole 151 rel32 NUPP_HOLE_NEXT -4
-hole 161 rel32 cold2 -4
-hole 171 rel32 cold4 -4
-hole 181 rel32 cold6 -4
-hole 191 rel32 cold8 -4
-hole 199 rel32 nupp.runtime.core.guestops.state -4
-hole 210 rel32 nupp.runtime.core.frameaccess.active -4
-hole 224 rel32 nupp.runtime.core.frameaccess.values -4
-hole 238 rel32 nupp.runtime.core.frameaccess.integers -4
-hole 254 rel32 nupp.runtime.core.frameaccess.floats -4
-hole 268 rel32 nupp.runtime.core.frameaccess.pc -4
-hole 285 rel32 nupp.runtime.core.frameaccess.refresh -4
-hole 306 rel32 NUPP_HOLE_EXIT -4
+hole 90 abs32 NUPP_HOLE_SLOT_V_B 0
+hole 97 abs32 NUPP_HOLE_SLOT_V_C 0
+hole 127 rel32 nupp.runtime.core.guestarith.equal -4
+hole 152 abs32 NUPP_HOLE_SLOT_V_A 0
+hole 174 rel32 NUPP_HOLE_NEXT -4
+hole 209 abs32 NUPP_HOLE_OPERAND_A 0
+hole 230 rel32 nupp.runtime.core.guestindex.equal -4
+hole 290 rel32 nupp.runtime.core.guestops.state -4
+hole 301 rel32 nupp.runtime.core.frameaccess.active -4
+hole 315 rel32 nupp.runtime.core.frameaccess.values -4
+hole 329 rel32 nupp.runtime.core.frameaccess.integers -4
+hole 345 rel32 nupp.runtime.core.frameaccess.floats -4
+hole 359 rel32 nupp.runtime.core.frameaccess.pc -4
+hole 376 rel32 nupp.runtime.core.frameaccess.refresh -4
+hole 397 rel32 NUPP_HOLE_EXIT -4
+hole 422 rel32 cold2 -4
+hole 432 rel32 cold4 -4
+hole 442 rel32 cold17 -4
+hole 452 rel32 cold14 -4
 cold cold2
 code 31c0c3
 cold cold4
 code 31c0c3
-cold cold6
+cold cold14
 code 31c0c3
-cold cold8
+cold cold17
 code 31c0c3
 ]],
     [[
