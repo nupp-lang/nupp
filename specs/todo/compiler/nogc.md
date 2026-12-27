@@ -69,9 +69,10 @@ use of its expression is the same value. A closure copies a local that nothing
 assigns after it, and shares a cell for any other. One that its maker only calls
 goes in frame storage, and so does a cell that only such closures and their maker
 read and write. `NEWCLOSURE.FRAME` and `NEWCELL.FRAME` make them, with an operand
-that says whether the region of a loop's pass frees them. A closure that is passed,
-stored, returned or captured is collected, with its cells, and so is one that calls
-itself.
+that says whether the region of a loop's pass frees them. `pcall`,
+`xpcall` and `table.sort` call theirs from the maker's own code, so those may be in
+frame storage too. A closure that is passed to anything else, stored, returned or
+captured is collected, with its cells, and so is one that calls itself.
 
 The function such a closure runs can't tell where its captures are, so all the
 closures of one function are made alike. `load` works out from them which captures

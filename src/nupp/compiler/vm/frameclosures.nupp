@@ -5,8 +5,8 @@ Which closures of a graph go in frame storage, and which cells they share with t
 function that makes them (nupp.runtime.core.typedstorage).
 
 A closure in frame storage may only be called, by the frame that made it: a function
-that is passed, stored, returned or captured stays on the collected heap, and so does
-one `pcall` runs. A cell goes beside such closures when nothing else can keep it: its
+that is passed, stored, returned or captured stays on the collected heap. `pcall` and
+`table.sort` call theirs from the frame, so it may be one. A cell goes beside such closures when nothing else can keep it: its
 maker only reads and writes it, and each function it is captured by does the same
 (`keeps`). The runtime checks this of a loaded chunk
 (nupp.runtime.core.objectadmission), which reads what a function captures from the
@@ -112,14 +112,8 @@ export function captures(
     return out
 end
 
--- Whether every use of the closure `held` holds, in graph `g`, calls it. `protected`
--- says whether a terminator's call answers a status before its results.
-local function called(
-    g: any,
-    immediates: {[string]: integer},
-    held: {[integer]: boolean},
-    protected: function(any): boolean
-): boolean
+-- Whether every use of the closure `held` holds, in graph `g`, calls it.
+local function called(g: any, immediates: {[string]: integer}, held: {[integer]: boolean}): boolean
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             for index = (immediates[op] or 0) + 1, #block.args[at] do
@@ -129,7 +123,7 @@ local function called(
             end
         end
         local term = block.term
-        if ends(term, held, true) or held[term.callee or 0] and (term.kind ~= "invoke" or protected(term)) then
+        if ends(term, held, true) or held[term.callee or 0] and term.kind ~= "invoke" then
             return false
         end
     end
@@ -232,8 +226,7 @@ local function candidates(
     immediates: {[string]: integer},
     lands: boolean,
     aliases: function(any, integer): {[integer]: boolean}?,
-    uses: {[integer]: Captures},
-    protected: function(any): boolean
+    uses: {[integer]: Captures}
 ): Search
     local search = Search(closures = {}, cells = {}, making = {})
     local landed = corelibrary.id("LANDED")
@@ -257,7 +250,7 @@ local function candidates(
             local site = Site(block = block.id, at = at, held = held, cells = {})
             if op == "NewCell" then
                 add(search.cells, site)
-            elseif called(g, immediates, held, protected) then
+            elseif called(g, immediates, held) then
                 add(search.closures, site)
             end
         end
@@ -268,18 +261,16 @@ end
 
 --- The closures and cells graph `g` makes that go in frame storage, in order.
 --- `immediates` says how many leading operands of each operation are no values, `lands`
---- whether the graph lands errors, `aliases` which values hold what one made, `uses`
---- what each function does with its captures, by its id, and `protected` whether a call
---- answers a status before its results.
+--- whether the graph lands errors, `aliases` which values hold what one made, and
+--- `uses` what each function does with its captures, by its id.
 export function find(
     g: any,
     immediates: {[string]: integer},
     lands: boolean,
     aliases: function(any, integer): {[integer]: boolean}?,
-    uses: {[integer]: Captures},
-    protected: function(any): boolean
+    uses: {[integer]: Captures}
 ): {Site}
-    local search = candidates(g, immediates, lands, aliases, uses, protected)
+    local search = candidates(g, immediates, lands, aliases, uses)
     dropClosures(search)
     while dropCells(g, immediates, search, uses) do
     end

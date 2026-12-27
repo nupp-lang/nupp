@@ -273,10 +273,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             typedrecords.aliasesOf,
             |block, at| -> startsArray(array, block, at) or startsArray(stacked, block, at)
         )
-        local closures = frameclosures.find(g, read.immediates, read.lands, typedrecords.aliasesOf, typing.captures, |term| -> do
-            local contract = catalog.contracts[term.contract + 1]
-            return contract.protected or contract.handled
-        end)
+        local closures = frameclosures.find(g, read.immediates, read.lands, typedrecords.aliasesOf, typing.captures)
         for body = 1, doubled and 2 or 1 do
             bodies[
                 body

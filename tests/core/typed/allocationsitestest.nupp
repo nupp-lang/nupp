@@ -156,23 +156,42 @@ end
 end
 
 -- Nothing the lowering makes on the collected heap is promised frame storage.
-function M.aStringOrAClosureThatStaysIsCollected(): nil
+function M.aStringThatStaysIsCollected(): nil
     const interned = "a string built at run time is interned with the others"
-    const closed = "a closure is made on the collected heap"
     expect("string", [[local function run(a: string): boolean local s = a .. "x" return s == "yx" end]], "gc", interned)
     expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "gc", interned)
+end
+
+-- The lowering keeps a closure in its maker's frame when that only calls it, or has a
+-- library function call it.
+function M.aClosureOnlyItsMakerCallsTakesTheFrame(): nil
+    local function using(use: string): string
+        return "local function run(n: integer, items: {integer}): any local f = function(): integer return n end "
+            .. use
+            .. " end"
+    end
+
+    expect("closure", using("return f() + f()"), "frame")
+    expect("closure", using("return (pcall(f))"), "frame")
     expect(
         "closure",
-        "local function run(n: integer): integer local f = function(): integer return n end return f() end",
-        "gc",
-        closed
+        "local function run(n: integer): any return (pcall(function(): integer return n end)) end",
+        "frame"
     )
     expect(
         "closure",
-        "local function run(): integer return apply(function(): integer return sum({1}) end) end",
-        "gc",
-        closed
+        [[
+local function run(n: integer, items: {integer}): nil
+    table.sort(items, function(a: integer, b: integer): boolean return a % n < b % n end)
+end
+]],
+        "frame"
     )
+    const passed = "it is a function passed to a call"
+    expect("closure", using("return apply(f)"), "gc", passed)
+    expect("closure", using("return (pcall(apply, f))"), "gc")
+    expect("closure", using("return f == apply"), "gc", "an operator compares or tests it")
+    expect("closure", using("return function(): integer return f() end"), "gc")
 end
 
 -- A closure that names no local around it, itself included, is one value however often

@@ -1523,7 +1523,7 @@ function M.aClosureThatGetsAwayIsCollected(): nil
     } = {
         returned = "return add",
         stored = "local kept = {add = add}\nreturn kept.add",
-        passed = "return pcall(add, 1) and add or nil",
+        passed = "local same = rawequal(add, nil)\nreturn not same and add or nil",
         captured = "return function(): integer return add(1) end"
     }
     for what, use in pairs(uses) do
@@ -1533,8 +1533,75 @@ function M.aClosureThatGetsAwayIsCollected(): nil
             .. "\nend\nlocal made: any = make(4)\nlocal first = made(1)\nreturn first + made(1)"
         test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
         test.eq(conformance.opcodes(source, true)["NEWCELL.FRAME"], nil, what)
-        same(source, what == "passed" and 21 or 19)
+        same(source, 19)
     end
+end
+
+function M.pcallRunsAClosureInItsMakersFrame(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function run(limit: integer): string
+    local reached: integer = 0
+    local text = "n" .. limit
+    local function climb(to: integer): string
+        for i = 1, to do
+            if i > limit then
+                error(text, 0)
+            end
+            reached += 1
+        end
+        collectgarbage()
+        return text .. "!"
+    end
+    local ok, first = pcall(climb, 3)
+    local failed, second = pcall(climb, 9)
+    return tostring(ok) .. tostring(first) .. tostring(failed) .. tostring(second) .. reached
+end
+
+return run(4)
+]],
+        "truen4!falsen47"
+    )
+end
+
+function M.aSortCallsAComparatorInItsMakersFrame(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function run(by: integer): string
+    local items: {integer} = {}
+    for i = 1, 20 do
+        items[i] = i * 7 % 20
+    end
+    local asked: integer = 0
+    table.sort(items, function(a: integer, b: integer): boolean
+        asked += 1
+        return a % by < b % by or a % by == b % by and a < b
+    end)
+    local out = ""
+    for _, item in ipairs(items) do
+        out = out .. item .. " "
+    end
+    return out .. tostring(asked > 19)
+end
+
+return run(3)
+]],
+        "0 3 6 9 12 15 18 1 4 7 10 13 16 19 2 5 8 11 14 17 true"
+    )
+    same(
+        [[
+local function run(less: (function(integer, integer): boolean)?): integer
+    local items: {integer} = {3, 1, 2}
+    table.sort(items, less)
+    return items[1] * 100 + items[2] * 10 + items[3]
+end
+
+return run(nil) * 1000 + run(function(a: integer, b: integer): boolean return a > b end)
+]],
+        123321
+    )
 end
 
 function M.debugHandsOutNoClosureInAFrame(): nil

@@ -580,6 +580,17 @@ local function closeRegion(w: voidptr, slot: uint64): boolean
     return true
 end
 
+-- Whether the pack a protected call at `at` spreads, whose slot it names from one, is a
+-- plain value. True for any other opcode `op`.
+local function packsPlain(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
+    if op ~= opcodes.P_CALL then
+        return true
+    end
+    local packed = byteAt(d, at, BYTE_E)
+
+    return packed == 0ULL or heldIn(w, packed - 1ULL) == PLAIN
+end
+
 -- Whether the slots the instruction at `at` reaches past its operands, as
 -- rule `kind` says, hold plain values, but for `borrowed`, the slot after a window's
 -- base, when it isn't 0.
@@ -606,14 +617,9 @@ local function reachesPlain(
 
         return plainRange(w, first, first + byteAt(d, at, base + 1ULL))
     elseif kind == opcodes.RULE_WINDOW then
-        -- A protected call names its pack's slot from one.
-        if op == opcodes.P_CALL then
-            local packed = byteAt(d, at, BYTE_E)
-            if packed ~= 0ULL and heldIn(w, packed - 1ULL) ~= PLAIN then
-                return false
-            end
+        if not packsPlain(w, d, at, op) then
+            return false
         end
-
         local first = byteAt(d, at, base)
         if borrowed ~= 0ULL then
             if heldIn(w, first) ~= PLAIN then
@@ -631,7 +637,7 @@ end
 -- Whether the instruction at `at`, whose opcode is `op`, calls a closure in frame
 -- storage.
 local function callsFramed(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
-    return (op == opcodes.CALL_K or op == opcodes.CALL_V or op == opcodes.TYPED_CALLT)
+    return (op == opcodes.CALL_K or op == opcodes.CALL_V or op == opcodes.P_CALL or op == opcodes.TYPED_CALLT)
         and classIn(w, byteAt(d, at, BYTE_A)) == CLASS_CLOSURE
 end
 
@@ -938,7 +944,7 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     if op == opcodes.TYPED_CALLT then
         reached = lends(w, d, at)
     elseif framed then
-        reached = plainRange(w, a + 1ULL, slotCount(w))
+        reached = packsPlain(w, d, at, op) and plainRange(w, a + 1ULL, slotCount(w))
     else
         reached = reachesPlain(w, d, at, op, rule, kind, borrowed)
     end

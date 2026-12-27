@@ -463,9 +463,7 @@ local function captured(use: any?, term: any?, kept: boolean?): (integer, intege
         uses.kept[0] = true
     end
     local closures: integer, cells: integer = 0, 0
-    for _, site in ipairs(
-        frameclosures.find(g, immediates, false, typedrecords.aliasesOf, {[1] = uses}, |_| -> false) as {any}
-    ) do
+    for _, site in ipairs(frameclosures.find(g, immediates, false, typedrecords.aliasesOf, {[1] = uses}) as {any}) do
         if g.blocks[site.block].op[site.at] == "Closure" then
             closures = closures + 1
         else
