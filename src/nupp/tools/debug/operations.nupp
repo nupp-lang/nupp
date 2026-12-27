@@ -193,13 +193,36 @@ local function sourceLines(store: runs.Store, run: runs.Run, frame: reports.Fram
     return #lines > 0 and lines or nil
 end
 
+-- Drops the language's own functions from the top of the stack, such as the `error`
+-- that raised the failure, so the innermost frame is the program's.
+local function dropRaising(report: reports.Report): nil
+    local raising: integer = 0
+    for index, frame in ipairs(report.frames) do
+        if frame.path ~= "" then
+            raising = index - 1
+            break
+        elseif frame.gap > 0 then
+            return
+        end
+    end
+    for _ = 1, raising do
+        table.remove(report.frames, 1)
+        report.frameCount = report.frameCount - 1
+    end
+end
+
 local function readReport(path: string): (reports.Report?, string?)
     local bytes = fs.readFile(path)
     if bytes == nil then
         return nil, "the failure's report is gone"
     end
 
-    return reports.decode(bytes as string)
+    local report, problem = reports.decode(bytes as string)
+    if report ~= nil then
+        dropRaising(report as reports.Report)
+    end
+
+    return report, problem
 end
 
 -- What `overview` says of the failure `number`.

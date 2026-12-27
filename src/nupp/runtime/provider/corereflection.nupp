@@ -96,7 +96,9 @@ end
 --- Records that `owner` is the record type `shape` describes, which a snapshot saves
 --- its values by. `loaded` says a chunk declared it.
 export function declareShape(owner: any, shape: any, loaded: boolean): nil
-    shape.declaration = {key = shape.key}
+    -- The name is for a failure's report, which reads it from the memory of a program
+    -- that failed (nupp.runtime.core.failurereport).
+    shape.declaration = {key = shape.key, name = shape.name}
     snapshotShapes()[owner] = shape
     rawset(owner, DECLARATION, shape.declaration)
     if shape.key ~= nil and ownKey(shape.key as string, loaded) then

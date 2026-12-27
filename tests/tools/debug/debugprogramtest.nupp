@@ -119,7 +119,7 @@ function M.aFailureIsReadAsItWasRaised(): nil
             names[index] = frame["function"]
             test(not (names[index]:find("^<function>") ~= nil and frame.at == nil), "a built-in has a name")
         end
-        test.contains(table.concat(names, " "), "check")
+        test.eq(names[1], "check", "the `error` that raised it is not among the frames")
         test.contains(table.concat(names, " "), "play")
     end)
 end
@@ -312,10 +312,65 @@ step()
         function(host: any, reply: any): nil
             test.eq(reply.status, "failed", reply.output)
             test.eq(#reply.failures, 1)
-            test.contains(reply.failures[1].error.text, "deep")
+            test.contains(reply.failures[1].error.text, "main.nupp:3: deep")
+            test.eq(reply.failures[1].position, "main.nupp:3", "where it was raised, not where it was raised again")
             local stack = operations.state(host, {at = reply.failures[1].at})
             test.eq(stack.frames[1].variables[1].value.value, "0")
             test(stack.framesTotal >= 5, "the frames that resumed it are there")
+        end
+    )
+end
+
+-- Only what the coroutine itself raised is reported there: what the program takes at
+-- the call, and what the call raises by itself, are as they are for any function.
+function M.aWrappedCallThatIsTakenOrRefused(): nil
+    run(
+        [==[
+local first = coroutine.wrap(function(): nil
+    error("taken")
+end)
+assert(not pcall(first))
+local outer = coroutine.wrap(function(): nil
+    local inner = coroutine.wrap(function(): nil
+        error("nested")
+    end)
+    inner()
+end)
+assert(not pcall(outer))
+first()
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1)
+            test.contains(reply.failures[1].error.text, "dead coroutine")
+        end
+    )
+    run(
+        [==[
+local outer = coroutine.wrap(function(): nil
+    local inner = coroutine.wrap(function(): nil
+        error("nested")
+    end)
+    inner()
+end)
+outer()
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1, "raised three times, and one failure")
+            test.eq(reply.failures[1].position, "main.nupp:3")
+        end
+    )
+    run(
+        [==[
+local step: any = coroutine.wrap(function(count: integer): nil
+    print(count)
+end)
+step("none")
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1, "a coroutine that never ran raised nothing itself")
         end
     )
 end
