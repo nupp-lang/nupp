@@ -310,6 +310,8 @@ function M.typedCallsAndReturnsNameTheirHandlers(): nil
     local expected = {
         ["CALLT"] = "callt",
         ["NEW.RESULT"] = "newResult",
+        ["NEWTABLE.FRAME"] = "newtableFrame",
+        ["NEWTABLE.REGION"] = "newtableRegion",
         ["RET.0"] = "ret0",
         ["RET.F"] = "retF",
         ["RET.I"] = "retI",

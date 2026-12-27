@@ -21,6 +21,7 @@ module nupp.compiler.heapfacts
 
 const cst = require("nupp.compiler.syntax.cst")
 const placement = require("nupp.compiler.placement")
+const preludecontracts = require("nupp.compiler.preludecontracts")
 const storeeffects = require("nupp.compiler.storeeffects")
 const T = require("nupp.compiler.types")
 
@@ -69,8 +70,31 @@ const FREE: {
     pairs = true,
     next = true,
     error = true,
-    assert = true
+    assert = true,
+    ["math.abs"] = true,
+    ["math.ceil"] = true,
+    ["math.floor"] = true,
+    ["math.max"] = true,
+    ["math.min"] = true,
+    ["math.tointeger"] = true,
+    ["math.type"] = true,
+    ["math.sqrt"] = true,
+    ["math.exp"] = true,
+    ["math.log"] = true,
+    ["math.sin"] = true,
+    ["math.cos"] = true,
+    ["math.tan"] = true,
+    ["math.asin"] = true,
+    ["math.acos"] = true,
+    ["math.atan"] = true,
+    ["math.fmod"] = true,
+    ["string.len"] = true,
+    ["string.byte"] = true
 }
+
+-- The arguments of `string.byte` that ask for one byte. More answers a run of them,
+-- which are packed into a table.
+const ONE_BYTE = 2
 
 -- The part of a body that decides its fact, read once.
 local record Body
@@ -269,13 +293,51 @@ local function given(body: Body, call: any): boolean
     return changed
 end
 
+-- The library function `call` runs, whatever local names it, or nil.
+local function libraryOf(call: any): string?
+    if call.resolvedGlobal then
+        return call.resolvedGlobal
+    end
+    local callee = call.obj
+    if call.kind == "methodCall" then
+        local t = plain(callee and callee.inferredType)
+        return t ~= nil and t.tag == "string" and call.name and "string." .. call.name.text or nil
+    elseif callee == nil then
+        return nil
+    elseif callee.kind == "dotIndex" and callee.name and callee.obj.kind == "name" then
+        local token = callee.obj.token
+        return token ~= nil
+            and preludecontracts.runtimeBinding(token.definition)
+            and token.text .. "." .. callee.name.text
+            or nil
+    end
+    local definition = bindingOf(callee)
+    if type(definition) ~= "table" or definition.reassigned then
+        return nil
+    end
+    local source = definition.libraryAliasOf
+
+    return not (source and source.reassigned) and definition.libraryAlias or nil
+end
+
+-- Whether `call` runs a library function that allocates nothing.
+local function free(call: any): boolean
+    local name = libraryOf(call)
+    if name == "string.byte" then
+        local args = storeeffects.arguments(call)
+        return args ~= nil and #args <= ONE_BYTE
+    end
+
+    return name ~= nil and FREE[name] == true
+end
+
 -- Joins what one call does into `body`. Answers whether anything changed.
 local function join(body: Body, call: any, callee: any): boolean
     if call.scalarIntrinsic
         or call.ownershipIntrinsic == "adopt"
         or call.ownershipIntrinsic == "release"
         or call.construction and not call.constructorEntry
-        or FREE[call.resolvedGlobal or ""] and not callee
+        or not callee and free(call)
     then
         return false
     end

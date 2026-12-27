@@ -347,6 +347,7 @@ export const implementations: {
     ["nupp.runtime.provider.coregames"] = "/nupp/runtime/provider/coregames.nupp",
     ["nupp.runtime.provider.coretemporary"] = "/nupp/runtime/provider/coretemporary.nupp",
     ["nupp.internal.metatable"] = "/nupp/internal/metatable.nupp",
+    ["nupp.internal.editiontwo"] = "/nupp/internal/editiontwo.nupp",
     ["nupp.runtime.standardtable"] = "/nupp/runtime/standardtable.nupp",
     ["nupp.runtime.keyset"] = "/nupp/runtime/keyset.nupp",
     ["nupp.runtime.standardmath"] = "/nupp/runtime/standardmath.nupp",

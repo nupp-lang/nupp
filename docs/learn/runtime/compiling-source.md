@@ -6,8 +6,6 @@ through the checker a build uses, so a mistake is a diagnostic with a place in
 the source and never a surprise halfway through a run.
 
 ```nupp
-const compiler = require("compiler")
-
 const interfaces = compiler.imports<{i: integer}>()
 local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
 if not unit then
@@ -25,7 +23,9 @@ first two. Both return a unit, or `nil` and a `CompileError`.
 
 - An expression, such as `10 + i`.
 - Statements that end in a `return`.
-- A module, whose exports are the value.
+- A module, whose exports are the value. They are read-only, so ask for
+  `{@readonly area: function(integer, integer): integer}` rather than a table the
+  program could write to.
 
 The value must be a `T`. Without a type argument, the unit gives `unknown`, which
 the caller narrows before using.
