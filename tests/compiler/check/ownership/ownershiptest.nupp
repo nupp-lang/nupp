@@ -1365,6 +1365,28 @@ function M.aQualifiedMethodOwnsTheParameterItTakes(): nil
     )
 end
 
+-- The receiver stands in the source and not in the method's type, so the audit
+-- finds the taken parameter by its place among the others.
+function M.aMethodInItsBlockOwnsTheParameterItTakes(): nil
+    assertClean(
+        table.concat(
+            {
+                RESOURCE,
+                "local record Holder",
+                "   count: integer",
+                "   function keep(self, takes value: resource*): nil",
+                "      self.count = self.count + 1",
+                "   end",
+                "   function keepSecond(self, amount: integer, takes value: resource*): nil",
+                "      self.count = self.count + amount",
+                "   end",
+                "end",
+            },
+            "\n"
+        )
+    )
+end
+
 function M.managedCellsCarryExactCleanupPoliciesBehindAliases(): nil
     local source = table.concat(
         {
@@ -5538,13 +5560,14 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
                     "   end",
                     "   wrapper()",
                     "   finish()",
+                    "   wrapper()",
                     "end",
                 },
                 "\n"
             )
         ),
         "NUPP2602 NUPP2602",
-        "a declared borrow capture"
+        "a declared borrow capture, called again after the closure was consumed"
     )
     testAssert.eq(
         codes(
@@ -7454,6 +7477,41 @@ function M.aLocalFunctionStillBorrowsItsCaptureAtEachCall(): nil
             )
         ),
         "NUPP2602"
+    )
+end
+
+-- Whoever receives the function calls it, so handing it on after the drop is
+-- refused as the call is, and handing it on before the drop is fine.
+function M.aLocalFunctionCannotBeHandedOnAfterItsCaptureMoves(): nil
+    local function handed(last: {string}): string
+        return CLOSURE_RESOURCE .. table.concat(
+            {
+                "",
+                "local function apply(read: function(): integer): integer",
+                "   return read()",
+                "end",
+                "local resource = openClosureResource(7)",
+                "local function peek(): integer",
+                "   return resource.value",
+                "end",
+                table.concat(last, "\n"),
+            },
+            "\n"
+        )
+    end
+
+    assertClean(handed({"print(apply(peek))", "own.drop(resource)"}))
+    testAssert.eq(codes(handed({"own.drop(resource)", "print(apply(peek))"})), "NUPP2602", "as an argument")
+    testAssert.eq(
+        codes(
+            handed({
+                "own.drop(resource)",
+                "local again = peek",
+                "print(again())"
+            })
+        ),
+        "NUPP2602",
+        "under another name"
     )
 end
 
