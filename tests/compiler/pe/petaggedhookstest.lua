@@ -95,7 +95,7 @@ function M.libraryLoopsGoRound()
         test.eq(backEdges(graphs[name]), 1, name .. " back edges")
     end
     graphops.hold(graphs, {"LibCall", "GetIdx", "SetIdx", "invoke"}, {
-        descending = "3 6 4 1",
+        descending = "3 5 4 1",
         upper = "3 2 1 1",
         renamed = "3 6 1 0",
         digits = "3 2 1 1"

@@ -75,6 +75,7 @@ const ORDINARY_ROOTS: {
     coroutine = true,
     os = true,
     regex = true,
+    region = true,
     serde = true,
     sqlite = true,
     utf8 = true,

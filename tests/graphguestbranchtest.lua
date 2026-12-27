@@ -427,6 +427,7 @@ local function choose(value: number?): any
     else
         saved = function(): string return seen end
     end
+    seen = "after"
     return saved
 end
 return choose
