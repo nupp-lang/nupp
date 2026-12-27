@@ -7,10 +7,11 @@ name, and imports none, means that record by it, with nothing to import. The mod
 is loaded only when a file names one of its types. Edition 1 has none of them.
 
 `a[i]` on an `Array` is written as the element of the list it holds,
-`a.items[i >= 0 and i < a.count and i + 1 or slot(a.count, i)]`, whose `slot` stops the
+`a.items[(i >= 0 and i < a.count ? i : place(a.count, i)) + 1]`, whose `place` stops the
 program. So an element is read and written as a list's is, with no call, and its place
-is one that a field of a struct in it can be assigned through. An index that is no
-`i64`, or too long to write three times, is left to `slot` alone.
+is one that a field of a struct in it can be assigned through. The index is chosen
+before 1 is added because typed code keeps only a number it computes with unboxed. An
+index that is no `i64`, or too long to write three times, is left to `place` alone.
 ]]
 
 local T = require("nupp.compiler.types")
@@ -161,18 +162,17 @@ export function element(
     counted: boolean
 ): any
     local items = field(at, copied(receiver), "items")
-    local position: any = nil
+    local place = syntax.libraryMember(at, LIBRARY, "place")
+    local args = syntax.argsNode(at, {length(at, receiver), key})
+    local index: any = {place, args, kind = "call", obj = place, args = args}
     if direct then
         local inside = syntax.binop(copied(key), "<", length(at, copied(receiver)), at)
         if not counted and key.kind ~= "number" then
             inside = syntax.binop(syntax.binop(copied(key), ">=", syntax.numberNode(at, 0), at), "and", inside, at)
         end
-        position = syntax.binop(inside, "and", syntax.binop(copied(key), "+", syntax.numberNode(at, 1), at), at)
+        index = syntax.ternary(inside, copied(key), index, at)
     end
-    local slot = syntax.libraryMember(at, LIBRARY, "slot")
-    local args = syntax.argsNode(at, {length(at, receiver), key})
-    local found: any = {slot, args, kind = "call", obj = slot, args = args}
-    position = direct and syntax.binop(position, "or", found, at) or found
+    local position = syntax.binop(index, "+", syntax.numberNode(at, 1), at)
 
     return {
         items,
