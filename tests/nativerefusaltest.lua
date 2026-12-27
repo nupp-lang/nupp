@@ -35,7 +35,7 @@ local function checked()
     local parsed = parser.parse(read(path), path)
     assert(#parsed.errors == 0, "refusal fixture did not parse")
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     assert(parsed.declaredModuleName == MODULE, "checked fixture module identity")
     local scope = {name = MODULE, path = path, parsed = parsed, functions = {}}

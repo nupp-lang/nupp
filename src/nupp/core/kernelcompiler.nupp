@@ -36,7 +36,7 @@ const ROOT_MODULE = "nupp.core.unitrunner"
 -- that only it reaches lives.
 const GUEST_MODULE = "nupp.core.guestbuild"
 const GUEST_LOWERING = "src/nupp/compiler/vm/"
--- Where the units project (tests/core/units/nupp.lua) resolves modules
+-- Where the units project (tests/core/units/package.nupp) resolves modules
 -- from, relative to the checkout root, in its order.
 const SEARCH = {"tests/core/units", "tests/fixtures/nativeheap", "src", "vm/lib"}
 const SUFFIXES = {".nupp", "/init.nupp", ".lua", "/init.lua"}
@@ -45,7 +45,7 @@ const SUFFIXES = {".nupp", "/init.nupp", ".lua", "/init.lua"}
 -- operation modules, and the units project's configuration.
 const COMPILER_SOURCES = "src/nupp/compiler"
 local nativebindings = require("nupp.compiler.vm.nativebindings")
-const UNITS_PROJECT = "tests/core/units/nupp.lua"
+const UNITS_PROJECT = "tests/core/units/package.nupp"
 
 local function readFile(path: string): string?
     local file = io.open(path, "rb")

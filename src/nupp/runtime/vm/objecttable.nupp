@@ -387,21 +387,30 @@ export function coreprobe(table: voidptr, capacity: uint64, mask: uint64, key: u
         end
         return NO_BUCKET
     end
+    -- Scanned NIL keys are opaque. Unscanned deleted keys remain live
+    -- until the next table/card scan and still compare by content. An equal
+    -- string in another object may have been stored past the marker this one
+    -- left, so the marker answers only when no resident key does.
+    local marker = NO_BUCKET
     while probes < capacity do
         local found = native.load64(table, native.index(bucket * 16ULL))
-        -- Scanned NIL keys are opaque. Unscanned deleted keys remain live
-        -- until the next table/card scan and still compare by content.
-        if coreequal(found, key) then
+        if found == values.NIL then
+            if marker ~= NO_BUCKET then
+                return marker
+            end
             return bucket
         end
-        if found == values.NIL then
-            return bucket
+        if coreequal(found, key) then
+            if found & 0xffff000000000000ULL ~= DEAD_KEY then
+                return bucket
+            end
+            marker = bucket
         end
         bucket = (bucket + 1ULL) & mask
         probes = probes + 1ULL
     end
 
-    return NO_BUCKET
+    return marker
 end
 
 export function corerehash(
@@ -776,6 +785,7 @@ end
 
 -- The position of `key` in list `t`, or NO_BUCKET. Every key but an
 -- uninterned string equals only itself, or the marker a scan left for it.
+-- An uninterned string's marker answers only when no resident key equals it.
 local function listedFind(t: heap.ValueTable*, key: uint64): uint64
     @unsafe do
         local base = t.ptr
@@ -792,19 +802,25 @@ local function listedFind(t: heap.ValueTable*, key: uint64): uint64
         if key & values.TAG_MASK ~= values.TAG_OBJ then
             dead = key
         end
+        local marker = NO_BUCKET
         local i: uint64 = 0ULL
         while i < length do
             local found = native.load64(native.pointer(base), native.index(i * 16ULL))
-            if found == key or found == dead then
+            if found == key then
                 return i
             end
-            if not words and coreequal(found, key) then
+            if found == dead then
+                if words then
+                    return i
+                end
+                marker = i
+            elseif not words and coreequal(found, key) then
                 return i
             end
             i = i + 1ULL
         end
 
-        return NO_BUCKET
+        return marker
     end
 end
 

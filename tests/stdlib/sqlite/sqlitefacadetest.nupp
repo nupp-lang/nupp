@@ -43,6 +43,20 @@ function M.anErrorCarriesItsCodeAndNames(): nil
     assert(contracts.codename(10 | (99 << 8)) == "SQLITE_IOERR(25354)")
 end
 
+function M.whatWasClosedRestoresClosed(): nil
+    local provider: any = loader("nupp.runtime.provider.nativesqlite")
+    local context: any = {mode = "resume", path = "shows"}
+    local database: any = provider.databaseRestore.prepare({closed = true, path = "shows.db", readonly = true}, context)
+    local saved: any = provider.databaseRestore.capture(database)
+    assert(saved.closed and saved.path == "shows.db" and saved.readonly and saved.contents == nil)
+    local statement: any = provider.statementRestore.prepare(
+        {finalized = true, sql = "select 1", database = database, bound = {}},
+        context
+    )
+    local held: any = provider.statementRestore.capture(statement)
+    assert(held.finalized and held.sql == "select 1" and held.database == database)
+end
+
 function M.aStatementCannotOutliveItsConnection(): nil
     local fixture = HERE .. "/stdlib/sqlite/fixtures/statementescape.nupp"
     local _: any, text: any = incli.run({"check", "--json", fixture}, {cwd = HERE .. "/.."})

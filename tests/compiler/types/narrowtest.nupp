@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local testAssert = require("assert")
 local assertions: any = loader("helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -16,7 +17,7 @@ local function diagsOf(src: any): (any, any)
     local diags = check.check(result, "test.nupp", env)
     local out = {}
     for j, d in ipairs(diags) do
-        out[j] = d.code .. ":" .. d.line
+        out[j] = d.code .. ":" .. places.line(d, src)
     end
 
     return table.concat(out, " "), diags

@@ -1421,6 +1421,7 @@ export function hooks(keepRecords: boolean?): any
     -- record with an array part already is. Records are identity objects,
     -- so this is exact; a dedicated record layout is a later optimization.
     profile.structValue = function(ctx: any, node: any): integer
+        taggedstructs.describeLayout(ctx, node)
         local class = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
         taggedstructs.attachLayout(ctx, node, class)
         local value = ctx.readHeld(class)

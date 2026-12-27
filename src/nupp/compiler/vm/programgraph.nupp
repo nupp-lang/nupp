@@ -992,6 +992,11 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- Function statements' own names, which name the locals they assign.
     local forwardNames: {[any]: any} = {}
     for _, input in ipairs(modules) do
+        if input.parsed.compilerCalls ~= nil then
+            require("nupp.compiler.vm.unitcontracts").attach(input.parsed)
+        end
+    end
+    for _, input in ipairs(modules) do
         if input.path ~= nil then
             sourcePaths[input.path] = input.name
         end
@@ -1056,17 +1061,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- A chunk compiles whatever its checking found, as Lua's `load` does.
         for _, diagnostic in ipairs(input.diagnostics) do
             if not p.chunk and diagnostic.severity == "error" then
-                need(
-                    false,
-                    (
-                        "module has checker errors: %s:%s: %s %s"
-                    ):format(
-                        tostring(input.name),
-                        tostring(diagnostic.line),
-                        tostring(diagnostic.code),
-                        tostring(diagnostic.msg)
-                    )
-                )
+                need(false, ("module has checker errors: %s\n%s"):format(tostring(input.name), tostring(diagnostic)))
             end
         end
         -- A chunk's Lua source, the name Lua's `load` was given; a module's
@@ -1138,7 +1133,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
     end
     need(p.entry ~= nil, "entry module is missing")
-    p.snapshotRecords = p.chunk or moduleNames[graph.coremodule("nupp.vm.snapshot")] ~= nil
+    p.snapshotRecords = p.chunk or moduleNames["nupp.vm.snapshot"] ~= nil
     -- A program that can start workers outlines the sendable literals of the
     -- modules it compiles, so a worker's instance can call them.
     -- Its exported records publish the addresses a copy of an instance
@@ -2661,7 +2656,11 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- which makes it callable from Lua and gives its instances the
         -- metatable a field is read by name through, at a callsite of its
         -- own (taggedstructs.declare).
-        if taggedstructs.declaration(node) and (p.chunk or moduleNames[taggedstructs.MODULE]) then
+        -- One of a `cdef struct` gives a program that can save snapshots its
+        -- layout, the same way (taggedstructs.describeLayout).
+        if taggedstructs.declaration(node) and (p.chunk or moduleNames[taggedstructs.MODULE])
+            or taggedstructs.described(node) and p.snapshotRecords
+        then
             local anchor = need(cst.firstToken(node), "a struct declaration needs a source position")
             local exprs = {}
             for index = 1, 2 do

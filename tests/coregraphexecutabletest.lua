@@ -21,7 +21,7 @@ local M = {}
 local function checked(text, profile)
     local path, name = "=core_executable.nupp", "core_executable"
     local parsed = parser.parse(text, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
@@ -29,7 +29,7 @@ local function checked(text, profile)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local inputs = {{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}
     if profile then

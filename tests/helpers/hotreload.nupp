@@ -81,7 +81,7 @@ export function loadedCompilerSession(dir: any, path: any): ...any
     if initialBuild.kind ~= "initial" then
         local messages: any = {}
         for _, diagnostic in ipairs(initialBuild.diagnostics or {}) do
-            messages[#messages + 1] = tostring(diagnostic.code) .. ": " .. tostring(diagnostic.msg)
+            messages[#messages + 1] = tostring(diagnostic.code) .. ": " .. tostring(diagnostic.message)
         end
         error("initial hot build failed: " .. table.concat(messages, "; "), 2)
     end
@@ -140,7 +140,7 @@ export function running(source: any): ...any
     enter(dir)
     local watched, diagnostics = loader("nupp.tools.cli.watchcore").open(path, compiler)
     if not watched then
-        error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].msg), 2)
+        error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].message), 2)
     end
     opened[#opened + 1] = watched
     local value = watched.run()
@@ -164,7 +164,7 @@ export function commit(state: any, source: any): ...any
         error(
             "expected a committed generation, got " .. tostring(
                 result.kind
-            ) .. ": " .. tostring(result.diagnostics and result.diagnostics[1] and result.diagnostics[1].msg),
+            ) .. ": " .. tostring(result.diagnostics and result.diagnostics[1] and result.diagnostics[1].message),
             2
         )
     end
