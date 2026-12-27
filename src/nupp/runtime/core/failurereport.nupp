@@ -1232,13 +1232,9 @@ local function digest(value: uint64): uint64
     return hash
 end
 
---- Reports the error `value` when nothing in the program takes it: one raised by
---- instruction `pc` of function `owner`, where `located`. Costs one call and a
---- comparison in a program that is not debugged.
-export function record(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, located: boolean): nil
-    if not hostreports.active() then
-        return
-    end
+-- `record`, for a program that is debugged. Its writer is made first of all: the
+-- native profile makes one nowhere else.
+local function take(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, located: boolean): nil
     local state = Writer(
         0ULL,
         0ULL,
@@ -1298,6 +1294,15 @@ export function record(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, l
         -- A folder that can't be written leaves no report, and the program ends as it
         -- would have.
         local _ = hostreports.finish(w.at - report)
+    end
+end
+
+--- Reports the error `value` when nothing in the program takes it: one raised by
+--- instruction `pc` of function `owner`, where `located`. Costs one call and a
+--- comparison in a program that is not debugged.
+export function record(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, located: boolean): nil
+    if hostreports.active() then
+        take(ctx, value, owner, pc, located)
     end
 end
 
