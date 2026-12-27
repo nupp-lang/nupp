@@ -788,8 +788,9 @@ export function runtimeUnits(root: string, audited: boolean, aot: boolean?): (an
     roots[#roots + 1] = {"nupp.runtime.core.guestuncaught", "recover"}
     roots[#roots + 1] = {"nupp.runtime.core.guestops", "allocationSite"}
     roots[#roots + 1] = {"nupp.runtime.core.guestops", "inlines"}
-    roots[#roots + 1] = {"nupp.runtime.core.typedstorage", "objectFor"}
-    roots[#roots + 1] = {"nupp.runtime.core.typedstorage", "markStored"}
+    for _, name in ipairs({"objectFor", "markStored", "laterObject", "pay"}) do
+        roots[#roots + 1] = {"nupp.runtime.core.typedstorage", name}
+    end
     if aot then
         roots[#roots + 1] = {"nupp.runtime.core.guesthash", "matchesDigest"}
     end

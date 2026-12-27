@@ -177,11 +177,12 @@ spill slot. The builders write the slots changed since the last safepoint ahead 
 the next, so today every live reference is in a slot of the frame's value window.
 A pass may keep a value longer than its slot does, so
 `core/optimize/safepoints.nupp` finds the slot of each live reference again from
-the finished graph, and refuses a graph that has one in none. Scalar replacement
-makes references no slot has held. From `opt-escape` on, a safepoint lists the
-spill slots of those. They are frame slots in the arena frame, which the collector
-reads as roots and never updates. Scalars stay where the allocator put them, and
-an exit reads them there.
+the finished graph, and refuses a graph that has one in none. An object that is
+not made leaves references in its fields that no slot has held. The pass writes
+them ahead of a safepoint in the slots the bytecode keeps the object in, which
+hold nil otherwise, and the collector reads those as it reads any slot. When the
+fields hold more references than there are such slots, the object is made there
+instead. Scalars stay where the allocator put them, and an exit reads them there.
 
 ### Leaving compiled code
 
@@ -265,6 +266,15 @@ recorded profile (`opt-profile-guided`).
 Partial escape analysis places more objects than the bytecode's static
 placement does, and the fallback report says which sites it moved off the
 collected heap. A materialized object takes the class placement gave its site.
+
+The pass (`core/optimize/escape.nupp`) makes an object, with those it leads to,
+where something else may see it: a call that is given it or may read the frame, a
+store of it into an object that is made, a guard whose frame state lists a slot
+that would hold it, and an exit. Where two ways meet with different objects in
+one value, or with one of them made, each is made on the way in. A slot that is
+not read again keeps no object. An object is made without collecting, since the
+frame may not be current there, and the collection its allocation would have paid
+for runs where the bytecode allocates it.
 
 Vectorization never reassociates or contracts a float operation unless a
 named relaxation contract permits it, and no pass fuses a multiply and an add
@@ -621,7 +631,7 @@ graph TD
     - Checking is a pass of its own in the compile latency report. Over the Are We Fast Yet functions it takes at most 10% of tier 2's compile time on both machines, or code compiled at run time skips it by default and the PR body says so with the numbers. No function in the fixtures is refused.
 - [ ] `opt-escape-and-vectors` Remove allocations and vectorize (**PHASE**) (**PARALLEL**)
   - [ ] `opt-escape` Analyze escape partially and replace scalars (R4)
-    - A safepoint lists the spill slot of each live reference no frame slot holds, the collector reads those as roots, and the checker refuses one that is missing or altered.
+    - Each reference in the fields of an object that is not made is in a frame slot at every safepoint, and the safepoint check refuses a graph that has one in none.
     - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
     - The fallback report for the Are We Fast Yet fixture lists fewer collected-heap sites with tier 2 than with the bytecode's placement alone.
   - [x] `opt-slp` Vectorize straight-line code by superwords (R4)

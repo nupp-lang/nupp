@@ -1091,7 +1091,9 @@ local function reached(ctx: voidptr): uint64
     local nowhere = native.pointer(0ULL)
     stored(nowhere, nowhere)
     if guestops.inlines(ctx, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL) ~= 0ULL then
-        return typedstorage.objectFor(ctx, 0ULL, 0ULL, 0ULL)
+        typedstorage.pay(ctx)
+
+        return typedstorage.objectFor(ctx, 0ULL, 0ULL, 0ULL) + typedstorage.laterObject(ctx, 0ULL, 0ULL)
     end
     local shared = stitchindex.getkey(
         ctx,

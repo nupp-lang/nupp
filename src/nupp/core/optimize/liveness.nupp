@@ -1,0 +1,195 @@
+module nupp.core.optimize.liveness
+
+--[[
+Which value slots a function's bytecode may still read
+(specs/todo/compiler/optimizing-tier.md, "Leaving compiled code"): a slot no path
+reads again before it is written needs no value, in any tier.
+
+An error that lands in a frame lands at a call of its own, so every way on from an
+instruction is its flow. What an instruction reads is what its operands say, and for
+one that reads a run of slots, every slot from the first on where its operands don't
+say how many. One that names no value slot and isn't known to read none reads all.
+]]
+
+local bytecode = require("nupp.compiler.vm.corebytecode")
+const {type Instruction} = require("nupp.core.optimize.construct")
+
+--- Whether value slot `slot` may still be read at the instruction of position
+--- `position`, by it or after it. With `entering`, what it writes itself is not
+--- counted: what a slot held before it.
+export type Living = function(position: integer, slot: integer, entering: boolean): boolean
+
+-- A set of slots is a run of words, a bit for each of the slots an operand can name.
+const SLOTS = 256
+const WORD = 64
+const WORDS = SLOTS // WORD
+
+-- The opcodes that read slots their operands don't name.
+const RUNS: {
+    [string]: boolean
+} = {
+    NewClosure = true,
+    LibCall = true,
+    CallK = true,
+    CallV = true,
+    PCall = true,
+    XPHandle = true,
+    FrameGet = true,
+    DataNew = true,
+    DataPut = true,
+    DataGet = true,
+    Destroy = true,
+    RetN = true,
+    RetV = true,
+    ["RET.N"] = true
+}
+
+-- The opcodes of today's interpreter whose operands are all they read.
+const EXACT: {
+    [string]: boolean
+} = {
+    K = true,
+    Move = true,
+    Nil = true,
+    Add = true,
+    Sub = true,
+    Mul = true,
+    Mod = true,
+    Lt = true,
+    Le = true,
+    Eq = true,
+    Not = true,
+    Len = true,
+    MathFloor = true,
+    NewCell = true,
+    GetCell = true,
+    SetCell = true,
+    GetUpval = true,
+    NewTable = true,
+    GetIdx = true,
+    SetIdx = true,
+    Require = true,
+    Jmp = true,
+    JmpIf = true,
+    JmpIfNot = true,
+    Ret = true
+}
+
+-- The words of a function's sets, four for each instruction.
+local type Sets = {integer}
+
+local type Slots = {
+    -- What each instruction reads and writes, and what may be read from it on and
+    -- after it.
+    reads: Sets,
+    writes: Sets,
+    from: Sets,
+    after: Sets,
+
+    -- By instruction, those control may go to.
+    onward: {{integer}}
+}
+
+local function addSlot(sets: Sets, position: integer, slot: integer): nil
+    if slot >= 0 and slot < SLOTS then
+        local at = (position - 1) * WORDS + slot // WORD + 1
+        sets[at] = sets[at] | 1 << slot % WORD
+    end
+end
+
+local function addFrom(sets: Sets, position: integer, first: integer): nil
+    for slot = math.max(first, 0), SLOTS - 1 do
+        addSlot(sets, position, slot)
+    end
+end
+
+-- Whether opcode `name` reads slots its operands don't name.
+local function readsRun(name: string, typed: boolean): boolean
+    if RUNS[name] then
+        return true
+    end
+
+    return typed and name:find("^CALL") ~= nil or not typed and not EXACT[name]
+end
+
+-- What the instruction at `position` reads and writes, and where it goes on.
+local function describe(slots: Slots, instruction: Instruction, position: integer, count: integer): nil
+    local name = instruction[1] as string
+    local ok, known = pcall(bytecode.describe, name)
+    if not ok then
+        addFrom(slots.reads, position, 0)
+        slots.onward[position] = position < count and {position + 1} or {}
+        return
+    end
+    local first: integer = SLOTS
+    local onward: {integer} = {}
+    local flow = known.flow as string
+    if (flow == "next" or flow == "branch") and position < count then
+        onward[1] = position + 1
+    end
+    for index, field in ipairs(known.fields as {any}) do
+        local operand = instruction[index + 1]
+        if field.class == "v" then
+            first = math.min(first, operand as integer)
+            addSlot(field.mode == "def" and slots.writes or slots.reads, position, operand as integer)
+        elseif field.class == "j" then
+            local target = position + 1 + (operand as integer)
+            if target >= 1 and target <= count then
+                onward[#onward + 1] = target
+            end
+        end
+    end
+    if readsRun(name, known.typed as boolean) then
+        addFrom(slots.reads, position, first < SLOTS and first or 0)
+    end
+    slots.onward[position] = onward
+end
+
+local function solve(slots: Slots, count: integer): nil
+    local settled = false
+    while not settled do
+        settled = true
+        for position = count, 1, -1 do
+            for word = 1, WORDS do
+                local at = (position - 1) * WORDS + word
+                local after = slots.after[at]
+                for _, target in ipairs(slots.onward[position]) do
+                    after = after | slots.from[(target - 1) * WORDS + word]
+                end
+                local from = after & ~slots.writes[at] | slots.reads[at]
+                if after ~= slots.after[at] or from ~= slots.from[at] then
+                    slots.after[at], slots.from[at], settled = after, from, false
+                end
+            end
+        end
+    end
+end
+
+--- Which slots `instructions` may still read. It is worked out when first asked.
+export function of(instructions: {Instruction}): Living
+    local slots: Slots? = nil
+
+    return function(position: integer, slot: integer, entering: boolean): boolean
+        if position < 1 or position > #instructions or slot < 0 or slot >= SLOTS then
+            return true
+        end
+        if slots == nil then
+            local made: Slots = {reads = {}, writes = {}, from = {}, after = {}, onward = {}}
+            for at = 1, #instructions * WORDS do
+                made.reads[at], made.writes[at], made.from[at], made.after[at] = 0, 0, 0, 0
+            end
+            for index, instruction in ipairs(instructions) do
+                describe(made, instruction, index, #instructions)
+            end
+            solve(made, #instructions)
+            slots = made
+        end
+        local at = (position - 1) * WORDS + slot // WORD + 1
+        local held = (slots as Slots).from[at]
+        if not entering then
+            held = held | (slots as Slots).after[at]
+        end
+
+        return held >> slot % WORD & 1 == 1
+    end
+end

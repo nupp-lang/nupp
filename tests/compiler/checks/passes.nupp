@@ -16,6 +16,10 @@
 -- the passes alone. Some of the first are loops over a span and some are sums of
 -- arrays, for the passes no other random graph would give work.
 --
+-- One case in four is followed by a random function that allocates
+-- (`passobjects.nupp`), which must do the same for whoever sees its objects with the
+-- passes and without, while fewer objects are made.
+--
 -- `passes.json` beside this is the check. The seeds are 1 to the number of
 -- cases, so a run is the same everywhere and a failure names a seed;
 -- NUPP_PASS_SEED starts the range elsewhere and NUPP_PASS_GRAPHS sets its
@@ -29,6 +33,7 @@ local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local graphs = require("tests.compiler.checks.passgraphs")
 local native = require("tests.compiler.checks.passnative")
+local objects = require("tests.compiler.checks.passobjects")
 local spans = require("tests.compiler.checks.passspans")
 local sums = require("tests.compiler.checks.passsums")
 local ir: any = loader("nupp.compiler.backend.ir")
@@ -59,6 +64,13 @@ const SPANS = 8
 -- the passes vectorize where they can.
 const SUMS = 8
 const SUMS_AT = 4
+
+-- One seed in this many is that of a function that allocates too. Of the objects these
+-- make, the passes leave out at least one in FEWER, and of the functions, the runtime
+-- would refuse at most one in REFUSED for a reference it can't find.
+const OBJECTS = 4
+const FEWER = 5
+const REFUSED = 10
 
 -- More than any random graph takes.
 const FUEL = 1000000
@@ -288,6 +300,25 @@ for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.plan(check, "graph " .. seed)
 end
 
+-- What the passes made of the functions that allocate.
+local functions, refused, before, after = 0, 0, 0, 0
+
+local function examineObjects(seed: integer): nil
+    local checked = objects.check(objects.generate(graphs.random(seed)), seed)
+    functions += 1
+    refused += checked.refused ~= nil and 1 or 0
+    before += checked.before
+    after += checked.after
+end
+
+-- Holds the functions of a whole run to what the passes should have saved.
+local function requireSaved(): nil
+    if functions >= REFUSED then
+        assert((before - after) * FEWER >= before, ("%d objects of %d are still made"):format(after, before))
+        assert(refused * REFUSED <= functions, ("%d functions of %d would be refused"):format(refused, functions))
+    end
+end
+
 -- The graphs waiting to run, by the bytes of memory they take.
 local waiting: {[integer]: {Pending}} = {}
 
@@ -308,6 +339,9 @@ end
 for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.run(check, "graph " .. seed, function(): nil
         local ok, problem = pcall(function(): nil
+            if seed % OBJECTS == 0 then
+                examineObjects(seed)
+            end
             local pending = examine(seed)
             if #pending.compiled > 0 then
                 local bytes = #pending.inputs[1].memory
@@ -326,6 +360,7 @@ for seed = FIRST, FIRST + GRAPHS - 1 do
             for _, bytes in ipairs({graphs.MEMORY, sums.MEMORY}) do
                 runWaiting(bytes)
             end
+            requireSaved()
         end
     end)
 end

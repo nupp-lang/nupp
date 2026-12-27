@@ -701,7 +701,7 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
     local kind = g.results[id] ~= 0 and g.kinds[g.results[id]] or "nil"
     local a: integer = 0
     local b: integer = 0
-    if name ~= "NativeConstant" and name ~= "RuntimeCall" then
+    if name ~= "NativeConstant" and name ~= "NativeBoolean" and name ~= "RuntimeCall" then
         a = operand(1)
         if count > 1 and name ~= "SlotLoad" then
             b = operand(2)
@@ -709,6 +709,7 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
     end
     local result: integer = switch name do
         case "NativeConstant" -> flat.argument(g, id, 1) as integer
+        case "NativeBoolean" -> flat.argument(g, id, 1) and 1 or 0
         case "IAdd", "PointerOffset" -> a + b
         case "ISub" -> a - b
         case "NativeIMul" -> a * b
@@ -729,7 +730,7 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
         end
         case "NativeFCmp" -> compare(flat.argument(g, id, 3) as string, decode(a) < decode(b), decode(a) == decode(b))
         case "NativeSelect" -> a ~= 0 and b or operand(3)
-        case "NativeWordCast", "NativeAsWord", "NativeFloatBits", "NativeFloatFromBits", "ValueOf", "ValueBits" -> a
+        case "NativeWordCast", "NativeAsWord", "NativeFloatBits", "NativeFloatFromBits", "ValueOf", "ValueBits", "NativePointer", "NativeAddress" -> a
         case "NativeIntToFloat" -> encode(a as float64)
         case "FAdd", "FSub", "FMul", "FDiv" -> floated(name, a, b)
         case "FNeg" -> a ~ SMALLEST
@@ -768,6 +769,22 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
     return result
 end
 
+--- Runs instruction `id` of `g`, whose operands' words are in `values` and whose
+--- vectors' high lanes are in `highs`, and leaves its result there.
+--- @raises string when it has no meaning here
+export function advance(g: Graph, id: integer, values: {integer}, highs: {integer}, memory: {integer}): nil
+    local given: integer
+    local high: integer = 0
+    if g.operations[id]:sub(1, 7) == "NativeV" then
+        given, high = stepVector(g, id, values, highs, memory)
+    else
+        given = step(g, id, values, memory)
+    end
+    if g.results[id] ~= 0 then
+        values[g.results[id]], highs[g.results[id]] = given, high
+    end
+end
+
 --- Runs `g` on `arguments`, its memory at address 0 and holding `memory`,
 --- which is left as it was. No block of it is to run more than `rounds` times,
 --- where that is not what this module's own graphs stay within.
@@ -786,16 +803,7 @@ export function run(g: Graph, arguments: {integer}, memory: {integer}, rounds: i
     for _ = 1, (rounds or ROUNDS + 1) * (#g.heads + 1) do
         local id = g.heads[at]
         while id ~= 0 do
-            local given: integer
-            local high: integer = 0
-            if g.operations[id]:sub(1, 7) == "NativeV" then
-                given, high = stepVector(g, id, values, highs, held)
-            else
-                given = step(g, id, values, held)
-            end
-            if g.results[id] ~= 0 then
-                values[g.results[id]], highs[g.results[id]] = given, high
-            end
+            advance(g, id, values, highs, held)
             id = g.nexts[id]
         end
         local operands: {integer} = {}
