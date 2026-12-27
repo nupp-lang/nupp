@@ -159,7 +159,7 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
         link_http() {
             compile_win64 -DNUPP_CORE_HTTP -DNUPP_WIN64_HTTP_SYSTEM_ICU=1 -DNUPP_WIN64_PROCESS -DNUPP_CORE_NET -DNUPP_CORE_TLS \
                 -iquote "$common" -I"$curl_headers" -I"$icu_headers" -I"$ssl_native/include" "$@" \
-                "$common/worker.c" "$common/channel.c" "$common/uv.c" "$common/winposix.c" "$http/transport.c" "$http/uriidna.c" \
+                "$common/worker.c" "$common/channel.c" "$common/reports.c" "$common/uv.c" "$common/winposix.c" "$http/transport.c" "$http/uriidna.c" \
                 "$common/process.c" "$common/winpipe.c" "$common/streamio.c" \
                 "$common/netbridge.c" "$common/tcp.c" "$common/udp.c" "$common/tlsbio.c" \
                 "$curl_lib" "$icu_lib" "$ssl_native/lib/libssl.lib" "$ssl_native/lib/libcrypto.lib" -lcrypt32 -lbcrypt \
@@ -189,11 +189,11 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
             "$common/process.c" "$common/winpipe.c" "$common/streamio.c" "$@"
     }
     tests="$root_native/tests/core"
-    compile_win64_process "$common/main.c" "$common/worker.c" "$common/channel.c" \
+    compile_win64_process "$common/main.c" "$common/worker.c" "$common/channel.c" "$common/reports.c" \
         "$common/uv.c" "$common/winposix.c" -lbcrypt -o "$stage_native/nupp-core.exe"
     compile_win64 "$tests/socketbrokerwin64.c" -o "$stage_native/socket-broker.exe"
     compile_win64_process "$tests/bridgeloaderwin64contract.c" "$common/uv.c" "$common/winposix.c" \
-        "$common/worker.c" "$common/channel.c" -lbcrypt -o "$stage_native/bridge-loader.exe"
+        "$common/worker.c" "$common/channel.c" "$common/reports.c" -lbcrypt -o "$stage_native/bridge-loader.exe"
     compile_win64 "$tests/bridgeabiwin64contract.c" "$tests/bridge-abi-win64.S" -o "$stage_native/bridge-abi.exe"
     compile_win64_process "$tests/processwin64contract.c" "$common/uv.c" -o "$stage_native/process.exe"
     compile_win64 -iquote "$common" "$tests/tcpcontracts.c" "$common/tcp.c" \
@@ -307,7 +307,7 @@ link_bridge() {
     else
         set -- "$@" -framework Security -framework CoreFoundation
     fi
-    compile "$export_flag" -Wl,-rpath,"$rpath" "$@" "$common/process.c" "$common/worker.c" "$common/channel.c" \
+    compile "$export_flag" -Wl,-rpath,"$rpath" "$@" "$common/process.c" "$common/worker.c" "$common/channel.c" "$common/reports.c" \
         "$common/netbridge.c" "$common/tcp.c" "$common/streamio.c" "$common/udp.c" "$common/tlsbio.c" \
         ${defaults:+"$defaults"} \
         "$http/transport.c" "$stage/uriidna.o" "$stage/lib/libcurl.$shared_suffix" \
@@ -377,7 +377,7 @@ if [ "$test" = 1 ]; then
     mv "$OUT/nupp-stencil-contracts$pending" "$OUT/nupp-stencil-contracts"
     "$OUT/nupp-stencil-contracts" >&2
     compile -Wl,-rpath,"$rpath" -iquote "$common" "$ROOT/tests/core/workercontracts.c" \
-        "$common/worker.c" "$common/channel.c" \
+        "$common/worker.c" "$common/channel.c" "$common/reports.c" \
         ${defaults:+"$defaults"} "$stage/lib/$uv_name" -o "$OUT/nupp-worker-contracts$pending"
     check_floor "$OUT/nupp-worker-contracts$pending"
     mv "$OUT/nupp-worker-contracts$pending" "$OUT/nupp-worker-contracts"

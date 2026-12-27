@@ -19,6 +19,7 @@ const PROCESS_ISOLATED: {[string]: boolean} = {
     firstcalltest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
+    evaldebuggingtest = true,
     evalsemanticstest = true,
     evalstest = true,
     templatemanifesttest = true,

@@ -1,0 +1,2 @@
+`nupp run main.nupp` serves a day of page requests through a small cache. After a
+while it stops with an error from inside the cache.

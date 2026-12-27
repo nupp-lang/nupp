@@ -1,6 +1,7 @@
 --[[Runs the test runner the compiler carries.]]
 
 local metatable = require("nupp.internal.metatable")
+const session = require("nupp.tools.debug.session")
 const runner = require("nupp.tools.test.runner")
 const shell = require("nupp.tools.test.shell")
 
@@ -34,6 +35,12 @@ export function forwarded(program: string, args: {string}): {[integer]: string}
 end
 
 export function run(args: {string}): integer
+    -- `nupp test --debug` names a run for this process and its workers to report to.
+    local problem = session.follow()
+    if problem ~= nil then
+        io.stderr:write("nupp: " .. (problem as string) .. "\n")
+        return 1
+    end
     -- Read through the library table, where a test can replace it: on the core a
     -- call of `os.getenv` itself is the library's.
     local system: any = os

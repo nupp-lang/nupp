@@ -1,0 +1,364 @@
+-- Finding what last changed a value (nupp.tools.debug.changes), over random programs
+-- whose value is also checked after every store.
+local test = require("assert")
+
+local loader: any = require
+local changes: any = loader("nupp.tools.debug.changes")
+
+local M = {}
+
+const PROGRAMS = 400
+const OBJECTS = 5
+const CALLS = 2
+
+--- One store of a program here: to a variable of a call or a field of an object. The
+--- value is a number, or an object by its place in the heap.
+local type Store = {
+    call: integer?,
+    object: integer?,
+    field: string?,
+    value: integer?,
+    target: integer?
+}
+
+--- The state a program's stores build. A slot used again holds a new object, with the
+--- next serial.
+local type State = {
+    variables: {[integer]: any},
+    fields: {[integer]: any},
+    serials: {[integer]: integer}
+}
+
+-- Repeats exactly from a seed, on every platform.
+local function numbers(seed: integer): function(integer): integer
+    local state = seed
+    return function(limit: integer): integer
+        state = (state * 1103515245 + 12345) % 2147483648
+
+        return state // 65536 % limit
+    end
+end
+
+-- Words of 64 bits, the lowest byte first.
+local function words(...: integer): string
+    local bytes: {string} = {}
+    for _, value in ipairs({...}) do
+        for index = 0, 7 do
+            bytes[#bytes + 1] = string.char(value >> index * 8 & 255)
+        end
+    end
+
+    return table.concat(bytes)
+end
+
+local function identity(slot: integer, serial: integer): string
+    return words(4096 + slot * 64, serial)
+end
+
+-- The identity of what `slot` holds now.
+local function identityOf(state: State, slot: integer): string
+    return identity(slot, state.serials[slot] or 0)
+end
+
+local function start(): State
+    local state: State = {variables = {}, fields = {}, serials = {}}
+    for slot = 1, OBJECTS do
+        state.fields[slot] = {next = {target = slot % OBJECTS + 1}, score = 0}
+        state.serials[slot] = 1
+    end
+    for call = 1, CALLS do
+        state.variables[call] = {target = call}
+    end
+
+    return state
+end
+
+-- `store` with neither a field nor a call makes a new object in its slot, where only
+-- unreachable ones are replaced.
+local function apply(state: State, store: Store): nil
+    if store.call ~= nil then
+        state.variables[store.call] = {target = store.target}
+    elseif store.field ~= nil then
+        state.fields[store.object as integer][store.field] = store.field == "next" and {target = store.target}
+            or store.value
+    else
+        local slot = store.object as integer
+        state.serials[slot] = (state.serials[slot] or 0) + 1
+        state.fields[slot] = {score = 0}
+    end
+end
+
+-- What `variable.next.score` of call 1 is in `state`, and what that depends on.
+local function resolve(state: State): (string, {any})
+    local slot = state.variables[1].target
+    local dependencies: {any} = {{name = "head", call = 1}}
+    dependencies[2] = {name = "head.next", object = identityOf(state, slot)}
+    local following = state.fields[slot].next
+    if following == nil then
+        return "nil", dependencies
+    end
+    slot = following.target
+    dependencies[3] = {name = "head.next.score", object = identityOf(state, slot)}
+
+    return tostring(state.fields[slot].score), dependencies
+end
+
+local function reachable(state: State, wanted: integer): boolean
+    for call = 1, CALLS do
+        if state.variables[call].target == wanted then
+            return true
+        end
+    end
+    for slot = 1, OBJECTS do
+        local following = state.fields[slot].next
+        if following ~= nil and following.target == wanted then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function randomStore(state: State, random: function(integer): integer): Store
+    local kind = random(10)
+    local slot = random(OBJECTS) + 1
+    if kind == 0 then
+        return {call = random(CALLS) + 1, target = slot}
+    elseif kind <= 2 then
+        return {object = slot, field = "next", target = random(OBJECTS) + 1}
+    elseif kind <= 4 and not reachable(state, slot) then
+        return {object = slot}
+    end
+
+    return {object = slot, field = "score", value = random(3)}
+end
+
+--- A program's intervals, each with its stores and what a capture at its end says was
+--- written, and the last change by checking after every store.
+local type Program = {
+    intervals: {{Store}},
+    writes: {any},
+    states: {State},
+    last: any
+}
+
+local function copied(state: State): State
+    local copy: State = {variables = {}, fields = {}, serials = {}}
+    for call, value in pairs(state.variables) do
+        copy.variables[call] = value
+    end
+    for slot, fields in pairs(state.fields) do
+        copy.fields[slot] = {next = fields.next, score = fields.score}
+        copy.serials[slot] = state.serials[slot] or 0
+    end
+
+    return copy
+end
+
+local function program(seed: integer): Program
+    local random = numbers(seed)
+    local state = start()
+    local made: Program = {intervals = {}, writes = {}, states = {}, last = nil}
+    for interval = 1, 3 + random(10) do
+        made.states[interval] = copied(state)
+        local stores: {Store} = {}
+        local written: {[string]: boolean} = {}
+        local calls: {[integer]: boolean} = {}
+        for at = 1, random(4) do
+            local store = randomStore(state, random)
+            stores[at] = store
+            local before = resolve(state)
+            apply(state, store)
+            local after = resolve(state)
+            if store.call ~= nil then
+                calls[store.call] = true
+            else
+                local slot = store.object as integer
+                written[identityOf(state, slot)] = true
+            end
+            if before ~= after then
+                made.last = {interval = interval, at = at, before = before, after = after}
+            end
+        end
+        local parts = {("\0"):rep(8)}
+        for object in pairs(written) do
+            parts[#parts + 1] = object
+        end
+        made.intervals[interval] = stores
+        made.writes[interval] = {objects = table.concat(parts), calls = calls}
+    end
+    made.states[#made.intervals + 1] = state
+
+    return made
+end
+
+-- The recording of `made`, whose replay runs an interval's stores again and watches.
+local function recording(made: Program): any
+    return {
+        oldest = 1,
+        newest = #made.intervals,
+        writes = function(interval: integer): any
+            return made.writes[interval]
+        end,
+        replay = function(interval: integer): any
+            local state = copied(made.states[interval])
+            local value, dependencies = resolve(state)
+            local change: any = nil
+            for at, store in ipairs(made.intervals[interval]) do
+                apply(state, store)
+                local after = resolve(state)
+                if after ~= value then
+                    change = {
+                        event = interval,
+                        instructions = at,
+                        path = "p.nupp",
+                        line = at,
+                        before = value,
+                        after = after,
+                        dependency = "head"
+                    }
+                end
+                value = after
+            end
+
+            return {change = change, dependencies = dependencies}
+        end
+    }
+end
+
+local function never(): boolean
+    return false
+end
+
+-- Whether the search of `made` finds the change that checking every store found.
+local function agrees(made: Program, found: any): boolean
+    local last = made.last
+    if last == nil then
+        return found.kind == "start"
+    end
+
+    return found.kind == "changed"
+        and found.interval == last.interval
+        and found.change.instructions == last.at
+        and found.change.before == last.before
+        and found.change.after == last.after
+end
+
+local function searched(made: Program): any
+    local _, dependencies = resolve(made.states[#made.states])
+
+    return changes.search(recording(made), dependencies, never)
+end
+
+function M.theAnswerIsTheLastStoreThatChangedTheValue(): nil
+    local skipped, changed = 0, 0
+    for seed = 1, PROGRAMS do
+        local made = program(seed)
+        local found = searched(made)
+        test(agrees(made, found), "program " .. tostring(seed))
+        if found.kind == "changed" then
+            changed = changed + 1
+            skipped = skipped + #made.intervals - found.interval + 1 - found.replayed
+        end
+    end
+    test(changed > PROGRAMS // 2, "too few programs change the value: " .. tostring(changed))
+    test(skipped > changed, "too few intervals are skipped: " .. tostring(skipped))
+end
+
+-- Drops each written object in turn, as a store that marks nothing would.
+function M.aMissingMarkIsCaught(): nil
+    local caught = 0
+    for seed = 1, PROGRAMS do
+        local made = program(seed)
+        if made.last ~= nil then
+            made.writes[made.last.interval] = {objects = ("\0"):rep(8), calls = {}}
+            if not agrees(made, searched(made)) then
+                caught = caught + 1
+            end
+        end
+    end
+    test(caught > PROGRAMS // 2, "too few planted faults change an answer: " .. tostring(caught))
+end
+
+function M.aValueThatGoesAndComesBackChanged(): nil
+    local made: Program = {intervals = {}, writes = {}, states = {}, last = nil}
+    local state = start()
+    apply(state, {object = 1, field = "next", target = 2})
+    made.states[1] = copied(state)
+    local stores: {Store} = {}
+    for at, value in ipairs({1, 0, 0}) do
+        stores[at] = {object = 2, field = "score", value = value}
+    end
+    made.intervals[1] = stores
+    made.writes[1] = {objects = ("\0"):rep(8) .. identity(2, 1), calls = {}}
+    made.states[2] = state
+    local found = searched(made)
+    test.eq(found.kind, "changed")
+    test.eq(found.change.instructions, 2)
+    test.eq(found.change.before, "1")
+    test.eq(found.change.after, "0")
+end
+
+function M.whatIsNotKnownIsReplayed(): nil
+    local dependencies = {{name = "a", object = identity(1, 1)}}
+    local quiet = {objects = ("\0"):rep(8) .. identity(2, 1), calls = {}}
+    test.eq(changes.touched(quiet, dependencies), false)
+    test.eq(changes.touched(nil, dependencies), true)
+    test.eq(changes.touched({objects = "\1" .. ("\0"):rep(7), calls = {}}, dependencies), true)
+    test.eq(changes.touched({objects = "", calls = {}}, dependencies), true)
+    test.eq(changes.touched(quiet, {{name = "a"}}), true)
+    test.eq(changes.touched(quiet, {{name = "a", object = "short"}}), true)
+    test.eq(changes.touched({objects = quiet.objects, calls = {[3] = true}}, {{name = "a", call = 3}}), true)
+    test.eq(changes.touched(quiet, {{name = "a", call = 3}}), false)
+end
+
+function M.anIdentityIsFoundOnlyWhereOneStarts(): nil
+    local head = ("\0"):rep(8)
+    local across = words(7, 9)
+    local split = head .. words(1, 7, 9, 2)
+    test.eq(changes.names(split, across), false)
+    test.eq(changes.names(split .. across, across), true)
+    test.eq(changes.names(split .. identity(1, 2), identity(1, 1)), false)
+end
+
+function M.aSearchSaysWhereItStopped(): nil
+    local quiet = {objects = ("\0"):rep(8), calls = {}}
+    local busy = {objects = ("\0"):rep(8) .. identity(1, 1), calls = {}}
+    local dependencies = {{name = "a", object = identity(1, 1)}}
+    local asked: {integer} = {}
+    local blocked: string? = nil
+    local over = {
+        oldest = 4,
+        newest = 9,
+        writes = function(interval: integer): any
+            return interval == 9 and quiet or busy
+        end,
+        replay = function(interval: integer): any
+            asked[#asked + 1] = interval
+
+            return {dependencies = dependencies, blocked = interval == 6 and blocked or nil}
+        end
+    }
+    local found = changes.search(over, dependencies, never)
+    test.eq(found.kind, "start")
+    test.eq(found.interval, 4)
+    test.eq(table.concat(asked, " "), "8 7 6 5 4")
+
+    blocked = "libpng.read isn't recorded"
+    found = changes.search(over, dependencies, never)
+    test.eq(found.kind, "blocked")
+    test.eq(found.interval, 6)
+    test.eq(found.blocked, blocked)
+
+    local left = 1
+    found = changes.search(over, dependencies, function(): boolean
+        left = left - 1
+
+        return left < 0
+    end)
+    test.eq(found.kind, "time")
+    test.eq(found.interval, 7)
+    test.eq(found.replayed, 1)
+end
+
+return M

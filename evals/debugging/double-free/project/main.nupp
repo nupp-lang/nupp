@@ -1,0 +1,7 @@
+local game = require("game")
+
+local play = game.start()
+for _ = 1, 600 do
+    play:step()
+end
+print("wave " .. tostring(play.wave) .. ", score " .. tostring(play.score))

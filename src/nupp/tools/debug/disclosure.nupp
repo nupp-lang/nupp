@@ -1,0 +1,49 @@
+--[[
+Says whether answers about a run show a program's values, or its structure alone.
+
+A value in an answer can enter a hosted model's context, and nothing takes it back. So
+a program an agent started in its project shows its values, one a person started shows
+its structure, and only the command line can say otherwise. A manifest can lower the
+level and never raise it, and no operation takes it as an input.
+]]
+module nupp.tools.debug.disclosure
+
+local runs = require("nupp.tools.debug.runs")
+local view = require("nupp.tools.debug.view")
+
+--- What decides the level, beside the run: what the command line said, and what the
+--- project's manifest does.
+export type Policy = {
+    asked: view.Level?,
+    manifest: view.Level?
+}
+
+--- The level answers about `run` are held to.
+export function level(run: runs.Run, policy: Policy): view.Level
+    if policy.manifest == "structure" then
+        return "structure"
+    elseif policy.asked ~= nil then
+        return policy.asked as view.Level
+    end
+
+    return run.startedBy == "agent" and "values" or "structure"
+end
+
+--- The policy of the project at `root`, with what the command line asked for.
+export function policy(root: string, asked: string?): (Policy?, string?)
+    if asked ~= nil and asked ~= "structure" and asked ~= "values" then
+        return nil, "--disclose takes `structure` or `values`"
+    end
+    local lowered: view.Level? = nil
+    if require("nupp.compiler.packagemanifest").located(root) ~= nil then
+        local config, problem = require("nupp.tools.build.manifest").load(root)
+        if config == nil then
+            -- What the project says of its values can't be told, so none are shown.
+            return nil, "cannot read what the manifest says of debug.disclose: " .. tostring(problem)
+        end
+        local debugging = config.debug
+        lowered = debugging ~= nil and debugging.disclose or nil
+    end
+
+    return {asked = asked as view.Level?, manifest = lowered}, nil
+end

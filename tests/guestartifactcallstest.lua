@@ -39,7 +39,7 @@ local function fixture()
     local described = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
     local code = executable.fromChecked(program.compile(described, route.profile()), 8)
     local requested = {}
-    local names = {"guestcatalog", "librarycalls", "corestorage", "coretables"}
+    local names = {"guestcatalog", "debugrows", "librarycalls", "corestorage", "coretables"}
     local subjects, outputs = {}, {}
     for _, subject in ipairs(corelibrary.subjects()) do
         subjects[subject.name] = subject

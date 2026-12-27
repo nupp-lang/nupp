@@ -1,0 +1,2 @@
+`nupp run main.nupp` prints invoices for a week of orders. It stops partway with an
+error about a customer whose order is fine when it is the only one.

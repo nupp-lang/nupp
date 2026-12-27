@@ -1,0 +1,15 @@
+@!internal
+module nupp.runtime.reportcalls
+
+--- The failure reports' call (nupp.tools.debug.reporting). It is the core's own
+--- library call, and requiring this module loads nothing.
+local record reportcalls
+    --- Has the runtime write a report to `folder` when an error nothing in the
+    --- program takes is raised, in this and every other instance of the process,
+    --- until it ends. `marks` says what no report may show and which modules take a
+    --- program's errors for a tool, as nupp.runtime.core.failurereport reads it.
+    --- Answers 0, or a negated error number.
+    start: function(folder: string, marks: string): integer
+end
+
+export = reportcalls

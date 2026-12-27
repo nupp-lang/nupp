@@ -1,0 +1,64 @@
+-- The app's screens. Each follows which document is open, and one that shows a
+-- document closes when another opens.
+module screens
+
+const signals = require("signal")
+
+export record Screen
+    name: string
+    document: string
+end
+
+export record App
+    opened: signals.Signal
+    screens: {Screen}
+
+    --- Adds a screen that always shows the document that is open.
+    function follow(self, name: string, document: string): Screen
+        local screen = Screen(name = name, document = document)
+        self.screens[#self.screens + 1] = screen
+        self.opened:connect(function(now: string): nil
+            screen.document = now
+        end)
+
+        return screen
+    end
+
+    --- Adds a screen that shows `document` until another is opened.
+    function preview(self, document: string): Screen
+        local screen = Screen(name = "preview of " .. document, document = document)
+        self.screens[#self.screens + 1] = screen
+        local listener: signals.Listener? = nil
+        listener = function(now: string): nil
+            if now ~= document then
+                self:close(screen)
+                self.opened:disconnect(listener as signals.Listener)
+            end
+        end
+        self.opened:connect(listener as signals.Listener)
+
+        return screen
+    end
+
+    function close(self, screen: Screen): nil
+        for index, known in ipairs(self.screens) do
+            if known == screen then
+                table.remove(self.screens, index)
+
+                return
+            end
+        end
+    end
+
+    function save(self, document: string): integer
+        for _, screen in ipairs(self.screens) do
+            assert(screen.document == document, "the " .. screen.name .. " would save over " .. screen.document)
+        end
+
+        return #self.screens
+    end
+end
+
+export function start(): App
+    return App(opened = signals.create(), screens = {})
+end

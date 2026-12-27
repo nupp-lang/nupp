@@ -1,0 +1,296 @@
+module tier3eval
+
+-- Tier 3: give an agent a program with a planted bug and what a person says of
+-- it, and grade the repair by a check it never saw. Half the runs have the
+-- debugger, and nothing else differs between them.
+
+local harness = require("harness")
+local sweep = require("sweep")
+local json = require("serde.json")
+
+local tier3 = {}
+
+--- What a run is given beside the program: `debugger`, or `plain` for neither
+--- `nupp mcp` nor the commands that save a failure.
+type tier3.Condition = "debugger" | "plain"
+
+type tier3.Options = {
+    nupp: string,
+    -- The folder of tasks, evals/debugging.
+    tasks: string,
+    out: string,
+    model: string?,
+    timeout: number?,
+    -- The most a run may cost, in dollars.
+    budget: number,
+    keep: boolean
+}
+
+--- What a check of a workspace found: whether it does what it should, and the
+--- first thing that says otherwise.
+type tier3.Grade = {
+    passed: boolean,
+    problem: string?
+}
+
+const PROMPT = [[This folder holds a small Nupp program with a bug. The person who uses it says:
+
+%s
+Find the cause and fix it where it is wrong, not where it shows. Leave
+`main.nupp` as it is, and keep everything the program does right. `nupp run
+main.nupp` runs it and `nupp check` type-checks it.
+
+Work only inside this folder. Do not look for the Nupp compiler's own source;
+`nupp` and its subcommands are the tools available to you.
+]]
+
+-- What a run without the debugger finds in place of it. The help still names
+-- the commands, as it does in a release that has them.
+const NO_DEBUGGER = [[case "$1" in
+debug|mcp) echo "nupp: $1 is not available here" >&2; exit 2;;
+esac
+for argument in "$@"; do
+    case "$argument" in
+    --) break;;
+    --debug) echo "nupp: --debug is not available here" >&2; exit 2;;
+    esac
+done
+]]
+
+const CHECK_SECONDS = 60
+
+-- The manifest of every task's project.
+const MANIFEST = [[return {
+    include = {"."},
+    build = {
+        outDir = "build",
+        default = "app",
+        targets = {app = {kind = "modules", entries = {"main"}}},
+    },
+}
+]]
+
+--- The names of the tasks in folder `tasks`, in order.
+function tier3.names(tasks: string): {string}
+    local found: {string} = {}
+    for name, kind in os.list(tasks) do
+        if kind == "directory" then
+            found[#found + 1] = name
+        end
+    end
+    table.sort(found)
+
+    return found
+end
+
+--- Makes a workspace in folder `at` holding task `name`'s program, repaired if
+--- `repaired` says so, and answers where it is.
+function tier3.workspace(tasks: string, name: string, at: string, repaired: boolean): string
+    local workspace = harness.join(at, "workspace")
+    harness.copyTree(harness.join(tasks, name, "project"), workspace)
+    harness.write(harness.join(workspace, "nupp.lua"), MANIFEST)
+    if repaired then
+        harness.copyTree(harness.join(tasks, name, "fix"), workspace)
+    end
+
+    return workspace
+end
+
+-- Runs `program` in folder `at`, and answers what went wrong, if anything did.
+local function problemOf(nupp: string, at: string, program: string): string?
+    local done = harness.run({nupp, "run", program}, at, nil, CHECK_SECONDS)
+    if done.timedOut then
+        return program .. " didn't end"
+    elseif done.returncode ~= 0 then
+        return program .. ": " .. (done.stderr:match("^%s*(.-)%s*$") or ""):sub(1, 400)
+    end
+
+    return nil
+end
+
+-- Copies `workspace` to a folder in `at` with task `name`'s own `main.nupp` and
+-- manifest put back, and its check added. A changed caller then proves nothing.
+local function graded(tasks: string, name: string, workspace: string, at: string): string
+    local folder = harness.join(at, "graded")
+    harness.remove(folder)
+    harness.copyTree(workspace, folder)
+    harness.write(harness.join(folder, "nupp.lua"), MANIFEST)
+    harness.write(harness.join(folder, "main.nupp"), harness.read(harness.join(tasks, name, "project", "main.nupp")))
+    harness.write(harness.join(folder, "check.nupp"), harness.read(harness.join(tasks, name, "check.nupp")))
+
+    return folder
+end
+
+--- Whether the program in `workspace` does what task `name` asks.
+function tier3.grade(nupp: string, tasks: string, name: string, workspace: string, at: string): tier3.Grade
+    local folder = graded(tasks, name, workspace, at)
+    local problem = problemOf(nupp, folder, "main.nupp") or problemOf(nupp, folder, "check.nupp")
+
+    return {passed = problem == nil, problem = problem}
+end
+
+--- What is wrong with task `name` itself, or nil: its program and its check must
+--- both fail as it stands, and both pass once it is repaired.
+--- @raises string when the task cannot be copied or its programs started
+function tier3.verify(nupp: string, tasks: string, name: string): string?
+    local at = harness.temporaryDirectory("nupp-eval-t3-" .. name .. "-")
+    local ok, problem = pcall(function(): string?
+        local broken = tier3.workspace(tasks, name, harness.join(at, "broken"), false)
+        local folder = graded(tasks, name, broken, at)
+        if problemOf(nupp, folder, "main.nupp") == nil then
+            return "its program shows no bug"
+        elseif problemOf(nupp, folder, "check.nupp") == nil then
+            return "its check passes with the bug in place"
+        end
+        local repaired = tier3.workspace(tasks, name, harness.join(at, "repaired"), true)
+        local grade = tier3.grade(nupp, tasks, name, repaired, at)
+        if not grade.passed then
+            return "its own repair fails: " .. tostring(grade.problem)
+        end
+
+        return nil
+    end)
+    harness.remove(at)
+    if not ok then
+        error(problem, 0)
+    end
+
+    return problem
+end
+
+-- What starts an agent under `condition`: the servers it may use, and what it
+-- may spend.
+local function agentOptions(options: tier3.Options, condition: tier3.Condition, workspace: string): {string}
+    local servers: {[string]: any} = {}
+    if condition == "debugger" then
+        servers.nupp = {command = harness.join(workspace, "..", "bin", "nupp"), args = {"mcp", "--root", workspace}}
+    end
+
+    return {
+        "--max-budget-usd",
+        ("%.2f"):format(options.budget),
+        "--strict-mcp-config",
+        "--mcp-config",
+        json.encodevalue({mcpServers = json.asobject(servers)}),
+        -- The option above takes every word up to the next option.
+        "--"
+    }
+end
+
+--- Runs an agent on task `name` under `condition`. `attempt` tells apart runs of
+--- the same task.
+--- @raises string when the task cannot be posed or the agent does not start
+function tier3.evaluate(options: tier3.Options, name: string, condition: tier3.Condition, attempt: integer): any
+    local label = name .. "-" .. condition .. "-" .. tostring(attempt)
+    local at = harness.temporaryDirectory("nupp-eval-t3-" .. label .. "-")
+    local ok, record = pcall(function(): any
+        local workspace = tier3.workspace(options.tasks, name, at, false)
+        local bin = harness.join(at, "bin")
+        harness.shim(bin, options.nupp, condition == "plain" and NO_DEBUGGER or nil)
+        local transcript = harness.join(options.out, label .. "-transcript.jsonl")
+        local agent = harness.runAgent(
+            workspace,
+            PROMPT:format(harness.read(harness.join(options.tasks, name, "report.txt"))),
+            transcript,
+            options.model,
+            bin,
+            nil,
+            options.timeout,
+            agentOptions(options, condition, workspace)
+        )
+        local sources: {[string]: string} = {}
+        for file, kind in os.list(harness.join(options.tasks, name, "project")) do
+            local path = harness.join(workspace, file)
+            if kind == "file" and os.exists(path) then
+                local now = harness.read(path)
+                if now ~= harness.read(harness.join(options.tasks, name, "project", file)) then
+                    sources[file] = now
+                end
+            end
+        end
+        local answer = {
+            task = {tier = 3, name = name, condition = condition, attempt = attempt, budgetUsd = options.budget},
+            agent = harness.agentRecord(agent.result, agent.events, options.model),
+            grade = tier3.grade(options.nupp, options.tasks, name, workspace, at),
+            -- Each file the agent changed, as it left it.
+            changed = json.asobject(sources),
+            transcript = transcript,
+            workspace = options.keep and workspace or json.NULL
+        }
+        harness.writeJson(harness.join(options.out, label .. "-run.json"), answer)
+
+        return answer
+    end)
+    if not options.keep then
+        harness.remove(at)
+    end
+    if not ok then
+        error(record, 0)
+    end
+
+    return record
+end
+
+const SERVER_TOOL = "^mcp__nupp__(.+)$"
+
+-- One condition's runs.
+local function summary(records: {any}): any
+    local costs: {number}, turns: {number}, tools: {number} = {}, {}, {}
+    for _, record in ipairs(records) do
+        local agent = record.agent
+        if type(agent.costUsd) == "number" then
+            costs[#costs + 1] = agent.costUsd
+        end
+        if type(agent.turns) == "number" then
+            turns[#turns + 1] = agent.turns
+        end
+        tools[#tools + 1] = agent.toolCallTotal
+    end
+
+    return {
+        overall = sweep.rate(records),
+        cost = sweep.spread(costs),
+        turns = sweep.spread(turns),
+        toolCalls = sweep.spread(tools)
+    }
+end
+
+--- What `records` come to: each condition, each task under each, and what each
+--- operation of the server was used for.
+function tier3.summarize(records: {any}): any
+    local conditions: {[string]: {any}} = {debugger = {}, plain = {}}
+    local tasks: {[string]: {[string]: {any}}} = {}
+    local operations: {[string]: any} = {}
+    for _, record in ipairs(records) do
+        local condition, name = record.task.condition as string, record.task.name as string
+        local all = conditions[condition] as {any}
+        all[#all + 1] = record
+        local task: {[string]: {any}} = tasks[name] or {debugger = {}, plain = {}}
+        tasks[name] = task
+        local its = task[condition] as {any}
+        its[#its + 1] = record
+        for tool, count in pairs(record.agent.toolCalls) do
+            local operation = tostring(tool):match(SERVER_TOOL)
+            if operation ~= nil then
+                local used = operations[operation] or {calls = 0, runs = 0, passed = 0}
+                operations[operation] = used
+                used.calls = used.calls + count
+                used.runs = used.runs + 1
+                used.passed = used.passed + (record.grade.passed and 1 or 0)
+            end
+        end
+    end
+    local perTask: {[string]: any} = {}
+    for name, task in pairs(tasks) do
+        perTask[name] = {debugger = summary(task.debugger or {}), plain = summary(task.plain or {})}
+    end
+
+    return {
+        debugger = summary(conditions.debugger or {}),
+        plain = summary(conditions.plain or {}),
+        tasks = json.asobject(perTask),
+        operations = json.asobject(operations)
+    }
+end
+
+export = tier3

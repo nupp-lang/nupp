@@ -1,0 +1,138 @@
+--[[
+Finds what last changed a value, by going back over a recording one interval at a time
+(specs/todo/runtime/debugger-history.md). An interval is what ran between two
+snapshots.
+
+A path such as `state.score` depends on a variable and on each object it goes through.
+While nothing stores to any of those, the path leads to the same value, so an interval
+that wrote none of them is skipped. Every other interval is replayed, and the replay
+says what changed. An object counted as written may not have changed: a mark covers its
+neighbors, and memory a C function has the address of counts as written every time. So
+a write is only ever a reason to replay an interval, never an answer.
+]]
+module nupp.tools.debug.changes
+
+-- What `nupp.runtime.provider.snapshotwrites` answers: a word that is not zero when the
+-- capture was a full one, then each object's identity, its address and its serial.
+const WORD_BYTES = 8
+const IDENTITY_BYTES = 16
+const NOTHING_LEFT_OUT = ("\0"):rep(WORD_BYTES)
+
+--- One thing a path goes through: a variable of a call, by the call's number in the
+--- recording, or an object, by its identity as `snapshotwrites` writes one.
+export type Dependency = {
+    name: string,
+    call: integer?,
+    object: string?
+}
+
+--- What an interval wrote: the objects, as `snapshotwrites.take` answered them, and
+--- the calls that ran, whose variables may have changed.
+export type Writes = {
+    objects: string,
+    calls: {[integer]: boolean}
+}
+
+--- The store that changed the value: what `+N` in a moment counts, where it was, and
+--- the value before and after as text.
+export type Change = {
+    event: integer,
+    instructions: integer,
+    path: string,
+    line: integer,
+    before: string,
+    after: string,
+    dependency: string
+}
+
+--- What a replay of one interval found. Without a change, `dependencies` are the ones
+--- at the interval's start. `blocked` says why it couldn't be replayed.
+export type Replayed = {
+    change: Change?,
+    dependencies: {Dependency}?,
+    blocked: string?
+}
+
+--- A recording seen by one question. Intervals are numbered from `oldest` to `newest`,
+--- and `newest` ends at the moment asked about.
+export type Recording = {
+    oldest: integer,
+    newest: integer,
+
+    --- What the interval wrote, or nil when no capture ended it.
+    writes: function(interval: integer): Writes?,
+
+    replay: function(interval: integer): Replayed
+}
+
+--- How a search ended. `interval` is the one that has the change, or the one to go on
+--- from: `start` means the recording has nothing older.
+export type Outcome = {
+    kind: "changed" | "start" | "blocked" | "time",
+    interval: integer,
+    replayed: integer,
+    change: Change?,
+    blocked: string?
+}
+
+--- Whether `objects`, a text `snapshotwrites.take` answered, names `identity`.
+export function names(objects: string, identity: string): boolean
+    local at = objects:find(identity, WORD_BYTES + 1, true)
+    while at ~= nil do
+        -- The bytes can also be found across two identities.
+        if (at - WORD_BYTES - 1) % IDENTITY_BYTES == 0 then
+            return true
+        end
+        at = objects:find(identity, at + 1, true)
+    end
+
+    return false
+end
+
+--- Whether an interval that wrote `writes` may have changed what `dependencies` lead
+--- to. What isn't known counts as a change.
+export function touched(writes: Writes?, dependencies: {Dependency}): boolean
+    if writes == nil then
+        return true
+    end
+    local objects = writes.objects
+    if #objects % IDENTITY_BYTES ~= WORD_BYTES or objects:sub(1, WORD_BYTES) ~= NOTHING_LEFT_OUT then
+        return true
+    end
+    for _, dependency in ipairs(dependencies) do
+        local call, object = dependency.call, dependency.object
+        if call == nil and object == nil then
+            return true
+        elseif call ~= nil and writes.calls[call] then
+            return true
+        elseif object ~= nil and (#object ~= IDENTITY_BYTES or names(objects, object)) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Searches back from the end of `recording`, where the value depends on
+--- `dependencies`. `expired` is asked before each replay whether the time is up.
+export function search(recording: Recording, dependencies: {Dependency}, expired: function(): boolean): Outcome
+    local current = dependencies
+    local replayed: integer = 0
+    for interval = recording.newest, recording.oldest, -1 do
+        if touched(recording.writes(interval), current) then
+            if expired() then
+                return {kind = "time", interval = interval, replayed = replayed}
+            end
+            local found = recording.replay(interval)
+            replayed = replayed + 1
+            if found.blocked ~= nil then
+                return {kind = "blocked", interval = interval, replayed = replayed, blocked = found.blocked}
+            elseif found.change ~= nil then
+                return {kind = "changed", interval = interval, replayed = replayed, change = found.change}
+            end
+            current = assert(found.dependencies, "a replay without a change says what the value depended on")
+        end
+    end
+
+    return {kind = "start", interval = recording.oldest, replayed = replayed}
+end

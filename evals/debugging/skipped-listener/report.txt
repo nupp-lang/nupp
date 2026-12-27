@@ -1,0 +1,2 @@
+`nupp run main.nupp` opens and closes some screens and then saves. The save fails,
+and it is not the screen that was closed last that is wrong.

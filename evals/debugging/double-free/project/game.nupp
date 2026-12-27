@@ -1,0 +1,77 @@
+-- One lane: rocks fall toward the ship, and the ship's shots climb to meet them.
+module game
+
+const pools = require("pool")
+
+const LANE = 100.0
+const REACH = 1.5
+
+export record Game
+    pool: pools.Pool
+    frame: integer
+    score: integer
+    wave: integer
+    -- The slot the wave's banner is in while it shows.
+    banner: integer?
+
+    function step(self): nil
+        self.frame = self.frame + 1
+        if self.frame % 12 == 0 then
+            self.pool:spawn("shot", 0.0, 1.75, 50)
+        end
+        if self.frame % 17 == 0 then
+            self.pool:spawn("rock", LANE, -0.5 - self.frame // 17 * 3 % 7 * 0.25, 400)
+        end
+        if self.frame % 150 == 0 then
+            self.wave = self.wave + 1
+            self.banner = self.pool:spawn("banner", LANE / 2.0, 0.0, 90)
+        end
+        self:move()
+        self:collide()
+        self:showBanner()
+    end
+
+    function move(self): nil
+        for slot, thing in ipairs(self.pool.things) do
+            if thing.alive then
+                thing.x = thing.x + thing.speed
+                thing.life = thing.life - 1
+                if thing.life <= 0 or thing.x < 0.0 then
+                    self.pool:release(slot)
+                end
+            end
+        end
+    end
+
+    function collide(self): nil
+        for shotSlot, shot in ipairs(self.pool.things) do
+            if shot.alive and shot.kind == "shot" then
+                for rockSlot, rock in ipairs(self.pool.things) do
+                    if rock.alive and rock.kind == "rock" and math.abs(rock.x - shot.x) < REACH then
+                        self.pool:release(rockSlot)
+                        self.pool:release(shotSlot)
+                        self.score = self.score + 1
+                    end
+                end
+            end
+        end
+    end
+
+    function showBanner(self): nil
+        local slot = self.banner
+        if slot == nil then
+            return
+        end
+        local thing = self.pool.things[slot]
+        if not thing.alive then
+            self.banner = nil
+
+            return
+        end
+        assert(thing.kind == "banner", "wave " .. tostring(self.wave) .. "'s banner is a " .. thing.kind)
+    end
+end
+
+export function start(): Game
+    return Game(pool = pools.create(24), frame = 0, score = 0, wave = 0, banner = nil)
+end

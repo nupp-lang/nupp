@@ -109,17 +109,16 @@ passed as an ordinary managed value from a runtime convention to a type rule.
 
 Every store of a field into a collected object runs one barrier. It marks the
 card the field lies in, in a side table each chunk maps beside its slots: one
-byte per card, written unconditionally, with no load or test first. The
-header's `flags` byte has no free bit, so no mark lives in the header.
+byte per card, written with no load or test first. The header's `flags` byte has no free bit, so no mark lives in the header.
 
 A chunk keeps two card tables. The collector's table records old objects that
 may hold young references and replaces the per-object remembered list and the
 card bits of large old tables. The snapshot table records objects changed since
 the last accepted capture. A minor collection clears the first and a capture
-clears the second, so neither can lose the other's marks. While history and the
-start-up base are both off, a chunk's snapshot table pointer names one shared
-discard page, so the store stays unconditional. Measure that against a test of
-the history flag before keeping it.
+clears the second, so neither can lose the other's marks. Only code compiled
+for recording or rewind writes the snapshot table, and other code carries no
+store and no test for it, as
+[snapshot cards](../../../todo/runtime/snapshot-cards.md#when-stores-mark) says.
 
 Card size is a measured parameter that starts at 512 bytes. A delta capture
 copies every live object on a dirty snapshot card.

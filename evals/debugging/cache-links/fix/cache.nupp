@@ -1,0 +1,82 @@
+-- A cache that holds a fixed number of values and drops the one used longest ago.
+-- Entries are a list from the newest to the oldest.
+module cache
+
+export record Entry
+    key: string
+    value: string
+    newer: Entry?
+    older: Entry?
+end
+
+export record Cache
+    room: integer
+    size: integer
+    entries: {[string]: Entry}
+    newest: Entry?
+    oldest: Entry?
+
+    function unlink(self, entry: Entry): nil
+        local newer, older = entry.newer, entry.older
+        if newer ~= nil then
+            newer.older = older
+        else
+            self.newest = older
+        end
+        if older ~= nil then
+            older.newer = newer
+        else
+            self.oldest = newer
+        end
+        entry.newer, entry.older = nil, nil
+    end
+
+    function lead(self, entry: Entry): nil
+        local before = self.newest
+        entry.older = before
+        if before ~= nil then
+            before.newer = entry
+        else
+            self.oldest = entry
+        end
+        self.newest = entry
+    end
+
+    function get(self, key: string): string?
+        local entry = self.entries[key]
+        if entry == nil then
+            return nil
+        end
+        if entry ~= self.newest then
+            self:unlink(entry)
+            self:lead(entry)
+        end
+
+        return entry.value
+    end
+
+    function put(self, key: string, value: string): nil
+        local known = self.entries[key]
+        if known ~= nil then
+            known.value = value
+            self:get(key)
+
+            return
+        end
+        if self.size == self.room then
+            local dropped = self.oldest as Entry
+            assert(self.entries[dropped.key] == dropped, "the oldest entry, " .. dropped.key .. ", is not in the cache")
+            self:unlink(dropped)
+            self.entries[dropped.key] = nil
+            self.size = self.size - 1
+        end
+        local entry = Entry(key = key, value = value, newer = nil, older = nil)
+        self.entries[key] = entry
+        self:lead(entry)
+        self.size = self.size + 1
+    end
+end
+
+export function create(room: integer): Cache
+    return Cache(room = room, size = 0, entries = {}, newest = nil, oldest = nil)
+end

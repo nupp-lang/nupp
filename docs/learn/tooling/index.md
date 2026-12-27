@@ -27,6 +27,8 @@ Every command takes `-h`, and `nupp help <command>` prints the same reference.
 | `fmt` | Format; fixed style | [fmt.md](formatter.md) |
 | `doc` | Generate API documentation from source | [doc.md](documentation.md) |
 | `lsp` | Language server, and CLI equivalents | [lsp.md](language-server.md) |
+| `debug` | Run a program and look at why it failed | [debugger.md](debugger.md) |
+| `mcp` | Serve the debugger and compiler to an agent | [debugger.md](debugger.md) |
 | `explain` | Describe a diagnostic code | [diagnostics.md](../../reference/diagnostics.md) |
 | `lints` | List the lints and their levels | [lints.md](../../reference/lints.md) |
 | `import-c` | Turn a C header into declarations | [c-interop.md](../runtime/c-interop/index.md) |
