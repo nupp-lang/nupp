@@ -137,21 +137,23 @@ end
 --- when it is known, and `idOf` the id the graph uses for the function with a program
 --- owner id, or nil for one it can't name. The entry is what its own body allows:
 --- `place` decides which objects it takes and gives. `bound` gives the kinds of the
---- type parameters of a generic's version, by name.
+--- type parameters of a generic's version, by name, and `generic` is that generic's
+--- checked owner, where `owner` is the version.
 export function facts(
     g: any,
     owner: any,
     signature: any,
     callee: function(any): any,
     idOf: function(integer): integer?,
-    bound: {[string]: string}?
+    bound: {[string]: string}?,
+    generic: any
 ): Facts
     local held = bound ~= nil and checkedkinds.under(g, bound) or checkedkinds.of(g)
     local classes = coretyping.classes(g, owner, callee, held)
     local wraps = checkedkinds.wrapsOf(g)
     if bound ~= nil then
         -- What the ordinary body does boxed wraps, and its version answers the same.
-        local ordinary = coretyping.classes(g, owner, callee, checkedkinds.of(g))
+        local ordinary = coretyping.classes(g, generic, callee, checkedkinds.of(g))
         for value, class in pairs(classes) do
             if class == "i" and ordinary[value] ~= "i" then
                 wraps[value] = true

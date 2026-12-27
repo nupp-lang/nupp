@@ -415,7 +415,8 @@ local function typed(state: any, unit: any, owners: {any}, sources: {any}, symbo
             function(owner: integer): integer?
                 return locals[owner]
             end,
-            version ~= nil and version.bound or nil
+            version ~= nil and version.bound or nil,
+            owners[at]
         )
     end
 

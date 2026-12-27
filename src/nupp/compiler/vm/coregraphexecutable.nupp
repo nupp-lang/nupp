@@ -1660,7 +1660,8 @@ local function typingsOf(normalized: any, compiled: any, apart: boolean?): {Typi
             function(owner: integer): integer?
                 return (apart ~= true or owners[owner + 1].scope == owners[at].scope) and owner or nil
             end,
-            version ~= nil and version.bound or nil
+            version ~= nil and version.bound or nil,
+            owners[at]
         )
     end
 

@@ -1046,13 +1046,16 @@ end
 function M.linkingRefusesAVersionItsModuleNoLongerOffers()
     withTyped(function()
         local built = corepiece.compile(checkedProgram(genericSources()))
-        -- Capturing a local makes the generic one no version is made of.
+        -- Making a closure leaves the generic with no versions.
         local changed = corepiece.compile(
             checkedProgram(
                 genericSources(
                     (
-                        GENERIC_SUMS:gsub("export function total", "local calls = 0\n%0", 1)
-                            :gsub("local sum = start", "calls = calls + 1\n    %0", 1)
+                        GENERIC_SUMS:gsub(
+                            "local sum = start",
+                            "local function first(): T\n        return start\n    end\n    local sum = first()",
+                            1
+                        )
                     )
                 )
             )
