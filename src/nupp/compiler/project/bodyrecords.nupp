@@ -185,7 +185,10 @@ export function new(
                 return false
             end
 
-            return fingerprint("bundledModule", key) == "bundled" and fingerprint("projectModulePath", key) == unknown
+            -- In this order: a module of the project's own is never looked for in the
+            -- compiler's library, and looking would load what is there.
+
+            return fingerprint("projectModulePath", key) == unknown and fingerprint("bundledModule", key) == "bundled"
         end
 
         -- What a module looks like to a reader of all of it, by module.
