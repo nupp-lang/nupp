@@ -1278,7 +1278,7 @@ local function rejected(root: string, library: string): string
     local graph: any = require("nupp.compiler.vm.graph")
     local queue: {string} = {library}
     local queued: {[string]: boolean} = {[library] = true}
-    local at = 1
+    local at: integer = 1
     while queue[at] ~= nil do
         local module = queue[at]
         at += 1
@@ -1301,7 +1301,7 @@ local function rejected(root: string, library: string): string
         end
         for _, name in ipairs(needed) do
             local found = librarypath(root, name)
-            local host = found == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/") and not portable(root, found)
+            local host = found == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/") and not portable(root, found as string)
             if host or found == nil and (name == backend or unansweredhost(name)) then
                 return ("%s needs %s, which the core does not answer"):format(declared, name)
             elseif found ~= nil and not queued[found] then
