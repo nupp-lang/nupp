@@ -102,6 +102,10 @@ conformance.case(
     INTERPRETER
 )
 
+-- Pending on the checker alone, which has no number type meet an `Add` bound yet.
+-- Generics bounded by `number` have a typed body for each kind (genericversionstest).
+-- Each call here runs once, so it has to be in a loop to run one
+-- (nupp.compiler.vm.genericversions).
 conformance.case(
     "typed-bytecode#generic-instantiations",
     "a generic compiles once per instantiation",
