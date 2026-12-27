@@ -705,7 +705,7 @@ class EditState:
             self.root / "nupp.lua": manifest,
         }
         for name, path in self.probe_paths().items():
-            wanted[path] = "module %s\n\nexport const value = 1\n" % (self.edits["probeModule"] + ("" if name == "first" else "moved")) if probe == name else None
+            wanted[path] = "export const value = 1\n" if probe == name else None
         changed = []
         for path, text in wanted.items():
             now = path.read_text() if path.exists() else None
