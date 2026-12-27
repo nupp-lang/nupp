@@ -180,7 +180,7 @@ materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
 gentest loopclosuretest loweringinvarianttest neutralpolicytest optimizetest
 passpermutationtest runtimereflectiontest spanloweringtest switchplantest tableintrinsictest
-tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest interfacehashtest interfaceimagetest plaincodectest
+tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest unitsbarenametest interfacehashtest interfaceimagetest plaincodectest
 parallelcheckprotocoltest annotationtest elseiftest lexertest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
@@ -274,6 +274,11 @@ scopes.handlerordertest = "integration"
 scopes.partitionworkloadtest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
+scopes.snapshotdraintest = "integration"
+scopes.snapshotsizetest = "integration"
+scopes.snapshotbasetest = "integration"
+scopes.snapshotclitest = "integration"
+scopes.compactsavetest = "integration"
 scopes.snapshotstoragetest = "integration"
 scopes.checkpointencodertest = "integration"
 scopes.unsignedtexttest = "integration"

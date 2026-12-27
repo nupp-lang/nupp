@@ -142,6 +142,8 @@ conformance.case(
     "a suspended typed frame goes in a snapshot beside a record and globals of its chunk",
     function(): nil
         -- The chunk is one `load` runs, so its functions hold its environment.
+        -- One record is held as an `any`, which makes it a table, and the other is an
+        -- object typed code builds on the heap.
         local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
         test.eq(
             conformance.runCode(
@@ -152,10 +154,11 @@ local record Point
     x: integer
 end
 local co = coroutine.create(function(): integer
-    local point = Point(x = 5)
+    local point: any, own = Point(x = 5), Point(x = 2)
     local answer = body(7) as integer
     assert(point is Point, "the record keeps its type")
-    return math.max(answer + point.x, Point(x = 1).x)
+    assert(own.x == 2, "and the one typed code builds its number")
+    return math.max(answer + (point.x as integer), Point(x = 1).x)
 end)
 local ok, sent = coroutine.resume(co)
 assert(ok and sent == 7 and coroutine.status(co) == "suspended")
@@ -166,6 +169,53 @@ return answer as int64
 ]]
             ),
             12
+        )
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "records of numbers, strings and both keep their fields through a snapshot",
+    function(): nil
+        local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const snapshots = require("nupp.vm.snapshot")
+local record Place
+    x: number
+    y: number
+end
+local record Name
+    text: string
+end
+local record Actor
+    name: Name
+    at: Place
+    health: integer
+end
+local co = coroutine.create(function(): string
+    local actor = Actor(name = Name(text = "ada"), at = Place(x = 0.5, y = -0.0), health = -3)
+    local also = actor
+    local answer = body(7) as integer
+    also.health = also.health + answer
+    return ("%s %g %g %d"):format(actor.name.text, actor.at.x, 1.0 / actor.at.y, actor.health)
+end)
+local ok, sent = coroutine.resume(co)
+assert(ok and sent == 7 and coroutine.status(co) == "suspended")
+local bytes = snapshots.saveThread(co)
+local first, second = snapshots.loadThread(bytes), snapshots.loadThread(bytes)
+local expected = "ada 0.5 -inf 4"
+for _, thread in ipairs({first, second, co}) do
+    local resumed, answer = coroutine.resume(thread)
+    assert(resumed, answer)
+    assert(answer == expected, answer)
+end
+return 1
+]]
+            ),
+            1
         )
     end
 )

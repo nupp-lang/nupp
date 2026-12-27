@@ -67,8 +67,8 @@ export const policy = snapshot.policy<Channel, ChannelState>({
         return ChannelState(name = value.name, volume = value.volume)
     end,
     prepare = function(state: ChannelState, context: snapshot.RestoreContext): Channel
-        assert(context.mode == "resume" or context.mode == "fork", "a restore resumes or forks")
-        events[#events + 1] = "prepare:" .. state.name .. "@" .. context.path
+        assert(state.name ~= "session" or context.mode == "resume", "a session cannot be forked")
+        events[#events + 1] = (context.mode == "fork" and "fork:" or "prepare:") .. state.name .. "@" .. context.path
         return Channel(name = state.name, volume = state.volume, open = true)
     end,
     discard = function(value: Channel): nil

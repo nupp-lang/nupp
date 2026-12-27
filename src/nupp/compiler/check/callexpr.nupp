@@ -2352,6 +2352,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 (node as any).compilerFeatureEffect = surface.effect
             end
             local originalExprs = callArgs and F.Args.is(c.view, callArgs) and F.Args.exprs(c.view, callArgs) or nil
+            if surface and surface.registersDurable and originalExprs then
+                c.durableTypes.registered(node, originalExprs)
+            end
             local rotated = surface ~= nil and surface.rotate == true and originalExprs ~= nil and #originalExprs > 0
             if rotated and surface and originalExprs then
                 local callableArgument = originalExprs[#originalExprs]

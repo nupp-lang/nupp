@@ -1,0 +1,246 @@
+--[[
+Saved types held to what the project has recorded of them.
+
+A type is saved by version when a `serde.document.storeregistry` registers a key of
+it. Changing its fields leaves the saves already written in the old form, so a
+change needs another version and a `Migration` from the old one. Nothing in one
+build says what the last one saved. A project that keeps a file named `nupp.schemas`
+records it there, one line for each version of each name:
+
+```text
+1 3f0c9d2be41a77e0 settings
+2 9b1e6c80d5f2a413 settings
+```
+
+The middle word is a fingerprint of the type's fields and theirs, by name and type.
+Methods, defaults and a record's own name are no part of it, since none changes
+what is written. The registration must match its line, and a version with none is
+refused with the line to add. A project without the file is not checked.
+
+A name or version that is no literal is not checked either. `serde.Options` can
+write a type otherwise than its fields say, and the fingerprint does not see it.
+See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#record-what-is-saved).
+]]
+module nupp.compiler.check.durabletypes
+
+local T = require("nupp.compiler.types")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local hash = require("nupp.compiler.hash")
+local lexer = require("nupp.compiler.syntax.lexer")
+local members = require("nupp.compiler.types.members")
+local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+--- The file a project records its saved types in, beside its manifest.
+export const FILE = "nupp.schemas"
+
+const CODE = "NUPP2837"
+const FINGERPRINT_DIGITS = 16
+
+export type Ops = {
+    registered: function(node: any, exprs: {any}),
+    sweep: function()
+}
+
+-- One name's recorded fingerprints, by version.
+local type Versions = {[integer]: string}
+
+-- The file read: its names, and the first line that is none of its form.
+local type Recorded = {
+    names: {[string]: Versions},
+    malformed: integer?
+}
+
+--- The form a type is saved in, as text: equal for two types that are written
+--- alike. A type met inside itself is how far out it is.
+local function written(t: T.Type?, open: {T.Type}): string
+    if t == nil then
+        return "?"
+    end
+    t = T.unwrapOwnership(t)
+    for depth, outer in ipairs(open) do
+        if outer == t then
+            return "^" .. tostring(#open - depth)
+        end
+    end
+    local tag = t.tag
+    if tag == "const" then
+        return written((t as any).inner, open)
+    elseif tag == "array" then
+        return "[" .. written((t as T.Array).elem, open) .. "]"
+    elseif tag == "map" then
+        return "{" .. written((t as T.Map).key, open) .. ":" .. written((t as T.Map).value, open) .. "}"
+    elseif tag == "tuple" then
+        local parts: {string} = {}
+        for index, element in ipairs((t as T.Tuple).elems) do
+            parts[index] = written(element, open)
+        end
+        return "(" .. table.concat(parts, ",") .. ")"
+    elseif tag == "union" then
+        local parts: {string} = {}
+        for index, member in ipairs((t as any).members or {}) do
+            parts[index] = written(member, open)
+        end
+        table.sort(parts)
+        return "<" .. table.concat(parts, "|") .. ">"
+    elseif tag == "shape"
+        or tag == "nominal" and ((t as T.Nominal).declKind == "record" or (t as T.Nominal).declKind == "struct")
+    then
+        open[#open + 1] = t
+        local parts: {string} = {}
+        for _, entry in ipairs(members.view(t).ordered) do
+            -- A function is no saved value, so one here is a method.
+            local kind = entry.readType and T.unwrapOwnership(entry.readType).tag or nil
+            if kind ~= "func" and kind ~= "intersection" and kind ~= "typeobject" then
+                parts[#parts + 1] = entry.name .. "=" .. written(entry.readType, open)
+            end
+        end
+        open[#open] = nil
+        table.sort(parts)
+        return "{" .. table.concat(parts, ";") .. "}"
+    end
+
+    return T.tostring(t)
+end
+
+--- The fingerprint of what a value of `t` is saved as.
+export function fingerprint(t: T.Type): string
+    return hash.sha256(written(t, {})):sub(1, FINGERPRINT_DIGITS)
+end
+
+--- Reads the file's text. A blank line and one that starts with `#` say nothing.
+export function parse(text: string): Recorded
+    local names: {[string]: Versions} = {}
+    local malformed: integer? = nil
+    local number: integer = 0
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        number += 1
+        line = line:gsub("%s+$", "")
+        local version, digits, name = line:match("^(%d+)%s+(%x+)%s+(.+)$")
+        if version ~= nil and digits ~= nil and name ~= nil then
+            local versions = names[name] or {}
+            versions[math.tointeger(tonumber(version)) or 0] = digits:lower()
+            names[name] = versions
+        elseif line ~= "" and line:sub(1, 1) ~= "#" then
+            malformed = malformed or number
+        end
+    end
+
+    return {names = names, malformed = malformed}
+end
+
+--- Installs the check on a checking run.
+---
+--- @param c the run's state
+export function install(c: state.Checker): Ops
+    local ops = {}
+    local calls: {{
+        node: any,
+        exprs: {any}
+    }} = {}
+
+    local function recorded(): Recorded?
+        local env = c.env
+        if env == nil then
+            return nil
+        end
+        local fs = env.compilerServices and env.compilerServices.fs or nil
+        local path = (env.rootDir or ".") .. "/" .. FILE
+        local text: string? = nil
+        if env.externalFile then
+            text = env.externalFile(env, fs and fs.canonical(fs.absolute(path)) or path)
+        elseif fs and fs.readFile then
+            text = fs.readFile(path)
+        end
+
+        return text ~= nil and parse(text) or nil
+    end
+
+    local function literalString(expr: any): string?
+        local token = expr and F.StringLit.is(c.view, expr) and syntaxview.field(c.view, expr, "token") or nil
+
+        return token and lexer.literalstring(token.text) or nil
+    end
+
+    local function literalVersion(expr: any): integer?
+        local token = expr and F.NumberLit.is(c.view, expr) and F.NumberLit.token(c.view, expr) or nil
+
+        return token and math.tointeger(tonumber(token.text)) or nil
+    end
+
+    local function check(node: any, exprs: {any}, file: Recorded): nil
+        local name, version = literalString(exprs[1]), literalVersion(exprs[4])
+        local key = exprs[2] and exprs[2].inferredType and T.unwrapOwnership(exprs[2].inferredType) or nil
+        local saved = key and key.tag == "nominal" and (key as T.Nominal).typeArgs
+        local type_ = saved and saved[1] or nil
+        if name == nil or version == nil or type_ == nil then
+            return
+        end
+        if file.malformed ~= nil then
+            c.diag(
+                CODE,
+                exprs[1],
+                ("line %d of %s is not a version, a fingerprint and a name"):format(file.malformed, FILE)
+            )
+            return
+        end
+        local now = fingerprint(type_)
+        local versions = file.names[name] or {}
+        local line = ("%d %s %s"):format(version, now, name)
+        if versions[version] ~= nil and versions[version] ~= now then
+            c.diag(
+                CODE,
+                exprs[1],
+                ("%s changed since version %d of %q was recorded"):format(T.tostring(type_), version, name),
+                nil,
+                {
+                    help = (
+                        "register version %d with a migration, and add `%d %s %s` to %s"
+                    ):format(version + 1, version + 1, now, name, FILE)
+                }
+            )
+            return
+        end
+        local earlier: integer? = nil
+        for known in pairs(versions) do
+            if known < version and (earlier == nil or known > earlier) then
+                earlier = known
+            end
+        end
+        local migration = exprs[5]
+        if earlier ~= nil and (migration == nil or migration.kind == "nilExpr") then
+            c.diag(
+                CODE,
+                exprs[1],
+                ("version %d of %q has no migration from version %d"):format(version, name, earlier),
+                nil,
+                {help = "pass a `serde.document.Migration` that upgrades an older document"}
+            )
+            return
+        end
+        if versions[version] == nil then
+            c.diag(CODE, exprs[1], ("version %d of %q is not recorded"):format(version, name), nil, {
+                help = ("add `%s` to %s"):format(line, FILE)
+            })
+        end
+    end
+
+    function ops.registered(node: any, exprs: {any})
+        calls[#calls + 1] = {node = node, exprs = exprs}
+    end
+
+    function ops.sweep()
+        if #calls == 0 then
+            return
+        end
+        local file = recorded()
+        if file == nil then
+            return
+        end
+        for _, call in ipairs(calls) do
+            check(call.node, call.exprs, file)
+        end
+    end
+
+    return ops
+end

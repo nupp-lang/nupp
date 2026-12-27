@@ -12,12 +12,24 @@ module nupp.runtime.restorepolicies
 
 local reflection = require("nupp.runtime.provider.corereflection")
 local metatable = require("nupp.internal.metatable")
+const operations = require("nupp.runtime.operations")
+
+--- What a restore makes: the captured program again, or another from its image.
+export type Mode = "resume" | "fork"
 
 --- What `prepare` is told: `nupp.snapshot.RestoreContext`.
 export type Context = {
-    mode: "resume" | "fork",
+    mode: Mode,
     path: string
 }
+
+--- A supervised game, as a drained capture asks for it.
+export interface Drainable
+    --- Captures the game once nothing is in flight, or answers no image after
+    --- `milliseconds`. With `interrupt`, network operations still in flight then
+    --- are left out of the image instead.
+    drain: function(borrows self: Drainable, milliseconds: number, interrupt: boolean): (string?, operations.Drained)
+end
 
 --- How a capture saves one resource type and a restore rebuilds it.
 ---

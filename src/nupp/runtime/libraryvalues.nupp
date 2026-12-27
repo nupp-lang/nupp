@@ -545,6 +545,20 @@ export const functions: {[string]: any} = {
             table.insert(t, position as integer, value)
         end
     end,
+    ["table.remove"] = function(t: {any}, position: integer?): any
+        if position == nil then
+            return table.remove(t)
+        end
+
+        return table.remove(t, position)
+    end,
+    ["table.sort"] = function(t: {any}, before: (function(left: any, right: any): boolean)?): nil
+        if before == nil then
+            table.sort(t)
+        else
+            table.sort(t, before)
+        end
+    end,
     -- The standard table extension fills a missing move with the legacy
     -- raw fallback. Keep the core's indexing hooks for calls by value too.
     ["table.move"] = function(source: {any}, first: integer, last: integer, target: integer, destination: {any}?): {any}

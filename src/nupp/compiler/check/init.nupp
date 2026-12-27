@@ -42,6 +42,7 @@ local unused = require("nupp.compiler.check.unused")
 local discard = require("nupp.compiler.check.discard")
 local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
+local durabletypes = require("nupp.compiler.check.durabletypes")
 local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
@@ -1467,8 +1468,12 @@ export function check(
         return declared
     end
 
+    -- A fix that several reports carry stays one fix.
+    local madeFixes: {[any]: diagnosticMod.Fix} = {}
+    local storedFixes: {[diagnosticMod.Fix]: diagnosticMod.StoredFix} = {}
+
     c.keep = function(value: diagnosticMod.Diagnostic): nil
-        c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf)
+        c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf, storedFixes)
     end
 
     c.placeOf = function(value: diagnosticMod.Stored): integer
@@ -1495,6 +1500,7 @@ export function check(
                 lint = lint and S.field(view, lint, "name") or nil,
                 severity = severity,
                 fixes = fixes,
+                made = madeFixes,
                 help = details and details.help or nil,
                 notes = details and details.notes or nil,
                 related = details and details.related or nil,
@@ -2507,6 +2513,7 @@ export function check(
     c.privateExport = privateexport.install(c)
     c.snapshotPolicy = snapshotpolicy.install(c)
     c.snapshotCapture = snapshotcapture.install(c, c.snapshotPolicy)
+    c.durableTypes = durabletypes.install(c)
     c.nativeOnly = nativeonly.install(c)
 
     -- Checking a declaration and publishing what it declares. See
@@ -3794,6 +3801,7 @@ export function check(
         c.privateExport.sweep()
         c.snapshotPolicy.sweep(effectQueries)
         c.snapshotCapture.sweep(result.root)
+        c.durableTypes.sweep()
         c.nativeOnly.sweep(result.root)
         inlinepath.sweep(c)
         c.falseDefault.sweep(result.root)
@@ -3853,7 +3861,7 @@ export function check(
             ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
         end
         c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
-        editions.report(c)
+        editions.report(c, result.root)
         protocolrefusals.report(c)
         result.moduleExports = c.moduleExports
         result.cNamespaceType = c.cNamespaceType()

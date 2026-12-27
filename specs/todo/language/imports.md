@@ -5,33 +5,32 @@ category: Language
 # Imports
 
 A module names what it depends on in `import` statements at its top. An
-import binds the module's last path segment, or the members it lists, and
-nothing renames them, so a name reads the same in every file and plain text
-search finds every use. `require` is deleted. Modules may still import each
-other in a cycle, and top-level code that would read a module in its own
-cycle before that module has initialized is a check error.
+import binds the module's last path segment, or the types it lists in
+braces, always under the declared name, so plain text search for
+`files.read` finds every qualified use. `require` is deleted. Modules may still
+import each other in a cycle, and top-level code that would read a module in
+its own cycle before that module has initialized is a check error.
 
 ```nupp
-module app.render
-
 import io.files
 import geom.shapes
-import Point, origin from geom.shapes
+import geom.shapes.{Mesh, Point}
 
-export function load(path: string): shapes.Mesh, files.FsError?
+export function load(path: string): Mesh, files.FsError?
     local text = files.read(path) or return
-    return shapes.parse(text, origin)
+    return shapes.parse(text, Point(0, 0))
 end
 ```
 
 ## Requirements
 
-- R1. `import a.b` binds `b` to module `a.b`, and `import X, y from a.b`
-  binds `X` and `y` to those members of `a.b`. No import renames what it
-  binds.
-- R2. Imports come before every other statement of a module, name modules
-  by literal paths, and are the module's complete list of static
-  dependencies.
+- R1. `import a.b` binds `b` to module `a.b`, and `import a.b.{X, Y}`
+  binds `X` and `Y` to those types of `a.b`. One type still takes braces, so
+  a path without them always names a module. No import renames what it binds.
+- R2. Imports come before every other statement of a module and name modules
+  by literal paths. Together with the exports that
+  [publish an internal declaration](canonical-names.md), which follow them,
+  they are the module's complete list of static dependencies.
 - R3. A qualified path through an imported module reaches its child
   modules, so `import app` makes `app.files` the module `app.files`. A
   module path that does not start at an imported name is refused.
@@ -45,6 +44,9 @@ end
 - R7. A migration tool rewrites every `require` the checker can resolve
   into an import, renaming the local bindings it replaces, and reports each
   one it cannot rewrite with its reason.
+- R8. Only types go inside the braces: records, structs, interfaces and
+  type aliases a module exports as types. Functions and other values are
+  reached through their module, as in `shapes.parse`.
 
 ## Design
 
@@ -53,8 +55,34 @@ end
 `import io.files` binds `files`, the last segment of the path. The module
 is reached through that one name in every file that imports it, so a
 rename of the module or a search for `files.read` finds every use without
-an LSP. `import Point, origin from geom.shapes` binds the members under
-their own names, for the names a file uses often enough to write bare.
+an LSP. `import geom.shapes.{Mesh, Point}` binds the types under their own
+names, for the ones a file uses often enough to write bare. The path comes
+first in both forms, so searching for `import geom.shapes` finds the files
+that import the module or its types.
+
+The braces always hold at least one name, may span lines, and may end with a
+comma. They are what tells `import geom.shapes.Point`, a module, from
+`import geom.shapes.{Point}`, a type. A module's dependencies can therefore
+be read without looking anything up. The braces bind only the types: a file
+that also calls `shapes.parse` imports `geom.shapes` too.
+
+### Types only
+
+A function called by its bare name hides where it comes from, and a common
+name such as `install` or `new` matches too much to search for. Through its
+module it is `gpu.install`, which finds the calls. So a function, a constant
+or any other value inside the braces is refused, and the diagnostic says to
+import the module and write `gpu.install`.
+
+A record, struct or interface may be listed because it is a type. Its name
+also constructs it, so `Point(0, 0)` works after
+`import geom.shapes.{Point}`. A module that passes on another module's record
+must export it as a type. One that exports it only as a value, with
+`export const Point = other.Point`, exports no type to list.
+
+The import itself never renames. A file can still bind a value to a local
+name that says what it is for, as `const onReady = gpu.install` does.
+[Canonical names](canonical-names.md#local-names) covers those.
 
 There is no `as`. A name that collides is resolved by importing the
 parent and qualifying through it, as a fully qualified name does in Java:
@@ -73,9 +101,9 @@ Importing `app.files` beside `io.files` reports:
 error: `files` is already imported from `io.files`; import `app` and write `app.files`
 ```
 
-A member import that collides with a module import, or two member imports
-of the same name from different modules, is refused the same way, naming
-the module to qualify through.
+A type import that collides with a module import, or two type imports of the
+same name from different modules, is refused the same way, naming the module
+to qualify through. So is a name listed twice.
 
 ### Imports are the dependency list
 
@@ -119,7 +147,7 @@ level may see it before it is initialized. The
 leaves that to fail at run time today. It becomes a check error:
 
 ```nupp:refused
-module a
+-- a.nupp
 import b
 
 export const scale = b.base * 2      -- refused: b is in a's cycle
@@ -144,13 +172,17 @@ The migration tool rewrites each resolved `require`:
 | --- | --- |
 | `const files = require("io.files")` | `import io.files` |
 | `local fs = require("io.files")` | `import io.files`, with `fs` renamed to `files` in the file |
-| `const {origin, originName as label} = require("geom.shapes")` | `import origin, originName from geom.shapes`, with `label` renamed |
+| `const {type Point, type Mesh as Shape} = require("geom.shapes")` | `import geom.shapes.{Mesh, Point}`, with `Shape` renamed to `Mesh` |
+| `const {origin} = require("geom.shapes")` | `import geom.shapes`, with `origin` rewritten to `shapes.origin` |
+| `const {Point} = require("geom.shapes")`, where `Point` is a type | `import geom.shapes.{Point}` |
 | `require("a")` mid-file | An import at the top, and the binding rewritten |
 | A computed `require` | Reported, for a hand rewrite to `compiler.load<T>` |
 
 A rename that would collide with a name already in the file is reported
-rather than made. `src/` has about 4,700 `require` calls, so the tool runs
-over the repository in one pull request, as the
+rather than made. `src/` has about 5,600 `require` calls. They bind about 120
+functions and constants by bare name, which become uses through their module,
+and 51 renamed members. The change is mechanical, so the tool runs over the
+repository in one pull request, as the
 [edition flip](editions-and-migration.md) does.
 
 ### Order and the stage-zero rule
@@ -167,7 +199,7 @@ conformance suite passes on the new interpreter, so the first task waits on
 ```mermaid
 graph TD
   subgraph phase_imports_checker["imports-checker Teach the checker imports"]
-    imports_syntax["imports-syntax Parse and bind imports (R1, R2, R3)"]
+    imports_syntax["imports-syntax Parse and bind imports (R1, R2, R3, R8)"]
     imports_collisions["imports-collisions Refuse colliding imports (R4)"]
     imports_cycles["imports-cycles Refuse cross-cycle reads at top level (R6)"]
   end
@@ -199,10 +231,11 @@ graph TD
 ## Tasks
 
 - [ ] `imports-checker` Teach the checker imports (**PHASE**)
-  - [ ] `imports-syntax` Parse and bind imports (R1, R2, R3)
+  - [ ] `imports-syntax` Parse and bind imports (R1, R2, R3, R8)
     - Depends on spec: `core-interpreter`
     - Door: one-way: `import` becomes a statement and a reserved word in packages outside this repository.
-    - `import a.b` and `import X, y from a.b` bind what the design says,
+    - `import a.b` and `import a.b.{X, Y}` bind what the design says,
+      a function or constant in the braces is refused with a fix,
       an import after another statement is refused, and a dotted path
       through an imported parent resolves to its child module, in
       in-process tests.
