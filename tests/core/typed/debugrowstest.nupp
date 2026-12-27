@@ -24,6 +24,17 @@ const CODE = 5
 const COUNT = 6
 const VALUES = 7
 const INSTRUCTION_BYTES = 16
+-- The rows of a debug block, in words (nupp.compiler.vm.debugsections).
+const FUNCTIONS_AT = 4
+const CLASSES = 3
+const CLASSES_AT = 5
+const FUNCTION_WORDS = 6
+const VARIABLE_WORDS = 7
+const RANGE_WORDS = 5
+const CLASS_WORDS = 4
+const FIELD_WORDS = 3
+const IN_FLOAT = 3
+const REGISTERS = 250
 
 const PROGRAM = [==[
 local record Point
@@ -50,7 +61,18 @@ local function next_(): integer
     return count
 end
 
-export = sum({Point(x = 1.0, y = 2.0, key = "k")}, 2.0) + next_()
+-- A variable that is a constant, then a value.
+local function moves(limit: integer): integer
+    local kept = 1
+    if limit > 3 then
+        kept = limit * 2
+        limit = limit + kept
+    end
+
+    return kept + limit
+end
+
+export = sum({Point(x = 1.0, y = 2.0, key = "k")}, 2.0) + next_() + moves(next_()) - next_()
 ]==]
 
 -- `source` compiled under one name, with rows or without, or nil where it doesn't
@@ -141,6 +163,65 @@ function M.aProgramWithRowsRunsAsItDid(): nil
     test.eq(value, 5)
 end
 
+-- Calls `body` with the offset in `bytes` of each function's row, of each of its
+-- variables' and of each of their ranges', and its place among its siblings from 0.
+local function eachRow(bytes: string, body: function(string, integer, integer): nil): nil
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+    for owner = 0, word(bytes, HEADER + OWNERS * 8) - 1 do
+        local row = block + word(bytes, block + FUNCTIONS_AT * 8) + owner * FUNCTION_WORDS * 8
+        body("function", row, owner)
+        for index = 0, word(bytes, row + 4 * 8) - 1 do
+            local variable = block + word(bytes, row + 5 * 8) + index * VARIABLE_WORDS * 8
+            body("variable", variable, index)
+            for number = 0, word(bytes, variable + 5 * 8) - 1 do
+                body("range", block + word(bytes, variable + 6 * 8) + number * RANGE_WORDS * 8, number)
+            end
+        end
+    end
+end
+
+-- Whether the class rows of `source` mark its field `name`, or nil without one.
+local function marked(source: string, name: string): boolean?
+    local bytes = chunkOf(source, false, true) as string
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+
+    local function text(at: integer): string
+        local start = block + at
+        local count = word(bytes, start)
+
+        return bytes:sub(start + 9, start + 8 + count)
+    end
+
+    for index = 0, word(bytes, block + CLASSES * 8) - 1 do
+        local class = block + word(bytes, block + CLASSES_AT * 8) + index * CLASS_WORDS * 8
+        for number = 0, word(bytes, class + 2 * 8) - 1 do
+            local field = block + word(bytes, class + 3 * 8) + number * FIELD_WORDS * 8
+            if text(word(bytes, field)) == name then
+                return word(bytes, field + 2 * 8) == 1
+            end
+        end
+    end
+
+    return nil
+end
+
+function M.aRedactedFieldIsMarkedWithAndWithoutTheDerive(): nil
+    const RECORD = [==[
+local record Account
+    name: string
+    @debug(redact = true)
+    token: string
+end
+
+export = Account(name = "a", token = "t").name
+]==]
+    test.eq(marked(RECORD, "token"), true)
+    test.eq(marked(RECORD, "name"), false)
+    local derived = "local types = require(\"types\")\n@derive(types.debug)\n" .. RECORD
+    test.eq(marked(derived, "token"), true)
+    test.eq(marked(derived, "name"), false)
+end
+
 -- A program can change the chunks it loads, so rows that don't hold are refused.
 function M.rowsThatDoNotHoldAreRefused(): nil
     local bytes = chunkOf(PROGRAM, false, true) as string
@@ -155,6 +236,44 @@ function M.rowsThatDoNotHoldAreRefused(): nil
         test.eq(changed(block + index * 8, ("\255"):rep(8)), nil, "header word " .. tostring(index))
     end
     test.eq(changed(HEADER + DEBUG * 8, ("\0"):rep(8)), nil, "no block where the descriptor says")
+
+    const FAR = ("\255"):rep(8)
+
+    local function small(value: integer): string
+        return string.char(value & 255, value >> 8 & 255) .. ("\0"):rep(6)
+    end
+
+    local seen: {[string]: integer} = {}
+    eachRow(bytes, function(kind: string, at: integer, number: integer): nil
+        seen[kind] = (seen[kind] or 0) + 1
+        if kind == "function" then
+            for index = 0, 5 do
+                test.eq(changed(at + index * 8, FAR), nil, "function word " .. tostring(index))
+            end
+            test.eq(changed(at + 2 * 8, small(word(bytes, at + 2 * 8) + 1)), nil, "an instruction it doesn't have")
+        elseif kind == "variable" then
+            -- The line it is declared on is no address, so any will load.
+            test.eq(changed(at + 3 * 8, small(7)), 5)
+            for _, index in ipairs({0, 1, 2, 4, 5, 6}) do
+                test.eq(changed(at + index * 8, FAR), nil, "variable word " .. tostring(index))
+            end
+        else
+            local first, place = word(bytes, at), word(bytes, at + 2 * 8)
+            test.eq(changed(at + 8, FAR), nil, "past the function's code")
+            test.eq(changed(at + 8, small(first)), nil, "a range of nothing")
+            test.eq(changed(at + 2 * 8, small(9)), nil, "a place there is none of")
+            if place <= IN_FLOAT then
+                test.eq(changed(at + 3 * 8, small(REGISTERS)), nil, "a slot no frame has")
+            end
+            if number > 0 then
+                -- The range before this one now ends inside it.
+                test.eq(changed(at - RANGE_WORDS * 8 + 8, small(first + 1)), nil, "two ranges at once")
+                seen.overlap = (seen.overlap or 0) + 1
+            end
+        end
+    end)
+    test((seen.range or 0) > 0 and (seen.variable or 0) > 0, "the program has rows of each kind")
+    test((seen.overlap or 0) > 0, "a variable that moves has more than one range")
 end
 
 return M
