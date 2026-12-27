@@ -357,6 +357,31 @@ local function identified(functions: {any}): boolean
     return #functions > 0
 end
 
+-- The record of each function of `code`, in order: those of its semantic catalog, then
+-- one for each version of a generic (nupp.compiler.vm.genericversions), whose parent is
+-- the function it is a version of.
+local function recordsOf(code: any): {any}
+    local records: {any} = {}
+    for index, fn in ipairs(code.functions) do
+        if fn.generic == nil then
+            records[index] = code.semantic.catalog[index]
+        else
+            local generic = code.semantic.catalog[(fn.generic as integer) + 1]
+            records[
+                index
+            ] = {
+                id = fn.owner,
+                kind = "version",
+                parent = generic.id,
+                signature = generic.signature,
+                effect = generic.effect
+            }
+        end
+    end
+
+    return records
+end
+
 -- This writes a trusted checked-source artifact, not a native loader token.
 -- `raises` lists the runtime's literal raises ({id, site, literal}), whose
 -- texts a v8 program carries for the errors they raise. `compiled` is the
@@ -365,7 +390,7 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     revalidate(code)
     assert(#dispatch >= 1 and #dispatch <= 256, "guest dispatch extent")
     local layouts = recordLayouts
-    local records, signatures, calls = code.semantic.catalog, code.semantic.signatures, {}
+    local records, signatures, calls = recordsOf(code), code.semantic.signatures, {}
     for _, fn in ipairs(code.functions) do
         for _, call in ipairs(fn.calls) do
             calls[#calls + 1] = {owner = fn.owner, call = call}
@@ -665,7 +690,7 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         record("Function", (recordOffset + (index - 1) * layouts.Function.size) as integer, {
             id = owner.id,
             parentPlusOne = owner.parent ~= nil and owner.parent + 1 or 0,
-            kind = owner.kind == "module" and 0 or 1,
+            kind = owner.kind == "module" and 0 or owner.kind == "version" and 2 or 1,
             signature = owner.signature,
             effect = owner.effect,
             code = codeOffsets[index],

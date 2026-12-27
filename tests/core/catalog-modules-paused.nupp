@@ -1,0 +1,79 @@
+-- A coroutine saved while it requires a module that has not finished its first
+-- run. The module is loaded again only by a restore that is not refused, and a
+-- `require` after that never runs its body again.
+const hostcalls = require("nupp.runtime.hostcalls")
+const tally = require("nupp.core.catalogmodulestally")
+
+const MODULE_KIND = 7
+const FIRST_FRAME = 10
+
+local function load(): any
+    return require("nupp.core.catalogmodulesparked")
+end
+
+local function body(): any
+    local loaded: any = load()
+
+    return loaded
+end
+
+local function refusal(checkpoint: any): string
+    local restored, problem = pcall(function(): any
+        return hostcalls.snapshotrestorethread(checkpoint)
+    end)
+
+    return restored and "" or tostring(problem)
+end
+
+local original = coroutine.create(body)
+local started, stopped = coroutine.resume(original)
+assert(started and stopped == "parked", tostring(stopped))
+local saved: any = hostcalls.snapshotthreadstate(original)
+local depth = saved[7] as integer
+local paused = saved[FIRST_FRAME + depth - 1]
+local caller = saved[FIRST_FRAME + depth - 2]
+local score = 0
+
+-- The module is still in its first run here.
+assert(paused[0] == MODULE_KIND)
+if refusal(saved):find("already loaded", 1, true) ~= nil then
+    score = score + 1
+end
+
+-- Only a module's own chunk can wait on a `require`.
+paused[3] = body
+if refusal(saved):find("invalid coroutine frame identity", 1, true) ~= nil then
+    score = score + 2
+end
+paused[3] = nil
+local kind = caller[0]
+caller[0] = MODULE_KIND
+if refusal(saved) ~= "" then
+    score = score + 4
+end
+caller[0] = kind
+
+-- An error in either leaves the module unloaded.
+local finished, problem = coroutine.resume(original, "fail")
+if not finished and tostring(problem):find("parked module failed", 1, true) ~= nil then
+    score = score + 8
+end
+finished, problem = coroutine.resume(hostcalls.snapshotrestorethread(saved), "fail")
+if not finished and tostring(problem):find("parked module failed", 1, true) ~= nil then
+    score = score + 16
+end
+
+local copy = hostcalls.snapshotrestorethread(saved)
+local early: any = load()
+if early.answer() == 1 and tally.runs.loads == 1 then
+    score = score + 32
+end
+local ended, value = coroutine.resume(copy)
+if ended and rawequal(value, early) and rawequal(load(), early) and early.answer() == 42 then
+    score = score + 64
+end
+if tally.runs.loads == 1 and refusal(saved):find("already loaded", 1, true) ~= nil then
+    score = score + 128
+end
+
+export const result = score

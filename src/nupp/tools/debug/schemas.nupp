@@ -31,8 +31,9 @@ const VALUE = {
         missing = {
             type = "string",
             enum = {"withheld", "unavailable", "left out"},
-            description = "Why there is no value: it is secret, it has no slot here, or the report had no room."
+            description = "Why there is no value: it is secret, it was not kept, or the report had no room."
         },
+        note = {type = "string", description = "Why a value is unavailable."},
         items = {
             type = "array",
             description = "Its first entries.",

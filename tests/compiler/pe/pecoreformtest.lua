@@ -388,7 +388,7 @@ function M.unsupportedSyntaxIsRefusedByName()
     assert(reasons[2]:find(what .. "3:19", 1, true), reasons[2])
     local inner
     for _, fn in ipairs(core.functions) do
-        if fn.name == "g" then
+        if fn.name == "<function>" then
             inner = fn
         end
     end

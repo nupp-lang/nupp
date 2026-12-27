@@ -175,13 +175,10 @@ return magnitude(-5)
     )
 end)
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "PANIC a broken invariant unwinds with its message",
-    function(): nil
-        conformance.trapsIn(
-            "PANIC",
-            [[
+conformance.case("typed-bytecode#typed-opcodes", "PANIC a broken invariant unwinds with its message", function(): nil
+    conformance.trapsIn(
+        "PANIC",
+        [[
 local function checked(n: int64): int64
     if n < 0 then
         error("negative")
@@ -190,11 +187,9 @@ local function checked(n: int64): int64
 end
 return checked(-1)
 ]],
-            "negative"
-        )
-    end,
-    INTERPRETER
-)
+        "negative"
+    )
+end)
 
 conformance.case("typed-bytecode#typed-opcodes", "ANYCAST.I64 an any a test proved an integer narrows to it", function(): nil
     conformance.lowersTo(

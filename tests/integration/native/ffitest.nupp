@@ -197,7 +197,7 @@ function M.aGuardedCdefStillDeclares(): nil
     )
 end
 
--- `ffi.declare` is the name `ffi.declare` has once `cdef` is a keyword.
+-- `ffi.declare` declares C, since `cdef` is a keyword.
 function M.declareReadsABlockAsCdefDoes(): nil
     const use = "local ffi = require(\"ffi\")\n%s\nlocal n: integer = ffi.C.%s(1)"
     testAssert.eq(

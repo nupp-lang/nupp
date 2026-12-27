@@ -10,6 +10,7 @@ an argument no caller writes.
 
 const diagnosticMod = require("nupp.compiler.diagnostic")
 const diagnosticsMod = require("nupp.compiler.diagnostics")
+const admittedCode = require("nupp.runtime.coderecipe")
 const files = require("nupp.runtime.files")
 const luaload = require("nupp.runtime.luaload")
 
@@ -32,14 +33,41 @@ export record CompileError
     end
 end
 
+-- A unit's code in this program: what starts an instance of it, and what is wrong
+-- with a table of imports.
+local type Installed = {
+    start: function(any): any,
+    refuse: function(any): string?
+}
+
+-- The units this program compiled, by key. A `Unit` holds only its key, so it can be
+-- saved with the program's state, and a save never names code by where it was put.
+local installed: {[string]: Installed} = {}
+
+-- What starts the unit `key` names, once its imports are found to be right. `run`
+-- holds nothing else of the compiler's, so a save made while the source starts does
+-- not either.
+local function starter(key: string, imports: any): function(any): any
+    local code = installed[key]
+    if code == nil then
+        error("cannot run the unit: this program has not compiled its source", 3)
+    end
+    local problem = code.refuse(imports)
+    if problem ~= nil then
+        error("cannot run the unit: " .. problem, 3)
+    end
+
+    return code.start
+end
+
+admittedCode.starters.unit = starter
+
 --- Source that compiled: something to run, any number of times.
 export record Unit<T, I>
     --- The warnings and notes. A unit has no errors.
     diagnostics: Diagnostics
 
-    @private start: function(any): any
-
-    @private refuse: function(any): string?
+    @private key: string
 
     --- Runs the source in a fresh instance and returns its value: an expression's or
     --- a `return`'s, or a module's exports.
@@ -47,14 +75,12 @@ export record Unit<T, I>
     --- What the source raises, this raises.
     ---
     --- @param imports a value for each import the interfaces declare
-    --- @raises string when an import is missing or has another type
+    --- @raises string when an import is missing or has another type, or when this unit
+    ---     came from a save and the program has not compiled its source
     function run(self, imports: I): T
-        local problem = self.refuse(imports)
-        if problem ~= nil then
-            error("cannot run the unit: " .. problem, 2)
-        end
+        local start = starter(self.key, imports)
 
-        return self.start(imports) as T
+        return start(imports) as T
     end
 end
 
@@ -106,11 +132,12 @@ local function compiled<T, I>(
         return nil, failure(made.diagnostics, texts)
     end
 
-    return Unit<T, I>(
-        diagnostics = diagnosticsMod.list(made.diagnostics, texts),
-        start = luaload.unitStarter(made.chunk, name, made.builtins),
-        refuse = made.refuse
-    ), nil
+    local key: string = made.key
+    if installed[key] == nil then
+        installed[key] = {start = luaload.unitStarter(made.chunk, name, made.builtins), refuse = made.refuse}
+    end
+
+    return Unit<T, I>(diagnostics = diagnosticsMod.list(made.diagnostics, texts), key = key), nil
 end
 
 --- Names the types of a unit's imports.

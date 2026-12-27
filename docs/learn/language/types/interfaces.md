@@ -265,8 +265,10 @@ end
 @default
 function Reader.readAll(exclusive self): string
     local parts: {string} = {}
-    while const part = self:read(4096) do
+    local part = self:read(4096)
+    while part ~= nil do
         parts[#parts + 1] = part
+        part = self:read(4096)
     end
     return table.concat(parts)
 end

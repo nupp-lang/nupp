@@ -65,6 +65,11 @@ a helper's result can take the caller's frame or region. The
 [`nogc` spec](../../../todo/compiler/nogc.md) builds this in the bytecode, for
 every kind of allocation.
 
+A record whose type has a restore policy always takes the collected heap, in
+any function and inside any other record. A save finds a policy by the type of
+an object it walks, and words in a frame or a region name no type. `@nogc`
+refuses such a construction with that reason.
+
 Owned storage carries a value the checker proves uniquely owned. Consuming one
 through `takes` and building a value of the same layout reuses its memory, as
 stage A4b of allocation elimination describes.

@@ -1,0 +1,134 @@
+--[[
+What the last check of a project found, on disk.
+
+Each module's record is stored by itself: a check of one file reads the records of what
+that file reaches, and writes the ones that changed. What was found of a module's
+functions is larger than the rest of its record and is wanted only when the module is
+checked again, so each module's is a file of its own.
+]]
+
+const cache = require("nupp.tools.build.cache")
+const fs = require("nupp.compiler.fs")
+const hash = require("nupp.compiler.hash")
+const metatable = require("nupp.internal.metatable")
+const storeMod = require("nupp.compiler.project.store")
+
+--- The state's own shape. The module compiler that wrote a record is added to this
+--- where the file is opened, so each compiler finds its own records; the config is
+--- compared from inside the state, as the build's is.
+const STAMP = "checks/2"
+
+--- A check's saved state.
+export record CheckState
+    --- The last check's state. A module's record is read when it is asked for by name;
+    --- `names` lists them, since going through `modules` finds only those asked for.
+    state: cache.State
+
+    --- The modules with a record, sorted.
+    names: {string}
+
+    --- What the last check of the file at a path under a configuration, by its digest,
+    --- found of its functions.
+    bodiesOf: function(path: string, config: string): string?
+
+    --- Saves `state` with the records of the modules `order` names. Those `unchanged`
+    --- answers for are the ones the last check left. With `carry`, every other record
+    --- of the last check is kept too. Answers whether the records' file was written.
+    save: function(
+        state: cache.State,
+        order: {string},
+        records: {[string]: cache.ModuleRecord},
+        unchanged: {[string]: boolean},
+        carry: boolean
+    ): boolean
+end
+
+local function valid(record: any): boolean
+    return type(record) == "table"
+        and (record.output == nil or type(record.output) == "string")
+        and (record.artifactHash == nil or type(record.artifactHash) == "string")
+end
+
+--- A state without its modules' records.
+local function headOf(state: any): any
+    local head: {[any]: any} = {}
+    for field, value in pairs(state) do
+        if field ~= "modules" then
+            head[field] = value
+        end
+    end
+
+    return head
+end
+
+--- Opens the state kept in `directory` by the module compiler `compiler` names.
+export function open(directory: string, compiler: string): CheckState
+    local file = storeMod.openTable(fs.join(directory, "checks.buf"), STAMP .. "\0" .. compiler)
+    local head = file.head
+    local state = cache.adoptState(type(head) == "table" and headOf(head) or nil)
+    local names = file.names()
+    if type(head) ~= "table" or state.version ~= head.version then
+        names = {}
+    end
+    if #names > 0 then
+        state.modules = metatable.set({}, {
+            __index = function(_: any, name: any): any
+                local record = file.get(name as string)
+
+                return valid(record) and record or nil
+            end
+        })
+    end
+
+    local function bodyFile(path: string, config: string): storeMod.Value
+        return storeMod.openValue(
+            fs.join(directory, "bodies/" .. hash.digest(path) .. ".buf"),
+            STAMP .. "\0" .. compiler .. "\0" .. config
+        )
+    end
+
+    return CheckState(
+        state = state,
+        names = names,
+        bodiesOf = function(path: string, config: string): string?
+            local kept = bodyFile(path, config).value
+
+            return type(kept) == "string" and kept as string or nil
+        end,
+        save = function(
+            newState: cache.State,
+            order: {string},
+            records: {[string]: cache.ModuleRecord},
+            unchanged: {[string]: boolean},
+            carry: boolean
+        ): boolean
+            local changed: {[string]: any} = {}
+            local keep: {string} = {}
+            for _, name in ipairs(order) do
+                keep[#keep + 1] = name
+                if not unchanged[name] then
+                    local record: any = {}
+                    for field, value in pairs(records[name] as any) do
+                        record[field] = value
+                    end
+                    if record.bodies ~= nil and record.sourcePath ~= nil then
+                        local kept = bodyFile(record.sourcePath as string, newState.configHash or "")
+                        if kept.value ~= record.bodies then
+                            kept.set(record.bodies)
+                            kept.save()
+                        end
+                    end
+                    record.bodies = nil
+                    changed[name] = record
+                end
+            end
+            for _, name in ipairs(carry and names or {}) do
+                if records[name] == nil then
+                    keep[#keep + 1] = name
+                end
+            end
+
+            return file.save(headOf(newState), keep, changed)
+        end
+    )
+end

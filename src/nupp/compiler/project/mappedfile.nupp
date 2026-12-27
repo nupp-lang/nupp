@@ -1,0 +1,104 @@
+--[[
+A file read a piece at a time through one read-only mapping, so a process pays
+only for the parts of a store that a request reaches.
+
+The runtime maps it with POSIX `mmap` or Windows `MapViewOfFile`
+(native/corebridge/mapping.h). A runtime without either, such as the one that
+carries an older seed, has the whole file read instead: the same bytes, only
+paid for at once.
+
+A mapping keeps what it mapped when the file is replaced by a rename. A file
+that is truncated in place faults its readers, so only files written beside
+themselves and renamed (`nupp.compiler.project.store`) are opened here.
+]]
+
+local fs = require("nupp.compiler.fs")
+local span = require("bytes.span")
+local storage = require("nupp.runtime.storage")
+local metatable = require("nupp.internal.metatable")
+
+cdef function nupp_core_map_file(path: string): voidptr?
+cdef function nupp_core_unmap_file(takes mapping: voidptr): int32
+cdef function nupp_core_mapped_bytes(borrows mapping: voidptr): int64
+cdef function nupp_core_mapped_copy(
+    borrows mapping: voidptr,
+    offset: uint64,
+    borrows out: uint8* countedBy(room),
+    room: uint64
+): int64
+
+--- One open file. `bytes` is its length when it was opened.
+local record MappedFile
+    bytes: integer
+    mapping: voidptr?
+    text: string?
+    -- The `count` bytes from `offset` (zero-based), or nil when the file does
+    -- not hold them all or has been closed.
+    read: function(borrows self: MappedFile, offset: integer, count: integer): string?
+    mapped: function(borrows self: MappedFile): boolean
+    close: function(borrows self: MappedFile): nil
+end
+
+local methods = {}
+
+function methods.read(self: MappedFile, offset: integer, count: integer): string?
+    if offset < 0 or count < 0 or offset + count > self.bytes then
+        return nil
+    end
+    local text = self.text
+    if text ~= nil then
+        return text:sub(offset + 1, offset + count)
+    end
+    local mapping = self.mapping
+    if mapping == nil then
+        return nil
+    end
+    if count == 0 then
+        return ""
+    end
+    local buffer = storage.allocateBytes(count)
+    local copied: int64 = -1
+    do
+        local out = span.writecarray(buffer, count)
+        copied = nupp_core_mapped_copy(mapping, offset as uint64, out)
+    end
+
+    return copied == count and storage.string(buffer, count) or nil
+end
+
+--- Whether the runtime mapped the file, rather than reading all of it.
+function methods.mapped(self: MappedFile): boolean
+    return self.mapping ~= nil
+end
+
+function methods.close(self: MappedFile): nil
+    local mapping = self.mapping
+    self.mapping = nil
+    self.text = nil
+    if mapping ~= nil then
+        nupp_core_unmap_file(mapping)
+    end
+end
+
+local meta = {__index = methods, __gc = methods.close}
+
+--- Opens `path`, or answers nil when it is no readable file.
+export function open(path: string): MappedFile?
+    local known, mapping = pcall(nupp_core_map_file, path)
+    if known then
+        if mapping == nil then
+            return nil
+        end
+
+        return metatable.set(
+            {bytes = nupp_core_mapped_bytes(mapping) as integer, mapping = mapping},
+            meta
+        ) as MappedFile
+    end
+    local text = fs.readFile(path)
+    if text == nil then
+        return nil
+    end
+
+    return metatable.set({bytes = #text, text = text}, meta) as MappedFile
+end

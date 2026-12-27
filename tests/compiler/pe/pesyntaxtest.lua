@@ -4,7 +4,7 @@
 -- optional read or call, an interpolated or dedented string, a comptime block, plucked
 -- arguments, a switch, do or or-exit expression among other operands), and the
 -- evaluator builds each into the tagged guest graph. The core runs the fixture
--- (tests/core/guests/run.lua, case peSyntax).
+-- (tests/core/guests/run.nupp, case peSyntax).
 local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")

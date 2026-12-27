@@ -1,0 +1,42 @@
+--[[
+Holds a value that outlives a call but dies all at once, such as a game's level.
+
+A `Region<T>` owns one value, its root, and what the root reaches. Dropping the region
+frees all of it. What is read through `root` can't outlive the region: the checker
+refuses a store, a return or a capture that would, so nothing names memory that is gone.
+
+```nupp
+local region = require("region")
+
+local record Level
+    name: string
+end
+
+local function load(path: string): Level
+    return Level(name = path)
+end
+
+local level = region.create(load, "cave.lvl")
+print(level.root.name)
+own.drop(level)
+```
+]]
+
+--- A value and everything it reaches, freed together when this is dropped.
+export record Region<T> is own.Closeable
+    --- The value `build` answered. Reading it borrows the region.
+    @readonly root: T
+
+    --- Frees the root and what it reaches.
+    function close(takes self): nil
+    end
+end
+
+--- Builds a value in a region of its own.
+---
+--- @param build makes the value and everything it reaches
+--- @param ... what `build` is called with
+--- @return the region, which the caller owns
+export function create<T, A...>(build: function(A...): T, ...: A...): Region<T>
+    return Region(root = build(...))
+end

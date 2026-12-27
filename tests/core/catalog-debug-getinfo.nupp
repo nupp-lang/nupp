@@ -1,7 +1,7 @@
 -- debug.getinfo: a running function's source, lines, name and kind of name
 -- by level, a function value's definition, and a level no function is at.
--- Its Lua twin keeps every line where this file has it; its checks run in a
--- function, as the twin's top level is one under reference Lua.
+-- The checks name this file's own lines, so a line added above one moves what
+-- it expects. They run in a function.
 local score: integer = 0
 
 local function check(bit: integer, ok: boolean): nil

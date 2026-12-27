@@ -390,6 +390,10 @@ export const STRING_CONSTANT: uint64 = 0x7ffe000000000000ULL
 export const INTEGER_CONSTANT: uint64 = 0xfffe000000000000ULL
 export const INITIALIZER: uint64 = 0ULL
 export const FUNCTION: uint64 = 1ULL
+-- A typed version of the generic function that is its parent
+-- (nupp.compiler.vm.genericversions): only a typed call enters one, through its
+-- generic's closure, and no closure is made of it.
+export const VERSION: uint64 = 2ULL
 -- The words a function's line table holds past its instructions' lines, and
 -- where among them its definition's first and last lines and its source are.
 export const LINE_TRAILER: uint64 = 3ULL
@@ -1028,8 +1032,17 @@ local function valid(data: voidptr, bytes: uint64): uint64
                 return 0ULL
             end
             nextModule = nextModule + 1ULL
-        elseif kind ~= FUNCTION or parent == 0ULL or parent > count or parent == i + 1ULL then
+        elseif kind ~= FUNCTION and kind ~= VERSION or parent == 0ULL or parent > count or parent == i + 1ULL then
             return 0ULL
+        elseif kind == VERSION then
+            -- A call checks the generic's signature, and its closure stands for the
+            -- version.
+            local generic = native.offset(data, native.index(records + (parent - 1ULL) * native.sizeOf<Function>()))
+            if native.load64(generic, native.fieldOffset<Function>("kind")) ~= FUNCTION
+                or native.load64(generic, native.fieldOffset<Function>("signature")) ~= signatureId
+            then
+                return 0ULL
+            end
         end
         local signature = native.offset(data, native.index(signatures + signatureId * native.sizeOf<Signature>()))
         local nparams = native.load64(signature, native.fieldOffset<Signature>("parameterCount"))
@@ -1142,7 +1155,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
             local calleeSignature = native.load64(site, native.fieldOffset<Callsite>("signature"))
             if not dynamic then
                 local callee = native.offset(data, native.index(records + target * native.sizeOf<Function>()))
-                if native.load64(callee, native.fieldOffset<Function>("kind")) ~= FUNCTION
+                if native.load64(callee, native.fieldOffset<Function>("kind")) == INITIALIZER
                     or native.load64(callee, native.fieldOffset<Function>("signature")) ~= calleeSignature
                 then
                     return 0ULL
@@ -1664,6 +1677,28 @@ export function initialOwners(c: voidptr): uint64
     return native.load64(program, native.fieldOffset<DescriptorV1>("ownerCount"))
 end
 
+-- Whether function `id` is a version of a generic. Its frames hold the closure it was
+-- called by: its generic's, or what replaced that.
+export function isVersion(c: voidptr, id: uint64): boolean
+    local fn = native.offset(
+        native.loadPointer(c, native.fieldOffset<Catalog>("records")),
+        native.index(id * native.sizeOf<Function>())
+    )
+
+    return native.load64(fn, native.fieldOffset<Function>("kind")) == VERSION
+end
+
+-- Whether function `id` is a version of the generic that `resolved` is one more than.
+export function versionOf(c: voidptr, id: uint64, resolved: uint64): boolean
+    local fn = native.offset(
+        native.loadPointer(c, native.fieldOffset<Catalog>("records")),
+        native.index(id * native.sizeOf<Function>())
+    )
+
+    return native.load64(fn, native.fieldOffset<Function>("kind")) == VERSION
+        and native.load64(fn, native.fieldOffset<Function>("parentPlusOne")) == resolved
+end
+
 -- A snapshot needs one admitted construction of its closure. Replacement
 -- needs every existing closure of the function to have that layout.
 export function closureLayout(c: voidptr, id: uint64, captures: uint64, uniform: boolean): boolean
@@ -1686,7 +1721,8 @@ export function closureLayout(c: voidptr, id: uint64, captures: uint64, uniform:
     local found = false
     while index < instructions do
         local pc = native.pointer(data + start + index * INSTRUCTION_BYTES)
-        if native.word(native.load8(pc, 0)) == opcodes.NEW_CLOSURE and native.load64(pc, 8) == id then
+        local op = native.word(native.load8(pc, 0))
+        if (op == opcodes.NEW_CLOSURE or op == opcodes.TYPED_NEWCLOSURE_FRAME) and native.load64(pc, 8) == id then
             if native.word(native.load8(pc, 3)) == captures then
                 if not uniform then
                     return true

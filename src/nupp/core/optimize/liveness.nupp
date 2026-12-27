@@ -33,6 +33,12 @@ const DESTINATIONS = 7
 const HELD = 4
 const HELD_SHIFT = 16
 
+-- The opcode that reads as many slots, after one, as its operands say
+-- (nupp.runtime.typed.handlers.alloc).
+const FRAMED_CLOSURE = "NEWCLOSURE.FRAME"
+const CAPTURED_AFTER = 3
+const CAPTURES = 4
+
 -- The opcodes that read slots their operands don't name.
 const RUNS: {
     [string]: boolean
@@ -152,6 +158,12 @@ local function describe(slots: Slots, instruction: Instruction, position: intege
         local place = instruction[PLACE] as integer
         if place >> DESTINATION_SHIFT & DESTINATIONS == HELD then
             addSlot(slots.reads, position, place >> HELD_SHIFT & LAST_SLOT)
+        end
+    end
+    if name == FRAMED_CLOSURE then
+        local before = instruction[CAPTURED_AFTER] as integer
+        for slot = before + 1, before + (instruction[CAPTURES] as integer) do
+            addSlot(slots.reads, position, slot)
         end
     end
     if readsRun(name, known.typed as boolean) then

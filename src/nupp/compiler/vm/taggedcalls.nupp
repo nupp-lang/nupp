@@ -945,7 +945,8 @@ end
 -- table.sort(t, f): a merge sort the sort step advances until it needs f's
 -- answer, which a call of f here gives it. The step leaves the state table
 -- {t, f, a, b, answer, ...} asking whether a sorts before b, and answers
--- false once t is sorted.
+-- false once t is sorted. A comparator that can't be nil is called itself rather than
+-- through the state, so one in frame storage goes nowhere else.
 export function sortWith(ctx: any, node: any): integer
     local p = catalog(ctx)
     local site = need(p.callByNode[node], "table.sort lacks its comparator's callsite")
@@ -954,8 +955,11 @@ export function sortWith(ctx: any, node: any): integer
     if operands == nil then
         return nil as any
     end
+    local t = node.args.exprs[2].inferredType
+    local less: any = t ~= nil and t.tag == "func" and ctx.hold(operands[2]) or nil
+    local compares = less == nil and operands[2] or ctx.emit(node, "K", {pool(ctx, "true", "")}, "tagged")
     local state = ctx.hold(
-        ctx.emit(node, "LibCall", {corelibrary.id("TABLE_SORT_BEGIN"), operands[1], operands[2]}, "tagged")
+        ctx.emit(node, "LibCall", {corelibrary.id("TABLE_SORT_BEGIN"), operands[1], compares}, "tagged")
     )
     local contract = graph.callbackInvokeContract(node, 2)
     ctx.loop(
@@ -965,7 +969,7 @@ export function sortWith(ctx: any, node: any): integer
         end,
         function(c: any, n: any): nil
             local fields = {}
-            for index = corelibrary.key("SORT", "LESS"), corelibrary.key("SORT", "B") do
+            for index = corelibrary.key("SORT", less == nil and "LESS" or "A"), corelibrary.key("SORT", "B") do
                 local key = c.emit(n, "K", {pool(c, "int64", tostring(index))}, "tagged")
                 fields[index] = c.emit(n, "GetIdx", {c.readHeld(state), key}, "tagged")
             end
@@ -977,7 +981,7 @@ export function sortWith(ctx: any, node: any): integer
                 n,
                 c.invoke(
                     n,
-                    fields[corelibrary.key("SORT", "LESS")],
+                    less ~= nil and c.readHeld(less) or fields[corelibrary.key("SORT", "LESS")],
                     {fields[corelibrary.key("SORT", "A")], fields[corelibrary.key("SORT", "B")]},
                     contract,
                     true
@@ -991,6 +995,9 @@ export function sortWith(ctx: any, node: any): integer
         end
     )
     ctx.release(state)
+    if less ~= nil then
+        ctx.release(less)
+    end
     if ctx.block == nil then
         return nil as any
     end

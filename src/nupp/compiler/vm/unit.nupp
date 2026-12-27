@@ -17,6 +17,7 @@ local corechunk = require("nupp.compiler.vm.corechunk")
 local contracts = require("nupp.compiler.vm.unitcontracts")
 local cst = require("nupp.compiler.syntax.cst")
 local diagnosticMod = require("nupp.compiler.diagnostic")
+local hash = require("nupp.compiler.hash")
 local members = require("nupp.compiler.types.members")
 local parser = require("nupp.compiler.syntax.parser")
 local recordcallables = require("nupp.compiler.vm.recordcallables")
@@ -204,6 +205,9 @@ local type Source = {
 --- A source compiled: its chunk and what running it needs, or neither and why.
 local type Compiled = {
     chunk: string?,
+
+    --- What tells this unit from every other: its code, its name and its imports.
+    key: string,
     diagnostics: {Diagnostic},
 
     --- The names of the language's own globals, which are all the source can see.
@@ -214,7 +218,7 @@ local type Compiled = {
 }
 
 local function failed(diagnostics: {Diagnostic}): Compiled
-    return {chunk = nil, diagnostics = diagnostics, builtins = {}, refuse = nil}
+    return {chunk = nil, key = "", diagnostics = diagnostics, builtins = {}, refuse = nil}
 end
 
 -- What the program keeps of the record a value is an instance of.
@@ -529,12 +533,13 @@ export function compile(source: Source): Compiled
 
     return {
         chunk = chunk,
+        key = hash.digest(#path .. ":" .. path .. (source.imports ?? "") .. "\0" .. chunk),
         diagnostics = diagnostics,
         builtins = builtins,
         refuse = function(imports: any): string?
+            local given: any = type(imports) == "table" and imports or {}
             for _, name in ipairs(names) do
-                local given = type(imports) == "table" and imports[name] or nil
-                local problem = mismatch(given, imported[name], "import " .. name)
+                local problem = mismatch(given[name], imported[name], "import " .. name)
                 if problem ~= nil then
                     return problem
                 end

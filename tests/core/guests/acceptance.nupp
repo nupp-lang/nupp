@@ -3,8 +3,8 @@
 --
 --   ./bin/nupp run tests/core/guests/acceptance.nupp [OPTIONS] [SELECTION...]
 --
--- A selection is a guest case of tests/core/guests/run.lua by its
--- case-sensitive name, or a unit of tests/core/units/run.lua as `unit:NAME`.
+-- A selection is a guest case of tests/core/guests/run.nupp by its
+-- case-sensitive name, or a unit of tests/core/units/run.nupp as `unit:NAME`.
 -- Each runs in normal and spill mode in subprocesses under a real timeout:
 -- a bridge or guard run that outlives `--timeout` seconds is killed and fails
 -- its case, and so does a process that outlives its own bound.
@@ -91,7 +91,7 @@ const SHORTCUTS = {
     "NUPP_CORE_BRIDGE"
 }
 -- Kills a command's whole process group once it outlives its bound, and
--- says so on standard error; the same watchdog run.lua puts on its jobs.
+-- says so on standard error; the same watchdog run.nupp puts on its jobs.
 const TIMED_OUT = "nupp acceptance process timed out after "
 const WATCHDOG = [[
 my $limit = shift;
@@ -161,7 +161,7 @@ const UNITS = ROOT .. "/tests/core/units"
 const INVENTORY = GUESTS .. "/inventory.json"
 const COSTS = GUESTS .. "/costs.json"
 const OUT = ROOT .. "/build/core-acceptance"
-if read(GUESTS .. "/run.lua") == nil then
+if read(GUESTS .. "/run.nupp") == nil then
     fail("run from the repository root, or name it in NUPP_COMPILER_ROOT")
 end
 
@@ -307,7 +307,9 @@ local type Selection = {
 
 local function listed(directory: string, command: string, pattern: string): {string}
     local status, output = capture(
-        ("cd %s && NUPP_COMPILER_ROOT=%s %s run run.lua %s"):format(quote(directory), quote(ROOT), quote(NUPP), command)
+        (
+            "cd %s && NUPP_COMPILER_ROOT=%s %s run run.nupp %s"
+        ):format(quote(directory), quote(ROOT), quote(NUPP), command)
     )
     if status ~= 0 then
         fail("could not list " .. directory .. ":\n" .. output)
@@ -332,7 +334,7 @@ local function guestFixtures(): {[string]: string}
             if body:find("rooted = true", 1, true) then
                 fixtures[name] = fixture .. ".nupp"
             elseif body:find("generated = true", 1, true) then
-                fixtures[name] = "tests/core/guests/run.lua"
+                fixtures[name] = "tests/core/guests/run.nupp"
             else
                 fixtures[name] = "tests/core/" .. fixture .. ".nupp"
             end
@@ -353,10 +355,6 @@ local function selections(): ({Selection}, {[string]: Selection})
             local fixture = fixtures[name]
             if fixture ~= nil then
                 sources[1] = fixture
-                local twin = fixture:gsub("%.nupp$", ".lua")
-                if twin ~= fixture and read(ROOT .. "/" .. twin) ~= nil then
-                    sources[2] = twin
-                end
             end
             local selection: Selection = {
                 kind = "guest",
@@ -489,7 +487,7 @@ if options.parts > 1 then
     for index, selection in ipairs(chosen) do
         ids[index] = selection.kind .. ":" .. selection.name
     end
-    local shardplan: any = dofile(GUESTS .. "/shardplan.lua")
+    local shardplan: any = dofile(GUESTS .. "/shardplan.nupp")
     local held: any = shardplan.slice(ids, RECORDED, options.jobs, options.part, options.parts)
     local slice: {Selection} = {}
     for index, selection in ipairs(chosen) do
@@ -650,7 +648,7 @@ end
 
 local function guestScript(names: {string}, shards: integer): string
     return (
-        "cd %s && %sNUPP_COMPILER_ROOT=%s NUPP_GUEST_SHARDS=%d NUPP_GUEST_JOBS=%d NUPP_GUEST_JOB_TIMEOUT=%d NUPP_GUEST_MODES=%s %s run run.lua %s"
+        "cd %s && %sNUPP_COMPILER_ROOT=%s NUPP_GUEST_SHARDS=%d NUPP_GUEST_JOBS=%d NUPP_GUEST_JOB_TIMEOUT=%d NUPP_GUEST_MODES=%s %s run run.nupp %s"
     ):format(
         quote(GUESTS),
         standardLibraries(),
@@ -759,7 +757,7 @@ local function runUnits(units: {Selection}): nil
         write(
             script,
             (
-                "cd %s && NUPP_COMPILER_ROOT=%s %s run run.lua all %s\n"
+                "cd %s && NUPP_COMPILER_ROOT=%s %s run run.nupp all %s\n"
             ):format(quote(UNITS), quote(ROOT), quote(NUPP), selection.name)
         )
         -- The bounded run, a script of its own: the watchdog spans lines,

@@ -5,66 +5,20 @@
 local loader: any = require
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
-local corechunk: any = loader("nupp.compiler.vm.corechunk")
-local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
-local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local {
+    compiled,
+    run,
+    runtimeRunsTyped,
+    same,
+    word,
+    HEADER,
+    RECORD_WORDS,
+    typedChunk,
+    refusedChunk
+} = require("tests.helpers.typedchunks")
 
 local M = {}
-
-local serial = 0
-
--- The chunk `source` compiles to, typed or not, and its display name.
-local function compiled(source: any, typed: any): (any, any)
-    serial = serial + 1
-    local display = ("typedrun%d.nupp"):format(serial)
-    executable.useTyped(typed)
-    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
-    assert(ok, bytes)
-    assert(bytes, problem)
-
-    return bytes, display
-end
-
--- Runs `source` as a program, typed or not, and answers what its module
--- returns, or false and the error it raised.
-local function run(source: any, typed: any): (any, any)
-    local bytes, display = compiled(source, typed)
-
-    return pcall(function()
-        local value, failure = load(bytes, "@" .. display, "b")
-        if failure ~= nil then
-            error(failure, 0)
-        end
-
-        return value
-    end)
-end
-
--- Whether this process's runtime dispatches every typed opcode: one built by
--- an older compiler sends them to its invalid handler, and the lowering
--- leaves them out.
-local function runtimeRunsTyped(): any
-    local snapshot = coretarget.capture()
-    for name, id in pairs(bytecode.typedIds()) do
-        if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
-            return false
-        end
-    end
-
-    return true
-end
-
--- Both interpreters answer the same for `source`.
-local function same(source: any, expected: any): any
-    local ok, value = run(source, false)
-    assert(ok, value)
-    test.eq(value, expected, "today's interpreter")
-    local typedOk, typedValue = run(source, true)
-    assert(typedOk, typedValue)
-    test.eq(typedValue, expected, "the typed interpreter")
-end
 
 function M.recursionOverIntegers(): nil
     same(
@@ -669,6 +623,33 @@ return grow(1)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
 
+-- The error names the way to wrap, which both forms do alike.
+function M.unsignedArithmeticWraps(): nil
+    same(
+        [[
+local function digest(text: string): string
+    local bits: uint64 = 0xcbf29ce484222325ULL
+    for at = 1, #text do
+        bits = (bits ~ (text:byte(at) as uint64)) * 0x100000001b3ULL
+    end
+    return string.format("%016x", bits as integer)
+end
+
+local function product(a: integer, b: integer): integer
+    return ((a as uint64) * (b as uint64)) as integer
+end
+
+local function sum(a: integer, b: integer): integer
+    return ((a as uint64) + (b as uint64)) as integer
+end
+
+return digest("hello") .. " " .. product(-3750763034362895579, 1099511628211) .. " " .. product(-3, 5) .. " "
+    .. sum(math.maxinteger, 1)
+]],
+        "a430d84680aabd0b -5808590958014384161 -15 -9223372036854775808"
+    )
+end
+
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.
@@ -757,62 +738,6 @@ function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises(): nil
         -- Each run names its own chunk; the message after it is the same.
         test.eq(tostring(typedProblem):match(":%d+: (.*)$"), tostring(untypedProblem):match(":%d+: (.*)$"), operator)
     end
-end
-
--- The little-endian word at byte `at` (from zero) of `chunk`.
-local function word(chunk: string, at: integer): integer
-    local value: integer = 0
-    for index = 8, 1, -1 do
-        value = (value << 8) | chunk:byte(at + index)
-    end
-
-    return value
-end
-
--- A chunk's header, then its artifact: the words of its descriptor and of a
--- function record that name its functions and their code (guestcatalog).
-const HEADER = 24
-const RECORD_WORDS = 15
--- The descriptor word that finds the typed block.
-const TYPED_WORD = 20
-
--- `source` compiled for the typed interpreter: its chunk, the name it loads
--- under, and each typed function's code, instruction and value counts, and row in
--- the typed block.
-local function typedChunk(source: string): (string, string, {any})
-    local made, name = compiled(source, true)
-    local chunk: string = made
-    local enter = bytecode.typedIds()["ENTER"]
-    local functions: {any} = {}
-    -- The typed rows follow the block's header, C signatures and types.
-    local block = HEADER + word(chunk, HEADER + TYPED_WORD * 8)
-    local rows = block + (3 + word(chunk, block + 8) * 4 + word(chunk, block + 16) * 3) * 8
-    for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
-        local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
-        local code = HEADER + word(chunk, record + 5 * 8)
-        if chunk:byte(code + 1) == enter then
-            functions[
-                #functions + 1
-            ] = {
-                code = code,
-                count = word(chunk, record + 6 * 8),
-                values = word(chunk, record + 7 * 8),
-                typed = rows + owner * 3 * 8
-            }
-        end
-    end
-
-    return chunk, name, functions
-end
-
--- Checks that `chunk` with `replacement` at byte `at` (from zero) is not one
--- the core loads.
-local function refusedChunk(chunk: string, name: string, at: integer, replacement: string, why: string): nil
-    local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
-    test(altered ~= chunk, why .. ": nothing altered")
-    local value, reason = load(altered, "@" .. name, "b")
-    test.eq(value, nil, why)
-    assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
 end
 
 -- An altered typed function is refused before it runs: a register past the
@@ -1384,9 +1309,19 @@ return largest(3, 4)
     assert(jumps > 0, "no typed jump to alter")
 end
 
--- Both interpreters answer `expected` for `source`, and the typed one makes a table in
--- frame storage with `opcode`.
-local function framesTable(opcode: string, source: string, expected: any): nil
+-- The count a library call makes of a word it is given unboxed.
+function M.aBitCountOfATypedWordIsTyped(): nil
+    local rule: any = loader("nupp.compiler.vm.coretyping").rule
+    local count = loader("nupp.compiler.vm.corelibrary").id("MATH_U32_POPCOUNT")
+    local name, result = rule("LibCall", {count, 1}, {nil, "i"})
+    test.eq(name, "POPCNT.I32")
+    test.eq(result, "i")
+    test.eq(rule("LibCall", {count, 1}, {nil, nil}), nil, "a boxed word is counted by the library")
+end
+
+-- Both interpreters answer `expected` for `source`, and the typed one makes something
+-- in frame storage with `opcode`.
+local function frames(opcode: string, source: string, expected: any): nil
     test((conformance.opcodes(source, true)[opcode] or 0) > 0, source .. " lowers to " .. opcode)
     if not runtimeRunsTyped() then
         test.suite.skip("this process's runtime does not dispatch the typed opcodes")
@@ -1409,13 +1344,13 @@ local function run(n: integer): integer
 end
 
 return run(]]
-    framesTable("NEWTABLE.FRAME", sums .. "10)", 110)
+    frames("NEWTABLE.FRAME", sums .. "10)", 110)
     -- One that outgrows frame storage goes on as a collected table.
-    framesTable("NEWTABLE.FRAME", sums .. "300000)", 90000300000)
+    frames("NEWTABLE.FRAME", sums .. "300000)", 90000300000)
 end
 
 function M.aTableInAFrameHoldsReferences(): nil
-    framesTable(
+    frames(
         "NEWTABLE.FRAME",
         [[
 local function run(n: integer): integer
@@ -1441,7 +1376,7 @@ return run(1000)
 end
 
 function M.aTableMadeInALoopNeedsOnePassOfStorage(): nil
-    framesTable(
+    frames(
         "NEWTABLE.REGION",
         [[
 local function run(count: integer): integer
@@ -1465,7 +1400,7 @@ return run(400000)
 end
 
 function M.aCoroutineKeepsTheTablesInItsFrames(): nil
-    framesTable(
+    frames(
         "NEWTABLE.FRAME",
         [[
 local function slow(n: integer): integer
@@ -1506,7 +1441,7 @@ return answers
 end
 
 function M.anErrorLeavesNoTableBehind(): nil
-    framesTable(
+    frames(
         "NEWTABLE.FRAME",
         [[
 local function broken(n: integer): integer
@@ -1558,6 +1493,346 @@ return run({a = 1, b = 2, c = 3, d = 4})
     local ok, problem = run("local t: any = 3\nfor _ in pairs(t) do\nend\nreturn 1\n", true)
     test(not ok, "a number has no pairs")
     test(tostring(problem):find("table expected", 1, true) ~= nil, tostring(problem))
+end
+
+-- A local function its maker calls, over a local the maker computed and one both count
+-- in, and how often it is called.
+const TALLIES = [[
+local function run(n: integer): integer
+    local step = n * 2
+    local calls: integer = 0
+    local function add(x: integer): integer
+        calls += 1
+        return x + step
+    end
+    local total: integer = 0
+    for i = 1, n do
+        total = add(total)
+    end
+    return total * 100 + calls
+end
+
+return run(5)
+]]
+
+function M.aClosureOnlyItsMakerCallsIsInItsFrame(): nil
+    frames("NEWCLOSURE.FRAME", TALLIES, 5005)
+    frames("NEWCELL.FRAME", TALLIES, 5005)
+end
+
+function M.aClosureInAFrameHoldsReferences(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function run(n: integer): string
+    local prefix = "item" .. n
+    local last = ""
+    local function name(i: integer): string
+        collectgarbage()
+        last = prefix .. "-" .. i
+        return last
+    end
+    local size: integer = 0
+    for i = 1, n do
+        size += #name(i)
+    end
+    return last .. " " .. size
+end
+
+return run(12)
+]],
+        "item12-12 99"
+    )
+end
+
+-- A function of any number of arguments has no typed entry, so `CALL` enters it.
+function M.aClosureInAFrameTakesAnyNumberOfArguments(): nil
+    const source = [[
+local function run(n: integer): string
+    local prefix = "n" .. n
+    local function count(...: any): string
+        collectgarbage()
+        return prefix .. ":" .. select("#", ...)
+    end
+    return count(1, "a", nil) .. " " .. count()
+end
+
+return run(3)
+]]
+    frames("NEWCLOSURE.FRAME", source, "n3:3 n3:0")
+    frames("CALL", source, "n3:3 n3:0")
+end
+
+function M.aClosureMadeInALoopNeedsOnePassOfStorage(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local seen: integer = 0
+        local function see(x: integer): nil
+            seen += x + i
+        end
+        see(1)
+        see(2)
+        total += seen - 2 * i
+    end
+    return total
+end
+
+return run(1000000)
+]],
+        3000000
+    )
+end
+
+function M.aCoroutineKeepsTheClosuresInItsFrames(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function slow(n: integer): string
+    local prefix = "p" .. n
+    local seen = ""
+    local function wait(i: integer): nil
+        seen = seen .. prefix
+        coroutine.yield(i)
+        collectgarbage()
+        seen = seen .. i
+    end
+    for i = 1, n do
+        wait(i)
+    end
+    return seen
+end
+
+local function make(n: integer): thread
+    return coroutine.create(function(): string
+        return slow(n)
+    end)
+end
+local first, second = make(3), make(2)
+local answers = ""
+while coroutine.status(first) ~= "dead" or coroutine.status(second) ~= "dead" do
+    for _, thread in ipairs({first, second}) do
+        if coroutine.status(thread) ~= "dead" then
+            local _, value = coroutine.resume(thread)
+            if coroutine.status(thread) == "dead" then
+                answers = answers .. tostring(value) .. " "
+            end
+        end
+    end
+end
+return answers
+]],
+        "p21p22 p31p32p33 "
+    )
+end
+
+function M.anErrorInAClosureLeavesNoneBehind(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function broken(n: integer): integer
+    local limit = n + 1
+    local count: integer = 0
+    local function step(i: integer): nil
+        count += 1
+        if i == limit then
+            error("stop", 0)
+        end
+    end
+    for i = 1, 3 do
+        step(i)
+    end
+    return count
+end
+
+local caught: integer = 0
+for _ = 1, 400000 do
+    if not pcall(broken, 1) then
+        caught += 1
+    end
+end
+return caught + broken(9)
+]],
+        400003
+    )
+end
+
+-- A closure anything but its maker's calls can see stays on the collected heap, with
+-- the cells it shares.
+function M.aClosureThatGetsAwayIsCollected(): nil
+    const uses: {
+        [string]: string
+    } = {
+        returned = "return add",
+        stored = "local kept = {add = add}\nreturn kept.add",
+        passed = "local same = type(add) == \"nil\"\nreturn not same and add or nil",
+        captured = "return function(): integer return add(1) end"
+    }
+    for what, use in pairs(uses) do
+        const source = "local function make(n: integer): any\nlocal count: integer = n * 2\n"
+            .. "local function add(x: integer): integer\ncount += x\nreturn count\nend\n"
+            .. use
+            .. "\nend\nlocal made: any = make(4)\nlocal first = made(1)\nreturn first + made(1)"
+        test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
+        test.eq(conformance.opcodes(source, true)["NEWCELL.FRAME"], nil, what)
+        same(source, 19)
+    end
+end
+
+function M.pcallRunsAClosureInItsMakersFrame(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function run(limit: integer): string
+    local reached: integer = 0
+    local text = "n" .. limit
+    local function climb(to: integer): string
+        for i = 1, to do
+            if i > limit then
+                error(text, 0)
+            end
+            reached += 1
+        end
+        collectgarbage()
+        return text .. "!"
+    end
+    local ok, first = pcall(climb, 3)
+    local failed, second = pcall(climb, 9)
+    return tostring(ok) .. tostring(first) .. tostring(failed) .. tostring(second) .. reached
+end
+
+return run(4)
+]],
+        "truen4!falsen47"
+    )
+end
+
+function M.aSortCallsAComparatorInItsMakersFrame(): nil
+    frames(
+        "NEWCLOSURE.FRAME",
+        [[
+local function run(by: integer): string
+    local items: {integer} = {}
+    for i = 1, 20 do
+        items[i] = i * 7 % 20
+    end
+    local asked: integer = 0
+    table.sort(items, function(a: integer, b: integer): boolean
+        asked += 1
+        return a % by < b % by or a % by == b % by and a < b
+    end)
+    local out = ""
+    for _, item in ipairs(items) do
+        out = out .. item .. " "
+    end
+    return out .. tostring(asked > 19)
+end
+
+return run(3)
+]],
+        "0 3 6 9 12 15 18 1 4 7 10 13 16 19 2 5 8 11 14 17 true"
+    )
+    same(
+        [[
+local function run(less: any): integer
+    local items: {integer} = {3, 1, 2}
+    table.sort(items, less)
+    return items[1] * 100 + items[2] * 10 + items[3]
+end
+
+return run(nil) * 1000 + run(function(a: integer, b: integer): boolean return a > b end)
+]],
+        123321
+    )
+end
+
+-- A function whose type isn't known is called back as one that is.
+function M.anyFunctionIsCalledBack(): nil
+    same(
+        [[
+local function sorted(less: any): integer
+    local items: {integer} = {3, 1, 2}
+    table.sort(items, less)
+    return items[1] * 100 + items[2] * 10 + items[3]
+end
+local function tried(f: any): string
+    local ok, value = pcall(f, 1)
+    return tostring(ok) .. tostring(value)
+end
+local function handled(f: any, handler: any): string
+    local ok, value = xpcall(f, handler, 2)
+    return tostring(ok) .. tostring(value)
+end
+
+return table.concat(
+    {
+        tostring(sorted(function(a: integer, b: integer): boolean return a > b end)),
+        tostring(pcall(sorted, function(): boolean error("no order", 0) end)),
+        tried(function(x: integer): integer return x + 1 end),
+        handled(function(x: integer): integer error("e" .. x, 0) end, function(e: any): any return "h" .. tostring(e) end)
+    },
+    " "
+)
+]],
+        "321 false true2 falsehe2"
+    )
+end
+
+function M.debugHandsOutNoClosureInAFrame(): nil
+    conformance.lowersTo(
+        "NEWCLOSURE.FRAME",
+        [[
+local function run(n: integer): string
+    local step = n * 2
+    local function look(): string
+        const info: any = debug.getinfo(1, "f")
+        return tostring(info.func) .. step
+    end
+    local answer = look()
+    return answer .. "!"
+end
+
+return run(2)
+]],
+        "nil4!"
+    )
+end
+
+-- A change to what makes, reads or calls a framed closure or cell that would let it be
+-- used after its frame, or as something else.
+function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
+    if not runtimeRunsTyped() then
+        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+    end
+    local chunk, name, functions = typedChunk(TALLIES)
+    local ids: any, plain: any = bytecode.typedIds(), bytecode.opcodeIds()
+    local closures, cells, reads = 0, 0, 0
+    for _, fn in ipairs(functions) do
+        local making = false
+        for pc = 1, (fn.count as integer) - 1 do
+            local at = (fn.code as integer) + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["NEWCLOSURE.FRAME"] then
+                closures = closures + 1
+                local captures = chunk:byte(at + 4)
+                refusedChunk(chunk, name, at, string.char(plain["NewClosure"]), "a collected closure of a cell")
+                refusedChunk(chunk, name, at + 3, string.char(captures - 1), "fewer captures than it reads")
+                refusedChunk(chunk, name, at + 8, "\0", "a closure of the module")
+                refusedChunk(chunk, name, at + 8, "\255", "a closure of no function")
+            elseif op == ids["NEWCELL.FRAME"] then
+                making = true
+                cells = cells + 1
+            elseif making and (op == ids["GETCELL.V"] or op == plain["GetCell"]) then
+                reads = reads + 1
+                refusedChunk(chunk, name, at, string.char(plain["Move"]), "a cell read as a value")
+            end
+        end
+    end
+    test.eq(closures, 1)
+    test(cells > 0 and reads > 0, "no cell its maker reads")
 end
 
 -- A function that takes any number of arguments is given a table of them,
@@ -1671,6 +1946,187 @@ return greeted(nil) .. " " .. greeted(named("a")) .. " " .. each({"b", "c"}, |it
     local chunk, _, functions = typedChunk(source)
     test.eq(#functions, word(chunk, HEADER + 2 * 8))
     same(source, "nobody hello a b!c!")
+end
+
+-- A branch on the opposite of a value reads the value, once or twice negated.
+function M.aBranchReadsWhatItsTestNegates(): nil
+    const source = [[
+local function either(a: any, b: any): any
+    return a or b
+end
+local function both(a: any, b: any): any
+    return a and b
+end
+local function neither(a: any): string
+    if not a then
+        return "no"
+    end
+    return "yes"
+end
+local function looped(list: {any}): integer
+    local at: integer = 1
+    while not list[at] do
+        at += 1
+    end
+    return at
+end
+local out = {}
+for _, a in ipairs({false, 0, "x", true}) do
+    out[#out + 1] = tostring(either(a, "b")) .. tostring(both(a, "b")) .. neither(a)
+end
+return table.concat(out, " ") .. " " .. tostring(either(nil, false)) .. tostring(both(nil, 1)) .. neither(nil)
+    .. " " .. looped({false, false, 2.5})
+]]
+    test.eq(conformance.opcodes(source, true)["NOT.V"], nil, "a branch's test is negated")
+    same(source, "bfalseno 0byes xbyes truebyes falsenilno 3")
+end
+
+-- A number the checker says may be nil is unboxed where arithmetic reads it, after a
+-- test, a default or neither, and raises on nil as today's operation does.
+function M.aNumberThatMayBeNilIsUnboxedWhereItIsRead(): nil
+    const source = [[
+local record Range
+    low: integer?
+    scale: float64?
+end
+local function defaulted(r: Range, n: integer): integer
+    return n - (r.low or 9) * 2
+end
+local function coalesced(r: Range, n: float64): float64
+    return n * (r.scale ?? 0.5)
+end
+local function tested(low: integer?, n: integer): integer
+    if low ~= nil then
+        return n % low
+    end
+    return -n
+end
+local function filled(low: integer?, n: integer): boolean
+    if low == nil then
+        low = -3
+    end
+    return n < low
+end
+local function between(r: Range, n: integer): boolean
+    local low = r.low
+    return low ~= nil and low <= n and n <= low + 2
+end
+local function halved(scale: float64?): float64
+    if scale == nil then
+        return 0.0
+    end
+    return -scale / 2.0
+end
+local function same(low: integer?, n: integer): boolean
+    return low == n
+end
+local function unchecked(low: integer?, n: integer): integer
+    return n + (low as integer)
+end
+local big: integer = 9007199254740993
+local set, unset = Range(low = -7, scale = -1.5e300), Range()
+local out = {
+    defaulted(set, big), defaulted(unset, big), coalesced(set, 0.25), coalesced(unset, 0.25),
+    tested(-7, big), tested(nil, 4), tostring(filled(nil, -4)), tostring(filled(big, big)),
+    tostring(between(set, -5)), tostring(between(set, -4)), tostring(between(unset, 1)),
+    halved(-0.75), tostring(same(nil, 1)), tostring(same(big, big)), unchecked(big, 1)
+}
+for index, value in ipairs(out) do
+    out[index] = tostring(value)
+end
+local ok, problem = pcall(unchecked, nil, 1)
+local text = tostring(problem):gsub("^.-:%d+: ", "")
+return table.concat(out, " ") .. " " .. tostring(ok) .. " " .. text
+]]
+    -- What the record alone lowers to: its constructor compares unknown values.
+    local record = conformance.opcodes(assert(source:match("^.-\nend\n")), true)
+    local counts = conformance.opcodes(source, true)
+    for _, op in ipairs({"Add", "Sub", "Mul", "Mod", "Lt", "Le"}) do
+        test.eq(counts[op], record[op], op .. " reads a tagged number")
+    end
+    same(
+        source,
+        "9007199254741007 9007199254740975 -3.75e299 0.125 -2 -4 true false true false false 0.375 false true "
+        .. "9007199254740994 false attempt to perform arithmetic on a nil value"
+    )
+end
+
+-- A body whose loop has no way out has no return for its result to be read
+-- from: it is left by an error or a `return` inside, or only paused.
+function M.functionsThatEndInAnEndlessLoop(): nil
+    same(
+        [[
+local function idle(): nil
+    while true do end
+end
+local function idleNumber(): integer
+    while true do end
+end
+local function climb(n: integer): integer
+    while true do
+        n = n + 1
+        if n > 5 then return n end
+    end
+end
+local function raises(n: integer): integer
+    repeat
+        n = n + 1
+        if n > 5 then error("past five", 0) end
+    until false
+end
+local function scaled(x: float64): float64
+    if x > 1.0 then return x end
+    while true do
+        x = x * 2.0
+        if x > 100.0 then error("past a hundred", 0) end
+    end
+end
+local yield = coroutine.yield
+local function count(): nil
+    local n: integer = 0
+    while true do
+        n = n + 1
+        yield(n)
+    end
+end
+local co = coroutine.create(count)
+local total = 0
+for _ = 1, 3 do
+    local _, given = coroutine.resume(co)
+    total = total + (given as integer)
+end
+local _, raised = pcall(raises, 1)
+local _, doubled = pcall(scaled, 0.5)
+return table.concat({tostring(idle ~= nil and idleNumber ~= nil), tostring(climb(1)), tostring(scaled(2.5)),
+    tostring(total), tostring(raised), tostring(doubled)}, " ")
+]],
+        "true 6 2.5 6 past five past a hundred"
+    )
+end
+
+function M.programsThatEndInAnEndlessLoop(): nil
+    for _, loop in ipairs({
+        "while true do\n    step()\nend\n",
+        "repeat\n    step()\nuntil false\n",
+        "::top::\nstep()\ngoto top\n"
+    }) do
+        local source = [[
+local n = 0
+local function step(): nil
+    n = n + 1
+    if n == 4 then error("step " .. n, 0) end
+end
+]]
+            .. loop
+        for _, typed in ipairs({false, true}) do
+            local ok, raised = run(source, typed)
+            assert(not ok, "the loop ended")
+            test.eq(raised, "step 4", loop)
+        end
+    end
+    -- Nothing runs the loop, but the program holds a module that never answers.
+    local bytes = compiled("while true do end\n", false)
+    assert(#(bytes as string) > 0)
 end
 
 return M

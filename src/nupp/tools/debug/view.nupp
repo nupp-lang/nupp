@@ -32,6 +32,9 @@ export interface Shown
 
     --- `withheld`, `unavailable` or `left out`, for a value that isn't shown.
     missing: string?
+
+    --- Why a value is `unavailable`.
+    note: string?
 end
 
 --- A field, an element or a key of a table, with its value.
@@ -59,6 +62,12 @@ export type Limits = {
 }
 
 const NAME_KEPT = 200
+
+-- A slot is reused once nothing reads what it holds, which is nearly always the reason.
+const NOT_KEPT = "not kept, most likely because nothing reads it after this line"
+
+-- What the compiler calls a function that its source gives no name.
+const UNNAMED = "^<function>"
 
 -- `text` up to `kept` bytes, ending where a UTF-8 character does.
 local function cut(text: string, kept: integer): string
@@ -118,8 +127,22 @@ local function stringOf(report: reports.Report, value: reports.Value): (string?,
     return nil, 0
 end
 
---- The place in source `path` and `line` name.
-export function place(path: string, line: integer): string
+--- What to call the function `text` names in `path`. The language's own functions have
+--- no file, and often no name either.
+export function called(text: string, path: string): string
+    if path == "" and text:find(UNNAMED) ~= nil then
+        return "(built-in)"
+    end
+
+    return name(text)
+end
+
+--- The place in source `path` and `line` name, or nil for code that has no file.
+export function place(path: string, line: integer): string?
+    if path == "" then
+        return nil
+    end
+
     return name((path:gsub("^@", ""))) .. ":" .. tostring(line)
 end
 
@@ -133,7 +156,7 @@ export function show(report: reports.Report, value: reports.Value, level: Level,
     if held.kind == "withheld" or object ~= nil and object.kind == "withheld" then
         return {type = "unknown", missing = "withheld"}
     elseif held.kind == "unavailable" then
-        return {type = "unknown", missing = "unavailable"}
+        return {type = "unknown", missing = "unavailable", note = NOT_KEPT}
     elseif held.kind == "object" and object == nil then
         return {type = "unknown", missing = "left out"}
     end
@@ -158,7 +181,7 @@ export function show(report: reports.Report, value: reports.Value, level: Level,
     elseif object.kind == "function" then
         shown.at = place(object.path as string, object.line as integer)
         if object.name ~= "" then
-            shown.type = "function " .. name(object.name as string)
+            shown.type = "function " .. called(object.name as string, object.path as string)
         end
 
         return shown
@@ -234,7 +257,7 @@ local function follow(report: reports.Report, value: reports.Value, step: paths.
     if held.kind == "withheld" or object ~= nil and object.kind == "withheld" then
         return nil, "is withheld"
     elseif held.kind == "unavailable" then
-        return nil, "isn't available here"
+        return nil, "was " .. NOT_KEPT
     elseif held.kind == "object" and object == nil then
         return nil, "was left out of the report"
     elseif object == nil or object.kind ~= "table" then
@@ -297,7 +320,7 @@ end
 --- One line that says what `shown` is, for a reader who isn't a program.
 export function line(shown: Shown): string
     if shown.missing ~= nil then
-        return "<" .. (shown.missing as string) .. ">"
+        return "<" .. (shown.missing as string) .. (shown.note ~= nil and ": " .. (shown.note as string) or "") .. ">"
     elseif shown.value ~= nil then
         return shown.type .. " = " .. (shown.value as string)
     elseif shown.text ~= nil then

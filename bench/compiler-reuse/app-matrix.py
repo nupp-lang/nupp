@@ -30,12 +30,10 @@ Path(env["NUPP_CACHE_HOME"]).mkdir(exist_ok=True)
     'local reader = require("reader")\nprint(reader.value())\n'
 )
 (src / "reader.nupp").write_text(
-    'module reader\n\nlocal provider = require("provider")\n\nexport function value(): integer\n    return provider.point().x\nend\n'
+    'local provider = require("provider")\n\nexport function value(): integer\n    return provider.point().x\nend\n'
 )
 provider = src / "provider.nupp"
-original = """module provider
-
-export record Point
+original = """export record Point
     x: integer
     y: integer
 end

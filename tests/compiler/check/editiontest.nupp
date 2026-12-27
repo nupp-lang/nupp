@@ -405,8 +405,8 @@ function M.findReportsPositionsFromZeroInEditionTwo(): nil
     testAssert.eq(finish, 3, "its end counts from 0")
     testAssert.eq(key, "key", "and its captures follow")
     testAssert.eq(run("return string.find(\"abc\", \"z\")\n", 2), nil, "a miss is nil")
-    local src = "local s = \"hello\"\nlocal from, to = s:find(\"ll\")\nif from and to then\n"
-        .. "    return s:sub(from, to)\nend\nreturn nil\n"
+    local src = "local s = \"hello\"\nlocal from, to = s:find(\"ll\")\nlocal found: string? = nil\n"
+        .. "if from and to then\n    found = s:sub(from, to)\nend\nreturn found\n"
     testAssert.eq(run(src, 2), "ll", "what find reports is what sub reads")
     testAssert.eq(run(src, 1), "ll", "in either edition")
 end
@@ -468,7 +468,8 @@ function M.stringHelperPositionsCountFromZeroInEditionTwo(): nil
         .. "    out = out .. at .. \":\" .. code .. \" \"\nend\nreturn out\n"
     testAssert.eq(run(from, 1), "1:97 2:98 3:99 ", "codes starts at 1 in edition 1")
     testAssert.eq(run(from, 2), "1:98 2:99 ", "and at the second byte in edition 2")
-    local slice = "local s = \"key=value\"\nlocal at = s:index(\"=\")\nif at then\n    return s:sub(at)\nend\nreturn nil\n"
+    local slice = "local s = \"key=value\"\nlocal at = s:index(\"=\")\nlocal rest: string? = nil\n"
+        .. "if at then\n    rest = s:sub(at)\nend\nreturn rest\n"
     testAssert.eq(run(slice, 1), "=value", "what index reports is what sub reads")
     testAssert.eq(run(slice, 2), "=value", "in either edition")
 end

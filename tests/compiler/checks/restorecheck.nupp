@@ -1,0 +1,173 @@
+-- A compiler check: a module's restored functions against a fresh check of them.
+--
+-- Three sessions check each of the compiler's own modules. One walks every function
+-- and records nothing, one walks every function and records what it found, and one is
+-- offered those records, as a later process is. What they say of the module, prove of
+-- its functions and declare to its readers must be the same. The third is offered the
+-- records of only some of the functions, so walked and restored ones read each other.
+--
+-- `restorecheck.json` beside this is the check:
+-- `.github/scripts/run-compiler-check.lua` runs it within 60 s and holds it to its
+-- floor of modules, and each module is a case of `budget.nupp`, in an order the seed
+-- gives. The seed is fixed. Set NUPP_RESTORE_CHECK_SEED to explore.
+-- NUPP_RESTORE_CHECK_FILES names the files to check, or `all` for every one; either has
+-- no time limit and goes on after a difference.
+local loader: any = require
+local budget = require("tests.compiler.checks.budget")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local interfacehash: any = loader("nupp.compiler.project.interfacehash")
+local stable: any = loader("nupp.compiler.stable")
+local store: any = loader("nupp.compiler.project.store")
+
+local SEED = tonumber(os.getenv("NUPP_RESTORE_CHECK_SEED") or "") or 20261226
+local CHOSEN = os.getenv("NUPP_RESTORE_CHECK_FILES") or ""
+
+local state: integer = math.tointeger(SEED % 2147483647) as integer + 1
+
+local function roll(bound: integer): integer
+    state = (state * 16807) % 2147483647
+
+    return (state % bound) + 1
+end
+
+local function open(records: boolean): any
+    return incremental.new(".", {cache = false, bodies = records or nil, config = {include = {"src"}}})
+end
+
+-- Everything a check answers, by what to call it.
+local function answers(result: any, path: string): {[string]: string}
+    local said: {string}, proved: {string} = {}, {}
+    for _, each in ipairs(result.diags) do
+        said[#said + 1] = stable({
+            each.code,
+            each.message,
+            each.severity,
+            each.span,
+            each.help,
+            each.notes,
+            each.related,
+            each.lint,
+            each.fixes
+        })
+    end
+    for member, entry in pairs(result.exports and result.exports.callGuarantees or {}) do
+        proved[#proved + 1] = member .. " " .. stable(entry)
+    end
+    table.sort(proved)
+
+    return {
+        diagnostics = table.concat(said, "\n"),
+        facts = table.concat(proved, "\n"),
+        ["interface"] = interfacehash.interfaceHash(result.moduleType, result.exports, nil, nil, path),
+    }
+end
+
+-- The first line two answers differ in, from a little before where they part.
+local function apart(left: string, right: string): string
+    local at = 1
+    while at <= #left and left:sub(at, at) == right:sub(at, at) do
+        at = at + 1
+    end
+    local from = math.max(1, at - 160)
+
+    return left:sub(from, at + 160) .. "\n--- not\n" .. right:sub(from, at + 160)
+end
+
+local function difference(path: string, how: string, got: any, want: any): string?
+    for _, kind in ipairs({"diagnostics", "facts", "interface"}) do
+        if got[kind] ~= want[kind] then
+            return (
+                "%s: %s of %s differ from a fresh check, seed %d\n--- %s"
+            ):format(path, kind, how, SEED, apart(got[kind], want[kind]))
+        end
+    end
+
+    return nil
+end
+
+-- The records with about a quarter of the functions left out.
+local function thinned(text: string?): string?
+    if text == nil then
+        return nil
+    end
+    local file = store.plain.decode(text)
+    local names: {string} = {}
+    for name in pairs(file.units) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        if roll(4) == 1 then
+            file.units[name] = nil
+        end
+    end
+
+    return store.plain.encode(file)
+end
+
+local check = budget.open()
+local plain, recording, restoring = open(false), open(true), open(true)
+local chosen: {[string]: boolean} = {}
+for path in CHOSEN:gmatch("%S+") do
+    chosen[path] = true
+end
+local files: {string} = {}
+for _, path in ipairs(plain.projectFiles()) do
+    local wanted = CHOSEN == "" and path:sub(1, 4) == "src/" or chosen.all or chosen[path]
+    if wanted and path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+        files[#files + 1] = path
+    end
+end
+table.sort(files)
+if CHOSEN ~= "" then
+    check.deadline = math.huge
+else
+    for at = #files, 2, -1 do
+        local other = roll(at)
+        files[at], files[other] = files[other] as string, files[at] as string
+    end
+end
+local functions: integer, restored: integer, bad: integer = 0, 0, 0
+local spent: {number} = {0, 0, 0}
+
+-- Checks a module and answers how long that took beside what it found.
+local function timed(at: integer, session: any, path: string): any
+    local started = os.clock()
+    local result = session.checkFile(path)
+    spent[at] = assert(spent[at]) + os.clock() - started
+
+    return answers(result, path)
+end
+
+local function run(path: string): nil
+    local want = timed(1, plain, path)
+    local problem = difference(path, "a recording check", timed(2, recording, path), want)
+    restoring.bodies.offer(path, thinned(recording.bodies.text(path)))
+    problem = problem or difference(path, "a restored check", timed(3, restoring, path), want)
+    local counts = restoring.bodies.counts[path] as any
+    local found: integer = counts and counts.functions or 0
+    local walked: integer = counts and counts.body or 0
+    functions += found
+    restored += found - walked
+    if problem and CHOSEN ~= "" then
+        bad = bad + 1
+        print(problem)
+    elseif problem then
+        error(problem, 0)
+    end
+end
+
+for _, path in ipairs(files) do
+    budget.plan(check, path)
+end
+for _, path in ipairs(files) do
+    budget.run(check, path, function(): nil
+        run(path)
+    end)
+end
+print(
+    ("%d modules, %d functions, %d restored"):format(check.completed, functions, restored),
+    ("%d differ; %.1f s walked, %.1f s recorded, %.1f s restored"):format(bad, spent[1], spent[2], spent[3])
+)
+assert(restored * 4 > functions, "hardly any function was restored")
+os.exit(bad == 0 and 0 or 1)
