@@ -1,0 +1,1026 @@
+--[[
+Random programs of functions that call each other, for the random program check
+(`tests/compiler/checks/randomprograms.nupp`), and what each logs.
+
+A unit is a few functions over 64-bit integers, floats, strings, lists, a record and
+values of any type. They call the ones before them by name or through a variable, call
+themselves a counted number of times, call C, an interface's method and a function of
+any number of arguments, call through a cast that names the wrong signature, yield,
+raise and catch. `source` writes them as Nupp, and
+`run` works out what they log by walking the same statements. Numbers stay small and
+floats a few binary places long, so the walk's arithmetic has one answer; words near
+their limits are the `words` programs' (tests.compiler.checks.random.programs).
+]]
+
+export type Draw = function(integer): integer
+
+--- `i` an int64, `f` a float64, `s` a string, `b` a Box, `l` a list of int64 that is
+--- never empty, `a` any value, and `if` an integer and a float, which only a function's
+--- result is.
+export type Kind = "i" | "f" | "s" | "b" | "l" | "a" | "if"
+
+--- A value: a literal, a local, a box's field, an operation or a call.
+export record Expression
+    kind: string
+    of: Kind
+    value: any
+    name: string?
+    op: string?
+    parts: {Expression}
+
+    --- Whether a call goes through the variable that holds the function.
+    held: boolean = false
+end
+
+--- A statement. Which fields it reads depends on `kind`.
+export record Statement
+    kind: string
+    name: string?
+    other: string?
+    of: Kind?
+    count: integer?
+    values: {Expression}
+    body: {Statement}
+    otherwise: {Statement}
+end
+
+export record Function
+    name: string
+    params: {{string}}
+    result: Kind
+    recursive: boolean
+    body: {Statement}
+end
+
+--- The functions of a scenario. The last takes the scenario's argument, and runs in a
+--- coroutine that is resumed until it ends.
+export record Unit
+    functions: {Function}
+end
+
+---------------------------------------------------------------------------
+-- What a unit logs
+---------------------------------------------------------------------------
+
+-- Past any of these a program is drawn again.
+const STEPS: integer = 4000
+const DEPTH: integer = 40
+const LARGEST: integer = 1 << 40
+const LONGEST: integer = 200
+
+-- What a yield is answered with, by how many came before it.
+const ANSWERS: integer = 3
+
+local record Boom
+    text: string
+end
+
+local record Walk
+    unit: Unit
+    log: {string}
+    invalid: function(): never
+    steps: integer = 0
+    depth: integer = 0
+    yields: integer = 0
+end
+
+local type Values = {[string]: any}
+
+local function bounded(walk: Walk, value: any): any
+    if type(value) == "number" and math.abs(value as number) > LARGEST
+        or type(value) == "string" and #(value as string) > LONGEST
+        or value == nil
+    then
+        walk.invalid()
+    end
+
+    return value
+end
+
+local callOf: function(Walk, string, {any}): {any}
+
+local function evaluate(walk: Walk, values: Values, given: Expression): any
+    walk.steps += 1
+    if walk.steps > STEPS then
+        walk.invalid()
+    end
+    local kind = given.kind
+    if kind == "literal" then
+        return given.value
+    elseif kind == "local" then
+        return values[assert(given.name)] ?? walk.invalid()
+    end
+    local parts: {any} = {}
+    for index, part in ipairs(given.parts) do
+        parts[index] = evaluate(walk, values, part)
+    end
+    local first, second = parts[1], parts[2]
+    if kind == "field" then
+        return first[given.name]
+    elseif kind == "call" then
+        return callOf(walk, assert(given.name), parts)[1]
+    elseif kind == "box" then
+        return {n = first, x = second, label = parts[3]}
+    elseif kind == "list" then
+        return parts
+    elseif kind == "pick" then
+        return first[second % #(first as {any}) + 1]
+    elseif kind == "labs" then
+        return first < 0 and -first or first
+    elseif kind == "length" or kind == "strlen" then
+        return #(first as string)
+    elseif kind == "gather" then
+        return bounded(walk, first + #parts - 1)
+    elseif kind == "scale" then
+        return bounded(walk, first * (given.name == "twice" and 2 or -3))
+    elseif kind == "float" then
+        return first + 0.0
+    elseif kind == "text" then
+        return tostring(first)
+    end
+    local op = given.op
+    if op == "+" then
+        return bounded(walk, first + second)
+    elseif op == "-" then
+        return bounded(walk, first - second)
+    elseif op == "*" then
+        return bounded(walk, first * second)
+    elseif op == "%" then
+        return first % second
+    elseif op == ".." then
+        return bounded(walk, (first as string) .. (second as string))
+    elseif op == "<" then
+        return first < second
+    elseif op == "<=" then
+        return first <= second
+    end
+
+    return first == second
+end
+
+--- Calls through a cast that names the wrong signature, by name: what the call is
+--- given, and how it is written. `named` answers a string and `count` one more than its
+--- integer.
+const WRONG: {[string]: {string}} = {
+    -- The result is not what the cast says, so its use raises.
+    integer = {"i", "((named as any) as function(int64): int64)(%s) * 2"},
+    float = {"i", "((named as any) as function(int64): float64)(%s) - 0.5"},
+    record = {"i", "((count as any) as function(int64): Box)(%s).n"},
+    list = {"i", "((count as any) as function(int64): {int64})(%s)[1]"},
+    length = {"i", "#((count as any) as function(int64): string)(%s)"},
+    -- Nothing computes with it, so nothing raises.
+    kept = {"i", "((named as any) as function(int64): int64)(%s)"},
+    -- The argument is not what the function says. A whole float is an integer, and the
+    -- untyped interpreter, which checks no number, answers any other.
+    fraction = {"f", "((count as any) as function(float64): int64)(%s)"},
+    text = {"s", "((count as any) as function(string): int64)(%s)"},
+    box = {"b", "((count as any) as function(Box): int64)(%s)"},
+    more = {"i", "((count as any) as function(int64, int64): int64)(%s, 7)"}
+}
+
+const WRONGS = {"integer", "float", "record", "list", "length", "kept", "fraction", "text", "box", "more"}
+
+-- What the `which` of WRONG answers for `given`, or nil where it raises.
+local function wrongly(which: string, given: any): any
+    if which == "kept" then
+        return "n" .. tostring(given)
+    elseif which == "more" then
+        return given + 1
+    elseif which == "fraction" and given == math.floor(given as number) then
+        return (math.tointeger(given as number) as integer) + 1
+    end
+
+    return nil
+end
+
+local walkAll: function(Walk, Values, {Statement}): (string, {any}?)
+
+local function say(walk: Walk, text: string): nil
+    walk.log[#walk.log + 1] = text
+end
+
+local function walkOne(walk: Walk, values: Values, statement: Statement): (string, {any}?)
+    local kind = statement.kind
+    local name = statement.name ?? ""
+
+    local function value(index: integer): any
+        return evaluate(walk, values, statement.values[index] ?? walk.invalid())
+    end
+
+    if kind == "local" then
+        values[name] = value(1)
+    elseif kind == "assign" then
+        if values[name] == nil then
+            walk.invalid()
+        end
+        values[name] = value(1)
+    elseif kind == "set" then
+        local held = values[name] ?? walk.invalid()
+        held[statement.other] = value(1)
+    elseif kind == "put" or kind == "grow" then
+        local held = (values[name] ?? walk.invalid()) as {any}
+        local at = kind == "grow" and #held + 1 or (value(2) as integer) % #held + 1
+        held[at] = value(1)
+    elseif kind == "wrong" then
+        local answer = wrongly(assert(statement.other), value(1))
+        say(walk, answer == nil and "refused" or "answered " .. tostring(answer))
+    elseif kind == "pair" then
+        local given: {any} = {}
+        for index = 1, #statement.values do
+            given[index] = value(index)
+        end
+        local answers = callOf(walk, assert(statement.other), given)
+        values[name], values[name .. "b"] = answers[1], answers[2]
+    elseif kind == "say" then
+        say(walk, tostring(value(1)))
+    elseif kind == "keep" then
+        say(walk, "kept " .. tostring((value(1) as any).n))
+    elseif kind == "if" then
+        return walkAll(walk, values, value(1) and statement.body or statement.otherwise)
+    elseif kind == "narrow" then
+        local held = values[name] ?? walk.invalid()
+        if math.type(held) == "integer" then
+            return walkAll(walk, values, statement.body)
+        elseif math.type(held) == "float" then
+            return walkAll(walk, values, statement.otherwise)
+        end
+        say(walk, "other " .. tostring(held))
+    elseif kind == "for" then
+        for index = 1, assert(statement.count) do
+            values[name] = index
+            local exit, answers = walkAll(walk, values, statement.body)
+            if exit == "break" then
+                break
+            elseif exit == "return" then
+                return exit, answers
+            end
+        end
+    elseif kind == "break" or kind == "continue" then
+        return kind, nil
+    elseif kind == "return" then
+        local answers: {any} = {}
+        for index = 1, #statement.values do
+            answers[index] = value(index)
+        end
+
+        return "return", answers
+    elseif kind == "raise" then
+        error(Boom(text = "boom " .. tostring(value(1))), 0)
+    elseif kind == "guard" then
+        local depth = walk.depth
+        local ok, failure = pcall(walkAll, walk, values, statement.body)
+        if not ok then
+            if not (failure is Boom) then
+                error(failure, 0)
+            end
+            walk.depth = depth
+            say(walk, "caught " .. (failure as Boom).text)
+        end
+    elseif kind == "yield" then
+        local held = values[name] ?? walk.invalid()
+        say(walk, "yielded " .. tostring(value(1)))
+        walk.yields += 1
+        values[name] = bounded(walk, held + walk.yields * ANSWERS)
+    else
+        error("no such statement: " .. kind)
+    end
+
+    return "next", nil
+end
+
+walkAll = function(walk: Walk, values: Values, body: {Statement}): (string, {any}?)
+    for _, statement in ipairs(body) do
+        walk.steps += 1
+        local exit, answers = walkOne(walk, values, statement)
+        if exit ~= "next" then
+            return exit, answers
+        end
+    end
+
+    return "next", nil
+end
+
+callOf = function(walk: Walk, name: string, given: {any}): {any}
+    local called: Function? = nil
+    for _, each in ipairs(walk.unit.functions) do
+        if each.name == name then
+            called = each
+        end
+    end
+    if called == nil or walk.depth >= DEPTH then
+        walk.invalid()
+    end
+    walk.depth += 1
+    local values: Values = {}
+    for index, param in ipairs(called.params) do
+        values[param[1]] = given[index]
+    end
+    local exit, answers = walkAll(walk, values, called.body)
+    walk.depth -= 1
+    -- A shrink may have dropped what it returns.
+    if exit ~= "return" or answers == nil then
+        walk.invalid()
+    end
+
+    return answers
+end
+
+--- Adds what scenario `name` logs, given `argument`, to `log`. Calls `invalid`, which
+--- raises, where the unit has no answer.
+export function run(unit: Unit, name: string, argument: integer, log: {string}, invalid: function(): never): nil
+    local walk = Walk(unit = unit, log = log, invalid = invalid)
+    local ok, answer = pcall(callOf, walk, name, {argument})
+    if ok then
+        say(walk, name .. " returned " .. tostring((answer as {any})[1]))
+    elseif answer is Boom then
+        say(walk, name .. " raised " .. answer.text)
+    else
+        error(answer, 0)
+    end
+end
+
+---------------------------------------------------------------------------
+-- What a unit says
+---------------------------------------------------------------------------
+
+--- What every unit's program declares, after `say` and `log`.
+export const PROLOGUE = [[
+
+cdef function labs(n: int64): int64
+cdef function strlen(s: cstring): uint64
+
+local record Box
+    n: int64
+    x: float64
+    label: string
+end
+
+local interface Scaler
+    scale: function(self, n: int64): int64
+end
+
+local record Twice is Scaler
+    by: int64
+
+    function scale(self, n: int64): int64
+        return n * self.by
+    end
+end
+
+local record Turned is Scaler
+    function scale(self, n: int64): int64
+        return n * -3
+    end
+end
+
+local twice: Scaler = Twice(by = 2)
+local turned: Scaler = Turned()
+local kept: {Box} = {}
+
+local function gather(n: int64, ...: any): int64
+    return n + select("#", ...)
+end
+
+local function keep(box: Box): nil
+    kept[#kept + 1] = box
+    say("kept " .. tostring(kept[#kept].n))
+end
+
+local function named(n: int64): string
+    return "n" .. tostring(n)
+end
+
+local function count(n: int64): int64
+    return n + 1
+end
+
+local function wrong(use: function(): any): nil
+    local ok, answer = pcall(use)
+    say(ok and "answered " .. tostring(answer) or "refused")
+end
+
+-- Resumes `run` until it ends, answering each yield with three more than the last.
+local function drive(name: string, run: function(int64): int64, argument: int64): nil
+    local thread = coroutine.create(function(first: any): any
+        return run(first as int64)
+    end)
+    local yields: int64 = 0
+    local ok, value = coroutine.resume(thread, argument)
+    while coroutine.status(thread) == "suspended" do
+        say("yielded " .. tostring(value))
+        yields = yields + 1
+        collectgarbage("step")
+        ok, value = coroutine.resume(thread, yields * 3)
+    end
+    say(name .. (ok and " returned " or " raised ") .. tostring(value))
+end
+]]
+
+const TYPES: {
+    [string]: string
+} = {i = "int64", f = "float64", s = "string", b = "Box", l = "{int64}", a = "any", ["if"] = "int64, float64"}
+
+local write: function(Expression): string
+
+local function writeList(parts: {Expression}, from: integer): string
+    local out: {string} = {}
+    for index = from, #parts do
+        out[#out + 1] = write(parts[index])
+    end
+
+    return table.concat(out, ", ")
+end
+
+write = function(given: Expression): string
+    local kind = given.kind
+    if kind == "literal" then
+        if type(given.value) == "string" then
+            return ("%q"):format(given.value as string)
+        end
+        local text = tostring(given.value)
+
+        return text:sub(1, 1) == "-" and "(" .. text .. ")" or text
+    elseif kind == "local" then
+        return assert(given.name)
+    elseif kind == "field" then
+        return write(given.parts[1]) .. "." .. assert(given.name)
+    elseif kind == "call" then
+        return ("%s%s(%s)"):format(given.held and "via_" or "", assert(given.name), writeList(given.parts, 1))
+    elseif kind == "box" then
+        return (
+            "Box(n = %s, x = %s, label = %s)"
+        ):format(write(given.parts[1]), write(given.parts[2]), write(given.parts[3]))
+    elseif kind == "list" then
+        return "{" .. writeList(given.parts, 1) .. "}"
+    elseif kind == "pick" then
+        local held = write(given.parts[1])
+
+        return ("%s[%s %% #%s + 1]"):format(held, write(given.parts[2]), held)
+    elseif kind == "length" then
+        return "#" .. write(given.parts[1])
+    elseif kind == "strlen" then
+        return ("(strlen(%s) as int64)"):format(write(given.parts[1]))
+    elseif kind == "scale" then
+        return ("%s:scale(%s)"):format(assert(given.name), write(given.parts[1]))
+    elseif kind == "float" then
+        -- `as float64` only claims the integer is a float, and what it prints as then
+        -- depends on where it goes.
+        return ("(%s + 0.0)"):format(write(given.parts[1]))
+    elseif kind == "text" then
+        return ("tostring(%s)"):format(write(given.parts[1]))
+    elseif kind == "op" then
+        return ("(%s %s %s)"):format(write(given.parts[1]), assert(given.op), write(given.parts[2]))
+    end
+
+    return ("%s(%s)"):format(kind, writeList(given.parts, 1))
+end
+
+local function writeBody(out: {string}, body: {Statement}, indent: string): nil
+    local inner = indent .. "    "
+
+    local function line(text: string): nil
+        out[#out + 1] = indent .. text
+    end
+
+    for _, statement in ipairs(body) do
+        local kind = statement.kind
+        local name = statement.name ?? ""
+        local first = statement.values[1]
+        if kind == "local" then
+            line(("local %s: %s = %s"):format(name, TYPES[assert(statement.of)], write(first)))
+        elseif kind == "assign" then
+            line(("%s = %s"):format(name, write(first)))
+        elseif kind == "set" then
+            line(("%s.%s = %s"):format(name, assert(statement.other), write(first)))
+        elseif kind == "put" then
+            line(("%s[%s %% #%s + 1] = %s"):format(name, write(statement.values[2]), name, write(first)))
+        elseif kind == "grow" then
+            line(("%s[#%s + 1] = %s"):format(name, name, write(first)))
+        elseif kind == "wrong" then
+            local called = WRONG[assert(statement.other)] ?? {}
+            line("wrong(function(): any")
+            line("    return " .. called[2]:format(write(first)))
+            line("end)")
+        elseif kind == "pair" then
+            line(("local %s, %sb = %s(%s)"):format(name, name, assert(statement.other), writeList(statement.values, 1)))
+        elseif kind == "say" then
+            line(("say(tostring(%s))"):format(write(first)))
+        elseif kind == "keep" then
+            line(("keep(%s)"):format(write(first)))
+        elseif kind == "if" then
+            line(("if %s then"):format(write(first)))
+            writeBody(out, statement.body, inner)
+            if #statement.otherwise > 0 then
+                line("else")
+                writeBody(out, statement.otherwise, inner)
+            end
+            line("end")
+        elseif kind == "narrow" then
+            line(("if %s is int64 then"):format(name))
+            writeBody(out, statement.body, inner)
+            line(("elseif %s is float64 then"):format(name))
+            writeBody(out, statement.otherwise, inner)
+            line("else")
+            line(("    say(\"other \" .. tostring(%s))"):format(name))
+            line("end")
+        elseif kind == "for" then
+            line(("for %s = 1, %d do"):format(name, assert(statement.count)))
+            writeBody(out, statement.body, inner)
+            line("end")
+        elseif kind == "return" then
+            line("return " .. writeList(statement.values, 1))
+        elseif kind == "raise" then
+            line(("error(\"boom \" .. tostring(%s), 0)"):format(write(first)))
+        elseif kind == "guard" then
+            local caught = assert(statement.other)
+            line(("local %s, %swhy = pcall(function(): nil"):format(caught, caught))
+            writeBody(out, statement.body, inner)
+            line("end)")
+            line(("if not %s then"):format(caught))
+            line(("    say(\"caught \" .. tostring(%swhy))"):format(caught))
+            line("end")
+        elseif kind == "yield" then
+            local got = assert(statement.other)
+            line(("local %s: any = coroutine.yield(%s)"):format(got, write(first)))
+            line(("if %s is int64 then"):format(got))
+            line(("    %s = %s + %s"):format(name, name, got))
+            line("end")
+        else
+            line(kind)
+        end
+    end
+end
+
+--- Adds the lines that declare `unit`'s functions and run the last, scenario `name`,
+--- with `argument`.
+export function source(unit: Unit, name: string, argument: integer, out: {string}): nil
+    for _, each in ipairs(unit.functions) do
+        local params: {string} = {}
+        local kinds: {string} = {}
+        for index, param in ipairs(each.params) do
+            kinds[index] = TYPES[param[2]] ?? "any"
+            params[index] = param[1] .. ": " .. kinds[index]
+        end
+        out[#out + 1] = ""
+        out[#out + 1] = ("local function %s(%s): %s"):format(each.name, table.concat(params, ", "), TYPES[each.result])
+        writeBody(out, each.body, "    ")
+        out[#out + 1] = "end"
+        if each.result ~= "if" then
+            out[
+                #out + 1
+            ] = (
+                "local via_%s: function(%s): %s = %s"
+            ):format(each.name, table.concat(kinds, ", "), TYPES[each.result], each.name)
+            -- Assigned again, so a call of it is one of a function nobody knows.
+            out[#out + 1] = ("via_%s = %s"):format(each.name, each.name)
+        end
+    end
+    out[#out + 1] = ""
+    out[#out + 1] = ("drive(\"%s\", %s, %d)"):format(name, name, argument)
+end
+
+--- Marks the statements and values `unit` holds, by name, in `held`.
+export function constructs(unit: Unit, held: {[string]: boolean}): nil
+    local function valueOf(value: Expression): nil
+        held[value.op ?? value.kind] = true
+        for _, part in ipairs(value.parts) do
+            valueOf(part)
+        end
+    end
+
+    local function each(body: {Statement}): nil
+        for _, statement in ipairs(body) do
+            held[statement.kind] = true
+            for _, value in ipairs(statement.values) do
+                valueOf(value)
+            end
+            each(statement.body)
+            each(statement.otherwise)
+        end
+    end
+
+    for _, called in ipairs(unit.functions) do
+        each(called.body)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Drawing a unit
+---------------------------------------------------------------------------
+
+-- What a body being drawn can name, by kind, and the functions before it.
+local record Names
+    draw: Draw
+    scenario: string
+    functions: {Function}
+    own: Function
+    locals: {[string]: {string}}
+
+    --- Those a statement may write: a loop's counter and a narrowed value are not.
+    writable: {[string]: {string}}
+
+    serial: integer = 0
+    loops: integer = 0
+
+    --- Inside a function `pcall` runs, which can't return for this one.
+    guarded: boolean = false
+end
+
+local function fresh(names: Names, prefix: string): string
+    names.serial += 1
+
+    return prefix .. tostring(names.serial)
+end
+
+local function made(kind: string, of: Kind, parts: {Expression}, name: string?, op: string?): Expression
+    return Expression(kind = kind, of = of, value = nil, name = name, op = op, parts = parts)
+end
+
+local function literal(draw: Draw, of: Kind): Expression
+    local value: any
+    if of == "i" then
+        value = draw(41) - 21
+    elseif of == "f" then
+        value = (draw(81) - 41) / 4
+    else
+        value = ({"", "a", "bc", "def", "seven"})[draw(5)]
+    end
+
+    return Expression(kind = "literal", of = of, value = value, parts = {})
+end
+
+-- The functions this body may call that answer `of`.
+local function callable(names: Names, of: Kind): {Function}
+    local out: {Function} = {}
+    for _, each in ipairs(names.functions) do
+        if each.result == of then
+            out[#out + 1] = each
+        end
+    end
+    if names.own.recursive and names.own.result == of then
+        out[#out + 1] = names.own
+    end
+
+    return out
+end
+
+local draws: function(Names, Kind, integer): Expression
+
+-- Arguments for `called`. A recursive function counts its first down.
+local function arguments(names: Names, called: Function, depth: integer): {Expression}
+    local out: {Expression} = {}
+    for index, param in ipairs(called.params) do
+        if index == 1 and called == names.own then
+            local one = Expression(kind = "literal", of = "i", value = 1, parts = {})
+            out[1] = made("op", "i", {made("local", "i", {}, param[1]), one}, nil, "-")
+        elseif index == 1 and called.recursive then
+            out[1] = Expression(kind = "literal", of = "i", value = names.draw(5) - 1, parts = {})
+        else
+            out[index] = draws(names, param[2] as Kind, depth + 1)
+        end
+    end
+
+    return out
+end
+
+draws = function(names: Names, wanted: Kind, depth: integer): Expression
+    local draw = names.draw
+    local of = wanted == "a" and ({"i", "f", "s"} as {Kind})[draw(3)] or wanted
+    local held = names.locals[of] ?? {}
+    local choice = draw(depth >= 3 and 4 or 12)
+
+    local function next(kind: Kind): Expression
+        return draws(names, kind, depth + 1)
+    end
+
+    if of == "l" then
+        if #held > 0 and choice > 2 then
+            return made("local", "l", {}, held[draw(#held)])
+        end
+        local parts: {Expression} = {}
+        for index = 1, draw(4) do
+            parts[index] = next("i")
+        end
+
+        return made("list", "l", parts)
+    elseif of == "b" then
+        local calls = callable(names, "b")
+        if choice > 9 and #calls > 0 then
+            local called = calls[draw(#calls)]
+
+            return made("call", "b", arguments(names, called, depth), called.name)
+        elseif #held > 0 and choice > 2 then
+            return made("local", "b", {}, held[draw(#held)])
+        end
+
+        return made("box", "b", {next("i"), next("f"), literal(draw, "s")})
+    elseif choice <= 3 and #held > 0 then
+        return made("local", of, {}, held[draw(#held)])
+    elseif choice <= 4 then
+        return literal(draw, of)
+    elseif choice <= 6 then
+        local calls = callable(names, of)
+        if #calls > 0 then
+            local called = calls[draw(#calls)]
+            local call = made("call", of, arguments(names, called, depth), called.name)
+            call.held = called ~= names.own and draw(3) == 1
+
+            return call
+        end
+    elseif choice == 7 and #(names.locals.b ?? {}) > 0 then
+        local boxes = names.locals.b ?? {}
+
+        return made(
+            "field",
+            of,
+            {made("local", "b", {}, boxes[draw(#boxes)])},
+            of == "i" and "n" or of == "f" and "x" or "label"
+        )
+    end
+    if of == "s" then
+        if choice <= 9 then
+            return made("text", "s", {next(draw(2) == 1 and "i" or "f")})
+        end
+
+        return made("op", "s", {next("s"), next("s")}, nil, "..")
+    elseif of == "f" then
+        if choice == 8 then
+            return made("float", "f", {next("i")})
+        end
+
+        return made("op", "f", {next("f"), next("f")}, nil, ({"+", "-", "*"})[draw(3)])
+    elseif choice == 8 then
+        local kind = ({"labs", "length", "strlen"})[draw(3)]
+
+        return made(kind, "i", {next(kind == "labs" and "i" or "s")})
+    elseif choice == 9 then
+        local parts = {next("i")}
+        for _ = 1, draw(3) - 1 do
+            parts[#parts + 1] = next("a")
+        end
+
+        return made("gather", "i", parts)
+    elseif choice == 10 then
+        return made("scale", "i", {next("i")}, draw(2) == 1 and "twice" or "turned")
+    elseif choice == 11 and #(names.locals.l ?? {}) > 0 then
+        local lists = names.locals.l ?? {}
+
+        return made("pick", "i", {made("local", "l", {}, lists[draw(#lists)]), next("i")})
+    elseif choice == 11 then
+        local by = Expression(kind = "literal", of = "i", value = draw(9), parts = {})
+
+        return made("op", "i", {next("i"), by}, nil, "%")
+    end
+
+    return made("op", "i", {next("i"), next("i")}, nil, ({"+", "-", "*"})[draw(3)])
+end
+
+local function condition(names: Names): Expression
+    local draw = names.draw
+    local kind = ({"i", "i", "f", "s"} as {Kind})[draw(4)]
+    local op = kind == "s" and "==" or ({"<", "<=", "=="})[draw(3)]
+
+    return made("op", "a", {draws(names, kind, 2), draws(names, kind, 2)}, nil, op)
+end
+
+local function statement(kind: string, values: {Expression}, name: string?, body: {Statement}?): Statement
+    return Statement(kind = kind, name = name, values = values, body = body ?? {}, otherwise = {})
+end
+
+local function returning(names: Names): Statement
+    local result = names.own.result
+    if result == "if" then
+        return statement("return", {draws(names, "i", 1), draws(names, "f", 1)})
+    end
+
+    return statement("return", {draws(names, result, 1)})
+end
+
+local function declare(names: Names, kind: Kind, name: string): nil
+    for _, lists in ipairs({names.locals, names.writable}) do
+        local list = lists[kind] ?? {}
+        lists[kind] = list
+        list[#list + 1] = name
+    end
+end
+
+local bodyOf: function(Names, integer, integer): {Statement}
+
+-- A body in a scope of its own, where `name` too is a local of `kind`, if given.
+local function inner(names: Names, count: integer, depth: integer, kind: Kind?, name: string?): {Statement}
+    local locals, writable = names.locals, names.writable
+
+    local function copied(lists: {[string]: {string}}): {[string]: {string}}
+        local out: {[string]: {string}} = {}
+        for of, list in pairs(lists) do
+            out[of] = table.move(list, 1, #list, 1, {})
+        end
+
+        return out
+    end
+
+    names.locals, names.writable = copied(locals), copied(writable)
+    if kind ~= nil then
+        -- A narrowed value is what its test said and nothing else, so it is not
+        -- narrowed again.
+        for _, list in pairs(names.locals) do
+            for index = #list, 1, -1 do
+                if list[index] == name then
+                    table.remove(list, index)
+                end
+            end
+        end
+        local list = names.locals[kind] ?? {}
+        names.locals[kind] = list
+        list[#list + 1] = assert(name)
+    end
+    local body = bodyOf(names, count, depth + 1)
+    names.locals, names.writable = locals, writable
+
+    return body
+end
+
+local function statementOf(names: Names, depth: integer): Statement
+    local draw = names.draw
+    local choice = draw(depth >= 3 and 14 or 20)
+    local kinds = {"i", "i", "f", "f", "s", "b", "l"} as {Kind}
+    if choice <= 4 then
+        local kind = kinds[draw(7)]
+        local made = statement("local", {draws(names, kind, 1)}, fresh(names, kind))
+        made.of = kind
+        declare(names, kind, assert(made.name))
+
+        return made
+    elseif choice <= 6 then
+        local kind = kinds[draw(5)]
+        local held = names.writable[kind] ?? {}
+        if #held > 0 then
+            return statement("assign", {draws(names, kind, 1)}, held[draw(#held)])
+        end
+    elseif choice == 7 then
+        local held = names.locals.b ?? {}
+        if #held > 0 then
+            local field = draw(3)
+            local made = statement("set", {draws(names, ({"i", "f", "s"} as {Kind})[field], 1)}, held[draw(#held)])
+            made.other = ({"n", "x", "label"})[field]
+
+            return made
+        end
+    elseif choice == 8 then
+        local held = names.writable.i ?? {}
+        if #held > 0 then
+            local made = statement("yield", {draws(names, ({"i", "f", "s"} as {Kind})[draw(3)], 1)}, held[draw(#held)])
+            made.other = fresh(names, "g")
+
+            return made
+        end
+    elseif choice == 9 then
+        local calls = callable(names, "if")
+        if #calls > 0 then
+            local called = calls[draw(#calls)]
+            local made = statement("pair", arguments(names, called, 1), fresh(names, "p"))
+            made.other = called.name
+            declare(names, "i", assert(made.name))
+            declare(names, "f", assert(made.name) .. "b")
+
+            return made
+        end
+    elseif choice == 10 and #(names.locals.b ?? {}) > 0 then
+        return statement("keep", {draws(names, "b", 3)})
+    elseif choice == 11 and #(names.locals.l ?? {}) > 0 then
+        local held = names.locals.l ?? {}
+        local name = held[draw(#held)]
+        if draw(2) == 1 then
+            return statement("grow", {draws(names, "i", 1)}, name)
+        end
+
+        return statement("put", {draws(names, "i", 1), draws(names, "i", 2)}, name)
+    elseif choice == 12 then
+        local which = WRONGS[draw(#WRONGS)]
+        local given = WRONG[which] ?? {}
+        local made = statement("wrong", {draws(names, given[1] as Kind, 2)})
+        made.other = which
+
+        return made
+    elseif choice == 15 or choice == 16 then
+        local made = statement("if", {condition(names)}, nil, inner(names, draw(3), depth))
+        local leave = draw(6)
+        if leave == 1 and not names.guarded then
+            made.body[#made.body + 1] = returning(names)
+        elseif leave == 2 then
+            made.body[#made.body + 1] = statement("raise", {draws(names, "i", 2)})
+        elseif leave <= 4 and names.loops > 0 then
+            made.body[#made.body + 1] = statement(leave == 3 and "break" or "continue", {})
+        end
+        if draw(2) == 1 then
+            made.otherwise = inner(names, draw(2), depth)
+        end
+
+        return made
+    elseif choice == 17 or choice == 18 then
+        local name = fresh(names, "k")
+        names.loops += 1
+        local made = statement("for", {}, name, inner(names, draw(3), depth, "i", name))
+        names.loops -= 1
+        made.count = draw(5)
+
+        return made
+    elseif choice == 19 and #(names.locals.a ?? {}) > 0 then
+        local held = names.locals.a ?? {}
+        local name = held[draw(#held)]
+        local made = statement("narrow", {}, name, inner(names, draw(2), depth, "i", name))
+        made.otherwise = inner(names, draw(2), depth, "f", name)
+
+        return made
+    elseif choice == 20 then
+        local loops, guarded = names.loops, names.guarded
+        names.loops, names.guarded = 0, true
+        local made = statement("guard", {}, nil, inner(names, draw(3), depth))
+        names.loops, names.guarded = loops, guarded
+        made.other = fresh(names, "c")
+
+        return made
+    end
+
+    return statement("say", {draws(names, ({"i", "f", "s"} as {Kind})[draw(3)], 1)})
+end
+
+bodyOf = function(names: Names, count: integer, depth: integer): {Statement}
+    local body: {Statement} = {}
+    for _ = 1, count do
+        body[#body + 1] = statementOf(names, depth)
+    end
+
+    return body
+end
+
+-- A function that may call `before`, named `name`.
+local function functionOf(draw: Draw, scenario: string, name: string, before: {Function}, last: boolean): Function
+    local kinds = {"i", "f", "s", "b", "l", "a"} as {Kind}
+    local results = {"i", "i", "f", "s", "b", "if"} as {Kind}
+    local own = Function(
+        name = name,
+        params = {},
+        result = last and "i" or results[draw(6)],
+        recursive = not last and draw(3) == 1,
+        body = {}
+    )
+    local names = Names(draw = draw, scenario = scenario, functions = before, own = own, locals = {}, writable = {})
+    for index = 1, last and 1 or draw(4) do
+        local kind: Kind = (last or own.recursive and index == 1) and "i" or kinds[draw(6)]
+        local param = "a" .. tostring(index)
+        own.params[index] = {param, kind}
+        declare(names, kind, param)
+    end
+    if own.recursive then
+        -- What it counts down only its calls of itself may change.
+        table.remove(names.writable.i ?? {}, 1)
+        local zero = Expression(kind = "literal", of = "i", value = 0, parts = {})
+        local done = made("op", "a", {made("local", "i", {}, own.params[1][1]), zero}, nil, "<=")
+        -- A call of itself here would never end.
+        own.recursive = false
+        own.body[1] = statement("if", {done}, nil, {returning(names)})
+        own.recursive = true
+    end
+    for _, each in ipairs(bodyOf(names, 1 + draw(last and 6 or 4), 1)) do
+        own.body[#own.body + 1] = each
+    end
+    own.body[#own.body + 1] = returning(names)
+
+    return own
+end
+
+--- A unit `draw` draws for scenario `name`, which may have no answer.
+export function generate(draw: Draw, name: string): Unit
+    local functions: {Function} = {}
+    for index = 1, 1 + draw(3) do
+        functions[index] = functionOf(draw, name, ("%sf%d"):format(name, index), functions, false)
+    end
+    functions[#functions + 1] = functionOf(draw, name, name, functions, true)
+
+    return Unit(functions = functions)
+end
+
+--- Drops each function and statement of `unit` that it `holds` without.
+export function shrink(unit: Unit, holds: function(): boolean): nil
+    local function reduce<T>(list: {T}, inside: function(T): nil): nil
+        local at = #list
+        while at >= 1 do
+            local dropped = table.remove(list, at) as T
+            if not holds() then
+                table.insert(list, at, dropped)
+                inside(dropped)
+            end
+            at -= 1
+        end
+    end
+
+    local function each(held: Statement): nil
+        reduce(held.body, each)
+        reduce(held.otherwise, each)
+    end
+
+    reduce(unit.functions, function(called: Function): nil
+        reduce(called.body, each)
+    end)
+end

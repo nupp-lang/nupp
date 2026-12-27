@@ -179,15 +179,16 @@ local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, 
 end
 
 -- A CALLF or CALLI at `at`, the `pc`th instruction, held to what `call` holds a
--- CallK that knows no callee to. A CALLI's method number bounds nothing: no
+-- CallK that knows no callee to, or a CALL or CALLIMPORT of function `target`, held
+-- to what it holds one that knows its own. A CALLI's method number bounds nothing: no
 -- handler reads it.
-local function valueCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, site: voidptr): boolean
+local function valueCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, site: voidptr, target: uint64): boolean
     local base = byteAt(d, at, BYTE_A)
     local nargs = byteAt(d, at, BYTE_B)
     local wanted = byteAt(d, at, BYTE_C)
 
     return windowed(base, nargs, wanted, nv)
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == ABSENT
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == target
         and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == 0ULL
         and sited(site, pc, base, nargs, wanted)
 end
@@ -247,6 +248,18 @@ local function pooled(d: voidptr, owner: uint64, at: uint64, shape: uint64): boo
     local kind = (shape >> opcodes.POOL_SHIFT) & opcodes.POOL_MASK
 
     return kind == 0ULL or poolHolds(d, owner, signedAt(d, at), kind)
+end
+
+-- Whether the CALLC at `at`, whose signed word names a C signature of function
+-- `owner`'s typed pool (`pooled`), takes one result and as many arguments as that
+-- signature does, in a frame of `nv` values.
+local function foreignCall(d: voidptr, owner: uint64, at: uint64, nv: uint64): boolean
+    local nargs = byteAt(d, at, BYTE_B)
+    local signature = native.load64(d, native.index(catalog.descriptorPoolEntry(d, owner, signedAt(d, at)) + WORD))
+
+    return byteAt(d, at, BYTE_C) == 1ULL
+        and windowed(byteAt(d, at, BYTE_A), nargs, 1ULL, nv)
+        and catalog.csigTakes(d, signature, nargs)
 end
 
 -- Whether the operands `shape` marks fit a function of `size` instructions,
@@ -644,10 +657,24 @@ local function scan(
                 site = site + 1ULL
             elseif op == opcodes.TYPED_CALLF or op == opcodes.TYPED_CALLI then
                 local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
-                if site >= last or not valueCall(d, at, pc, nv, row) then
+                if site >= last or not valueCall(d, at, pc, nv, row, ABSENT) then
                     return 0ULL
                 end
                 site = site + 1ULL
+            elseif op == opcodes.TYPED_CALL or op == opcodes.TYPED_CALLIMPORT then
+                local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
+                local target = native.load64(d, native.index(at + FUNCTION_FIELD))
+                if site >= last
+                    or target >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
+                    or not valueCall(d, at, pc, nv, row, target)
+                then
+                    return 0ULL
+                end
+                site = site + 1ULL
+            elseif op == opcodes.TYPED_CALLC then
+                if not foreignCall(d, owner, at, nv) then
+                    return 0ULL
+                end
             elseif op == opcodes.TYPED_CALLT then
                 local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
                 if site >= last or not typedCall(d, at, pc, nv, counts, row) then

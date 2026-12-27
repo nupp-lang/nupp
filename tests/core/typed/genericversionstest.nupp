@@ -676,6 +676,58 @@ return tostring(climb(9223372036854775800, 5, 4))
     )
 end
 
+-- `//` and negation, whose typed forms trap on the one quotient and the one negative
+-- that don't fit, each on the arguments and on what the version made of them.
+const LEAST = [[
+local function negated<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+    end
+    return -reached
+end
+local function divided<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached * by
+    end
+    return reached // by
+end
+local least = -9223372036854775807 - 1
+]]
+
+function M.theLeastIntegerNegatedInAVersionWraps(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local least = "-9223372036854775808"
+    same(LEAST .. "return tostring(negated(least, 0, 0))", least)
+    same(LEAST .. "return tostring(negated(least + 3, -1, 3))", least)
+    same(LEAST .. "return tostring(negated(5, 1, 2))", "-7")
+end
+
+function M.theLeastIntegerDividedByMinusOneInAVersionWraps(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local least = "-9223372036854775808"
+    same(LEAST .. "return tostring(divided(least, -1, 0))", least)
+    same(LEAST .. "return tostring(divided(least, -1, 2))", least)
+    same(LEAST .. "return tostring(divided(7, 2, 1))", "7")
+end
+
+function M.whatMustWrapAndCannotIsUntypedInAVersion(): nil
+    local code = derived({"main"}, {
+        main = LEAST .. "return tostring(negated(least, 1, 2)) .. tostring(divided(least, 1, 2))\n"
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 2)
+    for name, version in pairs(found) do
+        test(holds(version, "WADD.I64") or holds(version, "WMUL.I64"), name .. " has typed arithmetic")
+        test(not holds(version, "NEG.I64") and not holds(version, "IDIV.I64"), name .. " can't trap")
+    end
+end
+
 function M.anErrorInAVersionNamesItsLine(): nil
     if not runtimeRunsTyped() then
         return

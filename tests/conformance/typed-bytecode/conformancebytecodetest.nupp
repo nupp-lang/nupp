@@ -6,68 +6,59 @@ local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
 local INTERPRETER = {pending = "core-interpreter"}
+local EDITIONS = {pending = "editions-and-migration"}
 
 local ADD = [[
-local function add(a: i64, b: i64): i64
+local function add(a: int64, b: int64): int64
     return a + b
 end
 return add(1, 2)
 ]]
 
-conformance.case(
-    "typed-bytecode#format-replaced",
-    "no tag dispatched or table opcode remains",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
-local function build(): Array<i64>
-    local items: Array<i64> = {1, 2}
-    items[0] = items[1] + 1
+conformance.case("typed-bytecode#format-replaced", "no tag dispatched or table opcode remains", function(): nil
+    local counts = conformance.opcodes(
+        [[
+local function build(): {int64}
+    local items: {int64} = {1, 2}
+    items[1] = items[2] + 1
     return items
 end
 return build
-]]
-        )
-        for _, retired in ipairs({"Add", "NewTable", "GetIdx", "SetIdx", "PCall", "Len"}) do
-            test(counts[retired] == nil, retired .. " is a retired opcode")
-        end
-    end,
-    INTERPRETER
-)
+]],
+        true
+    )
+    for _, retired in ipairs({"Add", "NewTable", "GetIdx", "SetIdx", "PCall", "Len"}) do
+        test(counts[retired] == nil, retired .. " is a retired opcode")
+    end
+end)
 
 conformance.case("typed-bytecode#instruction-words", "instructions are encoded as fixed words", function(): nil
     conformance.present("src/nupp/core/bytecode/*.nupp")
     conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "EXT")
 end)
 
-conformance.case(
-    "typed-bytecode#slots-and-kinds",
-    "only an any is boxed",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
-local function mixed(n: i64, boxed: any): i64
-    local text = boxed as string
-    return n + #text
+conformance.case("typed-bytecode#slots-and-kinds", "only an any is boxed", function(): nil
+    local counts = conformance.opcodes(
+        [[
+local function mixed(n: int64, boxed: any): int64
+    local total: int64 = n
+    if boxed is int64 then
+        total = n + boxed
+    end
+    return total
 end
-return mixed
-]]
-        )
-        test(counts["ANYCAST"] == 1, "the any is narrowed once")
-        test(counts["ANYBOX"] == nil, "no typed value is boxed")
-    end,
-    INTERPRETER
-)
+return mixed as function(n: unknown, boxed: unknown): unknown
+]],
+        true
+    )
+    test(counts["ANYCAST.I64"] == 1, "the any is narrowed once")
+    test(counts["BOX.I"] == 1, "only the answer to an untyped caller is boxed")
+end)
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "an opcode names its operand types",
-    function(): nil
-        local counts = conformance.opcodes(ADD)
-        test(counts["ADD.I64"] == 1, "integer addition is ADD.I64")
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#typed-opcodes", "an opcode names its operand types", function(): nil
+    local counts = conformance.opcodes(ADD, true)
+    test(counts["ADD.I64"] == 1, "integer addition is ADD.I64")
+end)
 
 conformance.case(
     "typed-bytecode#typed-opcodes",
@@ -86,21 +77,17 @@ local function sum(a: Money, b: Money): Money
     return a + b
 end
 return sum
-]]
+]],
+            true
         )
         test(counts["CALL"] ~= nil, "the operator is a direct call to its method")
     end,
-    INTERPRETER
+    EDITIONS
 )
 
-conformance.case(
-    "typed-bytecode#frame-layout-table",
-    "each function carries a frame layout table",
-    function(): nil
-        conformance.present("src/nupp/core/bytecode/framelayout.nupp")
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#frame-layout-table", "each function carries a frame layout table", function(): nil
+    conformance.present("src/nupp/core/bytecode/layout.nupp")
+end)
 
 -- Pending on the checker alone, which has no number type meet an `Add` bound yet.
 -- Generics bounded by `number` have a typed body for each kind (genericversionstest).
@@ -112,39 +99,46 @@ conformance.case(
     function(): nil
         local counts = conformance.opcodes(
             [[
-local function twice<T is Add<T, T>>(value: T): T
-    return value + value
+local function either<T>(first: boolean, a: T, b: T): T
+    if first then
+        return a
+    end
+    return b
 end
-return twice(2) + i64(twice(1.5))
-]]
+local function mixed(n: int64, x: float64): float64
+    return either(true, n, 2) + either(false, x, 1.5)
+end
+return mixed
+]],
+            true
         )
-        test(counts["ADD.I64"] ~= nil and counts["ADD.F64"] ~= nil, "each instantiation has its own typed body")
+        test(counts["RET.I"] ~= nil and (counts["RET.F"] or 0) > 1, "each instantiation has its own typed body")
     end,
     INTERPRETER
 )
 
-conformance.case(
-    "typed-bytecode#placement-in-the-bytecode",
-    "an allocation opcode names its storage class",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
+conformance.case("typed-bytecode#placement-in-the-bytecode", "an allocation opcode names its storage class", function(): nil
+    local counts = conformance.opcodes(
+        [[
 local record Pair
-    left: i64
-    right: i64
+    left: int64
+    right: int64
 end
-local function sum(): i64
-    local pair = Pair(left = 1, right = 2)
-    return pair.left + pair.right
+local function total(n: int64): int64
+    local pair = Pair(left = 0, right = 1)
+    for i = 1, n do
+        pair.left = pair.left + pair.right
+        pair.right = pair.right + i
+    end
+    return pair.left
 end
-return sum
-]]
-        )
-        test(counts["ADD.I64"] ~= nil, "the sum is typed")
-        test(counts["NEW.GC"] == nil, "a pair that never escapes is not collected")
-    end,
-    INTERPRETER
-)
+return total
+]],
+        true
+    )
+    test(counts["NEW.FRAME"] == 1, "the pair lives in its frame")
+    test(counts["NEW.GC"] == nil, "a pair that never escapes is not collected")
+end)
 
 conformance.case("typed-bytecode#suspension", "a block that may not suspend is refused a yield", function(): nil
     conformance.refuses(
@@ -153,34 +147,22 @@ conformance.case("typed-bytecode#suspension", "a block that may not suspend is r
     )
 end)
 
-conformance.case(
-    "typed-bytecode#suspension",
-    "only a suspending function holds YIELD",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
-local function plain(n: i64): i64
+conformance.case("typed-bytecode#suspension", "only a suspending function holds YIELD", function(): nil
+    local counts = conformance.opcodes(
+        [[
+local function plain(n: int64): int64
     return n + 1
 end
-local function stepper(): nil
-    coroutine.yield()
+local function stepper(n: int64): int64
+    coroutine.yield(n + 1)
+    return n
 end
 return plain, stepper
-]]
-        )
-        test(counts["YIELD"] == 1, "the one suspending function yields")
-    end,
-    INTERPRETER
-)
-
-conformance.case(
-    "typed-bytecode#canonical-suspended-frame",
-    "a suspended frame is written in the canonical layout",
-    function(): nil
-        conformance.present("src/nupp/core/interp/frames.nupp")
-    end,
-    INTERPRETER
-)
+]],
+        true
+    )
+    test(counts["YIELD.V"] == 1, "the one suspending function yields")
+end)
 
 conformance.case("typed-bytecode#constants-and-source-positions", "each instruction maps to its source line", function(): nil
     local lines = conformance.lines(
@@ -194,14 +176,9 @@ return join("a", "b")
     test(lines[2] and lines[4], "the concatenation and the call keep their lines")
 end)
 
-conformance.case(
-    "typed-bytecode#image-format",
-    "an image carries a frozen region section",
-    function(): nil
-        conformance.holds("src/nupp/core/bytecode/image.nupp", "frozen")
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#image-format", "an image carries a frozen region section", function(): nil
+    conformance.present("src/nupp/core/bytecode/frozen.nupp")
+end)
 
 conformance.case("typed-bytecode#verification-and-trust", "the loader verifies every image", function(): nil
     -- The format is internal to the `nupp` namespace, so the case reaches it

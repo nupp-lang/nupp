@@ -958,6 +958,16 @@ static int jitallowed (void) {
   return setting && !strcmp(setting, "1");
 }
 
+/* CODE_HANDLER's sites that go into no compiled code: a store that marks a
+ * snapshot card, and from the second on the interpreter's own handlers
+ * (nupp.runtime.core.stitching). */
+enum { SITE_STORE = 4, SITE_INTERPRETER = 256 };
+
+static int interprets (uint64_t operation, uint64_t site) {
+  return operation == CODE_HANDLER &&
+         (site == SITE_STORE || site >= SITE_INTERPRETER);
+}
+
 /** Publishes code compiled at run time (partial-evaluation compiler,
  * Decision 12): CODE_MAP maps `bytes` of zeroed writable pages and answers
  * their address; CODE_PROTECT makes the pages at `code` executable and no
@@ -969,23 +979,25 @@ static int jitallowed (void) {
  * what goes in the pages and who holds them (nupp.runtime.core.compiledcode).
  *
  * The rest are the channel between a running program and the compiler it
- * carries, refused under the no-JIT gate like the others. CODE_REQUEST
- * queues the request record of `bytes` (at most CODE_RECORD_BYTES) at `code`
- * for this thread and answers 1, or 0 when the queue is full; CODE_TAKE
- * answers the oldest queued record, or 0 for none; CODE_FORGET drops every
- * queued or taken record in the `bytes` at `code`, which are about to be
- * unmapped. CODE_LOAD answers the word at `code`, and CODE_STORE32 and
- * CODE_STORE64 store `bytes` there as a word of that width and answer 1:
- * how a compiler, which is guest code, reads a request and the bytecode it
- * names, fills the pages it mapped and answers the request. A load checks
- * only that `code` is not null. A store is refused, answering 0, unless its
- * word lies wholly in pages CODE_MAP answered and neither CODE_PROTECT nor
- * CODE_FREE has reached since, or in one of the newest CODE_REQUESTS
- * records this thread's CODE_TAKE answered. CODE_CALL answers the address
- * stitched code reaches what its stencils name by the `bytes` at `code`
- * (native/corec/stencilcalls.h), and CODE_HANDLER that of the interpreter's
- * handler that goes into it at site `bytes`. Both answer 0 when this runtime
- * runs none.
+ * carries, refused under the no-JIT gate like the others, but for the handlers
+ * `interprets` names. CODE_REQUEST queues the request record of `bytes` (at
+ * most CODE_RECORD_BYTES) at `code` for this thread and answers 1, or 0 when
+ * the queue is full; CODE_TAKE answers the oldest queued record, or 0 for
+ * none; CODE_FORGET drops every queued or taken record in the `bytes` at
+ * `code`, which are about to be unmapped. CODE_LOAD answers the word at
+ * `code`, and CODE_STORE32 and CODE_STORE64 store `bytes` there as a word of
+ * that width and answer 1: how a compiler, which is guest code, reads a
+ * request and the bytecode it names, fills the pages it mapped and answers the
+ * request. A load checks only that `code` is not null. A store is refused,
+ * answering 0, unless its word lies wholly in pages CODE_MAP answered and
+ * neither CODE_PROTECT nor CODE_FREE has reached since, or in one of the
+ * newest CODE_REQUESTS records this thread's CODE_TAKE answered. CODE_CALL
+ * answers the address stitched code reaches what its stencils name by the
+ * `bytes` at `code` (native/corec/stencilcalls.h), and CODE_HANDLER that of
+ * the interpreter's handler that goes into it at site `bytes`. Both answer 0
+ * when this runtime runs none, and CODE_HANDLER answers under the no-JIT gate
+ * too for a site where nothing compiled runs. CODE_COUNT answers what
+ * `nuppstitchcount` does for `bytes`.
  *
  * CODE_ADD puts more code in pages already sealed, so that many functions
  * share them. The first word at `code`, which can be any memory, is where to
@@ -999,7 +1011,7 @@ __declspec(dllexport)
 uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
   size_t page;
 
-  if (!jitallowed()) {
+  if (!jitallowed() && !interprets(operation, bytes)) {
     return 0;
   }
 
