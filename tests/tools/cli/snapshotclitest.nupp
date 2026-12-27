@@ -1,0 +1,42 @@
+-- `nupp snapshot inspect`, which prints where a save's bytes go.
+local snapshot = require("nupp.snapshot")
+local test = require("assert")
+local loader: any = require
+local json: any = loader("testjson")
+local fs: any = loader("nupp.compiler.fs")
+local incli: any = loader("tests.helpers.incli")
+local scratch: any = loader("tests.helpers.scratchdir")
+
+local M = {}
+
+local record Actor
+    name: string
+    tags: {string}
+end
+
+function M.inspectPrintsTheSizesOfASave(): nil
+    local actors: {Actor} = {}
+    for id = 1, 30 do
+        actors[id] = Actor(name = "actor" .. tostring(id), tags = {"actor", "live"})
+    end
+    local dir = scratch.make()
+    local path = dir .. "/world.save"
+    fs.writeFile(path, snapshot.save({actors = actors}))
+    local status, text = incli.run({"snapshot", "inspect", path})
+    local jsonStatus, encoded = incli.run({"snapshot", "inspect", "--json", path})
+    fs.writeFile(path, "no save")
+    local refused, _, problem = incli.run({"snapshot", "inspect", path})
+    scratch.remove(dir)
+
+    test.eq(status, 0)
+    for _, expected in ipairs({"before compression", "Actor", "value.actors[].name"}) do
+        assert(text:find(expected, 1, true), text)
+    end
+    test.eq(jsonStatus, 0)
+    local decoded: any = json.decode(encoded)
+    assert(decoded.ok and #decoded.paths > 5 and decoded.roots[1].name == "value")
+    test.eq(refused, 1)
+    assert(problem:find("not a save", 1, true), problem)
+end
+
+return M

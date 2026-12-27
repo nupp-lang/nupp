@@ -1,0 +1,416 @@
+--[[
+Loop vectorization: a counted loop that sums a contiguous array of 64-bit
+integers, wrapping, is entered through a loop that sums it two lanes at a time,
+and is itself left to sum what remains.
+
+The loop it takes is an innermost one whose blocks run one after another, all
+but one of them going on to the next and that one leaving it or going round,
+where:
+
+- the block it starts at takes two values: its index, which each turn is itself
+  and one, and the sum, which each turn is itself and a word the loop loads;
+- the word is loaded at an address the loop does not change and the index times
+  eight bytes from it;
+- the loop goes round while the index, before or after its step, is below a
+  value the loop does not change; and
+- nothing else in it reads memory, has an effect or may trap.
+
+Such a loop does nothing but read until it leaves, so any number of its first
+turns may be run another way as long as it is then entered with the index and
+the sum they leave. Wrapping addition may be done in any order, so the vector
+loop's sums of two lanes each, added together, are the sum the scalar loop makes
+of the same words. The scalar loop is unchanged: it runs the rest, the turn that
+leaves it always among them, and makes whatever is read after it. Every other
+loop is left as it was.
+
+    ahead:  0 <= index and index < bound?     yes to `turns`, no to the loop
+    turns:  index < bound - margin?           yes to `sums`, no to `rest`
+    sums:   add a round of words, index + round, back to `turns`
+    rest:   add the sums together, and on to the loop
+
+`margin` is the farthest word of a round from its first, so the test of `turns`
+is the fact each load from a span cites.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const numbering = require("nupp.core.optimize.numbering")
+const ranges = require("nupp.core.optimize.ranges")
+const scope = require("nupp.core.optimize.scope")
+const words = require("nupp.core.optimize.words")
+const {type Flow, type Loop} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+const WORD = 8
+
+-- A round adds 32 words into eight sums. It loads four vectors at a time, so no
+-- processor needs registers for all of a round's words.
+const VECTORS = 16
+const SUMS = 8
+const LOADED = 4
+const LANES = 2
+const ROUND = VECTORS * LANES
+
+-- What a loop this vectorizes does, in an open graph.
+local type Reduction = {
+    header: integer,
+
+    --- The places of the index and the sum among the header's parameters.
+    index: integer,
+    sum: integer,
+
+    --- The load, the value its address starts at, and how many bytes from there
+    --- the word of index zero is.
+    load: integer,
+    base: integer,
+    offset: integer,
+
+    --- What the index is held below, and whether after its step.
+    bound: integer,
+    late: boolean,
+
+    --- The edges that enter the loop.
+    entering: {integer}
+}
+
+-- Whether the loop's blocks run in a ring, each going on to the next but one,
+-- which leaves or goes on. Answers that one, or 0.
+local function leavingBlock(g: Graph, flow: Flow, loop: Loop, inside: {[integer]: boolean}): integer
+    local leaving: integer = 0
+    for _, at in ipairs(loop.blocks) do
+        if at ~= loop.header and #flow.edges[at] ~= 1 then
+            return 0
+        end
+        if g.terminators[at] == "branch" and leaving == 0 then
+            leaving = at
+        elseif g.terminators[at] ~= "jump" then
+            return 0
+        end
+    end
+    if leaving == 0 then
+        return 0
+    end
+    local first, second = g.targets[flat.edgeOf(g, leaving, 1)], g.targets[flat.edgeOf(g, leaving, 2)]
+
+    return inside[first] ~= inside[second] and leaving or 0
+end
+
+-- The one load of the loop, or 0 when it has several or does anything else but
+-- compute.
+local function onlyLoad(g: Graph, loop: Loop): integer
+    local load: integer = 0
+    for _, at in ipairs(loop.blocks) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            if g.operations[id] == "NativeLoad" and load == 0 then
+                load = id
+            elseif numbering.effectOf(g, id) ~= "pure" then
+                return 0
+            end
+            id = g.nexts[id]
+        end
+    end
+
+    return load
+end
+
+-- The edges into the loop's header from outside it, and the one from in it, or
+-- 0 when it has several.
+local function edgesInto(flow: Flow, loop: Loop, inside: {[integer]: boolean}): ({integer}, integer)
+    local entering: {integer} = {}
+    local back: integer = 0
+    local backs: integer = 0
+    for place, edge in ipairs(flow.edges[loop.header]) do
+        if inside[flow.sources[loop.header][place]] then
+            back = edge
+            backs += 1
+        else
+            entering[#entering + 1] = edge
+        end
+    end
+
+    return entering, backs == 1 and back or 0
+end
+
+-- Whether the loop leaves value `id` as it is.
+local function fixed(g: Graph, inside: {[integer]: boolean}, id: integer): boolean
+    return scope.isConstant(g, id) or not inside[g.homes[id]]
+end
+
+-- Fills in the index and the sum of `r` from what `back` passes the header.
+-- Answers whether they are all it passes.
+local function findSteps(g: Graph, r: Reduction, back: integer): boolean
+    if g.parameterCounts[r.header] ~= 2 then
+        return false
+    end
+    for place = 1, 2 do
+        local id = flat.parameterOf(g, r.header, place)
+        local passed = flat.carriedOf(g, back, place)
+        local sum = words.made(g, words.bare(g, passed), "IAdd")
+        if words.apart(g, passed, "IAdd", 1) == id then
+            r.index = place
+        elseif sum ~= 0 then
+            local left = words.bare(g, flat.argument(g, sum, 1) as integer)
+            local right = words.bare(g, flat.argument(g, sum, 2) as integer)
+            local word = g.results[r.load]
+            if left == id and right == word or left == word and right == id then
+                r.sum = place
+            end
+        end
+    end
+
+    return r.index ~= 0 and r.sum ~= 0
+end
+
+-- Fills in where `r` loads from. Answers whether the loop reads one word after
+-- another there.
+local function findAddress(g: Graph, r: Reduction, inside: {[integer]: boolean}): boolean
+    local index = flat.parameterOf(g, r.header, r.index)
+    local kind = g.kinds[g.results[r.load]]
+    r.base = flat.argument(g, r.load, 1) as integer
+    local scaled, distance = words.shifted(g, flat.argument(g, r.load, 2) as integer)
+    r.offset = distance
+    local eightTimes = words.apart(g, scaled, "NativeIMul", WORD) == index
+        or words.apart(g, scaled, "IShl", 3) == index and words.made(g, scaled, "IShl") ~= 0
+
+    return eightTimes
+        and flat.argument(g, r.load, 3) == WORD
+        and (kind == "int64" or kind == "uint64")
+        and fixed(g, inside, r.base)
+end
+
+-- Fills in what `r` holds its index below, from the branch that ends block
+-- `leaving`. Answers whether that is something the loop doesn't change.
+local function findBound(g: Graph, r: Reduction, inside: {[integer]: boolean}, leaving: integer): boolean
+    local condition = g.arguments[g.terminatorStarts[leaving]] as integer
+    local order = ranges.orderOf(g, g.definitions[condition], inside[g.targets[flat.edgeOf(g, leaving, 1)]] == true)
+    if order == nil or order.unsigned then
+        return false
+    end
+    local index = flat.parameterOf(g, r.header, r.index)
+    r.bound = order.more
+    r.late = order.less ~= index
+
+    return (not r.late or words.apart(g, order.less, "IAdd", 1) == index) and fixed(g, inside, r.bound)
+end
+
+-- Whether the vector loop's loads can be proved to stay in their span: the bound
+-- is the span's count, and the index starts at a constant that is not below
+-- zero.
+local function provable(g: Graph, r: Reduction): boolean
+    if ranges.countedSpan(g, r.bound) ~= r.base or r.offset ~= ranges.SPAN_ELEMENTS then
+        return false
+    end
+    for _, edge in ipairs(r.entering) do
+        local start = words.known(g, flat.carriedOf(g, edge, r.index))
+        if start == nil or (start as integer) < 0 then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Whether the loop is what a vector loop left over: the block before it adds the
+-- lanes of one together.
+local function entered(g: Graph, flow: Flow, loop: Loop, inside: {[integer]: boolean}): boolean
+    for _, from in ipairs(flow.sources[loop.header]) do
+        local id = inside[from] and 0 or g.heads[from]
+        while id ~= 0 do
+            if g.operations[id] == "NativeVReduceI" then
+                return true
+            end
+            id = g.nexts[id]
+        end
+    end
+
+    return false
+end
+
+-- What `loop` sums, or nil when it is not a loop this vectorizes.
+local function reductionOf(g: Graph, flow: Flow, loop: Loop): Reduction?
+    if loop.header == 0 then
+        return nil
+    end
+    local inside: {[integer]: boolean} = {}
+    for _, at in ipairs(loop.blocks) do
+        inside[at] = true
+    end
+    local leaving = leavingBlock(g, flow, loop, inside)
+    local load = leaving ~= 0 and onlyLoad(g, loop) or 0
+    if load == 0 or entered(g, flow, loop, inside) then
+        return nil
+    end
+    local entering, back = edgesInto(flow, loop, inside)
+    local r: Reduction = {
+        header = loop.header,
+        index = 0,
+        sum = 0,
+        load = load,
+        base = 0,
+        offset = 0,
+        bound = 0,
+        late = false,
+        entering = entering
+    }
+    local found = back ~= 0
+        and #entering > 0
+        and findSteps(g, r, back)
+        and findAddress(g, r, inside)
+        and findBound(g, r, inside, leaving)
+
+    return found and (g.facts[load] == 0 or provable(g, r)) and r or nil
+end
+
+-- The value operation `name` gives at the end of block `at`.
+local function emit(
+    g: Graph,
+    r: Reduction,
+    at: integer,
+    name: string,
+    kind: string,
+    first: any?,
+    second: any?,
+    third: any?
+): integer
+    return g.results[flat.append(g, at, name, kind, g.positions[r.load], first, second, third)]
+end
+
+local function constant(g: Graph, r: Reduction, at: integer, value: integer): integer
+    return emit(g, r, at, "NativeConstant", "int64", value)
+end
+
+-- Value `id` in block `at` as a word of `kind`.
+local function cast(g: Graph, r: Reduction, at: integer, id: integer, kind: string): integer
+    return g.kinds[id] == kind and id or emit(g, r, at, "NativeWordCast", kind, id)
+end
+
+local function finish(g: Graph, r: Reduction, at: integer, name: string, values: {any}, targets: {integer}): nil
+    flat.terminate(g, at, name, values, targets, g.positions[r.load])
+end
+
+local function carry(g: Graph, at: integer, index: integer, carried: {integer}): nil
+    for _, id in ipairs(carried) do
+        flat.carry(g, flat.edgeOf(g, at, index), id)
+    end
+end
+
+-- Adds a round of words from index `index` to `sums` in block `at`, each load
+-- citing compare `fact` where the loop's own load cites one. Answers the sums.
+local function addRound(g: Graph, r: Reduction, at: integer, index: integer, sums: {integer}, fact: integer): {integer}
+    local scaled = emit(g, r, at, "NativeIMul", "int64", index, constant(g, r, at, WORD))
+    local offset = emit(g, r, at, "IAdd", "int64", scaled, constant(g, r, at, r.offset))
+    local from = emit(g, r, at, "PointerOffset", "voidptr", r.base, offset)
+    local added: {integer} = {}
+    for place, sum in ipairs(sums) do
+        added[place] = sum
+    end
+    for first = 0, VECTORS - 1, LOADED do
+        local loaded: {integer} = {}
+        for vector = first, first + LOADED - 1 do
+            local distance = constant(g, r, at, vector * flat.VECTOR_BYTES)
+            local id = emit(g, r, at, "NativeVLoad", "int64x2", from, distance, flat.VECTOR_BYTES)
+            if g.facts[r.load] ~= 0 then
+                flat.cite(g, g.definitions[id], fact)
+            end
+            loaded[#loaded + 1] = id
+        end
+        for number, id in ipairs(loaded) do
+            local place = (first + number - 1) % SUMS + 1
+            added[place] = emit(g, r, at, "NativeVBinary", "int64x2", added[place], id, "add")
+        end
+    end
+
+    return added
+end
+
+-- The sum of every lane of `sums` in block `at`, a word of `kind`.
+local function reduced(g: Graph, r: Reduction, at: integer, sums: {integer}, kind: string): integer
+    local stride: integer = 1
+    while stride < SUMS do
+        for place = 1, SUMS, stride * 2 do
+            sums[place] = emit(g, r, at, "NativeVBinary", "int64x2", sums[place], sums[place + stride], "add")
+        end
+        stride *= 2
+    end
+
+    return emit(g, r, at, "NativeVReduceI", kind, sums[1], "add")
+end
+
+-- Enters the loop `r` describes through a vector loop.
+local function enter(g: Graph, r: Reduction): nil
+    local indexKind = g.kinds[flat.parameterOf(g, r.header, r.index)]
+    local sumKind = g.kinds[flat.parameterOf(g, r.header, r.sum)]
+    local ahead, turns, sums, rest = flat.block(g), flat.block(g), flat.block(g), flat.block(g)
+    local taken: {integer} = {}
+    for place = 1, 2 do
+        taken[place] = flat.parameter(g, ahead, place == r.index and indexKind or sumKind)
+    end
+    for _, edge in ipairs(r.entering) do
+        g.targets[edge] = ahead
+    end
+
+    -- The bound is above zero where the index is not below zero and is below it,
+    -- so what is taken from it doesn't wrap.
+    local start = cast(g, r, ahead, taken[r.index], "int64")
+    local bound = cast(g, r, ahead, r.bound, "int64")
+    local margin: integer = r.late and ROUND or ROUND - 1
+    local limit = emit(g, r, ahead, "ISub", "int64", bound, constant(g, r, ahead, margin))
+    local nothing = emit(g, r, ahead, "NativeVSplat", "int64x2", 0)
+    local positive = emit(g, r, ahead, "NativeICmp", "boolean", start, constant(g, r, ahead, 0), ">=")
+    local below = emit(g, r, ahead, "NativeICmp", "boolean", start, bound, "<")
+    finish(g, r, ahead, "branch", {emit(g, r, ahead, "IAnd", "boolean", positive, below)}, {turns, r.header})
+    local first: {integer} = {start}
+    for place = 1, SUMS do
+        first[place + 1] = nothing
+    end
+    carry(g, ahead, 1, first)
+    carry(g, ahead, 2, taken)
+
+    local index = flat.parameter(g, turns, "int64")
+    local held: {integer} = {}
+    for place = 1, SUMS do
+        held[place] = flat.parameter(g, turns, "int64x2")
+    end
+    local more = emit(g, r, turns, "NativeICmp", "boolean", index, limit, "<")
+    finish(g, r, turns, "branch", {more}, {sums, rest})
+
+    local passed = addRound(g, r, sums, index, held, g.definitions[more])
+    table.insert(passed, 1, emit(g, r, sums, "IAdd", "int64", index, constant(g, r, sums, ROUND)))
+    finish(g, r, sums, "jump", {}, {turns})
+    carry(g, sums, 1, passed)
+
+    local total = reduced(g, r, rest, held, sumKind)
+    local left: {integer} = {0, 0}
+    left[r.index] = cast(g, r, rest, index, indexKind)
+    left[r.sum] = emit(g, r, rest, "IAdd", sumKind, taken[r.sum], total)
+    finish(g, r, rest, "jump", {}, {r.header})
+    carry(g, rest, 1, left)
+end
+
+--- Enters each loop of `g` that sums an array of integers through a vector loop.
+--- Answers whether there was one.
+export function run(g: Graph): boolean
+    local flow = flows.of(g)
+    scope.open(g, flow)
+    local innermost: {[integer]: boolean} = {}
+    for number, loop in ipairs(flow.loops) do
+        innermost[number] = true
+        if loop.parent ~= 0 then
+            innermost[loop.parent] = false
+        end
+    end
+    local found: {Reduction} = {}
+    for number, loop in ipairs(flow.loops) do
+        local r = innermost[number] and reductionOf(g, flow, loop) or nil
+        if r ~= nil then
+            found[#found + 1] = r as Reduction
+        end
+    end
+    for _, r in ipairs(found) do
+        enter(g, r)
+    end
+    scope.close(g, #found > 0 and flows.of(g) or flow)
+
+    return #found > 0
+end

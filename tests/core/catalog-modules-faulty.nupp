@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesfaulty
-
 -- A module whose body raises the first time it runs, after its exports are
 -- published and its function defined.
 const tally = require("nupp.core.catalogmodulestally")

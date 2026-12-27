@@ -1,5 +1,3 @@
-module nupp.core.catalogsettransfer
-
 local snapshot = require("nupp.snapshot")
 local channels = require("nupp.runtime.provider.corechannels")
 

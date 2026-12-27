@@ -1,5 +1,3 @@
-module nupp.compiler.backend.x64.select
-
 --[[
 Instruction selection for x86-64: machine IR under an allocation to the bytes
 of one function. Each family of operations has a selection function of its own
@@ -11,6 +9,7 @@ const {type Family} = require("nupp.compiler.backend.backend")
 const allocate = require("nupp.compiler.backend.allocate")
 const ir = require("nupp.compiler.backend.ir")
 const family = require("nupp.compiler.backend.family")
+const saves = require("nupp.compiler.backend.saves")
 const code = require("nupp.compiler.backend.x64.code")
 const scalar = require("nupp.compiler.backend.x64.scalar")
 const target = require("nupp.compiler.backend.x64.target")
@@ -37,8 +36,8 @@ const FAMILY_CONVERT: 5 = family.CONVERT as 5
 const FAMILY_MEMORY: 6 = family.MEMORY as 6
 const FAMILY_CALL: 7 = family.CALL as 7
 
-const OP_ICONST: 1 = ir.OP_ICONST as 1
-const OP_FCONST: 2 = ir.OP_FCONST as 2
+const OP_ICMP: 20 = ir.OP_ICMP as 20
+const OP_STORE: 25 = ir.OP_STORE as 25
 
 --- The selection function of each operation family.
 export const families: {
@@ -58,9 +57,7 @@ export const families: {
 export type Result = state.Result
 
 --- Allocates the registers of `f`, whose C calls follow System V or Win64.
-export function allocateRegisters(f: ir.Function, systemV: boolean): allocate.Allocation
-    return allocate.run(f, target.allocator(systemV))
-end
+export const allocateRegisters = state.allocateRegisters
 
 -- Moves the parameters to where they live.
 local function entry(s: state.State): nil
@@ -81,12 +78,26 @@ local function entry(s: state.State): nil
         if offset ~= nil then
             local dest = ir.isFloat(kind) and FPTMP or TMP
             scalar.load(b, dest, ARENA, FIRST_ARGUMENT + offset, kind, 0, false)
-            state.write(s, f.params[f.firstParam[1] + i - 1], dest)
+            scalar.write(b, dest, a.location[f.params[f.firstParam[1] + i - 1]], kind, s.spill)
         end
     end
 end
 
--- Fills `i` with the instruction at `at` and reads its first two operands.
+-- Works out which saved values `block` is entered with, and stores its
+-- parameters where the function saves values as it defines them.
+local function enterBlock(s: state.State, block: integer): nil
+    local f = s.f
+    saves.enter(s.saves, block)
+    if #s.saves.values > 0 and not s.saves.lazy then
+        for p = f.firstParam[block], f.firstParam[block] + f.nparams[block] - 1 do
+            if s.a.used[f.params[p]] ~= false then
+                state.define(s, f.params[p])
+            end
+        end
+    end
+end
+
+-- Fills `i` with the instruction at `at`.
 local function describe(s: state.State, i: state.Instruction, at: integer): nil
     local f = s.f
     local op, kind, first, n = f.op[at], f.kind[at], f.firstArg[at], f.nargs[at]
@@ -96,15 +107,41 @@ local function describe(s: state.State, i: state.Instruction, at: integer): nil
     i.srcKind = n >= 1 and f.valueKinds[f.args[first]] or kind
     i.srcBits = state.bitsOf(i.srcKind)
     i.mathWidth = i.bits < 32 and 32 or i.bits
-    i.immediate = s.immediates[at]
-    i.dst = ir.isFloat(kind) and FPTMP or RAX
+    i.immediate = s.plan.immediates[at]
+    i.address, i.index = s.plan.addresses[at], 0
+    local location = i.result ~= 0 and s.a.location[i.result] or 0
+    i.dst = location > 0 and target.register(location) or ir.floatBank(kind) and FPTMP or RAX
 end
 
--- Reads the first two operands of `i`, less a literal it encodes.
+-- Reads the first two operands of `i`, less a literal it encodes, and what it
+-- addresses: a load reads its address first, and a store second.
 local function operands(s: state.State, i: state.Instruction): nil
     local f = s.f
-    i.x = i.n >= 1 and state.read(s, f.args[i.first], TMP, FPTMP) or 0
-    i.y = i.n >= 2 and i.immediate == nil and state.read(s, f.args[i.first + 1], TMP2, FPTMP2) or 0
+    local address = i.address
+    i.x, i.y = 0, 0
+    if address ~= nil then
+        local stores = i.op == OP_STORE
+        if stores and i.immediate == nil then
+            i.x = state.read(s, f.args[i.first], TMP, FPTMP)
+        end
+        local base = state.read(s, address.base, stores and TMP2 or TMP, FPTMP)
+        i.index = address.index ~= 0 and state.read(s, address.index, stores and RAX or TMP2, FPTMP2) or 0
+        if stores then
+            i.y = base
+        else
+            i.x = base
+        end
+    elseif i.immediate ~= nil then
+        local base = state.read(s, assert(s.plan.operands[i.at]), TMP, FPTMP)
+        if i.op == OP_STORE then
+            i.y = base
+        else
+            i.x = base
+        end
+    else
+        i.x = i.n >= 1 and state.read(s, f.args[i.first], TMP, FPTMP) or 0
+        i.y = i.n >= 2 and state.read(s, f.args[i.first + 1], TMP2, FPTMP2) or 0
+    end
 end
 
 -- Selects instruction `at` through its family's function.
@@ -118,14 +155,15 @@ local function selectInstruction(s: state.State, at: integer): nil
     elseif kind == FAMILY_CALL then
         calls.call(s, i)
         return
-    elseif s.block.fused and at == s.block.compareAt then
-        compare.fusedFlags(s, i)
+    elseif s.plan.omitted[at] then
         return
-    elseif (op == OP_ICONST or op == OP_FCONST) and (s.uses[i.result] or 0) == 0 then
-        -- A folded displacement can leave its constant without a machine use.
+    elseif op == OP_ICMP and (s.block.fused and at == s.block.compareAt or s.plan.selected[at]) then
+        compare.flags(s, i)
         return
     end
-    operands(s, i)
+    if kind ~= FAMILY_COMPARE then
+        operands(s, i)
+    end
     local _ = switch kind do
         case FAMILY_INTEGER -> integer.integer(s, i)
         case FAMILY_FLOAT -> float.float(s, i)
@@ -144,15 +182,17 @@ end
 export function run(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): Result
     local s = state.new(f, systemV, allocation)
     entry(s)
-    local order = s.a.blockOrder
+    local order = s.emitted
     for at, block in ipairs(order) do
         code.label(s.b, block)
+        enterBlock(s, block)
         compare.prepare(s, block, order[at + 1] or 0)
         for instruction = f.blockStart[block], f.blockEnd[block] do
             selectInstruction(s, instruction)
         end
+        saves.leave(s.saves, block)
     end
-    local finished = code.finish(s.b)
+    local finished = code.finish(s.b, true)
 
     return {bytes = finished.bytes, calls = finished.calls, frameBytes = s.frame}
 end

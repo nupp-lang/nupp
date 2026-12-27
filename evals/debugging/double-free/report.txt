@@ -1,0 +1,2 @@
+`nupp run main.nupp` plays 600 frames of the game with nobody at the controls. It
+stops with an error after several hundred of them, never sooner.

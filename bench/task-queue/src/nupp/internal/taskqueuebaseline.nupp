@@ -1,5 +1,3 @@
-module nupp.internal.taskqueuebaseline
-
 const jobs = require("nupp.internal.taskqueuejobs")
 
 local type WakeSource = {

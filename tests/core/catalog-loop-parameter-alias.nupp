@@ -1,5 +1,3 @@
-module nupp.core.catalogloopparameteralias
-
 -- A loop body's local that aliases a parameter, followed by a branch, does
 -- not change the parameter the loop carries.
 local function count(t: {[string]: integer}, limit: integer): integer

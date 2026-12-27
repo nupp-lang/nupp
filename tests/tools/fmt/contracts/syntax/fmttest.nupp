@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.formatfixture")
+local fixture: any = loader("tests.helpers.formatfixture")
 local testAssert: any = fixture.testAssert
 local fmt: any = fixture.fmt
 local formatter: any = fixture.formatter
@@ -53,7 +53,7 @@ function M.spacingBasics(): nil
     testAssert.eq(fmt1("local x=1+2"), "local x = 1 + 2\n")
     testAssert.eq(fmt1("const x:number=1"), "const x: number = 1\n")
     testAssert.eq(fmt1("f( x , y )"), "f(x, y)\n")
-    testAssert.eq(fmt1("local f = function () return nil end"), "local f = function()\n    return nil\nend\n")
+    testAssert.eq(fmt1("local function f () return nil end"), "local function f()\n    return nil\nend\n")
     testAssert.eq(fmt1("local f: function (number): string"), "local f: function(number): string\n")
     testAssert.eq(fmt1("t . a [ 1 ] : m ( )"), "t.a[1]:m()\n")
     testAssert.eq(fmt1("f\"lit\"", "plain.lua"), "f\"lit\"\n")
@@ -61,30 +61,32 @@ function M.spacingBasics(): nil
 end
 
 function M.declaredModulesAndExports(): nil
-    local source = "module sample.api\nexport record Thing\nvalue:integer\nend\n"
+    local source = "export record Thing\nvalue:integer\nend\n"
         .. "export function make(value:integer):Thing\nreturn Thing(value=value)\nend\n"
         .. "const {type External as LocalExternal,value as result}=require(\"other\")\n"
-        .. "export=setmetatable(result,{__call=make})"
-    local expected = "module sample.api\n\nexport record Thing\n    value: integer\nend\n"
+        .. "return setmetatable(result,{__call=make})"
+    local expected = "export record Thing\n    value: integer\nend\n"
         .. "export function make(value: integer): Thing\n    return Thing(value = value)\nend\n"
         .. "\nconst {type External as LocalExternal, value as result} = require(\"other\")\n"
-        .. "export = setmetatable(result, {__call = make})\n"
+        .. "return setmetatable(result, {__call = make})\n"
     local formatted = fmt1(source)
     testAssert.eq(formatted, expected)
     testAssert.eq(fmt1(formatted), expected, "declared module formatting is idempotent")
 end
 
-function M.moduleHeaderSeparation(): nil
-    testAssert.eq(fmt1("module sample\nlocal value=1"), "module sample\n\nlocal value = 1\n")
+function M.moduleDocumentationStaysAboveTheFirstDeclaration(): nil
     testAssert.eq(
-        fmt1("--[[Module documentation.]]\nmodule sample\nexport const value:integer=1"),
-        "--[[Module documentation.]]\nmodule sample\n\nexport const value: integer = 1\n"
+        fmt1("--[[Module documentation.]]\nexport const value:integer=1"),
+        "--[[Module documentation.]]\nexport const value: integer = 1\n"
     )
-    testAssert.eq(
-        fmt1("module sample -- header\nconst dependency=require(\"dependency\")"),
-        "module sample -- header\n\nconst dependency = require(\"dependency\")\n"
-    )
-    testAssert.eq(fmt1("module sample; local value=1"), "module sample;\n\nlocal value = 1\n")
+end
+
+function M.removedModuleFormsRemainUnchanged(): nil
+    for _, source in ipairs({"module sample\nlocal value=1", "local value=1\nexport=value"}) do
+        local formatted, errors = formatter:format(source, "test.nupp")
+        testAssert.eq(formatted, source)
+        testAssert.eq(errors[1] and errors[1].code, "NUPP1005")
+    end
 end
 
 function M.countedCParameters(): nil

@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsxpcall
-
 -- xpcall: a call that succeeds answers true and its results; one that
 -- fails answers false and what its message handler made of the error, the
 -- handler running even when only the status is kept.

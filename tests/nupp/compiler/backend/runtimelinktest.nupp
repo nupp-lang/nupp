@@ -1,0 +1,89 @@
+-- The x86-64 runtime as assembler text (nupp.compiler.backend.x64.runtimelink).
+local test = require("assert")
+local runtimelink = require("nupp.compiler.backend.x64.runtimelink")
+local M = {}
+
+local type Call = {
+    offset: integer,
+    name: string,
+    held: boolean?
+}
+
+-- A function of `bytes` zeros whose calls' displacements are among them.
+local function selected(bytes: integer, frameBytes: integer, calls: {Call}): any
+    return {bytes = ("\0"):rep(bytes), frameBytes = frameBytes, calls = calls}
+end
+
+local function written(functions: {[string]: any}, windows: boolean): (string, integer)
+    local symbols: {[string]: string} = {}
+    for name in pairs(functions) do
+        symbols[name] = "f_" .. name
+    end
+    local parts: {string} = {}
+    local spill = runtimelink.assembly(
+        {
+            functions = functions,
+            symbols = symbols,
+            exported = {outer = true},
+            c = function(name: string): string
+                return "_" .. name
+            end
+        },
+        windows,
+        function(text: string): nil
+            parts[#parts + 1] = text
+        end
+    )
+
+    return table.concat(parts), spill
+end
+
+local function has(text: string, wanted: string): nil
+    test(text:find(wanted, 1, true) ~= nil, wanted .. " is in\n" .. text)
+end
+
+function M.callsAreBoundByLabel(): nil
+    local text = written({outer = selected(13, 0, {{offset = 9, name = "inner"}}), inner = selected(1, 0, {})}, false)
+    has(text, ".globl f_outer\nf_outer:\n  .quad 0x0000000000000000\n  .byte 0\n  .long f_inner-.-4\n")
+    has(text, "f_inner:\n  .byte 0\n")
+    test(text:find(".globl f_inner", 1, true) == nil, "only what others link to is global")
+end
+
+-- A call the caller's frame outlives nests; a tail call takes its place.
+function M.theArenaHoldsTheDeepestChain(): nil
+    local _, spill = written(
+        {
+            outer = selected(8, 32, {
+                {offset = 0, name = "held", held = true},
+                {offset = 4, name = "tail"}
+            }),
+            held = selected(0, 48, {}),
+            tail = selected(0, 64, {})
+        },
+        false
+    )
+    test.eq(spill, 80)
+end
+
+function M.aRecursiveRuntimeIsRefused(): nil
+    local ok, problem = pcall(written, {outer = selected(4, 0, {{offset = 0, name = "outer", held = true}})}, false)
+    test.eq(ok, false)
+    has(tostring(problem), "recursive call graph")
+end
+
+function M.importsGoThroughTheBridgesTable(): nil
+    local functions = {outer = selected(4, 0, {{offset = 0, name = "core_os_3"}})}
+    has(written(functions, false), ".Lnupp_import_1:\n  jmp qword ptr [r14+24]\n")
+end
+
+-- A foreign symbol is resolved once, by the platform's own convention.
+function M.foreignSymbolsAreResolvedOnFirstUse(): nil
+    local functions = {outer = selected(4, 0, {{offset = 0, name = "foreign\0009\0006\0007\0\0strlen"}})}
+    local systemV = written(functions, false)
+    has(systemV, "  sub rsp,8\n  lea rdi,[rip+.Lnupp_import_1_library]\n")
+    has(systemV, "  call _nupp_resolve\n")
+    has(systemV, "  .asciz \"strlen\"\n")
+    has(written(functions, true), "  sub rsp,40\n  lea rcx,[rip+.Lnupp_import_1_library]\n")
+end
+
+return M

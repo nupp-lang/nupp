@@ -4,10 +4,10 @@ local loader: any = require
 local byteapi: any = loader("bytes")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local native: any = loader("nupp.compiler.native")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local stdlibcheck = require("tests.helpers.stdlibcheck")
 local sharedEnv = stdlibcheck.env
 local diagsOf = stdlibcheck.diagsOf
@@ -140,9 +140,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     local process = effectsOf("local process = require(\"io\")\nlocal child = process.popen({\"true\"})")
     assert(process["runtime.process"], "structured popen records its process dependency")
     assert(not process["native.process"], "provider choice follows target catalog resolution")
-    local workers = effectsOf(
-        "module main\nlocal scope = coroutine.scope()\nscope:work(function(): integer return 42 end)"
-    )
+    local workers = effectsOf("local scope = coroutine.scope()\nscope:work(function(): integer return 42 end)")
     assert(workers["runtime.workers"], "worker submission records its runtime dependency")
     local http = effectsOf("local http = require(\"io.http\")")
     assert(http["runtime.http"], "the HTTP module records its facade dependency")
@@ -160,7 +158,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     assert(not shadowedIO["runtime.path"] and not shadowedIO["native.path"], "a local io is not the global facility")
 
     local shadowedRequire = effectsOf(
-        table.concat({"local require = function(_) return {} end", "require(\"serde.json\")",}, "\n")
+        table.concat({"local function require(_) return {} end", "require(\"serde.json\")",}, "\n")
     )
     assert(not shadowedRequire["native.json"], "a local require is not the native module loader")
 

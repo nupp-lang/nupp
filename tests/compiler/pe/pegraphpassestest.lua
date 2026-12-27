@@ -6,7 +6,7 @@
 -- make only the shapes the handlers have; these are the shapes a pass
 -- allows, whether or not a handler makes them yet.
 local test = require("assert")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local bitfacts = require("nupp.compiler.pe.bitfacts")
 local graphstage = require("nupp.compiler.pe.graphstage")

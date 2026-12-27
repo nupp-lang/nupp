@@ -3,9 +3,9 @@
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local fragment: any = loader("helpers.fragment")
-local program: any = loader("program")
-local env: any = loader("nupp.compiler.project.env").new(loader("helpers.paths").absoluteTests .. "/..")
+local fragment: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
+local env: any = loader("nupp.compiler.project.env").new(loader("tests.helpers.paths").absoluteTests .. "/..")
 local M = {}
 
 local function checked(source: string): any

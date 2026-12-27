@@ -1,6 +1,5 @@
 @!internal
 -- Fixed-layout vectors with binary32 arithmetic.
-module math.geometry.internal.vector32
 
 const norm = require("math.geometry.internal.norm")
 const f64 = require("math.geometry.internal.vector64")

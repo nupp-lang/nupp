@@ -1,12 +1,12 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 -- Narrowing through paths, discriminated unions, literal types, and the
 -- typed module boundary.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local syntaxview: any = loader("nupp.compiler.syntax.syntaxview")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local mutation: any = loader("nupp.compiler.check.mutation")
 local analysis: any = loader("nupp.compiler.analysis")
@@ -14,7 +14,7 @@ local narrowing: any = loader("nupp.compiler.types.narrowing")
 local narrow: any = loader("nupp.compiler.check.narrow")
 local T: any = loader("nupp.compiler.types")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any, opts: any): ...any

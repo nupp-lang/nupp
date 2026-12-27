@@ -10,7 +10,7 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local target = require("nupp.compiler.vm.coretarget")
 local fs = require("nupp.compiler.fs")
-local withVariables = require("helpers.variables").with
+local withVariables = require("tests.helpers.variables").with
 local library = require("nupp.compiler.vm.corelibrary")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
@@ -33,7 +33,7 @@ local function checked(text, profile)
     end
     local inputs = {{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}
     if profile then
-        inputs = require("helpers.recordfactory").inputs(inputs, name)
+        inputs = require("tests.helpers.recordfactory").inputs(inputs, name)
     end
     local p = program.describe(inputs, name)
 

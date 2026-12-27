@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.deriveacceptance")
+local fixture: any = loader("tests.helpers.deriveacceptance")
 local run: any = fixture.run
 
 local M = {}

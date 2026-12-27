@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.sdlruntime
 
 --[[
 The SDL runtime module: the one owner of SDL3's process-wide event queue.

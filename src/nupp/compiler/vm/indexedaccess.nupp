@@ -1,5 +1,3 @@
-module nupp.compiler.vm.indexedaccess
-
 local cst = require("nupp.compiler.syntax.cst")
 local indexedviews = require("nupp.compiler.types.indexedviews")
 local T = require("nupp.compiler.types")

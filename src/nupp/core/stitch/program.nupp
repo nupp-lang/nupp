@@ -9,7 +9,6 @@ makes a jump back, since that is where it stops a cancelled program and runs
 finalizers, and a typed call, since that is where the function it calls is
 stitched (nupp.runtime.core.stitching).
 ]]
-module nupp.core.stitch.program
 
 const opcodes = require("nupp.core.bytecode.opcodes")
 const variants = require("nupp.core.stencils.variants")
@@ -33,6 +32,25 @@ const PLACES: {[integer]: string} = {[1] = "a", [2] = "b", [3] = "c", [4] = "d",
 
 const LIBRARY_CALL: integer = bytecode.describe("LibCall").id as integer
 const LANDED: integer = corelibrary.id("LANDED") as integer
+
+-- The library calls the runtime makes for stitched code at once
+-- (`library` in nupp.runtime.core.stitchindex).
+const DIRECT: {[integer]: boolean} = {}
+for _, name in ipairs({
+    "BAND",
+    "BOR",
+    "BXOR",
+    "SHL",
+    "SHR",
+    "BNOT",
+    "EXACT_INTEGER_CHAIN",
+    "LANDED",
+    "STRING_BYTE",
+    "STRING_SUB",
+    "TYPE"
+}) do
+    DIRECT[corelibrary.id(name) as integer] = true
+end
 
 const CONSTANT: integer = bytecode.describe("K").id as integer
 const JMP: integer = bytecode.describe("Jmp").id as integer
@@ -198,6 +216,8 @@ export function read(
             opcode = byName[number == JMP_IF and "JT.V" or "JF.V"]
         elseif number == CONSTANT then
             opcode = variants.CONSTANT
+        elseif number == LIBRARY_CALL and DIRECT[signed(low)] then
+            opcode = variants.LIBRARY
         elseif opcode == byName.CALLT then
             opcode = nil
         elseif opcode == byName.ENTER and signed(low) ~= 0 then

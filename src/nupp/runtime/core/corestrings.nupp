@@ -1,5 +1,3 @@
-module nupp.runtime.core.corestrings
-
 -- Lua strings retain the frozen KIND_STR/auxPtr/auxLen byte projection.
 -- Short strings are inline and interned. Long strings up to INLINE_LIMIT bytes
 -- are inline too, uninterned, with their hash prepared as they are made; longer

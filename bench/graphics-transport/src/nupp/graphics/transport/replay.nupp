@@ -1,5 +1,4 @@
 @!internal
-module nupp.graphics.transport.replay
 
 local memory = require("nupp.runtime.provider.wgpumemory")
 local render = require("nupp.runtime.provider.wgpurender")

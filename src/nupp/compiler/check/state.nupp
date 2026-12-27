@@ -11,7 +11,6 @@ Nothing is installed or constructed here. This is the shape the walk fills in
 and the passes read, so it says what a field is for rather than what to do with
 it. The walk itself is in nupp.compiler.check.
 ]]
-module nupp.compiler.check.state
 
 const {type AssociatedLookup} = require("nupp.compiler.types")
 
@@ -104,7 +103,7 @@ export type Definition = {
     mutatesCapturedPaths: {[any]: {[string]: boolean}}?,
     mutatesSelf: boolean?,
     mutatesSelfPaths: {[string]: boolean}?,
-    cdef: boolean?,
+    foreign: boolean?,
     cdefIdentity: string?,
     -- The narrow C result a cdef function's checked result widens.
     cdefResult: any,
@@ -123,6 +122,9 @@ export type Definition = {
     generatedBy: any,
     generatedContributingFields: any,
     generatedHelper: string?,
+
+    --- That a method an interface lists has a default.
+    suppliesDefault: boolean?,
     generatedHelperDefinition: any,
     generatedInterface: string?,
     generatedInterfaceDefinition: any,
@@ -381,6 +383,15 @@ export record Checker
     --- uses that imply one have been typed.
     untypedTables: {any}
 
+    --- The module path each of the file's module imports binds, by the name it binds.
+    imports: {[string]: string}
+
+    --- The module path of each type the file's imports bind, by the name it binds.
+    importedTypes: {[string]: string}
+
+    --- The names the file publishes for another module and doesn't bind.
+    published: {[string]: boolean}
+
     --- The numeric literals and negated literals an edition 2 file wrote, held to
     --- the type each meets once the file is typed.
     editionConstants: {any}
@@ -429,6 +440,9 @@ export record Checker
 
     --- Snapshot captures the file makes, checked against restore policies.
     snapshotCapture: any
+
+    --- Saved types the file registers, held to the project's record of them.
+    durableTypes: any
 
     --- The types and values this file publishes to the project.
     moduleExports: any
@@ -847,6 +861,9 @@ export record Checker
     --- here rather than at the module's `return`, which is often lines away from the
     --- declaration a fix actually touches.
     moduleFieldTokens: {[string]: lexer.Token}
+
+    --- The `function M.f` entries that leave a parameter or the results without a type.
+    moduleFieldsUnwritten: {[string]: boolean}
 
     --- Declaration definitions for direct module members, kept beside their structural
     --- field types because structural types deliberately carry no source provenance.

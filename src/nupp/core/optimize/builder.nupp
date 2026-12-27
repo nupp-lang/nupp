@@ -1,5 +1,3 @@
-module nupp.core.optimize.builder
-
 --[[
 What a handler's builder runs on: the graph under construction, with each
 frame slot a variable. The generated builders (nupp.core.optimize.builders,

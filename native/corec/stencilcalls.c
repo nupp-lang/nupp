@@ -10,10 +10,10 @@
 /* clang-format off */
 
 /* Every runtime function a stencil calls: its result, its C name, its Nupp
- * name (`nupp.stitch` for one written in C), its parameters and its arguments. The last is the service scope for a
+ * name, its parameters and its arguments. The last is the service scope for a
  * function the runtime's C declares with one. stitchtest holds the list to the
  * stencil tables. */
-#define STENCIL_CALLS(CALL) \
+#define RUNTIME_CALLS(CALL) \
         CALL(uint64_t, coreintegers_bitsOf, "nupp.runtime.core.coreintegers.bitsOf", \
              (uint64_t value), \
              (value)) \
@@ -138,6 +138,9 @@
         CALL(uint64_t, framedtables_frameTable, "nupp.runtime.core.framedtables.frameTable", \
              (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
              (ctx, form, sequence, entries, scope)) \
+        CALL(uint64_t, typedstorage_heldObject, "nupp.runtime.core.typedstorage.heldObject", \
+             (uint64_t named, uint64_t refs, uint64_t raws, void *scope), \
+             (named, refs, raws, scope)) \
         CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
              (void *ctx), \
              (ctx)) \
@@ -151,14 +154,24 @@
              (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
              (ctx, form, sequence, entries, scope)) \
         CALL(void, typedstorage_releaseOwned, "nupp.runtime.core.typedstorage.releaseOwned", \
-             (void *ctx, uint64_t object), \
-             (ctx, object)) \
+             (void *ctx, uint64_t object, void *scope), \
+             (ctx, object, scope)) \
         CALL(uint64_t, typedstorage_resultObject, "nupp.runtime.core.typedstorage.resultObject", \
              (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
              (ctx, refs, raws, scope)) \
         CALL(void, typedstorage_storeReference, "nupp.runtime.core.typedstorage.storeReference", \
              (void *ctx, uint64_t object, uint64_t word, uint64_t value, void *scope), \
              (ctx, object, word, value, scope)) \
+        CALL(uint64_t, step_boxedType, "nupp.runtime.typed.step.boxedType", \
+             (uint64_t value), \
+             (value)) \
+        CALL(uint64_t, guestforeign_staged, "nupp.runtime.core.guestforeign.staged", \
+             (void *ctx, void *frame, void *pc, uint64_t index, uint64_t base, uint64_t count, void *scope), \
+             (ctx, frame, pc, index, base, count, scope))
+
+/* The functions written in C (stitchhandlers.c) that a stencil calls, each
+ * named `nupp.stitch`. */
+#define STITCH_CALLS(CALL) \
         CALL(const struct stitchedmove *, nuppstitchstep, "nupp.stitch.step", \
              (void *ctx, void *at, void *pc), \
              (ctx, at, pc)) \
@@ -180,22 +193,36 @@
         CALL(const struct stitchedmove *, nuppstitchconstant, "nupp.stitch.constant", \
              (void *ctx, void *at, void *pc), \
              (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchlibrary, "nupp.stitch.library", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
         CALL(const struct stitchedmove *, nuppstitchonward, "nupp.stitch.onward", \
              (void *ctx, void *at, void *pc, const void *from), \
-             (ctx, at, pc, from)) \
-        CALL(uint64_t, step_boxedType, "nupp.runtime.typed.step.boxedType", \
-             (uint64_t value), \
-             (value)) \
-        CALL(uint64_t, guestforeign_staged, "nupp.runtime.core.guestforeign.staged", \
-             (void *ctx, void *frame, void *pc, uint64_t index, uint64_t base, uint64_t count, void *scope), \
-             (ctx, frame, pc, index, base, count, scope))
+             (ctx, at, pc, from))
+
+#define STENCIL_CALLS(CALL) \
+        RUNTIME_CALLS(CALL) \
+        STITCH_CALLS(CALL)
 
 /* clang-format on */
+
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+#include "ownedcall.h"
+
+#define DEFINE(result, name, symbol, parameters, arguments)                    \
+  OWNED_CALL(result, name, parameters, arguments)
+
+RUNTIME_CALLS(DEFINE)
+
+#else
 
 #define DECLARE(result, name, symbol, parameters, arguments)                   \
   extern result name parameters;
 
 STENCIL_CALLS(DECLARE)
+
+#endif
 
 #if defined(_WIN32) && defined(__x86_64__)
 

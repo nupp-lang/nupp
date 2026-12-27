@@ -1,5 +1,3 @@
-module nupp.core.cardunits
-
 -- Snapshot card fixtures on the owned backend: what a capture takes after objects are
 -- made, written and freed, what a failed one gives back, and what a minor collection
 -- leaves alone. Each builds a fresh heap in its own arena and answers a count the

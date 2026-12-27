@@ -1,5 +1,3 @@
-module nupp.runtime.core.compiledcode
-
 --[[
 Code compiled at run time, published through the bridge's one
 code-publication export, `nupp_core_code` in native/corebridge/main.c

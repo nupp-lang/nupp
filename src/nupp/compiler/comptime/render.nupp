@@ -19,7 +19,6 @@ code does and still answers to the compile-time rules:
 A line of the chunk is a line of the body, so an error the chunk raises is
 sited where the body wrote it.
 ]]
-module nupp.compiler.comptime.render
 
 local cst = require("nupp.compiler.syntax.cst")
 

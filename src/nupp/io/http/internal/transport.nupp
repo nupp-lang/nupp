@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.io.http.internal.transport
-
 --[[
 The checked native HTTP transport. Its host owns transfers and reports the
 readiness that wakes header, body, upload, and admission waiters.

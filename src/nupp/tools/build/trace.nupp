@@ -1,5 +1,3 @@
-module nupp.tools.build.trace
-
 local fs = require("nupp.compiler.fs")
 local json = require("serde.json")
 local hostpid = require("nupp.compiler.hostpid")

@@ -4,7 +4,6 @@
 Terminal tables retain flat column and cell storage until they are rendered.
 Colors are applied after measuring text, and only the last column can be cut.
 ]]
-module nupp.cli.internal.tablebuilder
 
 const {type Style} = require("nupp.cli.internal.terminal")
 local terminal = require("nupp.cli.internal.terminal")

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.callstaging
-
 -- Which values a function computes straight into the slots its calls take
 -- them from (nupp.compiler.vm.coregraphexecutable).
 

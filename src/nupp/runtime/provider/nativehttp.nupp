@@ -19,11 +19,11 @@ The [](io.http) facade selects this module at require-time. Native transport
 support must be packaged for the target. Resource methods call the retained
 transport directly and do not revisit the service registry.
 ]]
-module nupp.runtime.provider.nativehttp
 
 local byteapi = require("nupp.io.internal.bytes")
 
 local suspension = require("nupp.suspension")
+const operations = require("nupp.runtime.operations")
 local tasks = require("coroutine")
 local io = require("io")
 local privateIo = require("nupp.io")
@@ -947,6 +947,7 @@ end
 --- @return a failure reason, when unsuccessful
 --- @raises string when the request names no `http` or `https` URL
 function http.Client:send(borrows request: http.Request): (http.Response?, io.Error?)
+    operations.hold()
     local given = request
     local state = redirectState[request] or {}
     if self._closed then
@@ -1053,6 +1054,7 @@ function http.Client:send(borrows request: http.Request): (http.Response?, io.Er
     end
     local transfer, reason
     while transfer == nil do
+        operations.hold()
         remaining = math.floor(deadline - self._native:now()) as integer
         if remaining < 1 then
             return nil, privateIo.toError("HTTP request timed out waiting for admission")

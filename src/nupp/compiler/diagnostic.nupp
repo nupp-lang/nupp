@@ -11,7 +11,6 @@ the top-level declaration that holds them, so editing one function leaves what
 was said about the next one unchanged. `store` makes one, `gathered` turns a
 file's back into diagnostics, and nothing else converts between the two.
 ]]
-module nupp.compiler.diagnostic
 
 local diagnosticreport = require("nupp.compiler.diagnosticreport")
 

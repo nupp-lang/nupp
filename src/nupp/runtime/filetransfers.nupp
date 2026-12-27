@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.filetransfers
 
 const files = require("nupp.runtime.files")
 const calls = require("nupp.runtime.filecalls")

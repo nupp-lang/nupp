@@ -1,6 +1,5 @@
 @!internal
 --[[macOS secure random bytes: `getentropy`, which fills at most 256 bytes a call.]]
-module nupp.runtime.provider.darwinentropy
 
 const entropybytes = require("nupp.runtime.provider.entropybytes")
 

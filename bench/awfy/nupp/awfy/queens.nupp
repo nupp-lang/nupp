@@ -2,7 +2,6 @@
 Eight queens on a chess board. Ported from Are We Fast Yet's Queens (MIT, see
 bench/awfy/notices/).
 ]]
-module awfy.queens
 
 local benchmark = require("awfy.benchmark")
 

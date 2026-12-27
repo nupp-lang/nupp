@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.memory
-
 -- Loads and stores, and the vector operations.
 
 const ir = require("nupp.compiler.backend.ir")
@@ -15,6 +13,31 @@ const VLOAD: 55 = ir.OP_VLOAD as 55
 const VSPLAT: 56 = ir.OP_VSPLAT as 56
 const VBIN: 57 = ir.OP_VBIN as 57
 const VREDUCE: 58 = ir.OP_VREDUCE as 58
+const VSTORE: 59 = ir.OP_VSTORE as 59
+const VPAIR: 60 = ir.OP_VPAIR as 60
+
+-- The encoder of each lane operator, by shape.
+const LANE_ENCODERS: {
+    [integer]: {[integer]: function(integer, integer, integer): integer}
+} = {
+    [
+        ir.SHAPE_I64X2
+    ] = {
+        [ir.VECTOR_ADD] = arm.add_2d,
+        [ir.VECTOR_SUB] = arm.sub_2d,
+        [ir.VECTOR_AND] = arm.and_16b,
+        [ir.VECTOR_OR] = arm.orr_16b,
+        [ir.VECTOR_XOR] = arm.eor_16b
+    },
+    [
+        ir.SHAPE_F64X2
+    ] = {
+        [ir.VECTOR_ADD] = arm.fadd_2d,
+        [ir.VECTOR_SUB] = arm.fsub_2d,
+        [ir.VECTOR_MUL] = arm.fmul_2d,
+        [ir.VECTOR_DIV] = arm.fdiv_2d
+    }
+}
 
 -- Whether a word or wide load joined the previous load in this block.
 -- The pair reads adjacent offsets from the same base into distinct registers.
@@ -96,6 +119,24 @@ export function access(s: state.State, i: state.Instruction): nil
     end
 end
 
+-- Whether a vector access takes `offset` as its literal.
+local function encodable(offset: integer): boolean
+    return offset >= 0 and offset % 16 == 0 and offset // 16 < 4096
+end
+
+-- Makes `rd` of scalars `low` and `high`, in registers of the bank `lanes`'
+-- values are held in.
+local function pair(s: state.State, lanes: integer, rd: integer, low: integer, high: integer): nil
+    if lanes == ir.SHAPE_F64X2 then
+        state.emit(s, arm.zip1_2d(rd, low, high))
+    elseif low == high then
+        state.emit(s, arm.dup_2d(rd, low))
+    else
+        state.emit(s, arm.fmov_from_int(64, rd, low))
+        state.emit(s, arm.ins_high(rd, high))
+    end
+end
+
 --- Selects a vector operation.
 export function vector(s: state.State, i: state.Instruction): nil
     local f = s.f
@@ -107,7 +148,7 @@ export function vector(s: state.State, i: state.Instruction): nil
             local offset = f.imm[at]
             if nargs == 2 then
                 state.emit(s, arm.ldr_q_reg(rd, x, y))
-            elseif offset < 0 or offset % 16 ~= 0 or offset // 16 >= 4096 then
+            elseif not encodable(offset) then
                 local temp = state.temporary(s, false)
                 state.constant(s, temp, offset, 64);
                 state.emit(s, arm.ldr_q_reg(rd, x, temp))
@@ -121,11 +162,31 @@ export function vector(s: state.State, i: state.Instruction): nil
             state.emit(s, arm.movi_zero(rd))
             yield true
         end
-        case VBIN -> state.emit(s, arm.add_2d(rd, x, y))
+        case VBIN -> do
+            const encoders = assert(LANE_ENCODERS[f.aux[at]])
+            const encode = assert(encoders[f.imm[at]])
+            state.emit(s, encode(rd, x, y))
+            yield true
+        end
         case VREDUCE -> do
             local sum = state.temporary(s, true)
             state.emit(s, arm.addp_d(sum, x));
             state.emit(s, arm.fmov_to_int(64, rd, sum))
+            yield true
+        end
+        case VSTORE -> do
+            local offset = f.imm[at]
+            if encodable(offset) then
+                state.emit(s, arm.str_q(x, y, offset))
+            else
+                local temp = state.temporary(s, false)
+                state.constant(s, temp, offset, 64)
+                state.emit(s, arm.str_q_reg(x, y, temp))
+            end
+            yield true
+        end
+        case VPAIR -> do
+            pair(s, f.aux[at], rd, x, y)
             yield true
         end
         else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestops
-
 const native = require("nupp.runtime.vm.intrinsics")
 const frames = require("nupp.runtime.core.frames")
 const instances = require("nupp.runtime.core.instances")

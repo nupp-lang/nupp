@@ -1,5 +1,3 @@
-module nupp.core.catalogosremove
-
 local unique = os.tmpname()
 
 -- Main's extensions of os.remove and os.rename on the core, which Lua does
@@ -88,17 +86,17 @@ local flagOk, flagMessage = pcall(function(): any
     local removed = (os.remove as any)(base, "yes")
     return removed
 end)
-check(not flagOk and ends(flagMessage, ":88: bad argument #2 to 'remove' (recursive must be a boolean)"))
+check(not flagOk and ends(flagMessage, ":86: bad argument #2 to 'remove' (recursive must be a boolean)"))
 local tableOk, tableMessage = pcall(function(): any
     local removed = (os.remove as any)({})
     return removed
 end)
-check(not tableOk and ends(tableMessage, ":93: bad argument #1 (path or string expected)"))
+check(not tableOk and ends(tableMessage, ":91: bad argument #1 (path or string expected)"))
 local renameOk, renameMessage = pcall(function(): any
     local renamed = (os.rename as any)("x", {})
     return renamed
 end)
-check(not renameOk and ends(renameMessage, ":98: bad argument #2 (path or string expected)"))
+check(not renameOk and ends(renameMessage, ":96: bad argument #2 (path or string expected)"))
 local numberOk, numberMessage = pcall(function(): any
     local removed = (os.remove as any)(5, true)
     return removed

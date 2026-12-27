@@ -1,5 +1,3 @@
-module nupp.core.catalogstringslibrary
-
 -- The string library beyond format and gmatch: sub, byte, char, rep, upper,
 -- lower, len, find and match, with negative and out-of-range positions,
 -- plain and pattern searches, an anchored match and a position capture.

@@ -178,6 +178,8 @@ function M.checks(options)
     local moduleexports = dofile("scripts/authorchecks/moduleexports.lua")
     local manifests = dofile("scripts/authorchecks/manifests.lua")
     list[#list + 1] = {name = "Module exports", bound = 10, check = moduleexports.check}
+    local reservedwords = dofile("scripts/authorchecks/reservedwords.lua")
+    list[#list + 1] = {name = "Reserved words", bound = 10, check = reservedwords.check}
     list[#list + 1] = {name = "Manifests", bound = 10, check = manifests.check}
     list[#list + 1] = {name = "Doors", bound = 20, check = doors.check}
     list[#list + 1] = {

@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.templatefixture")
+local fixture: any = loader("tests.helpers.templatefixture")
 local testAssert = fixture.testAssert
 local template = fixture.template
 

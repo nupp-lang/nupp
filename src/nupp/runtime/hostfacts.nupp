@@ -1,0 +1,83 @@
+--[[
+What a program may read of the host it runs on, as a checkpoint carries it, so
+a restore can say what changed since the capture.
+
+A checkpoint may leave the machine, and what a user set may be private, so no
+argument or environment variable is kept: only a 32-bit checksum of its value,
+which tells that it changed and not what it was.
+]] @!internal
+
+const systeminfo = require("nupp.runtime.systeminfo")
+const clock = require("nupp.runtime.clockcalls")
+
+cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
+
+local type Values = {[string]: string | integer}
+
+--- The facts by name, and the wall clock's time in milliseconds.
+export type Facts = {
+    walltime: number,
+    values: Values
+}
+
+-- The environment variables that say which host and user this is, and how
+-- text and times read there. A program's own are its configuration, which it
+-- reads again.
+const VARIABLES = {"HOSTNAME", "COMPUTERNAME", "HOME", "USERPROFILE", "PATH", "TMPDIR", "TEMP", "LANG", "LC_ALL", "TZ"}
+
+-- Nothing here changes while the program runs, so it is read once.
+local fixed: Values? = nil
+
+local function checksum(text: string): integer
+    return crc32_z(0ULL, text, #text as uint64) as integer
+end
+
+local function readFixed(): Values
+    local info = systeminfo.get()
+    local arguments = (rawget(_G, "arg") or {}) as {string}
+    local values: Values = {
+        platform = info.platform,
+        architecture = info.arch,
+        ["byte order"] = info.endianness,
+        ["pointer width"] = info.pointerbits,
+        ["processor count"] = info.parallelism,
+        ["program arguments"] = checksum(table.concat(arguments, "\0"))
+    }
+    for _, name in ipairs(VARIABLES) do
+        local value = os.getenv(name)
+        if value ~= nil then
+            values["environment variable " .. name] = checksum(value)
+        end
+    end
+
+    return values
+end
+
+--- The host's facts now.
+export function read(): Facts
+    local values = fixed
+    if values == nil then
+        values = readFixed()
+        fixed = values
+    end
+
+    return {walltime = clock.walltime(), values = values as Values}
+end
+
+--- The names of the facts that differ between `before` and `after`, in order.
+export function changed(before: Facts, after: Facts): {string}
+    local names: {string} = {}
+    for name, value in pairs(after.values) do
+        if before.values[name] ~= value then
+            names[#names + 1] = name
+        end
+    end
+    for name in pairs(before.values) do
+        if after.values[name] == nil then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+
+    return names
+end

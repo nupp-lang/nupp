@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local process: any = loader("nupp.compiler.process")
@@ -9,7 +9,7 @@ local read: any = fixture.read
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 
 local filesystem: any = loader("nupp.runtime.filesystem")
 
@@ -201,7 +201,7 @@ end
 -- The compiler's own recipe builds every stage with scripts/core-self-build,
 -- whose switch names the command that emits the compiler as a core bundle.
 function M.compilerRecipeBuildsWithTheSelfBuildSwitch(): nil
-    local root = loader("helpers.paths").absoluteTests .. "/.."
+    local root = loader("tests.helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({["manifest.json"] = "{\n  \"format\": \"nupp-core-seed-1\",\n}\n"})
     local recipe = corefixpoint.compilerRecipe(root, dir, "/bin/echo")
     remove(dir)
@@ -217,49 +217,47 @@ function M.compilerRecipeBuildsWithTheSelfBuildSwitch(): nil
     )
 end
 
--- scripts/core-self-build runs the compiler on the core with the switch's
--- arguments, and names that pair for the child compilers it starts.
-local function coreSelfBuild(legacy: any, fewer: any?): any
-    if package.config:sub(1, 1) == "\\" then
-        return
-    end
-    local root = loader("helpers.paths").absoluteTests .. "/.."
-    local dir = tempProject({
-        ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
-        ["scripts/available-memory"] = "printf \"7168\\n\"\n",
-        [
-            "scripts/core-bridge"
-        ] = [[
+-- A stand-in for scripts/core-bridge, which links a stage's runtime.
+const BRIDGE = [[
 set -eu
 source=${1#--c-runtime=}
 test -s "$source/generated.c"
 mkdir -p "$NUPP_CORE_BRIDGE_DIR"
 cp "$NUPP_CORE_RUNTIME" "$NUPP_CORE_BRIDGE_DIR/nupp-core"
 printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
-]],
+]]
+
+-- scripts/core-self-build runs the compiler on the core with the switch's
+-- arguments, and names that pair for the child compilers it starts.
+local function coreSelfBuild(legacy: any, fewer: any?): any
+    if package.config:sub(1, 1) == "\\" then
+        return
+    end
+    local root = loader("tests.helpers.paths").absoluteTests .. "/.."
+    local dir = tempProject({
+        ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
+        ["scripts/available-memory"] = "printf \"7168\\n\"\n",
+        ["scripts/core-bridge"] = BRIDGE,
     })
     if legacy then
         write(dir .. "/nupp.lua", "return {}")
+        write(dir .. "/package.nupp", "return {}")
         write(
             dir .. "/vm/prelude/namespaces.nupp",
             [[@!internal
-module nupp.prelude
 local record Namespaces
     nupp: {}
     types: {}
     own: {}
 end
 local types = Namespaces.types
-export = Namespaces
+return Namespaces
 ]]
         )
-        write(
-            dir .. "/vm/prelude/libraries.nupp",
-            "module nupp.libraries\nlocal record Libraries\n    os: {}\nend\nexport = Libraries\n"
-        )
+        write(dir .. "/vm/prelude/libraries.nupp", "local record Libraries\n    os: {}\nend\nreturn Libraries\n")
         write(
             dir .. "/vm/prelude/globals.nupp",
-            [[module nupp.globals
+            [[
 local record FileCleanup
     close: function(): nil
 end
@@ -268,14 +266,11 @@ local record Globals
     print: function(): nil
     @readonly table: {}
 end
-export = Globals
+return Globals
 ]]
         )
         for _, name in ipairs({"atomic", "frames", "intrinsics", "os", "program", "slots"}) do
-            write(
-                dir .. "/src/nupp/runtime/vm/" .. name .. ".nupp",
-                "module nupp.runtime.vm." .. name .. "\nlocal record Native end\nexport = Native\n"
-            )
+            write(dir .. "/src/nupp/runtime/vm/" .. name .. ".nupp", "local record Native end\nreturn Native\n")
         end
     end
     local runtime = dir .. "/nupp-core"
@@ -314,6 +309,8 @@ export = Globals
                 legacy and "test -f \"$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.nupp\" || exit 1" or ":",
                 legacy and "test -s \"$NUPP_CORE_RUNTIME_FACTS\" && test ! -e \"$5/.native-stage/runtime\" || exit 1"
                 or "test -f \"$5/.native-stage/runtime\" || exit 1",
+                -- The runtime half ended first here, so its status is there to read.
+                legacy and ":" or "test \"$(cat \"$NUPP_CORE_RUNTIME_DONE\")\" = 0 || exit 1",
                 ("printf '%%s\\n' \"$@\" > '%s/arguments'"):format(dir),
                 ("printf '%%s\\n' \"$NUPP_CORE_RUNTIME\" \"$NUPP_CORE_COMPILER\" > '%s/pair'"):format(dir),
                 "printf \"NUPPCORE\\n\" > \"$5/compiler.bundle\"",
@@ -370,6 +367,87 @@ function M.coreSelfBuildUsesTheNewEmitterForLegacyBindings(): nil
     coreSelfBuild(true)
 end
 
+-- A core whose compiler can't emit the runtime, for the reason %s gives, and logs
+-- what it is asked for. The one built from the sources can, and publishes the
+-- facts of what it emitted.
+const LIMITED_CORE = [[#!/bin/sh
+case "$1" in --catalog-runtime) exit 0 ;; esac
+said() { printf '%%s\n' "$*" >> "$NUPP_COMPILER_ROOT/asked"; }
+built=old
+[ ! -s "$1" ] || built=new
+case "$4" in
+    __core-prelude-bindings | __core-vm-bindings) exit 0 ;;
+    __core-c)
+        if [ "$built" = old ]; then
+            echo "nupp: %s" >&2
+            exit 1
+        fi
+        said "$built emits"
+        echo whole > "$NUPP_CORE_RUNTIME_FACTS"
+        echo "generated runtime" > "$5/generated.c"
+        ;;
+    __core-compiler)
+        [ -f "$NUPP_CORE_RUNTIME_FACTS" ] || exit 1
+        said "$built compiles from $(cat "$NUPP_CORE_RUNTIME_FACTS") facts"
+        echo NUPPCORE > "$5/compiler.bundle"
+        ;;
+    run)
+        case "$5" in
+            */core-layout-facts.lua) said "$built lays out"; echo layout > "$6" ;;
+            */order-core-facts.lua) cp "$6" "$7" ;;
+        esac
+        ;;
+esac
+]]
+
+-- What scripts/core-self-build asked of a core that refuses for `reason`, its
+-- exit status, and what it printed.
+local function limitedSelfBuild(reason: string): (string, integer, string)
+    local root = loader("tests.helpers.paths").absoluteTests .. "/.."
+    local dir = tempProject({
+        ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
+        ["scripts/available-memory"] = "printf \"7168\\n\"\n",
+        ["scripts/core-bridge"] = BRIDGE,
+        ["nupp-core"] = LIMITED_CORE:format(reason),
+        ["asked"] = "",
+    })
+    assert(filesystem.chmod(dir .. "/nupp-core", EXECUTABLE_MODE))
+    local status, output = process.capture(
+        {"sh", "./scripts/core-self-build", "core", "nupp-core", "compiler.bundle", "out"},
+        {cwd = dir}
+    )
+    local asked = read(dir .. "/asked")
+    remove(dir)
+
+    return asked, status, output
+end
+
+-- The pinned seed holds fewer runtime functions than the compiler it builds. That
+-- one refusal is worked around, and ends with a compiler built from every fact.
+function M.aRuntimePastTheSeedsLimitIsEmittedByTheNewCompiler(): nil
+    if hostSystem == "windows" then
+        return
+    end
+    local asked, status, output = limitedSelfBuild("native service: service owner limit")
+    testAssert.eq(status, 0, output)
+    testAssert.eq(
+        asked,
+        "old lays out\nold compiles from layout facts\nnew emits\nold compiles from whole facts\n",
+        "the new compiler emits the runtime between the two builds"
+    )
+    assert(output:find("using the new compiler to emit it", 1, true), "the build says what it does: " .. output)
+end
+
+function M.anyOtherRefusalOfTheRuntimeStopsTheBuild(): nil
+    if hostSystem == "windows" then
+        return
+    end
+    local asked, status, output = limitedSelfBuild("native service: service closure bound")
+    assert(status ~= 0, "the build stops")
+    testAssert.eq(asked, "", "nothing else is built")
+    assert(output:find("service closure bound", 1, true), "the build says why: " .. output)
+end
+
 -- A program rebuilt by workers, or from kept pieces, is byte for byte the one a
 -- serial build from nothing emits (tests/core/guests/incremental.lua). A fixpoint
 -- whose stages build differently holds only while that does. It takes minutes, so
@@ -379,7 +457,7 @@ function M.workerAndKeptBuildsEmitWhatASerialBuildEmits(): nil
     if not nightly and os.getenv("NUPP_GUEST_REBUILDS") ~= "1" then
         return
     end
-    local root = loader("nupp.compiler.fs").absolute(loader("helpers.paths").absoluteTests .. "/..")
+    local root = loader("nupp.compiler.fs").absolute(loader("tests.helpers.paths").absoluteTests .. "/..")
     local status, output = process.capture({root .. "/bin/nupp", "run", "tests/core/guests/incremental.lua"}, {
         cwd = root,
         env = {NUPP_RUNTIME = "core", NUPP_COMPILER_ROOT = root},

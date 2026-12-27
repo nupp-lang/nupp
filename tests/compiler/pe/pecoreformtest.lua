@@ -1,9 +1,9 @@
 -- The partial evaluator's core form: the corpus desugared from checked syntax.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local coreform = require("nupp.compiler.pe.coreform")
 
 local PATH = paths.tests .. "/compiler/pe/corpus/scalar.nupp"
@@ -371,7 +371,7 @@ function M.unsupportedSyntaxIsRefusedByName()
     local core, parsed = desugared(
         "local function f(x: integer): integer\n    if x < 1 then goto middle end\n"
         .. "    if x < 2 then goto middle end\n    ::again::\n    x = x + 1\n    ::middle::\n"
-        .. "    local g = function(): integer return x end\n"
+        .. "    local g: function(): integer = function(): integer return x end\n"
         .. "    if g() < 4 then goto again end\n    return x\nend\nreturn f\n",
         "pegoto.nupp",
         refused
@@ -388,7 +388,7 @@ function M.unsupportedSyntaxIsRefusedByName()
     assert(reasons[2]:find(what .. "3:19", 1, true), reasons[2])
     local inner
     for _, fn in ipairs(core.functions) do
-        if fn.name == "<function>" then
+        if fn.name == "g" then
             inner = fn
         end
     end

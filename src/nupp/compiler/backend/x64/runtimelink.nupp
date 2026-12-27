@@ -1,0 +1,241 @@
+--[[
+Writes the runtime's selected functions as assembler text. Calls between them
+are bound by the assembler, and what they reach outside goes through a stub
+here: one per import of the bridge, and one per foreign symbol, which resolves
+it on its first call and keeps it in the bridge's table.
+]]
+
+const {type RuntimeCode} = require("nupp.compiler.backend.backend")
+const code = require("nupp.compiler.backend.x64.code")
+const nativeos = require("nupp.compiler.vm.nativeos")
+
+--- One selected function, as `Runtime.select` answers it.
+local type Selected = {
+    bytes: string,
+    calls: {code.Relocation},
+    frameBytes: integer
+}
+
+const WORD = 8
+const RELOCATION_BYTES = 4
+const WORDS_PER_LINE = 8
+const STUB = ".Lnupp_import_"
+
+-- The height of a function whose calls are being followed.
+const CYCLE = -1
+
+-- The arena the deepest chain of calls from any function spills in. A call the
+-- caller's frame outlives nests, and a tail call takes the frame's place.
+local function spilled(functions: {[string]: Selected}, names: {string}): integer
+    local heights: {[string]: integer} = {}
+
+    local function height(name: string): integer
+        local known = heights[name]
+        if known ~= nil then
+            assert(known ~= CYCLE, "x64 runtime: recursive call graph at " .. name)
+
+            return known
+        end
+        heights[name] = CYCLE
+        local selected = assert(functions[name])
+        local extent: integer = selected.frameBytes
+        for _, call in ipairs(selected.calls) do
+            if functions[call.name] ~= nil then
+                local held: integer = call.held and selected.frameBytes or 0
+                extent = math.max(extent, held + height(call.name))
+            end
+        end
+        heights[name] = extent
+
+        return extent
+    end
+
+    local deepest: integer = 0
+    for _, name in ipairs(names) do
+        deepest = math.max(deepest, height(name))
+    end
+
+    return deepest
+end
+
+-- `bytes` as data directives.
+local function data(lines: {string}, bytes: string): nil
+    local whole = #bytes - #bytes % WORD
+    local words: {string} = {}
+    for at = 1, whole, WORD do
+        local a, b, c, d, e, f, g, h = bytes:byte(at, at + WORD - 1)
+        words[
+            #words + 1
+        ] = (
+            "0x%02x%02x%02x%02x%02x%02x%02x%02x"
+        ):format(
+            h as integer,
+            g as integer,
+            f as integer,
+            e as integer,
+            d as integer,
+            c as integer,
+            b as integer,
+            a as integer
+        )
+        if #words == WORDS_PER_LINE then
+            lines[#lines + 1] = "  .quad " .. table.concat(words, ",")
+            words = {}
+        end
+    end
+    if #words > 0 then
+        lines[#lines + 1] = "  .quad " .. table.concat(words, ",")
+    end
+    local rest: {string} = {}
+    for at = whole + 1, #bytes do
+        rest[#rest + 1] = tostring(bytes:byte(at))
+    end
+    if #rest > 0 then
+        lines[#lines + 1] = "  .byte " .. table.concat(rest, ",")
+    end
+end
+
+-- One function's bytes, with a relative word to its label in place of each
+-- call's displacement.
+local function body(symbol: string, selected: Selected, labels: {[string]: string}): string
+    local lines: {string} = {symbol .. ":"}
+    local cursor = 0
+    for _, call in ipairs(selected.calls) do
+        data(lines, selected.bytes:sub(cursor + 1, call.offset))
+        lines[#lines + 1] = ("  .long %s-.-%d"):format(assert(labels[call.name]), RELOCATION_BYTES)
+        cursor = call.offset + RELOCATION_BYTES
+    end
+    data(lines, selected.bytes:sub(cursor + 1))
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+-- A call to one of the bridge's imports.
+local function importStub(label: string, slot: integer): string
+    return ("%s:\n  jmp qword ptr [r14+%d]\n"):format(label, slot * WORD)
+end
+
+-- The address of the bridge's table.
+local function cellsStub(label: string, slot: integer): string
+    return ("%s:\n  mov rax,qword ptr [r14+%d]\n  ret\n"):format(label, slot * WORD)
+end
+
+local function collectorStub(label: string, collector: string): string
+    return ("%s:\n  lea rax,[rip+%s]\n  ret\n"):format(label, collector)
+end
+
+-- Answers the address of `symbol`, which cell `cell` of the bridge's table keeps.
+local function foreignStub(
+    label: string,
+    cell: integer,
+    library: string,
+    symbol: string,
+    resolver: string,
+    windows: boolean
+): string
+    local tableSlot = nativeos.foreignImports()
+    local at = cell * WORD
+    -- The call leaves room for Win64's home space and realigns the stack.
+    local stack = windows and 40 or 8
+
+    return table.concat(
+        {
+            label .. ":",
+            ("  mov rax,qword ptr [r14+%d]"):format(tableSlot * WORD),
+            ("  mov rax,qword ptr [rax+%d]"):format(at),
+            "  test rax,rax",
+            ("  je %s_resolve"):format(label),
+            "  ret",
+            label .. "_resolve:",
+            ("  sub rsp,%d"):format(stack),
+            ("  lea %s,[rip+%s_library]"):format(windows and "rcx" or "rdi", label),
+            ("  lea %s,[rip+%s_symbol]"):format(windows and "rdx" or "rsi", label),
+            "  call " .. resolver,
+            ("  add rsp,%d"):format(stack),
+            ("  mov r10,qword ptr [r14+%d]"):format(tableSlot * WORD),
+            ("  mov qword ptr [r10+%d],rax"):format(at),
+            "  ret",
+            label .. "_library:",
+            ("  .asciz %q"):format(library),
+            label .. "_symbol:",
+            ("  .asciz %q"):format(symbol),
+            ""
+        },
+        "\n"
+    )
+end
+
+-- The stub of import `name`, which the selector named (nativeos), and whether it
+-- took a cell of the bridge's table.
+local function stub(
+    name: string,
+    label: string,
+    cell: integer,
+    runtime: RuntimeCode,
+    windows: boolean
+): (string, boolean)
+    local slot = name:match("^core_os_(%d+)$")
+    if slot then
+        return importStub(label, tonumber(slot) as integer), false
+    end
+    local cells = name:match("^routine\0cells\0(%d+)$")
+    if cells then
+        return cellsStub(label, tonumber(cells) as integer), false
+    end
+    if name == "routine\0collector" then
+        return collectorStub(label, runtime.c("nupp_collector")), false
+    end
+    local library, symbol = name:match("^foreign\0%d+\0%d+\0%d+\0([^\0]*)\0(.+)$")
+    if library and symbol then
+        assert(cell < nativeos.kernelCells(), "x64 runtime: foreign symbol count")
+
+        return foreignStub(label, cell, library, symbol, runtime.c("nupp_resolve"), windows), true
+    end
+    error("x64 runtime: unbound callee " .. name:gsub("\0", " "), 0)
+end
+
+--- Writes the runtime's functions and the stubs of what they import. Answers the
+--- arena its deepest chain of calls spills in.
+export function assembly(runtime: RuntimeCode, windows: boolean, write: function(text: string): nil): integer
+    local functions = runtime.functions as {[string]: Selected}
+    local names: {string} = {}
+    local labels: {[string]: string} = {}
+    for name in pairs(functions) do
+        names[#names + 1] = name
+        labels[name] = assert(runtime.symbols[name])
+    end
+    table.sort(names)
+    local imports: {string} = {}
+    for _, name in ipairs(names) do
+        for _, call in ipairs(assert(functions[name]).calls) do
+            if labels[call.name] == nil then
+                imports[#imports + 1] = call.name
+                labels[call.name] = STUB
+            end
+        end
+    end
+    table.sort(imports)
+
+    write(".intel_syntax noprefix\n.text\n")
+    local cell: integer = 0
+    for index, name in ipairs(imports) do
+        local label = STUB .. index
+        labels[name] = label
+        local text, resolved = stub(name, label, cell, runtime, windows)
+        write(text)
+        if resolved then
+            cell = cell + 1
+        end
+    end
+    for _, name in ipairs(names) do
+        local symbol = assert(runtime.symbols[name])
+        write(".p2align 4\n")
+        if runtime.exported[name] then
+            write(".globl " .. symbol .. "\n")
+        end
+        write(body(symbol, assert(functions[name]), labels))
+    end
+    write(".att_syntax prefix\n")
+
+    return spilled(functions, names)
+end

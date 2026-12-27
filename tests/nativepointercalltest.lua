@@ -12,7 +12,7 @@ local T = require("nupp.compiler.types")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local TARGET = "aarch64-apple-darwin"
-local unitoptions = require("helpers.unitoptions")
+local unitoptions = require("tests.helpers.unitoptions")
 local M = {}
 local PRELUDE = [[
 const heap = require("nupp.runtime.vm.heap")
@@ -64,7 +64,7 @@ local function owners(text, path, moduleName)
 end
 
 local function fixture(text)
-    return owners("module nupp.test.pointercalls\n" .. PRELUDE .. (text or SOURCE))
+    return owners("" .. PRELUDE .. (text or SOURCE))
 end
 
 local function compile(functions, name)
@@ -284,7 +284,6 @@ end
 -- receiver/member shapes as heap.wordAt/setWordAt and collector.register;
 -- the nonallocating model does not admit collector allocation or root effects.
 local BORROW_MODEL = [[
-module nupp.test.model
 export struct Words
     base: uint64
     ready: boolean

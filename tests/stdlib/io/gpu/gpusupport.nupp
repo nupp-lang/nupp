@@ -3,7 +3,6 @@ What the GPU device suites share: a device or a skip, and the checks every
 case makes of a provider's answers. NUPP_REQUIRE_GPU turns a missing adapter
 from a skip into a failure, which is how the GPU conformance jobs run them.
 ]]
-module tests.stdlib.io.gpu.gpusupport
 
 local loader: any = require
 local assertions: any = loader("assert")

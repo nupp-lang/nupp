@@ -19,9 +19,9 @@
 local test = require("assert")
 local loader: any = require
 local envMod: any = loader("nupp.compiler.project.env")
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 
-local HERE = tostring(loader("helpers.paths").absoluteTests)
+local HERE = tostring(loader("tests.helpers.paths").absoluteTests)
 -- The parent named outright rather than `HERE .. "/.."`, which lists nothing: the
 -- source listing takes the include roots as spelled, and a path with a `..` in the
 -- middle of it does not match what is under them.

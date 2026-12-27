@@ -1,5 +1,3 @@
-module nupp.core.catalogperecords
-
 -- Records and tables built by the partial evaluator (perecordstest): every
 -- local function here is evaluated into its guest graph, and this module's
 -- initializer, lowered as any other, checks what they built. The core runs it

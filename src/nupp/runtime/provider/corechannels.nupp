@@ -39,7 +39,6 @@ each queued message with its cost. A restore makes the channel again under
 a new identity and gives the restored scope its anchor, so the copy's
 channel is its own and never the bridge's old one.
 ]]
-module nupp.runtime.provider.corechannels
 
 local valuecodec = require("nupp.workers.internal.valuecodec")
 local hostcalls = require("nupp.runtime.hostcalls")

@@ -1,5 +1,3 @@
-module example.model
-
 const core = require("contract.dispatch")
 
 export record Schema

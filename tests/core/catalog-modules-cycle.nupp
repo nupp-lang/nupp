@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulescycle
-
 -- Two modules that require each other: the second sees the first's table
 -- as it stands while the first is loading, and once both have loaded each
 -- reaches the other's functions.

@@ -3,7 +3,6 @@ Martin Richards's operating-system task scheduler. Ported from Are We Fast
 Yet's Richards, derived from Mario Wolczko's Smalltalk and Java versions (see
 bench/awfy/notices/).
 ]]
-module awfy.richards
 
 local benchmark = require("awfy.benchmark")
 

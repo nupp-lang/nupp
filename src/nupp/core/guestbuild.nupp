@@ -1,5 +1,3 @@
-module nupp.core.guestbuild
-
 -- Builds a guest program and the core that runs it. The program goes through
 -- the checked front end, the program graph and the executable; the guest
 -- runtime (handlers, entry, frames and what they call) goes through the
@@ -21,6 +19,7 @@ local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
+local frozenvalues = require("nupp.compiler.vm.frozenvalues")
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
 local managedcalls = require("nupp.compiler.vm.managedcalls")
 local taggedforeign = require("nupp.compiler.vm.taggedforeign")
@@ -153,7 +152,7 @@ local function compilerextras(): {string}
     list[#list + 1] = "src/nupp/compiler/clif/graph"
     list[#list + 1] = "src/nupp/compiler/pe/tierup"
     list[#list + 1] = "src/nupp/compiler/backend/x64/entry"
-    list[#list + 1] = "src/nupp/core/x64runtime"
+    list[#list + 1] = "src/nupp/core/ownedruntime"
 
     return list
 end
@@ -565,11 +564,11 @@ local CASES: {[string]: {
     -- the native-library resolver, which a checking environment loads by name
     -- while bin/nupp names the pinned C libraries (NUPP_ZLIB_LIBRARY).
     testrunner = {
-        fixture = "tests/tools/test/runner/main",
+        fixture = "src/nupp/tools/test/main",
         version = 8,
         follow = true,
         rooted = true,
-        module = "main",
+        module = "nupp.tools.test.main",
         modules = {"src/nupp/compiler/vm/corechunk", "src/nupp/compiler/project/libraries"}
     },
     -- The compiler CLI bin/nupp runs (`check`, `build`): its VM entry and the
@@ -812,8 +811,9 @@ local function runtimeScopes(units: any, audited: boolean): any
         scopes["nupp.runtime.core." .. name] = units.session.module("nupp.runtime.core." .. name)
     end
     scopes["nupp.runtime.vm.values"] = units.session.module("nupp.runtime.vm.values")
-    -- The modules the artifact producer holds to corelibrary's table.
-    for _, name in ipairs({"librarycalls", "corestorage"}) do
+    -- The modules the artifact producer holds to corelibrary's table and to
+    -- debugsections.
+    for _, name in ipairs({"librarycalls", "corestorage", "debugrows"}) do
         scopes["nupp.runtime.core." .. name] = units.session.module("nupp.runtime.core." .. name)
     end
     for _, subject in ipairs(corelibrary.subjects()) do
@@ -919,6 +919,20 @@ end
 -- paths, or library modules under `src/`, which it carries as they are.
 local function libraryModule(name: string): boolean
     return name:sub(1, 4) == "src/" or name:find("/src/", 1, true) ~= nil
+end
+
+-- The module name of the library source `name` requests, from its path below
+-- `src/`.
+local function libraryName(root: string, name: string): string
+    local below = name
+    if below:sub(1, #root + 1) == root .. "/" then
+        below = below:sub(#root + 2)
+    end
+    local relative = below:match("^src/(.*)$") or below:match(".*/src/(.*)$")
+
+    local module = (relative as string):gsub("%.lua$", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+
+    return module
 end
 
 const NATIVE_HOST_LOADER = "nupp.runtime.native"
@@ -1107,6 +1121,10 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
                 add(name, false)
             end
         end
+        -- A table a `comptime` block produced is read from its frozen region.
+        if frozenvalues.holding(node) then
+            add(frozenvalues.MODULE, false)
+        end
         -- A record a derive recipe gives members loads the factory, and
         -- each helper its members call.
         if managedcalls.managing(node) then
@@ -1207,8 +1225,7 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
         if #parsed.errors > 0 then
             return false
         end
-        local declared = cst.declaredModule(parsed.root)
-        local backend = declared and require("nupp.compiler.native").backend(declared)
+        local backend = require("nupp.compiler.native").backend(libraryName(root, library))
         if backend then
             local implementation = librarypath(root, backend)
             if implementation then
@@ -1320,8 +1337,34 @@ local function sourceKey(root: string, name: string): string
     return require("nupp.compiler.fs").canonical(modulePath(root, name))
 end
 
--- The static sources the runner snapshots and stages, named by their parsed
--- module declarations. Generated and checkout-root cases keep their own paths.
+-- Fixtures whose program requires them by a name of its own.
+const FIXTURE_MODULES: {
+    [string]: string
+} = {
+    ["catalog-atlas-geometry"] = "atlas.geometry",
+    ["frame-contract-probe"] = "nupp.runtime.core.framecontractprobe",
+    ["guest-lifecycle-audit"] = "nupp.runtime.core.guestaudit",
+    ["return-contract-probe"] = "nupp.runtime.core.returncontractprobe"
+}
+
+--- The module name of a guest fixture: `nupp.core` and its file name without the
+--- hyphens, so `tests/core/catalog-calls-deep.nupp` is `nupp.core.catalogcallsdeep`.
+--- Its path can't name it, since a module name holds no hyphen. The runner stages the
+--- module it generates as `one` under `nupp.core.catalogone`.
+local function fixtureModule(name: string): string
+    local base = (name:match("([^/\\]*)$") as string):gsub("%.nupp$", "")
+
+    if name:find("/build/core-guests/generated/", 1, true) and not base:find("^generated%d+$") then
+        return "nupp.core.catalog" .. base
+    end
+
+    local joined = base:gsub("%-", "")
+
+    return FIXTURE_MODULES[base] or "nupp.core." .. joined
+end
+
+-- The static sources the runner snapshots and stages, named by `fixtureModule`.
+-- Generated and checkout-root cases keep their own paths.
 export function fixtures(): {{
     path: string,
     module: string,
@@ -1363,7 +1406,7 @@ export function fixtures(): {{
         local source = read(path)
         local parsed = parser.parse(source, path)
         assert(#parsed.errors == 0, "guest fixture parse failed: " .. path)
-        local module = assert(cst.declaredModule(parsed.root), "guest fixture module required: " .. path)
+        local module = fixtureModule(name)
         assert(declared[module] == nil or declared[module] == source, "conflicting guest fixture module: " .. module)
         declared[module] = source
         fixtures[#fixtures + 1] = {path = "tests/core/" .. name .. ".nupp", module = module, source = source}
@@ -1402,7 +1445,7 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
         -- the repository's, so the runner checks as `main` there.
         local config: any = {
             _guestLibraryRoot = root,
-            include = {"src", "build/core-guest-programs/source", "tests/tools/test/runner"},
+            include = {"src", "build/core-guest-programs/source"},
             build = {outDir = "build/core-guest-programs/out"},
             libraries = {
                 nuppmarkdown = {name = "nupp_markdown", env = "NUPP_MARKDOWN_LIBRARY", search = markdownSearch},
@@ -2485,16 +2528,15 @@ local function programCatalog(
         else
             parsed = parser.parse(source, path)
             assert(#parsed.errors == 0, "guest source parse failed: " .. name)
-            -- A library module may be named by its path alone.
-            named = cst.declaredModule(parsed.root) or projectNames[name]
         end
         local rooted = name == fixture and declared ~= nil and declared.rooted == true
-        if named == nil and rooted then
-            named = assert(declared).module
-        elseif named == nil and libraryModule(name) then
-            named = (name:match("src/(.*)$") as string):gsub("%.lua$", ""):gsub("/init$", ""):gsub("/", ".")
+        if named == nil then
+            named = projectNames[name]
+                or rooted and assert(declared).module
+                or libraryModule(name) and libraryName(root, name)
+                or fixtureModule(name)
         end
-        local declared = assert(named, "guest module declaration required: " .. name)
+        local declared = named as string
         local syntax = useRequests and {} or syntaxRequests(root, version, parsed)
         if projectEntry ~= nil and name == fixture and coverage.request() ~= nil then
             -- A coverage build's program carries the counters its probes
@@ -3074,54 +3116,51 @@ end
 
 --- The kept chunk (nupp.runtime.chunkfiles) for the Lua source file at
 --- `path` under the checkout: its text compiled here as a text chunk
---- (nupp.compiler.vm.corechunk), as `loadfile` would compile it on the core,
---- or with `display`, as `load` would compile the file's text named so; or
---- nil and why it does not compile. Its source, as debug.getinfo answers it,
---- is "@" and the path for `loadfile`, and the name `load` was given. A Nupp
+--- (nupp.compiler.vm.corechunk), as `loadfile` would compile it on the core;
+--- or nil and why it does not compile. Its source, as debug.getinfo answers
+--- it, is "@" and the path. A Nupp
 --- module's source compiles as a module instance, as a require of a module
 --- the image does not carry would compile it on the core (nupp.runtime.luaload).
-export function sourceChunk(path: string, display: string?): (string?, string?)
+export function sourceChunk(path: string): (string?, string?)
     local corechunk: any = require("nupp.compiler.vm.corechunk")
     local chunkfiles: any = require("nupp.runtime.chunkfiles")
     local text = read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. path)
-    if display == nil and path:sub(-#NUPP_SUFFIX) == NUPP_SUFFIX then
+    if path:sub(-#NUPP_SUFFIX) == NUPP_SUFFIX then
         local bytes, problem = corechunk.compileModule(text, path, "@" .. path)
 
         return bytes and chunkfiles.contents(text, bytes as string), problem
     end
-    -- loadfile skips a Unix exec line; load does not.
-    local compiled = display == nil and chunkfiles.execLineSkipped(text) or text
-    local bytes, problem = corechunk.compile(compiled, display or path, display or "@" .. path)
+    -- loadfile skips a Unix exec line.
+    local bytes, problem = corechunk.compile(chunkfiles.execLineSkipped(text), path, "@" .. path)
 
     return bytes and chunkfiles.contents(text, bytes as string), problem
 end
 
 --- Declares a case for the program whose entry is the source at `fixture`, a
 --- path under the checkout without its `.nupp`, and returns the case's name. A
---- program `nupp __core-compiler` is asked to emit is built as one. An entry
---- that declares its module is staged where that name finds it, unless it is a
---- library module under `src/` already; one that declares none is the module
---- its path names.
+--- program `nupp __core-compiler` is asked to emit is built as one. A library
+--- module under `src/`, or an entry staged already, is the module its path names.
+--- Any other is staged as a fixture is, under the name `fixtureModule` gives it.
 export function declareProgram(fixture: string): string
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
-    local path = root .. "/" .. fixture .. NUPP_SUFFIX
-    local source = read(path)
-    local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, "guest program parse failed: " .. path)
-    local module = cst.declaredModule(parsed.root)
+    local stage = PROGRAM_STAGE .. "/"
     local staged = fixture
-    -- A library module under `src/` is already where its name finds it.
-    local canonical = module ~= nil and "src/" .. (module as string):gsub("%.", "/") or nil
-    if module ~= nil and fixture ~= canonical and fixture ~= (canonical as string) .. "/init" then
-        staged = PROGRAM_STAGE .. "/" .. (module as string):gsub("%.", "/")
+    local module: string
+    if fixture:sub(1, 4) == "src/" then
+        module = libraryName(root, fixture)
+    elseif fixture:sub(1, #stage) == stage then
+        module = (fixture:sub(#stage + 1):gsub("/", "."))
+    else
+        -- Its own path would name the copy as it names the original, and one
+        -- project can't hold both.
+        module = fixtureModule(fixture)
+        staged = stage .. module:gsub("%.", "/")
         local directory = (root .. "/" .. staged):match("^(.*)/[^/]+$") as string
         local mkdir: any = (os as any).mkdir
         assert(mkdir(directory), "cannot create " .. directory)
         local file = assert(io.open(root .. "/" .. staged .. NUPP_SUFFIX, "wb"), "cannot stage " .. fixture)
-        file:write(source)
+        file:write(read(root .. "/" .. fixture .. NUPP_SUFFIX))
         file:close()
-    else
-        module = (fixture:gsub("/", "."))
     end
     local caseName = "program:" .. fixture
     CASES[caseName] = {fixture = staged, version = 8, follow = true, rooted = true, module = module, staged = true}
@@ -3209,6 +3248,40 @@ export function projectGuest(
     }
 end
 
+const FACTS_WAIT_MILLISECONDS = 600000
+const FACTS_POLL_MILLISECONDS = 100
+
+-- The facts the runtime half of a self-build publishes at `path`, or nil when
+-- it published none. While that half runs beside this one it is waited for:
+-- working its facts out here would check the whole runtime a second time.
+-- `scripts/core-self-build` names in NUPP_CORE_RUNTIME_DONE the file it writes
+-- that half's exit status to when it ends, however it ends.
+local function publishedFacts(path: string): string?
+    local fs = require("nupp.compiler.fs")
+    local done = os.getenv("NUPP_CORE_RUNTIME_DONE")
+    local bytes = fs.readFile(path)
+    if bytes ~= nil or done == nil then
+        return bytes
+    end
+    local started = os.monotonic()
+    while os.monotonic() - started < FACTS_WAIT_MILLISECONDS do
+        -- Read after the check, so facts published just before the end count.
+        local ended = fs.readFile(done)
+        bytes = fs.readFile(path)
+        if bytes ~= nil then
+            return bytes
+        elseif ended ~= nil then
+            local status = (ended as string):match("%d+")
+            assert(status == "0", "the generated runtime build failed with status " .. tostring(status))
+
+            return nil
+        end
+        require("coroutine").sleep(FACTS_POLL_MILLISECONDS)
+    end
+
+    return nil
+end
+
 -- A guest build in the shape a guest entry takes: the program executable, the
 -- runtime's selected code by qualified name, and the scopes whose layouts
 -- the shim and artifact writer read.
@@ -3258,10 +3331,10 @@ export function guest(
     end
     if catalog then
         assert(not audited and not case.chunks and not case.instances, "catalog bundle cannot carry test chunks")
-        -- The paired emitter may publish its layout while this compiler
+        -- The paired emitter publishes its layout while this compiler
         -- works. Its dispatch was chosen by the same compiler either way.
         local path = target.paired and single and os.getenv("NUPP_CORE_RUNTIME_FACTS") or nil
-        local bytes = path and require("nupp.compiler.fs").readFile(path)
+        local bytes = path and publishedFacts(path)
         if bytes ~= nil then
             progress("guest runtime layout reused the C emitter's checked facts\n")
         end
@@ -3289,9 +3362,12 @@ export function guest(
     end
     for _, name in ipairs(case.instances or {}) do
         local display = "tests/core/" .. name .. ".nupp"
-        local bytes, problem = corechunk.compileModule(
+        -- Its path is outside src/, so it can't name the module.
+        local bytes, problem = corechunk.compileProgram(
             read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. display),
             display,
+            nil,
+            fixtureModule(name),
             nil,
             target
         )

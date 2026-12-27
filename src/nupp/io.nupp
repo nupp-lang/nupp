@@ -3,7 +3,6 @@
 --[[
 Implements the reader and writer contracts exposed by [](io).
 ]]
-module nupp.io
 
 -- Public names are direct aliases; calls reach the implementation without
 -- adapters.

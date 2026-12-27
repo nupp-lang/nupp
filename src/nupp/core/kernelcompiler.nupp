@@ -1,5 +1,3 @@
-module nupp.core.kernelcompiler
-
 -- The compiler part of every runtime kernel's key (`nupp.core.unitrunner`):
 -- everything that shapes selected code besides a function's own modules.
 --

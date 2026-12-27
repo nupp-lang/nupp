@@ -3,7 +3,7 @@
 local artifact = require("nupp.core.guestartifact")
 local guestbuild = require("nupp.core.guestbuild")
 local layout = require("nupp.core.guestlayout")
-local runtime = require("nupp.core.x64runtime")
+local runtime = require("nupp.core.ownedruntime")
 local context = require("nupp.runtime.core.context")
 local handlers = require("nupp.compiler.pe.handlers")
 local nativeos = require("nupp.compiler.vm.nativeos")
@@ -527,8 +527,7 @@ local function bundle(selected, program, target, compiledEntry)
                 if not child then
                     return nil
                 end
-                local holdsFrame = body.bytes:byte(call.offset) == 0xe8
-                extent = math.max(extent, child + (holdsFrame and frame or 0))
+                extent = math.max(extent, child + (call.held and frame or 0))
             end
         end
         heights[name] = extent

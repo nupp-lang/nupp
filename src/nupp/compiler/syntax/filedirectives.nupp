@@ -1,5 +1,3 @@
-module nupp.compiler.syntax.filedirectives
-
 -- File directives occupy @!name, independently of user annotation names.
 local directives: {[string]: {
     doc: string,
@@ -13,4 +11,4 @@ local directives: {[string]: {
     nofmt = {doc = "Disables formatting for a file.", formatDisabled = true},
 }
 
-export = directives
+return directives

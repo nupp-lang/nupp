@@ -1,5 +1,3 @@
-module nupp.compiler.cinterop.model
-
 local cdecl = {}
 
 --- A member of a struct. An unnamed one is counted on its struct rather than
@@ -167,4 +165,4 @@ end
 
 -- nupp.compiler.cinterop.cdecl adds its functions to this same table, so the
 -- module value has to be the table itself.
-export = cdecl
+return cdecl

@@ -2,7 +2,6 @@
 The checked-in stencil tables, read without the generator that writes them
 (nupp.core.stencils): what a running program stitches from.
 ]]
-module nupp.core.stencils.tables
 
 const format = require("nupp.core.stencils.format")
 const arm64 = require("nupp.core.stencils.tables.arm64")

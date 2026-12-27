@@ -5,14 +5,14 @@
 -- chain's fallback), and the evaluator builds each one into the tagged
 -- guest graph. The core runs the fixture (tests/core/guests/run.lua, case
 -- peTaggedHooks).
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -20,7 +20,7 @@ local coreform = require("nupp.compiler.pe.coreform")
 local guest = require("nupp.compiler.pe.guest")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local route = require("nupp.compiler.pe.route")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpetaggedhooks"
@@ -130,7 +130,7 @@ end
 -- no checked owner.
 function M.aBindingTheTargetNeverAnswersIsNotBuilt()
     local chunk = require("nupp.compiler.vm.corechunk")
-    local source = [[module scalarcapability
+    local source = [[
 local array = table.Array
 local simd = require("simd")
 local calls: integer = 0
@@ -161,7 +161,7 @@ end
 export const result = guarded(false) + plain(2)
 ]]
 
-    local catalog = assert(chunk.describeModule(source, "scalar-capability.nupp"))
+    local catalog = assert(chunk.describeModule(source, "scalar-capability.nupp", nil, "scalarcapability"))
     local graphs = {}
     local complete = program.compile(catalog, route.profile())
     for index, owner in ipairs(catalog.owners) do

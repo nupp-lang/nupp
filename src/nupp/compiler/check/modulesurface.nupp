@@ -1,5 +1,3 @@
-module nupp.compiler.check.modulesurface
-
 local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")
 

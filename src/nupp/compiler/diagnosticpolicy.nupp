@@ -1,5 +1,3 @@
-module nupp.compiler.diagnosticpolicy
-
 local REPORTED = {note = "note", warning = "warning"}
 
 --- Whether a diagnostic stops a build. A note and a warning are reported and stepped

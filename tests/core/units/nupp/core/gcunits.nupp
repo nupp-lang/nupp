@@ -1,5 +1,3 @@
-module nupp.core.gcunits
-
 -- Collector graph fixtures on the owned backend, after the CLIF-path
 -- fixtures in tests/fixtures/nativeheap/graphs.nupp: cycles, unrooted
 -- garbage, large objects, the insertion barrier and black allocation while

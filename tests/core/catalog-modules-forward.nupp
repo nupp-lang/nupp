@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesforward
-
 -- A module in a require cycle copies an exported function out of its partner
 -- before the partner has declared it, and holds the partner's forwarder: one
 -- bit per thing main answers for it.

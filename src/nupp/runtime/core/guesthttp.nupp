@@ -1,5 +1,3 @@
-module nupp.runtime.core.guesthttp
-
 -- Marshals the core HTTP calls into the native adapter on the owner's loop.
 -- Every pointer is borrowed for one synchronous call. Only tokens cross
 -- back to the guest. Open clients belong to the service scope.

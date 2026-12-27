@@ -1,5 +1,3 @@
-module nupp.core.catalogframearrays
-
 const hostcalls = require("nupp.runtime.hostcalls")
 
 local function read(key: any): any

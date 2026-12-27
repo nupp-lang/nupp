@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.io.internal.bytes
-
 local immutable = require("bytes.internal.bytestypes")
 local physical = require("nupp.runtime.storage")
 local span = require("bytes.span")

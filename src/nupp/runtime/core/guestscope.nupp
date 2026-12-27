@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestscope
-
 -- A guest entry's services: a page ledger and the service scope handlers make
 -- scoped calls with, in caller-provided scratch, and the guest heap. The heap
 -- lives for the whole entry rather than a lexical scope, so its arena is built
@@ -46,7 +44,7 @@ const datastacks = require("nupp.runtime.core.datastacks")
 
 -- The Services fields the collector roots, from `running` through
 -- `boundedError`.
-const ROOTED_FIELDS: uint64 = 19ULL
+const ROOTED_FIELDS: uint64 = 20ULL
 
 cdef function nupp_worker_request_bytes(): int64
 cdef function nupp_worker_cancelled(): int64
@@ -159,6 +157,9 @@ export struct Services
     -- provider declares one, and 0 to the last id given; a table once one is
     -- named.
     structtypes: uint64
+    -- The closures that capture nothing (`capturelessClosure`): a table from
+    -- each one's function to it, once one is made.
+    closures: uint64
     -- The one result pack the library calls filling it leave their results
     -- in (`resultPack`), read at once by the instruction after, or 0 until
     -- one has.
@@ -524,6 +525,7 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("stringmeta"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("pending"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("structtypes"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("closures"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("results"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("snapshotTargets"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("workerCancellation"), 0ULL)
@@ -833,6 +835,36 @@ export function newTable(ctx: voidptr): uint64
         tables.drain(h)
 
         return t
+    end
+end
+
+-- The closure of function `target`, which captures nothing: made the first
+-- time one is asked for, so every use of the function is the same value.
+export function capturelessClosure(ctx: voidptr, target: uint64): uint64
+    @unsafe do
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local at = native.fieldOffset<Services>("closures")
+        if native.load64(services, at) == 0ULL then
+            native.store64(services, at, values.TAG_OBJ | newTable(ctx))
+        end
+        local known = native.load64(services, at) & values.PAYLOAD
+        local key = values.TAG_INTEGER | target
+        local made = tables.get(known, key)
+        if made ~= values.NIL then
+            return made
+        end
+        local header = allocate(ctx, heap.KIND_CLOSURE, 1ULL)
+        store(ctx, header, 0ULL, key)
+        initialized(ctx, header)
+        made = values.TAG_OBJ | header
+        -- Storing it allocates no object, so nothing collects it before this.
+        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
+        if tables.set(h, known, key, made) == tables.NO_MEMORY then
+            error("not enough memory")
+        end
+        tables.drain(h)
+
+        return made
     end
 end
 

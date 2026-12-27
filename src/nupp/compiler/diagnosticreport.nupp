@@ -5,7 +5,6 @@ The text report of a list of diagnostics, as a string.
 that a diagnostic can print itself: it names no compiler module that names the
 record.
 ]]
-module nupp.compiler.diagnosticreport
 
 const terminal = require("io.cli")
 const {type Source, placeIn, sourceReader} = require("nupp.compiler.diagnosticsource")

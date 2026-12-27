@@ -12,7 +12,6 @@ Both sides of every benchmark are resampled on each draw.
 The generator is seeded, so a report computed twice from one record gives
 the same interval.
 ]]
-module gates.bootstrap
 
 --- The draws an interval is computed from.
 export const DEFAULT_RESAMPLES: integer = 10000

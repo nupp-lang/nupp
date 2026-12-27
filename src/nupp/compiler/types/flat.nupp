@@ -27,7 +27,6 @@ or one record deep, such as a shape's field types, in the order of the field
 names, so they are the same in every session. IDs themselves depend on the order
 types were met in and are never written out.
 ]]
-module nupp.compiler.types.flat
 
 local T = require("nupp.compiler.types")
 local metatable = require("nupp.internal.metatable")

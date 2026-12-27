@@ -1,5 +1,4 @@
 @!internal
-module nupp.tests.providers.uuid
 
 local suite = {}
 function suite.test(provider: any): (boolean, string?)
@@ -28,4 +27,4 @@ function suite.test(provider: any): (boolean, string?)
     return true
 end
 
-export = suite
+return suite

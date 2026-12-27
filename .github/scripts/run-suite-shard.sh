@@ -14,7 +14,7 @@
 #
 # The deal is by recorded duration (`TIMINGS`, the runner's suite timings):
 # heaviest first, each to the shard with the least so far, by the deal the
-# runner itself uses (`tests/deal.lua`). Dealing sorted names
+# runner itself uses (`nupp.tools.test.deal`). Dealing sorted names
 # in turn left one Linux shard at fifty minutes beside two at thirty, because
 # the slowest suites share prefixes. Every shard of a platform reads the same
 # file -- the one the test runner's cache carries -- so they all deal alike; a
@@ -76,7 +76,7 @@ fi
 deal=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
     printf '%s\n' "$listed" | sed 's/^/name /'
-} | ./bin/nupp run tests/deal.lua "$shard" "$shards" "$unit" | tr -d '\r' | LC_ALL=C sort)
+} | ./bin/nupp run .github/scripts/deal-suites.nupp "$shard" "$shards" "$unit" | tr -d '\r' | LC_ALL=C sort)
 
 # Isolate each shard's batch size, filters, exit status and resource sampler.
 run_shard() (

@@ -11,7 +11,7 @@ local M = {}
 
 function M.thePublicReloadNamespaceKeepsItsCanonicalTypedPollResult(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
+    local checker = loader("tests.helpers.fragment")
     local environment = loader("nupp.compiler.project.env").new(".")
     local parsed = parser.parse(
         [[
@@ -32,7 +32,6 @@ end
 function M.nativeManifestKeepsLexicalCaptureSlotsAcrossBodyEdits(): nil
     local function compile(expression: any, before: any)
         local text = [[
-module watched
 local left: integer = 3
 local right: integer = 7
 export function outer(): integer
@@ -57,7 +56,7 @@ end
     end
 
     local original = compile("(left - right) as integer", "")
-    local edited = compile("(right - left) as integer", "local added = function(): integer return 1 end")
+    local edited = compile("(right - left) as integer", "local function added(): integer return 1 end")
     for _, key in ipairs({"outer", "outer/inner"}) do
         local a, b = original[key], edited[key]
         testAssert.eq(#a.captures, 2, key)
@@ -441,7 +440,7 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
         {
             "local ffi = require(\"ffi\")",
             "local function declare(): nil",
-            "   ffi.cdef(\"int hot_raw(int value);\")",
+            "   ffi.declare(\"int hot_raw(int value);\")",
             "end",
             "return declare",
         },

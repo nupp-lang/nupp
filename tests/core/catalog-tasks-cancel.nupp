@@ -1,5 +1,3 @@
-module nupp.core.catalogtaskscancel
-
 -- Parks pass through every resumer (Decision 18): a generator whose body
 -- sleeps parks the task consuming it, and cancellation reaches a task parked
 -- inside one, unwinding the generator's owners and then the task's. Closing

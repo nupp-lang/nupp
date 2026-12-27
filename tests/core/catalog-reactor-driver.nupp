@@ -1,5 +1,3 @@
-module nupp.core.catalogreactordriver
-
 -- A minimal scheduler for the reactor's cases: tasks are coroutines this
 -- resumes in turn, a parked task yields to it, timers are a list kept in
 -- deadline order, and with nothing to run it waits in the reactor until the

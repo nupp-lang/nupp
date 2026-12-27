@@ -1,5 +1,3 @@
-module nupp.compiler.vm.typedbranches
-
 --[[
 The typed opcodes that stand for more than one operation of a function's graph
 (specs/todo/compiler/core-interpreter.md): a comparison with the branch that

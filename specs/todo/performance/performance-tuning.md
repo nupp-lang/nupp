@@ -170,7 +170,7 @@ graph TD
     - Depends on spec: `collector-and-barrier`
     - Depends on spec: `regions`
     - `bench/collector/run` on both machines records barrier cost with history off and on, minor collection latency and promotion, slice overrun and resident memory.
-    - Card size, slice length and the discard page keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
+    - Card size and slice length keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
     - `bench/gates/run --gate collector-fallbacks` runs on both machines, and the phase PR lists each fallback on a hot path.
   - [ ] `core-latency-measured` Measure the tail-latency gate
     - The tail-latency gate's report on both machines is recorded, with a request's time at one and at 256 parked tasks.

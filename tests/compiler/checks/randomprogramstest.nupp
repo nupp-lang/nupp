@@ -4,6 +4,7 @@
 -- order is written out by hand.
 local test = require("assert")
 local words = require("tests.compiler.checks.random.words")
+local calls = require("tests.compiler.checks.random.calls")
 local programs = require("tests.compiler.checks.random.programs")
 
 local M = {}
@@ -138,6 +139,93 @@ function M.aProgramLogsItsCleanupInReverse(): nil
         table.concat(assert(programs.expected(handWritten())), "\n"),
         "close 21\nclose 22\ntake 40\nclose 40\nclose 31\nclose 30\nclose 10\ns1 returned 5"
     )
+end
+
+local function value(kind: string, of: calls.Kind, given: any, parts: {calls.Expression}?): calls.Expression
+    local literal = kind == "literal"
+
+    return calls.Expression(
+        kind = kind,
+        of = of,
+        value = literal and given or nil,
+        name = not literal and given as string or nil,
+        parts = parts ?? {}
+    )
+end
+
+local function statement(kind: string, name: string?, values: {calls.Expression}): calls.Statement
+    return calls.Statement(kind = kind, name = name, values = values, body = {}, otherwise = {})
+end
+
+-- c1 yields its argument, 2, and is answered 3, so it holds 5. It catches the error
+-- c1f1 raises with a box's field, then calls count through the wrong type with 2.5 and
+-- 4.0.
+local function callsWritten(): programs.Program
+    local raises = calls.Function(
+        name = "c1f1",
+        params = {{"a1", "b"}},
+        result = "i",
+        recursive = false,
+        body = {
+            statement("raise", nil, {
+                value("field", "i", "n", {
+                    value("local", "b", "a1")
+                })
+            }),
+            statement("return", nil, {value("literal", "i", 0)})
+        }
+    )
+    local waits = statement("yield", "a1", {value("local", "i", "a1")})
+    waits.other = "g1"
+    local box = value("box", "b", nil, {
+        value("local", "i", "a1"),
+        value("literal", "f", 0.5),
+        value("literal", "s", "x")
+    })
+    local guarded = statement("guard", nil, {})
+    guarded.other = "c2"
+    guarded.body = {statement("say", nil, {value("call", "i", "c1f1", {box})})}
+    local half = statement("wrong", nil, {value("literal", "f", 2.5)})
+    half.other = "fraction"
+    local whole = statement("wrong", nil, {value("literal", "f", 4.0)})
+    whole.other = "fraction"
+    local runs = calls.Function(
+        name = "c1",
+        params = {{"a1", "i"}},
+        result = "i",
+        recursive = false,
+        body = {waits, guarded, half, whole, statement("return", nil, {value("local", "i", "a1")})}
+    )
+
+    return programs.Program(
+        scenarios = {
+            programs.Scenario(
+                family = "calls",
+                name = "c1",
+                argument = 2,
+                fields = {},
+                body = {},
+                unit = calls.Unit(functions = {raises, runs})
+            )
+        }
+    )
+end
+
+function M.aProgramLogsItsCallsYieldsAndErrors(): nil
+    test.eq(
+        table.concat(assert(programs.expected(callsWritten())), "\n"),
+        "yielded 2\ncaught boom 5\nrefused\nanswered 5\nc1 returned 5"
+    )
+end
+
+function M.shrinkingDropsTheFunctionsAFailureDoesNotNeed(): nil
+    local smallest = programs.shrink(callsWritten(), function(candidate: programs.Program): boolean
+        return programs.constructs(candidate)["yield"] == true
+    end)
+    local unit = assert(smallest.scenarios[1].unit)
+    test.eq(#unit.functions, 1)
+    test.eq(#unit.functions[1].body, 2)
+    test.eq(unit.functions[1].body[1].kind, "yield")
 end
 
 function M.aProgramWithNoAnswerHasNoExpectedLines(): nil

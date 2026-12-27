@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphsignatures
-
 --- The closed-block graph's operations: one signature per opcode, parsed
 --- once, the classes of native operations, and the result and operand
 --- classes every pass reads.
@@ -163,7 +161,9 @@ signatures.NativeSqrt = "Ff"
 -- Vectors of exact lanes, in native graphs only: a vector read at an
 -- address and a byte offset, one whose lanes all hold a literal, two
 -- combined lane by lane, and the lanes of one combined into an integer.
--- The last immediate of the last two names the operator.
+-- The last immediate of the last two names the operator. A store writes one
+-- where a load reads it, and a pair makes one of two scalars, the low lane
+-- first.
 signatures.NativeVLoad = "Xii#"
 
 signatures.NativeVSplat = "X#"
@@ -171,6 +171,10 @@ signatures.NativeVSplat = "X#"
 signatures.NativeVBinary = "Xxx#"
 
 signatures.NativeVReduceI = "Ix#"
+
+signatures.NativeVStore = "iix#"
+
+signatures.NativeVPair = "Xaa"
 
 -- GPU values use the same closed-block representation. Span handles name
 -- shader bindings, and are never native pointers.
@@ -242,7 +246,9 @@ export const nativeOnly = {
     NativeVLoad = true,
     NativeVSplat = true,
     NativeVBinary = true,
-    NativeVReduceI = true
+    NativeVReduceI = true,
+    NativeVStore = true,
+    NativeVPair = true
 }
 
 export const nativeArithmetic = {
@@ -275,7 +281,8 @@ export const nativeClasses = {
     boolean = "i",
     float32 = "f",
     float64 = "f",
-    int64x2 = "x"
+    int64x2 = "x",
+    float64x2 = "x"
 }
 
 export const gpuClasses: {
@@ -292,7 +299,15 @@ export const gpuClasses: {
 }
 
 --- The exact kinds that are vectors, each with the kind of its lanes.
-export const nativeVectorLanes: {[string]: string} = {int64x2 = "int64"}
+export const nativeVectorLanes: {[string]: string} = {int64x2 = "int64", float64x2 = "float64"}
+
+--- The operators `NativeVBinary` has for each kind of vector.
+export const nativeVectorOperators: {
+    [string]: {[string]: boolean}
+} = {
+    int64x2 = {add = true, sub = true, ["and"] = true, ["or"] = true, xor = true},
+    float64x2 = {add = true, sub = true, mul = true, div = true}
+}
 
 --- Whether `kind` is an exact kind that is not a vector: what a function
 --- takes and answers, a call passes and a selection chooses between. A

@@ -1,5 +1,3 @@
-module nupp.serde.internal.value
-
 local store = require("nupp.util.internal.store")
 
 --- Whether a member was absent, explicitly null, or present with a value.

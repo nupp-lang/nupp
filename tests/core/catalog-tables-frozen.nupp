@@ -1,5 +1,3 @@
-module nupp.core.catalogtablesfrozen
-
 -- Frozen tables (runtime Decision 16, table.freeze from Luau): every write
 -- to one raises Luau's "attempt to modify a readonly table", whether by
 -- assignment, rawset, setmetatable or the table library; reads, traversal

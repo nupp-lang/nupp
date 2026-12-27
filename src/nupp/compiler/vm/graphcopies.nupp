@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphcopies
-
 export function schedule(destinations: {integer}, sources: {integer}, scratch: integer): {{integer}}
     assert(#destinations == #sources, "parallel copy columns differ")
     local pending, order, output = {}, {}, {}

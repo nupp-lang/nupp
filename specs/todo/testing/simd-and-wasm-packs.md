@@ -22,8 +22,8 @@ packs wait on two routes that don't exist yet:
   [vectorization](../compiler/vectorization.md#tasks)
   build it: `graph-vectorize` brings the first vector operations to the
   graph stage and their NEON selection, `vector-x86-64` their SSE2
-  selection, `vector-loop-shapes` float lanes and vector stores, and
-  `simd-native-route` compiles explicit `nupp.simd` values to those
+  selection, the optimizing tier's `opt-slp` float lanes and vector stores,
+  `vector-loop-shapes` narrower integer lanes, and `simd-native-route` compiles explicit `nupp.simd` values to those
   operations. No other emitter compiles explicit SIMD.
 - **The Wasm packs wait on a graph-to-Wasm backend, not yet specified.** Wasm
   is unplanned for now.
@@ -116,7 +116,7 @@ graph TD
     - Depends on spec: `vectorization`
     - `vector-x86-64` and `simd-native-route` are ticked in `specs/todo/compiler/vectorization.md` (or its copy under `specs/done/`) on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
   - [ ] `simd-pack-manifest` Lay out the SIMD pack manifest and suite registration
-    - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.lua` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
+    - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.nupp` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
   - [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core (**PARALLEL**)
     - [ ] `simd-pack-species` Run the species inventory pack
       - Every public element and species runs one small kernel with native-entry evidence.

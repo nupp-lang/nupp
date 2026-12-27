@@ -4,20 +4,20 @@
 -- (tests/core/guests/run.lua, case peSuspension).
 -- A guest graph never inlines a call that may park,
 -- so each park leaves the logical frames an uninlined run would.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local route = require("nupp.compiler.pe.route")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpesuspension"
@@ -47,7 +47,7 @@ end
 -- held here as the build holds them, with no members the graphs read.
 local function stub(name, text)
     local path = "=" .. name .. ".nupp"
-    local parsed = parser.parse("module " .. name .. "\n" .. text, path)
+    local parsed = parser.parse(text, path)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {moduleName = name, strict = false})

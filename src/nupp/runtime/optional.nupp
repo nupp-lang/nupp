@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.optional
 
 -- The binding modules name every target passed here for dependency tracking.
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"

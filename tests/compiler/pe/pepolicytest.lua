@@ -7,10 +7,10 @@
 -- program itself.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
-local program = require("program")
+local paths = require("tests.helpers.paths")
+local program = require("tests.program")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
@@ -332,7 +332,7 @@ function M.pairsIsSortedAtComptimeAndLeftToTheProgramElsewhere()
     local loaded = load(nil, "pepairsonly", text)
     local options = {module = loaded.options.module, path = loaded.options.path, profile = "build"}
     local explicit = loaded.parsed.root.blocks[1].stats[2].body.body.stats[1].exprs[1]
-    test.eq(explicit.comptimeValue, '"applemangozebra"')
+    test.eq(require("nupp.core.bytecode.frozen").decode(explicit.comptimeValue), "applemangozebra")
     test(not pcall(evaluate.specialize, loaded.core, "collect", {}, options), "a build answered for `pairs`")
 end
 

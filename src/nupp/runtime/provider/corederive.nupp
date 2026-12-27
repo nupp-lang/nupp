@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.corederive
 
 -- The core's half of main's derive emission. Main registers a declaration's
 -- recipe with `nupp.derive` and stores, on the declaration's table, a member

@@ -1,0 +1,19 @@
+local settings = require("settings")
+
+const FILE = [==[
+title = "Field notes"
+width = 80
+greeting = "say \"hello\" first"
+folder = "C:\\notes\\"
+separator = "\t"
+backup = "D:\\old"
+autosave = 5
+signature = "\n-- \n"
+theme = "dark"
+]==]
+
+local values = settings.read(FILE)
+for _, name in ipairs({"title", "width", "folder", "backup", "theme"}) do
+    print(name .. ": " .. tostring(values[name]))
+end
+assert(values.theme == "dark")

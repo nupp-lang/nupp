@@ -1,5 +1,3 @@
-module nupp.core.catalogcoreoperators
-
 local record Settings
     width: number = 2.5
     label: string? = nil

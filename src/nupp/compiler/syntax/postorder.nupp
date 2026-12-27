@@ -26,7 +26,6 @@ production files and read a field through `child`, `nodeList`, `token` and
 `tokenList` here, which check the node's kind first, so a field belonging to
 another kind is still not readable.
 ]]
-module nupp.compiler.syntax.postorder
 
 local lexer = require("nupp.compiler.syntax.lexer")
 

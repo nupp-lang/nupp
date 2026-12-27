@@ -106,8 +106,6 @@ frame)`, and ends in `native.dispatch` to the next instruction, so it needs no
 syntax the pinned seed lacks:
 
 ```nupp
-module nupp.runtime.typed.handlers.arith
-
 const declare = require("nupp.runtime.typed.declare")
 
 export const ADD = declare.family({
@@ -156,7 +154,7 @@ plus `control` for moves, constants, jumps and returns:
 | `field.nupp` | Field loads and stores by storage class |
 | `element.nupp` | Span element access with a bounds check or a fact citation |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
-| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC` |
+| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
 | `failure.nupp` | `PANIC` |
 | `dynamic.nupp` | `ANYBOX`, `ANYCAST` |
@@ -381,7 +379,7 @@ names, the result's first and then each parameter's in order:
    each field at the word it had.
 2. An `i64` entry with the object's size: its references in bits 0 to 7 and its raw
    words in bits 8 to 15. Bit 16 is for a value whose ownership moves with it, which
-   `load` refuses until owned storage lands.
+   `load` refuses, since no signature moves an object ([owned records](#owned-records)).
 
 **A parameter that is an object.** The callee reads and writes the caller's object
 where it is, in any storage, and may pass it to another typed call. It never returns
@@ -559,8 +557,31 @@ integer slot any other opcode writes holds no start, so the generated table
 names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
 
-Owned objects and spans are refused until they have such rules. Typed code
-does not become the default before `interp-hostile-images` is done.
+Spans are refused until they have such rules, and so is owned storage, which the
+lowering never uses. Typed code does not become the default before
+`interp-hostile-images` is done.
+
+### Records that outlive their function
+
+A record a table, a field, an `any` or an unknown call may hold stays a table on
+today's heap, since whatever reads it there reads a table. `NEW.GC` makes a typed
+object only where nothing but field accesses and typed calls see it and neither a
+frame nor a region can hold it. Giving the others a typed layout is the record part of
+`interp-typed-references`, which waits for tier 2 and a measurement.
+
+### Owned records
+
+An owned record needs no storage class of its own. One that stays in its function
+lives in its frame or a loop's region, one its function returns is built where the
+caller asks, and its cleanup is called with the object once. One that outlives its
+function, as a field of another object does, is a table on the collected heap like any
+other record that does, and its cleanup still runs once. The fallback report gives the
+reason, so `@nogc` refuses it.
+
+`NEW.OWNED`, `STOREF.*.OWNED` and `DROP` keep their numbers, and `load` refuses them.
+A block of its own would spare the collector such a record and let `@nogc` accept it,
+but the block holds numbers alone and no reference, `load` would need a rule that
+follows its one release, and a snapshot can't save it.
 
 ### Frozen data
 
@@ -570,9 +591,11 @@ uses for saves. Whichever of the two lands first builds the encoder and
 decoder, and the other uses them. The encoding keeps identity, so a table
 reached by two paths stays one object and a cycle is written once.
 `src/nupp/core/bytecode/frozen.nupp` is the encoder and decoder: a graph of
-scalars, tables and sets as bytes, read back frozen. `interp-frozen-encoding`
-still has to write a program's comptime results with it into its image, and
-records join it with their type ids.
+scalars, tables and sets as bytes, read back frozen. Each `comptime` block's
+result is a region of its own among the image's string constants, which the
+program decodes once, where it first reads the block. A block's table is
+therefore frozen, and every evaluation answers the same one. Records join the
+encoding with their type ids.
 
 ### Comptime
 
@@ -757,18 +780,19 @@ graph TD
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
   - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
+    - It also generates functions that call each other by name, through a variable and through a cast that names the wrong signature, call themselves, C and an interface's method, take and answer records, lists, strings and `any` values, yield, raise and catch, and the same programs run on stitched code with `NUPP_CORE_JIT=1`.
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
-    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects); the rest of what the verifier holds a function to is still to do.
+    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects) too.
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
-    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and three timed runs, at least one of them on Linux arm64, each take at most 60 s.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
   - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
     - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.
     - A body is compiled as a chunk (`comptime/render.nupp`, `vm/corechunk.nupp`) and runs in-process on the interpreter chunks run on, which is today's until the typed one is the default. What is left is to run the comptime tests on the typed interpreter.
-  - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
+  - [x] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
     - Waits on `incr-query-kinds`, `incr-signatures`, `incr-facts` and `incr-bodies` of [incremental-core](incremental-core.md#tasks), and on none of its other tasks.

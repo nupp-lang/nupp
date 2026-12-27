@@ -1,5 +1,3 @@
-module nupp.compiler.viewfacts
-
 -- A private syntax graph for closed borrowed-view helpers. Only audited operations
 -- enter it. Definitions use artifact-local slots; no compiler object crosses a cache.
 local cst = require("nupp.compiler.syntax.cst")

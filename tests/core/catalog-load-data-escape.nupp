@@ -1,5 +1,3 @@
-module nupp.core.catalogloaddataescape
-
 -- A loaded chunk's data stack array that outlives its frame. The chunk the
 -- runner compiled beside this program (catalog-load-data-arrays-chunk) has
 -- its entry's code replaced twice: once to return a one-element DataNew

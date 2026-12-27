@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.formatcli")
+local fixture: any = loader("tests.helpers.formatcli")
 local tempProject: any = fixture.tempProject
 local readFile: any = fixture.readFile
 local run: any = fixture.run
@@ -56,7 +56,7 @@ function M.theProjectAnswerIsTheSameWarmAsCold(): nil
         "a damaged store gives the same answer: " .. lines(corrupt)
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- `--write` cannot act on a stored "not formatted": it needs the formatted
@@ -71,18 +71,16 @@ function M.writeStillRewritesAFileAlreadyKnownToBeUnformatted(): nil
         readFile(dir .. "/src/messy.nupp") == FORMATTED,
         "and the file is actually rewritten, not merely known to be wrong"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Formatting lays a file out and checks nothing, so it leaves a module path as
 -- written: spelling one as an import is the `inline-module-path` lint's fix.
 function M.leavesModulePathsToTheChecker(): nil
-    local source = "module app\n\nexport function count(): lib.tools.Count\n    return lib.tools.count()\nend\n"
+    local source = "export function count(): lib.tools.Count\n    return lib.tools.count()\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return { include = {\"src\"} }\n",
-        [
-            "src/lib/tools.nupp"
-        ] = "module lib.tools\n\nexport type Count = integer\n\nexport function count(): integer\n    return 1\nend\n",
+        ["src/lib/tools.nupp"] = "export type Count = integer\n\nexport function count(): integer\n    return 1\nend\n",
         ["src/app.nupp"] = source,
     })
     local out, ok = run(dir, "fmt --write src/app.nupp")
@@ -91,7 +89,7 @@ function M.leavesModulePathsToTheChecker(): nil
     local checked, valid = run(dir, "check src/app.nupp")
     assert(valid, checked)
     assert(checked:find("NUPP2520 inline-module-path", 1, true), checked)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A verdict is a function of the file's bytes, so a module appearing elsewhere in
@@ -105,11 +103,11 @@ function M.verdictsSurviveAProjectAddingAModule(): nil
     assert(initiallyFormatted, first)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src/library"))
     local module = assert(io.open(dir .. "/src/library/tools.nupp", "wb"))
-    module:write("module library.tools\n\nexport function count(): integer\n    return 1\nend\n")
+    module:write("export function count(): integer\n    return 1\nend\n")
     module:close()
     local after, stillFormatted = run(dir, "fmt --check src/app.nupp")
     assert(stillFormatted and after == "", after)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

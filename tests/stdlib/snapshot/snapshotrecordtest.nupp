@@ -47,7 +47,7 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     assert(legacy.get(copy) == legacy.get(track))
     assert(copy ~= track and copy.voice ~= voice and copy.voice:label() == "voice alto")
     assert(copy.loop[1] == copy and copy.loop[2] == copy.voice and copy.loop[copy.voice] == copy)
-    fails("nominal record", function(): nil
+    fails("persistence version", function(): nil
         snapshot.loadData(bytes)
     end)
     fails("records", function(): nil
@@ -163,6 +163,31 @@ function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
     assert(resumed and answer == 30, "so does a stopped coroutine's")
 end
 
+-- A closure holds the record types it names, which a save copies, while a restored
+-- record is of the running program's own type: they are one declaration all the same.
+function M.aRestoredRecordIsOfTheTypeItsCodeNames(): nil
+    local track = Track(voice = Voice(name = "alto"), loop = nil, gain = 1, cache = "", bus = nil)
+    local saved: any = {
+        track = track,
+        isVoice = function(value: any): boolean
+            return value is Voice
+        end,
+        make = function(name: string): any
+            return Voice(name = name)
+        end
+    }
+    for _ = 1, 2 do
+        saved = snapshot.load(snapshot.save(saved))
+        local made = saved.make("bass")
+        assert(saved.isVoice(saved.track.voice) and saved.isVoice(made), "restored code knows both")
+        assert(saved.track.voice is Voice and made is Voice, "and so does the program that restored it")
+        assert(not saved.isVoice(saved.track), "another type stays another")
+        -- A field of the record's type takes one the restored code made, and saves.
+        saved.track.voice = made
+    end
+    assert(saved.track.voice:label() == "voice bass")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))
@@ -196,6 +221,32 @@ function M.aSaveKeepsACoveredValueThroughItsPolicy(): nil
     assert(restored ~= channel and restored.open and restored.name == "music" and restored.volume == 0.5)
     assert(legacy.get(restored) == legacy.get(channel))
     assert(copy.again == restored and copy[restored] == "key")
+end
+
+function M.aRestorePolicyIsToldWhetherItForks(): nil
+    local _ = channelpolicy.takeEvents()
+
+    local function world(name: string): any
+        return {channel = channelpolicy.Channel(name = name, volume = 1, open = true)}
+    end
+
+    local bytes = snapshot.save(world("music"))
+    snapshot.load(bytes)
+    snapshot.load(bytes, {mode = "resume"})
+    snapshot.load(bytes, {mode = "fork"})
+    assert(channelpolicy.takeEvents() == "prepare:music@channel prepare:music@channel fork:music@channel")
+
+    local durable = snapshot.durable(world("music"), {application = "forks", version = 1})
+    snapshot.loadDurable(durable, {application = "forks", mode = "fork"})
+    assert(channelpolicy.takeEvents() == "fork:music@channel")
+
+    -- A policy whose value cannot be made anew refuses, and a resume still works.
+    local session = snapshot.save(world("session"))
+    fails("a session cannot be forked", function(): nil
+        snapshot.load(session, {mode = "fork"})
+    end)
+    snapshot.load(session)
+    assert(channelpolicy.takeEvents() == "prepare:session@channel")
 end
 
 function M.aDescriptorsCoveredValuesArePreparedFirstAndDiscardedLast(): nil
@@ -279,9 +330,6 @@ function M.tableGraphsPreserveSharedAndProtectedMetatables(): nil
     assert(legacy.get(copy.self) == copy.self)
     fails("metatables", function(): nil
         snapshot.saveData(first)
-    end)
-    fails("metatables", function(): nil
-        snapshot.loadData(bytes)
     end)
 end
 
@@ -369,7 +417,13 @@ function M.invalidSlotsFailBeforeAnyRestore(): nil
             end
         }
     }
-    local original = snapshot.save({resource, Voice(name = "alto")}, {resources = resources})
+    local loader: any = require
+    local compactsave = loader("nupp.runtime.compactsave")
+    local original: string = compactsave.unpack(
+        snapshot.save({resource, Voice(name = "alto")}, {
+            resources = resources
+        })
+    )
     local payload = original:sub(22)
     -- Change the four-byte string object to an integer of the same wire length.
     local stringNode = string.char(1, 0, 4, 0, 0, 0) .. "alto"
@@ -378,7 +432,7 @@ function M.invalidSlotsFailBeforeAnyRestore(): nil
     payload = payload:sub(1, at - 1) .. integerNode .. payload:sub(at + #stringNode)
     local crc = crc32_z(0ULL, payload, #payload as uint64) as integer
     local checksum = string.char(crc & 255, (crc >> 8) & 255, (crc >> 16) & 255, (crc >> 24) & 255)
-    local bytes = original:sub(1, 17) .. checksum .. payload
+    local bytes: string = compactsave.pack(original:sub(1, 17) .. checksum .. payload)
     local restored = false
     fails("invalid typed field Voice.name", function(): nil
         snapshot.load(bytes, {
@@ -530,6 +584,34 @@ function M.durableBeforeSaveRunsOnCopiedNominalRecords(): nil
     local copy = snapshot.loadDurable(bytes, {application = "test.voices", policies = policies})
     assert(copy.voice == copy.alias and copy.voice:label() == "voice changed")
     assert(voice.name == "alto")
+end
+
+-- Saves a value of a type that nothing holds once this returns. Each call makes the
+-- type again.
+local function savedByFinishedCode(id: integer): string
+    local record Fading
+        id: integer
+    end
+
+    return snapshot.save({fading = Fading(id = id)})
+end
+
+function M.aSaveLoadsAfterACollectionFreedWhatDeclaredItsType(): nil
+    local bytes = savedByFinishedCode(7)
+    collectgarbage("collect")
+    collectgarbage("collect")
+    assert((snapshot.load(bytes) as any).fading.id == 7)
+end
+
+function M.aDeclarationMadeAgainSavesAndLoadsBeforeACollection(): nil
+    collectgarbage("stop")
+    local ok, problem = pcall(function(): nil
+        local first, second = savedByFinishedCode(7), savedByFinishedCode(8)
+        assert((snapshot.load(first) as any).fading.id == 7)
+        assert((snapshot.load(second) as any).fading.id == 8)
+    end)
+    collectgarbage("restart")
+    assert(ok, tostring(problem))
 end
 
 return M

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.taggedstructs
-
 -- A guest program's structs in the tagged profile. An instance is core
 -- storage of its bytes in C layout (the storage library's allocbytes), so a
 -- struct handed to C is the memory C reads. A scalar field is read and

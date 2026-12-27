@@ -1,5 +1,3 @@
-module transform
-
 const f32 = require("math.geometry.f32")
 const f64 = require("math.geometry.f64")
 

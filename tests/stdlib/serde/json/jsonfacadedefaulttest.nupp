@@ -8,8 +8,8 @@
 -- second copy of a provider is its own source of confusion.
 local test = require("assert")
 local loader: any = require
-local HERE: string = loader("helpers.paths").tests
-local NUPP: string = loader("helpers.nuppcommand").command
+local HERE: string = loader("tests.helpers.paths").tests
+local NUPP: string = loader("tests.helpers.nuppcommand").command
 local M = {}
 
 local function runScript(body: string): string

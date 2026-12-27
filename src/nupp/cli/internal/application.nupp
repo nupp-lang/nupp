@@ -1,5 +1,4 @@
 @!internal
-module nupp.cli.internal.application
 
 const {type Entry} = require("nupp.derive")
 

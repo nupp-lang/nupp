@@ -2,7 +2,6 @@
 Balls bouncing in a box. Ported from Are We Fast Yet's Bounce (MIT, see
 bench/awfy/notices/).
 ]]
-module awfy.bounce
 
 local benchmark = require("awfy.benchmark")
 local som = require("awfy.som")

@@ -1,8 +1,8 @@
 @!internal
-module nupp.runtime.provider.corenethost
 
 const netcalls = require("nupp.runtime.netcalls")
 const pollcalls = require("nupp.runtime.pollcalls")
+const operations = require("nupp.runtime.operations")
 const span = require("bytes.span")
 const byteio = require("nupp.io.internal.bytes")
 const storage = require("nupp.runtime.provider.heapstorage")
@@ -143,19 +143,40 @@ export function readSpan(stream: integer, exclusive destination: span.ByteWriteS
     return nil, reason(result)
 end
 
+export function pending(stream: integer): integer
+    const result = netcalls.number(PENDING, stream, 0)
+
+    return result < 0 and 0 or result
+end
+
+-- The streams whose unsent bytes a supervised game's drain waits for.
+local unsent: {[integer]: boolean} = {}
+
+local function trackUnsent(stream: integer): nil
+    if unsent[stream] then
+        return
+    end
+    unsent[stream] = true
+    local _ = operations.begin("nupp.io.net write", "request", function(): boolean
+        if pending(stream) > 0 then
+            return true
+        end
+        unsent[stream] = nil
+
+        return false
+    end)
+end
+
 export function write(stream: integer, bytes: string): (integer?, string?)
     local result = netcalls.send(WRITE, stream, bytes)
     if result == AGAIN then
         return 0
     end
+    if operations.tracking() then
+        trackUnsent(stream)
+    end
 
     return handle(result)
-end
-
-export function pending(stream: integer): integer
-    const result = netcalls.number(PENDING, stream, 0)
-
-    return result < 0 and 0 or result
 end
 
 export function ended(stream: integer): boolean

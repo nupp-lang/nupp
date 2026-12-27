@@ -30,7 +30,7 @@ local function fixture()
 
     local name = "nupp.core.artifactcallfixture"
     local path = "=" .. name .. ".nupp"
-    local parsed = parser.parse("module " .. name .. "\nexport = true", path)
+    local parsed = parser.parse("return true", path)
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, path, env, {moduleName = name})
     for _, d in ipairs(diagnostics) do
@@ -39,7 +39,7 @@ local function fixture()
     local described = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
     local code = executable.fromChecked(program.compile(described, route.profile()), 8)
     local requested = {}
-    local names = {"guestcatalog", "librarycalls", "corestorage", "coretables"}
+    local names = {"guestcatalog", "debugrows", "librarycalls", "corestorage", "coretables"}
     local subjects, outputs = {}, {}
     for _, subject in ipairs(corelibrary.subjects()) do
         subjects[subject.name] = subject

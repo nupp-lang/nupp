@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local hash: any = fixture.hash
@@ -11,9 +11,9 @@ local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 local libraryName: any = fixture.libraryName
 local staticLibraryName: any = fixture.staticLibraryName
-local answerFrom: any = loader("helpers.projectanswer").answerFrom
+local answerFrom: any = loader("tests.helpers.projectanswer").answerFrom
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
 
 local M = {}
@@ -39,8 +39,7 @@ return {
     testAssert.eq(project.build(dir), 0)
     assert(exists(dir .. "/out/lib/" .. libraryName("tiny")), "C shared library emitted")
     local binding = read(dir .. "/out/generated/tiny.nupp")
-    assert(binding:find("module tiny", 1, true), "C binding is a declared module")
-    assert(binding:find("export = {", 1, true), "C binding exports its collected declarations")
+    assert(binding:find("return {", 1, true), "C binding exports its collected declarations")
     assert(binding:find("cdef function tiny_add", 1, true), "typed binding generated")
     write(dir .. "/native/tiny.h", table.concat({"int tiny_add(int a, int b);", "int tiny_sub(int a, int b);",}, "\n"))
     write(
