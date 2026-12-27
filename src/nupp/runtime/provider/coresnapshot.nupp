@@ -821,23 +821,30 @@ local function nameRuntime(): ({[any]: string}, {[string]: any})
     return bindings, objects
 end
 
--- What `nameRuntime` found first here. What a game does can put functions of its own
--- where the walk reaches them, or load a module that does. An instance that restores
--- the game has done neither, so a save names only what was there before the game ran.
+-- What `nameRuntime` found here, once. What an instance runs can put functions of its
+-- own where the walk reaches them, or load a module that does, and another instance
+-- that restores the save has done neither.
 local runtimeNames: {[any]: string}? = nil
 local runtimeObjects: {[string]: any} = {}
+
+--- Finds what this instance's checkpoints name of the runtime, in place of what an
+--- earlier call found. The first save or load does it where nothing has: call it before
+--- the instance runs any of the program or the game.
+export function bindRuntime(): nil
+    local names: {[any]: string}
+    names, runtimeObjects = nameRuntime()
+    runtimeNames = names
+end
 
 -- What a checkpoint binds, by object and by name.
 local function runtimeBindings(): ({[any]: string}, {[string]: any})
     local scheduler = require("nupp.runtime.scheduler")
-    local names = runtimeNames
-    if names == nil then
-        names, runtimeObjects = nameRuntime()
-        runtimeNames = names
+    if runtimeNames == nil then
+        bindRuntime()
     end
     local bindings: {[any]: string} = {}
     local objects: {[string]: any} = {}
-    for object, name in pairs(names as {[any]: string}) do
+    for object, name in pairs(runtimeNames as {[any]: string}) do
         bindings[object] = name
     end
     for name, object in pairs(runtimeObjects) do
