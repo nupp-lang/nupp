@@ -12,7 +12,24 @@ local legacy: any = loader("tests.helpers.legacymetatables")
 local perf: any = loader("nupp.core.stitch.perf")
 local service: any = loader("nupp.core.stitch.service")
 local calls: any = loader("nupp.runtime.stitchcalls")
-local writes: any = loader("nupp.runtime.provider.snapshotwrites")
+local reader: any = loader("nupp.runtime.provider.snapshotwrites")
+
+-- The host call, made by a chunk: a module loaded as the suite runs never has it
+-- linked.
+const REQUEST = [[
+local hostcalls = require("nupp.runtime.hostcalls")
+return function(op, text) return hostcalls.snapshotwrites(op, text) end
+]]
+local request: any = (assert(load(REQUEST)) as any)()
+local writes: any = {full = reader.full, objects = reader.objects, ranges = reader.ranges}
+
+function writes.mark(on: boolean): nil
+    request(on and 1 or 0, nil)
+end
+
+function writes.take(): string
+    return request(2, nil)
+end
 
 const JIT = "NUPP_CORE_JIT"
 const PERF = "NUPP_CORE_PERF"
