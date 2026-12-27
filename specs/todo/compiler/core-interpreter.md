@@ -497,8 +497,8 @@ A call runs a version only when both of these hold:
   chunk, or the version's own body loops.
 
 Any other call runs the ordinary body, and so does a call through a function value
-or `any`, a protected call, and a call that can only fail. A generic that captures
-a local or makes a closure has no versions, and neither has any generic of a
+or `any`, a protected call, and a call that can only fail. A generic that is
+inside another function or makes a closure has no versions, and neither has any generic of a
 program whose functions may be replaced as it runs (`nupp run --watch`).
 
 In the catalog a version is a function record of kind 2 whose parent is its
@@ -510,8 +510,8 @@ value as any function value is called and unboxes its answer. An answer of the
 wrong kind is an error.
 
 Loading refuses a version whose parent is not an ordinary function, one whose
-signature is not its parent's, one that reads a captured variable, and one that
-takes or gives a typed object.
+signature is not its parent's, one that reads a variable its parent's closure
+doesn't capture, and one that takes or gives a typed object.
 
 ### Images and verification
 

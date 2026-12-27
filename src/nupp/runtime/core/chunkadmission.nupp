@@ -564,7 +564,12 @@ local function scan(
     local nk = native.load64(fn, native.fieldOffset<catalog.Function>("constantCount"))
     local held: uint64 = 0ULL
     if phase == UPVALUES then
-        held = native.load64(captures, native.index(owner * WORD))
+        local made = owner
+        -- A version reads the captures of its generic's closure.
+        if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.VERSION then
+            made = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne")) - 1ULL
+        end
+        held = native.load64(captures, native.index(made * WORD))
     end
     local sites = native.load64(d, native.fieldOffset<catalog.Descriptor>("contracts"))
     local site = native.load64(fn, native.fieldOffset<catalog.Function>("firstCall"))
@@ -661,7 +666,7 @@ local function scan(
                 end
             elseif op == opcodes.GET_UPVAL or op == opcodes.TYPED_GETUPVAL_V then
                 -- A module's chunk runs with no closure to read.
-                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) ~= catalog.FUNCTION then
+                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) == catalog.INITIALIZER then
                     return 0ULL
                 end
             end

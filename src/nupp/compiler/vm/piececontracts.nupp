@@ -24,8 +24,9 @@ module nupp.compiler.vm.piececontracts
 --   no contract calls a cleanup of the piece;
 -- * typed entries: what an owner's typed entry takes and gives, and what a
 --   function symbol's callee is taken to, is written as one;
--- * versions: each is of a function of the piece that captures nothing, named after it,
---   and makes its generic's calls. What a function runs is the piece's versions and the
+-- * versions: each is of a function of the piece, named after it, reads its captures
+-- and
+--   makes its calls. What a function runs is the piece's versions and the
 --   ones its symbols name, and a typed call names one of those or its contract's target;
 -- * source identity: a function has a line for each instruction, or none;
 -- * checked effects: every call is effectful, and an owner recorded as pure
@@ -179,7 +180,6 @@ local function versions(piece: any): nil
         need(index(version.generic, #piece.owners) and version.generic > 0, "a version is of no function")
         local owner = piece.owners[version.generic + 1]
         local key = owner.key as string
-        need(owner.captures == 0, "a version captures")
         need(
             (version.key as string):sub(1, #key + 1) == key .. "[" and not seen[version.key],
             "a version is not named after its generic"
