@@ -251,11 +251,11 @@ export function ranges(): uint64
             cards.trackStores(h, a, true)
             answer = answer | bit(takes(h, out, buffer, 0ULL), 4ULL)
 
-            local _ = corestorage.lentbase(h, buffer)
-            local whole = takesOne(h, out, buffer, 0ULL, BYTES)
+            local lent = corestorage.lentbase(h, buffer) == base
+            local whole = lent and takesOne(h, out, buffer, 0ULL, BYTES)
             answer = answer | bit(whole and takesOne(h, out, buffer, 0ULL, BYTES), 5ULL)
             out.count = 0ULL
-            _ = cards.take(h, out)
+            local _ = cards.take(h, out)
             storagepages.listExposed(h)
             storagepages.markExposed(h)
             out.count = 0ULL
