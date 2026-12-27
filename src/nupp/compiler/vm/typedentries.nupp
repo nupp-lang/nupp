@@ -42,12 +42,14 @@ export function landsErrors(g: any): boolean
     return false
 end
 
---- The typed entry of `g`, whose typed values are `class` and whose signature takes
---- parameters of `kinds`, or nil when only today's calls enter it: it returns several
---- values, or takes a value whose kind each of today's calls checks. One that types
---- nothing takes and gives values alone.
-export function entryOf(g: any, kinds: {string}, class: {[integer]: string}): Entry?
-    if #kinds ~= g.nparams then
+--- The typed entry of `g`, whose typed values are `class` and whose signature is
+--- `signature`, or nil when only today's calls enter it: it returns several values,
+--- takes a value whose kind each of today's calls checks, or takes any number of
+--- arguments, which today's calls gather in a table for it. One that types nothing
+--- takes and gives values alone.
+export function entryOf(g: any, signature: any, class: {[integer]: string}): Entry?
+    local kinds: {string} = signature.params
+    if signature.variadic or #kinds ~= g.nparams then
         return nil
     end
     local result: string? = nil

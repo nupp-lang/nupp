@@ -968,7 +968,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
                 local access = typedObjects and typedObjects[at] or nil
                 if access ~= nil and access.kind == "release" then
-                    releaseObject(typedrecords.cleanerAt((typing as Typing).read, block.id, at), args, position, inLoop[block.id])
+                    releaseObject(
+                        typedrecords.cleanerAt((typing as Typing).read, block.id, at),
+                        args,
+                        position,
+                        inLoop[block.id]
+                    )
                     continue
                 elseif access ~= nil then
                     objectAccess(access, args, dst, position)
@@ -1505,7 +1510,7 @@ local function typingsOf(normalized: any, owners: {any}, apart: boolean?): {Typi
         known[index] = functiontyping.facts(
             g,
             owners[id],
-            normalized.signatures[normalized.catalog[id].signature + 1].params,
+            normalized.signatures[normalized.catalog[id].signature + 1],
             function(term: any): any
                 return functiontyping.calleeOf(normalized, owners, term)
             end,
