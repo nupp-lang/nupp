@@ -972,13 +972,32 @@ export function adopt(state: any, index: integer, piece: any): nil
     state.results[module.name] = initializerResult(piece)
 end
 
--- Every module of checked catalog `p` as a piece, in program order. Each is
--- finished as soon as it is `ready`, so what is held at once is the pieces
--- waiting on a module later in the program, not every module's lowering.
-export function compile(p: any, dependencies: {[string]: string}?, assigned: {[string]: any}?): {any}
+-- Every module of checked catalog `p` as a piece, in program order. Each is finished as
+-- soon as it is `ready`, so what is held at once is the pieces waiting on a module
+-- later in the program, not every module's lowering. `reuseOf` gives what a module, by
+-- name, starts from, and `kept` is told the piece made with it.
+export function compile(
+    p: any,
+    dependencies: {[string]: string}?,
+    assigned: {[string]: any}?,
+    reuseOf: (function(string): Reuse?)?,
+    kept: (function(string, any, Reuse): nil)?
+): {any}
     local state = program(p)
     local pieces: {any} = {}
     local waiting: {integer} = {}
+
+    local function reuseAt(index: integer): Reuse?
+        return reuseOf ~= nil and reuseOf(p.modules[index].name) or nil
+    end
+
+    local function finished(at: integer, piece: any, reuse: Reuse?): nil
+        pieces[at] = piece
+        if kept ~= nil and reuse ~= nil then
+            kept(p.modules[at].name, piece, reuse)
+        end
+    end
+
     for index, module in ipairs(p.modules) do
         if dependencies ~= nil and (p.stubs[module.name] or assigned ~= nil and assigned[module.name] == nil) then
             state.results[module.name] = dependencies[module.name]
@@ -986,13 +1005,12 @@ export function compile(p: any, dependencies: {[string]: string}?, assigned: {[s
             start(state, index)
             waiting[#waiting + 1] = index
         end
-        waiting = finishReady(state, waiting, function(at: integer, piece: any): nil
-            pieces[at] = piece
-        end)
+        waiting = finishReady(state, waiting, finished, nil, reuseAt)
     end
     for _, index in ipairs(waiting) do
         need(dependencies == nil or ready(state, index), "a worker's initializer dependency is unavailable")
-        pieces[index] = finish(state, index)
+        local reuse = reuseAt(index)
+        finished(index, finish(state, index, nil, reuse), reuse)
     end
 
     return pieces

@@ -1038,6 +1038,50 @@ function M.piecesShareTheVersionsOfAGeneric()
     end)
 end
 
+function M.aBuildStartsFromTheLastOnesCode()
+    local kept
+
+    local function build(text)
+        local catalog = checkedProgram({{name = "pieces.alpha", text = text}})
+        local lowered
+        local built = corepiece.compile(
+            catalog,
+            nil,
+            nil,
+            function(name)
+                if name ~= "pieces.alpha" then
+                    return nil
+                end
+
+                return {
+                    encode = function(value)
+                        return require("nupp.compiler.project.plaincodec").encode(value, true, {
+                            strict = false,
+                            checksum = function()
+                                return 0
+                            end
+                        })
+                    end,
+                    digest = require("nupp.compiler.project.fingerprint").contentDigest(true),
+                    piece = kept and kept.piece,
+                    before = kept and kept.inputs
+                }
+            end,
+            function(_, piece, from)
+                kept, lowered = {piece = deepCopy(piece), inputs = from.inputs}, from.run.lowered
+            end
+        )
+
+        return built[#built], lowered
+    end
+
+    build(ALPHA)
+    local piece, lowered = build((ALPHA:gsub("value %* 2", "value * 5")))
+    test.deepeq(lowered, {["/double"] = true})
+    local found = difference(piece, alone((ALPHA:gsub("value %* 2", "value * 5"))), "piece")
+    assert(found == nil, found)
+end
+
 function M.anEditInstantiatesOnlyTheGenericsItReaches()
     withTyped(function()
         local modules = genericSources()

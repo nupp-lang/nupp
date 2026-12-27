@@ -2851,7 +2851,7 @@ local function piecesOf(
         if keys[index] ~= nil then
             local keeping = os.clock()
             if store.keep(keys[index], piece) and reuse ~= nil then
-                store.follow(catalog.modules[index].name, keys[index], reuse)
+                store.follow(catalog.modules[index].name, piece, reuse)
             end
             stored += os.clock() - keeping
         end
