@@ -313,8 +313,9 @@ end
 
 --- What a function's word in the first tier's table holds (`stitching`): how
 --- often it has run below STITCH_REFUSED, STITCH_REFUSED when it stays
---- interpreted, or the address of its stitched code.
-export const STITCH_REFUSED: uint64 = 64ULL
+--- interpreted, or the address of its stitched code, which no system maps below
+--- this.
+export const STITCH_REFUSED: uint64 = 32768ULL
 
 --- Stitched code: this header, an offset from the header for each of the
 --- function's instructions, 32 bits each, 0 where the code cannot be entered,

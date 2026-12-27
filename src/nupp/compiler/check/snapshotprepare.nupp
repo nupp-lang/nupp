@@ -53,7 +53,9 @@ const QUIET_CALLS: {
 }
 
 --- Library namespaces whose every call computes.
-const QUIET_NAMESPACES: {[string]: boolean} = {bit = true, math = true, string = true, table = true, utf8 = true,}
+const QUIET_NAMESPACES: {
+    [string]: boolean
+} = {bit = true, math = true, string = true, table = true, utf8 = true, ["nupp.internal.editiontwo"] = true}
 
 --- Library calls a discarded candidate cannot take back, and what each does.
 const LASTING_CALLS: {

@@ -273,28 +273,26 @@ static void codestorecontract (void) {
   assert(!nupp_core_code(CODE_STORE64, other, 5));
 }
 
-/* With the JIT on, code is added to sealed pages from pages that are not:
- * what is there already stays and still runs, and an addition from anywhere
- * else, to anywhere else or past the end is refused and writes nothing. */
+/* With the JIT on, code is added to sealed pages: what is there already stays
+ * and still runs, and an addition from nowhere, to anywhere else or past the
+ * end is refused and writes nothing. */
 static void codeaddcontract (void) {
   size_t page = (size_t)nupp_core_page_size();
-  size_t words = 1 + (sizeof(samplecode) + 7) / 8;
-  size_t bytes = words * 8;
   uint64_t outside[2] = {0, 7};
+  uint64_t staged[1 + (sizeof(samplecode) + 7) / 8] = {0};
+  size_t bytes = sizeof(staged);
   unsigned char *shared =
       (unsigned char *)(uintptr_t)nupp_core_code(CODE_MAP, NULL, page * 2);
-  unsigned char *staged =
-      (unsigned char *)(uintptr_t)nupp_core_code(CODE_MAP, NULL, bytes);
 
-  assert(shared && staged);
+  assert(shared);
 
   /* Across the boundary between the two pages. */
   unsigned char *target = shared + page - 4;
   uint64_t at = (uint64_t)(uintptr_t)target;
 
   assert(nupp_core_code(CODE_STORE64, shared, 0x1122334455667788) == 1);
-  memcpy(staged, &at, sizeof(at));
-  memcpy(staged + sizeof(at), samplecode, sizeof(samplecode));
+  staged[0] = at;
+  memcpy(staged + 1, samplecode, sizeof(samplecode));
 
   /* Nothing is added to pages that take stores. */
   assert(!nupp_core_code(CODE_ADD, staged, bytes));
@@ -308,20 +306,16 @@ static void codeaddcontract (void) {
   memcpy((void *)&entry, (const void *)&target, sizeof(entry));
   assert(entry(NULL, NULL) == ENTRY_STATUS);
 
-  outside[0] = at;
-  assert(!nupp_core_code(CODE_ADD, outside, sizeof(outside)));
   assert(!nupp_core_code(CODE_ADD, NULL, bytes));
   assert(!nupp_core_code(CODE_ADD, staged, 8));
   assert(!nupp_core_code(CODE_ADD, staged, page * 2));
-  at = (uint64_t)(uintptr_t)(shared + page * 2 - 8);
-  memcpy(staged, &at, sizeof(at));
+  staged[0] = (uint64_t)(uintptr_t)(shared + page * 2 - 8);
   assert(!nupp_core_code(CODE_ADD, staged, 24));
-  at = (uint64_t)(uintptr_t)&outside[1];
-  memcpy(staged, &at, sizeof(at));
+  staged[0] = (uint64_t)(uintptr_t)&outside[1];
   assert(!nupp_core_code(CODE_ADD, staged, 16));
   assert(outside[1] == 7);
-  assert(nupp_core_code(CODE_FREE, staged, bytes) == 1);
   assert(nupp_core_code(CODE_FREE, shared, page * 2) == 1);
+  staged[0] = at;
   assert(!nupp_core_code(CODE_ADD, staged, bytes));
 }
 

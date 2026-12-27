@@ -223,7 +223,7 @@ local struct Point
     end
 
     function __hash(self): uint64
-        return 1ULL
+        return self.x as uint64
     end
 end
 
