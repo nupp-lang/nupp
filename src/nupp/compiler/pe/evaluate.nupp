@@ -2216,7 +2216,12 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
     end
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
-    if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
+    if isKnown(a)
+        and isKnown(b)
+        and not isWord(a)
+        and not isWord(b)
+        and not numeric.overflows(node, op, a.value, b.value)
+    then
         local folded = tryFold(node, numeric.checked, node, op, a.value, b.value)
         if folded ~= nil then
             return folded
@@ -2271,7 +2276,7 @@ local function guestUnary(ev: any, e: any): any
         return equal
     end
     local a = eval(ev, operand)
-    if isKnown(a) and (e.op == "not" or not isWord(a)) then
+    if isKnown(a) and (e.op == "not" or not isWord(a) and not numeric.overflows(e.node, e.op, a.value, nil)) then
         local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(e.node, numeric.unary, e.op, a.value)
         if folded ~= nil then
             return folded
