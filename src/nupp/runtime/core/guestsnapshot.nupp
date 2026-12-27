@@ -158,10 +158,12 @@ export function reloadRecipe(ctx: voidptr): uint64
     return values.TAG_OBJ | made
 end
 
--- What a snapshot calls a typed object, and the most words of either kind one
--- may have.
-const TYPED_OBJECT: uint64 = (0ULL - snapshotobjects.TYPED_OBJECT) & values.PAYLOAD
-const WORDS_MASK: uint64 = (1ULL << snapshotobjects.RAW_SHIFT) - 1ULL
+-- What a snapshot calls a typed object, `snapshotobjects.TYPED_OBJECT` negated in a
+-- payload's 48 bits, and the most words of either kind one may have,
+-- `snapshotobjects.RAW_SHIFT` bits of them. Written out, since the runtime's C has only
+-- constants that are literals.
+const TYPED_OBJECT: uint64 = 0xFFFFFFFFFFFDULL
+const WORDS_MASK: uint64 = 0xFFFFFFULL
 const WORD_BYTES: uint64 = 8ULL
 
 --- How many raw words follow the traced ones of the heap.KIND_CELL object at
