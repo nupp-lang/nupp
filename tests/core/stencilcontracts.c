@@ -188,6 +188,9 @@ ABSENT(uint64_t, guestindex_write,
         uint64_t value, void *scope))
 ABSENT(uint64_t, guestops_assume,
        (void *ctx, void *frame, void *pc, uint64_t value, void *scope))
+ABSENT(uint64_t, guestops_callTable,
+       (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs,
+        uint64_t wanted, uint64_t protected, void *scope))
 ABSENT(uint64_t, guestops_capture, (void *frame, uint64_t index))
 ABSENT(uint64_t, guestops_captureOf, (uint64_t closure, uint64_t index))
 ABSENT(uint64_t, guestops_cellHeader, (uint64_t value))
