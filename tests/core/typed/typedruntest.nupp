@@ -623,6 +623,33 @@ return grow(1)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
 
+-- The error names the way to wrap, which both forms do alike.
+function M.unsignedArithmeticWraps(): nil
+    same(
+        [[
+local function digest(text: string): string
+    local bits: uint64 = 0xcbf29ce484222325ULL
+    for at = 1, #text do
+        bits = (bits ~ (text:byte(at) as uint64)) * 0x100000001b3ULL
+    end
+    return string.format("%016x", bits as integer)
+end
+
+local function product(a: integer, b: integer): integer
+    return ((a as uint64) * (b as uint64)) as integer
+end
+
+local function sum(a: integer, b: integer): integer
+    return ((a as uint64) + (b as uint64)) as integer
+end
+
+return digest("hello") .. " " .. product(-3750763034362895579, 1099511628211) .. " " .. product(-3, 5) .. " "
+    .. sum(math.maxinteger, 1)
+]],
+        "a430d84680aabd0b -5808590958014384161 -15 -9223372036854775808"
+    )
+end
+
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.
@@ -1282,6 +1309,16 @@ return largest(3, 4)
     assert(jumps > 0, "no typed jump to alter")
 end
 
+-- The count a library call makes of a word it is given unboxed.
+function M.aBitCountOfATypedWordIsTyped(): nil
+    local rule: any = loader("nupp.compiler.vm.coretyping").rule
+    local count = loader("nupp.compiler.vm.corelibrary").id("MATH_U32_POPCOUNT")
+    local name, result = rule("LibCall", {count, 1}, {nil, "i"})
+    test.eq(name, "POPCNT.I32")
+    test.eq(result, "i")
+    test.eq(rule("LibCall", {count, 1}, {nil, nil}), nil, "a boxed word is counted by the library")
+end
+
 -- Both interpreters answer `expected` for `source`, and the typed one makes something
 -- in frame storage with `opcode`.
 local function frames(opcode: string, source: string, expected: any): nil
@@ -1877,6 +1914,109 @@ return greeted(nil) .. " " .. greeted(named("a")) .. " " .. each({"b", "c"}, |it
     local chunk, _, functions = typedChunk(source)
     test.eq(#functions, word(chunk, HEADER + 2 * 8))
     same(source, "nobody hello a b!c!")
+end
+
+-- A branch on the opposite of a value reads the value, once or twice negated.
+function M.aBranchReadsWhatItsTestNegates(): nil
+    const source = [[
+local function either(a: any, b: any): any
+    return a or b
+end
+local function both(a: any, b: any): any
+    return a and b
+end
+local function neither(a: any): string
+    if not a then
+        return "no"
+    end
+    return "yes"
+end
+local function looped(list: {any}): integer
+    local at: integer = 1
+    while not list[at] do
+        at += 1
+    end
+    return at
+end
+local out = {}
+for _, a in ipairs({false, 0, "x", true}) do
+    out[#out + 1] = tostring(either(a, "b")) .. tostring(both(a, "b")) .. neither(a)
+end
+return table.concat(out, " ") .. " " .. tostring(either(nil, false)) .. tostring(both(nil, 1)) .. neither(nil)
+    .. " " .. looped({false, false, 2.5})
+]]
+    test.eq(conformance.opcodes(source, true)["NOT.V"], nil, "a branch's test is negated")
+    same(source, "bfalseno 0byes xbyes truebyes falsenilno 3")
+end
+
+-- A number the checker says may be nil is unboxed where arithmetic reads it, after a
+-- test, a default or neither, and raises on nil as today's operation does.
+function M.aNumberThatMayBeNilIsUnboxedWhereItIsRead(): nil
+    const source = [[
+local record Range
+    low: integer?
+    scale: float64?
+end
+local function defaulted(r: Range, n: integer): integer
+    return n - (r.low or 9) * 2
+end
+local function coalesced(r: Range, n: float64): float64
+    return n * (r.scale ?? 0.5)
+end
+local function tested(low: integer?, n: integer): integer
+    if low ~= nil then
+        return n % low
+    end
+    return -n
+end
+local function filled(low: integer?, n: integer): boolean
+    if low == nil then
+        low = -3
+    end
+    return n < low
+end
+local function between(r: Range, n: integer): boolean
+    local low = r.low
+    return low ~= nil and low <= n and n <= low + 2
+end
+local function halved(scale: float64?): float64
+    if scale == nil then
+        return 0.0
+    end
+    return -scale / 2.0
+end
+local function same(low: integer?, n: integer): boolean
+    return low == n
+end
+local function unchecked(low: integer?, n: integer): integer
+    return n + (low as integer)
+end
+local big: integer = 9007199254740993
+local set, unset = Range(low = -7, scale = -1.5e300), Range()
+local out = {
+    defaulted(set, big), defaulted(unset, big), coalesced(set, 0.25), coalesced(unset, 0.25),
+    tested(-7, big), tested(nil, 4), tostring(filled(nil, -4)), tostring(filled(big, big)),
+    tostring(between(set, -5)), tostring(between(set, -4)), tostring(between(unset, 1)),
+    halved(-0.75), tostring(same(nil, 1)), tostring(same(big, big)), unchecked(big, 1)
+}
+for index, value in ipairs(out) do
+    out[index] = tostring(value)
+end
+local ok, problem = pcall(unchecked, nil, 1)
+local text = tostring(problem):gsub("^.-:%d+: ", "")
+return table.concat(out, " ") .. " " .. tostring(ok) .. " " .. text
+]]
+    -- What the record alone lowers to: its constructor compares unknown values.
+    local record = conformance.opcodes(assert(source:match("^.-\nend\n")), true)
+    local counts = conformance.opcodes(source, true)
+    for _, op in ipairs({"Add", "Sub", "Mul", "Mod", "Lt", "Le"}) do
+        test.eq(counts[op], record[op], op .. " reads a tagged number")
+    end
+    same(
+        source,
+        "9007199254741007 9007199254740975 -3.75e299 0.125 -2 -4 true false true false false 0.375 false true "
+        .. "9007199254740994 false attempt to perform arithmetic on a nil value"
+    )
 end
 
 -- A body whose loop has no way out has no return for its result to be read

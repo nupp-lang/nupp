@@ -10,7 +10,8 @@ that works them out when first asked: only a typed derivation asks. A graph
 copied for a contract (nupp.compiler.vm.coregraphcontracts) keeps its value
 ids, so its copy carries the same kinds.
 
-A kind is `int64` or `float64`, and only where the checked type cannot be nil.
+A kind is `int64` or `float64`, or `int64?` or `float64?` where the checked type may
+also be nil.
 The checker's types are not yet sound everywhere -- a call past the results it
 gives leaves nil where its checked type says a number -- so a value given a
 class from its kind is unboxed by a checked `UNBOX`, which raises rather than

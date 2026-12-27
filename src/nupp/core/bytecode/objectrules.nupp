@@ -99,7 +99,7 @@ end
 
 each("K Nil Not NewCell NewTable MathFloor Require", rule("plain"))
 each("DataNew DataPut DataGet Ret JmpIf JmpIfNot", rule("plain"))
-each("BOX.I BOX.F UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64 RET.V YIELD.V AWAIT.V", rule("plain"))
+each("BOX.I BOX.F UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64 RET.V YIELD.V AWAIT.V PANIC", rule("plain"))
 each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
 each("KV KSTR JT.V JF.V NOT.V ISNIL.V", rule("plain"))
 each("GetCell GETCELL.V", rule("through", 2))
@@ -141,8 +141,6 @@ for _, width in ipairs({"I64", "F64", "V"}) do
     each(("SPANGET.%s.BOUNDS SPANGET.%s.CITED"):format(width, width), rule("refused"))
     each(("SPANSET.%s.BOUNDS SPANSET.%s.CITED"):format(width, width), rule("refused"))
 end
--- The compiler emits none.
-each("PANIC", rule("refused"))
 
 --- Every rule a row states, by opcode name.
 export function rows(): {[string]: Rule}

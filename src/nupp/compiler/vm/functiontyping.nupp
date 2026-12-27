@@ -45,6 +45,7 @@ end
 export type Facts = {
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
+    expected: {[integer]: string},
     constructions: {[integer]: constructionsites.Construction},
     cleaners: {[integer]: integer},
     methods: {[integer]: integer},
@@ -70,6 +71,7 @@ export type Typing = {
     versions: {[integer]: genericversions.Target},
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
+    expected: {[integer]: string},
     entries: {[integer]: typedentries.Entry},
     constructions: {[integer]: constructionsites.Construction},
     read: typedrecords.Reader,
@@ -183,6 +185,7 @@ export function facts(
     return {
         classes = classes,
         wraps = wraps,
+        expected = typed.expected,
         constructions = constructions,
         cleaners = cleaners,
         methods = interfacecalls.of(g),
@@ -236,6 +239,7 @@ export function typing(
         versions = version ~= nil and version.calls or calls or {},
         classes = known.classes,
         wraps = known.wraps,
+        expected = known.expected,
         entries = entries,
         constructions = typedrecords.madeAt(read, known.constructions),
         read = read,
