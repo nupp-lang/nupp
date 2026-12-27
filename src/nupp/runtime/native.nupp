@@ -3,12 +3,11 @@
 --[[
 The loader for the versioned Rust-native provider.
 ]]
-module nupp.runtime.native
 
 export const ffi = require("ffi")
 local metatable = require("nupp.internal.metatable")
 
-ffi.cdef(
+ffi.declare(
     [[
 uint32_t nuppNativeAbiVersion(void);
 uint64_t nuppNativeFeatures(void);

@@ -196,7 +196,7 @@ const {x as fixedx: number} = point
 field reads rather than moves, so owned or borrowed fields cannot be extracted
 through a pattern. Function parameters remain ordinary named declarations.
 
-See [Explicit imports](modules.md#explicit-imports) for the same braces
+See [Brace selection](modules.md#brace-selection) for the same braces
 applied to `require`.
 
 ## Rejected arrangements

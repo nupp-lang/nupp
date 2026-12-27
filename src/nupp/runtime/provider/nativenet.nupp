@@ -11,7 +11,6 @@ snapshot of the readiness generation every native family shares, and a later
 `run(waitMs)` sleeps from it, so a change between the facade's check and its
 sleep still wakes it.
 ]]
-module nupp.runtime.provider.nativenet
 
 local contract = require("io.net.internal.contracts")
 local shared = require("nupp.io.net.types")

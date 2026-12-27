@@ -1,5 +1,3 @@
-module nupp.core.optimize.joining
-
 --[[
 Joins a block that only goes on to another with the one it goes on to, where
 nothing else does: what a check that was taken out leaves behind. A pass that

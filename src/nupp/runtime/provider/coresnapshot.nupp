@@ -1,7 +1,7 @@
-module nupp.runtime.provider.coresnapshot
-
 local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
+local restorepolicies = require("nupp.runtime.restorepolicies")
+const operations = require("nupp.runtime.operations")
 local hostcalls = require("nupp.runtime.hostcalls")
 local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local admittedCode = require("nupp.runtime.coderecipe")
@@ -33,7 +33,7 @@ end
 
 local callables: codec.CallableBindings = {
     codeIdentity = function(): string
-        local hex = hostcalls.snapshotcode(nil)
+        local hex = assert(hostcalls.snapshotcode(nil))
         local digest = hex:gsub("..", function(pair: string): string
             return string.char(assert(tonumber(pair, 16)) as integer)
         end)
@@ -49,7 +49,7 @@ local callables: codec.CallableBindings = {
     newObject = function(id: integer, count: integer): any
         return hostcalls.snapshotnewobject(id, count)
     end,
-    fill = function(value: any, captures: {any}): nil
+    fill = function(value: any, captures: {[integer]: any}): nil
         hostcalls.snapshotfill(value, captures)
     end
 }
@@ -88,11 +88,12 @@ local threadBindings: codec.ThreadBindings = {
             return state
         end
         local scheduler = require("nupp.runtime.scheduler")
+        local taskqueue = require("nupp.runtime.taskqueue")
         local scopes = scheduler.threadScopes(value)
         local root = value == active.root
         -- The timers are the game's when its own thread runs tasks. Otherwise
         -- they may belong to tasks outside the graph.
-        local timers = root and (scopes ~= nil or scheduler.istask(value)) and scheduler.captureTimers() or nil
+        local timers = root and (scopes ~= nil or scheduler.istask(value)) and taskqueue.captureTimers() or nil
         if timers ~= nil then
             active.timers = true
         end
@@ -105,12 +106,20 @@ local threadBindings: codec.ThreadBindings = {
             end
         end
         local installation = require("nupp.suspension.internal.provider").installedOn(value)
-        local queue = root and scheduler.captureQueue() or nil
+        local queue = root and taskqueue.captureQueue() or nil
         local defaults = root and files.captureDefaults() or nil
-        if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil then
+        local drained = root and scheduler.captureDrained() or nil
+        if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil or drained ~= nil then
             state[
                 RUNTIME_STATE
-            ] = {scopes = scopes, installed = installation, queue = queue, timers = timers, defaults = defaults}
+            ] = {
+                scopes = scopes,
+                installed = installation,
+                queue = queue,
+                timers = timers,
+                defaults = defaults,
+                drained = drained
+            }
         end
 
         return state
@@ -247,7 +256,7 @@ local primitive: {[string]: string} = {num = "number", str = "string", bool = "b
 local function namedRecord(shapes: {[any]: any}, name: string, key: string?): any
     local found: any = nil
     for owner, shape in pairs(shapes) do
-        if shape.name == name and (key == nil or shape.key == key) then
+        if shape.name == name and (key == nil or shape.key == key) and not reflection.superseded(owner, shape) then
             assert(found == nil, "snapshot: ambiguous record " .. name)
             found = owner
         end
@@ -313,7 +322,7 @@ const DECLARATION_PREFIX = "declaration:"
 local function nameShared(shapes: {[any]: any}, owner: any): boolean
     local name = shapes[owner].name
     for other, shape in pairs(shapes) do
-        if other ~= owner and shape.name == name then
+        if other ~= owner and shape.name == name and not reflection.superseded(other, shape) then
             return true
         end
     end
@@ -343,12 +352,14 @@ local function nativeCheck(tag: string, target: any): any
     return nil
 end
 
--- `stage` is told each value a restore policy prepared, with its `discard`.
+-- `stage` is told each value a restore policy prepared, with its `discard`,
+-- and `mode` is what the policies are told.
 local function recordCodec(
     policies: any,
     isolated: boolean?,
     checkpoint: boolean?,
-    stage: (function(any, any): nil)?
+    stage: (function(any, any): nil)?,
+    mode: restorepolicies.Mode?
 ): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
@@ -373,7 +384,7 @@ local function recordCodec(
             local found: any = nil
             local key = name:sub(#DECLARATION_PREFIX + 1)
             for owner, shape in pairs(shapes) do
-                if shape.key == key then
+                if shape.key == key and not reflection.superseded(owner, shape) then
                     assert(found == nil, "snapshot: ambiguous record declaration " .. key)
                     found = owner
                 end
@@ -430,7 +441,9 @@ local function recordCodec(
             if not (deferred and slot == nil and policy ~= nil and policy.transient[field] and policy.afterLoad ~= nil)
                 and tag ~= "any"
             then
-                local matches = target ~= nil and type(slot) == "table" and metatable.get(slot) == target
+                local matches = target ~= nil
+                    and type(slot) == "table"
+                    and reflection.sameDeclaration(metatable.get(slot), target)
                     or target == nil and type(slot) == primitive[tag]
                 assert(matches, "snapshot: invalid typed field " .. shapes[owner].name .. "." .. field)
             end
@@ -488,7 +501,7 @@ local function recordCodec(
             return fields
         end,
         bindRecord = function(saved: codec.RecordSchema): codec.RecordBinding
-            local covered = coveredvalues.binding(saved, runHook, stage)
+            local covered = coveredvalues.binding(saved, runHook, stage, mode)
             if covered ~= nil then
                 return covered as codec.RecordBinding
             end
@@ -1009,13 +1022,20 @@ local function prepareGraph(
     executable: boolean,
     carried: ResourceDescriptors?,
     prepareTables: (function(any, {[integer]: any}): nil)?,
-    checkpoint: boolean?
+    checkpoint: boolean?,
+    mode: restorepolicies.Mode?
 ): (any, {any})
     local byKind = registrations(resources)
     local staged: {any} = {}
-    local record = recordCodec(policies, nil, checkpoint, function(object: any, discard: any): nil
-        staged[#staged + 1] = {object = object, discard = discard}
-    end)
+    local record = recordCodec(
+        policies,
+        nil,
+        checkpoint,
+        function(object: any, discard: any): nil
+            staged[#staged + 1] = {object = object, discard = discard}
+        end,
+        mode
+    )
     local expected: any = nil
     if shape ~= nil then
         expected = assert(record.expectedOwner(shape), "snapshot: unknown shape " .. shape)
@@ -1031,7 +1051,14 @@ local function prepareGraph(
         end,
         tableMetatable = tableMetatable,
         sets = setBindings,
-        prepareTables = prepareTables,
+        prepareTables = function(root: any, objects: {[integer]: any}): nil
+            if prepareTables ~= nil then
+                prepareTables(root, objects)
+            end
+            if carried == nil then
+                reflection.adoptDeclarations(objects)
+            end
+        end,
         bindResource = checkpoint and bindCheckpointResource or executable and bindEnvironment or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
@@ -1092,9 +1119,10 @@ export function prepare(
     shape: string?,
     policies: any,
     resources: any,
-    executable: boolean?
+    executable: boolean?,
+    mode: restorepolicies.Mode?
 ): (any, {any})
-    return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false)
+    return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false, nil, nil, nil, mode)
 end
 
 -- A portable continuation for the supervised checkpoint provider. `mode`
@@ -1147,6 +1175,15 @@ export function saveThread(value: thread, mode: CheckpointMode?): string
     return bytes as string
 end
 
+--- The state of `math.random`'s sequence, or with one, continues it from there.
+export function randomSequence(state: string?): string?
+    if state == nil then
+        return hostcalls.snapshotcode(true)
+    end
+
+    return hostcalls.snapshotcode(state)
+end
+
 -- Outcome tags match the coroutine driver's result pack: returned,
 -- failed, yielded, or paused. Values, when present, follow the tag.
 export function stepThread(value: thread, instructions: integer): {[integer]: any}
@@ -1156,8 +1193,8 @@ end
 --- The stopped chain driver checkpoint `bytes` holds, made again: its
 --- channels under new identities, or those `keys` gives for the channels a
 --- coordinated restore made already, and its live dedicated workers
---- started again.
-export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
+--- started again. Restore policies are told `mode`, `"resume"` by default.
+export function loadThread(bytes: string, keys: {[integer]: integer}?, mode: restorepolicies.Mode?): thread
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
     local bindings, objects = runtimeBindings()
@@ -1181,7 +1218,7 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
         workers.adoptTasks(values, active.tasks, channels.identities(active.channels))
     end
 
-    local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true)
+    local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true, mode)
     checkpointing = previous
     if not loaded then
         workers.discardTasks(active.tasks)
@@ -1193,6 +1230,7 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
     local queue: any = nil
     local timers: any = nil
     local defaults: any = nil
+    local drained: any = nil
     for _, entry in ipairs(active.restored) do
         local thread = entry[1] as thread
         local carried = (entry[2] as any)[RUNTIME_STATE]
@@ -1204,10 +1242,14 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
                 queue = carried.queue
                 timers = carried.timers
                 defaults = carried.defaults
+                drained = carried.drained
             end
         end
     end
     scheduler.adopt(scopes, queue, timers)
+    if drained ~= nil then
+        scheduler.adoptDrained(drained)
+    end
     if defaults ~= nil then
         files.restoreDefaults(defaults)
     end
@@ -1224,6 +1266,15 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
     return restored as thread
 end
 
+--- Runs `body` as one section no capture falls inside (`nupp.snapshot.atomic`).
+export function atomic(body: any): ...any
+    if not operations.tracking() then
+        return body()
+    end
+
+    return require("nupp.runtime.scheduler").atomic(body)
+end
+
 export function discard(staged: {any}, _resources: any): nil
     local problem = release(staged)
     if problem ~= nil then
@@ -1231,13 +1282,19 @@ export function discard(staged: {any}, _resources: any): nil
     end
 end
 
-export function loadInto(bytes: string, target: any, policies: any, resources: any): (any, {any})
+export function loadInto(
+    bytes: string,
+    target: any,
+    policies: any,
+    resources: any,
+    mode: restorepolicies.Mode?
+): (any, {any})
     assert(
         type(target) == "table" and reflection.snapshotShapes()[metatable.get(target)] ~= nil,
         "snapshot: loadInto needs a record target"
     )
 
-    return prepareGraph(bytes, nil, policies, resources, target, true)
+    return prepareGraph(bytes, nil, policies, resources, target, true, nil, nil, nil, mode)
 end
 
 export function track(object: any, requested: string): nil

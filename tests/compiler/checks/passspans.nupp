@@ -8,7 +8,6 @@ with a bounds check or without one, and with the faults that make its check
 needed. A bad index ends the function with an answer that names the turn it was
 met on, where the compiler's own graphs panic.
 ]]
-module tests.compiler.checks.passspans
 
 local loader: any = require
 local flat: any = loader("nupp.compiler.vm.graphflat")

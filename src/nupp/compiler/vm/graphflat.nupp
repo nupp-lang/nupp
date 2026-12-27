@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphflat
-
 --[[
 The graph tier 2 builds and optimizes: closed blocks as
 nupp.compiler.vm.graph's, kept in flat arrays. A value, an instruction, a

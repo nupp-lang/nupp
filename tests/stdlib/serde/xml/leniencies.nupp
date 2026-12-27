@@ -2,7 +2,6 @@
 -- mode refuses, each with a detector saying whether an input exercises it.
 -- xmldifferentialtest holds the default to this list, and
 -- docs/learn/runtime/data/xml.md publishes the same list.
-module tests.stdlib.serde.xml.leniencies
 
 local xml = require("serde.xml")
 

@@ -31,7 +31,6 @@ parks it with the `Parker` the scheduler installs; with none installed, or
 on a thread it cannot park, `await` drives the reactor where it stands until
 its operation completes.
 ]]
-module nupp.runtime.reactor
 
 const pollcalls = require("nupp.runtime.pollcalls")
 const poolcalls = require("nupp.runtime.poolcalls")

@@ -51,7 +51,7 @@ executable's directory, which is how a built binding finds the library built
 beside it.
 
 `cdef` bindings are always file-local. Export them through a declared module,
-as `import-c` does when it collects its declarations into one `export =`
+as `import-c` does when it collects its declarations into one returned
 boundary. See [modules.md](../../language/modules.md) for how that boundary is declared.
 
 ### Logical libraries
@@ -161,7 +161,7 @@ name a module no build accepts.
 The generated file is formatted as `nupp fmt` formats it, declares the canonical
 module derived from its output path,
 holds `cdef struct` and `cdef function` declarations, and exports the resulting
-binding table with `export =`. It is deliberately hand-editable: review it,
+binding table with `return`. It is deliberately hand-editable: review it,
 remove declarations your program does not use, and add the contracts the header
 cannot express.
 
@@ -437,12 +437,10 @@ The Nupp module binds deterministic private symbols such as
 `IMAGE_CLAMP`, so application code uses only the logical names:
 
 ```nupp [build/generated/image.nupp]
-module image
-
 cdef function __nupp_bridge_fingerprint(value: int32): int32 from "@lib/libimage.so"
 local image_triple = __nupp_bridge_fingerprint
 
-export = { image_triple = image_triple }
+return { image_triple = image_triple }
 ```
 
 The real suffix is a 24-character hexadecimal digest. The leading `@` names the
@@ -857,8 +855,6 @@ An ordinary struct may appear behind a pointer or an array in a
 `cdef function`:
 
 ```nupp
-module game
-
 export struct Position
     x: float
     y: float

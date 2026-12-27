@@ -13,7 +13,6 @@ match. With the span this small, following one path and undoing its
 captures is much cheaper than carrying every thread's captures as the Pike
 VM does.
 ]]
-module regex.internal.backtrack
 
 const looks = require("regex.internal.looks")
 const text = require("regex.internal.text")

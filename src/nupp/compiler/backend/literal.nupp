@@ -1,5 +1,3 @@
-module nupp.compiler.backend.literal
-
 -- Parse as integer arithmetic, retaining all bits above binary64 precision.
 export function integer(text: string): int64
     local negative = text:sub(1, 1) == "-"

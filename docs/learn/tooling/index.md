@@ -27,6 +27,8 @@ Every command takes `-h`, and `nupp help <command>` prints the same reference.
 | `fmt` | Format; fixed style | [fmt.md](formatter.md) |
 | `doc` | Generate API documentation from source | [doc.md](documentation.md) |
 | `lsp` | Language server, and CLI equivalents | [lsp.md](language-server.md) |
+| `debug` | Run a program and look at why it failed | [debugger.md](debugger.md) |
+| `mcp` | Serve the debugger and compiler to an agent | [debugger.md](debugger.md) |
 | `explain` | Describe a diagnostic code | [diagnostics.md](../../reference/diagnostics.md) |
 | `lints` | List the lints and their levels | [lints.md](../../reference/lints.md) |
 | `import-c` | Turn a C header into declarations | [c-interop.md](../runtime/c-interop/index.md) |
@@ -105,6 +107,7 @@ usable from a script or an agent:
 nupp lsp inspect --json FILE LINE COLUMN
 nupp lsp definition --json FILE LINE COLUMN
 nupp lsp references --json --include-declaration FILE LINE COLUMN
+nupp grep --json NAME                        # a definition and its uses, by name
 nupp lsp symbols --json [--file FILE] [PATTERN]
 nupp lsp rename FILE LINE COLUMN NEW_NAME    # previews; --write applies
 nupp lsp actions --json --only quickfix FILE LINE COLUMN

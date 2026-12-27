@@ -1,5 +1,3 @@
-module nupp.runtime.core.coreuserdata
-
 -- Full userdata on the core: a KIND_USERDATA heap object whose body is its
 -- metatable and one value it carries (Lua's user value), the two words the
 -- collector's child walk reads. `type` names it "userdata"; its metatable

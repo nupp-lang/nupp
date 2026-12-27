@@ -6,7 +6,6 @@ the providers, answered from the core's channel provider
 (`nupp.runtime.provider.corechannels`). An endpoint's handle is its
 identity in the bridge, and a pending message is the bytes it queues as.
 ]]
-module nupp.runtime.provider.coreworkersnative
 
 local channels = require("nupp.runtime.provider.corechannels")
 

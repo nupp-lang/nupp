@@ -1,5 +1,3 @@
-module tests.fixtures.clicompleterinvalid
-
 local cli = require("io.cli")
 
 local record NotACompleter

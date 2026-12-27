@@ -1,5 +1,3 @@
-module nupp.core.catalogpeorexits
-
 -- Or-exits through the partial evaluator (peorexitstest): `or return`
 -- leaving with the operand's falsy results, a protected call's status
 -- tested and its error returned, and `or break` and `or continue` leaving

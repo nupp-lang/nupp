@@ -2,7 +2,6 @@
 fasta: write three DNA sequences, one repeating a fixed fragment and two drawn
 from weighted alphabets by a linear congruential generator.
 ]]
-module bgame.fasta
 
 local LINE: integer = 60
 local IM: integer = 139968

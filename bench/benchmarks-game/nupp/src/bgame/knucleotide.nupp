@@ -2,7 +2,6 @@
 k-nucleotide: count every fragment of several lengths in the third sequence of
 a fasta file, through a map keyed by fragment.
 ]]
-module bgame.knucleotide
 
 local QUERIES: {string} = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"}
 

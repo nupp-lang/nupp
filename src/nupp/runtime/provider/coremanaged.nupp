@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coremanaged
 
 -- The core's half of main's `own.manage`. Main hands the value to
 -- `__nupp.__manage` with a function that runs the value's cleanups, each

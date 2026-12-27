@@ -1,5 +1,3 @@
-module nupp.core.rootretirementunits
-
 -- Root enumeration, accounting and storage retirement under allocation
 -- pressure, on the owned backend. Each case answers 0 when every check holds,
 -- else the sum of the weights of the checks that failed, plus a billion for

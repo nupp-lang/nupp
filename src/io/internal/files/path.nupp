@@ -1,5 +1,4 @@
 @!internal
-module io.internal.files.path
 
 const paths = require("io.internal.path")
 

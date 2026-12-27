@@ -1,5 +1,4 @@
 @!internal
-module math.geometry.internal.matrix64
 
 const vectors = require("math.geometry.internal.vector64")
 

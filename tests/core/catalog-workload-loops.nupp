@@ -1,5 +1,3 @@
-module nupp.core.catalogworkloadloops
-
 -- The `loops` workload of bench/vm/workloads.bench.nupp, whose checksum
 -- at scale 1 is 761038. The scale is read from BENCH_SCALE at run time, as the
 -- original reads it, so no compiler can fold it away.

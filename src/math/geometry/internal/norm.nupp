@@ -1,5 +1,4 @@
 @!internal
-module math.geometry.internal.norm
 
 -- Scaling before squaring keeps normalization defined at both ends of the
 -- finite range. A shorter vector supplies zero for its missing components.

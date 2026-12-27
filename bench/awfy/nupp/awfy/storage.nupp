@@ -2,7 +2,6 @@
 A tree of arrays, for allocation. Ported from Are We Fast Yet's Storage (MIT,
 see bench/awfy/notices/).
 ]]
-module awfy.storage
 
 local benchmark = require("awfy.benchmark")
 local som = require("awfy.som")

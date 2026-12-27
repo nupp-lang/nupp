@@ -145,15 +145,10 @@ conformance.case(
     OPTIMIZING
 )
 
-conformance.case(
-    "handlers-and-staging#comptime",
-    "comptime shares the interpreter",
-    function(): nil
-        test.eq(conformance.run("local value = comptime do\n    return 6 * 7\nend\nreturn value\n"), 42)
-        conformance.absent("src/nupp/compiler/pe/interpret.nupp")
-    end,
-    INTERPRETER
-)
+conformance.case("handlers-and-staging#comptime", "comptime shares the interpreter", function(): nil
+    test.eq(conformance.run("local value = comptime do\n    return 6 * 7\nend\nreturn value\n"), 42)
+    conformance.absent("src/nupp/compiler/pe/interpret.nupp")
+end)
 
 conformance.case("handlers-and-staging#tiers-by-platform", "code loaded at run time starts in the interpreter", function(): nil
     test.eq(conformance.run("local chunk = load(\"return 1 + 1\")\nreturn chunk()\n"), 2)

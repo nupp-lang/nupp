@@ -21,18 +21,22 @@ end
 return sum(21)
 ]]
 
+-- Raises when the typed lowering of `source` puts a record in frame or region storage,
+-- which ends before a value that outlives its function does.
+local function notInAFrame(source: string): nil
+    local counts = conformance.opcodes(source, true)
+    test.eq(counts["NEW.FRAME"], nil)
+    test.eq(counts["NEW.REGION"], nil)
+end
+
 conformance.case("placement-and-collector#storage-classes", "a value that does not escape is never collected", function(): nil
     local counts = conformance.opcodes(NO_ESCAPE, true)
     test(counts["ADD.I64"] ~= nil, "the sum is typed")
     test(counts["NEW.GC"] == nil, "the pair takes a class above the collected heap")
 end)
 
-conformance.case(
-    "placement-and-collector#placement-in-bytecode",
-    "a value that escapes is collected",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
+conformance.case("placement-and-collector#placement-in-bytecode", "a value that escapes is collected", function(): nil
+    local source = [[
 local record Pair
     left: int64
 end
@@ -40,14 +44,19 @@ local kept: {Pair} = {}
 local function keep(n: int64): nil
     kept[#kept + 1] = Pair(left = n + 1)
 end
-return keep
-]],
-            true
-        )
-        test(counts["NEW.GC"] == 1, "the escaping pair is on the collected heap")
-    end,
-    INTERPRETER
-)
+for i = 1, 100 do
+    keep(i)
+end
+collectgarbage("collect")
+local total: int64 = 0
+for _, pair in ipairs(kept) do
+    total = total + pair.left
+end
+return total
+]]
+    notInAFrame(source)
+    test.eq(conformance.run(source, true), 5150)
+end)
 
 conformance.case(
     "placement-and-collector#regions",
@@ -77,24 +86,24 @@ conformance.case(
     "placement-and-collector#pointer-direction",
     "a frame value stored into a collected object is collected",
     function(): nil
-        local counts = conformance.opcodes(
-            [[
+        local source = [[
 local record Node
+    label: int64
     next: Node?
 end
-local root = Node(next = nil)
-local function link(): nil
-    local child = Node(next = nil)
+local root = Node(label = 1, next = nil)
+local function link(label: int64): nil
+    local child = Node(label = label + 1, next = nil)
     root.next = child
 end
-return link
-]],
-            true
-        )
-        test(counts["NEW.GC"] ~= nil, "the stored child is collected")
-        test(counts["NEW.FRAME"] == nil, "the stored child never lives in the frame")
-    end,
-    INTERPRETER
+link(4)
+collectgarbage("collect")
+local child = root.next
+return child ~= nil and child.label or 0
+]]
+        notInAFrame(source)
+        test.eq(conformance.run(source, true), 5)
+    end
 )
 
 conformance.case(

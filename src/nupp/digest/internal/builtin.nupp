@@ -10,7 +10,6 @@ facade owns output allocation and consuming cleanup; these states write into
 the supplied destination. This module selects no implementation during
 operations.
 ]]
-module nupp.digest.internal.builtin
 
 const provider = require("nupp.digest.internal.digestprovider")
 const streaming = require("nupp.digest.internal.streaming")

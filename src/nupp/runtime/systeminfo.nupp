@@ -3,7 +3,6 @@
 --[[
 Cached system facts and filesystem capability metadata, independent of file I/O.
 ]]
-module nupp.runtime.systeminfo
 
 const system = require("nupp.runtime.system")
 const target = require("nupp.runtime.target")

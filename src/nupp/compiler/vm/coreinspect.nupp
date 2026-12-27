@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coreinspect
-
 --[[
 What one source file compiles to on the core, for a reader: its functions,
 each instruction with the source line it came from, and the same code as a

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.slotassignment
-
 --[[
 Which slot each value of a function's graph takes.
 

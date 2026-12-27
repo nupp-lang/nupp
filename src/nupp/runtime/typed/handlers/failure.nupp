@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.failure
-
 --[[
 A panic: the broken invariant `error`, `assert`, a failed checked conversion,
 an overflow or an out-of-bounds index raise

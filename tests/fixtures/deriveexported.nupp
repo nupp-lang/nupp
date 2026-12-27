@@ -1,5 +1,3 @@
-module tests.fixtures.deriveexported
-
 --- An annotation attaches to the declaration an `export` wraps.
 @derive(types.debug)
 export record Point

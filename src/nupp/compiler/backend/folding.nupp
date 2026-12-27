@@ -1,0 +1,129 @@
+--[[
+What every selector asks before it folds one operation into another: how often
+each value is read, which operations make nothing anyone reads, and whether an
+operation's operands are still where they were when a later one selects it.
+]]
+
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+
+const ICONST: 1 = ir.OP_ICONST as 1
+const IMUL: 5 = ir.OP_IMUL as 5
+const UMULHI: 10 = ir.OP_UMULHI as 10
+const SELECT: 22 = ir.OP_SELECT as 22
+const LOAD: 23 = ir.OP_LOAD as 23
+const SLOAD: 24 = ir.OP_SLOAD as 24
+const IREDUCE: 26 = ir.OP_IREDUCE as 26
+const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
+
+--- What a function reads of what it makes.
+export type Usage = {
+    --- How many times each value is read.
+    uses: {integer},
+
+    --- The operations without effects whose results nothing reads.
+    dead: {[integer]: boolean},
+
+    --- Whether each operation is in a block a branch reaches.
+    reaching: {boolean}
+}
+
+--- Whether the instructions between `producer` and `consumer` leave the
+--- producer's operands where they are: each selects as nothing, or computes a
+--- value without an effect into a register none of the operands is in. With
+--- `first`, only those from there on are asked about.
+export function transparent(
+    f: ir.Function,
+    location: {integer},
+    dead: {[integer]: boolean},
+    omitted: {[integer]: boolean},
+    producer: integer,
+    consumer: integer,
+    first: integer?
+): boolean
+    for at = first or producer + 1, consumer - 1 do
+        local op, result = f.op[at], f.result[at]
+        local quiet = dead[at] or omitted[at] and op == ICONST
+        if not quiet then
+            local pure = op <= IMUL or op >= UMULHI and op <= SELECT or op >= IREDUCE and op <= STACK_ADDR
+            if not (pure or op == LOAD or op == SLOAD)
+                or result == 0
+                or f.result2[at] ~= 0
+                or location[result] <= 0
+            then
+                return false
+            end
+            -- A literal folded into the producer is in no register.
+            for p = f.firstArg[producer], f.firstArg[producer] + f.nargs[producer] - 1 do
+                local operand = f.args[p]
+                local definition = f.definitions[operand]
+                local folded = definition > 0 and omitted[definition] == true and f.op[definition] == ICONST
+                if not folded and location[operand] == location[result] then
+                    return false
+                end
+            end
+        end
+    end
+
+    return true
+end
+
+--- Counts the reads of each value of `f` in the blocks `reached`, and finds
+--- what nothing reads.
+export function usage(f: ir.Function, a: allocate.Allocation, reached: {[integer]: boolean}): Usage
+    -- Edge arguments count as uses too: a branch may both test a boolean and
+    -- carry it into a successor. Only its sole adjacent test can use flags.
+    local uses: {integer} = {}
+    for value = 1, #f.valueKinds do
+        uses[value] = 0
+    end
+    -- Only what a branch reaches uses anything (flow.emittedBlocks).
+    local reaching: {boolean} = {}
+    for block, start in ipairs(f.blockStart) do
+        for at = start, f.blockEnd[block] do
+            reaching[at] = reached[block] == true
+        end
+    end
+    for at = 1, #f.op do
+        for p = f.firstArg[at], reaching[at] and f.firstArg[at] + f.nargs[at] - 1 or f.firstArg[at] - 1 do
+            uses[f.args[p]] = uses[f.args[p]] + 1
+        end
+    end
+    -- An edge no instruction names (a threaded jump's, allocate.simplify) is
+    -- never taken.
+    for at = 1, #f.op do
+        for e = f.firstEdge[at], reaching[at] and f.firstEdge[at] + f.nedges[at] - 1 or f.firstEdge[at] - 1 do
+            local parameters = f.firstParam[f.edgeTarget[e]]
+            for p = 0, f.edgeNargs[e] - 1 do
+                -- A literal an edge makes where it goes is not read (passesLiteral).
+                local value = f.edgeArgs[f.edgeFirstArg[e] + p]
+                if a.used[f.params[parameters + p]] ~= false
+                    and not allocate.passesLiteral(f, a, f.params[parameters + p], value)
+                then
+                    uses[value] = uses[value] + 1
+                end
+            end
+        end
+    end
+    -- Operations without effects whose results nothing reads, which
+    -- simplification leaves behind (allocate.simplify), are not selected.
+    -- Uses of their operands do not count; one no branch reaches was never
+    -- counted, so dropping it takes nothing off.
+    local dead: {[integer]: boolean} = {}
+    local changed = true
+    while changed do
+        changed = false
+        for at = #f.op, 1, -1 do
+            local op, result = f.op[at], f.result[at]
+            local pure = op <= IMUL or op >= UMULHI and op <= SELECT or op >= IREDUCE and op <= STACK_ADDR
+            if pure and not dead[at] and result ~= 0 and f.result2[at] == 0 and uses[result] == 0 then
+                dead[at], changed = true, true
+                for p = f.firstArg[at], reaching[at] and f.firstArg[at] + f.nargs[at] - 1 or f.firstArg[at] - 1 do
+                    uses[f.args[p]] = uses[f.args[p]] - 1
+                end
+            end
+        end
+    end
+
+    return {uses = uses, dead = dead, reaching = reaching}
+end

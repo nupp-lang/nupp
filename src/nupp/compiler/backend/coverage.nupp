@@ -4,7 +4,6 @@ which it leaves to handler calls: an instruction whose operations it can't
 select runs its handler, written in portable code, and compiled code goes on
 after it. A new processor needs only what a handler call itself is made of.
 ]]
-module nupp.compiler.backend.coverage
 
 const {type Backend} = require("nupp.compiler.backend.backend")
 const family = require("nupp.compiler.backend.family")

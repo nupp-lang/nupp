@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.zstd
 
 const contract = require("nupp.compression.contracts")
 const span = require("nupp.mem.span")

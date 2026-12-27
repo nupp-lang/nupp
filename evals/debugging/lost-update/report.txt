@@ -1,0 +1,2 @@
+`nupp run main.nupp` moves money between accounts from several tasks at once. The
+bank's own audit fails at the end, though every transfer is made.

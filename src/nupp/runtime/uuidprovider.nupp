@@ -3,7 +3,6 @@
 --[[UUID operations use the implementation bound for the selected target.
 
 Public utilities use the same retained functions.]]
-module nupp.runtime.uuidprovider
 
 local target = require("nupp.runtime.target")
 local contracts = require("nupp.runtime.contracts")
@@ -14,4 +13,4 @@ local provider: contracts.UuidProvider = do
     yield _G.require("nupp.runtime.browser.crypto") as contracts.UuidProvider
 end
 
-export = provider
+return provider

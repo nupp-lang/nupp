@@ -6,7 +6,6 @@ modules it reaches, compiles what has changed, copies the resources it declares,
 and writes the result. What counts as changed is answered by the content hashes
 in the build cache, not by timestamps.
 ]]
-module nupp.tools.build.project
 
 const {type Stats} = require("nupp.tools.build.modules")
 const {type Inc} = require("nupp.compiler.project.incremental")
@@ -482,7 +481,7 @@ local function buildOne(
     -- does not call now leaves the last build's artifacts reusable, where before it
     -- rebuilt the project. The carried declarations are part of it: a module is
     -- checked against `globals.nupp` as much as against the checker.
-    newState.moduleCompilerHash = cache.moduleCompilerFingerprint(
+    newState.moduleCompilerHash = cache.moduleRecordFingerprint(
         fingerprint.sharedCacheDir(join(root, join(outDir, "cache"))),
         contentDigest
     )

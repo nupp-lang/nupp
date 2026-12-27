@@ -1,5 +1,3 @@
-module nupp.core.catalogrunnerhelper
-
 -- What catalog-runner-chunks' Lua chunk calls and constructs from this
 -- program: a typed function and a record, declared here, not in the chunk.
 export function double(n: integer): integer

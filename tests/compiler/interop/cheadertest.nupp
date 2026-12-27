@@ -4,12 +4,12 @@ local testAssert = require("assert")
 -- types are read back out of its declarations rather than translated by us.
 local cheaderMod: any = loader("nupp.compiler.cinterop.cheader")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 local T: any = loader("nupp.compiler.types")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local env = envMod.new(HERE .. "/..")
 local windows = package.config:sub(1, 1) == "\\"
 local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
@@ -72,9 +72,9 @@ end
 -- declared, unless that can change what the pieces mean.
 function M.declarationsReplayUntilTheirMeaningCanChange(): nil
     local status, output = loader("nupp.compiler.process").capture({
-        loader("helpers.paths").root .. "/bin/nupp",
+        loader("tests.helpers.paths").root .. "/bin/nupp",
         "run",
-        HERE .. "/fixtures/cdeclreplay.lua"
+        HERE .. "/fixtures/cdeclreplay.nupp"
     })
     testAssert.eq(output, "done\n")
     testAssert.eq(status, 0)
@@ -107,7 +107,7 @@ function M.onlyAConstCharPointerIsText(): nil
         )
     )
     local res = assert(cheaderMod.load(path))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local width = windows and "uint32" or "uint64"
     testAssert.eq(T.tostring(res.exports.nupp_charp_fill), "function(int8*?, " .. width .. ")")
     testAssert.eq(T.tostring(res.exports.nupp_charp_dup), "function(cstring?): int8*?")
@@ -120,7 +120,7 @@ function M.aBoolBitfieldIsTypedAsTheBooleanItReadsAs(): nil
         "struct NuppFlagsBits { _Bool on : 1; int level : 4; };\n" .. "struct NuppFlagsBits *nupp_flags_new(void);\n"
     )
     local res = assert(cheaderMod.load(path))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local result = res.exports.nupp_flags_new.rets[1]
     local pointer = result.members[1] == T.nil_ and result.members[2] or result.members[1]
     testAssert.eq(T.tostring(pointer.elem.byname.on), "boolean")
@@ -151,14 +151,14 @@ function M.aConditionalNeedsThePreprocessor(): nil
         local want = windows and "function(uint16): uint16" or "function(uint32): uint32"
         testAssert.eq(T.tostring(preprocessed.exports.nupp_cond_width), want, "the preprocessor picks the branch")
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 
     local disabled, disabledDir = scratchHeader(
         "off.h",
         "#if 0\nint nupp_off_hidden(void);\n#endif\nint nupp_off_shown(void);\n"
     )
     local _, offErr = cheaderMod.load(disabled)
-    loader("helpers.scratchdir").remove(disabledDir)
+    loader("tests.helpers.scratchdir").remove(disabledDir)
     assert(offErr and offErr:find("off.h:1: #if 0 needs", 1, true), tostring(offErr))
 end
 
@@ -185,7 +185,7 @@ function M.aCplusplusGuardIsSettledWithoutAPreprocessor(): nil
         ) .. "\n"
     )
     local res, err = cheaderMod.load(path)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(res, err)
     testAssert.eq(T.tostring(res.exports.nupp_cpp_add), "function(int32, int32): int32")
     testAssert.eq(T.tostring(res.exports.nupp_cpp_c_only), "function(): int32")
@@ -211,7 +211,7 @@ function M.aPreprocessedHeaderIsExpandedForTheParsedDialect(): nil
         ) .. "\n"
     )
     local res, err = cheaderMod.load(path, {preprocess = true})
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(res, err)
     assert(res.exports.nupp_dialect_length, "the declaration after the guard is read")
 end
@@ -242,7 +242,7 @@ function M.aParseErrorNamesTheHeadersOwnLine(): nil
             "linemarkers name the header's line: " .. tostring(preprocessedErr)
         )
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aNulByteIsRefused(): nil
@@ -252,7 +252,7 @@ function M.aNulByteIsRefused(): nil
     local path, dir = scratchHeader("zerobyte.h", "int nupp_nul_a(void);\n\0int nupp_nul_b(void);\n")
     local read = loader("nupp.compiler.fs").readFile(path)
     local res, err = cheaderMod.load(path)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     testAssert.eq(
         res,
         nil,
@@ -373,7 +373,7 @@ function M.theFirstHeaderThatExistsIsTheOneReported(): nil
     local absolute = diagnosticsAt(HERE .. "/probe.nupp", ("local x = cheader(%q)"):format(path))
     testAssert.eq(#absolute, 1, "an absolute path names the one file")
     assert(absolute[1].message:find("broken.h:1: ", 1, true), absolute[1].message)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aStructHasOneIdentityWhicheverWayItIsReached(): nil
@@ -403,7 +403,7 @@ function M.aStructHasOneIdentityWhicheverWayItIsReached(): nil
             "\n"
         )
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     testAssert.eq(#diags, 0, diags[1] and diags[1].message)
 end
 
@@ -426,7 +426,7 @@ function M.enumMembersAreExported(): nil
     local result = parser.parse("local h = cheader(\"modes.h\")\nreturn h.NUPP_MODE_ON", dir .. "/probe.nupp")
     check.check(result, dir .. "/probe.nupp", env)
     testAssert.eq(program.run(result, "modes", dir .. "/probe.nupp"), 2, "the namespace answers the constant")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.headerProvenanceNamesTheDirectInput(): nil

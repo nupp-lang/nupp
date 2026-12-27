@@ -1,5 +1,3 @@
-module nupp.core.transportbundle
-
 const MAGIC = "NUPPCORE"
 const WORD_BYTES = 8
 const HEADER_BYTES = #MAGIC + 8 * WORD_BYTES

@@ -73,8 +73,9 @@ function:
 | `vec` | One lane group of a vector, two or four aligned slots | No |
 | `ref.gc` | A reference to a collected object | Yes |
 | `ref.frame` | A reference to an object in this frame's storage | As a root range |
-| `ref.region` | A reference into a region the frame holds or borrows from | As a root range |
-| `ref.owned` | An owned value the frame must release | No |
+| `ref.region` | A reference into a region a loop of the frame opened | As a root range |
+| `ref.held` | An object in a region the program holds | No, the region's own blocks are roots |
+| `ref.owned` | An owned value the frame must release, a region's handle among them | No |
 | `box` | An `any` value: a reference to a box carrying its type id | Yes |
 
 A struct local occupies a contiguous slot range whose kinds come from the
@@ -99,7 +100,7 @@ alone. Representative families:
 | Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.GC a, offset, c` |
 | Element access | `SPANGET.F32`, `SPANSET.I64`, each with `.BOUNDS` or a fact citation |
 | Calls | `CALL` to a known function, `CALLI` through an interface method table slot, `CALLF` through a function value, `CALLIMPORT`, `CALLC` with a C signature id |
-| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id. `NEW.REGION` also names its region: a handle, an object in it, or the result destination. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make a table with its form and the room to start with. |
+| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id. `NEW.REGION` allocates in the region a loop's pass opens. `NEW.HELD` allocates in a region the program holds, named by its handle or by an object in it, and `NEW.RESULT` where the call says. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make a table with its form and the room to start with. |
 | Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
 | Failure | `PANIC`, which unwinds to the task or worker boundary |
 | Dynamic edge | `ANYBOX` wraps a typed value with its type id, and `ANYCAST` narrows an `any` to a type, checked against the box's type id. Nothing else reads an `any`, so field access and calls run on the narrowed value |
@@ -222,15 +223,23 @@ An image has a header and sections:
 | Header | Magic, format version, feature flags (vector widths, atomics, suspension, `any`), build identity |
 | Code | Each function's words, constant pool and frame layout table |
 | Interfaces | Exports, signatures with effect bounds and `noYield`, layouts, type ids, dependency digests |
-| Debug | Source spans and symbol names |
+| Debug | Optional: source spans, symbol names and the [debug rows](../../../todo/runtime/debugger.md#debug-rows) that say where each variable lives |
 | Frozen region | The start-up heap: comptime results, assets and state frozen at build time, written in the snapshot's typed encoding |
 | Native code | Optional, per target: tier 2 output compiled ahead of time, keyed by function identity and backend version |
+
+Each section names its kind and its length and says whether it is optional. A
+reader skips an optional section it doesn't know, and refuses an image with
+any other section it doesn't know.
 
 The frozen region uses the encoding that
 [`snapshot-typed-encoding`](../../../todo/runtime/snapshot-policies.md#tasks)
 defines for saves, so one encoder and decoder serve images, saves and
 comptime results. The region is deeply immutable and never traced, and
 saves refer to it as their start-up base.
+
+Each `comptime` result is a region of its own, held among the image's string
+constants, so a program decodes only the results it reads. A result that fits
+one constant, such as a number, is that constant in the code instead.
 
 Bytecode is target-independent. Native code is an optional,
 target-specific cache that bytecode remains authoritative over.

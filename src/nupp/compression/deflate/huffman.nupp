@@ -2,7 +2,6 @@
 
 -- Canonical codes for RFC 1951. A leading one in each key preserves the
 -- length, so code zero and its longer extensions have different keys.
-module nupp.compression.deflate.huffman
 
 export record Tree
     @readonly codes: {[integer]: integer}

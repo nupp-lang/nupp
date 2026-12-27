@@ -6,11 +6,11 @@
 local testAssert = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local env = envMod.new(HERE .. "/..")
 local M = {}
 

@@ -65,8 +65,19 @@ would hold the old address. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make one, and
 [a loaded chunk](core-interpreter.md#checking-objects) is held to the same uses.
 
 Placement answers what the lowering does. Until
-[`nogc-closures`](#tasks) and [`nogc-strings`](#tasks) land, a closure and a
-built string are collected wherever they go.
+[`nogc-closures`](#tasks) and [`nogc-strings`](#tasks) land, a closure that
+captures something and a built string are collected wherever they go. A closure
+that captures nothing is made once in each process or worker, so every use of its
+expression is the same value.
+
+A sample of 70 files of this compiler has 245 functions written inside other
+functions. 17 capture nothing, 37 only locals of the module, and 191 a local of a
+function around them, which only 31 of those assign again. Turning such captures
+into arguments helps only a function its maker alone calls: 9 of 442 in a sample
+of 150 files. Most are passed to another function, so frame storage for closures
+needs a call that lends one. A typed signature then says which parameter is a lent
+closure, as it does for [an object](core-interpreter.md#objects-in-a-signature),
+and `load` checks the callee against it.
 
 A string in frame storage has its own bytes and is not interned. It equals and
 hashes as an interned string with the same bytes does, so no program can tell
@@ -117,6 +128,13 @@ goes:
 | 1 | The caller's frame | The other one | The caller's stack, class frame |
 | 2 | The caller's open region | The other one | The caller's stack, class region |
 | 3 | Wherever the caller's own result goes | The caller's | The caller's own result storage |
+| 4 | A region the program holds | The caller's | That region |
+
+Code 4 takes eight more bits of `d`, past the code's four: the value slot of the
+caller's that names the region, by its handle or an object in it
+([regions](../runtime/regions.md#where-values-go)). The callee's mark says only that
+its result goes in such a region. `NEW.RESULT` finds which one from the call that
+named it, past any calls that used code 3.
 
 - **Code 3 is safe.** The caller's own stack is never the one its result goes
   to, so the callee can share it.
@@ -144,7 +162,7 @@ what the object holds.
 | 0 to 22 | Depth of the own stack at the call, in 16-byte units |
 | 23 to 45 | Depth of the raw stack at the call, in 16-byte units |
 | 46 | Own stack, 0 or 1 |
-| 47 to 48 | Result storage: 0 heap, 1 frame, 2 region |
+| 47 to 48 | Result storage: 0 heap, 1 frame, 2 region, 3 a region the program holds |
 | 49 | The stack the result storage is on |
 
 A 64 MiB stack needs 23 bits, since a full one is 2^22 units deep. A mark of

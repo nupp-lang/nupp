@@ -1,5 +1,3 @@
-module nupp.compiler.backend.allocate
-
 local ir = require("nupp.compiler.backend.ir")
 
 export record Target
@@ -14,6 +12,11 @@ export record Target
     -- writes at its definition and reloads after such a call; without this,
     -- the value is spilled for its whole life.
     saveAcrossCalls: boolean?
+    -- Whether what spilling a value costs is weighed against how long it
+    -- would hold a register, and reads against how often their block may
+    -- run. With few registers, a value read twice at once
+    -- is worth one more than a value read three times over a whole function.
+    weighsLength: boolean?
     -- Where each argument of the convention goes (allocator IDs), to hint
     -- the values that a call takes, a function receives or a return gives.
     integerArguments: {integer}?
@@ -66,6 +69,14 @@ export record Allocation
     conservativeBlocks: integer
     conservativeValues: integer
 end
+
+-- What a weight is scaled by before its length divides it.
+const LENGTH_SCALE = 1 << 20
+
+-- What a guess at how often a block runs is worked out from (expectedReads).
+const ENTRY_RUNS = 1 << 10
+const LOOP_ROUNDS = 8
+const MOST_RUNS = 1 << 20
 
 local CALL, INDIRECT = ir.opcode("call"), ir.opcode("call_indirect")
 local ICONST, FCONST, ADDRESS = ir.opcode("iconst"), ir.opcode("fconst"), ir.opcode("stack_addr")
@@ -485,6 +496,74 @@ local function survives(a: Allocation, target: Target, v: integer, reg: integer)
         and (not a.acrossC[v] or target.preservedC[reg] == true)
 end
 
+-- Adds to `reads` how often each value is read, by a guess at how often each
+-- block runs: a branch goes either way as often, and a loop goes round
+-- LOOP_ROUNDS times.
+local function expectedReads(f: ir.Function, a: Allocation, reads: {integer}): nil
+    local position = zeros(#f.blockStart)
+    for order, block in ipairs(a.blockOrder) do
+        position[block] = order
+    end
+    local runs = zeros(#f.blockStart)
+    local headers: {[integer]: boolean} = {}
+    for _, block in ipairs(a.blockOrder) do
+        for at = f.blockStart[block], f.blockEnd[block] do
+            for e = f.firstEdge[at], f.firstEdge[at] + f.nedges[at] - 1 do
+                if position[f.edgeTarget[e]] <= position[block] then
+                    headers[f.edgeTarget[e]] = true
+                end
+            end
+        end
+    end
+    runs[1] = ENTRY_RUNS
+    for _, block in ipairs(a.blockOrder) do
+        local often = math.max(runs[block], 1)
+        if headers[block] then
+            often = math.min(often * LOOP_ROUNDS, MOST_RUNS)
+        end
+        runs[block] = often
+        for at = f.blockStart[block], f.blockEnd[block] do
+            for p = f.firstArg[at], f.firstArg[at] + f.nargs[at] - 1 do
+                reads[f.args[p]] = reads[f.args[p]] + often
+            end
+            local share = math.max(often // math.max(f.nedges[at], 1), 1)
+            for e = f.firstEdge[at], f.firstEdge[at] + f.nedges[at] - 1 do
+                local into = f.edgeTarget[e]
+                if position[into] > position[block] then
+                    runs[into] = runs[into] + share
+                end
+                for p = f.edgeFirstArg[e], f.edgeFirstArg[e] + f.edgeNargs[e] - 1 do
+                    reads[f.edgeArgs[p]] = reads[f.edgeArgs[p]] + share
+                end
+            end
+        end
+    end
+end
+
+-- Places the block parameters nothing reads, and answers the rest of `values`,
+-- in their order. No edge moves a value into such a parameter, so it takes a
+-- register from no other: the first of its class names it, whatever is there.
+-- The entry's are among the rest, since the caller does write those.
+local function placeUnread(f: ir.Function, a: Allocation, target: Target, values: {integer}): {integer}
+    local unread: {[integer]: boolean} = {}
+    for b = 2, #f.blockStart do
+        for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
+            unread[f.params[p]] = a.used[f.params[p]] == false
+        end
+    end
+    local rest: {integer} = {}
+    for _, v in ipairs(values) do
+        local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
+        if unread[v] and #list > 0 then
+            a.location[v] = list[1]
+        else
+            rest[#rest + 1] = v
+        end
+    end
+
+    return rest
+end
+
 -- Saving, assigns registers by where values are live rather than by
 -- interval: a register holds every value whose ranges do not meet. A value
 -- no register is free for takes one held by a single value that lasts
@@ -511,19 +590,38 @@ local function shared(
     -- that costs least is spilled, so one used everywhere keeps its
     -- register however long it lives.
     local uses: {integer} = zeros(#f.valueKinds)
-    for _, value in ipairs(f.args) do
-        uses[value] = uses[value] + 1
+    if target.weighsLength == true then
+        expectedReads(f, a, uses)
+    else
+        for _, value in ipairs(f.args) do
+            uses[value] = uses[value] + 1
+        end
+        for _, value in ipairs(f.edgeArgs) do
+            uses[value] = uses[value] + 1
+        end
     end
-    for _, value in ipairs(f.edgeArgs) do
-        uses[value] = uses[value] + 1
+
+    local lengths: {integer} = zeros(#f.valueKinds)
+    if target.weighsLength == true then
+        for w = 1, #f.valueKinds do
+            local ranges = a.ranges[w] or none
+            for r = 1, #ranges, 3 do
+                lengths[w] = lengths[w] + ranges[r + 1] - ranges[r] + 1
+            end
+        end
     end
 
     -- A vector has no slot to be spilled to.
     local function weight(w: integer): integer
-        return f.valueKinds[w] == ir.V128 and math.maxinteger or uses[w] + 1
+        if f.valueKinds[w] == ir.V128 then
+            return math.maxinteger
+        end
+        local reads = uses[w] + 1
+
+        return lengths[w] == 0 and reads or reads * LENGTH_SCALE // lengths[w]
     end
 
-    for _, v in ipairs(values) do
+    for _, v in ipairs(placeUnread(f, a, target, values)) do
         local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
         local sent = passed[v] ~= 0 and a.location[passed[v]] or 0

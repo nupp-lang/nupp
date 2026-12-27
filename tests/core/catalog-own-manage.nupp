@@ -1,5 +1,3 @@
-module nupp.core.catalogownmanage
-
 -- `own.manage` moves an owner into a managed cell: closing the cell, by hand
 -- or as its owner's scope ends, runs the value's cleanup once.
 local closed: integer = 0

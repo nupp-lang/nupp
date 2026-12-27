@@ -250,9 +250,10 @@ function M.poolEntriesKeepTheirKindAndBits(): nil
 end
 
 function M.frameLayoutTablesRoundTrip(): nil
+    -- Every kind once, then references, so a new kind leaves the safepoints' slots so.
     local kinds = {}
     for index = 1, 40 do
-        kinds[index] = layout.KINDS[(index - 1) % #layout.KINDS + 1]
+        kinds[index] = layout.KINDS[index] or "ref.gc"
     end
     local frame = {
         kinds = kinds,
@@ -292,6 +293,15 @@ function M.frameLayoutTablesRoundTrip(): nil
     local none = layout.decode(empty, 1)
     test.eq(#none.kinds, 0)
     test.eq(none.suspends, false)
+end
+
+-- The runtime refuses an image with a kind past its last one.
+function M.theRuntimeReadsEverySlotKind(): nil
+    local file = assert(io.open("src/nupp/runtime/core/guestcatalog.nupp", "rb"))
+    local source = file:read("*a") as string
+    file:close()
+    local last = source:match("const LAYOUT_KIND_LAST: uint64 = (%d+)ULL")
+    test.eq(tonumber(last), #layout.KINDS)
 end
 
 function M.layoutsNameOnlyTracedSlotsInFrame(): nil

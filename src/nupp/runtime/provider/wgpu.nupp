@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.wgpu
 
 --[[
 The pinned wgpu-native compute ABI through Nupp's checked native calls.

@@ -55,6 +55,11 @@ const PROCESS_TIMEOUTS = 4
 -- seconds more for each case it runs, or by what the case cost when recorded if
 -- that is more: a slice of few costly cases takes as long as one of many.
 const CASE_SECONDS = 120
+-- A guest recorded as costing this many seconds runs in a process of its own.
+const COSTLY_SECONDS = 600
+-- And one alone may take this many times what it cost when recorded: a hosted
+-- runner has taken several times longer than another for the same guest.
+const COST_MARGIN = 4
 -- The guest run is one process of this many shards by default, which share
 -- the jobs. Each shard selects in a compiler of its own, gigabytes large.
 const DEFAULT_SHARDS = 1
@@ -659,30 +664,67 @@ local function guestScript(names: {string}, shards: integer): string
     )
 end
 
--- Allow the compiler workload to reach its own watchdog even in a slice
--- of one case, with room for setup and selection.
+local function guestCost(guest: Selection): integer
+    return math.ceil(RECORDED["guest:" .. guest.name] or 0) as integer
+end
+
+-- What one guest may take in a process of its own. A compiler workload first
+-- reaches its own watchdog, with room for setup and selection; any other guest
+-- gets a job timeout for each mode, or COST_MARGIN times what it cost when
+-- recorded if that is more.
 local function guestLimit(guest: Selection): integer
     if guest.workloadLimit > 0 then
         return guest.workloadLimit * #MODES + options.timeout + CASE_SECONDS
     end
 
-    return options.timeout * PROCESS_TIMEOUTS
+    return math.max(options.timeout * #MODES, guestCost(guest) * COST_MARGIN)
 end
 
--- Run a slice together. Isolate unfinished cases after an early process
--- exit. A timed-out slice already spent its budget, and its missing results
--- fail the inventory check below.
-local function runGuests(guests: {Selection}): nil
-    if #guests == 0 then
-        return
+-- One guest in a process of its own, whose failure is that guest's alone.
+local function runAlone(guest: Selection): nil
+    for _, mode in ipairs(MODES) do
+        rows[rowId("guest", guest.name, mode)] = nil
     end
+    local limit = guestLimit(guest)
+    local _, killed, printed = bounded("guest-" .. guest.name, guestScript({guest.name}, 1), limit)
+    for line in printed:gmatch("[^\n]+") do
+        guestLine(line)
+    end
+    for _, mode in ipairs(MODES) do
+        local row = rowFor(rowId("guest", guest.name, mode))
+        if not row.finished then
+            if killed then
+                addFailure(row, ("process timed out after %ds"):format(limit))
+            else
+                local last = printed:match("([^\n]+)\n*$") or "no output"
+                addFailure(row, "process stopped: " .. tostring(last))
+            end
+        end
+    end
+end
+
+-- Runs a slice together, apart from its costly guests, which each get a process
+-- and a limit of their own. A guest the shared run leaves unfinished, because it
+-- stopped or ran out of time, then runs alone too, so one that hangs or is slow
+-- never costs another its result.
+local function runGuests(guests: {Selection}): nil
+    local together: {Selection} = {}
     local names: {string} = {}
     local limit = options.timeout * PROCESS_TIMEOUTS
     for _, selection in ipairs(guests) do
-        names[#names + 1] = selection.name
-        limit = limit + math.max(CASE_SECONDS, math.ceil(RECORDED["guest:" .. selection.name] or 0))
+        if #guests > 1 and selection.workloadLimit == 0 and guestCost(selection) >= COSTLY_SECONDS then
+            print("acceptance: running " .. selection.name .. " alone, since it is costly")
+            runAlone(selection)
+        else
+            together[#together + 1] = selection
+            names[#names + 1] = selection.name
+            limit = limit + math.max(CASE_SECONDS, guestCost(selection))
+        end
     end
-    for _, selection in ipairs(guests) do
+    if #together == 0 then
+        return
+    end
+    for _, selection in ipairs(together) do
         limit = math.max(limit, guestLimit(selection))
     end
     print(("acceptance: %d guest cases, log in %s/guests.log"):format(#names, OUT))
@@ -691,37 +733,16 @@ local function runGuests(guests: {Selection}): nil
         guestLine(line)
     end
     if timedOut then
-        local problem = ("the guest run outlived its bound of %ds"):format(limit)
-        print("acceptance: " .. problem)
-        addFailure(rowFor(rowId("guest", "harness")), problem)
-        return
+        print(("acceptance: the guest run outlived its bound of %ds"):format(limit))
     end
-    for _, selection in ipairs(guests) do
+    for _, selection in ipairs(together) do
         local unfinished = false
         for _, mode in ipairs(MODES) do
             unfinished = unfinished or not rowFor(rowId("guest", selection.name, mode)).finished
         end
         if unfinished then
             print("acceptance: running " .. selection.name .. " alone, which the guest run left unfinished")
-            for _, mode in ipairs(MODES) do
-                rows[rowId("guest", selection.name, mode)] = nil
-            end
-            local alone = guestLimit(selection)
-            local _, killed, again = bounded("guest-" .. selection.name, guestScript({selection.name}, 1), alone)
-            for line in again:gmatch("[^\n]+") do
-                guestLine(line)
-            end
-            for _, mode in ipairs(MODES) do
-                local row = rowFor(rowId("guest", selection.name, mode))
-                if not row.finished then
-                    if killed then
-                        addFailure(row, ("process timed out after %ds"):format(alone))
-                    else
-                        local last = again:match("([^\n]+)\n*$") or "no output"
-                        addFailure(row, "process stopped: " .. tostring(last))
-                    end
-                end
-            end
+            runAlone(selection)
         end
     end
 end

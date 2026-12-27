@@ -1,0 +1,295 @@
+-- Debug rows leave a program's code as it is, and only a program that asked for them
+-- has any (nupp.compiler.vm.variablerows, debugsections; nupp.runtime.core.debugrows).
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+local typedchunks = require("tests.helpers.typedchunks")
+
+-- The compiler is internal to the `nupp` namespace, so it is reached by name.
+local loader: any = require
+local variablerows: any = loader("nupp.compiler.vm.variablerows")
+
+local M = {}
+
+const word = typedchunks.word
+const HEADER = typedchunks.HEADER
+-- An artifact's descriptor names where its function records are in its fifth word,
+-- which is also the descriptor's size, and how many there are in its third.
+const RECORDS = 4
+const OWNERS = 2
+const DEBUG = 21
+const DEBUG_DESCRIPTOR_BYTES = 176
+const RECORD_WORDS = 15
+-- A function record's words that say where its code is, and how long.
+const CODE = 5
+const COUNT = 6
+const VALUES = 7
+const INSTRUCTION_BYTES = 16
+-- The rows of a debug block, in words (nupp.compiler.vm.debugsections).
+const FUNCTIONS_AT = 4
+const CLASSES = 3
+const CLASSES_AT = 5
+const FUNCTION_WORDS = 6
+const VARIABLE_WORDS = 7
+const RANGE_WORDS = 5
+const CLASS_WORDS = 4
+const FIELD_WORDS = 3
+const IN_FLOAT = 3
+const REGISTERS = 250
+
+const PROGRAM = [==[
+local record Point
+    x: number
+    y: number
+    @debug(redact = true)
+    key: string
+end
+
+local function sum(points: {Point}, scale: number): number
+    local total = 0.0
+    for index = 1, #points do
+        local point = points[index]
+        total = total + point.x * scale + point.y
+    end
+
+    return total
+end
+
+local count: integer = 0
+local function next_(): integer
+    count = count + 1
+
+    return count
+end
+
+-- A variable that is a constant, then a value.
+local function moves(limit: integer): integer
+    local kept: integer = 1
+    if limit > 3 then
+        kept = limit * 2
+        limit = limit + kept
+    end
+
+    return kept + limit
+end
+
+return sum({Point(x = 1.0, y = 2.0, key = "k")}, 2.0) + next_() + moves(next_()) - next_()
+]==]
+
+-- `source` compiled under one name, with rows or without, or nil and the reason
+-- where it doesn't compile, as some conformance programs mustn't.
+local function compiled(source: string, typed: boolean, rows: boolean): (string?, any)
+    local answer = variablerows.during(rows, function(): any
+        local ok, bytes, problem = pcall(function(): (any, any)
+            local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+            executable.useTyped(typed)
+
+            return loader("nupp.compiler.vm.corechunk").compileProgram(source, "rows.nupp", "@rows.nupp", "main")
+        end)
+        loader("nupp.compiler.vm.coregraphexecutable").useTyped(false)
+        if not ok then
+            return {problem = bytes}
+        end
+
+        return {bytes = bytes, problem = problem}
+    end)
+
+    return answer.bytes, answer.problem
+end
+
+-- The same of a program that must compile.
+local function chunkOf(source: string, typed: boolean, rows: boolean): string
+    local bytes, problem = compiled(source, typed, rows)
+    test(bytes ~= nil, "the program doesn't compile: " .. tostring(problem))
+
+    return bytes as string
+end
+
+-- Each function's code and frame, which rows must not change.
+local function codeOf(chunk: string): {string}
+    local functions: {string} = {}
+    for owner = 0, word(chunk, HEADER + OWNERS * 8) - 1 do
+        local record = HEADER + word(chunk, HEADER + RECORDS * 8) + owner * RECORD_WORDS * 8
+        local code = HEADER + word(chunk, record + CODE * 8)
+        local count = word(chunk, record + COUNT * 8)
+        functions[
+            owner + 1
+        ] = tostring(word(chunk, record + VALUES * 8)) .. ":" .. chunk:sub(code + 1, code + count * INSTRUCTION_BYTES)
+    end
+
+    return functions
+end
+
+local function sameCode(source: string, typed: boolean): boolean
+    local plain = compiled(source, typed, false)
+    local rowed = compiled(source, typed, true)
+    test.eq(plain == nil, rowed == nil, "rows decide nothing about what compiles")
+    if plain == nil then
+        return false
+    end
+    test(word(plain as string, HEADER + RECORDS * 8) < DEBUG_DESCRIPTOR_BYTES, "no rows unless asked")
+    local before, after = codeOf(plain as string), codeOf(rowed as string)
+    test.eq(#before, #after)
+    for index, code in ipairs(before) do
+        test(code == after[index], "function " .. tostring(index) .. " of:\n" .. source)
+    end
+
+    return true
+end
+
+function M.onlyAProgramThatAsksHasRows(): nil
+    local plain, rowed = chunkOf(PROGRAM, false, false), chunkOf(PROGRAM, false, true)
+    test.eq(word(rowed, HEADER + RECORDS * 8), DEBUG_DESCRIPTOR_BYTES)
+    test(#rowed > #plain)
+    test(not plain:find("points", 1, true), "an ordinary program doesn't name its variables")
+    test(rowed:find("points", 1, true) ~= nil)
+    -- Having built one with rows leaves nothing behind.
+    test(chunkOf(PROGRAM, false, false) == plain, "the same bytes as before")
+end
+
+function M.rowsLeaveCodeAlone(): nil
+    for _, typed in ipairs({false, true}) do
+        chunkOf(PROGRAM, typed, false)
+        test(sameCode(PROGRAM, typed))
+    end
+end
+
+function M.rowsLeaveConformanceCodeAlone(): nil
+    local ran = conformance.recording(function(): nil
+        for _, path in ipairs(os.glob("tests/conformance/language-core/*test.nupp") or {}) do
+            local suite: any = loader((tostring(path):gsub("%.nupp$", ""):gsub("/", ".")))
+            for _, body in pairs(suite) do
+                -- Its own suite answers for a case that fails.
+                pcall(body)
+            end
+        end
+    end)
+    local compared = 0
+    for _, source in ipairs(ran.programs) do
+        for _, typed in ipairs({false, true}) do
+            compared = compared + (sameCode(source, typed) and 1 or 0)
+        end
+    end
+    test(compared > 0, "the suites run programs")
+end
+
+function M.aProgramWithRowsRunsAsItDid(): nil
+    local bytes = chunkOf(PROGRAM, false, true)
+    local value, failure = load(bytes, "@rows.nupp", "b")
+    test.eq(failure, nil)
+    test.eq(value, 5)
+end
+
+-- Calls `body` with the offset in `bytes` of each function's row, of each of its
+-- variables' and of each of their ranges', and its place among its siblings from 0.
+local function eachRow(bytes: string, body: function(string, integer, integer): nil): nil
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+    for owner = 0, word(bytes, HEADER + OWNERS * 8) - 1 do
+        local row = block + word(bytes, block + FUNCTIONS_AT * 8) + owner * FUNCTION_WORDS * 8
+        body("function", row, owner)
+        for index = 0, word(bytes, row + 4 * 8) - 1 do
+            local variable = block + word(bytes, row + 5 * 8) + index * VARIABLE_WORDS * 8
+            body("variable", variable, index)
+            for number = 0, word(bytes, variable + 5 * 8) - 1 do
+                body("range", block + word(bytes, variable + 6 * 8) + number * RANGE_WORDS * 8, number)
+            end
+        end
+    end
+end
+
+-- Whether the class rows of `source` mark its field `name`, or nil without one.
+local function marked(source: string, name: string): boolean?
+    local bytes = chunkOf(source, false, true)
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+
+    local function text(at: integer): string
+        local start = block + at
+        local count = word(bytes, start)
+
+        return bytes:sub(start + 9, start + 8 + count)
+    end
+
+    for index = 0, word(bytes, block + CLASSES * 8) - 1 do
+        local class = block + word(bytes, block + CLASSES_AT * 8) + index * CLASS_WORDS * 8
+        for number = 0, word(bytes, class + 2 * 8) - 1 do
+            local field = block + word(bytes, class + 3 * 8) + number * FIELD_WORDS * 8
+            if text(word(bytes, field)) == name then
+                return word(bytes, field + 2 * 8) == 1
+            end
+        end
+    end
+
+    return nil
+end
+
+function M.aRedactedFieldIsMarkedWithAndWithoutTheDerive(): nil
+    const RECORD = [==[
+local record Account
+    name: string
+    @debug(redact = true)
+    token: string
+end
+
+return Account(name = "a", token = "t").name
+]==]
+    test.eq(marked(RECORD, "token"), true)
+    test.eq(marked(RECORD, "name"), false)
+    local derived = "local types = require(\"types\")\n@derive(types.debug)\n" .. RECORD
+    test.eq(marked(derived, "token"), true)
+    test.eq(marked(derived, "name"), false)
+end
+
+-- A program can change the chunks it loads, so rows that don't hold are refused.
+function M.rowsThatDoNotHoldAreRefused(): nil
+    local bytes = chunkOf(PROGRAM, false, true)
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+
+    local function changed(at: integer, value: string): any
+        return (load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
+    end
+
+    -- The header: its format, size, counts and where the tables are.
+    for index = 0, 5 do
+        test.eq(changed(block + index * 8, ("\255"):rep(8)), nil, "header word " .. tostring(index))
+    end
+    test.eq(changed(HEADER + DEBUG * 8, ("\0"):rep(8)), nil, "no block where the descriptor says")
+
+    const FAR = ("\255"):rep(8)
+
+    local function small(value: integer): string
+        return string.char(value & 255, value >> 8 & 255) .. ("\0"):rep(6)
+    end
+
+    local seen: {[string]: integer} = {}
+    eachRow(bytes, function(kind: string, at: integer, number: integer): nil
+        seen[kind] = (seen[kind] or 0) + 1
+        if kind == "function" then
+            for index = 0, 5 do
+                test.eq(changed(at + index * 8, FAR), nil, "function word " .. tostring(index))
+            end
+            test.eq(changed(at + 2 * 8, small(word(bytes, at + 2 * 8) + 1)), nil, "an instruction it doesn't have")
+        elseif kind == "variable" then
+            -- The line it is declared on is no address, so any will load.
+            test.eq(changed(at + 3 * 8, small(7)), 5)
+            for _, index in ipairs({0, 1, 2, 4, 5, 6}) do
+                test.eq(changed(at + index * 8, FAR), nil, "variable word " .. tostring(index))
+            end
+        else
+            local first, place = word(bytes, at), word(bytes, at + 2 * 8)
+            test.eq(changed(at + 8, FAR), nil, "past the function's code")
+            test.eq(changed(at + 8, small(first)), nil, "a range of nothing")
+            test.eq(changed(at + 2 * 8, small(9)), nil, "a place there is none of")
+            if place <= IN_FLOAT then
+                test.eq(changed(at + 3 * 8, small(REGISTERS)), nil, "a slot no frame has")
+            end
+            if number > 0 then
+                -- The range before this one now ends inside it.
+                test.eq(changed(at - RANGE_WORDS * 8 + 8, small(first + 1)), nil, "two ranges at once")
+                seen.overlap = (seen.overlap or 0) + 1
+            end
+        end
+    end)
+    test((seen.range or 0) > 0 and (seen.variable or 0) > 0, "the program has rows of each kind")
+    test((seen.overlap or 0) > 0, "a variable that moves has more than one range")
+end
+
+return M

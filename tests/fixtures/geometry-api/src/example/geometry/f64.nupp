@@ -1,5 +1,3 @@
-module example.geometry.f64
-
 -- The f64 family of the proposed `math.geometry` API, written against today's
 -- checker to verify the everyday-geometry spec's Design: its types and
 -- layouts, constructors, returned and destination forms, alias rules and

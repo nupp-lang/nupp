@@ -11,13 +11,13 @@ local T = require("nupp.compiler.types")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local TARGET = "aarch64-apple-darwin"
-local unitoptions = require("helpers.unitoptions")
+local unitoptions = require("tests.helpers.unitoptions")
 local M = {}
 
 local function checked(text)
     trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
     local path = ROOT .. "/src/nupp/test/physicalgraph.nupp"
-    local parsed = parser.parse("module nupp.test.physicalgraph\n" .. text, path)
+    local parsed = parser.parse("" .. text, path)
     assert(#parsed.errors == 0, "physical graph fixture parse")
     local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do

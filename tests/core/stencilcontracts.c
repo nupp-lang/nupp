@@ -225,6 +225,8 @@ ABSENT(void, typedstorage_markStored, (uint64_t object))
 ABSENT(uint64_t, typedstorage_objectFor,
        (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws,
         void *scope))
+ABSENT(uint64_t, typedstorage_heldObject,
+       (uint64_t named, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(uint64_t, typedstorage_openRegion, (void *ctx))
 ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
 ABSENT(uint64_t, typedstorage_regionObject,
@@ -232,7 +234,8 @@ ABSENT(uint64_t, typedstorage_regionObject,
 ABSENT(uint64_t, framedtables_regionTable,
        (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries,
         void *scope))
-ABSENT(void, typedstorage_releaseOwned, (void *ctx, uint64_t object))
+ABSENT(void, typedstorage_releaseOwned,
+       (void *ctx, uint64_t object, void *scope))
 ABSENT(uint64_t, typedstorage_resultObject,
        (void *ctx, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(void, typedstorage_storeReference,
@@ -263,6 +266,8 @@ ABSENT(const struct stitchedmove *, nuppstitchgetidx,
 ABSENT(const struct stitchedmove *, nuppstitchsetidx,
        (void *ctx, void *at, void *pc))
 ABSENT(const struct stitchedmove *, nuppstitchconstant,
+       (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitchlibrary,
        (void *ctx, void *at, void *pc))
 ABSENT(const struct stitchedmove *, nuppstitcheq,
        (void *ctx, void *at, void *pc))

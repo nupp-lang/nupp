@@ -1,0 +1,179 @@
+--[[
+Where the values a call would clobber are, as a selector goes. A value with a
+save slot keeps its register (Allocation.saveSlot): a call that clobbers the
+register leaves it stale, and its next use loads it from the slot again.
+
+A value is stored where it is defined, or, in a function that dispatches (one
+with a tail call), before the first call it is live across: its paths that
+call nothing then touch no slot.
+]]
+
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+const flow = require("nupp.compiler.backend.flow")
+
+const RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
+const RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
+
+--- What a selector knows of the values with save slots.
+export type Saves = {
+    a: allocate.Allocation,
+
+    --- Whether a value is stored before a call rather than where it is
+    --- defined. Every block then ends with what is live out of it in its
+    --- registers.
+    lazy: boolean,
+
+    --- The values with a save slot, those whose register is known to hold
+    --- them here and, saving lazily, those whose slot does.
+    values: {integer},
+    current: {[integer]: boolean},
+    stored: {[integer]: boolean},
+
+    --- What each selected block leaves current, and stored.
+    exits: {[integer]: {[integer]: boolean}},
+    storedExits: {[integer]: {[integer]: boolean}},
+
+    --- The blocks each block is entered from (flow.namedPredecessors).
+    sources: {{integer}},
+
+    --- The headers of loops that call nothing, with their entries from
+    --- outside (flow.callFreeLoops), and the blocks that are such entries.
+    loops: {[integer]: {integer}},
+    entersLoop: {[integer]: boolean}
+}
+
+--- Whether `f` dispatches, and so saves lazily.
+export function dispatches(f: ir.Function): boolean
+    for _, op in ipairs(f.op) do
+        if op == RETURN_CALL or op == RETURN_CALL_INDIRECT then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- What selecting `f`, whose blocks `emitted` are entered from `sources`,
+--- starts from.
+export function new(
+    f: ir.Function,
+    a: allocate.Allocation,
+    lazy: boolean,
+    emitted: {integer},
+    sources: {{integer}}
+): Saves
+    local values: {integer} = {}
+    for value, slot in ipairs(a.saveSlot) do
+        if slot ~= 0 then
+            values[#values + 1] = value
+        end
+    end
+    local loops: {[integer]: {integer}} = {}
+    local entersLoop: {[integer]: boolean} = {}
+    if #values > 0 and not lazy then
+        loops = flow.callFreeLoops(f, emitted, sources)
+        for _, entering in pairs(loops) do
+            for _, from in ipairs(entering) do
+                entersLoop[from] = true
+            end
+        end
+    end
+
+    return {
+        a = a,
+        lazy = lazy,
+        values = values,
+        current = {},
+        stored = {},
+        exits = {},
+        storedExits = {},
+        sources = sources,
+        loops = loops,
+        entersLoop = entersLoop
+    }
+end
+
+--- Works out what is current and stored on entry to `block`. Saving where
+--- values are defined, the selector then stores the block's parameters.
+export function enter(s: Saves, block: integer): nil
+    if #s.values == 0 then
+        return
+    end
+    local sources = s.sources[block]
+    if s.lazy then
+        -- Every predecessor left what is live here in its registers. A
+        -- slot every one of them (all selected already) stored still
+        -- holds its value: each value has its own, and none changes.
+        s.current, s.stored = {}, {}
+        for _, value in ipairs(s.values) do
+            s.current[value] = true
+        end
+        local known = #sources > 0
+        for _, source in ipairs(sources) do
+            known = known and s.storedExits[source] ~= nil
+        end
+        for _, value in ipairs(known and s.values or {}) do
+            local everywhere = true
+            for _, source in ipairs(sources) do
+                local stored = s.storedExits[source]
+                everywhere = everywhere and stored ~= nil and stored[value] == true
+            end
+            s.stored[value] = everywhere or nil
+        end
+    else
+        -- Its predecessors are those a path reaches: a block threading or
+        -- merging passed by still names edges here, but is not selected.
+        -- A loop that calls nothing is entered with what its entries
+        -- leave current (each holds what it leaves live): nothing in it
+        -- makes a value stale on the way round.
+        s.current = flow.entryState(s.loops[block] or sources, s.exits)
+    end
+end
+
+--- Records what `block`, now selected, leaves.
+export function leave(s: Saves, block: integer): nil
+    s.exits[block], s.storedExits[block] = s.current, s.stored
+end
+
+--- Whether `value`'s register must be loaded before it is read.
+export function stale(s: Saves, value: integer): boolean
+    return s.a.saveSlot[value] ~= 0 and not s.current[value]
+end
+
+--- Notes that `value` was just defined; whether to store it now.
+export function define(s: Saves, value: integer): boolean
+    if s.a.saveSlot[value] == 0 then
+        return false
+    end
+    s.current[value] = true
+
+    return not s.lazy
+end
+
+--- Whether `value`, live across the call selected next, must be stored first.
+--- It then counts as stored.
+export function storeBefore(s: Saves, value: integer): boolean
+    if s.a.saveSlot[value] == 0 or s.stored[value] then
+        return false
+    end
+    assert(s.current[value], "S0 select: a lazily saved value is stale before its store")
+    s.stored[value] = true
+
+    return true
+end
+
+--- Leaves the values stale whose registers a call does not keep.
+export function clobber(s: Saves, kept: {[integer]: boolean}): nil
+    for _, value in ipairs(s.values) do
+        if not kept[s.a.location[value]] then
+            s.current[value] = nil
+        end
+    end
+end
+
+--- The values `block` must leave current: what is live out of it, where the
+--- function saves lazily or the block enters a loop that calls nothing.
+export function leavesCurrent(s: Saves, block: integer): {integer}
+    return (s.lazy or s.entersLoop[block]) and s.a.liveOut[block] or {}
+end

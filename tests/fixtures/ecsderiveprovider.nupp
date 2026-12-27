@@ -1,5 +1,3 @@
-module tests.fixtures.ecsderiveprovider
-
 const derive = require("types.derive")
 const types2 = require("types")
 

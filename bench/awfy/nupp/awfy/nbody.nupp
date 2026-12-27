@@ -2,7 +2,6 @@
 The Benchmarks Game's n-body simulation of the outer planets. Ported from Are
 We Fast Yet's NBody (MIT, see bench/awfy/notices/).
 ]]
-module awfy.nbody
 
 local {type Runnable} = require("awfy.benchmark")
 

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coreentropy
 
 local calls = require("nupp.runtime.hostcalls")
 local MAX_RANDOM_BYTES = 1048576

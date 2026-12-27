@@ -1,5 +1,3 @@
-module nupp.runtime.vm.gcfinal
-
 --[[
 The collector's side of finalizers (Lua 5.5's `__gc`, runtime Decision 12).
 

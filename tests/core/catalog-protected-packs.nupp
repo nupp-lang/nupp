@@ -1,5 +1,3 @@
-module nupp.core.catalogprotectedpacks
-
 local function pack(...: any): any
     return {n = select("#", ...), ...}
 end

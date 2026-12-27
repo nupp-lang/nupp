@@ -1,5 +1,3 @@
-module nupp.serde.internal.aggregate
-
 local core = require("nupp.serde.internal.value")
 
 export interface Writer<M is core.Member> is core.Writer<M>

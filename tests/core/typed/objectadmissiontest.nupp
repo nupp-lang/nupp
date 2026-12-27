@@ -190,6 +190,14 @@ function M.pathsThatMeetAgree(): nil
     refused("another class on one path", changed(code, 4, {"NEW.REGION", 2, 0, 1, 0}))
 end
 
+-- The check follows no region the program holds, so a chunk makes nothing in one.
+function M.noChunkAllocatesInAHeldRegion(): nil
+    needsTypedRuntime()
+    local code = object("FRAME")
+    refused("a region a value names", changed(code, 6, {"NEW.HELD", 2, 1, 1, 0, 2}))
+    refused("a region an object names", changed(code, 6, {"NEW.HELD", 3, 2, 1, 0, 2}))
+end
+
 -- What the end of a loop leaves in a slot reaches its start.
 function M.aLoopIsCheckedUntilItSettles(): nil
     needsTypedRuntime()
@@ -536,10 +544,15 @@ local function answeringTwo(second: integer): (string, string)
     local calls, returns, closes = 0, 0, 0
     for _, fn in ipairs(functions) do
         local code: integer, count: integer, record: integer = fn.code, fn.count, fn.record
+        -- A record's own functions call each other typed too, in no region.
+        local closing = false
+        for pc = 1, count - 1 do
+            closing = closing or chunk:byte(code + pc * 16 + 1) == ids["REGION.CLOSE"]
+        end
         for pc = 1, count - 1 do
             local at = code + pc * 16
             local op = chunk:byte(at + 1)
-            if op == ids["CALLT"] then
+            if op == ids["CALLT"] and closing then
                 calls = calls + 1
                 put(at + INTEGER_BYTE, 0)
                 put(code + 2, chunk:byte(code + 3) + 1)

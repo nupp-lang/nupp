@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordruntime
-
 const luaload = require("nupp.runtime.luaload")
 local score: integer = 0
 

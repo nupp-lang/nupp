@@ -1,5 +1,4 @@
 @!internal
-module nupp.tests.providers.sha256
 
 local suite = {}
 function suite.test(provider: any): (boolean, string?)
@@ -26,4 +25,4 @@ function suite.test(provider: any): (boolean, string?)
     return true
 end
 
-export = suite
+return suite

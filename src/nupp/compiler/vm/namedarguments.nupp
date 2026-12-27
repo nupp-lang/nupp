@@ -9,7 +9,6 @@ arguments' expressions are replaced by it once, before the call is described,
 and a skipped slot is a `nil` literal of its own. A plucked argument
 (`{x, y} = position`) is the field read main emits, `position.x`.
 ]]
-module nupp.compiler.vm.namedarguments
 
 local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")

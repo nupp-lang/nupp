@@ -1,5 +1,3 @@
-module nupp.core.bytecode.unwind
-
 --[[
 What a panic runs on its way out, read from the frame layout tables
 (nupp.core.bytecode.layout) of the frames it leaves, as

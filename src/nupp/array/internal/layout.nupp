@@ -1,5 +1,4 @@
 @!internal
-module nupp.array.internal.layout
 
 local metatable = require("nupp.internal.metatable")
 

@@ -7,7 +7,6 @@ loop over it becomes `for i = 0, n - 1` in the tree before either is typed, so t
 checker, every lowering and the vectorizer see the plain counting loop and
 nothing is called.
 ]]
-module nupp.compiler.check.rangeloop
 
 local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")

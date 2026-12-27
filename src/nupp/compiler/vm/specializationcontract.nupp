@@ -1,5 +1,3 @@
-module nupp.compiler.vm.specializationcontract
-
 local operations = {
     assertConstant = true,
     specializeValue = true,

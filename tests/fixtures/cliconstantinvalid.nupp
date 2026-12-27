@@ -1,5 +1,3 @@
-module tests.fixtures.cliconstantinvalid
-
 local cli = require("io.cli")
 
 @derive(cli.arguments)

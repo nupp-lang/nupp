@@ -1,5 +1,3 @@
-module nupp.core.cataloghostlibrary
-
 -- os.monotonic, collectgarbage and the program's arguments on the core. The
 -- runner passes the arguments alpha and beta.
 local score = 0

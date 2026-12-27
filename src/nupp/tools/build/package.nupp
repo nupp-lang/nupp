@@ -5,7 +5,6 @@ A binary is a core program: a launcher beside the bundle its entry and the
 resources it carries compile to, the core runtime that runs the bundle, and
 the libraries the program binds (`coreBinary`).
 ]]
-module nupp.tools.build.package
 
 const {type ModuleRecord as ModuleRecord2} = require("nupp.tools.build.cache")
 const {type Resource} = require("nupp.tools.build.manifest")

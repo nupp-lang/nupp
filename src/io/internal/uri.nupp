@@ -1,5 +1,4 @@
 @!internal
-module io.internal.uri
 
 local uriTypes = require("io.internal.uritypes")
 local provider = require("nupp.io.uri.provider")

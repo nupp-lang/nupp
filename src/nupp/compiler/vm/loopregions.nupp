@@ -1,5 +1,3 @@
-module nupp.compiler.vm.loopregions
-
 --[[
 Regions around the loops that build typed objects in frame storage
 (specs/todo/compiler/nogc.md#allocation-in-a-loop). A frame object lives until

@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.io.http.internal.readiness
-
 -- The VM uses the wake generation shared by its native host providers.
 const host = require("nupp.vm.net")
 

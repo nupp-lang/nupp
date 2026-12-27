@@ -1,5 +1,3 @@
-module nupp.runtime.core.tasks
-
 -- The scheduler's primitives (Decision 18), under the scheduler written in
 -- Nupp (`nupp.runtime.scheduler`, through `nupp.runtime.taskcalls`): one
 -- library call whose first argument is a TASK_ operation. Running and

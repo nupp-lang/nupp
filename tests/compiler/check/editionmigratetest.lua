@@ -8,8 +8,8 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("nupp.compiler.check")
 local fs = require("nupp.compiler.fs")
 local migrate = require("nupp.tools.editionmigrate")
-local tempProject = require("helpers.tempproject").create
-local remove = require("helpers.scratchdir").remove
+local tempProject = require("tests.helpers.tempproject").create
+local remove = require("tests.helpers.scratchdir").remove
 
 local function planned(src)
     local plan, why = migrate.planSource(src, "test.nupp", envMod.new(".", {cache = false}))

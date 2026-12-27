@@ -1,5 +1,3 @@
-module nupp.compiler.vm.interfacecalls
-
 --[[
 Which calls of a graph call an interface's method, for the typed interpreter's
 `CALLI` (nupp.runtime.typed.handlers.call): the block each ends, and the method's

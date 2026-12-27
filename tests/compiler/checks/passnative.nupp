@@ -6,7 +6,6 @@ the core bridge.
 The entry loads a run's arguments and memory from the bundle's input, calls,
 and stores the answer and the memory as the run left it in the output.
 ]]
-module tests.compiler.checks.passnative
 
 local loader: any = require
 local arm: any = loader("nupp.compiler.backend.arm64.encode")

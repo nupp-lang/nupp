@@ -5,7 +5,6 @@ The regex parser's atoms that name sets: escapes, Unicode properties, the
 Perl and POSIX classes, `.` and bracket classes with their nesting and set
 operators.
 ]]
-module regex.internal.classes
 
 const sets = require("regex.internal.sets")
 const unicode = require("regex.internal.unicode")

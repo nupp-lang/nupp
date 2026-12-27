@@ -1,5 +1,3 @@
-module nupp.runtime.core.profiles
-
 --[[
 What a program's functions did while they were interpreted or stitched
 (specs/todo/compiler/optimizing-tier.md, "Speculation and recovery"): how

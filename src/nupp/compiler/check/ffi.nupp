@@ -11,7 +11,6 @@ rewritten, while a spec built at run time yields cdata rather than any.
 that depends on what was passed rather than on what the callee was declared to
 return, and `cheader` reaches LuaJIT's own C parser to find out.
 ]]
-module nupp.compiler.check.ffi
 
 local T = require("nupp.compiler.types")
 local clayout = require("nupp.compiler.types.clayout")
@@ -29,9 +28,9 @@ local isA = relations.isA
 local subtract = narrowing.subtract
 local rawType = T.unwrapOwnership
 
--- The names of the call that declares C: `ffi.declare`, and `ffi.cdef` until
--- `cdef` is reserved.
-const DECLARES: {[string]: boolean} = {declare = true, cdef = true}
+-- The names of the call that declares C: `ffi.declare`, and `ffi.cdef` in a
+-- `.lua` file, where `cdef` stays an ordinary name.
+const DECLARES: {[string]: boolean} = {declare = true, ["cdef"] = true}
 
 -- C declaration parsing is a native-only compiler service. Keep the import
 -- dynamic so an in-memory compiler that disables cinterop never packages it.
@@ -172,7 +171,7 @@ export function install(c: state.Checker): Intrinsic
             end
             local resolved
             if spec then
-                local resolver = function(tag)
+                local function resolver(tag)
                     local found = c.lookupType(tag)
                     if found and found.tag == "nominal" then
                         return found
@@ -180,6 +179,7 @@ export function install(c: state.Checker): Intrinsic
 
                     return nil
                 end
+
                 local header = optionalHeader(c)
                 local t, err = nil, nil
                 if header ~= nil then
@@ -524,7 +524,7 @@ export function install(c: state.Checker): Intrinsic
                     break
                 end
                 if loaded then
-                    node.cheaderCdef = loaded.cdef
+                    node.cheaderCdef = loaded.declarations
                     node.cheaderLib = lib
                     node.cheaderExports = loaded.exports
                     node.cheaderConstants = loaded.constants

@@ -8,7 +8,6 @@ function M.checkedCatalogKeepsItsFiniteOwnerLimit()
     local name = "nupp.core.catalogbudgetfixture"
     local path = directory .. "/nupp/core/catalogbudgetfixture.nupp"
     local file = assert(io.open(path, "wb"))
-    file:write("module " .. name .. "\n")
     for index = 1, service.MAX_OWNERS do
         file:write(("export function f%d(): uint64\n    return 0ULL\nend\n"):format(index))
     end
@@ -28,7 +27,7 @@ function M.checkedCatalogKeepsItsFiniteOwnerLimit()
         local accepted, refusal = pcall(service.buildUnits, fixtures, roots)
         assert(not accepted and tostring(refusal):find("service owner limit", 1, true), tostring(refusal))
     end)
-    require("helpers.scratchdir").remove(directory)
+    require("tests.helpers.scratchdir").remove(directory)
     if not okay then
         error(problem, 0)
     end

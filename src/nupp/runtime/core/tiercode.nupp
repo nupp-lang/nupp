@@ -1,5 +1,3 @@
-module nupp.runtime.core.tiercode
-
 --[[
 The code each function has, newest first, and what a program has asked for
 (specs/todo/compiler/optimizing-tier.md, "Tier-up").

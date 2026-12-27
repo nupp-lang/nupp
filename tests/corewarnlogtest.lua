@@ -1,5 +1,5 @@
 local test = require("assert")
-local providerstate = require("helpers.providerstate")
+local providerstate = require("tests.helpers.providerstate")
 local M = {}
 
 local function fixture()

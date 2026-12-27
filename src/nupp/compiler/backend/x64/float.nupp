@@ -1,5 +1,3 @@
-module nupp.compiler.backend.x64.float
-
 -- Float arithmetic and the conversions between widths, banks and number kinds.
 
 const ir = require("nupp.compiler.backend.ir")
@@ -10,6 +8,7 @@ const target = require("nupp.compiler.backend.x64.target")
 const state = require("nupp.compiler.backend.x64.state")
 
 const RAX = target.RAX
+const FPTMP = target.FLOAT_COPY
 
 const OP_IREDUCE: 26 = ir.OP_IREDUCE as 26
 const OP_UEXTEND: 27 = ir.OP_UEXTEND as 27
@@ -41,6 +40,9 @@ export function float(s: state.State, i: state.Instruction): nil
     local op, bits, x, y, dst = i.op, i.bits, i.x, i.y, i.dst
     local _ = switch op do
         case OP_FADD, OP_FSUB, OP_FMUL, OP_FDIV -> do
+            if dst == y and dst ~= x then
+                dst = FPTMP
+            end
             if x ~= dst then
                 state.emit(s, encoding.registers(32, "\x0f\x28", dst, x))
             end
@@ -59,6 +61,7 @@ export function float(s: state.State, i: state.Instruction): nil
         end
         case OP_FLOOR, OP_CEIL -> do
             convert.integral(b, x, bits, op == OP_FLOOR, state.label(s), state.label(s))
+            dst = FPTMP
             yield true
         end
         else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
@@ -75,10 +78,13 @@ export function conversion(s: state.State, i: state.Instruction): nil
         case OP_IREDUCE, OP_UEXTEND, OP_SEXTEND -> do
             if op == OP_SEXTEND then
                 scalar.extendSigned(b, dst, x, srcBits)
+                scalar.narrow(b, dst, bits)
+            elseif op == OP_IREDUCE then
+                scalar.zeroExtend(b, dst, x, bits)
             else
+                -- A narrow value is held zero-extended already.
                 scalar.moveInteger(b, dst, x, 64)
             end
-            scalar.narrow(b, dst, bits)
             yield true
         end
         case OP_BITCAST -> do
@@ -99,7 +105,7 @@ export function conversion(s: state.State, i: state.Instruction): nil
             yield true
         end
         case OP_FCVT_FROM_SINT, OP_FCVT_FROM_UINT -> do
-            convert.fromInteger(b, x, srcBits, bits, op == OP_FCVT_FROM_SINT, state.label(s), state.label(s))
+            convert.fromInteger(b, dst, x, srcBits, bits, op == OP_FCVT_FROM_SINT, state.label(s), state.label(s))
             yield true
         end
         case OP_FCVT_TO_SINT_SAT, OP_FCVT_TO_UINT_SAT -> do
@@ -114,6 +120,7 @@ export function conversion(s: state.State, i: state.Instruction): nil
                 state.label(s),
                 state.label(s)
             )
+            dst = RAX
             yield true
         end
         case OP_FPROMOTE, OP_FDEMOTE -> do

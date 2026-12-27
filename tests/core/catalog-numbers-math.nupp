@@ -1,5 +1,3 @@
-module nupp.core.catalognumbersmath
-
 -- The math library: abs, ceil, max, min, tointeger, type and sqrt keep
 -- integers integers where Lua does, and math.huge, math.pi,
 -- math.maxinteger and math.mininteger fold to their values.

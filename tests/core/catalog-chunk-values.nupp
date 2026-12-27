@@ -1,5 +1,3 @@
-module nupp.core.catalogchunkvalues
-
 const hostcalls = require("nupp.runtime.hostcalls")
 
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-chunk-value-source.chunk"

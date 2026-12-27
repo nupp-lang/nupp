@@ -1,5 +1,3 @@
-module nupp.compiler.backend.allocationcheck
-
 --[[
 Whether an allocation keeps every value where it says it is
 (specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
@@ -396,11 +394,15 @@ export function run(f: ir.Function, target: allocate.Target, a: allocate.Allocat
                 enter(r, v, REGISTERS + a.saveSlot[v])
             end
         end
+        -- An edge into a parameter nothing reads writes nothing, so it has no
+        -- register to itself. The entry's are written by the caller.
         for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
             local v = f.params[p]
-            enter(r, v, slot(a.location[v]))
-            if a.saveSlot[v] ~= 0 then
-                enter(r, v, REGISTERS + a.saveSlot[v])
+            if b == 1 or read[v] then
+                enter(r, v, slot(a.location[v]))
+                if a.saveSlot[v] ~= 0 then
+                    enter(r, v, REGISTERS + a.saveSlot[v])
+                end
             end
         end
         local listed: {[integer]: boolean} = {}

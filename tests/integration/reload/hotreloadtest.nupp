@@ -16,7 +16,7 @@ local {
 local M = {}
 
 -- Exercise `nupp run --watch` through the launcher used by this test run.
-local ROOT: any = loader("helpers.paths").root
+local ROOT: any = loader("tests.helpers.paths").root
 
 local function runCli(nupp: any, directory: any, option: any)
     local process = loader("nupp.compiler.process")
@@ -169,7 +169,17 @@ function M.cliWatchReplaysPublishedBodiesForSnapshots(): nil
     end
 
     local function generation(value: any)
-        return ("module watched\nexport function value(): integer return %d end\n"):format(value)
+        return (
+            [[
+export record Actor
+    id: integer
+end
+export function make(id: integer): Actor
+    return Actor(id = id)
+end
+export function value(): integer return %d end
+]]
+        ):format(value)
     end
 
     local program = [[
@@ -177,6 +187,7 @@ const watched = require("watched")
 const snapshot = require("nupp.snapshot")
 const write = require("writer")
 local graph = {value = watched.value}
+local before = watched.make(4)
 write("src/watched.nupp", %s)
 assert(debug.reload.poll().kind == "prepared")
 local earlier = snapshot.save(graph)
@@ -185,6 +196,9 @@ assert(debug.reload.poll().kind == "prepared")
 assert(not pcall(snapshot.load, earlier))
 local live = snapshot.load(snapshot.save(graph))
 print(live.value())
+-- A record type outlives a reload, so values from before and after one save together.
+local actors = snapshot.load(snapshot.save({before = before, after = watched.make(5)}))
+print(actors.before.id, actors.after.id)
 local saved = snapshot.durable(graph, {
     application = "watch-snapshot",
     version = 1,
@@ -207,7 +221,7 @@ print(restored.lookup)
         function(dir: any)
             local status, output, stderr = runWatch(nupp, dir)
             testAssert.eq(status, 0, "snapshot after native reload: " .. stderr)
-            testAssert.eq(output, "3\n3\n3\n")
+            testAssert.eq(output, "3\n4\t5\n3\n3\n")
         end
     )
 end
@@ -221,7 +235,6 @@ function M.cliWorkersUseTheLoadedSourceGeneration(): nil
     local function generation(offset: any)
         return (
             [[
-module watched
 const dependency = require("dependency")
 export function value(base: integer): integer
     return base + dependency.value() + %s
@@ -247,7 +260,7 @@ print(watched.withLiteral(2))
     local files: any = {
         ["nupp.lua"] = "return {include = {\"src\"}}\n",
         ["writer.lua"] = WRITER,
-        ["src/dependency.nupp"] = "module dependency\nexport function value(): integer return 5 end\n",
+        ["src/dependency.nupp"] = "export function value(): integer return 5 end\n",
         ["src/watched.nupp"] = generation(1),
         ["main.nupp"] = work,
     }
@@ -289,7 +302,6 @@ function M.cliSourceEntryCopiesAWorkerOutline(): nil
             [
                 "main.nupp"
             ] = [[
-module main
 local offset: integer = 6
 print("entry")
 local function work(inset: integer): integer

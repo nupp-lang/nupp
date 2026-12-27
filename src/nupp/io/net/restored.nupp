@@ -8,7 +8,6 @@ socket keeps its place in the program and fails when it is first used, with an
 error that says why, and never reconnects. Only the program knows whether it is
 safe to connect again and repeat what it was doing.
 ]]
-module nupp.io.net.restored
 
 local contract = require("nupp.io.net.contracts")
 local {type Address} = require("nupp.io.net.types")

@@ -3,7 +3,6 @@
 -- Portable decoding for the repository's compression provider contract.
 -- A catalog takes its encoders separately so the decoder depends on no target
 -- library and the existing encoder can drive the same facade for comparison.
-module nupp.runtime.provider.portablecompression
 
 const contract = require("nupp.compression.contracts")
 const inflate = require("nupp.compression.deflate.inflate")

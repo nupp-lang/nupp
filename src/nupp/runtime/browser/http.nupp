@@ -17,7 +17,6 @@ The [](io.http) facade resolves this provider once. The application must
 supply browser effects, suspension, and Wasm memory before consuming it. Operations
 use the retained client and effect transport directly.
 ]]
-module nupp.runtime.browser.http
 
 local byteapi = require("nupp.io.internal.bytes")
 

@@ -1,5 +1,3 @@
-module nupp.snapshot
-
 --[[
 Saves and restores of value graphs, with the policies, resources and lifecycle
 a game's saves need.
@@ -21,6 +19,10 @@ discards its resources.
 A type that stands for something outside the heap has a restore policy, which
 `policy` declares apart from the type: every save of one goes through its
 `capture`, and every restore through its `prepare`.
+
+`capture` captures a supervised game once its file operations and network
+requests are done, or reports what was still in flight at a deadline. `atomic`
+runs several operations as one step that no capture falls inside.
 
 Other external state is a resource. A table tracked under an application kind is
 saved through that kind's `capture` descriptor and rebuilt in the restored
@@ -47,11 +49,24 @@ The result is a plain-data envelope naming the application and version, and
 with a `path` it is published by an atomic rename only once everything has
 succeeded. A durable save refuses functions. Loading checks the application
 and version; migrating an older version is not yet supported and is refused.
+
+`save` and `durable` write few bytes. A record type's fields are named once, a
+string is written once, a sequence of integers is their differences, and the
+whole is compressed. `sizes` says where the bytes of either went, by root, by
+type and by field path, and so does `nupp snapshot inspect FILE`.
+
+`base` keeps a value as the program made it when it started. A save given that
+base holds only what changed since, and a fresh process of the same build, which
+makes the same base, loads it.
 ]]
 
 const host = require("nupp.vm.snapshot")
 const files = require("nupp.vm.files")
 const restorepolicies = require("nupp.runtime.restorepolicies")
+const basedsave = require("nupp.runtime.basedsave")
+const compactsave = require("nupp.runtime.compactsave")
+const operations = require("nupp.runtime.operations")
+const savesizes = require("nupp.runtime.savesizes")
 
 --- Per-operation policy for one record shape: `shape` is a record value or its
 --- runtime shape name, `name` its durable name, `transient` the fields saved as
@@ -77,16 +92,35 @@ export type Resource = {
     discard: (function(object: any): nil)?
 }
 
+--- What a restore makes. `"resume"` continues the captured program, so every
+--- identity is the one captured. `"fork"` makes another from the same image, so
+--- the restore policy of an identity or a secret makes a new one, or refuses.
+export type Mode = restorepolicies.Mode
+
+--- A value as the program made it when it started, which `Options` names so that
+--- a save holds only what changed since.
+---
+--- @field id the same in every process whose value was the same
+export record Base
+    @readonly id: string
+    @private _base: basedsave.Base
+end
+
 --- What a save or restore applies.
 ---
 --- @field policies per-shape policies
 --- @field resources registrations for the tracked tables a value reaches
 --- @field shape the runtime shape name the restored root must have
+--- @field mode what a restore makes, `"resume"` unless given
 --- @field validate checks the candidate before publication; raising aborts it
+--- @field base the start-up base a save holds the changes since, and a load
+---     finds the rest in
 export type Options = {
+    base: Base?,
     policies: {Policy}?,
     resources: {Resource}?,
     shape: string?,
+    mode: Mode?,
     validate: (function(value: any): nil)?
 }
 
@@ -119,6 +153,7 @@ export type DurableLoad = {
     policies: {Policy}?,
     resources: {Resource}?,
     shape: string?,
+    mode: Mode?,
     validate: (function(value: any): nil)?
 }
 
@@ -163,20 +198,63 @@ function Prepared.close(takes self: Prepared): nil
     host.discard(state._staged, state._resources)
 end
 
---- Saves the graph `value` reaches.
+--- Keeps the graph `value` reaches as a base for later saves of it. Call it at
+--- the same point of every run, once the program has set the value up and before
+--- anything a run does differently, such as reading input. `options` are those the
+--- saves use.
+---
+--- ```nupp
+--- const snapshot = require("nupp.snapshot")
+---
+--- local world = {tiles = {}, players = {}}
+--- for index = 1, 1000 do
+---     world.tiles[index] = {height = index % 7}
+--- end
+--- const base = snapshot.base(world)
+---
+--- world.tiles[40].height = 12
+--- local bytes = snapshot.save(world, {base = base})
+--- assert(#bytes < 200)
+--- assert(snapshot.load(bytes, {base = base}).tiles[40].height == 12)
+--- ```
+--- @raises string as `save`
+export function base(value: any, options: Options?): Base
+    local policies = options ~= nil and options.policies or nil
+    local resources = options ~= nil and options.resources or nil
+    local made = basedsave.baseOf(host.save(value, policies, resources))
+
+    return Base(id = made.id, _base = made)
+end
+
+-- The graph a save holds, with what it left to a base.
+local function graphOf(bytes: string, options: Options?): string
+    local against = options ~= nil and options.base or nil
+    if against ~= nil and basedsave.isBased(bytes) then
+        return basedsave.unpack(bytes, against._base)
+    end
+
+    return compactsave.unpack(bytes)
+end
+
+--- Saves the graph `value` reaches. With a `base`, an object unchanged since is
+--- left out, and only a program with the same base can load the save.
 --- @raises string when the graph holds a resource it cannot save, or a hook fails
 export function save(value: any, options: Options?): string
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
+    local against = options ~= nil and options.base or nil
+    local graph = host.save(value, policies, resources)
 
-    return host.save(value, policies, resources)
+    return against ~= nil and basedsave.pack(graph, against._base) or compactsave.pack(graph)
 end
 
-local function prepareValue(bytes: string, options: Options?, executable: boolean): affine(Prepared)
+-- `graph` is a save's graph: its bytes, unpacked.
+local function prepareValue(graph: string, options: Options?, executable: boolean): affine(Prepared)
     local shape = options ~= nil and options.shape or nil
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value, staged = host.prepare(bytes, shape, policies, resources, executable)
+    local mode = options ~= nil and options.mode or nil
+    local value, staged = host.prepare(graph, shape, policies, resources, executable, mode)
     local validate = options ~= nil and options.validate or nil
     if validate ~= nil then
         local ok, problem = pcall(validate, value)
@@ -193,7 +271,7 @@ end
 --- run and `validate` passed. Nothing is published until `publish`.
 --- @raises string when the snapshot is malformed, or a restore or check fails
 export function prepare(bytes: string, options: Options?): affine(Prepared)
-    return prepareValue(bytes, options, true)
+    return prepareValue(graphOf(bytes, options), options, true)
 end
 
 --- Restores a graph and publishes it: `prepare` and `publish` in one step.
@@ -210,7 +288,13 @@ end
 export function loadInto(bytes: string, target: any, options: Options?): any
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value = host.loadInto(bytes, target, policies, resources)
+    local value = host.loadInto(
+        graphOf(bytes, options),
+        target,
+        policies,
+        resources,
+        options ~= nil and options.mode or nil
+    )
 
     return value
 end
@@ -261,7 +345,12 @@ end
 --- @raises string when a hook fails, the save holds functions, or the file cannot be
 ---     written
 export function durable(value: any, options: DurableOptions): string
-    local bytes = host.durable(value, options)
+    local found = host.loadData(host.durable(value, options))
+    found.root = compactsave.pack(found.root as string)
+    for name, graph in pairs(found.sections) do
+        found.sections[name] = compactsave.pack(graph as string)
+    end
+    local bytes = compactsave.pack(host.saveData(found))
     local path = options.path
     if path ~= nil then
         local written, problem = files.writeAtomic(path, bytes)
@@ -275,8 +364,10 @@ end
 
 --- @raises string when the bytes are not a durable save
 local function envelope(bytes: string): any
-    local found = host.loadData(bytes)
-    if type(found) ~= "table" or found.format ~= "nupp.snapshot.durable" then
+    local read, found = pcall(function(): any
+        return host.loadData(compactsave.unpack(bytes))
+    end)
+    if not read or type(found) ~= "table" or found.format ~= "nupp.snapshot.durable" then
         error("snapshot: not a durable save", 3)
     end
     if found.formatVersion ~= 1 then
@@ -331,11 +422,12 @@ export function prepareDurable(bytes: string, options: DurableLoad): affine(Prep
     local found = checked(bytes, options)
 
     return prepareValue(
-        found.root as string,
+        compactsave.unpack(found.root as string),
         {
             policies = options.policies,
             resources = options.resources,
             shape = options.shape,
+            mode = options.mode,
             validate = options.validate,
         },
         false
@@ -359,9 +451,66 @@ export function section(bytes: string, name: string, options: DurableLoad): any
         error("snapshot: the save has no section " .. name, 2)
     end
 
-    local prepared = prepareValue(saved as string, {policies = options.policies, resources = options.resources}, false)
+    local prepared = prepareValue(
+        compactsave.unpack(saved as string),
+        {policies = options.policies, resources = options.resources, mode = options.mode},
+        false
+    )
 
     return prepared:publish()
+end
+
+--- What some of a save takes: `count` objects and, before the save is
+--- compressed, `bytes` bytes. `name` is a root's name, a record type's or a kind
+--- of value's, or a field path. A path stands for every entry of a sequence, as
+--- `value.actors[].name` does, and its bytes include those of the paths under it.
+export type Size = savesizes.Size
+
+--- Where a save's bytes go, each list from the most bytes to the least.
+---
+--- @field bytes the save's own length
+--- @field encoded the bytes the lists below account for, before compression
+--- @field roots the values a save holds: `value`, or a durable save's `root`
+---     and its sections, each by name
+--- @field types what the save's objects are
+--- @field paths where they sit under the roots. An object several paths reach
+---     counts at the first.
+export type SizeReport = {
+    bytes: integer,
+    encoded: integer,
+    roots: {Size},
+    types: {Size},
+    paths: {Size}
+}
+
+--- Says where the bytes of a save go, whether `save` or `durable` wrote it,
+--- without restoring it. A test can hold a save to a number of bytes with it. A
+--- save made against a base is read `against` that base, and an object unchanged since
+--- counts for the few bytes that say so.
+--- @raises string when the bytes are not a save, or need another base
+export function sizes(bytes: string, against: Base?): SizeReport
+    local traces: {[string]: savesizes.Traced} = {}
+    local isDurable, found = pcall(envelope, bytes)
+    if isDurable then
+        traces.root = savesizes.traced(compactsave.unpack(found.root as string))
+        for name, saved in pairs(found.sections) do
+            traces["section " .. tostring(name)] = savesizes.traced(compactsave.unpack(saved as string))
+        end
+    elseif against ~= nil and basedsave.isBased(bytes) then
+        local trace, encoded = basedsave.traced(bytes, against._base)
+        traces.value = {trace = trace, encoded = encoded}
+    else
+        traces.value = savesizes.traced(compactsave.unpack(bytes))
+    end
+    local measured = savesizes.measure(traces)
+
+    return {
+        bytes = #bytes,
+        encoded = measured.encoded,
+        roots = measured.roots,
+        types = measured.types,
+        paths = measured.paths,
+    }
 end
 
 --- What a restore policy's `prepare` is told about the restore it takes part in.
@@ -370,7 +519,7 @@ end
 --- program from the same image
 --- @field path the field path the value was captured at, for messages
 export type RestoreContext = {
-    mode: "resume" | "fork",
+    mode: Mode,
     path: string
 }
 
@@ -409,4 +558,106 @@ end
 --- the package that declares `T`, and a type has at most one.
 export function policy<T, D>(declared: restorepolicies.RestorePolicy<T, D>): restorepolicies.RestorePolicy<T, D>
     return declared
+end
+
+--- An operation in flight: a file's (`"file"`, as a child process's is), a
+--- network request (`"request"`), a network stream's next read (`"stream"`), an
+--- `atomic` section (`"atomic"`), or another library's wait (`"wait"`).
+export type PendingOperation = operations.PendingOperation
+
+--- A supervised game that `capture` can capture.
+export const Capturable = restorepolicies.Drainable
+
+export type Capturable = restorepolicies.Drainable
+
+--- What a drained capture left in flight, which `tostring` lists.
+---
+--- @field elapsed how long the drain ran, in seconds
+--- @field captured whether the capture went on without them, so a restore
+---     fails each one
+--- @field pending the operations, each with the file and line that started it
+export record DrainReport
+    @readonly elapsed: number
+    @readonly captured: boolean
+    @readonly pending: {PendingOperation}
+
+    function __tostring(self): string
+        local lines = {
+            (
+                "%d %s in flight after %.3f s%s"
+            ):format(
+                #self.pending,
+                #self.pending == 1 and "operation was" or "operations were",
+                self.elapsed,
+                self.captured and "; a restore fails each one" or "; nothing was captured"
+            )
+        }
+        for _, operation in ipairs(self.pending) do
+            local where = operation.where ~= "" and operation.where or "an unknown place"
+            lines[#lines + 1] = ("  %s, started at %s"):format(operation.operation, where)
+        end
+
+        return table.concat(lines, "\n")
+    end
+end
+
+--- How `capture` waits for what is in flight.
+---
+--- @field drain the most seconds to wait, 2 unless given
+--- @field ontimeout what happens to a network request still in flight then:
+---     `"abort"`, the default, captures nothing, and `"capture"` captures
+---     without it. A file operation or an `atomic` section aborts either way
+export type CaptureOptions = {
+    drain: number?,
+    ontimeout: ("abort" | "capture")?
+}
+
+const DRAIN_SECONDS = 2
+const MILLISECONDS = 1000
+
+--- Captures a supervised game once its files and network requests are done.
+---
+--- The game runs on meanwhile, but starts no other file operation, request or
+--- `atomic` section until the capture is made or given up. A task waiting for a
+--- stream's next bytes holds nothing up: in a restored game its wait fails.
+--- Nothing is ever sent again.
+---
+--- @param game the game to capture
+--- @param options how long to wait, and what a timeout does
+--- @return the image, or nil when the wait timed out, and what was still in
+---     flight, or nil when nothing was
+export function capture(borrows game: Capturable, options: CaptureOptions?): (string?, DrainReport?)
+    local drain = options ~= nil and options.drain or DRAIN_SECONDS
+    local ontimeout = options ~= nil and options.ontimeout or "abort"
+    if drain ~= drain or drain < 0 or drain == math.huge then
+        error("snapshot: drain must be a finite number of seconds, zero or more", 2)
+    elseif ontimeout ~= "abort" and ontimeout ~= "capture" then
+        error("snapshot: ontimeout must be \"abort\" or \"capture\"", 2)
+    end
+    local image, drained = game:drain(drain * MILLISECONDS, ontimeout == "capture")
+    if #drained.pending == 0 then
+        return image, nil
+    end
+
+    return image, DrainReport(
+        elapsed = drained.elapsed / MILLISECONDS,
+        captured = image ~= nil,
+        pending = drained.pending
+    )
+end
+
+local anyAtomic: any = host.atomic
+local runAtomic = anyAtomic as function<R...>(function(): R...): R...
+
+--- Runs `body` as one step no capture falls inside, and answers what it
+--- returned.
+---
+--- A capture that drains waits for it, together with the operations it starts and
+--- the tasks started inside it. It delays captures only: other tasks still run,
+--- so it is not a lock.
+---
+--- @param body the step
+--- @return what `body` returned
+export function atomic<R...>(body: function(): R...): R...
+    return runAtomic(body)
 end

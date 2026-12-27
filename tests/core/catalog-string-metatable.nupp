@@ -1,5 +1,3 @@
-module nupp.core.catalogstringmetatable
-
 local function use(value: any, key: any): any
     return value[key]
 end
@@ -21,10 +19,12 @@ local missing = pcall(function(): any
     return text:missingStringMethod()
 end)
 assert(not missing)
-local replacement = function(value: any, first: any): string
+
+local function replacement(value: any, first: any): string
     assert(value == text and first == 2)
     return "replaced"
 end
+
 library.sub = replacement
 assert(use(text, "sub") == replacement and call(text, 2) == "replaced")
 assert(sub(text, 2, 4) == "bcd")

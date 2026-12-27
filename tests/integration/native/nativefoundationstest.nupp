@@ -4,10 +4,10 @@
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local fragment: any = loader("helpers.fragment")
+local fragment: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
-local HERE = tostring(loader("helpers.paths").tests)
+local program: any = loader("tests.program")
+local HERE = tostring(loader("tests.helpers.paths").tests)
 local M = {}
 
 -- base-passes: moved from `nativefoundationstest.lua`, with this suite's helpers.

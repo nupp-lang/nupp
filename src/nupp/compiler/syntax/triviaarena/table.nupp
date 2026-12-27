@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.compiler.syntax.triviaarena.table
-
 const {type Arena} = require("nupp.compiler.syntax.triviaarena")
 
 const STRIDE = 5

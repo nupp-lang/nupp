@@ -1,0 +1,26 @@
+--- An interface with defaults written outside its block, for a type in another
+--- module to take.
+
+--- Something with a title.
+export interface Shelved
+    --- The title alone.
+    title: function(self): string
+
+    --- The title as a label shows it.
+    label: function(self): string
+
+    --- How many letters fit a label.
+    width: function(): integer
+end
+
+local QUOTE = "'"
+
+@default
+function Shelved.label(self): string
+    return QUOTE .. self:title() .. QUOTE
+end
+
+@default
+function Shelved.width(): integer
+    return 12
+end

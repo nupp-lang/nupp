@@ -13,10 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The runtime a C compiler built is the one stitched code calls. The owned
- * backend's functions keep registers by its own convention. */
-#if defined(NUPP_CORE_CATALOG_RUNTIME) && !defined(NUPP_CORE_OWNED_RUNTIME)
-#define NUPP_CORE_STITCHES
+#ifdef NUPP_CORE_CATALOG_RUNTIME
 #include "../corec/stencilcalls.h"
 #endif
 
@@ -278,7 +275,7 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
       return storecode(code, bytes, sizeof(uint32_t));
     case CODE_STORE64:
       return storecode(code, bytes, sizeof(uint64_t));
-#ifdef NUPP_CORE_STITCHES
+#ifdef NUPP_CORE_CATALOG_RUNTIME
     case CODE_CALL:
       return code ? nuppstencilcall(code, bytes) : 0;
     case CODE_HANDLER:

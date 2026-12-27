@@ -5,9 +5,9 @@ A contract is an interface image of one type, as bytes. `attach` puts one on eac
 call the checker noted (nupp.compiler.check.compilercalls), and `read` turns one
 back into a type of the environment a unit is checked in.
 ]]
-module nupp.compiler.vm.unitcontracts
 
 local cst = require("nupp.compiler.syntax.cst")
+local frozen = require("nupp.core.bytecode.frozen")
 local interfaceimage = require("nupp.compiler.project.interfaceimage")
 local plaincodec = require("nupp.compiler.project.plaincodec")
 local types = require("nupp.compiler.types")
@@ -34,11 +34,18 @@ export function read(bytes: string, env: any): (any, string?)
     return interfaceimage.decodeType(image, {nominals = env.unitNominals, carried = env.carriedDeclaration})
 end
 
--- A value the checker worked out, as an argument of `call`.
-local function argument(call: any, value: string, t: any): any
+-- A string or nil the checker worked out, as an argument of `call`: what a `comptime`
+-- block with that value is.
+local function argument(call: any, value: string?, t: any): any
     local anchor = cst.firstToken(call)
 
-    return {kind = "comptimeExpr", comptimeValue = value, comptimeResultType = t, inferredType = t, anchor}
+    return {
+        kind = "comptimeExpr",
+        comptimeValue = frozen.encode(value),
+        comptimeResultType = t,
+        inferredType = t,
+        anchor
+    }
 end
 
 --- Passes the contract of each call `parsed` holds, in place. A second time does
@@ -49,12 +56,12 @@ export function attach(parsed: any): nil
         local exprs = arguments and arguments.exprs
         if exprs ~= nil and #exprs < held.position then
             while #exprs < held.position - 1 do
-                local missing = argument(held.node, "nil", types.nil_)
+                local missing = argument(held.node, nil, types.nil_)
                 exprs[#exprs + 1], arguments[#arguments + 1] = missing, missing
             end
             local written = held.node.typeArgs and held.node.typeArgs[1]
             local resolved = written and written.resolvedType
-            local value = resolved and ("%q"):format(write(resolved)) or "nil"
+            local value = resolved and write(resolved) or nil
             local contract = argument(held.node, value, resolved and types.string or types.nil_)
             exprs[#exprs + 1], arguments[#arguments + 1] = contract, contract
         end

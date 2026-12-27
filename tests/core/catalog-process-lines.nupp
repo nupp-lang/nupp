@@ -1,5 +1,3 @@
-module nupp.core.catalogprocesslines
-
 -- A process's Lua line iterator under coroutine.scope, as main's io.popen
 -- answers it: a step waiting for the child's output parks its task, so a
 -- runnable task and a timer's task run meanwhile; formats and EOF answer as

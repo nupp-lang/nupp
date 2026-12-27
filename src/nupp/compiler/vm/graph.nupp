@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graph
-
 --- The typed closed-block control-flow graph every backend consumes: the core's
 --- bytecode, generated C and the owned machine code backend. Blocks are closed: a value
 --- a block reads is one of its parameters, defined earlier in the block, or one of the
