@@ -202,6 +202,9 @@ export interface Hints
     memberEntry: any
     listedSignature: any
 
+    --- Whether it declares one of its type's parameters again, which is refused.
+    repeatsParameter: boolean?
+
     --- On a function written outside its type's block, runs a read of its signature
     --- with the locals bound between the type and the function in scope.
     amongBindings: any

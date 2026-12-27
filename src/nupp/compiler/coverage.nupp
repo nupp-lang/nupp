@@ -62,6 +62,8 @@ const STATEMENTS: {
     repeatStmt = true,
     doStmt = true,
     funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
     returnStmt = true,
     breakStmt = true,
     continueStmt = true,

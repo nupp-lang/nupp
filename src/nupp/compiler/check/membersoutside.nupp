@@ -49,6 +49,7 @@ export function signature(c: state.Checker, method: any, owner: any, receiver: b
     body.declaredNoSuspend = annotations.nosuspend or nil
     body.declaredNoGc = annotations.nogc or nil
     local repeated = outsidemembers.repeatedParameter(method.ownerDeclaration, body)
+    method.repeatsParameter = repeated ~= nil
     if repeated then
         c.diag("NUPP2118", repeated, ("%s is already a type parameter of %s"):format(repeated.text, owner.name), nil, {
             help = "leave it out: a function of a type takes the type's parameters from it"
@@ -149,7 +150,7 @@ export function check(c: state.Checker, method: any): nil
     local declaration = method.ownerDeclaration
     local owner = declaration and declaration.resolvedType
     local body = method.body
-    if owner == nil or body == nil then
+    if owner == nil or body == nil or method.repeatsParameter then
         return
     end
     markPath(c, method)

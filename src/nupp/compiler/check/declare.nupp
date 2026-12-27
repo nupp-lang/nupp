@@ -2878,7 +2878,10 @@ export function install(
                     end
                     local name = entryName.text
                     local state = localMembers[name]
-                    if state and not state.method then
+                    -- An interface's block lists the body's signature, and what is
+                    -- wrong between the two is said once, below.
+                    local listsBody = stat.declKind == "interface" and membersoutside.isOutside(e)
+                    if state and not state.method and not listsBody then
                         c.diag("NUPP2118", entryName, ("duplicate record member %q"):format(name))
                     end
                     if not state then

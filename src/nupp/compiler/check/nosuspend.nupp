@@ -251,6 +251,8 @@ export function install(c: state.Checker): Ops
             or F.Shortfn.is(view, node)
             or F.LocalFuncStmt.is(view, node)
             or F.FuncStmt.is(view, node)
+            or F.InlineMethod.is(view, node)
+            or F.ConstructorDecl.is(view, node)
     end
 
     local function firstSuspendingCall(queries, body, flag)

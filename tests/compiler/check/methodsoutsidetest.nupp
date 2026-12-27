@@ -9,6 +9,7 @@ local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("program")
 local check: any = loader("helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
+local header: any = loader("nupp.compiler.project.header")
 
 local env: any = envMod.new(loader("helpers.paths").tests .. "/..")
 local M = {}
@@ -78,7 +79,7 @@ function File.label(self): string
     return self.path .. ":"
 end
 
-function File.finish(takes self): integer
+function File.finish(self): integer
     return self.lines
 end
 
@@ -120,7 +121,7 @@ local record Pool<T>
 end
 
 function Pool.put(self, item: T): integer
-    table.insert(self.items, item)
+    self.items[#self.items + 1] = item
     return #self.items
 end
 
@@ -185,9 +186,11 @@ function M.structsAndForeignStructsTakeMethods(): nil
     test.eq(
         runs(
             [[
+local ffi = require("ffi")
+
 local struct Box
-    w: number
-    h: number
+    w: float
+    h: float
 end
 
 function Box.area(self): number
@@ -203,7 +206,10 @@ function Pair.sum(self): integer
     return self.a + self.b
 end
 
-return Box(w = 2.0, h = 3.0):area() + Pair(a = 1, b = 2):sum()
+local pair = ffi.new<Pair>()
+pair.a = 1
+pair.b = 2
+return Box(2.0, 3.0):area() + pair:sum()
 ]]
         ),
         9.0
@@ -214,8 +220,18 @@ function M.protocolMethodsInstall(): nil
     test.eq(
         runs(
             [[
+local protocol = require("nupp.protocol")
+
 local record V
     x: integer
+end
+
+function V.__eq(self, other: V): boolean
+    return self.x == other.x
+end
+
+function V.__hash(self): uint64
+    return protocol.hash(self.x)
 end
 
 function V.__add(self, other: V): V
@@ -345,7 +361,7 @@ end
 ]]
             .. READ
             .. [[
-local MOST = 3
+local MOST: integer = 3
 
 @default
 function Reader.all(exclusive self): string
@@ -403,7 +419,7 @@ local interface Shape
 end
 
 local struct Above is Shape
-    w: number
+    w: float
 end
 
 function Above.area(self): number
@@ -418,14 +434,14 @@ function Shape.scaled(self): number
 end
 
 local struct Below is Shape
-    w: number
+    w: float
 end
 
 function Below.area(self): number
     return self.w * self.w
 end
 
-return Above(w = 3.0):scaled() + Below(w = 3.0):scaled()
+return Above(3.0):scaled() + Below(3.0):scaled()
 ]]
         ),
         24.0
@@ -549,6 +565,23 @@ function M.aTypeTakesFunctionsOnlyWhereItIsDeclared(): nil
     )
 end
 
+-- What another file is checked again for is a signature, wherever it is written.
+function M.aSignatureOutsideIsPartOfItsTypesHeader(): nil
+    local function signature(method: string): string
+        local source = "module m\n\nexport record R\n    n: integer\nend\n\n" .. method
+        local parsed: any = parser.parse(source, "m.nupp")
+        test.eq(#parsed.errors, 0)
+
+        return header.of("m.nupp", "m", parsed).declarations[1].signature
+    end
+
+    local first = signature("function R.get(self): integer\n    return 1\nend\n")
+    test.eq(signature("function R.get(self): integer\n    return 2\nend\n"), first)
+    test.truthy(signature("function R.get(self): number\n    return 1\nend\n") ~= first, "its result")
+    test.truthy(signature("function R.other(self): integer\n    return 1\nend\n") ~= first, "its name")
+    test.truthy(signature("@nosuspend\nfunction R.get(self): integer\n    return 1\nend\n") ~= first, "its annotation")
+end
+
 function M.theOlderFormsStillRun(): nil
     test.eq(
         runs(
@@ -563,8 +596,8 @@ local record Old<T>
     listed: function(self: Old<T>): T
 end
 
-function Old:colon(): T
-    return self.item
+function Old:colon(): integer
+    return 2
 end
 
 function Old.listed<T>(self: Old<T>): T

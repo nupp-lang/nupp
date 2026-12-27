@@ -135,6 +135,16 @@ local function annotatedDeclaration(stat): any, boolean, any, boolean
     return stat, annotationDefinition, deprecated, exported
 end
 
+local function sortedNames(names: {[string]: boolean}?): {string}
+    local sorted: {string} = {}
+    for name in pairs(names or {}) do
+        sorted[#sorted + 1] = name
+    end
+    table.sort(sorted)
+
+    return sorted
+end
+
 --- A declaration's syntax without trivia. Whitespace and comments do not change a
 --- reflected type or a module interface, so they must not invalidate either reader.
 local function declarationSignature(stat, declaration): string
@@ -161,6 +171,29 @@ local function declarationSignature(stat, declaration): string
     end
 
     walk(stat)
+
+    -- A type's functions written below its block are as much of it as the block is. A
+    -- body counts where another module can depend on it: an interface's default is
+    -- copied into the structs that take it, and a result left out is read from it.
+    local function outside(owner)
+        for _, method in ipairs(owner.outsideMembers or {}) do
+            for _, application in ipairs(sortedNames(method.memberAnnotations)) do
+                parts[#parts + 1] = "@" .. application
+            end
+            local body = method.body
+            skippedBody = owner.declKind ~= "interface" and body and body.returnPack and body.body or nil
+            walk(method)
+        end
+        for _, entry in ipairs(owner.entries or {}) do
+            if entry.kind == "recordDecl" then
+                outside(entry)
+            end
+        end
+    end
+
+    if declaration and declaration.kind == "recordDecl" then
+        outside(declaration)
+    end
 
     return table.concat(parts, "\2")
 end
