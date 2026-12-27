@@ -952,7 +952,6 @@ end
 -- A generic each other module calls: `total` directly and through `again`, which
 -- exports it once more, and `Box.sum`, a method of a generic record.
 local GENERIC_SUMS = [[
-module pieces.sums
 export function total<T is number>(items: {T}, start: T): T
     local sum = start
     for _, item in ipairs(items) do
@@ -977,17 +976,17 @@ local function genericSources(sums)
         {name = "pieces.sums", text = sums or GENERIC_SUMS},
         {
             name = "pieces.again",
-            text = "module pieces.again\nlocal sums = require(\"pieces.sums\")\nexport const total = sums.total\n"
+            text = "local sums = require(\"pieces.sums\")\nexport const total = sums.total\n"
         },
         {
             name = "pieces.left",
-            text = "module pieces.left\nlocal sums = require(\"pieces.sums\")\n"
+            text = "local sums = require(\"pieces.sums\")\n"
             .. "export function run(): integer\n    local box = sums.Box(items = {4, 5})\n"
             .. "    return sums.total({1, 2}, 0) + box:sum(1)\nend\n"
         },
         {
             name = "pieces.main",
-            text = "module pieces.main\nlocal again = require(\"pieces.again\")\nlocal left = require(\"pieces.left\")\n"
+            text = "local again = require(\"pieces.again\")\nlocal left = require(\"pieces.left\")\n"
             .. "export const result = left.run() + again.total({3}, 1)\n"
             .. "export const half = again.total({0.5}, 1.5)\n"
         }
