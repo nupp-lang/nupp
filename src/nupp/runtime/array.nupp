@@ -20,11 +20,11 @@ end
 const OUTSIDE = "index %d is out of bounds for length %d"
 
 --- Where the element at index `at` of an array of `count` is in its list. Stops the
---- program when there is none.
-@inline
+--- program when there is none. `a[i]` calls it only then, or for an index whose type is
+--- narrower than an `i64`.
 export function slot(count: integer, at: integer): integer
     if at < 0 or at >= count then
-        error(OUTSIDE:format(at, count))
+        error(OUTSIDE:format(at, count), 2)
     end
 
     return at + 1
