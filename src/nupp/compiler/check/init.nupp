@@ -2926,9 +2926,16 @@ export function check(
         local temporaries: {any} = {}
         stat.statementCleanupOwners = nil
         c.temporaryOwners[#c.temporaryOwners + 1] = temporaries
+        -- What the compiler puts in front of a loaded program's first statement is
+        -- its own source, in edition 1, whatever the program's package names.
+        local edition = c.edition
+        if (stat as any).insertedOpening then
+            c.edition = 1
+        end
         if handle then
             handle(stat)
         end
+        c.edition = edition
         c.temporaryOwners[#c.temporaryOwners] = nil
         for _, node in ipairs(S.items(view, temporaries)) do
             c.own.releaseSourceTemporary(node)

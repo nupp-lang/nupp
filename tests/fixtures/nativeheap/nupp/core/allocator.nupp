@@ -12,7 +12,7 @@ const os = require("nupp.runtime.vm.os")
 
 -- One header written through its fields and read back at its byte
 -- offsets: the number of fields that disagree.
-local function headerLayout(): int64
+export function headerLayout(): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -70,7 +70,7 @@ end
 
 -- The smallest objects exercise class zero beside the heap record's final
 -- fields. Allocator metadata and the heap's statistics must stay disjoint.
-local function minimumObjects(): int64
+export function minimumObjects(): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -104,7 +104,7 @@ local function minimumObjects(): int64
 end
 
 -- Writing the first allocation must not change the arena's growable flag.
-local function arenaMetadataSurvivesAllocation(): int64
+export function arenaMetadataSurvivesAllocation(): int64
     @unsafe do
         do
             local a = arena.openGrowable(32);
@@ -131,7 +131,7 @@ end
 
 -- The class of every size from 1 to the largest slot, summed with weights so
 -- a class off by one anywhere changes the answer.
-local function classSum(): uint64
+export function classSum(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -151,7 +151,7 @@ local function classSum(): uint64
 end
 
 -- Chunks mapped for `count` objects of one class.
-local function chunksFor(count: int64, inline: uint64): uint64
+export function chunksFor(count: int64, inline: uint64): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -171,7 +171,7 @@ end
 
 -- Every object allocated is a live slot at a distinct address; a word inside
 -- one is not. Answers live slots found less interior words wrongly accepted.
-local function liveSlots(count: int64, inline: uint64): int64
+export function liveSlots(count: int64, inline: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -208,7 +208,7 @@ end
 -- Addresses that are not objects: a chunk's header, the untouched tail of the
 -- current chunk, the arena, a freed slot, and nothing at all. Answers how
 -- many were wrongly accepted.
-local function notSlots(): int64
+export function notSlots(): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -246,7 +246,7 @@ end
 -- Frees every other object of `count` and allocates as many again: answers
 -- how many of the new objects landed on freed slots, plus a million per
 -- chunk mapped past the first.
-local function reuse(count: int64): int64
+export function reuse(count: int64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -283,7 +283,7 @@ local function reuse(count: int64): int64
 end
 
 -- Under quarantine a freed slot is a tombstone and never handed out again.
-local function quarantined(count: int64): int64
+export function quarantined(count: int64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -319,7 +319,7 @@ end
 -- Large objects: each a live slot of class 255 on a mapping of its own, and
 -- not one once freed. Answers live large objects before the frees, a
 -- thousand times, plus those still live after.
-local function largeObjects(count: int64, inline: uint64): int64
+export function largeObjects(count: int64, inline: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -366,7 +366,7 @@ end
 
 -- Live bytes and objects through allocation, growth outside the slot and
 -- frees: answers live bytes, a million times the live count beside it.
-local function accounting(): uint64
+export function accounting(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -388,7 +388,7 @@ end
 
 -- The address sets: `count` words in, every third out, then membership of
 -- each checked. Answers the disagreements.
-local function wordSet(count: uint64): uint64
+export function wordSet(count: uint64): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);

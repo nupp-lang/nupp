@@ -168,8 +168,22 @@ static void localsockets (void *scope, uint64_t poller, uint64_t deadline) {
 }
 #endif
 
+/* Opens and closes more listeners than there are places, giving the loop no
+ * turn. */
+static void listenerplaces (void *scope) {
+  enum { OPENED = 1100 };
+
+  for (int at = 0; at < OPENED; at++) {
+    int64_t listener = nuppnetcall(scope, NUPP_NET_LISTEN, 0, "127.0.0.1", 9,
+                                   UINT64_C(8) << 16);
+    assert(listener > 0);
+    assert(call(scope, NUPP_NET_CLOSE, listener, 0) == 0);
+  }
+}
+
 int main (void) {
   int server, client;
+  listenerplaces(&server);
   int64_t listener = nuppnetcall(&server, NUPP_NET_LISTEN, 0, "127.0.0.1", 9,
                                  UINT64_C(8) << 16);
   assert(listener > 0);

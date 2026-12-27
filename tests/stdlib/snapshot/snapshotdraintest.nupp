@@ -3,6 +3,8 @@ local snapshot = require("nupp.snapshot")
 local loader: any = require
 local operations: any = loader("nupp.runtime.operations")
 local scheduler: any = loader("nupp.runtime.scheduler")
+local taskqueue: any = loader("nupp.runtime.taskqueue")
+local suspensionHost: any = loader("nupp.suspension.host")
 local M = {}
 
 -- Keeps the list of operations, as a supervised game does, while `body` runs.
@@ -139,6 +141,199 @@ function M.aRestoreFailsAnInterruptedWait(): nil
         end):await()
         test.eq(waiting:await(), "nupp: nupp.io.net read was interrupted by restore")
         test.eq(withdrawn, 1)
+    end)
+end
+
+-- A wait a restored game brought is not in the running scheduler's list, whatever its
+-- `index` says: that place may be empty or hold another task's wait.
+function M.aRestoredWaitEndsWithoutTheListItWasIn(): nil
+    supervised(function(): nil
+        local scope = coroutine.scope()
+        local wakes: {function(nil): nil} = {}
+
+        local function waiter(): string
+            local ok, problem = pcall(function(): nil
+                coroutine.suspend("nupp.io.net read", function(wake: function(nil): nil): function(): nil
+                    wakes[#wakes + 1] = wake
+
+                    return function(): nil
+                    end
+                end)
+            end)
+
+            return ok and "answered" or tostring(problem)
+        end
+
+        local first, second = scope:spawn(waiter), scope:spawn(waiter)
+        scope:spawn(function(): nil
+            local entries = scheduler.captureDrained().parked
+            test.eq(#entries, 2)
+            -- An ended wait has left the list, so with a place in it again it is what a
+            -- restore makes.
+            wakes[1](nil)
+            local restored, other = entries[1], entries[2]
+            test.eq(#scheduler.captureDrained().parked, 1)
+            for place = 1, 2 do
+                for _, ending in ipairs({"refuse", "interrupt"}) do
+                    restored.index = place
+                    restored[ending]()
+                    test.eq(restored.index, 0)
+                    assert(scheduler.captureDrained().parked[1] == other)
+                    test.eq(other.index, 1)
+                end
+            end
+            wakes[2](nil)
+            assert(scheduler.captureDrained() == nil)
+            restored.index = 1
+            restored.refuse()
+            test.eq(restored.index, 0)
+        end):await()
+        test.eq(first:await(), "answered")
+        test.eq(second:await(), "answered")
+    end)
+end
+
+-- No capture falls between a wait's subscription and its park, where the wait may be in
+-- one of the runtime's lists and nothing says that a task waits.
+function M.aWaitStartsAsOneChange(): nil
+    supervised(function(): nil
+        local scope = coroutine.scope()
+        local wake: (function(nil): nil)? = nil
+        local waiting = scope:spawn(function(): nil
+            coroutine.suspend("nupp.io.net read", function(resume: function(nil): nil): function(): nil
+                assert(scheduler.waitProblem():find("changing its waits", 1, true) ~= nil)
+                wake = resume
+
+                return function(): nil
+                end
+            end)
+        end)
+        scope:spawn(function(): nil
+            assert(not operations.changing())
+            assert(scheduler.waitProblem() ~= nil)
+            local resume = assert(wake)
+            resume(nil)
+            assert(not operations.changing())
+        end):await()
+        waiting:await()
+        assert(scheduler.waitProblem() == nil)
+    end)
+end
+
+function M.aWaitThatNeverParksEndsItsChange(): nil
+    supervised(function(): nil
+        coroutine.suspend("at once", function(resume: function(nil): nil): nil
+            resume(nil)
+        end)
+        assert(not operations.changing())
+        local raised = pcall(function(): nil
+            coroutine.suspend("raises", function(_: function(nil): nil): nil
+                error("no luck", 0)
+            end)
+        end)
+        assert(not raised and not operations.changing())
+        local answered = pcall(function(): nil
+            coroutine.suspend("forgets", function(_: function(nil): nil): nil
+            end)
+        end)
+        assert(not answered and not operations.changing())
+    end)
+end
+
+-- A handler of a host's own may run anything before it parks, and need not set a waker.
+function M.aHostsHandlerParksOutsideTheChange(): nil
+    supervised(function(): nil
+        local seen: {boolean} = {}
+        local wake: (function(nil): nil)? = nil
+        local handling: any = suspensionHost.install({
+            park = function(_: any, _: any, _: any): nil
+                seen[#seen + 1] = operations.changing()
+                assert(wake)(nil)
+            end,
+            canpark = function(_: any): boolean
+                return true
+            end,
+            shutdown = function(_: any): nil
+            end
+        })
+        local ok, problem = pcall(function(): nil
+            coroutine.suspend("a host's wait", function(resume: function(nil): nil): function(): nil
+                wake = resume
+
+                return function(): nil
+                end
+            end)
+        end)
+        handling:close()
+        assert(ok, tostring(problem))
+        test.eq(#seen, 1)
+        assert(not seen[1] and not operations.changing())
+    end)
+end
+
+function M.aScopeBodysWaitIsInACapturesWay(): nil
+    supervised(function(): nil
+        local found: {any} = {}
+        coroutine.run(function(borrows _): nil
+            coroutine.suspend("a body's wait", function(resume: function(nil): nil, context: any): function(): nil
+                local polled = false
+                context:source("snapshotdraintest", 50, function(): integer
+                    if polled then
+                        return 0
+                    end
+                    polled = true
+                    found = {scheduler.waitProblem(), operations.changing()}
+                    resume(nil)
+
+                    return 1
+                end)
+
+                return function(): nil
+                end
+            end)
+        end)
+        test.eq(found[1], "a task waits on a suspension source")
+        test.eq(found[2], false)
+        assert(scheduler.waitProblem() == nil)
+    end)
+end
+
+function M.aRestoredGameSavedAgainKeepsItsInterruptedWaits(): nil
+    supervised(function(): nil
+        local scope = coroutine.scope()
+        local waiting = scope:spawn(function(): string
+            local _, problem = pcall(function(): nil
+                coroutine.suspend("nupp.io.net read", function(_: function(nil): nil): function(): nil
+                    return function(): nil
+                    end
+                end)
+            end)
+
+            return tostring(problem)
+        end)
+        scope:spawn(function(): nil
+            local saved = scheduler.captureDrained()
+            test.eq(#saved.parked, 1)
+            local entry = saved.parked[1]
+            scheduler.adoptDrained(saved)
+            -- A restored game's own list is empty, so only what it still has to fail
+            -- names the wait.
+            test.eq(scheduler.captureDrained().parked[1], entry)
+        end):await()
+        test.eq(waiting:await(), "nupp: nupp.io.net read was interrupted by restore")
+    end)
+end
+
+-- A game stopped as its first ready task joins the queue has the task there and counts
+-- none yet.
+function M.aQueueIsRestoredBeforeItsFirstTaskIsCounted(): nil
+    supervised(function(): nil
+        test.eq(taskqueue.ready(), 0)
+        local record: any = {queued = true}
+        scheduler.adopt({}, {first = record, last = nil, count = 0}, nil)
+        local first = taskqueue.captureQueue().first
+        taskqueue.adoptQueue({count = 0})
+        assert(first == record)
     end)
 end
 
