@@ -80,6 +80,8 @@ local function sequence(seed: integer): function(integer): integer
     end
 end
 
+-- The row changed is far from the list itself. The first ones share its card, and a
+-- marked card has everything on it written again, all of the list with it.
 function M.whatDidNotChangeIsNotWrittenAgain(): nil
     local rows: {any} = {}
     for index = 1, 2000 do
@@ -88,7 +90,7 @@ function M.whatDidNotChangeIsNotWrittenAgain(): nil
     local thread = suspended({
         rows = rows,
         step = function(held: any): nil
-            held.rows[7][1] = held.rows[7][1] + 1
+            held.rows[1007][1] = held.rows[1007][1] + 1
         end
     })
     recording(thread, function(recorder: any, chain: any): nil
