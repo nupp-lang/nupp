@@ -232,7 +232,9 @@ the entry's dispatch table, for `ENTER`, `CALLT` and jumps. The interpreter's ow
 pays nothing for it.
 
 A function's calls and backward jumps are counted, and it is stitched on its
-eighth call, on its 32nd backward jump, or by a mix of both. A program that
+4096th call, on its 16384th backward jump, or by a mix of both. Stitching one
+takes as long as thousands of its calls, because the stitcher runs in the
+interpreter, so a lower count makes a short program slower. A program that
 installs the stitcher can ask for another number of calls, and the tests ask
 for one. The `ENTER` that makes a function hot calls the stitcher and then runs
 the code it made. `CALLT` enters a function past its `ENTER`, so its handler

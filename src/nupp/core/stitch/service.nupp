@@ -13,6 +13,7 @@ each worker's (nupp.runtime.workerentry).
 ]]
 module nupp.core.stitch.service
 
+const codebytes = require("nupp.core.stitch.codebytes")
 const patch = require("nupp.core.stitch.patch")
 const perf = require("nupp.core.stitch.perf")
 const program = require("nupp.core.stitch.program")
@@ -35,8 +36,6 @@ const PROTECT = 1
 const FREE = 3
 const LOAD = 7
 const STORE64 = 9
-const CALL = 10
-const ADD = 12
 
 const MACHINES: {[string]: string} = {aarch64 = "arm64", x86_64 = "x64"}
 
@@ -55,8 +54,9 @@ const REGION_BYTES: integer = 1048576
 const REGION_HEADER_BYTES: integer = 16
 
 -- The calls after which a function is stitched, unless `start` is given another
--- number. Most of a program's functions run less often than this.
-const CALLS: integer = 8
+-- number. Stitching one takes milliseconds, since the stitcher is interpreted, so it
+-- pays only for a function that runs thousands of times.
+const CALLS: integer = 4096
 
 -- What `calls.request` answers for each of these.
 const CODE: integer = 0
@@ -116,17 +116,10 @@ local function map(bytes: integer): integer
     return at
 end
 
--- Stores `text` in the pages mapped at `at`, in whole words.
-local function store(at: integer, text: string): nil
-    local padded = text .. ("\0"):rep(-#text % WORD_BYTES)
-    for offset = 0, #padded - 1, WORD_BYTES do
-        local word: integer = 0
-        for place = WORD_BYTES, 1, -1 do
-            word = word << 8 | (padded:byte(offset + place) as integer)
-        end
-        if nupp_core_code(STORE64, at + offset, word) ~= 1 then
-            error("the bridge refused a store", 0)
-        end
+-- Stores `word` at `at` in mapped pages.
+local function store(at: integer, word: integer): nil
+    if nupp_core_code(STORE64, at, word) ~= 1 then
+        error("the bridge refused a store", 0)
     end
 end
 
@@ -134,10 +127,7 @@ end
 local function resolve(name: string): integer
     local found = addresses[name]
     if found == nil then
-        local at = map(#name)
-        store(at, name)
-        found = nupp_core_code(CALL, at, #name) as integer
-        nupp_core_code(FREE, at, #name)
+        found = codebytes.address(name)
         if found == 0 then
             error("the runtime has no " .. name, 0)
         end
@@ -158,7 +148,8 @@ local function room(bytes: integer): integer
         regionBytes = size
         taken = REGION_HEADER_BYTES
         untold = at
-        store(at, patch.bytes(size, WORD_BYTES) .. patch.bytes(newest, WORD_BYTES))
+        store(at, size)
+        store(at + WORD_BYTES, newest)
         if nupp_core_code(PROTECT, at, size) ~= 1 then
             error("the bridge sealed no pages", 0)
         end
@@ -168,19 +159,10 @@ local function room(bytes: integer): integer
     return region + taken
 end
 
--- Copies `text`, in whole words, to `at` in sealed pages.
+-- Copies `text` to `at` in sealed pages.
 local function add(at: integer, text: string): nil
-    local staged = patch.bytes(at, WORD_BYTES) .. text
-    local pages = map(#staged)
-    local ok, problem = pcall(function(): nil
-        store(pages, staged)
-        if nupp_core_code(ADD, pages, #staged) ~= 1 then
-            error("the bridge added no code", 0)
-        end
-    end)
-    nupp_core_code(FREE, pages, #staged)
-    if not ok then
-        error(problem, 0)
+    if not codebytes.add(patch.bytes(at, WORD_BYTES) .. text) then
+        error("the bridge added no code", 0)
     end
 end
 

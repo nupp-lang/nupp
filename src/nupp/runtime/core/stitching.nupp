@@ -10,7 +10,7 @@ jumps that close loops.
 The interpreter's own handlers stay as they are, so a program without the
 stitcher, or without NUPP_CORE_JIT=1, runs nothing of this.
 
-A function is hot after a few calls or some more back edges, counted together,
+A function is hot after thousands of calls or some more back edges, counted together,
 and the call or the back edge that makes it hot has it stitched. Its first
 instruction calls the stitcher as a loop's back edge calls a finalizer
 (guestfinalizers): from the last slot of its frame's window, whose value is
@@ -78,7 +78,8 @@ const STARTED: uint64 = 1ULL
 const FAILED: uint64 = 2ULL
 
 -- What a function's state reaches when it is hot. A back edge adds one to it.
-const THRESHOLD: uint64 = 32ULL
+-- Stitching takes as long as interpreting the function some thousand times.
+const THRESHOLD: uint64 = 16384ULL
 
 -- The most functions that can have code; a function with a higher id is
 -- interpreted.
