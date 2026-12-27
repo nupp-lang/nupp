@@ -92,7 +92,7 @@ end
 -- here if an earlier one never was. Its first word is 0 until every object is in it.
 local function take(h: heap.Heap*): uint64
     @unsafe do
-        local out = (h.tracking as heap.Tracking*).taken
+        local out = (native.pointer(cards.tracked(h)) as heap.Tracking*).taken
         if out.count > 0ULL then
             local first = heap.wordAt(out, 0ULL)
             local words = out.count - 1ULL
@@ -145,7 +145,7 @@ export function call(ctx: voidptr, operation: uint64, text: uint64): uint64
     if operation == (values.TAG_INTEGER | TAKE) then
         return take(h)
     elseif operation == (values.TAG_INTEGER | FREED) then
-        return textOf(h, cards.freed(h))
+        return textOf(h, @unsafe(native.pointer(cards.freed(h)) as heap.Words*))
     elseif operation == (values.TAG_INTEGER | RESTORE) then
         local words = lengthOf(text, WORD_BYTES) // WORD_BYTES - 1ULL
         local at = strings.bytes(strings.header(text))

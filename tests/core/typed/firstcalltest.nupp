@@ -807,15 +807,15 @@ return spin
     local state: any = {asked = false, finalized = false}
     local weak: any = legacy.set({}, {__mode = "v"})
 
-    -- What `weak` holds is made last, so the collection that clears it has found the
-    -- other dead: one that is under way keeps what is made during it.
+    -- The collection that finds the table dead takes it out of `weak` and has its
+    -- finalizer wait, both before any finalizer runs. `drop` runs on a stack of its
+    -- own, as a slot of this one it left the table in would keep it alive.
     local function drop(): nil
-        legacy.set({}, {
+        weak[1] = legacy.set({}, {
             __gc = function(): nil
                 state.finalized = true
             end
         })
-        weak[1] = {}
     end
 
     -- Allocates until a collection has run. A loop would run the finalizer itself.
@@ -830,8 +830,8 @@ return spin
     local function refusing(): any
         if calls.request(5) == spin then
             state.asked = true
-            drop()
-            collect(4000)
+            coroutine.wrap(drop)()
+            collect(400)
             state.due = weak[1] == nil and not state.finalized
         end
 

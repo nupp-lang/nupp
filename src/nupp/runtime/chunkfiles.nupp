@@ -17,18 +17,22 @@ const MAGIC = "nupp-core-chunk"
 const REFUSED = "nupp-core-refused"
 const SUFFIX = ".chunk"
 const TEXT_PREFIX = "text-"
--- FNV-1a's 64-bit offset basis and prime.
-const BASIS = 0xcbf29ce484222325
-const PRIME = 0x100000001b3
+-- FNV-1a's 64-bit offset basis, its high and low words. Its prime is 2^40 + 435.
+const BASIS_HIGH, BASIS_LOW = 0xcbf29ce4, 0x84222325
+const WORD_MASK = 0xffffffff
 
 --- The 64-bit FNV-1a digest of `text`, in hexadecimal.
 export function digest(text: string): string
-    local hash = BASIS
+    -- In words, as an integer's product traps where a digest's wraps.
+    local high, low = BASIS_HIGH, BASIS_LOW
     for at = 1, #text do
-        hash = (hash ~ text:byte(at)) * PRIME
+        local mixed = low ~ text:byte(at)
+        local product = mixed * 435
+        low = product & WORD_MASK
+        high = (high * 435 + mixed * 256 + (product >> 32)) & WORD_MASK
     end
 
-    return string.format("%016x", hash)
+    return string.format("%08x%08x", high, low)
 end
 
 --- Source text `text` as Lua compiles a file of it: a first line that starts

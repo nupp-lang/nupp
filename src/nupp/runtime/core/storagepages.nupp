@@ -191,7 +191,7 @@ export function expose(h: heap.Heap*, o: heap.Header*): nil
             return
         end
         if cards.on(h) then
-            local seen = (h.tracking as heap.Tracking*).exposed
+            local seen = (native.pointer(cards.tracked(h)) as heap.Tracking*).exposed
             heap.wordsPush(seen, native.address(o as voidptr))
             heap.wordsPush(seen, heap.identityOf(h, o))
         end
@@ -212,7 +212,7 @@ end
 --- Lists every storage C was given an address in before marking was on.
 export function listExposed(h: heap.Heap*): nil
     @unsafe do
-        local seen = (h.tracking as heap.Tracking*).exposed
+        local seen = (native.pointer(cards.tracked(h)) as heap.Tracking*).exposed
         seen.count = 0ULL
         local i: uint64 = 0ULL
         while i < h.chunks.count do
@@ -233,7 +233,7 @@ end
 --- about to take the cards has it, and forgets the freed ones.
 export function markExposed(h: heap.Heap*): nil
     @unsafe do
-        local seen = (h.tracking as heap.Tracking*).exposed
+        local seen = (native.pointer(cards.tracked(h)) as heap.Tracking*).exposed
         local kept: uint64 = 0ULL
         local i: uint64 = 0ULL
         while i < seen.count do
