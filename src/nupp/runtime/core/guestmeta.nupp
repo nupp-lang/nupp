@@ -51,6 +51,10 @@ export const META_MODE: uint64 = 20ULL
 -- "__nuppfield", a table of each typed field's kind by name, and at 0 the
 -- function that raises when a store would break one.
 export const META_FIELDS: uint64 = 21ULL
+
+-- "__nuppdecl", what a record's declaration is known by: the same table on the copy
+-- of a record type that a restored snapshot brings back.
+export const META_DECLARATION: uint64 = 30ULL
 export const META_CONTAINS: uint64 = 22ULL
 export const META_SET_OPERATION: uint64 = 23ULL
 
@@ -122,6 +126,9 @@ local function makeMetaKey(ctx: voidptr, which: uint64): uint64
             refused = librarytexts.append(h, builder, librarytexts.TEXT_FIELD_GC)
         elseif which == META_MODE then
             refused = librarytexts.append(h, builder, librarytexts.TEXT_FIELD_MODE)
+        elseif which == META_DECLARATION then
+            refused = strings.appendWord(h, builder, 0x65647070756e5f5fULL, 8ULL)
+                | strings.appendWord(h, builder, 0x6c63ULL, 2ULL)
         elseif which == META_FIELDS then
             refused = strings.appendWord(h, builder, 0x69667070756e5f5fULL, 8ULL)
                 | strings.appendWord(h, builder, 0x646c65ULL, 3ULL)
@@ -667,10 +674,21 @@ end
 
 -- A checked record test uses actual construction identity, past __metatable
 -- protection and without invoking a user equality metamethod.
-export function recordIs(value: uint64, class: uint64): uint64
-    local t = tableOf(value)
-    if t ~= 0ULL and tableOf(class) ~= 0ULL and tables.meta(t) == class then
+export function recordIs(ctx: voidptr, value: uint64, class: uint64): uint64
+    local t, wanted = tableOf(value), tableOf(class)
+    if t == 0ULL or wanted == 0ULL then
+        return values.FALSE
+    end
+    local meta = tables.meta(t)
+    if meta == class then
         return values.TRUE
+    end
+    local own = tableOf(meta)
+    if own ~= 0ULL then
+        local declared = tables.get(own, metaKey(ctx, META_DECLARATION))
+        if declared ~= values.NIL and declared == tables.get(wanted, metaKey(ctx, META_DECLARATION)) then
+            return values.TRUE
+        end
     end
 
     return values.FALSE

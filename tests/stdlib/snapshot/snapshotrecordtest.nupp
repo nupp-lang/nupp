@@ -163,6 +163,31 @@ function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
     assert(resumed and answer == 30, "so does a stopped coroutine's")
 end
 
+-- A closure holds the record types it names, which a save copies, while a restored
+-- record is of the running program's own type: they are one declaration all the same.
+function M.aRestoredRecordIsOfTheTypeItsCodeNames(): nil
+    local track = Track(voice = Voice(name = "alto"), loop = nil, gain = 1, cache = "", bus = nil)
+    local saved: any = {
+        track = track,
+        isVoice = function(value: any): boolean
+            return value is Voice
+        end,
+        make = function(name: string): any
+            return Voice(name = name)
+        end
+    }
+    for _ = 1, 2 do
+        saved = snapshot.load(snapshot.save(saved))
+        local made = saved.make("bass")
+        assert(saved.isVoice(saved.track.voice) and saved.isVoice(made), "restored code knows both")
+        assert(saved.track.voice is Voice and made is Voice, "and so does the program that restored it")
+        assert(not saved.isVoice(saved.track), "another type stays another")
+        -- A field of the record's type takes one the restored code made, and saves.
+        saved.track.voice = made
+    end
+    assert(saved.track.voice:label() == "voice bass")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))

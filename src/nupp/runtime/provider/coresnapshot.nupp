@@ -442,7 +442,9 @@ local function recordCodec(
             if not (deferred and slot == nil and policy ~= nil and policy.transient[field] and policy.afterLoad ~= nil)
                 and tag ~= "any"
             then
-                local matches = target ~= nil and type(slot) == "table" and metatable.get(slot) == target
+                local matches = target ~= nil
+                    and type(slot) == "table"
+                    and reflection.sameDeclaration(metatable.get(slot), target)
                     or target == nil and type(slot) == primitive[tag]
                 assert(matches, "snapshot: invalid typed field " .. shapes[owner].name .. "." .. field)
             end
@@ -1050,7 +1052,14 @@ local function prepareGraph(
         end,
         tableMetatable = tableMetatable,
         sets = setBindings,
-        prepareTables = prepareTables,
+        prepareTables = function(root: any, objects: {[integer]: any}): nil
+            if prepareTables ~= nil then
+                prepareTables(root, objects)
+            end
+            if carried == nil then
+                reflection.adoptDeclarations(objects)
+            end
+        end,
         bindResource = checkpoint and bindCheckpointResource or executable and bindEnvironment or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,

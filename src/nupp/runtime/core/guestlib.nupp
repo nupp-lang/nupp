@@ -593,7 +593,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == librarycalls.SETMETATABLE then
         return guestmeta.setMetatable(ctx, a, b)
     elseif id == librarycalls.RECORD_IS then
-        return guestmeta.recordIs(a, b)
+        return guestmeta.recordIs(ctx, a, b)
     elseif id == librarycalls.GETMETATABLE then
         return guestmeta.getMetatable(ctx, a)
     elseif id == librarycalls.RAWGET then
