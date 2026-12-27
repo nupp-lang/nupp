@@ -19,6 +19,7 @@ local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
 local passes: any = loader("nupp.core.optimize.passes")
+local safepoints: any = loader("nupp.core.optimize.safepoints")
 local staged: any = loader("nupp.core.optimize.builder")
 
 local M = {}
@@ -35,6 +36,7 @@ const HELD = {
     "JMP",
     "MOV.V",
     "CALLF",
+    "CALLT",
     "PANIC",
     "LOADF.F64",
     "STOREF.F64.FRAME"
@@ -276,6 +278,21 @@ function M.aGuessBecomesAGuardThatHoldsItsFrame(): nil
     passes.run(g)
     flatverify.verify(g)
     test.eq(g.operations[guard], "Guard", "no pass removes a guard")
+end
+
+-- A typed call reads its callee once and has it again where it is refused, past the
+-- call that makes the frame, which may collect.
+function M.aTypedCallKeepsItsCalleeInItsSlot(): nil
+    local g = build({{"ENTER", 1, 0, 0, 0, 0}, {"CALLT", 0, 0, 0, 0, 0}, {"PANIC", 0}}).graph
+    passes.run(g)
+    flatverify.verify(g)
+    local held: string? = nil
+    for id, slots in pairs(safepoints.find(g)) do
+        if flat.argument(g, id, 1).name == "prepareTyped" then
+            held = table.concat(slots as {integer}, " ")
+        end
+    end
+    test.eq(held, "0")
 end
 
 -- What an instruction does before its guard would be done twice.

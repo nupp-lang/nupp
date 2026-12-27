@@ -48,6 +48,7 @@ const EFFECTS: {
     ["nupp.runtime.core.guestscope.integer"] = "safepoint",
     ["nupp.runtime.core.guestops.pooledString"] = "safepoint",
     ["nupp.runtime.core.guestindex.direct"] = "write",
+    ["nupp.runtime.core.guestops.checkpoint"] = "write",
     ["nupp.runtime.core.guestops.state"] = "read",
     ["nupp.runtime.core.frameaccess.active"] = "read",
     ["nupp.runtime.core.frameaccess.values"] = "read",
