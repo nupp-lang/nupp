@@ -75,7 +75,7 @@ export record Pump
     --- `driver`, when given, runs once before the park: it is how a provider
     --- with no task of its own supplies the passes it owes, and it calls
     --- [](Pump.pass) as it does.
-    function wait(self, driver: (function(): nil)?): nil
+    function wait(self, borrows driver: (function(): nil)?): nil
         if not self.ready and driver ~= nil then
             driver()
         end
@@ -93,7 +93,7 @@ export record Pump
 
     --- The next frame's delta, or nil once `window` has closed. Called by
     --- `Window:nextFrame`, whose caller finished the previous frame.
-    function next(self, borrows window: {closed: boolean}, driver: (function(): nil)?): number?
+    function next(self, borrows window: {closed: boolean}, borrows driver: (function(): nil)?): number?
         self.inFrame = false
         if window.closed then
             return nil
