@@ -459,6 +459,57 @@ end
     testAssert.eq(inc.bodies.counts[MAIN].body, 2, "the edited function and the one that registers")
 end
 
+-- A name a function declares for itself, as a local, a field or an argument, is not the
+-- file's, whatever the file calls by the same name. `raised` writes a variable of the
+-- file, so it is walked every time.
+function M.aFunctionsOwnNamesAreNotTheFiles(): nil
+    local source = [[
+local record Counter
+    total: integer
+end
+
+local function total(): integer
+    return 2
+end
+
+local function made(value: integer): Counter
+    local total: integer, other: integer = value, 1
+    local counter: Counter = Counter(total = total + other)
+    local shape = {total = total}
+
+    return shape.total > 0 and counter or Counter(total = 0)
+end
+
+local limit: integer = 1
+
+local function raised(value: integer): integer
+    limit = value
+
+    return value
+end
+
+local function limited(): integer
+    return limit
+end
+
+export function all(): integer
+    return total() + made(1).total + raised(1) + limited()
+end
+]]
+    for _, edit in ipairs({
+        {"= value, 1", "= value, 2", 2},
+        {"limit = value\n", "limit = value\n    limit = value\n", 2}
+    }) do
+        local files = {[MAIN] = source}
+        local inc = session(files, true)
+        testAssert.eq(said(inc.checkFile(MAIN)), "", "the project checks")
+        files[MAIN] = replaced(source, edit[1] as string, edit[2] as string)
+        inc.changeDocument(MAIN, files[MAIN])
+        testAssert.eq(said(inc.checkFile(MAIN)), said(session(files, false).checkFile(MAIN)))
+        testAssert.eq(inc.bodies.counts[MAIN].body, edit[3], "functions walked after " .. (edit[2] as string))
+    end
+end
+
 -- What callers learn from the body of a function written outside its type: what it
 -- borrows and changes, whether it allocates, and what of the file it writes.
 function M.aMembersBodyReachesItsCallers(): nil
