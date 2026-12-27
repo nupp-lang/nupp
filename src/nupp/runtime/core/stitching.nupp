@@ -64,6 +64,7 @@ const guestvalues = require("nupp.runtime.core.guestvalues")
 const ints = require("nupp.runtime.core.coreintegers")
 const layouts = require("nupp.runtime.core.librarylayouts")
 const reload = require("nupp.runtime.core.guestreload")
+const stitchindex = require("nupp.runtime.core.stitchindex")
 const threads = require("nupp.runtime.core.threads")
 
 --- What the functions for each site answer besides the address of code to run:
@@ -789,7 +790,23 @@ end
 -- its own functions reach. Nothing makes this call: no operation is 0 here.
 local function reached(ctx: voidptr): uint64
     local nowhere = native.pointer(0ULL)
-    if current(ctx, nowhere) or returns(0ULL) then
+    local shared = stitchindex.getkey(
+        ctx,
+        nowhere,
+        nowhere,
+        nowhere
+    ) + stitchindex.setkey(
+        ctx,
+        nowhere,
+        nowhere,
+        nowhere
+    ) + stitchindex.getidx(
+        ctx,
+        nowhere,
+        nowhere,
+        nowhere
+    ) + stitchindex.setidx(ctx, nowhere, nowhere, nowhere) + stitchindex.eq(ctx, nowhere, nowhere, nowhere)
+    if shared == stitchindex.DONE or current(ctx, nowhere) or returns(0ULL) then
         return within(ctx, nowhere, nowhere)
     end
 

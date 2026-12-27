@@ -164,6 +164,21 @@
         CALL(const struct stitchedmove *, nuppstitchstep, "nupp.stitch.step", \
              (void *ctx, void *at, void *pc), \
              (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchgetkey, "nupp.stitch.getkey", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchsetkey, "nupp.stitch.setkey", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchgetidx, "nupp.stitch.getidx", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchsetidx, "nupp.stitch.setidx", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitcheq, "nupp.stitch.eq", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
         CALL(const struct stitchedmove *, nuppstitchonward, "nupp.stitch.onward", \
              (void *ctx, void *at, void *pc, const void *from), \
              (ctx, at, pc, from)) \

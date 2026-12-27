@@ -245,6 +245,16 @@ const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
 
 ABSENT(const struct stitchedmove *, nuppstitchstep,
        (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitchgetkey,
+       (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitchsetkey,
+       (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitchgetidx,
+       (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitchsetidx,
+       (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitcheq,
+       (void *ctx, void *at, void *pc))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))
 ABSENT(uint64_t, step_foreignCall,
        (void *ctx, uint64_t descriptor, uint64_t pack, void *scope))

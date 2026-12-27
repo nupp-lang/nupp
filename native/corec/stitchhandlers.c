@@ -15,6 +15,7 @@
 #include "guestscope.h"
 #include "servicescope.h"
 #include "stitching.h"
+#include "stitchindex.h"
 
 enum {
   DISPLACEMENT_OFFSET = 4,
@@ -260,6 +261,39 @@ const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
 
   return onward(answer, ctx, &next);
 }
+
+/* Goes on once `status`, from one of stitchindex's functions, says that the
+ * instruction at `pc` in `at` failed or called a metamethod. */
+static __attribute__((noinline)) const struct stitchedmove *
+elsewhere (uint64_t status, void *ctx, void *at, void *pc) {
+  struct stitchedexit next = within(at, pc);
+
+  depart(pc);
+
+  return onward(status == STITCHINDEX_CALLED ? STITCHING_STARTED
+                                             : STITCHING_FAILED,
+                ctx, &next);
+}
+
+#define SHARED(name)                                                           \
+  NUPP_STITCH_SHARED(name) {                                                   \
+    servicescope_ServiceScope *scope =                                         \
+        native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);                        \
+    void *regs = (void *)(uintptr_t)((const frames_Frame *)at)->values;        \
+    uint64_t status = stitchindex_##name(ctx, at, pc, regs, scope);            \
+                                                                               \
+    if (scope->error) {                                                        \
+      status = STITCHINDEX_FAILED;                                             \
+    }                                                                          \
+                                                                               \
+    return status == STITCHINDEX_DONE ? NULL : elsewhere(status, ctx, at, pc); \
+  }
+
+SHARED(getkey)
+SHARED(setkey)
+SHARED(getidx)
+SHARED(setidx)
+SHARED(eq)
 
 /* Runs the stitched code at `code` from the instruction at `next`, and leaves
  * in `next` where it left. */

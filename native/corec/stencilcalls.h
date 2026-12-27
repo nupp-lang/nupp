@@ -77,6 +77,17 @@ uint64_t nuppstitchhandler (uint64_t site);
  */
 const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc);
 
+/** @brief One opcode's function of nupp.runtime.core.stitchindex for stitched
+ * code, which answers as `nuppstitchstep` does. */
+#define NUPP_STITCH_SHARED(name)                                               \
+  const struct stitchedmove *nuppstitch##name(void *ctx, void *at, void *pc)
+
+NUPP_STITCH_SHARED(getkey);
+NUPP_STITCH_SHARED(setkey);
+NUPP_STITCH_SHARED(getidx);
+NUPP_STITCH_SHARED(setidx);
+NUPP_STITCH_SHARED(eq);
+
 /**
  * @brief Finds where stitched code goes on once an instruction of its own went
  * to another frame.

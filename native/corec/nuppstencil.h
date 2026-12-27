@@ -36,6 +36,11 @@ NUPP_HANDLER uint64_t NUPP_HOLE_EXIT(NUPP_STENCIL_PARAMS);
   extern const void *name(void *ctx, void *frame, void *pc) __asm__(symbol)
 
 NUPP_STENCIL_DOES(nuppstitchstep, "nupp.stitch.step");
+NUPP_STENCIL_DOES(nuppstitchgetkey, "nupp.stitch.getkey");
+NUPP_STENCIL_DOES(nuppstitchsetkey, "nupp.stitch.setkey");
+NUPP_STENCIL_DOES(nuppstitchgetidx, "nupp.stitch.getidx");
+NUPP_STENCIL_DOES(nuppstitchsetidx, "nupp.stitch.setidx");
+NUPP_STENCIL_DOES(nuppstitcheq, "nupp.stitch.eq");
 
 /* Where the code goes on once the stencil of `from` went to `pc` in another
    frame. */

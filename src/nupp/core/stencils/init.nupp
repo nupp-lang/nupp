@@ -129,10 +129,22 @@ local function leave(): Source
     )
 end
 
--- Has the runtime do this instruction (nuppstitchstep), then goes on after it, or
+-- The opcodes stitched code calls one copy of, by the function that does each: a copy
+-- in every place would be several hundred bytes.
+const SHARED: {
+    [string]: string
+} = {
+    ["GETKEY.V"] = "nuppstitchgetkey",
+    ["SETKEY.V"] = "nuppstitchsetkey",
+    ["GETIDX.V"] = "nuppstitchgetidx",
+    ["SETIDX.V"] = "nuppstitchsetidx",
+    ["EQ.V"] = "nuppstitcheq"
+}
+
+-- Has the runtime's function `does` do this instruction, then goes on after it, or
 -- in the code or the interpreter where the program is then.
-local function step(): Source
-    return written(variants.STEP, true, "  NUPP_STENCIL_HAVE(nuppstitchstep);\n")
+local function have(opcode: any, does: string): Source
+    return written(opcode, true, "  NUPP_STENCIL_HAVE(" .. does .. ");\n")
 end
 
 --- Every stencil of `from` (`runtime`), in opcode order, each opcode's
@@ -142,8 +154,14 @@ end
 export function sources(from: any): {Source}
     local out: {Source} = {}
     for _, opcode in ipairs(opcodes.LIST) do
-        local graph = handlers.dispatched(from, opcode.constant)
-        for index, variant in ipairs(variants.of(opcode)) do
+        local shared = SHARED[opcode.name as string]
+        local graph: any = nil
+        if shared ~= nil then
+            out[#out + 1] = have(opcode, shared)
+        else
+            graph = handlers.dispatched(from, opcode.constant)
+        end
+        for index, variant in ipairs(graph ~= nil and variants.of(opcode) or {}) do
             out[
                 #out + 1
             ] = {
@@ -154,7 +172,7 @@ export function sources(from: any): {Source}
         end
     end
     out[#out + 1] = leave()
-    out[#out + 1] = step()
+    out[#out + 1] = have(variants.STEP, "nuppstitchstep")
 
     return out
 end
