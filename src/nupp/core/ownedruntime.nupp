@@ -70,7 +70,19 @@ const CONTEXT_FIELDS: {
 -- The answers and sites the handlers that enter stitched code tell apart.
 const STITCHING_CONSTANTS: {
     string
-} = {"INTERPRET", "STARTED", "FAILED", "STEP", "FIRST_INSTRUCTION", "JUMP", "ANY", "CALL", "STORE", "RETURN", "INTERPRETER"}
+} = {
+    "INTERPRET",
+    "STARTED",
+    "FAILED",
+    "STEP",
+    "FIRST_INSTRUCTION",
+    "JUMP",
+    "ANY",
+    "CALL",
+    "STORE",
+    "RETURN",
+    "INTERPRETER"
+}
 
 -- What else the C that enters stitched code reads: a module, what its constants'
 -- names there begin with, and the constants.
@@ -156,7 +168,7 @@ local function constantIn(source: string, name: string): string
     return (
         assert(
             source:match("\nconst " .. name .. ": uint64 = (%d+ULL)\n")
-                or source:match("\nexport const " .. name .. ": uint64 = (%d+)"),
+            or source:match("\nexport const " .. name .. ": uint64 = (%d+)"),
             "runtime constant is missing: " .. name
         )
     )
