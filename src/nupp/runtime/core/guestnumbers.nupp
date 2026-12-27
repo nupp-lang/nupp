@@ -696,6 +696,9 @@ local function bitsof(value: uint64): uint64
     return ints.floatToBits(value)
 end
 
+const SIGN_BIT: uint64 = 0x8000000000000000ULL
+const ALL_BITS: uint64 = 0xffffffffffffffffULL
+
 -- `x` shifted left by `n` bits, right when `n` is negative; 64 or more
 -- either way shifts every bit out.
 local function shiftleft(x: uint64, n: int64): uint64
@@ -749,6 +752,49 @@ local function exactOperation(op: uint64, a: uint64, b: uint64): uint64
     end
 
     return shiftRightArithmetic(a, b)
+end
+
+-- Whether `op`, addition, subtraction or multiplication by its order, of
+-- int64 bits `a` and `b` gives a result past the width, whose low 64 bits are
+-- `result`.
+local function overflows(op: uint64, a: uint64, b: uint64, result: uint64): boolean
+    if op == 0ULL then
+        return (a ~ result) & (b ~ result) & SIGN_BIT ~= 0ULL
+    elseif op == 1ULL then
+        return (a ~ b) & (a ~ result) & SIGN_BIT ~= 0ULL
+    elseif a == 0ULL then
+        return false
+    elseif a == ALL_BITS then
+        return b == SIGN_BIT
+    end
+
+    return native.index(result) // native.index(a) ~= native.index(b)
+end
+
+-- Edition 2's `+`, `-` and `*` of two int64s, by their order, which raise where
+-- the result leaves the width. A float under a wrong type computes as one.
+export function checkedArithmetic(ctx: voidptr, op: uint64, a: uint64, b: uint64): uint64
+    if ints.isInteger(a) and ints.isInteger(b) then
+        local x, y = ints.bitsOf(a), ints.bitsOf(b)
+        local result = ints.arithmetic(op, x, y)
+        if overflows(op, x, y, result) then
+            texts.faultError(ctx, guestscope.FAULT_OVERFLOW, a, b)
+        end
+
+        return guestscope.integer(ctx, result)
+    end
+    local left, right = guestvalues.floatof(a), guestvalues.floatof(b)
+    if left == values.NIL or right == values.NIL then
+        texts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
+    end
+    local x, y = native.fromBits(left), native.fromBits(right)
+    if op == 0ULL then
+        return guestvalues.floatvalue(native.bits(x + y))
+    elseif op == 1ULL then
+        return guestvalues.floatvalue(native.bits(x - y))
+    end
+
+    return guestvalues.floatvalue(native.bits(x * y))
 end
 
 export function exactIntegerChain(ctx: voidptr, code: uint64, a: uint64, b: uint64, c: uint64): uint64
