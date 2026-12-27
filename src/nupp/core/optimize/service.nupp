@@ -14,6 +14,7 @@ module nupp.core.optimize.service
 const pages = require("nupp.core.stitch.pages")
 const program = require("nupp.core.stitch.program")
 const publish = require("nupp.core.optimize.publish")
+const source = require("nupp.core.optimize.source")
 const calls = require("nupp.runtime.stitchcalls")
 const compile = require("nupp.core.optimize.compile")
 const system = require("nupp.runtime.system")
@@ -28,6 +29,12 @@ const INSTRUCTIONS: integer = 1
 const LOOP: integer = 7
 const PROFILE: integer = 8
 const FUNCTION: integer = 9
+const PARAMETERS: integer = 10
+const RESULTS: integer = 11
+const FRAME: integer = 12
+
+-- What it is asked of another function by: this for each id, from one.
+const OF_FUNCTION: integer = 16
 
 const WORD_BYTES: integer = program.WORD_BYTES
 
@@ -44,6 +51,13 @@ const WAITING_BYTES: integer = 16777216
 
 -- The largest function worth compiling, in instructions.
 const LARGEST: integer = 20000
+
+-- The largest function worth building into its callers, how many of those one may take,
+-- and how deep they are looked for.
+const LARGEST_CALLED: integer = 200
+
+const MOST_CALLED: integer = 32
+const CALLED_DEPTH: integer = 4
 
 -- How many answers are mapped at once.
 const ANSWERS: integer = 512
@@ -70,15 +84,57 @@ local function takeAnswer(): integer
     return answers + (ANSWERS - left) * WORD_BYTES
 end
 
+-- The words of the `count` instructions at address `code`.
+local function wordsAt(code: integer, count: integer): {integer}
+    local words: {integer} = {}
+    for index = 1, count * program.INSTRUCTION_BYTES // WORD_BYTES do
+        words[index] = pages.load(code + (index - 1) * WORD_BYTES)
+    end
+
+    return words
+end
+
+-- What `calls.request` answers of the function `id` names, for `which`.
+local function asked(id: integer, which: integer): any
+    return calls.request((id + 1) * OF_FUNCTION + which)
+end
+
+-- Adds to `called` what the typed calls of `words` run, and what those do, `depth` more
+-- calls deep. Answers how many `called` has, of which it had `held`.
+local function readCalled(called: {[integer]: publish.Called}, held: integer, words: {integer}, depth: integer): integer
+    for _, target in ipairs(source.calledBy(words)) do
+        local count: any = asked(target, INSTRUCTIONS)
+        if held < MOST_CALLED and called[target] == nil and count ~= nil and (count as integer) <= LARGEST_CALLED then
+            local code = asked(target, CODE) as integer
+            local own = wordsAt(code, count as integer)
+            called[
+                target
+            ] = {
+                body = asked(target, FUNCTION) as integer,
+                code = code,
+                words = own,
+                parameters = asked(target, PARAMETERS) as integer,
+                results = asked(target, RESULTS) as integer,
+                bytes = asked(target, FRAME) as integer
+            }
+            held += 1
+            if depth > 1 then
+                held = readCalled(called, held, own, depth - 1)
+            end
+        end
+    end
+
+    return held
+end
+
 local function readTask(): Task
     local code, count = calls.request(CODE) as integer, calls.request(INSTRUCTIONS) as integer
     if count > LARGEST then
         error(("a function of %d instructions is too large"):format(count), 0)
     end
-    local words: {integer} = {}
-    for index = 1, count * program.INSTRUCTION_BYTES // WORD_BYTES do
-        words[index] = pages.load(code + (index - 1) * WORD_BYTES)
-    end
+    local words = wordsAt(code, count)
+    local called: {[integer]: publish.Called} = {}
+    readCalled(called, 0, words, CALLED_DEPTH)
     local recorded: {integer} = {}
     while true do
         local word = calls.profiled(nil, #recorded)
@@ -95,7 +151,8 @@ local function readTask(): Task
             words = words,
             loop = calls.request(LOOP) as integer,
             profile = calls.request(PROFILE) as integer,
-            recorded = recorded
+            recorded = recorded,
+            called = called
         },
         answer = takeAnswer()
     }
@@ -164,6 +221,7 @@ export function stop(): Counts
             counts.refused[#counts.refused + 1] = "the worker ended: " .. tostring(outcome.failure)
         else
             counts.made += answered.made as integer
+            counts.inlined += answered.inlined as integer
             counts.seconds += answered.seconds as number
             for _, problem in ipairs(answered.refused as {string}) do
                 counts.refused[#counts.refused + 1] = problem

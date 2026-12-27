@@ -18,6 +18,11 @@ local record stitchcalls
     --- that turned hot, 7 asks for the index of the loop header it is wanted from,
     --- or 0 for its typed entry, 8 for the address of its profile, or 0, and 9 for
     --- its id.
+    ---
+    --- Sixteen times a function's id plus one, added to `which`, asks it of the body
+    --- that function has now in place of the one being stitched: 0, 1 and 8 as above, 9
+    --- for the body's own id, 10 and 11 for the classes of its parameters and results
+    --- (nupp.runtime.core.frames's FunctionInfo), and 12 for the bytes of its frame.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an

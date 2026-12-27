@@ -110,8 +110,9 @@ export type Graph = {
 
 -- The operations tier 2's graph adds. A slot is read and written through the
 -- base of its class's window, `RuntimeCall`'s first operand is its declaration
--- ({module, name, params, result, effect}), and `CodeAddress` is the address
--- of an instruction of the function being compiled.
+-- ({module, name, params, result, effect}), `CodeAddress` is the address of an
+-- instruction of the function being compiled, and `FunctionAddress` of one of the
+-- function a typed call names.
 --
 -- `Guard` goes on where its first operand holds and otherwise has the
 -- interpreter go on at the instruction its second, a FrameState, names. After
@@ -123,6 +124,7 @@ const ADDED: {
     ValueOf = {result = "V", operands = {"i"}, variadic = false, effect = "pure"},
     ValueBits = {result = "I", operands = {"v"}, variadic = false, effect = "pure"},
     CodeAddress = {result = "I", operands = {"#"}, variadic = false, effect = "pure"},
+    FunctionAddress = {result = "I", operands = {"#", "#"}, variadic = false, effect = "pure"},
     SlotLoad = {result = "*", operands = {"i", "#"}, variadic = false, effect = "read"},
     SlotStore = {result = "-", operands = {"i", "a", "#"}, variadic = false, effect = "write"},
     RuntimeCall = {result = "*", operands = {"#"}, variadic = true, effect = "call"},

@@ -20,6 +20,9 @@ export type Task = {
 export type Counts = {
     made: integer,
 
+    --- How many calls were built into what was made.
+    inlined: integer,
+
     --- Each function refused: its name, the rule it broke and what was wrong.
     refused: {string},
 
@@ -29,7 +32,7 @@ export type Counts = {
 
 --- What nothing was made or refused of.
 export function none(): Counts
-    return {made = 0, refused = {}, seconds = 0.0}
+    return {made = 0, inlined = 0, refused = {}, seconds = 0.0}
 end
 
 --- Makes the code `task` asks for with `kit` and answers it, noting in `counts` what
@@ -40,9 +43,10 @@ export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, co
     -- A function is asked for again when its loops or its guesses changed, so what
     -- was refused of it before is tried again.
     compile.forget(refusals, request.id)
-    local ok, answer = pcall(publish.make, refusals, kit, request)
+    local ok, answer, inlined = pcall(publish.make, refusals, kit, request)
     if ok and answer ~= publish.REFUSED then
         counts.made += 1
+        counts.inlined += inlined as integer
     else
         local refused = refusals.functions[request.id]
         counts.refused[#counts.refused + 1] = refused ~= nil

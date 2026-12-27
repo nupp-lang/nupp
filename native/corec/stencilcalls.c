@@ -86,6 +86,9 @@
         CALL(uint64_t, guestops_capture, "nupp.runtime.core.guestops.capture", \
              (void *frame, uint64_t index), \
              (frame, index)) \
+        CALL(uint64_t, guestops_captureOf, "nupp.runtime.core.guestops.captureOf", \
+             (uint64_t closure, uint64_t index), \
+             (closure, index)) \
         CALL(uint64_t, guestops_cellHeader, "nupp.runtime.core.guestops.cellHeader", \
              (uint64_t value), \
              (value)) \
@@ -101,6 +104,9 @@
         CALL(void, guestops_failure, "nupp.runtime.core.guestops.failure", \
              (void *ctx, uint64_t status), \
              (ctx, status)) \
+        CALL(uint64_t, guestops_inlines, "nupp.runtime.core.guestops.inlines", \
+             (void *ctx, uint64_t callee, uint64_t target, uint64_t body, uint64_t count, uint64_t bytes, void *scope), \
+             (ctx, callee, target, body, count, bytes, scope)) \
         CALL(uint64_t, guestops_pooledString, "nupp.runtime.core.guestops.pooledString", \
              (void *ctx, void *frame, uint64_t index, void *scope), \
              (ctx, frame, index, scope)) \

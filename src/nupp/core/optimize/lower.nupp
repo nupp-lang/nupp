@@ -39,6 +39,10 @@ export type Place = {
     --- The address of the function's bytecode.
     code: integer,
 
+    --- The address of the bytecode of the function a typed call names, for one built
+    --- into the graph.
+    codeOf: (function(integer): integer)?,
+
     --- The opcode each instruction was compiled with, which its byte in memory
     --- may no longer hold.
     opcodes: {integer},
@@ -381,6 +385,17 @@ local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: in
     return after
 end
 
+-- The address instruction `id` names of a function built into the read graph.
+local function functionAddress(l: Lowering, at: integer, id: integer): integer
+    local codeOf = l.place.codeOf
+    if codeOf == nil then
+        error("tier 2: nothing says where an inlined function's code is", 0)
+    end
+    local target, byte = flat.argument(l.from, id, 1) as integer, flat.argument(l.from, id, 2) as integer
+
+    return address(l, at, codeOf(target) + byte)
+end
+
 -- Instruction `id` of the read graph at the end of block `at`. Answers the
 -- block after it.
 local function instruction(l: Lowering, at: integer, id: integer, last: {[integer]: integer}): integer
@@ -399,13 +414,16 @@ local function instruction(l: Lowering, at: integer, id: integer, last: {[intege
     local made: integer = switch g.operations[id] do
         case "ValueOf", "ValueBits" -> operand(1)
         case "CodeAddress" -> address(l, at, l.place.code + (flat.argument(g, id, 1) as integer))
+        case "FunctionAddress" -> functionAddress(l, at, id)
         case "NativeLayout" -> word(l, at, l.place.layout(flat.argument(g, id, 1) as string))
         case "SlotLoad" -> do
-            local offset = word(l, at, (flat.argument(g, id, 2) as integer) * WORD)
+            local slot = (flat.argument(g, id, 2) as integer) % staged.SCOPE_SLOTS
+            local offset = word(l, at, slot * WORD)
             yield load(l, at, loweredKind(g.kinds[result]), operand(1), offset, WORD)
         end
         case "SlotStore" -> do
-            store(l, at, operand(1), (flat.argument(g, id, 3) as integer) * WORD, operand(2))
+            local slot = (flat.argument(g, id, 3) as integer) % staged.SCOPE_SLOTS
+            store(l, at, operand(1), slot * WORD, operand(2))
             yield 0
         end
         else -> copied(l, at, id)

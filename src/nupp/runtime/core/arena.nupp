@@ -241,6 +241,15 @@ export function push(segment: voidptr, bytes: uint64, mark: voidptr): uint64
     return 1ULL
 end
 
+--- Whether `push` has room now for `count` reservations of `bytes` in all.
+export function fits(segment: voidptr, count: uint64, bytes: uint64): boolean
+    local limit = native.load64(segment, native.fieldOffset<Segment>("limit"))
+    local cursor = native.load64(segment, native.fieldOffset<Segment>("cursor"))
+    local needed = bytes + count * FRAME_ALIGNMENT
+
+    return cursor <= limit and needed <= limit - cursor
+end
+
 -- The frame stack's release of its top reservation: refused, with nothing
 -- written, unless `mark` is the segment's top and ends at its cursor.
 export function pop(segment: voidptr, mark: voidptr): uint64

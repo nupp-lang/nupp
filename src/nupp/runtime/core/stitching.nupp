@@ -814,6 +814,39 @@ local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint
     return ints.make(guestvalues.guestheap(ctx), address)
 end
 
+-- Where `request` has the function it is asked of.
+const OF_FUNCTION: uint64 = 4ULL
+
+-- What `request` answers of function `id`.
+local function requestOf(ctx: voidptr, id: uint64, which: uint64): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+        return values.NIL
+    end
+    local body = reload.body(c, id)
+    local info = infoOf(c, body)
+    local answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
+    if which == 1ULL then
+        answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+    elseif which == 8ULL then
+        answer = profiles.addressOf(ctx, body)
+    elseif which == 9ULL then
+        answer = body
+    elseif which == 10ULL then
+        answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("parameterClass"))
+    elseif which == 11ULL then
+        answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("resultClass"))
+    elseif which == 12ULL then
+        local plan = native.offset(
+            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
+            native.index(body * native.sizeOf<frames.WindowPlan>())
+        )
+        answer = native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))
+    end
+
+    return ints.make(guestvalues.guestheap(ctx), answer)
+end
+
 -- What the stitcher asks of the function it was called for: `which` is 0 for
 -- the address of its first instruction, 1 for how many it has, 2 and 3 for
 -- its frame's value and integer slots, and 5 for a closure of it. 4 is the
@@ -821,7 +854,15 @@ end
 -- of stitched code, or 0. For a function that turned hot, 7 is the loop header it is
 -- wanted from, or 0, 8 where its profile is, or 0, and 9 its id. Nil when none is
 -- running.
+--
+-- `which` may name a function that one calls: its id plus one, above the low bits
+-- OF_FUNCTION. It is asked of the body that function has now: 0, 1 and 8 as above, 9
+-- the body's own id, 10 and 11 the classes of its parameters and results, and 12 the
+-- bytes of its frame. Nil when there is no such function.
 local function request(ctx: voidptr, which: uint64): uint64
+    if which >> OF_FUNCTION ~= 0ULL then
+        return requestOf(ctx, (which >> OF_FUNCTION) - 1ULL, which & (1ULL << OF_FUNCTION) - 1ULL)
+    end
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local address = field(services, native.fieldOffset<guestscope.Services>("stitchframe"))
     if address == 0ULL then

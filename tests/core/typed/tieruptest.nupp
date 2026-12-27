@@ -5,6 +5,7 @@ local loader: any = require
 local test = require("assert")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local hot = require("tests.helpers.hotreload")
 local legacy: any = loader("tests.helpers.legacymetatables")
 local optimizer: any = loader("nupp.core.optimize.service")
 local stitcher: any = loader("nupp.core.stitch.service")
@@ -380,6 +381,228 @@ return all + work(3000, 2000)
     assert((stops[2] or 0) >= 1000 * 2, ("the loop stopped %d times"):format(stops[2] or 0))
 end
 
+-- As `same`, for a program some of whose calls are built into what calls them.
+local function sameInlined(source: string, inlined: integer): nil
+    local expected = run(source)
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, expected, "tier 2")
+    assert(counts.inlined >= inlined, ("tier 2 inlined %d calls of %d"):format(counts.inlined as integer, inlined))
+end
+
+-- None of these needs a frame, so their values never leave the registers.
+function M.smallFunctionsAreBuiltIntoTheirCallers(): nil
+    sameInlined(
+        [[
+local bias: integer = 3
+local scale: float64 = 0.5
+local function lift(n: integer): integer
+    return n * 3 + bias
+end
+local function both(n: integer, x: float64): (integer, float64)
+    if n % 2 == 0 then
+        return lift(n), x * scale
+    end
+    return n - 1, x + 1.5
+end
+local function round(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + lift(i)
+    end
+    return total
+end
+local function work(n: integer): string
+    local total: integer, other: float64 = 0, 1.0
+    for i = 1, n do
+        local a, b = both(i, other)
+        total = total + a + round(i % 4)
+        other = b
+        if i == n // 2 then
+            bias = 11
+        end
+    end
+    return total .. ("%a"):format(other)
+end
+
+local out: {string} = {}
+for i = 1, 700 do
+    out[i] = work(i % 30)
+end
+return table.concat(out, " ")
+]],
+        3
+    )
+end
+
+-- The function's frame is made on one path and not on the other, and both go on to the
+-- rest of it and back to the caller.
+function M.anInlinedFunctionMakesAFrameWhereItNeedsOne(): nil
+    sameInlined(
+        [[
+local kept: {string} = {}
+local function note(n: integer, before: string): string
+    local text = before
+    if n % 7 == 0 then
+        text = before .. n
+        kept[#kept % 50 + 1] = text
+    end
+    if n % 11 == 0 then
+        text = text .. "!"
+    end
+    return text
+end
+local function pass(n: integer, before: string): string
+    local text = note(n, before)
+    if #text > 40 then
+        return "" .. n
+    end
+    return text
+end
+local function work(n: integer): string
+    local text = "start"
+    for i = 1, n do
+        text = pass(i, text)
+    end
+    return text
+end
+
+local out: {string} = {}
+for i = 1, 900 do
+    out[i % 60 + 1] = work(i % 50)
+    if i % 100 == 0 then
+        collectgarbage()
+    end
+end
+return table.concat(out, " ") .. #kept .. (kept[3] or "")
+]],
+        2
+    )
+end
+
+-- The error names the line in the function that raised it, and the trace has each
+-- function it was called through.
+function M.whatAnInlinedFunctionRaisesIsItsOwn(): nil
+    sameInlined(
+        [[
+local function step(value: integer, by: integer): integer
+    return value + by
+end
+local function twice(value: integer, by: integer): integer
+    local once = step(value, by)
+
+    return step(once, by)
+end
+local function work(value: integer, by: integer): integer
+    local last = twice(value, by)
+
+    return last
+end
+
+local total: integer = 0
+for i = 1, 2000 do
+    total = total + work(i, 2)
+end
+local out: {string} = {tostring(total)}
+for near = 0, 5 do
+    local ok, problem = xpcall(work, debug.traceback, math.maxinteger - near, 2)
+    local text = tostring(problem):gsub("tierup%d+", "tierup")
+    out[#out + 1] = tostring(ok) .. text
+end
+return table.concat(out, "\n")
+]],
+        2
+    )
+end
+
+-- What it calls through a value is called from a frame of its own, which goes on in its
+-- own code when that returns.
+function M.anInlinedFunctionCallsOthers(): nil
+    sameInlined(
+        [[
+local function once(n: integer): integer
+    return n + 1
+end
+local function never(n: integer): integer
+    error("at " .. n)
+end
+local function apply(f: function(integer): integer, n: integer): integer
+    local before = n * 2
+    if n % 5 == 0 then
+        before = before + f(n)
+    end
+    return before + 1
+end
+local function work(f: function(integer): integer, n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + apply(f, i)
+    end
+    return total
+end
+
+local total: integer = 0
+for i = 1, 1500 do
+    total = total + work(once, i % 13)
+end
+return total .. tostring(pcall(work, never, 3)) .. tostring((pcall(work, never, 9)))
+]],
+        1
+    )
+end
+
+-- The function it is built into goes on without being compiled again.
+function M.aReloadReplacesWhatWasInlined(): nil
+    local source = [[
+local function step(n: integer): integer
+    return n + %d
+end
+local function work(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + step(i)
+    end
+    return total
+end
+return {work = work}
+]]
+    allow("1")
+    if not stitcher.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this program stitches nothing")
+        return
+    end
+    if not optimizer.start(true) then
+        stitcher.stop()
+        allow("0")
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    local answers: {integer} = {}
+    executable.useTyped(true)
+    local ok, problem = pcall(function(): nil
+        local value, state = hot.running(source:format(1))
+        for _ = 1, 1000 do
+            answers[1] = value.work(10)
+        end
+        hot.commit(state, source:format(100))
+        answers[2] = value.work(10)
+        for _ = 1, 1000 do
+            answers[3] = value.work(10)
+        end
+    end)
+    executable.useTyped(false)
+    local counts = optimizer.stop()
+    stitcher.stop()
+    assert(ok, problem)
+    test.eq(table.concat(answers, " "), "65 1055 1055")
+    assert(counts.inlined >= 1, "nothing was inlined")
+end
+
 -- The program goes on while a worker compiles, so what it answers can't depend on when
 -- the code arrives.
 function M.aWorkerCompilesWhileTheProgramRuns(): nil
@@ -408,4 +631,4 @@ return all
     assert(counts.made >= 1, "the worker made nothing")
 end
 
-return M
+return hot.guard(M) as {[string]: function(): nil}

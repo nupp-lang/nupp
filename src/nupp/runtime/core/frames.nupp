@@ -1173,6 +1173,16 @@ local function prepared(state: voidptr, child: voidptr): uint64
     return 1ULL
 end
 
+--- Whether `state` has room for `count` more frames of `bytes` in all, one called by
+--- another, without its stack growing.
+export function fits(state: voidptr, count: uint64, bytes: uint64): boolean
+    return native.load64(
+        state,
+        native.fieldOffset<State>("depth")
+    ) + count <= native.load64(state, native.fieldOffset<State>("limit"))
+        and arena.fits(native.loadPointer(state, native.fieldOffset<State>("segment")), count, bytes)
+end
+
 -- Publication is the final store of an initialized child and its root extent.
 -- Caller/child ownership is exclusive across this no-safepoint commit.
 export function publish(state: voidptr, caller: voidptr, child: voidptr, resumePC: uint64): uint64

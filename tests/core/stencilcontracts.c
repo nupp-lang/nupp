@@ -190,9 +190,13 @@ ABSENT(uint64_t, guestops_callValue,
        (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs,
         uint64_t wanted, void *scope))
 ABSENT(uint64_t, guestops_capture, (void *frame, uint64_t index))
+ABSENT(uint64_t, guestops_captureOf, (uint64_t closure, uint64_t index))
 ABSENT(uint64_t, guestops_cellHeader, (uint64_t value))
 ABSENT(void, guestops_checkpoint, (void *ctx, void *frame, void *pc))
 ABSENT(void, guestops_failure, (void *ctx, uint64_t status))
+ABSENT(uint64_t, guestops_inlines,
+       (void *ctx, uint64_t callee, uint64_t target, uint64_t body,
+        uint64_t count, uint64_t bytes, void *scope))
 ABSENT(uint64_t, guestops_pooledString,
        (void *ctx, void *frame, uint64_t index, void *scope))
 ABSENT(uint64_t, guestops_prepareTyped,

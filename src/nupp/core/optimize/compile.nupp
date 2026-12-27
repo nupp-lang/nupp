@@ -17,7 +17,7 @@ const guards = require("nupp.core.optimize.guards")
 const passes = require("nupp.core.optimize.passes")
 const safepoints = require("nupp.core.optimize.safepoints")
 const {type Maps} = require("nupp.core.optimize.safepoints")
-const {type Builders, type Flow, type Instruction, type Result} = require("nupp.core.optimize.construct")
+const {type Builders, type Flow, type Inlined, type Instruction, type Result} = require("nupp.core.optimize.construct")
 
 --- A function that has no code of tier 2: its name, the step that refused it and
 --- what that step raised.
@@ -46,6 +46,10 @@ export type Request = {
 
     --- What to guess at an instruction (nupp.core.optimize.guesses).
     assumed: (function(integer): integer?)?,
+
+    --- What a typed call of a function runs, to build into the graph
+    --- (nupp.core.optimize.construct).
+    callee: (function(integer): Inlined?)?,
 
     --- Leaves out the passes, for a test.
     plain: boolean?,
@@ -76,7 +80,8 @@ export function run(refusals: Refusals, request: Request): any
         local built = construct.build(request.instructions, request.builders, {
             flowOf = request.flowOf,
             start = request.start,
-            assumed = request.assumed
+            assumed = request.assumed,
+            callee = request.callee
         })
         rule = "guards"
         guards.check(built)
