@@ -1,0 +1,64 @@
+--[[
+The top-level declarations of a file, which a kept diagnostic counts from.
+
+A declaration starts at its first token: its first annotation, its `export`, or
+its own keyword. The doc comment above it is not part of it, so rewording one
+moves nothing. A statement that declares no name has no entry, and what is said
+about it counts from the start of the file.
+]]
+module nupp.compiler.syntax.anchors
+
+local cst = require("nupp.compiler.syntax.cst")
+local diagnostic = require("nupp.compiler.diagnostic")
+
+-- The name a declaration gives, as written: `Point`, `Point.scale`, or the first
+-- name of a `local` that makes several.
+local function declaredName(stat: any): string?
+    local node = stat
+    while node and (node.kind == "exportStmt" or node.kind == "pragmaStmt") do
+        node = node.stat
+    end
+    if not node then
+        return nil
+    end
+    local name = node.kind == "localStmt" and node.names and node.names[1] or node.name
+    if type(name) ~= "table" then
+        return nil
+    end
+    local parts: {string} = {}
+
+    local function read(item: any): nil
+        if cst.isToken(item) then
+            parts[#parts + 1] = item.text
+            return
+        end
+        for _, child in ipairs(item) do
+            read(child)
+        end
+    end
+
+    read(name)
+    local text = table.concat(parts)
+
+    return text ~= "" and text or nil
+end
+
+--- The declarations below `root`, in source order.
+export function of(root: any): diagnostic.Anchors
+    local found: {{
+        name: string,
+        start: integer,
+        stop: integer
+    }} = {}
+    for _, block in ipairs(root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            local name = declaredName(stat)
+            local first, last = cst.firstToken(stat), cst.lastToken(stat)
+            if name ~= nil and first ~= nil and last ~= nil and first.offset > 0 then
+                found[#found + 1] = {name = name, start = first.offset, stop = last.offset + #last.text}
+            end
+        end
+    end
+
+    return diagnostic.anchors(found)
+end

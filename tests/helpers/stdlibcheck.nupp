@@ -6,6 +6,7 @@ once and module fixtures resolve.
 module tests.helpers.stdlibcheck
 
 local loader: any = require
+local places: any = loader("helpers.places")
 local testAssert: any = loader("assert")
 local assertions: any = loader("helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -26,10 +27,10 @@ export function diagsOf(src: any, opts: any): (string, any)
     local diags: any = fragment.check(result, "test.nupp", env, opts)
     local out: {string} = {}
     for j, d in ipairs(diags) do
-        out[j] = d.code .. ":" .. d.line
+        out[j] = d.code .. ":" .. places.line(d, src)
     end
 
-    return table.concat(out, " "), diags
+    return table.concat(out, " "), places.seen(diags, src)
 end
 
 --- Fails unless `src` checks clean.
@@ -43,7 +44,7 @@ export function runClean(source: any, name: any): ...any
     local result: any = parser.parse(source, name)
     testAssert.eq(#result.errors, 0, "syntax errors in " .. name)
     local diags: any = fragment.check(result, name, env)
-    testAssert.eq(diags[1] and (diags[1].code .. ": " .. diags[1].msg) or "", "", name .. " checks clean")
+    testAssert.eq(diags[1] and (diags[1].code .. ": " .. diags[1].message) or "", "", name .. " checks clean")
 
     return program.run(result, name)
 end

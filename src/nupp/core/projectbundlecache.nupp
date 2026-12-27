@@ -6,6 +6,7 @@ local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
 local stable = require("nupp.compiler.stable")
 local trace = require("nupp.tools.build.trace")
 local builds = require("nupp.tools.build.testbuild")
+local builtins = require("nupp.compiler.project.builtins")
 
 -- The fingerprints used to select a candidate and explain a miss.
 local type ProgramInputs = {
@@ -163,6 +164,9 @@ export function open(
         -- The closure validator applies the current exclusions even on a hit.
         if name ~= "_without" then
             config[name] = setting
+        elseif builtins.omitsCompiler(setting) then
+            -- A program without the compiler is another program.
+            config[name] = {builtins.COMPILER}
         end
     end
     local inputs: ProgramInputs = {

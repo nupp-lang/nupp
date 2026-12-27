@@ -68,7 +68,7 @@ return {increment = increment, forward = forward}
     snapshot(result.root)
     testAssert(#snapshots > 50, "fixture covers nested syntax")
     for _, diagnostic in ipairs(check.check(result, "test.nupp", sharedEnv, {})) do
-        testAssert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        testAssert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     analysis.run(result)
     local body = result.root.blocks[1]
