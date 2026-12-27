@@ -275,7 +275,8 @@ flags() {
             echo "-isystem $(isal)/include -I$ROOT/native/crc $defines"
             ;;
         tests/fixtures/c-libraries/probe.c)
-            echo "-isystem $(zlib) -isystem $(openssl)/include -isystem $(libcurl)/include" \
+            # CMake builds this with the GNU extensions, which declare setenv.
+            echo "-D_GNU_SOURCE=1 -isystem $(zlib) -isystem $(openssl)/include -isystem $(libcurl)/include" \
                 "'-DNUPP_EXPECT_TARGET=\\\"lint\\\"'" \
                 "'-DNUPP_PROBE_CONFIG=\\\"openssl.cnf\\\"'"
             ;;
