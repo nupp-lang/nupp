@@ -169,8 +169,15 @@ The type arguments are erased from the program, so the checker sends each
 call to an internal function that also takes them, as an encoded interface
 image. The public signatures don't show that argument.
 
-`unit:run` returns only the value. `language-instances` adds cancellation
-and snapshots beside it, so its signature stays as it is.
+`unit:run` returns only the value. Cancellation comes from the task that runs
+it, and snapshots from `nupp.snapshot`, so a unit has no calls for either.
+
+A saved `Unit` holds a digest of its code, its name and its import types. `run`
+finds the code by that digest and raises an error in a program that has not
+compiled the source. A function or a paused coroutine is restored only in the
+process that saved it: the save identifies code by everything the program has
+compiled since it started, in order. Restoring one elsewhere would put
+executable code in the save, which is a decision for the snapshot format.
 
 A unit is the compiled, checked result: a reusable entry with a result
 contract and declared imports. Source text remains a chunk. On success,

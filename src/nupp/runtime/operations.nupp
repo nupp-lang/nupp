@@ -50,6 +50,17 @@ local interruptible = false
 local entries: {Entry} = {}
 local holder: (function(): nil)? = nil
 
+-- Each instance loads this module, so each has a table of its own.
+const here: any = {}
+
+--- What stands for the running instance: a table no other instance has. A checkpoint
+--- names this module's functions rather than copies them, so a restored game's code
+--- gets the table of the instance it now runs in. Library code compares it with the one
+--- it kept beside a native token, which means nothing in another instance.
+export function instance(): any
+    return here
+end
+
 --- Starts keeping the list, or stops.
 export function track(on: boolean): nil
     tracked = on

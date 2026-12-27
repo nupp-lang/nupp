@@ -104,23 +104,25 @@ function M.gotoOutDischargesInstallation(): nil
 end
 
 function M.breakDischargesInstallation(): nil
-    local released = run(
+    local beforeRelease, released = run(
         table.concat(
             {
                 "local released = 0",
+                "local before = 0",
                 "local h = {park = function() end, canpark = function() return true end,",
                 "    shutdown = function() released = released + 1 end}",
                 "while true do",
                 "    do local installation = require(\"coroutine.host\").install(h) ;",
+                "        before = released + 1",
                 "        break",
                 "    end",
                 "end",
-                "return released",
+                "return before, released",
             },
             "\n"
         )
     )
-    assert(released == 1)
+    assert(beforeRelease == 1 and released == 1)
 end
 
 function M.errorDischargesInstallation(): nil

@@ -10,6 +10,7 @@ local loader: any = require
 local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
 local frametables: any = loader("nupp.compiler.vm.frametables")
 local placement: any = loader("nupp.compiler.placement")
+local frameclosures: any = loader("nupp.compiler.vm.frameclosures")
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 
 local M = {}
@@ -428,6 +429,71 @@ function M.aTableMadeInALoopGoesInItsRegion(): nil
     test.eq(plan.regions.count, 1)
     typedrecords.collect(plan)
     test(plan.tables[2][1] == nil, "a function with no register for the region makes it collected")
+end
+
+-- What `use` with value 4, a closure of function 1 over the cell in value 3, leaves in
+-- frame storage: how many closures and cells. Function 1 only writes through the cell,
+-- unless `kept`.
+local function captured(use: any?, term: any?, kept: boolean?): (integer, integer)
+    local ops: {any} = {{"K", 2, 0}, {"NewCell", 3, 2}, {"Closure", 4, 1, 3}}
+    if use ~= nil then
+        ops[#ops + 1] = use
+    end
+    ops[#ops + 1] = {"GetCell", 6, 3}
+    local last = {kind = "return", values = {6}, edges = {}}
+    local g = {nparams = 1, constants = {}, blocks = {block(1, {}, ops, term or last)}}
+    if term ~= nil then
+        g.blocks[2] = block(2, {}, {}, last)
+    end
+    local immediates = {K = 1, LibCall = 1, Closure = 1, GetUpval = 1}
+    local uses = frameclosures.captures(
+        {
+            blocks = {
+                block(1, {}, {{"GetUpval", 1, 0}, {"SetCell", 0, 1, 2}}, {
+                    kind = "return",
+                    values = {},
+                    edges = {}
+                })
+            }
+        },
+        immediates,
+        typedrecords.aliasesOf
+    )
+    if kept then
+        uses.kept[0] = true
+    end
+    local closures: integer, cells: integer = 0, 0
+    for _, site in ipairs(frameclosures.find(g, immediates, false, typedrecords.aliasesOf, {[1] = uses}) as {any}) do
+        if g.blocks[site.block].op[site.at] == "Closure" then
+            closures = closures + 1
+        else
+            cells = cells + 1
+        end
+    end
+
+    return closures, cells
+end
+
+function M.aClosureOnlyItsMakerCallsGoesInFrameStorage(): nil
+    local call = {kind = "invoke", callee = 4, args = {}, params = {}, edges = {{target = 2, args = {}}}}
+    local closures, cells = captured(nil, call)
+    test.eq(closures, 1)
+    test.eq(cells, 1)
+    closures, cells = captured(nil, call, true)
+    test.eq(cells, 0, "a cell the closure hands on")
+    test.eq(closures, 1, "a closure over a collected cell")
+    for what, use in pairs({
+        ["a store in a table"] = {"SetIdx", 0, 1, 2, 4},
+        ["a comparison"] = {"Eq", 5, 4, 1},
+        ["an argument"] = {"LibCall", 5, SETMETATABLE, 1, 4}
+    } as {[string]: {any}}) do
+        closures, cells = captured(use, call)
+        test.eq(closures, 0, what)
+        test.eq(cells, 0, what)
+    end
+    closures, cells = captured({"NewCell", 5, 4}, call)
+    test.eq(closures, 0, "another capture")
+    test.eq(cells, 1, "only the new cell, which nothing else uses")
 end
 
 function M.anOwnedObjectGoesToItsFunctionsCaller(): nil

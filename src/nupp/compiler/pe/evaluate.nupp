@@ -151,20 +151,24 @@ end
 
 -- The kind of number checked type `t` says a value is, with a `?` after it where the
 -- value may be nil too, or nil when it says another thing or more than one. A literal's
--- type is its base's, as `count or 9` is `integer | 9`.
-local function numberKind(t: any): string?
+-- type is its base's, as `count or 9` is `integer | 9`, and a type parameter's is what
+-- `bound` says a version of its generic binds it to, by name.
+local function numberKind(t: any, bound: {[string]: string}?): string?
     if t == nil then
         return nil
     elseif t.tag == "literal" then
-        return type(t.constant) == "number" and numberKind(t.base) or nil
+        return type(t.constant) == "number" and numberKind(t.base, bound) or nil
     elseif t.tag ~= "union" or t.members == nil then
         local kind = typeKind(t)
+        if bound ~= nil and t.tag == "typevar" then
+            kind = bound[t.name]
+        end
         return (kind == "int64" or kind == "float64") and kind or nil
     end
     local found: string? = nil
     for _, member in ipairs(t.members) do
         if member.tag ~= "nil" then
-            local kind = numberKind(member)
+            local kind = numberKind(member, bound)
             if kind == nil or found ~= nil and found ~= kind then
                 return nil
             end
@@ -2202,6 +2206,14 @@ local function tryFold(node: any, f: any, ...: any): any
 end
 
 local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs: any): any
+    if op == "==" or op == "~=" then
+        -- The profile compares a substring in place, so the call that would make it is
+        -- never evaluated: the profile asks for its arguments, once each.
+        local substring = taggedstatements.comparedSubstring(ev.ctx, node)
+        if substring ~= nil then
+            return guestTyped(ev, guest.lower(ev, "binary", node, nil, nil), node.inferredType)
+        end
+    end
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
     if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
@@ -4906,11 +4918,11 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     -- disagree about keeps none.
     local types = ev.types
     local finalIds = builder.finalIds(b)
-    checkedkinds.record(g, function(): {[integer]: string}
+    checkedkinds.record(g, function(bound: {[string]: string}?): {[integer]: string}
         local kinds: {[integer]: string} = {}
         local disputed: {[integer]: boolean} = {}
         for value, t in pairs(types) do
-            local kind = numberKind(t)
+            local kind = numberKind(t, bound)
             if kind ~= nil then
                 for _, id in ipairs(finalIds(value as integer)) do
                     local held = kinds[id]

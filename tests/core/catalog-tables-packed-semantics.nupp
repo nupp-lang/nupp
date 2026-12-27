@@ -2,7 +2,7 @@
 -- `{integer}`, `{float}` and `{boolean}` tables, written by typed code and
 -- through `any`, read by indexing, `#`, `next`, `ipairs` and the table
 -- library. Every observation goes into a log whose checksum is the result,
--- which reference Lua computes from the twin (catalog-tables-packed-semantics.lua).
+-- which reference Lua 5.5 gave for the same program.
 -- Hash keys are counted, not listed, since Lua's order for them is its own.
 local log: {string} = {}
 

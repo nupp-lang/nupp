@@ -2,7 +2,7 @@
 -- guest fixture reads or writes a top-level local of its module, records the
 -- core form does not declare included, and the evaluator builds each one
 -- into the tagged guest graph, reading and writing the module's bindings as
--- values it holds. The core runs the fixture (tests/core/guests/run.lua,
+-- values it holds. The core runs the fixture (tests/core/guests/run.nupp,
 -- case peState), whose result includes state the initializer set after the
 -- reading function was defined.
 local places = require("tests.helpers.places")

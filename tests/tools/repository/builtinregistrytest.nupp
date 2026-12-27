@@ -320,6 +320,7 @@ function M.theScanReportsEachWayOfReachingABuiltin(): nil
         "src/facade/init.nupp:11 binds nuppseeded, which is builtin seeded's",
         "src/importer.nupp:1 reaches seededbuiltin, which is builtin seeded's",
         "src/importer.nupp:2 reaches seededbuiltin, which is builtin seeded's",
+        "src/importer.nupp:5 reaches seededbuiltin, which is builtin seeded's",
     }
     for _, line in ipairs(expected) do
         assert(text:find(line, 1, true), "the scan missed " .. line .. ":\n" .. text)

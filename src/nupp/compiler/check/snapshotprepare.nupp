@@ -273,13 +273,14 @@ end
 --- @param queries the run's effect queries
 --- @param found told each node with a lasting effect and the effect; answering true
 ---     ends the walk
---- @param judged the bodies already known to have none, or to have one
+--- @param entered told each function of this module a body reaches, before it is
+---     walked; answering false leaves it out
 --- @return walks one body, adding each it reaches to the set it is given
 local function walker(
     c: state.Checker,
     queries: any,
     found: function(node: any, effect: string): boolean,
-    judged: {[any]: boolean}
+    entered: function(funcBody: any): boolean
 ): function(funcBody: any, walked: {[any]: boolean}): nil
     local walked: {[any]: boolean} = {}
     local ended = false
@@ -421,14 +422,13 @@ local function walker(
     end
 
     visitBody = function(funcBody: any): nil
-        if walked[funcBody] or judged[funcBody] then
-            return
-        elseif judged[funcBody] == false then
-            report(funcBody, "calls a function with lasting effects")
+        if walked[funcBody] then
             return
         end
         walked[funcBody] = true
-        visit(funcBody, false)
+        if entered(funcBody) then
+            visit(funcBody, false)
+        end
     end
 
     return function(funcBody: any, into: {[any]: boolean}): nil
@@ -472,10 +472,25 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
 
             return false
         end,
-        {}
+        function(funcBody: any): boolean
+            if funcBody.restored then
+                -- What it does is said where it is written, which a restored body is
+                -- not.
+                c.bodies.again(funcBody)
+            end
+
+            return true
+        end
     )
     walk(body, {})
 end
+
+--- What one function does itself: whether that has a lasting effect, and which
+--- functions of this module it calls.
+export type Reach = {
+    lasting: boolean,
+    calls: {any}
+}
 
 --- Notes which functions of this module only read, compute and open files for
 --- reading, as `reopens` on what another module sees of them: a summary has one
@@ -486,29 +501,75 @@ end
 --- @param queries the run's effect queries
 --- @param functions the functions the run's analysis found
 export function publishReopening(c: state.Checker, queries: any, functions: {any}): nil
-    local judged: {[any]: boolean} = {}
-    local lasting = false
+    local reaches: {[any]: Reach} = {}
+    local root: any = nil
+    local found: Reach = {lasting = false, calls = {}}
     local walk = walker(
         c,
         queries,
         function(_: any, _: string): boolean
-            lasting = true
+            found.lasting = true
 
             return true
         end,
-        judged
+        function(funcBody: any): boolean
+            if funcBody ~= root then
+                found.calls[#found.calls + 1] = funcBody
+            end
+
+            return funcBody == root
+        end
     )
+
+    -- What one function does itself, and the functions of this module it calls.
+    local function reachOf(body: any): Reach
+        local known = reaches[body]
+        if known == nil then
+            if body.restored then
+                known = c.bodies.reach(body) as Reach
+            else
+                found, root = {lasting = false, calls = {}}, body
+                walk(body, {})
+                known = found
+            end
+            reaches[body] = known
+        end
+
+        return known
+    end
+
+    local judged: {[any]: boolean} = {}
+
+    local function lasting(body: any, seen: {[any]: boolean}): boolean
+        local known = judged[body]
+        if known ~= nil then
+            return known
+        end
+        seen[body] = true
+        local reach = reachOf(body)
+        if reach.lasting then
+            judged[body] = true
+            return true
+        end
+        for _, called in ipairs(reach.calls) do
+            if not seen[called] and lasting(called, seen) then
+                judged[body] = true
+                return true
+            end
+        end
+
+        return false
+    end
+
     for _, info in ipairs(functions) do
         local body, summary = info.body, info.summary
         if body and summary and (summary.top or summary.external) then
-            local walked: {[any]: boolean} = {}
-            lasting = false
-            walk(body, walked)
-            if lasting then
-                judged[body] = false
+            local seen: {[any]: boolean} = {}
+            if lasting(body, seen) then
+                judged[body] = true
             else
-                for each in pairs(walked) do
-                    judged[each] = true
+                for each in pairs(seen) do
+                    judged[each] = false
                 end
                 info.reopens = true
                 if body.callableEffects then
@@ -516,5 +577,15 @@ export function publishReopening(c: state.Checker, queries: any, functions: {any
                 end
             end
         end
+    end
+    if c.bodies then
+        -- A function no answer here needed is asked about by a later check, whose
+        -- record of it is what this one keeps.
+        for _, info in ipairs(functions) do
+            if info.body and not info.body.restored then
+                reachOf(info.body)
+            end
+        end
+        c.bodies.reached(reaches)
     end
 end

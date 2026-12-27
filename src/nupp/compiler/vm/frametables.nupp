@@ -168,9 +168,9 @@ local function measure(g: any, where: {[integer]: {integer}}, names: {[integer]:
     end
 end
 
--- Whether a check for a landed error may follow operation `at` of `block` with nothing
--- but copies between, which `load` refuses after an instruction that makes a table.
-local function checked(g: any, block: any, at: integer, landed: integer): boolean
+--- Whether a check for a landed error may follow operation `at` of `block` with nothing
+--- but copies between, which `load` refuses after an instruction that makes a table.
+export function checked(g: any, block: any, at: integer, landed: integer): boolean
     local seen: {[integer]: boolean} = {}
     local pending: {{any}} = {{block, at + 1}}
     while #pending > 0 do

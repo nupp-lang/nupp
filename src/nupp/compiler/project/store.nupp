@@ -37,7 +37,12 @@ if not loaded then
 end
 
 local buffer = nativeBuffer
+
+--- The codec for plain data, for a caller that keeps an encoded value in its own entry.
+export const plain: any = buffer
+
 local fs = require("nupp.compiler.fs")
+local stable = require("nupp.compiler.stable")
 
 -- Bumped when an entry's shape changes and old entries would decode into something the
 -- reader no longer understands.
@@ -392,6 +397,95 @@ export function openValue(path: string?, stamp: string): Value
     self = Value(value = initial, set = set, save = save)
 
     return self
+end
+
+--- Named values beside one that describes them all, kept in a file under the same
+--- guards as a single value.
+---
+--- For state of which a run reads a part and changes less: each entry is encoded by
+--- itself, so opening the file decodes none of them, and a save encodes only what
+--- changed and writes nothing when nothing did.
+export record Table
+    --- What describes the entries, or nil when there is nothing valid in the file.
+    head: any
+
+    --- The names of the entries, sorted.
+    names: function(): {string}
+
+    --- The entry called `name`, or nil. Asking twice answers the same value.
+    get: function(name: string): any
+
+    --- Replaces what the file holds with `head` and the entries `keep` names. One that
+    --- `changed` holds is written from there and any other as it was. Answers whether
+    --- the file was written: it is not when it holds the same already.
+    save: function(head: any, keep: {string}, changed: {[string]: any}): boolean
+end
+
+--- Opens the named values at `path`, or none.
+export function openTable(path: string?, stamp: string): Table
+    local texts: {[string]: string} = {}
+    local values: {[string]: any} = {}
+    local head: any = nil
+    if path then
+        local decoded = unseal(path, stamp)
+        if type(decoded) == "table" and type(decoded.entries) == "table" then
+            head = decoded.head
+            for name, text in pairs(decoded.entries) do
+                if type(name) == "string" and type(text) == "string" then
+                    texts[name] = text
+                end
+            end
+        end
+    end
+
+    local function names(): {string}
+        local list: {string} = {}
+        for name in pairs(texts) do
+            list[#list + 1] = name
+        end
+        table.sort(list)
+
+        return list
+    end
+
+    local function get(name: string): any
+        local value = values[name]
+        local text = texts[name]
+        if value == nil and text ~= nil then
+            local ok, decoded = pcall(buffer.decode, text)
+            value = ok and decoded or nil
+            values[name] = value
+        end
+
+        return value
+    end
+
+    local function save(newHead: any, keep: {string}, changed: {[string]: any}): boolean
+        local kept: {[string]: string} = {}
+        local count: integer = 0
+        local moved = stable(head) ~= stable(newHead)
+        for _, name in ipairs(keep) do
+            local value = changed[name]
+            local text: string? = texts[name]
+            -- Two encodings of one value can differ in the order of their fields.
+            if value ~= nil and (text == nil or stable(get(name)) ~= stable(value)) then
+                text = encodeForStore(path or "", value)
+                moved = true
+            end
+            if text ~= nil and kept[name] == nil then
+                kept[name] = text as string
+                count = count + 1
+            end
+        end
+        moved = moved or count ~= #names()
+        if not path or not moved then
+            return false
+        end
+
+        return writeSealed(path as string, stamp, {head = newHead, entries = kept})
+    end
+
+    return Table(head = head, names = names, get = get, save = save)
 end
 
 --- Removes what `path` holds under `stamp`, leaving every other compiler's slot

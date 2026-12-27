@@ -780,7 +780,7 @@ function M.theOwnedBackendsCasesAnswerAsTheySay()
     local root = fs.absolute(paths.root)
     local status, text = shellRun(
         (
-            "cd %s && NUPP_COMPILER_ROOT=%s %s run run.lua"
+            "cd %s && NUPP_COMPILER_ROOT=%s %s run run.nupp"
         ):format(quote(root .. "/tests/core/s0"), quote(root), quote(root .. "/bin/nupp"))
     )
     test.eq(status, 0, text)

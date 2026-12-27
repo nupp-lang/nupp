@@ -1,0 +1,756 @@
+--[[
+Typed versions of generic functions (nupp.compiler.vm.genericversions): which calls run
+one, that calls with the same kinds share it whichever module they are in, and that a
+program answers the same with them as without.
+]]
+local loader: any = require
+local test = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local env: any = loader("nupp.compiler.project.env")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local route: any = loader("nupp.compiler.pe.route")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local writer: any = loader("nupp.compiler.vm.coreartifact")
+local variablerows: any = loader("nupp.compiler.vm.variablerows")
+local genericversions: any = loader("nupp.compiler.vm.genericversions")
+local recordfactory: any = loader("tests.helpers.recordfactory")
+local fixture: any = loader("tests.helpers.projectfixture")
+local {
+    same,
+    run,
+    runtimeRunsTyped,
+    typedChunk,
+    refusedChunk,
+    word,
+    HEADER,
+    RECORD_WORDS
+} = require("tests.helpers.typedchunks")
+
+local M = {}
+
+-- The program of `sources`, by module name, whose modules are `names` in order and
+-- whose entry is the last, derived for the typed interpreter.
+local function derived(names: {string}, sources: {[string]: string}, replaceable: boolean?): any
+    local files: {[string]: string} = {["nupp.lua"] = "return {include = {\"src\"}}\n"}
+    for name, source in pairs(sources) do
+        files["src/" .. name .. ".nupp"] = source
+    end
+    local dir = fixture.tempProject(files)
+    local project = env.new(dir)
+    local modules: {any} = {}
+    for index, name in ipairs(names) do
+        local path = dir .. "/src/" .. name .. ".nupp"
+        local parsed = parser.parse(sources[name], path)
+        test.eq(#parsed.errors, 0, name .. " parses")
+        local diagnostics = check.check(parsed, path, project, {moduleName = name})
+        for _, item in ipairs(diagnostics) do
+            test(item.severity ~= "error", tostring(item))
+        end
+        modules[index] = {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
+    end
+    local catalog = recordfactory.describe(modules, assert(names[#names]))
+    catalog.replaceable = replaceable
+    local code = executable.fromChecked(program.compile(catalog, route.profile()), 8, true, true)
+    executable.validate(code)
+    fixture.remove(dir)
+
+    return code
+end
+
+-- The versions `code` holds, by the name of each.
+local function versionsOf(code: any): ({[string]: any}, integer)
+    local found: {[string]: any} = {}
+    local count: integer = 0
+    for index, fn in ipairs(code.functions) do
+        test.eq(fn.owner, index - 1, "functions are in the order of their ids")
+        if fn.version ~= nil then
+            test.eq(found[fn.version], nil, fn.version .. " is made once")
+            found[fn.version] = fn
+            count += 1
+        end
+    end
+
+    return found, count
+end
+
+-- How many typed calls of function `callee` the functions of `code` make.
+local function callsOf(code: any, callee: any): integer
+    local count: integer = 0
+    for _, fn in ipairs(code.functions) do
+        for _, instruction in ipairs(fn.instructions) do
+            if instruction[1] == "CALLT" and instruction[6] == callee.owner then
+                count += 1
+            end
+        end
+    end
+
+    return count
+end
+
+local function holds(fn: any, opcode: string): boolean
+    for _, instruction in ipairs(fn.instructions) do
+        if instruction[1] == opcode then
+            return true
+        end
+    end
+
+    return false
+end
+
+const TOTAL = [[
+local function total<T is number>(items: {T}, start: T): T
+    local sum = start
+    for _, item in ipairs(items) do
+        sum = sum + item
+    end
+
+    return sum
+end
+]]
+
+function M.eachKindHasOneVersionWithTypedArithmetic(): nil
+    local code = derived({"app"}, {app = TOTAL .. "print(total({1, 2}, 0), total({3}, 1), total({1.5}, 0.5))\n"})
+    local found, count = versionsOf(code)
+    test.eq(count, 2, "one for integers and one for floats")
+    local ints, floats = found["app:total[T=int64]"], found["app:total[T=float64]"]
+    test(ints ~= nil and floats ~= nil, "each is named by its kind")
+    test(holds(ints, "ADD.I64") and not holds(ints, "ADD.F64"), "integers add as integers")
+    -- What `ipairs` counts are integers.
+    test(holds(floats, "ADD.F64"), "floats add as floats")
+    test.eq(callsOf(code, ints), 2, "both integer calls run the one version")
+    test.eq(callsOf(code, floats), 1)
+end
+
+-- A debug build's report finds a version's variables where that version holds them.
+function M.aVersionHasDebugRowsOfItsOwn(): nil
+    local code = variablerows.during(true, function(): any
+        return derived({"app"}, {app = TOTAL .. "print(total({1, 2}, 0), total({1.5}, 0.5))\n"})
+    end)
+    local found = versionsOf(code)
+    for key, kind in pairs({["app:total[T=int64]"] = "integer", ["app:total[T=float64]"] = "float"}) do
+        local debug = found[key].debug
+        test.eq(debug.name, "total", "it is named as its source names it")
+        test(#debug.positions > 0, "its instructions have places")
+        local kinds: {[string]: boolean} = {}
+        for _, variable in ipairs(debug.variables) do
+            for _, range in ipairs(variable.declared.name == "sum" and variable.ranges or {}) do
+                kinds[range.where.kind] = true
+            end
+        end
+        test(kinds[kind], "`sum` is in " .. kind .. " registers")
+        test(not kinds[kind == "float" and "integer" or "float"], "and in no other kind")
+    end
+end
+
+function M.modulesShareAVersion(): nil
+    local code = derived({"sums", "left", "app"}, {
+        sums = "export function total<T is number>(items: {T}, start: T): T\n"
+        .. "    local sum = start\n    for _, item in ipairs(items) do\n        sum = sum + item\n    end\n"
+        .. "    return sum\nend\n",
+        left = "const sums = require(\"sums\")\nexport function run(): integer\n"
+        .. "    return sums.total({1, 2}, 0)\nend\n",
+        app = "const {total} = require(\"sums\")\nconst left = require(\"left\")\n"
+        .. "print(left.run(), total({3, 4}, 0))\n",
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 1, "two modules ask for one version")
+    test.eq(callsOf(code, found["sums:total[T=int64]"]), 2, "and both call it")
+end
+
+function M.aGenericExportedAgainKeepsItsVersion(): nil
+    local code = derived({"sums", "facade", "app"}, {
+        sums = "export function double<T is number>(value: T): number\n    return value + value\nend\n",
+        facade = "const sums = require(\"sums\")\nexport const twice = sums.double\n",
+        app = "const facade = require(\"facade\")\nconst sums = require(\"sums\")\n"
+        .. "for index = 1, 2 do\n    print(facade.twice(index), sums.double(index))\nend\n",
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 1, "either name asks for the one version")
+    test.eq(callsOf(code, found["sums:double[T=int64]"]), 2)
+end
+
+function M.callsThatGainNothingRunTheOrdinaryBody(): nil
+    local _, moving = versionsOf(
+        derived({"app"}, {
+            app = "local function pick<T>(a: T, b: T, first: boolean): T\n"
+            .. "    if first then\n        return a\n    end\n    return b\nend\n"
+            .. "for index = 1, 3 do\n    print(pick(index, 2, true))\nend\n"
+        })
+    )
+    test.eq(moving, 0, "a body that only moves its values")
+    local _, cold = versionsOf(
+        derived({"app"}, {
+            app = TOTAL .. "local function fail(): nil\n    error(tostring(total({1}, 0)))\nend\nprint(fail)\n"
+        })
+    )
+    test.eq(cold, 0, "a call that can only fail")
+    local _, once = versionsOf(
+        derived({"app"}, {
+            app = "local function double<T is number>(value: T): number\n    return value + value\nend\n"
+            .. "print(double(2))\n"
+        })
+    )
+    test.eq(once, 0, "a call that runs once, of a body with no loop")
+    local _, boxed = versionsOf(
+        derived({"app"}, {
+            app = TOTAL .. "local mixed: {number} = {1, 2.5}\nprint(total(mixed, 0))\n"
+        })
+    )
+    test.eq(boxed, 0, "a type argument that is either kind of number")
+end
+
+function M.aReplaceableProgramHasNoVersions(): nil
+    local source = TOTAL .. "print(total({1, 2}, 0))\n"
+    local _, count = versionsOf(derived({"app"}, {app = source}, true))
+    test.eq(count, 0)
+end
+
+function M.aVersionCallsVersions(): nil
+    local code = derived({"app"}, {
+        app = TOTAL
+        .. "local function twice<T is number>(items: {T}, start: T): T\n"
+        .. "    return total(items, total(items, start))\nend\n"
+        .. "for index = 1, 2 do\n    print(twice({index}, 0))\nend\n"
+    })
+    local found = versionsOf(code)
+    test(found["app:twice[T=int64]"] ~= nil, "a generic that passes its values on has one")
+    test.eq(callsOf(code, found["app:total[T=int64]"]), 2, "which calls the version for its own kind")
+end
+
+function M.aGenericHasALimitedNumberOfVersions(): nil
+    local lines = {
+        "local function mix<A is number, B is number, C is number, D is number>(a: A, b: B, c: C, d: D): number",
+        "    local left, right = a + a, b + b",
+        "    local third, last = c + c, d + d",
+        "    return left + right + third + last",
+        "end",
+        "for _ = 1, 2 do",
+    }
+    for bits = 0, 15 do
+        local arguments: {string} = {}
+        for place = 0, 3 do
+            arguments[place + 1] = (bits >> place) & 1 == 1 and "1.5" or "1"
+        end
+        lines[#lines + 1] = "    print(mix(" .. table.concat(arguments, ", ") .. "))"
+    end
+    lines[#lines + 1] = "end"
+    local _, count = versionsOf(derived({"app"}, {app = table.concat(lines, "\n") .. "\n"}))
+    test.eq(count, genericversions.PER_GENERIC, "calls past the limit run the ordinary body")
+end
+
+-- Ten versions of a thousand additions each hold more operations than a module may.
+function M.aModulesVersionsHaveALimitedSizeTogether(): nil
+    local lines: {string} = {}
+    local calls: {string} = {}
+    for index = 1, 5 do
+        local name = "sum" .. tostring(index)
+        lines[#lines + 1] = "local function " .. name .. "<T is number>(value: T, by: T): T"
+        lines[#lines + 1] = "    local held = value\n    for _ = 1, 2 do"
+        for _ = 1, 1000 do
+            lines[#lines + 1] = "        held = held + by"
+        end
+        lines[#lines + 1] = "    end\n    return held\nend"
+        calls[#calls + 1] = ("    print(%s(step, 1), %s(0.5, 0.25))"):format(name, name)
+    end
+    lines[#lines + 1] = "for step = 1, 2 do"
+    lines[#lines + 1] = table.concat(calls, "\n")
+    lines[#lines + 1] = "end"
+    local code = derived({"app"}, {app = table.concat(lines, "\n") .. "\n"})
+    local found, count = versionsOf(code)
+    test(count > 0, "versions are made up to the limit")
+    test(count < 10, "and calls past it run the ordinary body")
+    local typed = 0
+    for _, version in pairs(found) do
+        typed = typed + callsOf(code, version)
+    end
+    test.eq(typed, count, "each version that was made is called, and no other")
+end
+
+function M.methodsOfGenericRecordsHaveVersions(): nil
+    local code = derived({"boxes", "app"}, {
+        boxes = "export record Sum<T is number>\n    value: T\n"
+        .. "    function add(self, by: T, times: integer): T\n        local held = self.value\n"
+        .. "        for _ = 1, times do\n            held = held + by\n        end\n"
+        .. "        self.value = held\n        return held\n    end\nend\n",
+        app = "const {Sum} = require(\"boxes\")\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 1)
+    test.eq(callsOf(code, found["boxes:Sum:add[T=int64]"]), 1, "the receiver gives the record's parameter its kind")
+end
+
+function M.programsAnswerTheSameWithVersions(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        TOTAL
+        .. [[
+local function twice<T is number>(items: {T}, start: T): T
+    return total(items, total(items, start))
+end
+local through: any = total
+local parts = {
+    tostring(total({1, 2, 3}, 0)),
+    tostring(total({1.5, 2.5}, 0.25)),
+    tostring(twice({4, 5}, 1)),
+    tostring(through({1, 2.5}, 0)),
+    tostring(through({7}, 1)),
+}
+return table.concat(parts, " ")
+]],
+        "6 4.25 19 3.5 8"
+    )
+end
+
+function M.aVersionSuspendsAndGoesOn(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        [[
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+        coroutine.yield(tostring(reached))
+    end
+    return reached
+end
+local steps = coroutine.wrap(function(): string
+    return "end " .. tostring(climb(1, 2, 2)) .. " " .. tostring(climb(0.5, 1.0, 1))
+end)
+local seen: {string} = {}
+for index = 1, 4 do
+    seen[index] = tostring(steps())
+end
+return table.concat(seen, " ")
+]],
+        "3 5 1.5 end 5 1.5"
+    )
+end
+
+-- A coroutine stopped inside a version, saved, and loaded again. Its bytes name the
+-- version, whose frame holds the generic's closure.
+const SAVED = [[
+const loader: any = require
+const snapshots: any = loader("nupp.vm.snapshot")
+-- What the coroutine calls is its own: the environment holds the test's open files.
+local yield, text = coroutine.yield, tostring
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+        yield(text(reached))
+    end
+    return reached
+end
+local steps = coroutine.create(function(): string
+    return "end " .. text(climb(1, 2, 2)) .. " " .. text(climb(0.5, 1.0, 1))
+end)
+local ok, first = coroutine.resume(steps)
+assert(ok and first == "3", first)
+local bytes = snapshots.saveThread(steps)
+local restored = snapshots.loadThread(bytes)
+local seen: {string} = {tostring(bytes:find("climb[T=int64]", 1, true) ~= nil)}
+for index = 2, 4 do
+    local resumed, answer = coroutine.resume(restored)
+    assert(resumed, answer)
+    seen[index] = tostring(answer)
+end
+return table.concat(seen, " ")
+]]
+
+function M.aSnapshotRestoresIntoAVersion(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local ok, answer = run(SAVED, true)
+    assert(ok, answer)
+    test.eq(answer, "true 5 1.5 end 5 1.5")
+    -- Without versions the same program stops in the generic's own body.
+    ok, answer = run(SAVED, false)
+    assert(ok, answer)
+    test.eq(answer, "false 5 1.5 end 5 1.5")
+end
+
+-- A module's generic, and a program that puts another function in its place through
+-- `any`. The calls the compiler gave a version of it run what is there now.
+const CLIMB = [[
+export function climb<T is number>(value: T, by: T, times: integer): T
+    local held = value
+    for _ = 1, times do
+        held = held + by
+    end
+    return held
+end
+]]
+const REPLACED = [[
+const sums = require("sums")
+const open: any = sums
+local seen: {string} = {}
+local function climbs(times: integer): string
+    local whole, part = sums.climb(1, 2, times), sums.climb(0.5, 0.25, times)
+    return tostring(whole + 1) .. " " .. tostring(part)
+end
+seen[1] = climbs(2)
+]]
+
+-- What a program of `CLIMB` and `rest`, which follows `REPLACED`, answers with versions
+-- and without, or false and the error it raised.
+local function replacing(rest: string, typed: boolean): (any, any)
+    local code = derived({"sums", "app"}, {sums = CLIMB, app = REPLACED .. rest}, not typed)
+    local _, count = versionsOf(code)
+    test.eq(count, typed and 2 or 0, "a version for integers and one for floats, or none")
+
+    return pcall(function(): any
+        local made: any, problem = load(writer.chunk(code), "@app", "b")
+        assert(made, problem)
+
+        return type(made) == "function" and made() or made
+    end)
+end
+
+local function replacedAnswers(rest: string, expected: string): nil
+    for _, typed in ipairs({true, false}) do
+        local ok, value = replacing(rest .. "export const answer = table.concat(seen, \" | \")\n", typed)
+        assert(ok, value)
+        test.eq(value.answer, expected)
+    end
+end
+
+function M.aCallOfAReplacedGenericRunsTheReplacement(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    replacedAnswers(
+        [[
+const first: any = open.climb
+open.climb = function(value: any, by: any, times: any): any
+    return value * 100 + by * times
+end
+seen[2] = climbs(3)
+open.climb = first
+seen[3] = climbs(1)
+]],
+        "6 1.0 | 107 50.75 | 4 0.75"
+    )
+end
+
+-- A program whose replacement stops the coroutine it runs in, by the function given
+-- to `through`.
+const PAUSES = [[
+local pause: any = nil
+open.climb = function(value: any, by: any, times: any): any
+    pause("paused " .. tostring(by))
+    return value + times
+end
+export function through(stop: any): string
+    pause = stop
+    return climbs(4)
+end
+]]
+
+function M.aReplacementMaySuspend(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local snapshots: any = loader("nupp.vm.snapshot")
+    for _, typed in ipairs({true, false}) do
+        for _, saved in ipairs({false, true}) do
+            local ok, value = replacing(PAUSES, typed)
+            assert(ok, value)
+            local thread = coroutine.create(value.through as function(any): string)
+            local seen: {string} = {}
+            for step = 1, 3 do
+                local resumed, answer = coroutine.resume(thread, coroutine.yield)
+                assert(resumed, answer)
+                seen[step] = tostring(answer)
+                -- Its frames are the version's and the replacement's.
+                if saved and step < 3 then
+                    thread = snapshots.loadThread(snapshots.saveThread(thread))
+                end
+            end
+            test.eq(table.concat(seen, " | "), "paused 2 | paused 0.25 | 6 4.5")
+        end
+    end
+end
+
+function M.aReplacementThatAnswersNoNumberIsAnError(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local ok = replacing(
+        [[
+open.climb = function(value: any, by: any, times: any): any
+    return "text"
+end
+export const answer = climbs(1)
+]],
+        true
+    )
+    test.eq(ok, false, "text is not used as an integer")
+end
+
+-- A function record's words (guestcatalog.Function).
+const PARENT_WORD: integer = 1
+const KIND_WORD: integer = 2
+const SIGNATURE_WORD: integer = 3
+const VERSION_KIND = 2
+
+-- The opcode that reads a capture in a function that isn't typed (chunkopcodes).
+const GET_UPVAL = 104
+
+function M.aVersionThatDoesNotMatchItsGenericIsRefused(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function total<T is number>(first: T, second: T): number
+    return first + second
+end
+local function twice<T is number>(value: T): number
+    return value + value
+end
+local whole, part = 0, 0.0
+for index = 1, 3 do
+    whole = whole + total(index, index) + twice(index)
+    part = part + total(0.5, 0.5) + twice(0.5)
+end
+return tostring(whole) .. " " .. tostring(part)
+]]
+    )
+
+    local function little(value: integer): string
+        local out: {string} = {}
+        for index = 1, 8 do
+            out[index] = string.char(value >> ((index - 1) * 8) & 255)
+        end
+
+        return table.concat(out)
+    end
+
+    local records: {integer} = {}
+    for _, fn in ipairs(functions) do
+        local record: integer = fn.record
+        if word(chunk, record + KIND_WORD * 8) == VERSION_KIND then
+            records[#records + 1] = record
+        end
+    end
+    test.eq(#records, 4, "a version of each generic for each kind")
+    -- The altered words belong to records that the chunk loads with as they were.
+    assert(load(chunk, "@" .. name, "b"))
+    local made = word(chunk, HEADER + 2 * 8)
+    for index, record in ipairs(records) do
+        local parent = word(chunk, record + PARENT_WORD * 8)
+        local signature = word(chunk, record + SIGNATURE_WORD * 8)
+
+        local function refused(at: integer, value: integer, why: string): nil
+            refusedChunk(chunk, name, record + at * 8, little(value), why)
+        end
+
+        local own = word(chunk, record) + 1
+        local other = word(chunk, records[index % #records + 1]) + 1
+        refused(PARENT_WORD, 0, "a version of nothing")
+        refused(PARENT_WORD, made + 1, "a version of a function the chunk does not have")
+        refused(PARENT_WORD, own, "a version of itself")
+        refused(PARENT_WORD, other, "a version of a version")
+        refused(PARENT_WORD, 1, "a version of the main chunk")
+        for owner = 0, made - 1 do
+            local at = word(chunk, HEADER + 4 * 8) + HEADER + owner * RECORD_WORDS * 8
+            if owner + 1 ~= parent and word(chunk, at + SIGNATURE_WORD * 8) ~= signature then
+                refused(PARENT_WORD, owner + 1, "a version of a function with another signature")
+            end
+        end
+        refused(SIGNATURE_WORD, signature == 0 and 1 or 0, "a signature its generic does not have")
+        refused(KIND_WORD, 3, "a kind no record has")
+        refused(KIND_WORD, 0, "a version that says it is a main chunk")
+    end
+end
+
+-- Two generics of one signature, of which only the first captures.
+const CAPTURING = [[
+local function step(count: integer): integer
+    return count + 1
+end
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, step(times) do
+        reached = reached + by
+    end
+    return reached
+end
+local function leap<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+    end
+    return reached
+end
+local seen: {string} = {}
+for index = 1, 2 do
+    seen[index] = tostring(climb(index, 2, 3)) .. " " .. tostring(leap(index, 2, 3))
+end
+return table.concat(seen, " ")
+]]
+
+function M.aVersionReadsWhatItsGenericCaptures(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(CAPTURING, "9 7 10 8")
+end
+
+function M.aVersionReadsNoMoreThanItsGenericCaptures(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(CAPTURING)
+    local ids: any = bytecode.typedIds()
+
+    local function wordOf(value: integer, bytes: integer): string
+        local out: {string} = {}
+        for index = 1, bytes do
+            out[index] = string.char(value >> ((index - 1) * 8) & 255)
+        end
+
+        return table.concat(out)
+    end
+
+    -- The versions of `climb`, which read a capture, and the parent of `leap`'s.
+    local reading: {any} = {}
+    local plain: integer? = nil
+    for _, fn in ipairs(functions) do
+        local record: integer, code: integer, count: integer = fn.record, fn.code, fn.count
+        if word(chunk, record + KIND_WORD * 8) == VERSION_KIND then
+            local at: integer? = nil
+            for pc = 0, count - 1 do
+                local place = code + pc * 16
+                local op = chunk:byte(place + 1)
+                if op == ids["GETUPVAL.V"] or op == GET_UPVAL then
+                    at = place
+                end
+            end
+            if at ~= nil then
+                reading[#reading + 1] = {record = record, at = at}
+            else
+                plain = word(chunk, record + PARENT_WORD * 8)
+            end
+        end
+    end
+    test(#reading > 0 and plain ~= nil, "one generic's versions read a capture, and the other's don't")
+    for _, each in ipairs(reading) do
+        local record: integer, read: integer = each.record, each.at
+        local at = read + 4
+        refusedChunk(chunk, name, at, wordOf(1, 4), "a capture past its generic's")
+        refusedChunk(chunk, name, at, wordOf(0x7fffffff, 4), "a capture far past its generic's")
+        refusedChunk(
+            chunk,
+            name,
+            record + PARENT_WORD * 8,
+            wordOf(plain as integer, 8),
+            "a capture of a generic that has none"
+        )
+    end
+end
+
+function M.anOverflowInAVersionWrapsAsTheOrdinaryBodyDoes(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        [[
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+    end
+    return reached
+end
+return tostring(climb(9223372036854775800, 5, 4))
+]],
+        "-9223372036854775796"
+    )
+end
+
+-- `//` and negation, whose typed forms trap on the one quotient and the one negative
+-- that don't fit, each on the arguments and on what the version made of them.
+const LEAST = [[
+local function negated<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+    end
+    return -reached
+end
+local function divided<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached * by
+    end
+    return reached // by
+end
+local least = -9223372036854775807 - 1
+]]
+
+function M.theLeastIntegerNegatedInAVersionWraps(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local least = "-9223372036854775808"
+    same(LEAST .. "return tostring(negated(least, 0, 0))", least)
+    same(LEAST .. "return tostring(negated(least + 3, -1, 3))", least)
+    same(LEAST .. "return tostring(negated(5, 1, 2))", "-7")
+end
+
+function M.theLeastIntegerDividedByMinusOneInAVersionWraps(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local least = "-9223372036854775808"
+    same(LEAST .. "return tostring(divided(least, -1, 0))", least)
+    same(LEAST .. "return tostring(divided(least, -1, 2))", least)
+    same(LEAST .. "return tostring(divided(7, 2, 1))", "7")
+end
+
+function M.whatMustWrapAndCannotIsUntypedInAVersion(): nil
+    local code = derived({"main"}, {
+        main = LEAST .. "return tostring(negated(least, 1, 2)) .. tostring(divided(least, 1, 2))\n"
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 2)
+    for name, version in pairs(found) do
+        test(holds(version, "WADD.I64") or holds(version, "WMUL.I64"), name .. " has typed arithmetic")
+        test(not holds(version, "NEG.I64") and not holds(version, "IDIV.I64"), name .. " can't trap")
+    end
+end
+
+function M.anErrorInAVersionNamesItsLine(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        [[
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for step = 1, times do
+        reached = reached + by
+        if step == 3 then
+            error("reached " .. tostring(reached))
+        end
+    end
+    return reached
+end
+local ok, problem = pcall(function(): integer
+    return climb(1, 5, 4)
+end)
+return tostring(ok) .. " " .. (tostring(problem):match(":6: .*") or tostring(problem))
+]],
+        "false :6: reached 16"
+    )
+end
+
+return M

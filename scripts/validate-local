@@ -362,7 +362,7 @@ matrix() {
                     export NUPP_GUEST_GUARD="$PWD/build/c-core-bridge/nupp-core-guard"
                     (cd tests/core/guests
                      NUPP_GUEST_JOBS=1 NUPP_GUEST_MODES=normal NUPP_GUEST_QUICK=1 NUPP_GUEST_JOB_TIMEOUT=180 \
-                        ../../../bin/nupp run run.lua fresh)
+                        ../../../bin/nupp run run.nupp fresh)
                 fi
                 root=$PWD
                 xml=$(sh scripts/toolchain xmlts) || exit 2

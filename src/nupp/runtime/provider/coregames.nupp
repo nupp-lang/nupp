@@ -1,6 +1,7 @@
 @!internal
 
 const snapshots = require("nupp.vm.snapshot")
+const checkpoints = require("nupp.runtime.provider.coresnapshot")
 const data = require("nupp.snapshot")
 const restorepolicies = require("nupp.runtime.restorepolicies")
 const lanes = require("nupp.runtime.workerlanes")
@@ -27,11 +28,29 @@ const TIMER_WAIT = 6
 -- of its time goes to waiting.
 const DRAIN_SLICE = 8192
 const DRAIN_REST_MS = 1
+
+-- How often a capture tries again where the game stopped at a point no checkpoint
+-- resumes from, and how many instructions the game runs between two tries.
+const SETTLE_TRIES = 256
+const SETTLE_SLICE = 16
+
+-- What a checkpoint refuses such a point with (`nupp.runtime.core.threads`): inside a
+-- call the library makes, which ends as the game goes on.
+const PASSING = {
+    "waits on a call a checkpoint cannot resume",
+    "holds object or spill storage",
+    "must use coroutine.resume",
+    "must be driven by its scheduler"
+}
 const MAX_EXACT_TIME = 9007199254740991
 const LIVE_SOCKETS = 37
 
 -- The wait whose socket no value holds yet (`nupp.io.net`).
 const CONNECT_WAIT = "nupp.io.net connect"
+
+-- As the module loads, since by the time the program starts a game it may have run
+-- anything. `spawn` answers for what ran before that.
+checkpoints.bindRuntime()
 
 local type Event = {
     status: string,
@@ -57,6 +76,11 @@ local record Lane
     sender: any
     receiver: any
     worker: integer
+
+    --- Whether the worker has been waited for, which forgets it, and why it failed.
+    ended: boolean = false
+
+    failure: string?
     pending: boolean = false
     now: number
 
@@ -87,9 +111,25 @@ local function active(state: State): Lane
     return lane
 end
 
-local function receive(receiver: any): any
-    local status, message = receiver:receive()
-    assert(status == "value", "supervised core instance ended without a reply")
+local function endedWith(failure: string?): string
+    return "supervised core instance ended without a reply" .. (failure ~= nil and ": " .. failure or "")
+end
+
+-- Waits for the instance to end, the first time, and answers why it failed.
+local function conclude(lane: Lane): string?
+    if not lane.ended then
+        lane.ended = true
+        lane.failure = lanes.finish(lane.worker).failure
+    end
+
+    return lane.failure
+end
+
+local function receive(lane: Lane): any
+    local status, message = lane.receiver:receive()
+    if status ~= "value" then
+        error(endedWith(conclude(lane)), 0)
+    end
 
     return message
 end
@@ -103,9 +143,17 @@ local function answer(reply: any): any
 end
 
 local function ask(lane: Lane, command: any): any
-    lane.sender:send(command)
+    local sent, problem = pcall(function(): nil
+        lane.sender:send(command)
+    end)
+    if not sent then
+        if lane.ended or tostring(problem):find("channel receiver is closed", 1, true) ~= nil then
+            error(endedWith(conclude(lane)), 0)
+        end
+        error(problem, 0)
+    end
 
-    return answer(receive(lane.receiver))
+    return answer(receive(lane))
 end
 
 -- A pending step owns the next reply. A boundary command waits for it and
@@ -113,7 +161,7 @@ end
 local function settle(state: State, lane: Lane): nil
     if lane.pending then
         lane.pending = false
-        state.event = answer(receive(lane.receiver)) as Event
+        state.event = answer(receive(lane)) as Event
     end
 end
 
@@ -137,22 +185,25 @@ local function retire(lane: Lane): string?
     local ok, reason = pcall(function(): nil
         if lane.pending then
             lane.pending = false
-            local _ = receive(lane.receiver)
+            local _ = receive(lane)
         end
         local _ = ask(lane, {kind = "close"})
     end)
-    if not ok then
+    if not ok and not lane.ended then
         lanes.cancel(lane.worker)
     end
     channels.closeScope(lane.channelScope)
-    local outcome = lanes.finish(lane.worker)
+    local failure = conclude(lane)
 
-    return not ok and tostring(reason) or outcome.failure
+    return not ok and tostring(reason) or failure
 end
 
-local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
+-- `again` makes a checkpoint of a game that hasn't started, given what a fresh instance
+-- names of the runtime.
+local function candidate(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): Lane
     local scope: any = {}
     local worker: integer? = nil
+    local names: {string}? = nil
     local ok, result = pcall(function(): Lane
         local sender, inbound = channels.create(scope, 1, CHANNEL_BYTES)
         local outbound, receiver = channels.create(scope, 1, CHANNEL_BYTES)
@@ -167,8 +218,13 @@ local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
         worker = started
         -- A caller waiting for admission cannot drain a full worker pool.
         assert(lanes.status(started) ~= lanes.QUEUED, "no worker is available for the supervised core")
-        local ready = receive(receiver)
-        assert(ready.ok, ready.value)
+        local status, ready = receiver:receive()
+        if status ~= "value" then
+            worker = nil
+            error(endedWith(lanes.finish(started).failure), 0)
+        end
+        names = ready.names as {string}?
+        answer(ready)
 
         return Lane(
             channelScope = scope,
@@ -186,6 +242,9 @@ local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
         channels.closeScope(scope)
         if worker ~= nil then
             local _ = lanes.finish(worker)
+        end
+        if names ~= nil and again ~= nil then
+            return candidate(again(names), mode)
         end
         error(result, 0)
     end
@@ -250,11 +309,11 @@ end
 export record Game is own.Closeable, restorepolicies.Drainable
     @private _state: State
 
-    function start(checkpoint: string, mode: restorepolicies.Mode): affine(Game)
+    function start(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): affine(Game)
         local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
         nextGame = nextGame + 1
         local game: affine(Game) = Game(_state = state)
-        state.lane = candidate(checkpoint, mode)
+        state.lane = candidate(checkpoint, mode, again)
 
         return game
     end
@@ -273,6 +332,9 @@ export record Game is own.Closeable, restorepolicies.Drainable
             return
         end
         local status = lane.sender:trysend({kind = "step", now = now})
+        if status == "closed" then
+            error(endedWith(conclude(lane)), 0)
+        end
         assert(status == "sent", "supervised core instance could not start a step")
         lane.now = now
         lane.pending = true
@@ -289,7 +351,9 @@ export record Game is own.Closeable, restorepolicies.Drainable
             local status, message = lane.receiver:tryreceive()
             if status ~= "empty" then
                 lane.pending = false
-                assert(status == "value", "supervised core instance ended without a reply")
+                if status ~= "value" then
+                    error(endedWith(conclude(lane)), 0)
+                end
                 event = answer(message) as Event
             end
         end
@@ -374,9 +438,24 @@ export record Game is own.Closeable, restorepolicies.Drainable
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
+    if restorepolicies.loading() then
+        -- The program's own first module, say, loaded again for a policy it declares.
+        error("nupp.vm.spawn: this module is loading for a restore policy it declares", 0)
+    end
     local thread = raw.create(body, ...)
 
-    return Game.start(data.saveData({continuation = snapshots.saveThread(thread), now = 0}), "resume")
+    local function checkpoint(): string
+        return data.saveData({continuation = snapshots.saveThread(thread), now = 0})
+    end
+
+    -- A program that ran before it loaded this module may have put functions of its own
+    -- in the runtime's reach. The game's instance then says what it has instead.
+
+    return Game.start(checkpoint(), "resume", function(names: {string}): string
+        checkpoints.nameOnly(names)
+
+        return checkpoint()
+    end)
 end
 
 local function progress(thread: thread, slice: integer): (Event, number?)
@@ -452,6 +531,37 @@ local function image(session: Session, interrupted: {operations.PendingOperation
     return saved
 end
 
+local function passing(problem: string): boolean
+    for _, refusal in ipairs(PASSING) do
+        if problem:find(refusal, 1, true) ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The session's checkpoint, once the game stands where one can resume it: a slice stops
+-- it anywhere. With `interrupting` the game starts no operation meanwhile, and the
+-- checkpoint leaves out those in flight.
+local function settledImage(session: Session, interrupting: boolean): string
+    local problem = ""
+    for _ = 1, SETTLE_TRIES do
+        local saved, bytes = pcall(image, session, interrupting and scheduler.pendingOperations() or {})
+        if saved then
+            return bytes as string
+        end
+        problem = tostring(bytes)
+        if session.terminal ~= nil or session.wakeAt ~= nil or not passing(problem) then
+            break
+        end
+        operations.drain(interrupting)
+        local _ = run(session, SETTLE_SLICE)
+        operations.drain(false)
+    end
+    error(problem, 0)
+end
+
 -- Whether a capture may leave `pending` out: a network request or stream may be
 -- interrupted, and nothing else.
 local function interruptible(pending: {operations.PendingOperation}): boolean
@@ -513,13 +623,22 @@ local function drained(session: Session, milliseconds: number, interrupt: boolea
         return {drained = report}
     end
     operations.interrupt(true)
-    local saved, bytes = pcall(image, session, pending)
+    local saved, bytes = pcall(settledImage, session, true)
     operations.interrupt(false)
     if not saved then
         error(bytes, 0)
     end
 
     return {image = bytes as string, drained = report}
+end
+
+-- Answers a command. A reply that can't be sent, one over the channel's limit say, is
+-- answered with why.
+local function reply(outbound: any, message: any): nil
+    local sent, problem = pcall(channels.sendApart, outbound, message)
+    if not sent then
+        channels.sendApart(outbound, {ok = false, value = tostring(problem)})
+    end
 end
 
 export function _serve(inbound: any, outbound: any, checkpoint: string, mode: restorepolicies.Mode): nil
@@ -544,12 +663,20 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
             fileState.restoreFiles(saved.files)
         end
 
+        -- Again, since starting this instance has loaded more. The game hasn't run.
+        checkpoints.bindRuntime()
         local restored = snapshots.loadThread(saved.continuation, nil, mode)
         report = adoptHost(saved, mode)
 
         return restored, saved.terminal, now, wakeAt
     end)
-    outbound:send({ok = opened, value = not opened and tostring(root) or nil, now = initialNow, report = report})
+    reply(outbound, {
+        ok = opened,
+        value = not opened and tostring(root) or nil,
+        names = not opened and checkpoints.namesInstead() or nil,
+        now = initialNow,
+        report = report
+    })
     if not opened then
         return
     end
@@ -559,10 +686,13 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
         now = initialNow as number,
         wakeAt = initialWake as number?
     )
+    -- The scheduler is the game's, and runs only in its slices.
     while true do
-        local request = receive(inbound)
-        if request.kind == "close" then
-            outbound:send({ok = true})
+        local request = channels.receiveApart(inbound)
+        if request == nil then
+            return
+        elseif request.kind == "close" then
+            reply(outbound, {ok = true})
             return
         end
         local ok, value = pcall(function(): any
@@ -571,12 +701,12 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
                     return drained(session, request.drain as number, request.interrupt as boolean)
                 end
 
-                return image(session, {})
+                return settledImage(session, false)
             elseif request.kind == "step" then
                 return step(session, request.now as number)
             end
             error("invalid supervised core command", 0)
         end)
-        outbound:send({ok = ok, value = value})
+        reply(outbound, {ok = ok, value = value})
     end
 end
