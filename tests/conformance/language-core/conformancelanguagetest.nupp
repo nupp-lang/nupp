@@ -464,7 +464,7 @@ return names:contains("ada") and ages["ada"] == 36
 ]]
         test.eq(conformance.run(source), true)
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(

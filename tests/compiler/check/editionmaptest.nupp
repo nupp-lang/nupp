@@ -106,13 +106,13 @@ for k, v in m do
         m:remove(k)
     end
 end
-return #m .. tostring(m:has("b")) .. tostring(m:remove("b")) .. tostring(m:remove("b"))
+return #m .. tostring(m:contains("b")) .. tostring(m:remove("b")) .. tostring(m:remove("b"))
 ]],
         "1true2nil"
     )
     raises(
         "local m: Map<i64, i64> = {[1] = 1}\nfor k in m do\n    m[k + 1] = 1\nend\nreturn #m\n",
-        "a map can't gain keys or be cleared in a loop over it"
+        "a collection can't gain keys or be cleared in a loop over it"
     )
 end
 
@@ -166,6 +166,117 @@ function M.clearedAMapIsEmptyAndUsable(): nil
         "local m: Map<string, i64> = {a = 1}\nm:clear()\nm[\"b\"] = 2\nreturn #m .. tostring(m[\"a\"]) .. tostring(m[\"b\"])\n",
         "1nil2"
     )
+end
+
+function M.aSetHoldsEachElementOnceInTheOrderAdded(): nil
+    answers(
+        [[
+local names: Set<string> = {"ada", "grace", "ada"}
+local text = tostring(names:add("alan")) .. tostring(names:add("ada")) .. tostring(names:remove("grace"))
+for name in names do
+    text = text .. " " .. name
+end
+return text .. #names .. tostring(names:contains("grace"))
+]],
+        "truefalsetrue ada alan2false"
+    )
+end
+
+function M.setOperatorsGiveASetOfTheSameKind(): nil
+    for _, kind in ipairs({"HashSet", "SortedSet"}) do
+        answers(
+            (
+                [[
+local a: KIND<i64> = {3, 1, 2}
+local b: KIND<i64> = {4, 2, 3}
+local function shown(set: KIND<i64>): string
+    local text = ""
+    for element in set do
+        text = text .. element
+    end
+    return text
+end
+local c: KIND<i64> = {2, 3, 4}
+return #(a | b) .. shown(a & b) .. shown(a - b) .. #(a ~ b)
+    .. tostring(b == c) .. tostring(a == b) .. tostring((a & b) <= b) .. tostring(b < c)
+]]
+            ):gsub("KIND", kind),
+            kind == "HashSet" and "43212truefalsetruefalse" or "42312truefalsetruefalse"
+        )
+    end
+end
+
+function M.aSortedMapAndSetKeepTheirKeysInOrder(): nil
+    answers(
+        [[
+local m: SortedMap<i64, i64> = {[5] = 50, [1] = 10}
+local s: SortedSet<i64> = {}
+local want: Array<i64> = {}
+for i = 1, 2000 do
+    m[(i * 7919) % 2003] = i
+    s:add((i * 7919) % 2003)
+end
+for i = 1, 1000 do
+    m:remove((i * 7919) % 2003)
+    s:remove((i * 7919) % 2003)
+end
+local last: i64 = -1
+local count = 0
+for k, v in m do
+    assert(k > last and (v * 7919) % 2003 == k and s:contains(k))
+    last = k
+    count = count + 1
+end
+last = -1
+for k in s do
+    assert(k > last)
+    last = k
+    if k % 2 == 0 then
+        s:remove(k)
+    end
+end
+for k in s do
+    assert(k % 2 == 1)
+end
+return tostring(count == #m) .. #m .. tostring(#s < #m)
+]],
+        "true1000true"
+    )
+end
+
+function M.aBoundAsksForAnOrderedCollection(): nil
+    local bound = [[
+local function first<M is Map<string, i64> & Ordered>(m: M): string
+    for k in m do
+        return k .. m:order()
+    end
+    return "none"
+end
+local record Loose is Map<string, i64>
+    items: HashMap<string, i64>
+end
+function Loose.__index(self, key: string): i64?
+    return self.items[key]
+end
+function Loose.__newindex(self, key: string, value: i64): nil
+    self.items[key] = value
+end
+]]
+    answers(
+        (
+            bound:gsub("local record Loose.*", "")
+        ) .. "local m: SortedMap<string, i64> = {b = 1, a = 2}\nreturn first(m)\n",
+        "asorted"
+    )
+    raises(bound .. "return first(Loose(items = {}))\n", "does not compile")
+end
+
+function M.aLongLiteralBuildsASet(): nil
+    local entries: {string} = {}
+    for index = 1, 500 do
+        entries[index] = tostring(index % 400)
+    end
+    answers("local s: Set<i64> = {" .. table.concat(entries, ", ") .. "}\nreturn #s\n", 400)
 end
 
 return M

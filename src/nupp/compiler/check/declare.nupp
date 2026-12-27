@@ -3305,7 +3305,9 @@ export function install(
                         local signatures = inlineSignatures[name]
                         setOwned[name] = true
                         if n.metamethods[name] == nil and signatures and #signatures == 1 then
-                            n.metamethods[name] = signatures[1]
+                            n.metamethods[
+                                name
+                            ] = protocolmethods.received(signatures[1] as any, generics.ownInstance(n))
                         end
                     end
                 end

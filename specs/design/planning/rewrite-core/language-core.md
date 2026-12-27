@@ -324,10 +324,10 @@ A keyed literal with no expected type, or with `Map<K, V>` or `Set<T>` as
 its expected type, builds a `HashMap` or `HashSet`, and code that names
 `Map<K, V>` as a type accepts any implementation. An implementation may
 leave its order unspecified, such as a compact hash table that iterates in
-bucket order. One that promises an order declares `Ordered` by giving its
-`order` constant, `Order.Insertion` or `Order.Sorted`. Interfaces are
+bucket order. One that promises an order satisfies `Ordered` with an
+`order()` method that gives `"insertion"` or `"sorted"`. Interfaces are
 structural, so a marker with no members would be satisfied by every type; the
-constant makes the promise something a declaration states. Code that depends
+method makes the promise something a declaration states. Code that depends
 on the order says so in its bound, such as `M is Map<K, V> & Ordered`.
 
 `Array<T>` and `Map<K, V>` replace the older `{T}` and `{[K]: V}`, which aren't

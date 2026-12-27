@@ -1586,8 +1586,11 @@ export function install(c: state.Checker): nil
             if not t then
                 t, def = c.lookupType(name)
             end
-            if not t then
-                t, def = editioncollections.named(c, name)
+            if editioncollections.yields(c, name, t) then
+                local collection, declared = editioncollections.named(c, name)
+                if collection then
+                    t, def = collection, declared
+                end
             end
             c.markToken(base, def, t, def and def.kind or "type")
             if t and not compilerOnlyAliasAvailable(def, node, name) then

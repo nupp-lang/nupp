@@ -1,0 +1,228 @@
+--[[
+Edition 2's `Set<T>` and `HashSet<T>`
+(specs/todo/language/edition-two-types.md#maps-and-sets).
+
+Both satisfy the set contract the operators take, so `|`, `&`, `-`, `~`, `==` and `<=`
+mean what they do on every other set, and an operator on two `HashSet`s gives a
+`HashSet`. A `HashSet` keeps its elements in the order they were first added. A literal
+builds one where a `Set` or a `HashSet` is expected
+(nupp.compiler.check.protocolrewrite).
+]]
+
+local {type Slots, clear, empty, following, place, put, take} = require("nupp.runtime.hashentries")
+local {type Order, type Ordered} = require("nupp.runtime.map")
+const protocol = require("nupp.protocol")
+const setoperators = require("nupp.runtime.setoperators")
+
+--- What a loop over a set of any kind steps.
+export interface Steps<T>
+    --- The next element, or nil when none is left.
+    __next: function(self): T?
+end
+
+--- Distinct values.
+export interface Set<T> is nupp.__SetContract<T>
+    --- The steps of a loop over each element.
+    __iter: function(self): Steps<T>
+
+    --- Whether the set holds `element`.
+    contains: function(self, element: T): boolean
+
+    --- Adds `element` and answers whether the set didn't hold it.
+    add: function(self, element: T): boolean
+
+    --- Takes `element` out and answers whether the set held it.
+    remove: function(self, element: T): boolean
+
+    --- Takes every element out.
+    clear: function(self): nil
+end
+
+--- Adds the elements of `from` to `into`.
+export function copyInto<T>(into: Set<T>, from: Set<T>): nil
+    for element in from do
+        into:add(element)
+    end
+end
+
+--- Adds the elements of `from` to `into` that `other` holds, or those it doesn't.
+export function copyWhere<T>(into: Set<T>, from: Set<T>, other: Set<T>, held: boolean): nil
+    for element in from do
+        if other:contains(element) == held then
+            into:add(element)
+        end
+    end
+end
+
+--- Whether `other` holds every element of `set`.
+export function isWithin<T>(set: Set<T>, other: Set<T>): boolean
+    if #set > #other then
+        return false
+    end
+    for element in set do
+        if not other:contains(element) then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- A hash of the elements of `set`, whatever order they come in, as `==` ignores it.
+export function hashOf<T>(set: Set<T>): uint64
+    local sum: uint64 = 0ULL
+    for element in set do
+        sum = sum + protocol.hash(element as any)
+    end
+
+    return sum
+end
+
+--- What a loop over a `HashSet` steps. The loop may take elements out.
+export record Elements<T> is Steps<T>
+    @private slots: Slots
+    @private at: integer
+    @private used: integer
+
+    function __next(self): T?
+        local at = following(self.slots, self.at, self.used)
+        if at == nil then
+            return nil
+        end
+        self.at = at
+
+        return self.slots.keys[at] as T
+    end
+end
+
+--- A set that keeps its elements in the order they were first added.
+export record HashSet<T> is Set<T>, Ordered
+    @private slots: Slots
+
+    --- An empty set.
+    function __literal(count: integer): HashSet<T>
+        return HashSet<T>(slots = empty())
+    end
+
+    function __push(self, element: T): nil
+        self:add(element)
+    end
+
+    function __contains(self, element: T): boolean
+        return place(self.slots, element) ~= nil
+    end
+
+    function __len(self): integer
+        return self.slots.count
+    end
+
+    function __iter(self): Steps<T>
+        return Elements<T>(slots = self.slots, at = 0, used = self.slots.used)
+    end
+
+    -- How the operators and an edition 1 loop walk a set.
+    function __pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
+        local slots = self.slots
+        local used = slots.used
+        local at: integer? = 0
+
+        local function step(_: any, _previous: any): ((T, true) | (nil))
+            at = following(slots, at or used, used)
+            if at == nil then
+                return nil
+            end
+
+            return slots.keys[at] as T, true
+        end
+
+        return step, nil, nil
+    end
+
+    function contains(self, element: T): boolean
+        return place(self.slots, element) ~= nil
+    end
+
+    function add(self, element: T): boolean
+        local slots = self.slots
+        local before = slots.count
+        put(slots, element, true, "a set element")
+
+        return slots.count > before
+    end
+
+    function remove(self, element: T): boolean
+        return take(self.slots, element) ~= nil
+    end
+
+    function clear(self): nil
+        clear(self.slots)
+    end
+
+    --- Always `"insertion"`.
+    function order(self): Order
+        return "insertion"
+    end
+
+    --- The elements of either set, this one's first.
+    function __bor(self, other: HashSet<T>): HashSet<T>
+        local result = HashSet<T>(slots = empty())
+        copyInto(result, self)
+        copyInto(result, other)
+
+        return result
+    end
+
+    --- The elements both sets hold.
+    function __band(self, other: HashSet<T>): HashSet<T>
+        local result = HashSet<T>(slots = empty())
+        copyWhere(result, self, other, true)
+
+        return result
+    end
+
+    --- The elements `other` doesn't hold.
+    function __sub(self, other: HashSet<T>): HashSet<T>
+        local result = HashSet<T>(slots = empty())
+        copyWhere(result, self, other, false)
+
+        return result
+    end
+
+    --- The elements only one of the sets holds.
+    function __bxor(self, other: HashSet<T>): HashSet<T>
+        local result = HashSet<T>(slots = empty())
+        copyWhere(result, self, other, false)
+        copyWhere(result, other, self, false)
+
+        return result
+    end
+
+    function __eq(self, other: HashSet<T>): boolean
+        return #self == #other and isWithin(self, other)
+    end
+
+    function __le(self, other: HashSet<T>): boolean
+        return isWithin(self, other)
+    end
+
+    function __lt(self, other: HashSet<T>): boolean
+        return #self < #other and isWithin(self, other)
+    end
+
+    function __hash(self): uint64
+        return hashOf(self)
+    end
+end
+
+setoperators.install(HashSet as any, "nupp.runtime.set.HashSet")
+
+--- The set of the `count` elements of `list`: what the compiler writes for a long
+--- literal.
+export function of(list: {any}, count: integer): any
+    local slots = empty()
+    for at = 1, count do
+        put(slots, list[at], true, "a set element")
+    end
+
+    return HashSet<any>(slots = slots)
+end

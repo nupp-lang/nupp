@@ -193,6 +193,8 @@ duplicatestest                | keep        | -                     | the tools:
 durabletypestest              | keep        | -                     | the checker: a registered saved type matches its nupp.schemas line, and a change needs a new version, a migration and a line
 edgestest                     | keep        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged
 editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
+editionarraytest              | keep        | -                     | the checker and library: edition 2's Array<T> as a program uses it, its bounds, loops, literals and methods, plain and typed
+editionmaptest                | keep        | -                     | the checker and library: edition 2's maps and sets, hashed and sorted, their literals, order, loops and operators, plain and typed
 editiontest                   | keep        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2
 effectregiontest              | keep        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase
 effecttransporttest           | keep        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding

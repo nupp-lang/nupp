@@ -574,8 +574,9 @@ end
 --- The expression naming the declaration `n` at run time from the module being
 --- checked.
 local function ownerNode(c: state.Checker, at: any, n: any): any
-    if editioncollections.isMap(n) then
-        return editioncollections.hashMap(at)
+    local implementation = editioncollections.implementation(at, n)
+    if implementation ~= nil then
+        return implementation
     end
     local origin = n.origin or n
     local path: string, made: any
@@ -617,7 +618,9 @@ local function literalType(target: T.Type): any
     if bare.tag ~= "nominal" then
         return nil
     end
-    local builds = bare.declKind == "record" and protocolmethods.buildsLiteral(bare) or editioncollections.isMap(bare)
+    local builds = bare.declKind == "record" and protocolmethods.buildsLiteral(bare)
+        or editioncollections.isMap(bare)
+        or editioncollections.isSet(bare)
 
     return builds and bare or nil
 end
@@ -644,8 +647,11 @@ local function settle(value: any, wanted: T.Type): nil
 end
 
 -- Makes the literal `node`, whose entries were checked, the array `built` over the
--- list it wrote, whose type is the array's elements' so that numbers stay unboxed.
+-- list it wrote, or the set `built` of that list's elements. An array's list has the
+-- type of its elements, so that numbers stay unboxed.
 local function adoptList(c: state.Checker, node: any, built: any, entries: {any}): nil
+    local set = not editioncollections.isArray(built)
+    local module = set and editioncollections.SET_LIBRARY or editioncollections.LIBRARY
     local list: any = {}
     for key, value in pairs(node) do
         list[key] = value
@@ -654,7 +660,7 @@ local function adoptList(c: state.Checker, node: any, built: any, entries: {any}
     become(
         c.view,
         node,
-        libraryCall(at, editioncollections.LIBRARY, "adopt", {
+        libraryCall(at, module, set and "of" or "adopt", {
             list,
             syntax.numberNode(at, #(list.fields or {}))
         })
@@ -662,7 +668,7 @@ local function adoptList(c: state.Checker, node: any, built: any, entries: {any}
     repeated.keeping(c, entries, function(): T.Type
         return c.infer(node)
     end)
-    list.inferredType = T.array(built.typeArgs[1])
+    list.inferredType = T.array(set and T.any or built.typeArgs[1])
 end
 
 -- Makes the literal `node`, whose keys and values were checked and stand in turn in
@@ -709,6 +715,9 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
         return nil
     end
     local push: any, store: any = (c.fieldType(built, "__push")), (c.fieldType(built, "__newindex"))
+    if editioncollections.isSet(built) then
+        push = c.fieldType(built, "add")
+    end
     local at = firstToken(c.view, node)
     local shape, args = "", {} as {any}
     -- The entries, which were checked as the literal's own.
@@ -736,15 +745,13 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
     local fields = node.fields or {}
     local array = editioncollections.isArray(built)
     local map = editioncollections.isMap(built) or editioncollections.isHashMap(built)
-    local long = map and #fields > MAXIMUM_ENTRIES // 2 and editioncollections.calm(node)
-    if #fields > MAXIMUM_ENTRIES // (map and 2 or 1) and not array and not long then
-        c.diag(
-            "NUPP2001",
-            node,
-            ("a literal built by method takes at most %d entries"):format(MAXIMUM_ENTRIES // (map and 2 or 1)),
-            nil,
-            {help = "add the rest with calls after it"}
-        )
+    local set = editioncollections.isSet(built) or editioncollections.isHashSet(built)
+    local most = MAXIMUM_ENTRIES // (map and 2 or 1)
+    local long = (map or set) and #fields > most and editioncollections.calm(node)
+    if #fields > most and not array and not long then
+        c.diag("NUPP2001", node, ("a literal built by method takes at most %d entries"):format(most), nil, {
+            help = "add the rest with calls after it"
+        })
         return false
     end
     for index, field in ipairs(fields) do
@@ -783,9 +790,9 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
             end
         end
     end
-    if fine and array and not shape:find("r", 1, true) then
+    if fine and (array and not shape:find("r", 1, true) or set and long) then
         adoptList(c, node, built, entries)
-    elseif fine and long and not shape:find("p", 1, true) then
+    elseif fine and long then
         mapOfLists(c, node, args, entries)
     elseif fine then
         local letters = tokenAt(at, "string", ("%q"):format(shape))
