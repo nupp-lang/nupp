@@ -755,6 +755,27 @@ const RESOURCES = {
     {source = "src/nupp/runtime/tableprotocol.nupp", output = "nupp/compiler/nupp/runtime/tableprotocol.nupp"},
     {source = "src/nupp/runtime/storage.nupp", output = "nupp/compiler/nupp/runtime/storage.nupp"},
     {source = "src/nupp/runtime/managed.nupp", output = "nupp/compiler/nupp/runtime/managed.nupp"},
+    {source = "src/coroutine/internal/jobs.nupp", output = "nupp/compiler/coroutine/internal/jobs.nupp"},
+    {source = "src/io/internal/process/restored.nupp", output = "nupp/compiler/io/internal/process/restored.nupp"},
+    {
+        source = "src/nupp/compiler/project/coveredgraph.nupp",
+        output = "nupp/compiler/nupp/compiler/project/coveredgraph.nupp"
+    },
+    {source = "src/nupp/io/net/restored.nupp", output = "nupp/compiler/nupp/io/net/restored.nupp"},
+    {source = "src/nupp/runtime/basedsave.nupp", output = "nupp/compiler/nupp/runtime/basedsave.nupp"},
+    {source = "src/nupp/runtime/compactsave.nupp", output = "nupp/compiler/nupp/runtime/compactsave.nupp"},
+    {source = "src/nupp/runtime/hostfacts.nupp", output = "nupp/compiler/nupp/runtime/hostfacts.nupp"},
+    {source = "src/nupp/runtime/operations.nupp", output = "nupp/compiler/nupp/runtime/operations.nupp"},
+    {
+        source = "src/nupp/runtime/provider/corecovered.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corecovered.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/corelayouts.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corelayouts.nupp"
+    },
+    {source = "src/nupp/runtime/restorepolicies.nupp", output = "nupp/compiler/nupp/runtime/restorepolicies.nupp"},
+    {source = "src/nupp/runtime/savesizes.nupp", output = "nupp/compiler/nupp/runtime/savesizes.nupp"},
     {source = "src/nupp/runtime/provider/zstd.nupp", output = "nupp/compiler/nupp/runtime/provider/zstd.nupp"},
     {
         source = "src/nupp/runtime/schedulerinspection.nupp",
