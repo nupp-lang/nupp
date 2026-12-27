@@ -311,6 +311,31 @@ the base at the same point of every run, before anything that differs from one
 to the next, such as reading input or a random seed. A program whose base differs
 refuses the save, naming both bases.
 
+## Record what is saved
+
+A [store registry](serde.md) saves a type under a name and a version. When the
+type's fields change, saves already written keep the old form, so the change
+needs a new version and a `serde.document.Migration` from the old one. To have
+every build check that, add a file named `nupp.schemas` beside the project's
+manifest and commit it. An empty one is enough to start: each registration that
+is not in it is `NUPP2837`, and the help gives the line to add.
+
+```text
+# version, fingerprint, name
+1 3f0c9d2be41a77e0 settings
+2 9b1e6c80d5f2a413 settings
+```
+
+The fingerprint covers the names and types of the fields, and of theirs. Methods,
+defaults and the record's own name can change freely. From then on:
+
+- A type that changed under a recorded version fails the build.
+- A new version fails it until it has a migration and a line of its own.
+
+Keep the lines of old versions, since they are what says that a migration is
+needed. The name and version must be literals to be checked. The fingerprint
+does not see what `serde.Options` changes, such as a renamed field.
+
 ## Related
 
 - [Serialization](serde.md) keeps codecs off types through bindings, and

@@ -180,6 +180,7 @@ doctest                       | keep        | -                     | the tools:
 doexpressiontest              | keep        | -                     | the checker: early yield and nested expressions; lazy operands and falsy results
 duplicateclitest              | keep        | -                     | the tools: project audit uses include roots and produces navigable json; explicit files restrict the comparison corpus; keeps the process starts that test stdout and stderr
 duplicatestest                | keep        | -                     | the tools: matches whole functions across files and ignores trivia; renames locals consistently but exact mode keeps names
+durabletypestest              | keep        | -                     | the checker: a registered saved type matches its nupp.schemas line, and a change needs a new version, a migration and a line
 edgestest                     | keep        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged
 editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
 editiontest                   | keep        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2

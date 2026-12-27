@@ -570,7 +570,11 @@ request, since `save` returns the bytes alone and `load` takes them. `nupp
 snapshot inspect FILE` prints them, and a test can hold a save to a byte budget.
 A durable type whose fingerprint changes without a migration fails the build:
 the project records each durable type's fingerprint, and a change needs a
-`serde.Migration` from the old one.
+`serde.Migration` from the old one. A durable type is one a
+`serde.document.storeregistry` registers under a literal name and version. The
+record is `nupp.schemas` beside the manifest, one line for each version of each
+name, and a project without that file is not checked. The checker reads it as a
+tracked input (`nupp.compiler.check.durabletypes`).
 
 **Decided:** the start-up base needs no object IDs. A save compares the two graphs
 and matches objects by their place under the roots

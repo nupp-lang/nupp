@@ -155,14 +155,14 @@ graph TD
     - Owned allocations copy by layout and remap typed pointer fields. An untyped pointer or opaque handle is refused unless its binding declares a policy. The SQLite binding restores through `sqlite3_serialize`.
   - [x] `snapshot-c-structs` Capture `cdef struct` values by layout
     - Compiling erases a `cdef struct`, so a save refuses one that isn't a field of a `struct`, though the checker admits it. Give its values their declaration at run time, as `struct` values have. A test saves and restores one through a typed field and through `any`.
-- [ ] `snapshot-live-operations` Drain operations and fork safely (**PHASE**)
+- [x] `snapshot-live-operations` Drain operations and fork safely (**PHASE**)
   - [x] `snapshot-drain` Drain external operations within a deadline
     - Door: one-way: `nupp.snapshot.capture`, its `drain` and `ontimeout` options and `nupp.snapshot.atomic` become public.
     - New external operations outside an admitted atomic section park while a capture drains. Local file operations must finish before capture. At the deadline `"abort"` captures nothing and reports each request with where it started, and `"capture"` fails each caller with "interrupted by restore" after a restore. No test observes a request sent twice. A drain between two writes in `nupp.snapshot.atomic` lets the second write finish. If the section or a file operation misses the deadline, neither timeout mode takes a snapshot, and parked callers resume. History captures do not drain.
   - [x] `snapshot-restore-modes` Resume or fork a captured game
     - Door: one-way: resume and fork expose different identity and clock guarantees.
     - A resume restores `math.Random` streams and identities exactly. A fork draws cryptographic randomness and UUIDs afresh, carries no TLS session state and tells each restore policy to regenerate its identity, and a provider that cannot regenerate refuses it. Both report the wall-clock jump and changed host facts.
-- [ ] `snapshot-compact-saves` Keep durable saves small and accounted for (**PHASE**)
+- [x] `snapshot-compact-saves` Keep durable saves small and accounted for (**PHASE**)
   - [x] `snapshot-typed-encoding` Encode saves by schema and type
     - Door: one-way: changes the one current save format.
     - Each durable type's schema appears once. Objects carry a type index and ordered values, integers and references are variable-length, strings share one table, numeric arrays are columns with delta-encoded integers, and the outer framing compresses through `bytes.compress`. A fixture shows the size against the current format.
@@ -172,6 +172,6 @@ graph TD
   - [x] `snapshot-size-report` Report where a save's bytes go
     - Door: one-way: expose `nupp.snapshot.SizeReport` and `nupp snapshot inspect FILE`.
     - `nupp.snapshot.sizes` gives a save's sizes by root, type and field path, `nupp snapshot inspect FILE` prints them, and a test holds a fixture save to a byte budget.
-  - [ ] `snapshot-schema-fingerprints` Require a migration for a changed durable type
+  - [x] `snapshot-schema-fingerprints` Require a migration for a changed durable type
     - Door: one-way: the project records each durable type's fingerprint in a file it commits.
     - A durable type whose recorded fingerprint changes without a `serde.Migration` fails the build.

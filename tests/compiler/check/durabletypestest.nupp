@@ -1,0 +1,182 @@
+-- Saved types held to what `nupp.schemas` records of them.
+local test = require("assert")
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local tempproject: any = loader("helpers.tempproject")
+local scratchdir: any = loader("helpers.scratchdir")
+local durable: any = loader("nupp.compiler.check.durabletypes")
+
+local M = {}
+
+const HEAD = [[
+module game.settings
+
+]]
+
+const MIGRATION = [[
+local record Upgrade is serde.document.Migration
+    function apply(self, _: integer, value: serde.document.Document): serde.document.Document
+        return value
+    end
+end
+
+]]
+
+const RECORD = [[
+local record Volume
+    level: integer
+end
+
+local record Settings
+    volume: Volume
+    names: {string}
+    parent: Settings?
+end
+
+]]
+
+local function registering(record: string, arguments: string): string
+    return HEAD
+        .. MIGRATION
+        .. record
+        .. "local settings: types.Key<Settings> = types.Key()\n"
+        .. "serde.document.storeregistry():register("
+        .. arguments
+        .. ")\n"
+end
+
+const FIRST = "\"settings\", settings, serde.binding(Settings), 1, nil"
+const SECOND = "\"settings\", settings, serde.binding(Settings), 2, nil"
+const MIGRATED = "\"settings\", settings, serde.binding(Settings), 2, Upgrade()"
+
+-- What a project reports of its saved types: checks `source` with `schemas` as
+-- the project's record, or with none. One project checks each in turn, as an
+-- editor does, so an edit of either file has to reach the check.
+local type Project = {
+    reported: function(source: string, schemas: string?): {any},
+    close: function(): nil
+}
+
+local function project(): Project
+    local dir: string = tempproject.create({
+        ["nupp.lua"] = "return {include = {\".\"}}",
+        ["game/settings.nupp"] = "module game.settings\n"
+    })
+    local path = dir .. "/game/settings.nupp"
+    local record = dir .. "/nupp.schemas"
+    local graph: any = incremental.new(dir)
+
+    return {
+        reported = function(source: string, schemas: string?): {any}
+            os.remove(record)
+            if schemas ~= nil then
+                assert(fs.writeFile(record, schemas))
+            end
+            graph.diskChanged(record, 2)
+            graph.changeDocument(path, source)
+            local kept: {any} = {}
+            for _, diag in ipairs(graph.checkFile(path).diags) do
+                if diag.code == "NUPP2837" then
+                    kept[#kept + 1] = diag
+                else
+                    assert(diag.severity ~= "error", tostring(diag.code) .. " " .. tostring(diag.message))
+                end
+            end
+
+            return kept
+        end,
+        close = function(): nil
+            scratchdir.remove(dir)
+        end
+    }
+end
+
+local function only(found: {any}, message: string): any
+    test.eq(#found, 1)
+    assert(found[1].message:find(message, 1, true), found[1].message)
+
+    return found[1]
+end
+
+-- The line the first report says to add.
+local function lineFor(reported: any, source: string): string
+    local diag = only(reported(source, ""), "is not recorded")
+
+    local line = assert(diag.help:match("^add `([^`]+)`"), diag.help)
+
+    return line
+end
+
+-- A case, run with a project's `reported`.
+local function checking(body: function(reported: any): nil): function(): nil
+    return function(): nil
+        local held = project()
+        local ok, problem = pcall(body, held.reported)
+        held.close()
+        if not ok then
+            error(problem, 0)
+        end
+    end
+end
+
+M.aProjectThatRecordsNothingIsNotChecked = checking(function(reported: any): nil
+    test.eq(#reported(registering(RECORD, FIRST), nil), 0)
+end)
+
+M.aRecordedVersionPasses = checking(function(reported: any): nil
+    local source = registering(RECORD, FIRST)
+    local line = lineFor(reported, source)
+    assert(line:match("^1 %x+ settings$"), line)
+    test.eq(#reported(source, "# what we save\n\n" .. line .. "\n"), 0)
+end)
+
+M.aChangedTypeNeedsAnotherVersionAndAMigration = checking(function(reported: any): nil
+    local before = lineFor(reported, registering(RECORD, FIRST))
+    local changed = RECORD:gsub("level: integer", "level: number")
+    local diag = only(reported(registering(changed, FIRST), before), "Settings changed since version 1")
+    local line = assert(diag.help:match("add `([^`]+)`"), diag.help)
+    assert(line:match("^2 %x+ settings$"), line)
+    only(reported(registering(changed, SECOND), before .. "\n" .. line), "has no migration from version 1")
+end)
+
+M.aNewVersionNeedsAMigration = checking(function(reported: any): nil
+    local before = lineFor(reported, registering(RECORD, FIRST))
+    local changed = RECORD:gsub("names: {string}", "names: {[string]: string}")
+    only(reported(registering(changed, SECOND), before), "version 2 of \"settings\" has no migration from version 1")
+    local diag = only(reported(registering(changed, MIGRATED), before), "version 2 of \"settings\" is not recorded")
+    local line = assert(diag.help:match("^add `([^`]+)`"), diag.help)
+    test.eq(#reported(registering(changed, MIGRATED), before .. "\n" .. line .. "\n"), 0)
+end)
+
+M.onlyWhatIsWrittenCounts = checking(function(reported: any): nil
+    local line = lineFor(reported, registering(RECORD, FIRST))
+    local same = [[
+local record Level
+    level: integer = 3
+end
+
+local record Settings
+    parent: Settings?
+    names: {string}
+    volume: Level
+    function loud(self): boolean
+        return self.volume.level > 5
+    end
+end
+
+]]
+    test.eq(lineFor(reported, registering(same, FIRST)), line)
+end)
+
+M.aNameThatIsNoLiteralIsNotChecked = checking(function(reported: any): nil
+    local source = registering(RECORD, FIRST):gsub("register%(\"settings\"", "register(tostring(1)")
+    test.eq(#reported(source, ""), 0)
+end)
+
+M.aMalformedLineIsReported = checking(function(reported: any): nil
+    only(reported(registering(RECORD, FIRST), "# first\nsettings 1\n"), "line 2 of nupp.schemas")
+    test.eq(durable.parse("1 AB12 a name \r\n").names["a name"][1], "ab12")
+end)
+
+return M
