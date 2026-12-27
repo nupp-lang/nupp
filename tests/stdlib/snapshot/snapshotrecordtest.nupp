@@ -634,4 +634,18 @@ function M.aCheckpointsPoliciesLoadWhenAValueNeedsThem(): nil
     assert(restorepolicies.covering(key).name == name)
 end
 
+-- A save names a record's type by its declaration, and a restore loads the declaring
+-- module from the program's image alone.
+function M.aDeclarationsKeySaysWhichModuleMakesIt(): nil
+    local loader: any = require
+    local reflection: any = loader("nupp.runtime.provider.corereflection")
+    local libraries: any = loader("nupp.runtime.libraryvalues")
+    assert(reflection.declaringModule("app.world\0runtime\0" .. "2") == "app.world")
+    assert(reflection.declaringModule("nupp.chunk\0runtime\0" .. "2") == nil, "every chunk of load has this name")
+    assert(reflection.declaringModule("src/app/world.nupp\0nested\0" .. "40") == nil)
+    assert(libraries.imageModule("nupp.runtime.provider.corereflection") ~= nil)
+    -- This project has the file, and the program running the suite doesn't carry it.
+    assert(not pcall(libraries.imageModule, "tests.stdlib.snapshot.latepolicy"))
+end
+
 return M

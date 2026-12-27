@@ -183,6 +183,12 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
 
     test.eq(symbolNames("close")["File.close"], "method")
     assert(symbolNames("Hidden").Hidden, "a local record is listed")
+    test.deepeq(symbolNames("--file pool.nupp"), {
+        Closeable = "interface",
+        File = "class",
+        Hidden = "class",
+        drain = "function"
+    })
 
     contains(capture(dir, "grep nothing; echo __exit__:$?"), "__exit__:1", "no match fails")
     contains(capture(dir, "grep Fil.close; echo __exit__:$?"), "pool.File.close", "and suggests a name")
