@@ -2146,7 +2146,7 @@ local function halves(n: integer): function(): (string?, number, integer)
     local at: integer = 0
     return function(): (string?, number, integer)
         at = at + 1
-        if at > n then return nil as any end
+        if at > n then return nil, nil as any, nil as any end
         return "h" .. at, at / 2, at
     end
 end
