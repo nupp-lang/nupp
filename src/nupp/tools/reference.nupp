@@ -1815,7 +1815,8 @@ return m
             "NUPP2615",
             "NUPP2616",
             "NUPP2620",
-            "NUPP2621"
+            "NUPP2621",
+            "NUPP2623"
         },
         body = [=[
 `affine(T[, cleanup])` is a transparent compile-time type-generator call,

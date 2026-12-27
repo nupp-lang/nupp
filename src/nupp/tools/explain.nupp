@@ -2721,6 +2721,18 @@ ENTRIES[
 ENTRIES[
     #ENTRIES + 1
 ] = {
+    code = "NUPP2623",
+    summary = "A value and its region don't stay together",
+    rule = "Dropping a `Region<T>` frees its root and everything the root reaches, so a value that lives in one can't be kept anywhere that lasts longer: a record outside the region, another region, or a function that may keep its argument. A region in turn holds only what was built in it, so a value from outside can't be stored there. Store an id, copy the fields you need, or build the value where it is stored. Numbers, booleans and strings are copied, and a store that stays inside one region passes.",
+    wrong = "local region = require(\"region\")\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.target = level.root.boss\nend\n\nreturn aim\n",
+    right = "local region = require(\"region\")\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.id = level.root.boss.id\nend\n\nreturn aim\n",
+    related = {"NUPP2602", "NUPP2608"},
+    docs = "docs/learn/runtime/ownership/borrowing.md#values-that-live-in-a-region",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
     code = "NUPP3002",
     summary = "The retired Lua generator could not spell a struct field in C",
     rule = "This diagnostic belonged to the Lua generator, which spelled each field of a `struct` as a C declarator inside the `ffi.typeof` string LuaJIT laid it out from. The VM lays a struct out from its checked field types, so nothing reports this code.",

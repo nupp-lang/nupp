@@ -98,7 +98,7 @@ local function aim(hud: Hud): nil
     hud.target = level.root.enemies[1]
 end
 ]],
-        "NUPP2608",
+        "NUPP2623",
         "can't be stored in `hud.target`, which can outlive `level`"
     )
 end
@@ -113,7 +113,7 @@ local function aim(hud: Hud): nil
     end
 end
 ]],
-        "NUPP2608",
+        "NUPP2623",
         "`enemy` can't be stored"
     )
 end
@@ -148,7 +148,7 @@ local one = region.create(load, "cave")
 local two = region.create(load, "keep")
 one.root.boss = two.root.enemies[1]
 ]],
-        "NUPP2608",
+        "NUPP2623",
         "another region"
     )
 end
@@ -171,7 +171,7 @@ local function add(enemy: Enemy): nil
     level.root.boss = enemy
 end
 ]],
-        "NUPP2608",
+        "NUPP2623",
         "`enemy` can't be stored in `level.root.boss`"
     )
 end
@@ -217,7 +217,7 @@ end
 local level = region.create(load, "cave")
 keep(level.root.enemies[1])
 ]],
-        "NUPP2608",
+        "NUPP2623",
         "this call may keep it"
     )
 end
@@ -233,7 +233,7 @@ local function aim(other: Enemy): nil
     link(other, level.root.enemies[1])
 end
 ]],
-        "NUPP2608",
+        "NUPP2623",
         "this call stores it in `other`"
     )
 end
@@ -249,7 +249,7 @@ local function aim(hud: Hud): nil
     hud.target = pick(level.root)
 end
 ]],
-        "NUPP2608",
+        "NUPP2623",
         "can't be stored in `hud.target`"
     )
 end

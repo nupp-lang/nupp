@@ -278,7 +278,7 @@ export function install(c: state.Checker): Ops
             return true
         end
         c.diag(
-            "NUPP2608",
+            "NUPP2623",
             value,
             (
                 "%s lives in %s, and %s can't start to name it"
@@ -307,7 +307,7 @@ export function install(c: state.Checker): Ops
             return true
         end
         c.diag(
-            "NUPP2608",
+            "NUPP2623",
             value,
             into ~= nil
             and (
@@ -449,7 +449,7 @@ export function install(c: state.Checker): Ops
             local why = kept(queries, each)
             if why ~= nil then
                 c.diag(
-                    "NUPP2608",
+                    "NUPP2623",
                     each.value,
                     ("%s lives in %s, and %s"):format(written(view, each.value), describe(each.place), why),
                     nil,
@@ -460,7 +460,7 @@ export function install(c: state.Checker): Ops
         for _, each in ipairs(incoming) do
             if not fresh(queries, each.value, 1) then
                 c.diag(
-                    "NUPP2608",
+                    "NUPP2623",
                     each.value,
                     (
                         "%s can't be stored in %s, because %s may not reach a value outside it"
