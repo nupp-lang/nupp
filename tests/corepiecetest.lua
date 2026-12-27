@@ -809,9 +809,10 @@ end
 -- A record's methods are what one module calls of another by name: an exported function
 -- is called through the value the module holds. `double` has the entry its declaration
 -- gives it. `first` answers what an unknown read did, so its entry gives a value where
--- its declaration says an integer. `make` builds a record for `total`, which only calls
--- within the module can take in their own storage, and `scaled` cleans an owned value
--- up by a typed call.
+-- its declaration says an integer. `count` takes any number of arguments, which only an
+-- ordinary call gathers for it, so it has no typed entry. `make` builds a record for
+-- `total`, which only calls within the module can take in their own storage, and
+-- `scaled` cleans an owned value up by a typed call.
 local TYPED_ALPHA = [[
 module pieces.alpha
 export record Counter
@@ -819,6 +820,7 @@ export record Counter
 end
 function Counter:double(value: integer): integer return value * 2 end
 function Counter:first(values: {integer}): integer return values[1] end
+function Counter:count(value: integer, ...: integer): integer return value + select("#", ...) end
 export record Pair
     left: integer
     right: integer
@@ -853,7 +855,7 @@ module pieces.beta
 local alpha = require("pieces.alpha")
 export function through(n: integer): integer
     local counter = alpha.Counter(value = n)
-    return counter:double(n) + counter:first({n}) + alpha.total(n) + alpha.scaled(n)
+    return counter:double(n) + counter:first({n}) + counter:count(n, 1, 2) + alpha.total(n) + alpha.scaled(n)
 end
 export function made(n: integer): integer
     local pair = alpha.make(n, 2)
@@ -924,6 +926,7 @@ function M.typedPiecesCallEachOtherByDeclaredEntries()
         local alpha, beta = pieceOf(built, "pieces.alpha"), pieceOf(built, "pieces.beta")
         test.eq(entryCalled(beta, "Counter:double"), "vi>i")
         test.eq(entryCalled(beta, "Counter:first"), "")
+        test.eq(entryCalled(beta, "Counter:count"), "")
         local typedCalls = 0
         for _, fn in ipairs(beta.functions) do
             for _, call in ipairs(fn.calls) do
@@ -936,7 +939,7 @@ function M.typedPiecesCallEachOtherByDeclaredEntries()
         -- What a module publishes beside its initializer's kind is only the entries its
         -- declarations don't give.
         local published = corepiece.initializerResult(alpha)
-        assert(not published:find("double", 1, true), published)
+        assert(not published:find("double", 1, true) and not published:find("count", 1, true), published)
         assert(corepiece.initializerKind(published) == corepiece.initializerKind(corepiece.initializerResult(beta)))
     end)
 end

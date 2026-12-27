@@ -275,6 +275,10 @@ export record Binding
     --- Aggregate field regions a result binding was proven to cover.
     partitionFields: any
 
+    --- The binding whose region a path initializer named part of. A use of this
+    --- binding is made under that one's loan.
+    regionBase: any
+
     --- The intrinsic a scalar namespace member names.
     scalarIntrinsic: string?
 

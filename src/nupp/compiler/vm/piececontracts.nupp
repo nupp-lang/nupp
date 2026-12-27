@@ -53,9 +53,10 @@ end
 local NEW_CLOSURE, GET_UPVAL, REQUIRE = opcode("NewClosure"), opcode("GetUpval"), opcode("Require")
 local relocated = bytecode.functionOperands()
 -- The instructions a call record names.
-const CALLS: {
-    [integer]: boolean
-} = {[opcode("CallK")] = true, [opcode("CallV")] = true, [opcode("PCall")] = true, [opcode("CALLT")] = true}
+const CALLS: {[integer]: boolean} = {}
+for _, name in ipairs({"CallK", "CallV", "PCall", "CALLT", "CALLF", "CALLI"}) do
+    CALLS[opcode(name)] = true
+end
 
 -- The refusal raised by `need`, told apart from a fault in the checks.
 local Refused = {}

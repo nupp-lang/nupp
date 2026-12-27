@@ -381,8 +381,8 @@ local function typed(state: any, unit: any, owners: {any}, sources: {any}, symbo
     -- The functions it names, before the versions it asks for are named.
     local functions = #symbols
 
-    local function parameters(signature: integer?): {string}
-        return signature ~= nil and output.signatures[signature + 1].params or {}
+    local function signatureAt(signature: integer?): any
+        return signature ~= nil and output.signatures[signature + 1] or {params = {}}
     end
 
     local plan: genericversions.Plan = {module = owners[1].scope.name, list = {}, calls = {}, forwards = {}}
@@ -408,7 +408,7 @@ local function typed(state: any, unit: any, owners: {any}, sources: {any}, symbo
         return functiontyping.facts(
             output.graphs[at],
             version or owners[at],
-            parameters(output.catalog[at].signature),
+            signatureAt(output.catalog[at].signature),
             function(term: any): any
                 return calls[term.contract] or functiontyping.calleeOf(output, named, term)
             end,
@@ -450,13 +450,13 @@ local function typed(state: any, unit: any, owners: {any}, sources: {any}, symbo
     for index = 1, functions do
         local symbol = symbols[index]
         if symbol.kind == "function" then
-            symbol.entry = functiontyping.declared(named[#owners + index], parameters(symbol.signature))
+            symbol.entry = functiontyping.declared(named[#owners + index], signatureAt(symbol.signature))
         end
     end
     local lines: {string} = {}
     for at = 2, #owners do
         local entry = typedentries.text(known[at].entry)
-        if entry ~= functiontyping.declared(owners[at], parameters(output.catalog[at].signature)) then
+        if entry ~= functiontyping.declared(owners[at], signatureAt(output.catalog[at].signature)) then
             lines[#lines + 1] = PUBLISHED_LINE .. state.keys[owners[at]] .. PUBLISHED_FIELD .. entry
         end
     end

@@ -91,12 +91,13 @@ function M.anUnknownBuiltinIsRefusedWithTheNearestName(): nil
     )
     -- A target's list is the manifest's, and is refused as the manifest.
     write(
-        directory .. "/nupp.lua",
+        directory .. "/package.nupp",
         [[
-return {
+return Manifest(
+    edition = 1,
     include = {"src"},
-    build = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, without = {"crcfixtur"}},
-}
+    build = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, without = {"crcfixtur"}}
+)
 ]]
     )
     report, built = closure.build(directory, "", fixture())
@@ -147,16 +148,17 @@ function M.theTargetsWithoutListStripsToo(): nil
     end
     local directory = project("uses")
     write(
-        directory .. "/nupp.lua",
+        directory .. "/package.nupp",
         [[
-return {
+return Manifest(
+    edition = 1,
     include = {"src"},
     build = {
         targets = {
             server = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, without = {"crcfixture"}},
         },
-    },
-}
+    }
+)
 ]]
     )
     local report, built = closure.build(directory, "", fixture())

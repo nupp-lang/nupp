@@ -19,6 +19,7 @@ const checkedkinds = require("nupp.compiler.vm.checkedkinds")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 const coretyping = require("nupp.compiler.vm.coretyping")
 const genericversions = require("nupp.compiler.vm.genericversions")
+const interfacecalls = require("nupp.compiler.vm.interfacecalls")
 const placement = require("nupp.compiler.placement")
 const slotassignment = require("nupp.compiler.vm.slotassignment")
 const typedentries = require("nupp.compiler.vm.typedentries")
@@ -44,6 +45,7 @@ export type Facts = {
     wraps: {[integer]: boolean},
     constructions: {[integer]: constructionsites.Construction},
     cleaners: {[integer]: integer},
+    methods: {[integer]: integer},
     fits: boolean,
     entry: typedentries.Entry?,
     callees: {[integer]: typedrecords.Signature}
@@ -52,9 +54,9 @@ export type Facts = {
 --- What `derive` reads (nupp.compiler.vm.coregraphexecutable): function `id`, its graph
 --- and its facts, the typed entries of the functions it calls by id, how its graph
 --- reads, its constructions by the value that made each, and by block the objects its
---- calls pass. `versions` is the version of a generic each of its calls runs, by
---- contract, and `version` its own key when it is one
---- (nupp.compiler.vm.genericversions).
+--- calls pass and the interface methods they call. `versions` is the version of a
+--- generic each of its calls runs, by contract, and `version` its own key when it is
+--- one (nupp.compiler.vm.genericversions).
 export type Typing = {
     id: integer,
     graph: any,
@@ -66,6 +68,7 @@ export type Typing = {
     constructions: {[integer]: constructionsites.Construction},
     read: typedrecords.Reader,
     callees: {[integer]: typedrecords.Signature},
+    methods: {[integer]: integer},
     objects: boolean
 }
 
@@ -129,8 +132,8 @@ export function calleeOf(view: any, owners: {any}, term: any): any
     return owners[(contract.target as integer) + 1]
 end
 
---- The facts of `g`, the graph of checked `owner`, whose signature takes parameters of
---- `kinds`. `callee(term)` is the checked owner of the function invoke `term` calls,
+--- The facts of `g`, the graph of checked `owner`, whose signature is `signature`.
+--- `callee(term)` is the checked owner of the function invoke `term` calls,
 --- when it is known, and `idOf` the id the graph uses for the function with a program
 --- owner id, or nil for one it can't name. The entry is what its own body allows:
 --- `place` decides which objects it takes and gives. `bound` gives the kinds of the
@@ -138,7 +141,7 @@ end
 export function facts(
     g: any,
     owner: any,
-    kinds: {string},
+    signature: any,
     callee: function(any): any,
     idOf: function(integer): integer?,
     bound: {[string]: string}?
@@ -176,8 +179,9 @@ export function facts(
         wraps = wraps,
         constructions = constructions,
         cleaners = cleaners,
+        methods = interfacecalls.of(g),
         fits = used ~= nil and used.intCount <= OBJECT_REGISTERS and used.floatCount <= OBJECT_REGISTERS,
-        entry = typedentries.entryOf(g, kinds, classes),
+        entry = typedentries.entryOf(g, signature, classes),
         callees = {}
     }
 end
@@ -215,6 +219,7 @@ export function typing(
         constructions = typedrecords.madeAt(read, known.constructions),
         read = read,
         callees = known.callees,
+        methods = known.methods,
         objects = known.fits
     }
 end
@@ -324,9 +329,14 @@ export function placeApart(
 end
 
 --- The entry the declaration of checked `owner` gives it, as `typedentries.text` writes
---- it, when its signature takes parameters of `kinds`: what another module's typed
---- calls take it to have, unless its module publishes otherwise.
-export function declared(owner: any, kinds: {string}): string
+--- it, when its signature is `signature`: what another module's typed calls take it to
+--- have, unless its module publishes otherwise. One that takes any number of arguments
+--- has none, as in `typedentries.entryOf`.
+export function declared(owner: any, signature: any): string
+    if signature.variadic then
+        return ""
+    end
+    local kinds: {string} = signature.params
     local params: {string} = {}
     for index, kind in ipairs(owner.paramKinds) do
         params[index] = coretyping.kindClass(kind) or "v"
