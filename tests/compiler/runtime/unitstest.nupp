@@ -264,7 +264,7 @@ function M.aRefusedPermissionHasItsOwnCode(): nil
         return testAssert.suite.skip("Windows has no permission bits to take away")
     end
     local path = os.tmpname()
-    os.execute("chmod 000 '" .. path .. "'")
+    assert(loader("nupp.runtime.filesystem").chmod(path, 0))
     local readable = io.open(path, "rb")
     if readable ~= nil then
         readable:close()
