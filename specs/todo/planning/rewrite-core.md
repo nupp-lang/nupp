@@ -167,9 +167,9 @@ These are the waits between specs beyond each member spec's own:
 - collector-and-barrier starts on snapshot-cards, and deletes the old collector
   paths only once regions lands, because `bytes.allocator` still uses a
   finalizer until then.
-- debugger's first release waits on no other spec. The waits of its later
-  parts are in its
-  [design](../../design/runtime/debugger-design.md#later-parts).
+- debugger's first release waits on no other spec. debugger-copies waits on
+  snapshot-policies, debugger-history on snapshot-cards and snapshot-policies,
+  debugger-live on stencil-tier, and debugger-optimized on optimizing-tier.
 - write-tracking, effect-bounds, error-handling and imports wait on
   core-interpreter, and on no performance gate.
 - performance-tuning waits on the tier each of its phases measures, and nothing

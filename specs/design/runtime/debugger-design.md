@@ -174,15 +174,14 @@ which translates to the same operations plus stepping.
 
 ### Later parts
 
-Each gets its own spec, written by a task of the
-[debugger spec](../../todo/runtime/debugger.md#tasks):
+Each has its own spec:
 
 | Part | Adds | Waits on |
 | --- | --- | --- |
-| Copies | Restorable stops, restricted providers, `eval`, `try` | The table of raises with no effect before them; [`snapshot-policies`](../../todo/runtime/snapshot-policies.md#tasks) for restore policies; a test that resuming the original raises the same error and runs each cleanup once |
-| History | Recordings, `changed`, `trace` | [`snapshot-cards`](../../todo/runtime/snapshot-cards.md#tasks); `snapshot-dirty-tracking` and `snapshot-delta-capture` in [snapshot policies](../../todo/runtime/snapshot-policies.md#tasks); `snapshot-history-replay` in the [native runtime plan](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks); providers that record every effect |
-| Live programs | The debug service, `control`, the local socket, the editor adapter | The parking stop; [`stencil-tier`](../../todo/compiler/stencil-tier.md#tasks) |
-| Optimized code | Reports, stops and frames in tier 2 | Guards and exits in the [optimizing tier](../../todo/compiler/optimizing-tier.md#tasks), and its rules for writing a frame out |
+| [Copies](../../todo/runtime/debugger-copies.md) | Restorable stops, restricted providers, `eval`, `try` | The table of raises with no effect before them; [`snapshot-policies`](../../todo/runtime/snapshot-policies.md#tasks) for restore policies; a test that resuming the original raises the same error and runs each cleanup once |
+| [History](../../todo/runtime/debugger-history.md) | Recordings, `changed`, `trace` | [`snapshot-cards`](../../todo/runtime/snapshot-cards.md#tasks); `snapshot-dirty-tracking` and `snapshot-delta-capture` in [snapshot policies](../../todo/runtime/snapshot-policies.md#tasks); `snapshot-history-replay` in the [native runtime plan](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks); providers that record every effect |
+| [Live programs](../../todo/runtime/debugger-live.md) | The debug service, `control`, the local socket, the editor adapter | The parking stop; [`stencil-tier`](../../todo/compiler/stencil-tier.md#tasks) |
+| [Optimized code](../../todo/runtime/debugger-optimized.md) | Reports, stops and frames in tier 2 | Guards and exits in the [optimizing tier](../../todo/compiler/optimizing-tier.md#tasks), and its rules for writing a frame out |
 
 ### Limits
 

@@ -18,7 +18,7 @@ state(at = "k7f2@1", path = "state.score")
 
 This spec builds the first release of the
 [debugger design](../../design/runtime/debugger-design.md), which holds the
-decisions the later parts share. The last phase writes their specs.
+decisions the later parts share. Their specs are listed there.
 
 ## Requirements
 
@@ -357,20 +357,20 @@ graph TD
 - [ ] `debug-measured` Measure whether it helps (**PHASE**)
   - `evals/` gains a tier of programs with a planted bug, among them a wrong value set long before the failure, bad task ordering and state that goes wrong after many frames. Each runs with the same agent and budget with and without the server.
   - The record under `docs/evidence/` gives both conditions' fix rates, costs and turns, and names each operation that raised neither the fix rate nor lowered the cost, with what changes about it.
-- [ ] `debug-later-specs` Write the specs of the later parts (**PHASE**) (**PARALLEL**)
-  - [ ] `debug-copies-spec` Write the spec for `eval` and `try`
+- [x] `debug-later-specs` Write the specs of the later parts (**PHASE**) (**PARALLEL**)
+  - [x] `debug-copies-spec` Write the spec for `eval` and `try`
     - Writes spec: `specs/todo/runtime/debugger-copies.md`
     - It builds [copies](../../design/runtime/debugger-design.md#copies) and restorable stops, and waits on the snapshot policies that restore files, timers and processes.
     - It has tasks for the generated table of raises with no effect before them, for restricted providers installed before the snapshot is read, and for hostile restore policies, cleanups and C bindings that try to reach files, the network and processes. No restorable stop ships before a test shows that resuming the original raises the same error and runs each cleanup once, and that a copy never runs the original's.
-  - [ ] `debug-history-spec` Write the spec for recordings, `changed` and `trace`
+  - [x] `debug-history-spec` Write the spec for recordings, `changed` and `trace`
     - Writes spec: `specs/todo/runtime/debugger-history.md`
     - It builds [history](../../design/runtime/debugger-design.md#history), and waits on `snapshot-cards`, `snapshot-dirty-tracking`, `snapshot-delta-capture` and `snapshot-history-replay`.
     - It has tasks for providers that record every effect, for a replay that matches the original's state at each snapshot in every tier, and for `changed` against an interpreter that checks the value after every store, with 0, 1, 0 in one interval and a path that points to a new object among the cases.
     - Its last task measures throughput, p99, p999 and the longest frame with recording off and on, per tier, before recording can be on by default.
-  - [ ] `debug-live-spec` Write the spec for live programs and editors
+  - [x] `debug-live-spec` Write the spec for live programs and editors
     - Writes spec: `specs/todo/runtime/debugger-live.md`
     - It builds [live programs and editors](../../design/runtime/debugger-design.md#live-programs-and-editors), and waits on `stencil-tier`.
     - It has tasks for a stop that parks the worker without running code on its heap, for a local socket and named pipe only the same user can open, for `--debug=control`, and for the Debug Adapter Protocol.
-  - [ ] `debug-optimized-spec` Write the spec for optimized code
+  - [x] `debug-optimized-spec` Write the spec for optimized code
     - Writes spec: `specs/todo/runtime/debugger-optimized.md`
     - It waits on the optimizing tier's guards and exits. It reads frames where that tier already writes them out, shows a variable nothing reads again as gone, and extends `debug-code-unchanged` to that tier's code.
