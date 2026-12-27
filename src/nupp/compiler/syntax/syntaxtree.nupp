@@ -280,7 +280,10 @@ syntaxtree.FIELDS = {
         {name = "keyword", token = true, list = false},
         {name = "equal", token = true, list = false},
         {name = "value", token = false, list = false},
-        {name = "stat", token = false, list = false}
+        {name = "stat", token = false, list = false},
+        {name = "publishedPath", token = true, list = true},
+        {name = "publishedNames", token = true, list = true},
+        {name = "published", token = false, list = true}
     },
     {{name = "clauses", token = false, list = true}, {name = "elseClause", token = false, list = false}},
     {
@@ -328,7 +331,9 @@ syntaxtree.FIELDS = {
         {name = "types", token = false, list = true},
         {name = "exprs", token = false, list = true},
         {name = "pattern", token = false, list = true},
-        {name = "patternSource", token = false, list = false}
+        {name = "patternSource", token = false, list = false},
+        {name = "importTok", token = true, list = false},
+        {name = "importPath", token = true, list = true}
     },
     {
         {name = "sourceName", token = true, list = false},
@@ -757,6 +762,15 @@ ExportStmt.VALUE = 3
 --- The field code of `stat`.
 ExportStmt.STAT = 4
 
+--- The field code of `publishedPath`.
+ExportStmt.PUBLISHED_PATH = 5
+
+--- The field code of `publishedNames`.
+ExportStmt.PUBLISHED_NAMES = 6
+
+--- The field code of `published`.
+ExportStmt.PUBLISHED = 7
+
 --- Appends a `exportStmt` node whose subtree started at `mark`, spanning flat
 --- tokens `first` up to but not including `stop`.
 function ExportStmt.close(tree: postorder.Tree, mark: integer, first: integer, stop: integer): integer
@@ -781,6 +795,21 @@ end
 --- The `stat` of a `exportStmt` node.
 function ExportStmt.stat(tree: postorder.Tree, node: integer): integer?
     return child(tree, node, 5, 4, "ExportStmt.stat")
+end
+
+--- The module path of `export a.b.{x}`.
+function ExportStmt.publishedPath(tree: postorder.Tree, node: integer): {integer}
+    return tokenList(tree, node, 5, 5, "ExportStmt.publishedPath")
+end
+
+--- The names `export a.b.{x}` publishes.
+function ExportStmt.publishedNames(tree: postorder.Tree, node: integer): {integer}
+    return tokenList(tree, node, 5, 6, "ExportStmt.publishedNames")
+end
+
+--- The single exports those names stand for.
+function ExportStmt.published(tree: postorder.Tree, node: integer): {integer}
+    return nodeList(tree, node, 5, 7, "ExportStmt.published")
 end
 
 syntaxtree.ExportStmt = ExportStmt
@@ -1219,7 +1248,7 @@ end
 
 syntaxtree.LocalFuncStmt = LocalFuncStmt
 
---- `local a, b: T = ...`, and its `const` spelling.
+--- `local a, b: T = ...`, its `const` spelling, and `import a.b`.
 local LocalStmt = {}
 
 --- The kind code of `localStmt` nodes.
@@ -1239,6 +1268,12 @@ LocalStmt.PATTERN = 4
 
 --- The field code of `patternSource`.
 LocalStmt.PATTERN_SOURCE = 5
+
+--- The field code of `importTok`.
+LocalStmt.IMPORT_TOK = 6
+
+--- The field code of `importPath`.
+LocalStmt.IMPORT_PATH = 7
 
 --- Appends a `localStmt` node whose subtree started at `mark`, spanning flat
 --- tokens `first` up to but not including `stop`.
@@ -1270,6 +1305,16 @@ end
 --- The one value selected by a binding pattern.
 function LocalStmt.patternSource(tree: postorder.Tree, node: integer): integer?
     return child(tree, node, 18, 5, "LocalStmt.patternSource")
+end
+
+--- The `import` that opens the statement, when it is one.
+function LocalStmt.importTok(tree: postorder.Tree, node: integer): integer?
+    return token(tree, node, 18, 6, "LocalStmt.importTok")
+end
+
+--- The names of an import's module path.
+function LocalStmt.importPath(tree: postorder.Tree, node: integer): {integer}
+    return tokenList(tree, node, 18, 7, "LocalStmt.importPath")
 end
 
 syntaxtree.LocalStmt = LocalStmt

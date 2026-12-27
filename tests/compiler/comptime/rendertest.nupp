@@ -95,8 +95,8 @@ const ELSEWHERE: {
 }
 
 -- The parts that say nothing a run could tell: types, the words around a
--- part that is itself held to, what the checker leaves on a tree, and what
--- the parser refuses or never fills.
+-- part that is itself held to, what the checker leaves on a tree, what the
+-- parser refuses or never fills, and an import, which stands at a file's top.
 const UNSAID: {
     [string]: boolean
 } = {
@@ -113,6 +113,8 @@ const UNSAID: {
     open = true,
     close = true,
     ["args.table"] = true,
+    ["localStmt.importTok"] = true,
+    ["localStmt.importPath"] = true,
     ["methodCall.safeMethod"] = true,
     ["switchCase.body"] = true,
     ["switchElse.body"] = true,

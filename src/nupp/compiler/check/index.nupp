@@ -117,6 +117,19 @@ export function install(c: state.Checker): state.ExprHandlers
         return table.concat(parts, "."), current.token.text, names
     end
 
+    -- Whether the prelude's own global `builtin` holds `member` and the module of the
+    -- same name does not publish it. `nupp` is both a global with members of its own
+    -- and the compiler's private root module.
+    local function preludeHolds(builtin: any, module: string, member: string?): boolean
+        if not builtin or not builtin.t or not member or not c.env.resolveModuleExports then
+            return false
+        end
+        local held = c.fieldType(builtin.t, member)
+        local exports = held and c.env.resolveModuleExports(c.env, module) or nil
+
+        return exports ~= nil and not (exports.values and exports.values[member])
+    end
+
     local function qualifiedModule(node): Type?
         if not F.DotIndex.is(c.view, node) or node.writeContext or not c.env or not c.env.ensureProjectIndex then
             return nil
@@ -156,6 +169,9 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             local workspace = c.env.workspaceImport and c.env.workspaceImport(candidate)
             if declared or workspace ~= nil then
+                if candidate == root and not imported and preludeHolds(builtin, candidate, suffix[1]) then
+                    return nil
+                end
                 if moduleaccess.refuse(c, candidate, syntaxview.read(c.view, node, "name") or node) then
                     return T.any
                 end
