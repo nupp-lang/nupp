@@ -15,12 +15,9 @@ end
 return add(1, 2)
 ]]
 
-conformance.case(
-    "typed-bytecode#format-replaced",
-    "no tag dispatched or table opcode remains",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
+conformance.case("typed-bytecode#format-replaced", "no tag dispatched or table opcode remains", function(): nil
+    local counts = conformance.opcodes(
+        [[
 local function build(): {int64}
     local items: {int64} = {1, 2}
     items[1] = items[2] + 1
@@ -28,14 +25,12 @@ local function build(): {int64}
 end
 return build
 ]],
-            true
-        )
-        for _, retired in ipairs({"Add", "NewTable", "GetIdx", "SetIdx", "PCall", "Len"}) do
-            test(counts[retired] == nil, retired .. " is a retired opcode")
-        end
-    end,
-    INTERPRETER
-)
+        true
+    )
+    for _, retired in ipairs({"Add", "NewTable", "GetIdx", "SetIdx", "PCall", "Len"}) do
+        test(counts[retired] == nil, retired .. " is a retired opcode")
+    end
+end)
 
 conformance.case("typed-bytecode#instruction-words", "instructions are encoded as fixed words", function(): nil
     conformance.present("src/nupp/core/bytecode/*.nupp")
