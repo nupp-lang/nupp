@@ -161,7 +161,7 @@ end
 export const result = guarded(false) + plain(2)
 ]]
 
-    local catalog = assert(chunk.describeModule(source, "scalar-capability.nupp"))
+    local catalog = assert(chunk.describeModule(source, "scalar-capability.nupp", nil, "scalarcapability"))
     local graphs = {}
     local complete = program.compile(catalog, route.profile())
     for index, owner in ipairs(catalog.owners) do

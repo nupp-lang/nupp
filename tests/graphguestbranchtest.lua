@@ -1123,7 +1123,7 @@ end
 
 local function capabilityChunk(source, replaceable)
     local chunk = require("nupp.compiler.vm.corechunk")
-    local catalog, problem = chunk.describeModule(source, "scalar-capability.nupp")
+    local catalog, problem = chunk.describeModule(source, "scalar-capability.nupp", nil, "scalarcapability")
     assert(catalog, problem)
     local complete = program.compile(catalog, route.profile({replaceable = replaceable}))
     executable.fromChecked(complete, 8)
@@ -1328,7 +1328,7 @@ local species = assert(simd.vectors(array.uint8))
 local block = species:splat(123)
 export const result = (block == 123):any()
 ]],
-        "required-vector.nupp"
+        "src/requiredvector.nupp"
     )
     -- A required vector is kept and, with no vector unit, runs on the scalar
     -- core through simd.lane rather than being refused.

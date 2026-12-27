@@ -900,7 +900,7 @@ local SOURCES = {
     loadsource = {
         "tests/core/catalog-load-source.lua",
         stress ~= "loadsource" and "tests/core/catalog-load-file.lua" or nil,
-        stress ~= "loadsource" and "tests/core/catalog-load-instance.nupp" or nil,
+        stress ~= "loadsource" and "tests/core/src/nupp/core/loadinstance.nupp" or nil,
         stress ~= "loadsource" and "src/nupp/gpu/limits.nupp" or nil
     },
     runnerchunks = {
@@ -908,11 +908,7 @@ local SOURCES = {
         "tests/core/runner-chunk-script.nupp",
         "src/nupp/gpu/limits.nupp"
     },
-    testrunner = {
-        "tests/groups.nupp",
-        "tests/corewarnlogtest.lua",
-        "tests/helpers/providerstate.nupp"
-    }
+    testrunner = {"tests/groups.nupp", "tests/corewarnlogtest.lua", "tests/helpers/providerstate.nupp"}
 }
 -- The program arguments a case is run with, after the bridge's own.
 -- The bench entry measures one case, writes its record as JSON on standard

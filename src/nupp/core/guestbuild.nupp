@@ -3360,9 +3360,12 @@ export function guest(
     end
     for _, name in ipairs(case.instances or {}) do
         local display = "tests/core/" .. name .. ".nupp"
-        local bytes, problem = corechunk.compileModule(
+        -- Its path is outside src/, so it can't name the module.
+        local bytes, problem = corechunk.compileProgram(
             read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. display),
             display,
+            nil,
+            fixtureModule(name),
             nil,
             target
         )

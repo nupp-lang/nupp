@@ -435,14 +435,12 @@ end
 function M.aLibraryValueIsLoadedBeforeTheArgumentsOfItsCall()
     local name = "nupp.runtime.libraryvalues"
     local catalog, problem = corechunk.describeModule(
-        "module "
-        .. name
-        .. "\nexport const functions: {[string]: any} = {\n"
+        "export const functions: {[string]: any} = {\n"
         .. "    refuse = function(value: any): any\n"
         .. "        error(string.format(\"got %s\", type(value)), 2)\n    end\n}\n",
         "libraryvalues.nupp",
         "@libraryvalues.nupp",
-        "libraryvalues"
+        name
     )
     assert(catalog, problem)
     local profile = route.profile()
