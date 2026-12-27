@@ -139,11 +139,13 @@ end
 
 local function changingGraph(): any
     local counted: integer = 0
+
     local function count(): integer
         counted += 1
 
         return counted
     end
+
     local worker = coroutine.create(function(): nil
         local made: {any} = {}
         while true do
