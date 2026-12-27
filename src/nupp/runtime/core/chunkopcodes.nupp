@@ -696,7 +696,7 @@ export function objects(op: uint64): uint64
     elseif op == 65ULL then -- TYPED_CALLC
         return 0xCULL
     elseif op == 66ULL then -- TYPED_PANIC
-        return 0xCULL
+        return 0x1ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
         return 0x20000000001ULL
     elseif op == 68ULL then -- TYPED_ANYCAST_F64

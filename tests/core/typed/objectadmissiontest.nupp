@@ -220,7 +220,15 @@ function M.nothingElseReadsAnObject(): nil
     refused("a test", changed(code, 4, {"Not", 3, 2}))
     refused("an unboxing", changed(code, 4, {"UNBOX.I", 0, 2}))
     refused("a yield", changed(code, 4, {"YIELD.V", 3, 2}))
+    refused("a panic", changed(code, 7, {"PANIC", 2}))
     refused("a return of several", changed(code, 7, {"RetN", 1, 2}))
+end
+
+function M.aPanicRaisesAValue(): nil
+    needsTypedRuntime()
+    local ok, problem = pcall(conformance.runCode, {ENTER, {"KINT", 0, 7}, {"BOX.I", 1, 0}, {"PANIC", 1}, {"Ret", 1}})
+    test(not ok, "a panic raises")
+    test.eq(problem, 7)
 end
 
 -- A metamethod's call is staged in the frame's last slots, which the
