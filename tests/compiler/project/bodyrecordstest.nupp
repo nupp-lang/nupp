@@ -543,7 +543,7 @@ end
         {"return by * 2", "local made = {by}\n    return made[1] or 0"},
         {"return self.total + by", "self.total = self.total + by\n    return self.total"},
         {"return self.total + by", "held.count = held.count + by\n    return self.total"},
-        {"return self.total + by", "local add = function(): integer return by end\n    return self.total + add()"},
+        {"return self.total + by", "local function add(): integer return by end\n    return self.total + add()"},
         {"return self.total + by", "return self:first(self.names) == \"\" and by or self.total"},
         {"return self.total + by", "error(\"never\")"},
         {"return names[1] or \"\"", "self.names = names\n    return names[1] or \"\""},
