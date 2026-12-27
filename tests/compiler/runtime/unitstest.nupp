@@ -309,11 +309,8 @@ end
 -- though the program has other units.
 function M.aSavedUnitWhoseSourceIsNotCompiledIsRefused(): nil
     local unit: any = assert(compiler.compile<integer>("6 * 7", "answer"))
-    local bytes = snapshot.save({unit = unit})
-    local key: string = unit.key
-    local other = key:reverse() == key and key:rep(2):sub(2, #key + 1) or key:reverse()
-    local at = assert(bytes:find(key, 1, true)) as integer
-    local copy: any = snapshot.load(bytes:sub(1, at - 1) .. other .. bytes:sub(at + #key)).unit
+    unit.key = "another program's"
+    local copy: any = snapshot.load(snapshot.save({unit = unit})).unit
     local ok, raised = pcall(function(): nil
         copy:run({})
     end)

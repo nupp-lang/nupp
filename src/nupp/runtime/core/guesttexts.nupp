@@ -96,10 +96,10 @@ end
 -- Raises that a save cannot be restored because its module `name`, paused in its
 -- first run, is loaded here; `name` is nil for one the image keeps no name of.
 export function moduleLoaded(ctx: voidptr, name: uint64): nil
+    local state = strings.Builder(0ULL, 0ULL)
     if strings.header(name) == 0ULL then
         error("snapshot: a module paused in its first run is already loaded")
     end
-    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
         local builderLifetime = strings.open(h, state as strings.Builder*)
