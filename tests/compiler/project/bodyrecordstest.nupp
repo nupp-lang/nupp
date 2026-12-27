@@ -200,7 +200,7 @@ function Point.scaled(self: Point, by): integer
     return self.x
 end
 
-export const plain = function(value: integer)
+export function plain(value: integer)
     return value
 end
 
@@ -208,7 +208,7 @@ export const typed: function(value: integer): integer = function(value)
     return value
 end
 
-export const written = function(value: integer): integer
+export function written(value: integer): integer
     return value
 end
 ]]
