@@ -5,6 +5,7 @@ debug.log modulelevel
 debug.log timestampformat
 debug.log writersink
 os.host Pump:parked
+region Region:close
 serde.xml Reader:depth
 serde.xml Reader:kind
 serde.xml Reader:name
@@ -37,5 +38,3 @@ simd PropagatingMin:value
 simd WrappingProduct:value
 simd WrappingSum:value
 simd XorBits:value
-utf8 decoded
-utf8 position
