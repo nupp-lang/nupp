@@ -21,7 +21,7 @@ local debugranges = require("nupp.compiler.vm.debugranges")
 local debugsource = require("nupp.compiler.vm.debugsource")
 local sections = require("nupp.compiler.vm.typedsections")
 local debugsections = require("nupp.compiler.vm.debugsections")
-local foreignpacks = require("nupp.compiler.vm.foreignpacks")
+local callpacks = require("nupp.compiler.vm.callpacks")
 local slotassignment = require("nupp.compiler.vm.slotassignment")
 local typedvalues = require("nupp.compiler.vm.typedvalues")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
@@ -391,12 +391,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
     local scratch = objectBase + (array and array.size or 0)
     local callBase = scratch + 1
-    -- A C call takes its arguments from the call window where they fit there.
-    local foreign: {[integer]: foreignpacks.Calls} = typedValues and foreignpacks.plan(g, reads, typedPlan.tabled) or {}
-    if callBase + foreignpacks.widest(foreign) >= 250 then
-        foreign = {}
+    -- A C call or a yield takes its values from the call window where they fit there.
+    local packless: {[integer]: callpacks.Calls} = typedValues and callpacks.plan(g, reads, typedPlan.tabled) or {}
+    if callBase + callpacks.widest(packless) >= 250 then
+        packless = {}
     end
-    maximumArguments = math.max(maximumArguments, foreignpacks.widest(foreign)) as integer
+    maximumArguments = math.max(maximumArguments, callpacks.widest(packless)) as integer
     argumentSlots = math.max(maximumArguments, 1) as integer
     local highest = callBase + argumentSlots
     need(
@@ -932,7 +932,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         frameAt = emit({"ENTER", 0, 0, 0, 0, 0}, 0)
         for value = 1, g.nparams as integer do
             if typedClass[value] ~= nil then
-                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 0)
+                -- What it raises is the function's, whose position a graph
+                -- records first.
+                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 1)
             end
         end
         if own ~= nil then
@@ -1000,10 +1002,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local slotless: {{[integer]: boolean}} = {}
     local folded = typedValues and typedvalues.folded(g, immediateOperands, array, stacked) or typedvalues.none()
 
-    -- Emits operation `at` of a block whose C calls are `held` when it is part of one,
-    -- and whether it is.
-    local function foreignOperation(
-        held: foreignpacks.Calls,
+    -- Emits operation `at` of a block whose calls without a pack are `held` when it is
+    -- part of one, and whether it is.
+    local function packlessOperation(
+        held: callpacks.Calls,
         at: integer,
         args: {integer},
         dst: integer?,
@@ -1020,9 +1022,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 emit({"Move", physical(dst), callBase + 1}, position)
                 unboxMade(dst as integer, position)
             end
+        elseif held.yields[at] then
+            emit({"YIELD.V", physical(dst as integer), callBase + 1}, position)
         end
 
-        return argument ~= nil or descriptor ~= nil or held.dropped[at] == true
+        return held.counts[at] ~= nil or argument ~= nil or held.dropped[at] == true
     end
 
     -- Emits the graph's blocks as `typedPlan` has them. `returning` when it is the
@@ -1052,7 +1056,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local tables = typedPlan.tables[block.id]
             local objects = array and array.block == block.id and array or nil
             local data = stacked and stacked.block == block.id and stacked or nil
-            local native = foreign[block.id]
+            local direct = packless[block.id]
             -- The test its branch runs as one jump, whose operations it replaces.
             local fused = typedValues and typedbranches.fused(block, typedClass, reads) or nil
             local known = proved[block.id]
@@ -1073,8 +1077,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     break
                 end
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
-                if native ~= nil and foreignOperation(native, at, args, dst, position) then
-                    if dst ~= nil and native.descriptors[at] == nil then
+                if direct ~= nil and packlessOperation(direct, at, args, dst, position) then
+                    if dst ~= nil and direct.descriptors[at] == nil and not direct.yields[at] then
                         -- What only carries a call's arguments to it has no slot.
                         hidden[dst as integer] = true
                     end

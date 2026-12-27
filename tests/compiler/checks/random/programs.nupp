@@ -9,7 +9,7 @@ the owners in scope and their moves, and 64-bit arithmetic from
 `tests.compiler.checks.random.words`. The compiler has no part in either, and
 a shrunk program's expected lines are worked out afresh.
 
-There are three families:
+There are four families:
 
 - `owners`: records that own and log their `close`, bound in blocks, loops and
   arms, by constructors and by a call's first, second or only result, moved,
@@ -19,9 +19,12 @@ There are three families:
   either, their arithmetic, division, bits, order, text and conversion to
   `integer`;
 - `fields`: structs of 8 to 64 bit signed and unsigned fields, each written
-  from more than one width, or through `and` and `or`.
+  from more than one width, or through `and` and `or`;
+- `calls`: functions that call each other, C and interfaces, yield, raise and
+  catch, in a form of their own (`tests.compiler.checks.random.calls`).
 ]]
 
+const calls = require("tests.compiler.checks.random.calls")
 const words = require("tests.compiler.checks.random.words")
 
 export type Draw = function(integer): integer
@@ -66,7 +69,7 @@ export record Field
 end
 
 export record Scenario
-    family: "owners" | "words" | "fields"
+    family: "owners" | "words" | "fields" | "calls"
     name: string
     argument: integer
     fields: {Field}
@@ -74,6 +77,9 @@ export record Scenario
 
     --- How many bits the words of a `words` scenario have, 64 or 32.
     bits: integer = 64
+
+    --- The functions of a `calls` scenario, whose `body` is empty.
+    unit: calls.Unit?
 end
 
 export record Program
@@ -375,6 +381,10 @@ export function expected(program: Program): {string}?
     local log: {string} = {}
     local ok, failure = pcall(function(): nil
         for _, scenario in ipairs(program.scenarios) do
+            if scenario.unit ~= nil then
+                calls.run(scenario.unit, scenario.name, scenario.argument, log, invalid)
+                continue
+            end
             local state = State(log = log, scopes = {}, fields = {}, stored = {}, returned = 0, scenario = scenario)
             for _, field in ipairs(scenario.fields) do
                 state.fields[field.name] = field
@@ -638,16 +648,20 @@ end
 --- `program` as a Nupp program that returns what it logged, a line each.
 export function source(program: Program): string
     local writer = Writer(lines = {}, word = "uint64")
-    for _, scenario in ipairs(program.scenarios) do
-        writeScenario(writer, scenario)
-    end
-
-    local owning = false
+    local owning, calling = false, false
     for _, scenario in ipairs(program.scenarios) do
         owning = owning or scenario.family == "owners"
+        if scenario.unit ~= nil then
+            calling = true
+            calls.source(scenario.unit, scenario.name, scenario.argument, writer.lines)
+        else
+            writeScenario(writer, scenario)
+        end
     end
 
-    return PROLOGUE .. (owning and OWNERS or "") .. table.concat(writer.lines, "\n") .. "\n" .. EPILOGUE
+    return PROLOGUE .. (
+        owning and OWNERS or ""
+    ) .. (calling and calls.PROLOGUE or "") .. table.concat(writer.lines, "\n") .. "\n" .. EPILOGUE
 end
 
 --- The statement kinds and operators `program` holds, by name: what the
@@ -677,6 +691,9 @@ export function constructs(program: Program): {[string]: boolean}
 
     for _, scenario in ipairs(program.scenarios) do
         each(scenario.body)
+        if scenario.unit ~= nil then
+            calls.constructs(scenario.unit, held)
+        end
     end
 
     return held
@@ -1032,7 +1049,20 @@ local function fieldScenario(draw: Draw, name: string): Scenario
     return Scenario(family = "fields", name = name, argument = draw(2), fields = fields, body = body)
 end
 
-const FAMILIES: {function(Draw, string): Scenario} = {owners, owners, wordScenario, fieldScenario}
+local function callScenario(draw: Draw, name: string): Scenario
+    return Scenario(
+        family = "calls",
+        name = name,
+        argument = draw(5),
+        fields = {},
+        body = {},
+        unit = calls.generate(draw, name)
+    )
+end
+
+const FAMILIES: {
+    function(Draw, string): Scenario
+} = {owners, owners, wordScenario, fieldScenario, callScenario, callScenario, callScenario}
 
 --- The program of one scenario that `seed` draws. A scenario whose arithmetic
 --- leaves its width or divides by zero is drawn again, so every program has an
@@ -1126,6 +1156,9 @@ export function shrink(program: Program, fails: function(Program): boolean): Pro
     end
 
     for _, scenario in ipairs(program.scenarios) do
+        if scenario.unit ~= nil then
+            calls.shrink(scenario.unit, holds)
+        end
         reduce(scenario.body, function(changed: {Statement}): nil
             scenario.body = changed
         end)
