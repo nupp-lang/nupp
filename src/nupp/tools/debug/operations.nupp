@@ -129,15 +129,24 @@ local function fits(reply: any): boolean
     return #encoding.encode(reply) <= REPLY_BYTES
 end
 
--- The frames that are the program's own: those past the tool that ran it are not.
+-- The frames that are the program's own: those past the tool that ran it are not, nor
+-- are the loader's that started it.
 local function programFrames(report: reports.Report): integer
+    local count: integer = #report.frames
     for index, frame in ipairs(report.frames) do
         if reporting.isBoundary(frame.path) then
-            return index - 1
+            count = index - 1
+            break
         end
     end
+    local own = count
+    while own > 0 and reporting.isLoader(report.frames[own].path) do
+        own = own - 1
+    end
 
-    return #report.frames
+    -- With none of the program's, the loader's are all there is to show.
+
+    return own > 0 and own or count
 end
 
 local function functionName(frame: reports.Frame): string

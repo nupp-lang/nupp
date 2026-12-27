@@ -163,7 +163,7 @@ end
 
 function M.aProgramOutOfTimeIsStopped(): nil
     run(
-        "while true do\nend\n",
+        "local turns: integer = 0\nwhile turns >= 0 do\n    turns = turns & 1023\nend\n",
         function(_: any, reply: any, job: any): nil
             test.eq(reply.status, "timedout")
             test(processcalls.signal(job.run.process, 0) ~= 0, "its process is gone")

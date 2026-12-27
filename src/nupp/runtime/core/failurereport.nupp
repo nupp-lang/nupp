@@ -30,48 +30,48 @@ const storagelayout = require("nupp.runtime.core.storagelayout")
 const hostreports = require("nupp.runtime.core.hostreports")
 
 -- "NUPPFAIL" as a little-endian byte word, and the format's version.
-export const REPORT_MAGIC: uint64 = 0x4c4941465050554eULL
-export const REPORT_FORMAT: uint64 = 1ULL
+const REPORT_MAGIC: uint64 = 0x4c4941465050554eULL
+const REPORT_FORMAT: uint64 = 1ULL
 -- The header's words: those two, the report's bytes, its CUT_ bits, how many frames
 -- the thread had, how many objects are left out, and the error as a state and a word.
-export const REPORT_HEADER_WORDS: uint64 = 8ULL
+const REPORT_HEADER_WORDS: uint64 = 8ULL
 
 -- A record's tag.
-export const RECORD_FRAME: uint64 = 1ULL
-export const RECORD_VARIABLE: uint64 = 2ULL
-export const RECORD_GAP: uint64 = 3ULL
-export const RECORD_OBJECT: uint64 = 4ULL
+const RECORD_FRAME: uint64 = 1ULL
+const RECORD_VARIABLE: uint64 = 2ULL
+const RECORD_GAP: uint64 = 3ULL
+const RECORD_OBJECT: uint64 = 4ULL
 
 -- What a value's word is: a value, nothing for a reason, or a register's bits.
-export const STATE_VALUE: uint64 = 1ULL
-export const STATE_WITHHELD: uint64 = 2ULL
-export const STATE_UNAVAILABLE: uint64 = 3ULL
-export const STATE_INTEGER: uint64 = 4ULL
-export const STATE_FLOAT: uint64 = 5ULL
+const STATE_VALUE: uint64 = 1ULL
+const STATE_WITHHELD: uint64 = 2ULL
+const STATE_UNAVAILABLE: uint64 = 3ULL
+const STATE_INTEGER: uint64 = 4ULL
+const STATE_FLOAT: uint64 = 5ULL
 -- A constant string: a string follows in place of the word.
-export const STATE_TEXT: uint64 = 6ULL
+const STATE_TEXT: uint64 = 6ULL
 
 -- A frame's flags: nothing says which instruction it was at, a message handler runs
 -- in it, or its function carries no debug rows.
-export const FRAME_UNPLACED: uint64 = 1ULL
-export const FRAME_HANDLER: uint64 = 2ULL
-export const FRAME_BARE: uint64 = 4ULL
+const FRAME_UNPLACED: uint64 = 1ULL
+const FRAME_HANDLER: uint64 = 2ULL
+const FRAME_BARE: uint64 = 4ULL
 
 -- What an object is.
-export const OBJECT_STRING: uint64 = 1ULL
-export const OBJECT_TABLE: uint64 = 2ULL
-export const OBJECT_FUNCTION: uint64 = 3ULL
-export const OBJECT_CELL: uint64 = 4ULL
-export const OBJECT_INTEGER: uint64 = 5ULL
-export const OBJECT_STORAGE: uint64 = 6ULL
-export const OBJECT_THREAD: uint64 = 7ULL
-export const OBJECT_OTHER: uint64 = 8ULL
-export const OBJECT_WITHHELD: uint64 = 9ULL
+const OBJECT_STRING: uint64 = 1ULL
+const OBJECT_TABLE: uint64 = 2ULL
+const OBJECT_FUNCTION: uint64 = 3ULL
+const OBJECT_CELL: uint64 = 4ULL
+const OBJECT_INTEGER: uint64 = 5ULL
+const OBJECT_STORAGE: uint64 = 6ULL
+const OBJECT_THREAD: uint64 = 7ULL
+const OBJECT_OTHER: uint64 = 8ULL
+const OBJECT_WITHHELD: uint64 = 9ULL
 
 -- What a report left out.
-export const CUT_FRAMES: uint64 = 1ULL
-export const CUT_OBJECTS: uint64 = 2ULL
-export const CUT_ROOM: uint64 = 4ULL
+const CUT_FRAMES: uint64 = 1ULL
+const CUT_OBJECTS: uint64 = 2ULL
+const CUT_ROOM: uint64 = 4ULL
 
 -- What a report keeps (specs/todo/runtime/debugger.md#limits).
 const FRAMES_KEPT: uint64 = 128ULL

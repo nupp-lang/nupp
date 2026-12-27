@@ -20,6 +20,9 @@ export const REPORTS = "reports"
 
 cdef function nuppreportvariable(index: uint64): cstring?
 
+-- What starts a program's chunks, beneath their own frames.
+const LOADER = "nupp/runtime/luaload.nupp"
+
 -- The files, from the source root, whose protected calls take a program's errors for
 -- a tool: an error they take is the program's failure.
 const BOUNDARIES: {
@@ -137,16 +140,26 @@ export function secrets(variables: {[string]: string}): {string}
     return values
 end
 
+local function isFile(path: string, file: string): boolean
+    path = path:gsub("\\", "/")
+
+    return path == file or path == "@" .. file or path:sub(-#file - 1) == "/" .. file
+end
+
 --- Whether `path` is a file of the tools that run a program, rather than its own.
 export function isBoundary(path: string): boolean
-    path = path:gsub("\\", "/")
     for _, file in ipairs(BOUNDARIES) do
-        if path == file or path == "@" .. file or path:sub(-#file - 1) == "/" .. file then
+        if isFile(path, file) then
             return true
         end
     end
 
     return false
+end
+
+--- Whether `path` is the file whose functions start a program's chunks.
+export function isLoader(path: string): boolean
+    return isFile(path, LOADER)
 end
 
 --- What stands in saved output for a secret.

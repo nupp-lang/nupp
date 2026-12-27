@@ -20,7 +20,8 @@ const files = require("nupp.runtime.files")
 const corecallvalues = require("nupp.runtime.corecallvalues")
 const scalarSimd = require("nupp.runtime.provider.coresimd")
 
--- The environment (Lua's _ENV) `load` was given for the chunk now starting.
+-- The environment (Lua's _ENV) `load` was given for the chunk now starting,
+-- until that chunk reads it.
 local pending: table? = nil
 
 --- The environment a chunk the compiler wrote reads its globals from, as it
@@ -28,7 +29,10 @@ local pending: table? = nil
 --- the library functions as the program started, which the chunk calls the
 --- core for directly while its environment holds them.
 export function environment(): (any, any)
-    return pending or libraryvalues.functions._G, libraryvalues.originals
+    local given = pending
+    pending = nil
+
+    return given or libraryvalues.functions._G, libraryvalues.originals
 end
 
 -- The compiler a text chunk compiles with, required by a name the program
@@ -242,17 +246,13 @@ local function gather(chunk: any): (string?, string?)
     return table.concat(pieces), nil
 end
 
+-- A chunk reads its environment before anything else it does, so one that raises
+-- leaves nothing here to put back. No protected call is made for that: an error
+-- would then have left the program before anything saw it (`failurereport`).
 export function startInstalled(entry: integer, env: table?): any
-    -- A chunk the compiler wrote reads its environment as it starts.
-    local previous = pending
     pending = env
-    local ok, value = pcall(function(): any
-        return hostcalls.start(entry)
-    end)
-    pending = previous
-    if not ok then
-        error(value, 0)
-    end
+    local value = hostcalls.start(entry)
+    pending = nil
 
     return value
 end
