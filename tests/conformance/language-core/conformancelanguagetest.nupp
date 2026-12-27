@@ -613,9 +613,9 @@ conformance.case(
 local record Box
     value: string
 end
-local keep: Array<Box> = {}
+local keep: {Box} = {}
 @nogc
-local function count(): i64
+local function count(): int64
     return #keep
 end
 return count()
@@ -624,17 +624,17 @@ return count()
 local record Box
     value: string
 end
-local keep: Array<Box> = {}
+local keep: {Box} = {}
 @nogc
 local function grow(): nil
-    keep:push(Box(value = "escapes"))
+    keep[#keep + 1] = Box(value = "escapes")
 end
 grow()
 return #keep
 ]]
         conformance.refuses(accepted, refused)
     end,
-    {pending = "collector-and-barrier"}
+    {pending = "nogc"}
 )
 
 conformance.case(
