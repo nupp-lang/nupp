@@ -1933,7 +1933,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.calls[#p.calls + 1], p.callByNode[call], p.frozenReads[node] = site, site, call
             return
         end
-        if cst.isToken(node) or typeSyntax[node.kind] or node.kind == "comptimeExpr" or graph.erased(node) then
+        if cst.isToken(node)
+            or typeSyntax[node.kind]
+            or node.kind == "comptimeExpr"
+            or node.kind == "satisfiesDecl"
+            or graph.erased(node)
+        then
             return
         end
         -- An annotation's arguments are metadata the checker read; main emits
