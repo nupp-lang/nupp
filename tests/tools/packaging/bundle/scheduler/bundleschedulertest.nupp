@@ -577,6 +577,30 @@ local function sleeper(): integer
     return answer
 end
 
+-- Sleeps inside calls whose callers take every result.
+local function spreading(): integer
+    local answer: integer = 0
+    do
+        local scope = coroutine.scope()
+        const task = scope:spawn(function(): integer
+            local function slow(): (integer, integer, integer)
+                coroutine.sleep(1)
+
+                return 1, 2, 3
+            end
+            local function joined(a: integer, b: integer, c: integer): integer
+                return a * 100 + b * 10 + c
+            end
+            local all = {slow()}
+
+            return joined(slow()) + #all
+        end)
+        answer = task:await()
+    end
+
+    return answer
+end
+
 -- Its scope's deadline passes while the task sleeps.
 local function limited(): integer
     local ok = pcall(function(): nil
@@ -633,7 +657,8 @@ if input == nil then
         "a coroutine frame waits on a call a checkpoint cannot resume",
     }) > 0)
     -- A sleeping task's timer travels with it, and so does a scope's deadline.
-    for _, body in ipairs({sleeper, limited}) do
+    -- So does one inside a call whose caller takes every result.
+    for _, body in ipairs({sleeper, limited, spreading}) do
         local thread = coroutine.create(body)
         local sleeping: {string} = {}
         local answer: integer = 0
