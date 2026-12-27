@@ -99,7 +99,7 @@ alone. Representative families:
 | Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.GC a, offset, c` |
 | Element access | `SPANGET.F32`, `SPANSET.I64`, each with `.BOUNDS` or a fact citation |
 | Calls | `CALL` to a known function, `CALLI` through an interface method table slot, `CALLF` through a function value, `CALLIMPORT`, `CALLC` with a C signature id |
-| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id. `NEW.REGION` also names its region: a handle, an object in it, or the result destination |
+| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id. `NEW.REGION` also names its region: a handle, an object in it, or the result destination. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make a table with its form and the room to start with. |
 | Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
 | Failure | `PANIC`, which unwinds to the task or worker boundary |
 | Dynamic edge | `ANYBOX` wraps a typed value with its type id, and `ANYCAST` narrows an `any` to a type, checked against the box's type id. Nothing else reads an `any`, so field access and calls run on the narrowed value |

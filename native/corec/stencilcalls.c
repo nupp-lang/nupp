@@ -131,6 +131,9 @@
         CALL(uint64_t, typedstorage_frameObject, "nupp.runtime.core.typedstorage.frameObject", \
              (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
              (ctx, refs, raws, scope)) \
+        CALL(uint64_t, framedtables_frameTable, "nupp.runtime.core.framedtables.frameTable", \
+             (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
+             (ctx, form, sequence, entries, scope)) \
         CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
              (void *ctx), \
              (ctx)) \
@@ -140,6 +143,9 @@
         CALL(uint64_t, typedstorage_regionObject, "nupp.runtime.core.typedstorage.regionObject", \
              (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
              (ctx, refs, raws, scope)) \
+        CALL(uint64_t, framedtables_regionTable, "nupp.runtime.core.framedtables.regionTable", \
+             (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
+             (ctx, form, sequence, entries, scope)) \
         CALL(void, typedstorage_releaseOwned, "nupp.runtime.core.typedstorage.releaseOwned", \
              (void *ctx, uint64_t object), \
              (ctx, object)) \
