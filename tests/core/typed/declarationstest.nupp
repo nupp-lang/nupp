@@ -346,7 +346,14 @@ function M.valueInstructionsNameTheirHandlers(): nil
         ["JT.V"] = "jtV",
         ["JF.V"] = "jfV",
         ["NOT.V"] = "notV",
-        ["ISNIL.V"] = "isnilV"
+        ["ISNIL.V"] = "isnilV",
+        ["LISTLEN"] = "listlen",
+        ["LISTGET.I64"] = "listgetI64",
+        ["LISTGET.F64"] = "listgetF64",
+        ["LISTGET.V"] = "listgetV",
+        ["LISTSET.I64"] = "listsetI64",
+        ["LISTSET.F64"] = "listsetF64",
+        ["LISTSET.V"] = "listsetV"
     }
     local calling = {
         ["GETKEY.V"] = "getkeyV",
