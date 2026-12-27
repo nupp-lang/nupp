@@ -150,11 +150,24 @@ local function programFrames(report: reports.Report): integer
 end
 
 local function functionName(frame: reports.Frame): string
-    return frame.name ~= "" and view.name(frame.name) or "(main chunk)"
+    return frame.name ~= "" and view.called(frame.name, frame.path) or "(main chunk)"
 end
 
 local function frameAt(frame: reports.Frame): string?
     return not frame.unplaced and view.place(frame.path, frame.line) or nil
+end
+
+-- Where the program was: the innermost of its first `count` frames that has a file,
+-- since one of the language's own functions has none.
+local function positionOf(report: reports.Report, count: integer): string?
+    for index = 1, count do
+        local at = frameAt(report.frames[index])
+        if at ~= nil then
+            return at
+        end
+    end
+
+    return nil
 end
 
 -- The lines around `frame`'s position, as they were when the program ran.
@@ -217,7 +230,7 @@ local function failure(
             entries = 8,
             text = text
         }),
-        position = count > 0 and frameAt(report.frames[1]) or nil,
+        position = positionOf(report, count),
         frames = shown,
         framesLeft = count > frames and count - frames or nil
     }
