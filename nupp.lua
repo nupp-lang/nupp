@@ -738,6 +738,10 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/runtime/provider/checkpointencoder.nupp"
     },
     {
+        source = "src/nupp/runtime/provider/snapshotwrites.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/snapshotwrites.nupp"
+    },
+    {
         source = "src/nupp/runtime/provider/coregames.nupp",
         output = "nupp/compiler/nupp/runtime/provider/coregames.nupp"
     },

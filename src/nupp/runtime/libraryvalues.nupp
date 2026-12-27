@@ -38,6 +38,13 @@ export function settle(name: string, value: any): any
     return settled
 end
 
+--- Module `name` of the program's own image, loaded now if it hasn't been. Unlike the
+--- program's `require`, it never looks for a file.
+--- @raises string when the image has no such module, or the module raises
+export function imageModule(name: string): any
+    return require(name)
+end
+
 -- The options debug.getinfo answers when it is given none: every field
 -- but the active lines.
 const ALL_OPTIONS = "flnSrtu"

@@ -82,14 +82,14 @@ export function heapOf(owner: uint64): uint64
 end
 
 -- The values stack of `state` (datastacks.VALUES or OTHER) `address` is on below its
--- cursor, or heap.VALUE_STACKS.
+-- cursor, or datastacks.VALUE_STACKS.
 local function stackHolding(state: voidptr, address: uint64): uint64
     local data = native.load64(state, native.fieldOffset<frames.State>("data"))
     if data == 0ULL then
-        return heap.VALUE_STACKS
+        return datastacks.VALUE_STACKS
     end
     local which: uint64 = 0ULL
-    while which < heap.VALUE_STACKS do
+    while which < datastacks.VALUE_STACKS do
         local stack = native.pointer(data + which * native.sizeOf<frames.DataStack>())
         local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
         if base ~= 0ULL
@@ -114,7 +114,7 @@ export function take(owner: uint64, words: uint64): uint64
     local table = owner & ~OWNER_BITS
     local state = native.loadPointer(native.pointer(table), STATE)
     local which = stackHolding(state, table)
-    if which == heap.VALUE_STACKS then
+    if which == datastacks.VALUE_STACKS then
         return 0ULL
     end
     local stack = native.pointer(

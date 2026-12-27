@@ -93,6 +93,7 @@ graph TD
   end
   subgraph phase_snapshot_loaded_code["snapshot-loaded-code Save what code loaded at run time makes"]
     snapshot_chunk_types["snapshot-chunk-types Save records that loaded chunks declare whatever the collector has done"]
+    snapshot_entry_types["snapshot-entry-types Restore types a program's first module declares without running it again"]
     snapshot_runtime_names["snapshot-runtime-names Name the same runtime functions whenever nupp.vm loads"]
   end
   spec_snapshot_identity[["spec snapshot-identity"]]
@@ -117,6 +118,7 @@ graph TD
   snapshot_startup_base --> snapshot_size_report
   snapshot_size_report --> snapshot_schema_fingerprints
   snapshot_schema_fingerprints --> snapshot_chunk_types
+  snapshot_schema_fingerprints --> snapshot_entry_types
   snapshot_schema_fingerprints --> snapshot_runtime_names
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
@@ -144,11 +146,12 @@ graph TD
   - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
     - Depends on spec: `snapshot-identity`
     - Depends on spec: `snapshot-cards`
-    - The write barrier marks changed objects on snapshot cards while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges by page protection, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
+    - The write barrier marks changed objects on snapshot cards while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
   - [ ] `snapshot-delta-capture` Capture deltas and build keyframes off the game thread
     - Door: one-way: history segments become keyframes plus deltas.
     - A delta capture copies only dirty objects, changed roots, task frames and scheduler state on the game thread, and encodes off it. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas.
     - If the per-slot design wins, force rollover and verify that a new keyframe precedes the next delta. A retained branch and start-up base still resolve the old IDs.
+    - A restore answers which saved identity each restored object had, so a debugger can match an object of a replay to the marks of its recording. An in-process test restores a chain and finds every object of the last capture under its own identity.
     - A numeric column changing from 0 to 1 and back to 0 between keyframes restores as 0. Both history representations must match independent full captures over the same ticks under the same byte budget. The second implementation to land runs the joint comparison.
     - A randomized test shows a restored delta chain equals an independent full capture after mutation, allocation, deletion and collection. Workers capture their own deltas at one coordinated safe point. The fixture reports its p99 and maximum pause with keyframes included, against eventual targets of 2 ms and 5 ms.
 - [x] `snapshot-provider-policies` Ship the standard library's policies (**PARALLEL**) (**PHASE**)
@@ -185,6 +188,9 @@ graph TD
   - [ ] `snapshot-chunk-types` Save records that loaded chunks declare whatever the collector has done
     - Every chunk `load` compiles is checked as the module `nupp.chunk`, so the first record of each has the same declaration key. The runtime therefore holds their types weakly, and a save of such a record loads only while something else holds its type. Two chunks' types can also make a key ambiguous.
     - Give each chunk's declarations keys of their own, and hold their types as a program's are held without growing each time a program loads the same text. A test saves a record a chunk declared, drops the chunk, collects and loads the save. Another saves records two chunks declared at the same place, and a third loads one text many times in bounded memory.
+  - [ ] `snapshot-entry-types` Restore types a program's first module declares without running it again
+    - A game's instance loads the module that declares a type or a restore policy its checkpoint needs, from the program's image alone. For the program's first module that runs its body again, up to where it starts a game, which `nupp.vm.spawn` then refuses. What the body did before that, such as printing, happens twice.
+    - Restore such a type without running the module, for example by saving the type itself with the values. A test starts a game holding a record its program's first module declares, and the module's output appears once.
   - [x] `snapshot-runtime-names` Name the same runtime functions whenever `nupp.vm` loads
     - A checkpoint names the runtime's functions and variables that it finds from the scheduler, as `nupp.vm` loads and again as a game's instance starts. A program that ran before it loaded `nupp.vm` can have put functions of its own in reach. The game's instance then answers with what it has, and the program saves the game again naming only that. A test puts a function in reach, loads `nupp.vm`, and starts, captures and forks a game.
     - Lua's loaders are named like the other libraries, and an instance loads their module when a save names one. The test's game keeps `load` in a variable across the capture.

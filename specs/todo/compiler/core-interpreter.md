@@ -329,6 +329,24 @@ frame a typed call made as they walk any other. Calls through a function value,
 an interface, `pcall` and a coroutine's start stay boxed: the callee is not
 known, so its signature is not either.
 
+### Calls through a function value
+
+A cast from `any` to a function type proves nothing about the function, so a call
+through a function value trusts neither side's signature:
+
+- It takes the untyped entry, which checks each number as it unboxes it. A wrong
+  one raises.
+- It reads references as tables, with the checks today's accesses make.
+- No pass or tier treats the declared result as proven. One that drops a check
+  drops it because of a guard or a check that ran, never because of the
+  signature. Otherwise a wrong cast would become a memory fault once a tier
+  removes checks.
+
+A reference of the wrong type raises where it is used, not at the call. That is
+deliberate, and matches today's interpreter: neither a function nor a call through
+a function value can tell whether a cast was involved, so an earlier error would
+cost every such call a check.
+
 ### Objects in a signature
 
 A record is a table to everything but a field access, so a function that takes or
@@ -361,7 +379,7 @@ names, the result's first and then each parameter's in order:
    each field at the word it had.
 2. An `i64` entry with the object's size: its references in bits 0 to 7 and its raw
    words in bits 8 to 15. Bit 16 is for a value whose ownership moves with it, which
-   `load` refuses until owned storage lands.
+   `load` refuses, since no signature moves an object ([owned records](#owned-records)).
 
 **A parameter that is an object.** The callee reads and writes the caller's object
 where it is, in any storage, and may pass it to another typed call. It never returns
@@ -590,8 +608,31 @@ integer slot any other opcode writes holds no start, so the generated table
 names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
 
-Owned objects and spans are refused until they have such rules. Typed code
-does not become the default before `interp-hostile-images` is done.
+Spans are refused until they have such rules, and so is owned storage, which the
+lowering never uses. Typed code does not become the default before
+`interp-hostile-images` is done.
+
+### Records that outlive their function
+
+A record a table, a field, an `any` or an unknown call may hold stays a table on
+today's heap, since whatever reads it there reads a table. `NEW.GC` makes a typed
+object only where nothing but field accesses and typed calls see it and neither a
+frame nor a region can hold it. Giving the others a typed layout is the record part of
+`interp-typed-references`, which waits for tier 2 and a measurement.
+
+### Owned records
+
+An owned record needs no storage class of its own. One that stays in its function
+lives in its frame or a loop's region, one its function returns is built where the
+caller asks, and its cleanup is called with the object once. One that outlives its
+function, as a field of another object does, is a table on the collected heap like any
+other record that does, and its cleanup still runs once. The fallback report gives the
+reason, so `@nogc` refuses it.
+
+`NEW.OWNED`, `STOREF.*.OWNED` and `DROP` keep their numbers, and `load` refuses them.
+A block of its own would spare the collector such a record and let `@nogc` accept it,
+but the block holds numbers alone and no reference, `load` would need a rule that
+follows its one release, and a snapshot can't save it.
 
 ### Frozen data
 
@@ -714,7 +755,6 @@ graph TD
     interp_typed_references["interp-typed-references Give an any and an interface value typed objects"]
     interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
   end
-  spec_incremental_core[["spec incremental-core"]]
   interp_generator --> interp_binding_times
   interp_binding_times --> interp_format
   interp_format --> interp_lower_core
@@ -745,7 +785,6 @@ graph TD
   interp_queries --> interp_delete_interpret
   interp_delete_interpret --> interp_typed_references
   interp_typed_references --> interp_specialized
-  spec_incremental_core --> interp_queries
 ```
 <!-- /task-graph -->
 
@@ -784,7 +823,7 @@ graph TD
     - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
-    - A function cast from `any` to a function type is safe to call with any signature: the cast compares its type id, or its calls take the untyped entry and check each argument and result against the declared type, references as well as numbers. An in-process test calls one whose signature differs. Typed code is not the default before this holds.
+    - A function cast from `any` to a function type is safe to call with any signature, as [calls through a function value](#calls-through-a-function-value) says. In-process tests call functions through wrong signatures and use the results in typed arithmetic, a record field read and an index. Typed code is not the default before this holds.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
@@ -792,6 +831,7 @@ graph TD
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
   - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
+    - It also generates functions that call each other by name, through a variable and through a cast that names the wrong signature, call themselves, C and an interface's method, take and answer records, lists, strings and `any` values, yield, raise and catch, and the same programs run on stitched code with `NUPP_CORE_JIT=1`.
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
@@ -806,7 +846,7 @@ graph TD
   - [x] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
-    - Depends on spec: `incremental-core`
+    - Waits on `incr-query-kinds`, `incr-signatures`, `incr-facts` and `incr-bodies` of [incremental-core](incremental-core.md#tasks), and on none of its other tasks.
     - Each is a query kind file under `src/nupp/compiler/queries/`, and after the private body edit in `bench/compiler-reuse/edits.py` only the edited function's lowering query reruns.
 - [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
   - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
@@ -817,7 +857,7 @@ graph TD
   - [ ] `interp-typed-references` Give an `any` and an interface value typed objects
     - An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.
     - An interface method called on a typed object is found through the type's method table, by the number `CALLI` names, and a table still answers through its metatable.
-    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The two pending `ANYCAST` conformance cases pass.
+    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The `ANYCAST.I64` and `ANYCAST.F64` part is done: a number a type test has proved is narrowed where arithmetic uses it, and the two pending conformance cases pass. The record part waits for tier 2, and for a measurement that shows it is worth it.
   - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
     - This waits for `interp-typed-references`: until then an interface's value is a table, whose method lookup is already cached, and there is no `ANYCAST.REF`.
     - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized form, chosen from the profile records tier 2 reads and never by changing the bytecode, and a miss runs the generic one, each in an in-process test.

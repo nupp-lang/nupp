@@ -28,7 +28,7 @@ struct runtimecall {
  * @brief A handler's arguments, as a handler written in C takes and leaves
  * them.
  *
- * nuppownedsite0 to nuppownedsite3 fill it and go on at `handler` with what it
+ * nuppownedsite0 to nuppownedsite6 fill it and go on at `handler` with what it
  * holds afterwards, or return `result` when `handler` is null. ownedcall.S
  * names the fields' offsets.
  */
@@ -54,11 +54,15 @@ extern const void *const nupp_owned_dispatch[];
 extern const char nuppownedtrace[];
 
 /** The handlers of stitched code's sites (stitchhandlers.c), each by the
- * number stitching.nupp gives it. */
+ * number stitching.nupp gives it, and last the one that stops the interpreter
+ * after an instruction. */
 extern const char nuppownedsite0[];
 extern const char nuppownedsite1[];
 extern const char nuppownedsite2[];
 extern const char nuppownedsite3[];
+extern const char nuppownedsite4[];
+extern const char nuppownedsite5[];
+extern const char nuppownedsite6[];
 
 /**
  * @brief Calls a function of the runtime.

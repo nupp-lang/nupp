@@ -5,11 +5,15 @@ const os = require("nupp.runtime.vm.os")
 const values = require("nupp.runtime.vm.values")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const strings = require("nupp.runtime.core.corestrings")
+const heap = require("nupp.runtime.vm.heap")
 const corestorage = require("nupp.runtime.core.corestorage")
 const ints = require("nupp.runtime.core.coreintegers")
 const tables = require("nupp.runtime.core.coretables")
 const foreignabi = require("nupp.runtime.core.foreignabi")
 const guestscope = require("nupp.runtime.core.guestscope")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const frames = require("nupp.runtime.core.frames")
 const context = require("nupp.runtime.core.context")
 
 cdef function dlopen(borrows path: voidptr, mode: int64): voidptr
@@ -281,11 +285,41 @@ local function resolve(key: voidptr, count: int64): uint64
     end
 end
 
+-- A call's arguments, which root what C is lent until it returns: `pack`, a table
+-- that holds argument `position` by that key, or with none the value slots at
+-- `window`, whose first is no argument's.
+local struct Arguments
+    pack: uint64
+    window: uint64
+end
+
+-- Argument `position`, from one.
+local function argument(from: Arguments*, position: uint64): uint64
+    @unsafe do
+        if from.pack ~= 0ULL then
+            return tables.get(from.pack, values.TAG_INTEGER | position)
+        end
+
+        return native.load64(native.pointer(from.window), native.index(position * native.word(WORD)))
+    end
+end
+
+-- Keeps `value` where argument `position` is.
+local function keep(h: heap.Heap*, from: Arguments*, position: uint64, value: uint64): nil
+    @unsafe do
+        if from.pack ~= 0ULL then
+            guestvalues.packput(h, from.pack, position, value)
+        else
+            native.store64(native.pointer(from.window), native.index(position * native.word(WORD)), value)
+        end
+    end
+end
+
 -- The NUL-ended bytes of string argument `value` at `position`, 0 for
 -- nil. A number's text, or a string whose bytes no NUL follows, is made
--- into a string that one does, kept in the pack so it lives through the
+-- into a string that one does, kept in its place so it lives through the
 -- call.
-local function text(ctx: voidptr, pack: uint64, position: uint64, value: uint64): uint64
+local function text(ctx: voidptr, from: Arguments*, position: uint64, value: uint64): uint64
     if value == values.NIL then
         return 0ULL
     end
@@ -296,7 +330,7 @@ local function text(ctx: voidptr, pack: uint64, position: uint64, value: uint64)
             s = strings.make(h, strings.bytes(s), strings.length(s))
         end
         if s ~= strings.header(value) then
-            guestvalues.packput(h, pack, position, values.TAG_OBJ | s)
+            keep(h, from, position, values.TAG_OBJ | s)
         end
 
         return strings.bytes(s)
@@ -306,8 +340,8 @@ end
 -- Argument `position`'s word as `kind` passes it: an integer extended from
 -- its width, a float's bits (binary32's in the low half), a Boolean 0 or 1,
 -- a pointer's address. As a variadic argument a binary32 is promoted.
-local function word(ctx: voidptr, pack: uint64, position: uint64, kind: uint64, named: boolean): uint64
-    local value = tables.get(pack, values.TAG_INTEGER | position)
+local function word(ctx: voidptr, from: Arguments*, position: uint64, kind: uint64, named: boolean): uint64
+    local value = argument(from, position)
     if floating(kind) then
         local bits = guestvalues.floatof(guestvalues.numarg(ctx, value, position))
         if kind == FLOAT32 and named then
@@ -322,15 +356,15 @@ local function word(ctx: voidptr, pack: uint64, position: uint64, kind: uint64, 
         end
         return 0ULL
     elseif kind == TEXT then
-        return text(ctx, pack, position, value)
+        return text(ctx, from, position, value)
     elseif kind == POINTER then
         if value == values.NIL then
             return 0ULL
         elseif strings.header(value) ~= 0ULL then
-            return text(ctx, pack, position, value)
+            return text(ctx, from, position, value)
         elseif corestorage.isstorage(value) then
             -- A struct or storage passed where C takes a pointer: its bytes.
-            return corestorage.storagebase(value & values.PAYLOAD)
+            return corestorage.lentbase(guestvalues.guestheap(ctx), value & values.PAYLOAD)
         end
     end
     local bits = native.word(guestvalues.intarg(ctx, value, 0, position))
@@ -382,8 +416,8 @@ local function copy(target: voidptr, source: voidptr, count: int64): nil
     end
 end
 
-local function structargument(pack: uint64, position: uint64, size: uint64): uint64
-    local value = tables.get(pack, values.TAG_INTEGER | position)
+local function structargument(from: Arguments*, position: uint64, size: uint64): uint64
+    local value = argument(from, position)
     if not corestorage.isstorage(value) or corestorage.bytelength(value & values.PAYLOAD) < size then
         error("foreign call: a struct argument is not its struct")
     end
@@ -392,16 +426,11 @@ local function structargument(pack: uint64, position: uint64, size: uint64): uin
 end
 
 -- The descriptor, ffi_cif, type tree, argument pointers and scalar slots
--- share one rooted builder. The pack roots all input strings/storage and
--- the result. Nothing can collect or park while libffi holds their addresses.
-export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint64
-    local d = strings.header(descriptor)
+-- share one rooted builder. The `count` arguments at `from` root all input
+-- strings/storage and the result. Nothing can collect or park while libffi holds
+-- their addresses.
+local function invoke(ctx: voidptr, d: uint64, from: Arguments*, count: int64): uint64
     local state = strings.Builder(0ULL, 0ULL)
-    if d == 0ULL or packValue & values.TAG_MASK ~= values.TAG_OBJ then
-        error("foreign call: its descriptor or arguments are malformed")
-    end
-    local count = guestvalues.intvalue(tables.get(packValue & values.PAYLOAD, values.TAG_INTEGER))
-    local pack = packValue & values.PAYLOAD
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local length = native.index(strings.length(d))
@@ -435,9 +464,9 @@ export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint6
             local kind = native.word(native.load8(bytes, at))
             if kind ~= VARIADIC then
                 position = position + 1ULL
-                local value = tables.get(pack, values.TAG_INTEGER | position)
+                local value = argument(from, position)
                 if kind == TEXT or kind == POINTER and strings.header(value) ~= 0ULL then
-                    text(ctx, pack, position, value)
+                    text(ctx, from, position, value)
                 end
             end
             at = foreignabi.after(bytes, at, kinds)
@@ -451,8 +480,13 @@ export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint6
             if made == 0ULL then
                 error("not enough memory")
             end
-            guestvalues.packput(h, pack, native.word(count) + 1ULL, values.TAG_OBJ | made)
-            tables.drain(h)
+            -- The window's first slot is free for it.
+            if from.pack ~= 0ULL then
+                keep(h, from, native.word(count) + 1ULL, values.TAG_OBJ | made)
+                tables.drain(h)
+            else
+                keep(h, from, 0ULL, values.TAG_OBJ | made)
+            end
         end
         local fn = resolve(native.offset(bytes, kinds + 1), length - kinds - 1)
         local named = true
@@ -468,10 +502,10 @@ export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint6
                 local address = native.offset(workspace, foreignabi.scalars(count) + slot)
                 if kind == foreignabi.STRUCT then
                     local ctype = native.loadPointer(workspace, foreignabi.CIF_BYTES + slot)
-                    local held = structargument(pack, position, native.load64(ctype, 0))
+                    local held = structargument(from, position, native.load64(ctype, 0))
                     address = native.pointer(corestorage.storagebase(held))
                 else
-                    native.store64(address, 0, word(ctx, pack, position, kind, named))
+                    native.store64(address, 0, word(ctx, from, position, kind, named))
                 end
                 native.store64(workspace, foreignabi.arguments(count) + slot, native.address(address))
             end
@@ -492,6 +526,47 @@ export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint6
         local bits = native.load64(target, 0)
         return result(ctx, resultKind, bits, bits)
     end
+end
+
+-- A foreign call through `descriptor` of the arguments in a pack, whose count is at
+-- its key 0.
+export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint64
+    local from = Arguments(packValue & values.PAYLOAD, 0ULL)
+    local d = strings.header(descriptor)
+    if d == 0ULL or packValue & values.TAG_MASK ~= values.TAG_OBJ then
+        error("foreign call: its descriptor or arguments are malformed")
+    end
+    local pack = packValue & values.PAYLOAD
+    local count = guestvalues.intvalue(tables.get(pack, values.TAG_INTEGER))
+    @unsafe do
+        return invoke(ctx, d, from as Arguments*, count)
+    end
+end
+
+-- The foreign call at `pc` of the function `frame` runs, through its C signature
+-- `index` (guestcatalog.csigRow), of the `count` arguments past value slot `base`. A
+-- chunk's check holds them inside the window and the signature inside its table
+-- (chunkadmission). Slot `base` roots a struct it answers.
+export function staged(ctx: voidptr, frame: voidptr, pc: voidptr, index: uint64, base: uint64, count: uint64): uint64
+    local from = Arguments(
+        0ULL,
+        native.load64(frame, native.fieldOffset<frames.Frame>("values")) + base * native.word(WORD)
+    )
+    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+    guestscope.librarySite(ctx, frame, pc, count, 0ULL)
+    guestscope.nameLibrary(ctx, librarycalls.libraryname(librarycalls.FOREIGN_CALL))
+    local descriptor = guestscope.stringConstant(
+        ctx,
+        owner,
+        catalog.csigDescriptor(native.loadPointer(ctx, context.CATALOG), owner, index)
+    )
+    local answer: uint64 = 0ULL
+    @unsafe do
+        answer = invoke(ctx, descriptor, from as Arguments*, native.index(count))
+    end
+    guestscope.libraryReturned(ctx)
+
+    return answer
 end
 
 -- The C visitor's signature is two integer/pointer structs of the given

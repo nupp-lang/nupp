@@ -37,6 +37,7 @@ const guestreplay = require("nupp.runtime.core.guestreplay")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const strings = require("nupp.runtime.core.corestrings")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- The body: heap.ThreadBody's words first, then the control only this
 -- module reads.
@@ -152,7 +153,7 @@ end
 -- Gives back the stacks of `t`, a thread done with them.
 local function release(ctx: voidptr, t: voidptr): nil
     native.store64(t, native.fieldOffset<Thread>("segment"), 0ULL)
-    heap.releaseDataStacks(native.load64(t, native.fieldOffset<Thread>("datastacks")))
+    datastacks.releaseDataStacks(native.load64(t, native.fieldOffset<Thread>("datastacks")))
     local pages = native.load64(t, native.fieldOffset<Thread>("pages"))
     if pages ~= 0ULL then
         native.store64(t, native.fieldOffset<Thread>("pages"), 0ULL)

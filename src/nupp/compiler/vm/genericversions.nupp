@@ -508,7 +508,7 @@ local function gains(module: Module, version: Version): boolean
                 return calls[term.contract] or contract.target ~= module.absent and module.named(contract.target) or nil
             end,
             kinds
-        )
+        ).of
     end
 
     local own = classes(version, version.calls, checkedkinds.under(g, version.bound))

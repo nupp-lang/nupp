@@ -3,6 +3,7 @@ local typedtable = require("nupp.core.bytecode.opcodes")
 local typedpool = require("nupp.core.bytecode.pool")
 local objectrules = require("nupp.core.bytecode.objectrules")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
+local variants = require("nupp.core.stencils.variants")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -157,6 +158,9 @@ end
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
 for _, name in ipairs({
     "CALLT",
+    "CALL",
+    "CALLIMPORT",
+    "CALLC",
     "CALLF",
     "CALLI",
     "RET_I",
@@ -227,7 +231,27 @@ local function lookup(name: string, rows: {any}, words: function(any): integer):
     return lines
 end
 
--- The lines of `borrows`, which answers whether a library call may take a table in
+--- The lines of `storesRaw`, which answers whether a typed opcode stores a raw word
+--- into an object that may be collected.
+local function rawStores(): {string}
+    local lines = {
+        "-- Whether opcode `op` stores a raw word into an object that may be collected, whose",
+        "-- value slot is its first byte (nupp.core.stencils.variants).",
+        "export function storesRaw(op: uint64): boolean"
+    }
+    local first = true
+    for _, opcode in ipairs(typedtable.LIST) do
+        if not opcode.extended and variants.storesRaw(opcode) then
+            lines[#lines + 1] = (first and "    return op == " or "        or op == ") .. opcode.number .. "ULL"
+            first = false
+        end
+    end
+    lines[#lines + 1] = "end"
+
+    return lines
+end
+
+--- The lines of `borrows`, which answers whether a library call may take a table in
 -- frame storage as its first argument.
 local function borrowers(): {string}
     local ids: {integer} = {}
@@ -337,6 +361,10 @@ export function source(): string
 
     lines[#lines + 1] = ""
     for _, line in ipairs(borrowers()) do
+        lines[#lines + 1] = line
+    end
+    lines[#lines + 1] = ""
+    for _, line in ipairs(rawStores()) do
         lines[#lines + 1] = line
     end
 

@@ -1,0 +1,258 @@
+--[[
+The typed instructions that index and compare values of any type
+(nupp.runtime.typed.handlers.index), today's load of a constant, and today's library
+calls that answer at once, as stitched code runs them. Each is one
+function that every place in the code calls, since a copy of its handler is several
+hundred bytes and these are most of what code whose types are not known does.
+
+Each does what its handler does and answers whether the program goes on at the
+instruction after it (`DONE`), failed (`FAILED`), or is in the frame of a
+metamethod's call (`CALLED`).
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const bitlibrary = require("nupp.runtime.core.bitlibrary")
+const ints = require("nupp.runtime.core.coreintegers")
+const strings = require("nupp.runtime.core.corestrings")
+const exactintegerlibrary = require("nupp.runtime.core.exactintegerlibrary")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestnumbers = require("nupp.runtime.core.guestnumbers")
+const gueststrings = require("nupp.runtime.core.gueststrings")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const access = require("nupp.runtime.core.frameaccess")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guestarith = require("nupp.runtime.core.guestarith")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestscope = require("nupp.runtime.core.guestscope")
+const ops = require("nupp.runtime.core.guestops")
+
+--- What each function answers.
+export const DONE: uint64 = 0ULL
+
+export const FAILED: uint64 = 1ULL
+export const CALLED: uint64 = 2ULL
+
+--- What `library` answers when it did nothing, for the interpreter's handler to do.
+export const STEP: uint64 = 3ULL
+
+-- Where an instruction has its operands.
+const A: int64 = 1
+
+const B: int64 = 2
+const C: int64 = 3
+const D: int64 = 4
+
+-- A word of a function's constants, and what in it says that it names one the
+-- catalog's data holds.
+const WORD_BYTES: uint64 = 8ULL
+const CONSTANT_TAG: uint64 = 0xffff000000000000ULL
+
+-- The handlers read an instruction and the slots it names with what only a handler
+-- may (nupp.runtime.vm.program and slots), so these functions read the words.
+local function operand(pc: voidptr, at: int64): uint64
+    return native.word(native.load8(pc, at))
+end
+
+-- The number in the last field of the instruction at `pc`.
+local function wide(pc: voidptr): uint64
+    return native.word(native.load32(pc, D))
+end
+
+local function load(regs: voidptr, slot: uint64): uint64
+    return native.load64(regs, native.index(slot * WORD_BYTES))
+end
+
+-- What is in the slot the instruction at `pc` names in its byte `at`.
+local function read(pc: voidptr, regs: voidptr, at: int64): uint64
+    return load(regs, operand(pc, at))
+end
+
+-- Puts `value` in the slot the instruction at `pc` names for its result.
+local function put(pc: voidptr, regs: voidptr, value: uint64): nil
+    @unsafe native.store64(regs, native.index(operand(pc, A) * WORD_BYTES), value)
+end
+
+-- The string the instruction at `pc` indexes by.
+local function named(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    return ops.pooledString(ctx, frame, wide(pc))
+end
+
+-- What the instruction did, given what `guestindex` answered in place of a value.
+local function outcome(ctx: voidptr, answer: uint64): uint64
+    if answer == guestindex.FAILED then
+        return FAILED
+    elseif answer == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        access.refresh(s, native.pointer(access.active(s)), ctx)
+
+        return CALLED
+    end
+
+    return DONE
+end
+
+-- Puts `answer`, a value or one of `guestindex`'s in its place, in slot `a`.
+local function land(ctx: voidptr, pc: voidptr, regs: voidptr, answer: uint64): uint64
+    local status = outcome(ctx, answer)
+    if status == DONE then
+        put(pc, regs, answer)
+    end
+
+    return status
+end
+
+local function get(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr, key: uint64): uint64
+    local subject = read(pc, regs, B)
+    local value = guestindex.direct(ctx, pc, subject, key)
+    if value == guestindex.MISSING then
+        value = guestindex.read(ctx, frame, pc, subject, key, operand(pc, A))
+    end
+
+    return land(ctx, pc, regs, value)
+end
+
+--- `GETKEY.V`.
+export function getkey(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+
+    return get(ctx, frame, pc, regs, named(ctx, frame, pc))
+end
+
+--- `GETIDX.V`.
+export function getidx(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+
+    return get(ctx, frame, pc, regs, read(pc, regs, C))
+end
+
+--- `SETKEY.V`.
+export function setkey(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    local key = named(ctx, frame, pc)
+
+    return outcome(ctx, guestindex.write(ctx, frame, pc, read(pc, regs, A), key, read(pc, regs, B)))
+end
+
+--- `SETIDX.V`.
+export function setidx(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+
+    return outcome(ctx, guestindex.write(ctx, frame, pc, read(pc, regs, A), read(pc, regs, B), read(pc, regs, C)))
+end
+
+--- Today's `K`, whose handler keeps the string made already inline.
+export function constant(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local fn = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner")))
+    local offset = native.load64(fn, native.fieldOffset<catalog.Function>("constants")) + wide(pc) * WORD_BYTES
+    local value = native.load64(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data")),
+        native.index(offset)
+    )
+    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+    if value & CONSTANT_TAG == catalog.STRING_CONSTANT then
+        value = values.TAG_OBJ | guestscope.stringConstant(ctx, owner, value)
+    elseif value & CONSTANT_TAG == catalog.INTEGER_CONSTANT then
+        value = guestscope.integerConstant(ctx, owner, value)
+    end
+    put(pc, regs, value)
+
+    return DONE
+end
+
+--- `EQ.V`.
+export function eq(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    local left = read(pc, regs, B)
+    local right = read(pc, regs, C)
+    local result = values.FALSE
+    if left & values.TAG_MASK <= values.QNAN or right & values.TAG_MASK <= values.QNAN then
+        -- A number may equal a float whose word is another.
+        if guestarith.equal(left, right) == 1ULL then
+            result = values.TRUE
+        end
+    elseif left == right then
+        result = values.TRUE
+    elseif left & values.TAG_MASK == values.TAG_OBJ and right & values.TAG_MASK == values.TAG_OBJ then
+        -- Two objects may be equal strings, or have an __eq.
+        result = guestindex.equal(ctx, frame, pc, left, right, operand(pc, A))
+    end
+
+    return land(ctx, pc, regs, result)
+end
+
+-- Whether `value` is an integer, or an argument left out.
+local function position(value: uint64): boolean
+    return value == values.NIL or ints.isInteger(value)
+end
+
+-- Whether library call `id` of `a`, `b` and `c` answers with nothing of the
+-- program's called and no error but for want of memory.
+local function direct(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64): boolean
+    if id >= bitlibrary.BITS_FIRST and id <= bitlibrary.BITS_LAST then
+        return ints.isInteger(a) and (id == bitlibrary.BNOT or ints.isInteger(b))
+    elseif id == librarycalls.STRING_BYTE or id == librarycalls.STRING_SUB then
+        return strings.header(a) ~= 0ULL and position(b) and position(c)
+    elseif id == librarycalls.LANDED then
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+
+        return native.load64(services, native.fieldOffset<guestscope.Services>("landed")) == 0ULL
+    end
+
+    return id == exactintegerlibrary.EXACT_INTEGER_CHAIN or id == librarycalls.TYPE
+end
+
+--- Today's `LibCall`, for the calls `nupp.core.stitch.program` names.
+export function library(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    local id = wide(pc)
+    local base = operand(pc, B)
+    local count = operand(pc, C) & librarylayouts.COUNT_MASK
+    local a = load(regs, base + 1ULL)
+    local b = values.NIL
+    local c = values.NIL
+    local d = values.NIL
+    if count >= 2ULL then
+        b = load(regs, base + 2ULL)
+    end
+    if count >= 3ULL then
+        c = load(regs, base + 3ULL)
+    end
+    if count >= 4ULL then
+        d = load(regs, base + 4ULL)
+    end
+    if not direct(ctx, id, a, b, c) then
+        return STEP
+    end
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    local answer = values.TRUE
+    if id >= bitlibrary.BITS_FIRST and id <= bitlibrary.BITS_LAST then
+        answer = guestnumbers.bitcall(ctx, id, a, b)
+    elseif id == exactintegerlibrary.EXACT_INTEGER_CHAIN then
+        answer = guestnumbers.exactIntegerChain(ctx, a, b, c, d)
+    elseif id == librarycalls.STRING_BYTE then
+        answer = gueststrings.bytes(ctx, a, b, c, guestscope.RESULTS_ONE)
+    elseif id == librarycalls.STRING_SUB then
+        answer = gueststrings.sub(ctx, a, b, c)
+    elseif id == librarycalls.TYPE then
+        answer = guesterrors.typeName(ctx, a)
+    end
+    put(pc, regs, answer)
+
+    return DONE
+end
