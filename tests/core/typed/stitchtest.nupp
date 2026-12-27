@@ -468,6 +468,7 @@ function M.aJumpOnAComparisonIsReadAsOne(): nil
     test.eq((readAs("JmpIf", {less, wide("KINT", 1, 0, 0, 5, 0)})), "JT.V")
     test.eq((readAs("JmpIf", {wide("LT.I64", 1, 0, 1, 0, 0)})), "JT.V", "another slot's answer")
     test.eq((readAs("JmpIf", {less, {UNTYPED, 0}})), "JT.V", "after what is not typed")
+    test.eq((readAs("JmpIf", {less, wide("CALLF", 1, 0, 1, 0, 0)})), "JT.V", "after a call, which may answer there")
     test.eq((readAs("JmpIf", {jumping("Jmp", 0, 1), less})), "JT.V", "where a jump lands")
     -- The typed jumps join what they test the same way.
     test.eq((readAs("JT.V", {less})), "JLT.I64")
