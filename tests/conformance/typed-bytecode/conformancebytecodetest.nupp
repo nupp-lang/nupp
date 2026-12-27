@@ -42,24 +42,23 @@ conformance.case("typed-bytecode#instruction-words", "instructions are encoded a
     conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "EXT")
 end)
 
-conformance.case(
-    "typed-bytecode#slots-and-kinds",
-    "only an any is boxed",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
+conformance.case("typed-bytecode#slots-and-kinds", "only an any is boxed", function(): nil
+    local counts = conformance.opcodes(
+        [[
 local function mixed(n: int64, boxed: any): int64
-    return n + (boxed as int64)
+    local total: int64 = n
+    if boxed is int64 then
+        total = n + boxed
+    end
+    return total
 end
 return mixed
 ]],
-            true
-        )
-        test(counts["ANYCAST.I64"] == 1, "the any is narrowed once")
-        test(counts["BOX.I"] == 1, "only the answer to an untyped caller is boxed")
-    end,
-    INTERPRETER
-)
+        true
+    )
+    test(counts["ANYCAST.I64"] == 1, "the any is narrowed once")
+    test(counts["BOX.I"] == 1, "only the answer to an untyped caller is boxed")
+end)
 
 conformance.case("typed-bytecode#typed-opcodes", "an opcode names its operand types", function(): nil
     local counts = conformance.opcodes(ADD, true)

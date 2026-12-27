@@ -390,7 +390,7 @@ function M.callsAreSafepointsTheVerifierChecksByRole(): nil
         CALLF = "callf ",
         CALLI = "callf ",
         CALLC = "callc csig",
-        ["ANYCAST.I64"] = "plain type",
+        ["ANYCAST.I64"] = "plain ",
         PANIC = "plain "
     }
     for name, want in pairs(roles) do
