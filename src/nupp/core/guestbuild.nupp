@@ -417,6 +417,12 @@ local CASES: {[string]: {
         version = 8,
         modules = {"catalog-modules-tally", "catalog-modules-faulty"}
     },
+    modulespaused = {
+        fixture = "catalog-modules-paused",
+        version = 8,
+        follow = true,
+        modules = {"catalog-modules-tally", "catalog-modules-parked"}
+    },
     errorsruntime = {fixture = "catalog-errors-runtime", version = 8},
     errorsuncaught = {fixture = "catalog-errors-uncaught", version = 8},
     tablesfrozen = {fixture = "catalog-tables-frozen", version = 8},

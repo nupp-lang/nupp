@@ -1,0 +1,16 @@
+-- A module that stops in its first run, after its exports are published. It
+-- fails when it is resumed with "fail".
+const tally = require("nupp.core.catalogmodulestally")
+
+tally.runs.loads = tally.runs.loads + 1
+local ready = 1
+
+export function answer(): integer
+    return ready
+end
+
+local asked: any = coroutine.yield("parked")
+if asked == "fail" then
+    error("parked module failed to load")
+end
+ready = 42

@@ -258,6 +258,8 @@ local CASES = {
     {"recordsuspension", 0x7FFF000000000002},
     {"recordsteps", 0x7FFF000000000003},
     {"framearrays", 0x7FFF000000000190},
+    -- A coroutine checkpointed while a module it requires is in its first run.
+    {"modulespaused", 0x7FFF0000000000FF},
     -- Data stacks through a coroutine checkpoint, restored twice.
     {"taskdatastacks", 0x7FFF0000000000C9},
     -- Arrays on task data stacks: reads, pops, a checkpoint and cancellation.
@@ -655,6 +657,7 @@ local STRESS = {
     recordsuspension = true,
     recordsteps = true,
     framearrays = true,
+    modulespaused = true,
     taskdatastacks = true,
     taskstackarrays = true,
     channelcapture = true,
