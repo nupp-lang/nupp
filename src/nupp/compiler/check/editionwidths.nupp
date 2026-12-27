@@ -26,6 +26,7 @@ local fixed = require("nupp.compiler.types.fixedwidth")
 local relations = require("nupp.compiler.types.relations")
 local narrowing = require("nupp.compiler.types.narrowing")
 local state = require("nupp.compiler.check.state")
+local editionconstants = require("nupp.compiler.check.editionconstants")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local repeated = require("nupp.compiler.check.repeated")
 local syntax = require("nupp.compiler.check.editionsyntax")
@@ -172,7 +173,8 @@ end
 --- float type: an integer one, or one the type rounds.
 local function becomeFloat(c: state.Checker, node: any, value: number): nil
     local at = firstToken(c.view, node)
-    local text = ("%.17g"):format(math.abs(value))
+    -- Made a float first: the smallest integer has no positive one.
+    local text = ("%.17g"):format(math.abs(value + 0.0))
     if not text:find("[%.e]") then
         text = text .. ".0"
     end
@@ -184,6 +186,22 @@ local function becomeFloat(c: state.Checker, node: any, value: number): nil
     end
     syntax.become(c.view, node, literal)
     c.infer(node)
+end
+
+--- Writes the literal `written` as the 64-bit word it is when its digits are past
+--- the `i64`s, which a lowering would read as a float, and it fits `target`.
+local function becomeWord(c: state.Checker, written: any, value: number, target: T.Type): nil
+    if target ~= T.uint64
+        or math.type(value) == "integer"
+        or S.kind(c.view, written) ~= "number"
+        or editionconstants.problem(written, false, target) ~= nil
+    then
+        return
+    end
+    local text = S.field(c.view, written, "token").text:gsub("_", ""):gsub("[Uu]?[Ll][Ll]$", "")
+    local token = tokenAt(firstToken(c.view, written), "number", text .. "ULL")
+    syntax.become(c.view, written, {token, kind = "number", token = token})
+    c.infer(written)
 end
 
 --- Holds the constant `node`, whose value is `value`, to the sized type it meets.
@@ -200,6 +218,7 @@ local function settle(c: state.Checker, node: any, value: number, target: T.Type
             becomeFloat(c, written, rounded)
         end
     elseif isLiteral(c, written) then
+        becomeWord(c, written, value, target)
         written.expectedResult = target
     elseif not inRange(value, target) then
         c.diag("NUPP2155", node, ("the constant %s does not fit %s"):format(tostring(value), shown(target)), nil, {
@@ -559,7 +578,20 @@ export function unary(c: state.Checker, node: any, t: T.Type): T.Type?
     local held = width(t)
     local op, operand = operator(c, node), S.field(c.view, node, "operand")
     local value, float = constant(t)
-    if value ~= nil and op == "~" and not float then
+    if value == 2.0 ^ 63
+        and op == "-"
+        and not float
+        and S.kind(c.view, operand) == "number"
+        and editionconstants.problem(operand, true, T.integer) == nil
+    then
+        -- The smallest `i64`: its digits are past the largest, so they are written
+        -- as its bits, and neither literal is judged by its digits again.
+        local token = tokenAt(firstToken(c.view, node), "number", "0x8000000000000000")
+        operand.constantHeld = true
+        syntax.become(c.view, node, {token, kind = "number", token = token})
+        node.constantHeld = true
+        return c.infer(node)
+    elseif value ~= nil and op == "~" and not float then
         c.fixedWidth.markLiteral(node, ~(value as integer))
         return T.literal(~(value as integer), T.integer)
     elseif held == nil or value ~= nil or onDevice(c) then
@@ -840,10 +872,6 @@ export function fits(c: state.Checker, source: T.Type, target: T.Type, node: any
         elseif not settle(c, node, value as number, goal) then
             return false, nil, true
         end
-        -- A wide literal keeps its digits where `Ops.fits` reads them.
-        if goal == T.integer or goal == T.uint64 then
-            return nil, nil, false
-        end
         return true, nil, false
     end
     if present(source) ~= source and present(target) == target then
@@ -860,8 +888,15 @@ export function fits(c: state.Checker, source: T.Type, target: T.Type, node: any
         return true, nil, false
     end
     local from = width(raw)
-    if from == nil or from == goal then
+    if from == nil then
         return nil, nil, false
+    elseif from == goal then
+        if node == nil or S.kind(c.view, bare(c, node)) == "castExpr" then
+            return nil, nil, false
+        end
+        -- Every value of a sized type was made in its range; only `as` claims it.
+        c.fixedWidth.mark(node, goal)
+        return true, nil, false
     end
     local name = shown(goal)
     if node == nil then
