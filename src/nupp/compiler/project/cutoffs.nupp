@@ -28,6 +28,7 @@ export function sameHeader(a: env.Header?, b: env.Header?): boolean
     if a.path ~= b.path
         or a.moduleName ~= b.moduleName
         or a.declaredModuleName ~= b.declaredModuleName
+        or a.exports ~= b.exports
         or (a.moduleToken and a.moduleToken.offset) ~= (b.moduleToken and b.moduleToken.offset)
         or a.moduleLocal ~= b.moduleLocal
         or #a.declarations ~= #b.declarations

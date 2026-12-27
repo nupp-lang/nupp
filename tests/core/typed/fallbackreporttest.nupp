@@ -48,7 +48,7 @@ end
 ]]
 
 -- The line of SOURCE each function the report names starts on.
-const STARTS: {[string]: integer} = {returned = 13, joined = 23, batch = 35}
+const STARTS: {[string]: integer} = {returned = 11, joined = 21, batch = 33}
 
 -- The report of SOURCE: each function's lines and reasons.
 local function reported(): {[string]: string}
@@ -72,10 +72,10 @@ function M.listsWhatTheBytecodeLeavesOnTheCollectedHeap(): nil
     local found = reported()
     test.eq(found.stays, nil, "a record in frame storage")
     test.eq(found.counts, nil, "a function that allocates nothing")
-    test.eq(found.returned, "14 a record: it is returned")
-    test.eq(found.joined, "24 a string: it is returned")
+    test.eq(found.returned, "12 a record: it is returned")
+    test.eq(found.joined, "22 a string: it is returned")
     -- Twenty elements alone would go on the raw stack, which the return frees.
-    test.eq(found.batch, "36 an array: it is used as a value; 37 a record: it is returned")
+    test.eq(found.batch, "34 an array: it is used as a value; 35 a record: it is returned")
     test.eq(found.items, nil, "an array in frame storage")
 end
 

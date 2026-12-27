@@ -35,7 +35,7 @@ function M.aRawFfiDeclarationPassesItsTextToTheCall(): nil
     local kept = loaded.ffi
     local calls: any = {}
     loaded.ffi = {
-        ["cdef"] = function(...)
+        declare = function(...)
             calls[#calls + 1] = {n = select("#", ...), ...}
         end
     }
@@ -46,8 +46,8 @@ function M.aRawFfiDeclarationPassesItsTextToTheCall(): nil
     end)
     loaded.ffi = kept
     assert(ok, problem)
-    testAssert.eq(#calls, 1, "calls of cdef")
-    testAssert.eq(calls[1].n, 1, "arguments of cdef")
+    testAssert.eq(#calls, 1, "calls of declare")
+    testAssert.eq(calls[1].n, 1, "arguments of declare")
     testAssert.eq(calls[1][1], "int hot_raw(int value);")
 end
 

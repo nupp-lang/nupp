@@ -910,7 +910,9 @@ type's `close`, and a bare `install()` inside `foo.gpu` is listed under
 A name matches from its end. `close`, `File.close` and `app.file.File.close` all
 find the same method, and `close` does not find `closeAll`. A name that several
 declarations share prints each one with its own uses, and more than ten print the
-definitions alone. Quote a pattern so the shell does not expand it:
+definitions alone. When the project has nothing of the name, the search looks at
+what the standard library and the project's packages export. Quote a pattern so the
+shell does not expand it:
 
 ```bash
 nupp grep '*lower*'

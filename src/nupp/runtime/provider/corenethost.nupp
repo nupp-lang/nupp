@@ -224,9 +224,14 @@ export function keepAlive(stream: integer, enable: boolean, delay: integer): (bo
     return changed(netcalls.number(KEEPALIVE, stream, enable and enabledDelay or 0))
 end
 
+-- The poller, and the instance it belongs to: a game restored elsewhere opens its own.
 local poller: integer? = nil
+local polling: any = nil
 
 export function sleep(milliseconds: integer): nil
+    if polling ~= operations.instance() then
+        polling, poller = operations.instance(), nil
+    end
     local token = poller
     if token == nil then
         token = pollcalls.open()
