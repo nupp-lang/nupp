@@ -385,8 +385,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         brought += #found.instructions
         inlined += 1
         local called = inline.scopeFor(b, found.callee, index, target, not typed)
-        bodies[called.index] = bodyOf(found.instructions, scope.depth == 0 and index or body.position)
-        (bodies[called.index] as Body).targets = found.targets
+        local held = bodyOf(found.instructions, scope.depth == 0 and index or body.position)
+        held.targets = found.targets
+        bodies[called.index] = held
         entries[called.index] = typed and found.callee.entry or found.instructions[1][1] == "ENTER" and 1 or 0
 
         return called

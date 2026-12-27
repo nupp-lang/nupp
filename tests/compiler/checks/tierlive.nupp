@@ -503,9 +503,16 @@ export type Live = {
     --- By address, the entry of each marked instruction.
     places: {[integer]: integer},
 
+    --- By address in the dispatch table, what `install` replaced there.
+    jumps: {[integer]: string},
+
     --- By function name, what its calls are bound to.
     bound: {[string]: integer}
 }
+
+-- The jumps. While functions are stitched, their handlers look a jump that goes
+-- on up by its opcode in memory, which is not its own where `install` marked it.
+const JUMPS: {[string]: boolean} = {Jmp = true, JmpIf = true, JmpIfNot = true}
 
 local function installed(bytes: string): integer
     local at = map(#bytes)
@@ -533,6 +540,7 @@ export function open(): Live
         exits = exits,
         marked = {},
         places = {},
+        jumps = {},
         bound = {}
     }
 end
@@ -669,6 +677,14 @@ export function install(live: Live, made: Function): integer
     seal(at, size)
     -- A program that starts or stops profiling has the runtime write the whole table.
     poke(live.runtime.dispatch + live.runtime.spare * WORD, wordBytes(live.handler))
+    local own = assert(live.runtime.symbols["nupp_dispatch"], "the interpreter's own handlers are not in a table")
+    for index, name in ipairs(live.runtime.handlers) do
+        if JUMPS[name] then
+            local place = live.runtime.dispatch + (index - 1) * WORD
+            live.jumps[place] = live.jumps[place] or bytesAt(place, WORD)
+            poke(place, bytesAt(own + (index - 1) * WORD, WORD))
+        end
+    end
     local spare = string.char(live.runtime.spare)
     for _, byte in ipairs(lower.entriesOf(place) as {integer}) do
         local pc = made.code + byte
@@ -707,11 +723,15 @@ export function collectAlways(live: Live, always: boolean): nil
     poke(heap + at, always and "\1" or "\0")
 end
 
---- Gives every marked instruction its opcode back.
+--- Gives every marked instruction its opcode back, and the jumps their handlers.
 export function clear(live: Live): nil
     for pc, opcode in pairs(live.marked) do
         poke(pc, string.char(opcode))
     end
+    for place, handler in pairs(live.jumps) do
+        poke(place, handler)
+    end
+    live.jumps = {}
     live.marked, live.places = {}, {}
     live.count = 0
 end
