@@ -120,6 +120,7 @@ const OBJECT_FOR = runtime(
     "uint64",
     "write"
 )
+const MARK_STORED = runtime("nupp.runtime.core.typedstorage", "markStored", {"uint64"}, "nil", "write")
 const ACTIVE = runtime(ACCESS, "active", {"voidptr"}, "uint64", "read")
 const REFUSED = runtime(GUESTOPS, "typedRefused", {"voidptr", "voidptr", "voidptr", "uint64"}, "nil", "write")
 const FAILURE = runtime(GUESTOPS, "failure", {"voidptr", "uint64"}, "nil", "write")
@@ -487,6 +488,12 @@ local function destinationOf(b: Builder): integer?
     end
 
     return nil
+end
+
+--- Marks the snapshot card of the object or span that the store of a raw word at byte
+--- `pc` is about to write, whose value slot is its first operand.
+export function markStored(b: Builder, pc: integer): nil
+    staged.call(b, MARK_STORED, {staged.readValue(b, staged.readByte(b, pc, 1))})
 end
 
 --- Builds the record the `NEW.RESULT` at byte `pc` makes for the current scope, which

@@ -9,6 +9,7 @@ local hot = require("tests.helpers.hotreload")
 local legacy: any = loader("tests.helpers.legacymetatables")
 local optimizer: any = loader("nupp.core.optimize.service")
 local stitcher: any = loader("nupp.core.stitch.service")
+local writes: any = loader("nupp.runtime.provider.snapshotwrites")
 
 const JIT = "NUPP_CORE_JIT"
 
@@ -834,6 +835,76 @@ return {work = work}
     test.eq(answers[1], 406350)
     test.eq(answers[2], 511400)
     test.eq(answers[3], 1055)
+end
+
+-- Writes a number in each of `NODES` records the collector owns.
+const NODES = 2000
+const WRITING = [[
+local record Node
+    value: integer
+    share: float64
+    next: Node?
+end
+
+local head = Node{value = 0, share = 0.5}
+for i = 1, 1999 do
+    head = Node{value = i, share = 0.5, next = head}
+end
+
+return function(): integer
+    local total: integer = 0
+    local at: Node? = head
+    while at ~= nil do
+        at.value = at.value + 1
+        at.share = at.share * 2.0
+        total = total + at.value
+        at = at.next
+    end
+    return total
+end
+]]
+
+-- What was compiled before stores mark snapshot cards marks none, so it is dropped when
+-- they start to, and made again with marks.
+function M.storesMarkSnapshotCardsOnceAProgramAsks(): nil
+    local able, reason = pcall(writes.mark, true)
+    if not able then
+        test.suite.skip(tostring(reason))
+        return
+    end
+    writes.mark(false)
+    allow("1")
+    if not stitcher.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this program stitches nothing")
+        return
+    end
+    if not optimizer.start(true) then
+        stitcher.stop()
+        allow("0")
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    local ok, problem = pcall(function(): nil
+        local work = run(WRITING)
+        for _ = 1, 8 do
+            work()
+        end
+        writes.mark(true)
+        for pass = 1, 8 do
+            writes.take()
+            work()
+            local seen = #writes.objects(writes.take()) // 2
+            assert(seen >= NODES, ("pass %d marked %d"):format(pass, seen))
+        end
+    end)
+    writes.mark(false)
+    local counts = optimizer.stop()
+    stitcher.stop()
+    allow("0")
+    assert(ok, problem)
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    assert(counts.made >= 2, "compiled again to mark, not " .. tostring(counts.made))
 end
 
 -- The program goes on while a worker compiles, so what it answers can't depend on when

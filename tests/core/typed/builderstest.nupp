@@ -310,6 +310,37 @@ function M.aForeignCallPacksTheSlotsAfterItsOwn(): nil
     test.eq(offsets[1], 24)
 end
 
+-- Each store of a raw word marks the card of what it writes, ahead of the store, while
+-- the program asks for that; one of a reference does so through its barrier.
+function M.aRawStoreMarksItsCardFirst(): nil
+    local code = {
+        {"ENTER", 2, 1, 1, 0, 0},
+        {"STOREF.I64.GC", 0, 0, 1},
+        {"STOREF.F64.GC", 1, 0, 2},
+        {"STOREF.V.GC", 0, 1, 0},
+        {"PANIC", 0}
+    }
+
+    local function marked(on: boolean): string
+        local g = construct.build(code, built(), {flowOf = flowOf, marks = on}).graph
+        local order: {string} = {}
+        for id, name in ipairs(g.operations) do
+            if name == "NativeStore" then
+                order[#order + 1] = "store"
+            elseif name == "RuntimeCall" and flat.argument(g, id, 1).name == "markStored" then
+                order[#order + 1] = "mark"
+            end
+        end
+        passes.run(g)
+        flatverify.verify(g)
+
+        return table.concat(order, " ")
+    end
+
+    test.eq(marked(true):find("mark store mark store", 1, true), 1)
+    test.eq(marked(false):find("mark", 1, true), nil)
+end
+
 -- What an instruction does before its guard would be done twice.
 function M.aGuardAfterAStoreIsRefused(): nil
     local late = guessed()

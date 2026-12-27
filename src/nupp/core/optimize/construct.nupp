@@ -25,6 +25,7 @@ const staged = require("nupp.core.optimize.builder")
 const flat = require("nupp.compiler.vm.graphflat")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const opcodes = require("nupp.core.bytecode.opcodes")
+const variants = require("nupp.core.stencils.variants")
 const {type Callee} = require("nupp.core.optimize.inline")
 const {type Builder, type Facts, type Operands, type Scope} = require("nupp.core.optimize.builder")
 
@@ -73,7 +74,11 @@ export type Options = {
 
     --- The function a call of function `target` runs, to be built into the graph, or
     --- nil to leave the call as it is.
-    callee: (function(integer): Inlined?)?
+    callee: (function(integer): Inlined?)?,
+
+    --- Whether each store of a raw word marks the snapshot card of what it writes
+    --- (nupp.runtime.vm.snapshotcards).
+    marks: boolean?
 }
 
 --- A function to build into its caller's graph, with its instructions.
@@ -353,6 +358,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         )
     end
 
+    local marks = options ~= nil and options.marks == true
     local built: integer, inlined: integer, brought: integer = 0, 0, 0
 
     -- The scope call `index` of the current scope goes into, or nil for a call that is
@@ -453,6 +459,10 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         else
             if point.scope.depth > 0 and instruction[1] == "NEW.RESULT" then
                 inline.buildResult(b, pc)
+            end
+            local opcode = opcodes.BY_NAME[instruction[1] as string]
+            if marks and opcode ~= nil and variants.storesRaw(opcode) then
+                inline.markStored(b, pc)
             end
             builder(b, pc)
             built += 1

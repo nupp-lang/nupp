@@ -51,6 +51,9 @@ export type Request = {
     --- (nupp.core.optimize.construct).
     callee: (function(integer): Inlined?)?,
 
+    --- Whether its stores of raw words mark snapshot cards.
+    marks: boolean?,
+
     --- Leaves out the passes, for a test.
     plain: boolean?,
 
@@ -81,7 +84,8 @@ export function run(refusals: Refusals, request: Request): any
             flowOf = request.flowOf,
             start = request.start,
             assumed = request.assumed,
-            callee = request.callee
+            callee = request.callee,
+            marks = request.marks
         })
         rule = "guards"
         guards.check(built)

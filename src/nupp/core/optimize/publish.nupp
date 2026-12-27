@@ -43,7 +43,10 @@ export type Request = {
 
     --- What its calls run, by function: each a typed call names, and each a call of a
     --- value is guessed to run.
-    called: {[integer]: Called}
+    called: {[integer]: Called},
+
+    --- Whether the program's stores of raw words mark snapshot cards.
+    marks: boolean
 }
 
 --- A function that one to make code of calls: its body's id, the address of its
@@ -288,6 +291,7 @@ local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: 
 
             return called ~= nil and inlinedOf(called as Called) or nil
         end or nil,
+        marks = request.marks,
         emit = function(built: Result, _: any): any
             inlined = built.inlined
 
