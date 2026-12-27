@@ -75,15 +75,18 @@ const RUNTIME_KEY = "\0runtime\0"
 -- The modules that Lua's `load` and the compiler's units compile every chunk as.
 const NAMELESS: {[string]: boolean} = {["nupp.chunk"] = true, ["nupp.unit"] = true}
 
+--- The module that makes declaration `key`, or nil when the key doesn't name one.
+export function declaringModule(key: string): string?
+    local at = key:find(RUNTIME_KEY, 1, true)
+    local name = at ~= nil and key:sub(1, at - 1) or nil
+
+    return name ~= nil and NAMELESS[name] == nil and name or nil
+end
+
 -- Whether `key` is only one declaration's. `nupp run`, the test runner and a program
 -- that requires a source file load chunks too, and compile each as a module of its own.
 local function ownKey(key: string, loaded: boolean): boolean
-    if not loaded then
-        return true
-    end
-    local at = key:find(RUNTIME_KEY, 1, true)
-
-    return at ~= nil and NAMELESS[key:sub(1, at - 1)] == nil
+    return not loaded or declaringModule(key) ~= nil
 end
 
 local function declaredName(shape: any): string
