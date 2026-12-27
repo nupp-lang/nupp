@@ -198,7 +198,7 @@ to return `any`.
 ### Naming a member from another file
 
 A project file does not put its basename into every other file's scope. In a
-project with `src/lib/mathutil.nupp`, this is reported:
+project with a module `lib.mathutil`, this is reported:
 
 ```nupp:fragment
 local answer: number = mathutil.double(21)

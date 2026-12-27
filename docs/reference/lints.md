@@ -78,7 +78,7 @@ The captures below are `nupp check --no-color` output.
 ### `missing-require`
 
 A project module must be required before its name is in scope. This project
-also contains `src/lib/mathutil.nupp`.
+also contains the module `lib.mathutil`.
 
 ::: code-group
 ```nupp:fragment [src/missing-require.nupp]
