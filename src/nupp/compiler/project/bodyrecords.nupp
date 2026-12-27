@@ -213,12 +213,28 @@ export function new(
             return same
         end
 
+        -- Whether a question about declarations finds only this file's, which its text
+        -- shows, and those of modules it requires, which a function's digest views.
+        local function shown(name: string, key: any, required: {[string]: boolean}): boolean
+            if name ~= "projectEntries" and name ~= "projectPathEntries" then
+                return false
+            end
+            local entries: {any} = q:get(name, key) or {}
+            for _, entry in ipairs(entries) do
+                if entry.path ~= path and (entry.visibility ~= "module" or not required[entry.moduleName or ""]) then
+                    return false
+                end
+            end
+
+            return #entries > 0
+        end
+
         -- What the statements between functions depend on that no function's digest
         -- holds: all they asked, and the modules they reached without a `require`.
         local function between(required: {[string]: boolean}): string
             local parts: {string} = {}
             for identity, each in pairs(askedBetween) do
-                if not loads(each.name, each.key) then
+                if not loads(each.name, each.key) and not shown(each.name, each.key, required) then
                     local print = fingerprint(each.name, each.key)
                     if print == nil then
                         return "?"
