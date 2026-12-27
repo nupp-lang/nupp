@@ -126,8 +126,9 @@ The compiler itself is built by `scripts/core-self-build`, which
 | `src/nupp/core/stitch/` | The stitcher: typed bytecode and a stencil table in, code bytes and a position map out, required by the runtime's hot-function path and the compiler's dev build alike, with the perf map and jitdump writer |
 | `src/nupp/compiler/queries/code.nupp` | The Code query kind |
 | `native/corec/stencilcalls.c` | The way into stitched code, out of it, and from it to the runtime, per operating system |
-| `native/corec/stitchhandlers.c` | The handlers that go from the interpreter into stitched code, and the one that stops at a breakpoint |
+| `native/corec/stitchhandlers.c` | The handlers that go from the interpreter into stitched code, the one that stops at a breakpoint, and what stitched code has the runtime do for it |
 | `src/nupp/runtime/core/stitching.nupp` | Each function's state at run time, the call of the stitcher, and breakpoints |
+| `src/nupp/runtime/core/stitchindex.nupp` | The one copy of each instruction that indexes or compares values of any type |
 | `native/corebridge/` | The address of what a stencil names |
 | `bench/gates/` | The `stencil-speedup` gate |
 
@@ -227,8 +228,8 @@ reach, and it stays in the interpreter.
 
 At run time the stitcher is Nupp code the program carries
 (`src/nupp/core/stitch/service.nupp`), which installs itself in the runtime
-(`src/nupp/runtime/core/stitching.nupp`). Installing it puts three handlers in
-the entry's dispatch table, for `ENTER`, `CALLT` and jumps. The interpreter's own handlers don't change, so a program without the stitcher
+(`src/nupp/runtime/core/stitching.nupp`). Installing it puts four handlers in
+the entry's dispatch table, for `ENTER`, `CALLT`, jumps and returns. The interpreter's own handlers don't change, so a program without the stitcher
 pays nothing for it.
 
 A function's calls and backward jumps are counted, and it is stitched on its
@@ -238,8 +239,7 @@ interpreter, so a lower count makes a short program slower. A program that
 installs the stitcher can ask for another number of calls, and the tests ask
 for one. The `ENTER` that makes a function hot calls the stitcher and then runs
 the code it made. `CALLT` enters a function past its `ENTER`, so its handler
-has the function stitched before it makes the call. Stitched code leaves at a
-`CALLT`, and the runtime makes the call and goes on in the function's code. A
+has the function stitched before it makes the call. A
 loop that makes its function hot goes on at the header's flushed entry with the
 frame as it is. Each function's state is a word in a table by its id: a count,
 its code's address, or that it stays interpreted.
@@ -250,13 +250,28 @@ and in each worker's (`runtime/workerentry.nupp`) when it runs with
 names it, and its workers then start it as well.
 
 An instruction with no stencil, such as an untyped call, is stitched as
-`LEAVE`, which stores the instruction's address and leaves for the
-interpreter. The interpreter runs it, and execution goes on in stitched code
-at the next loop header or function entered. An untyped instruction that means
-what a typed one does, such as a copy, a forward jump or an index, is stitched
-as the typed one instead. Calls and returns leave the same way as `LEAVE`, and
-go on at once in the code of the function they reach. Tier 2 deopt lands on a
-flushed entry too, once optimizing-tier builds it.
+`STEP`, which calls the runtime without leaving stitched code. The runtime has
+the interpreter's handler run that one instruction, by giving the context a
+dispatch table whose every handler returns, and the code goes on after it. A
+backward jump and a `CALLT` are `STEP` too: the runtime goes on at the loop's
+header when the interpreter has nothing to do at a back edge, and makes the
+typed call itself. An untyped instruction that means what a typed one does,
+such as a copy, a forward jump or an index, is stitched as the typed one
+instead.
+
+After a call or a return, the runtime answers the address of the code of the
+function it reached, and the stencil jumps there. It answers the way out to
+the interpreter instead when that function has no code, when an instruction
+yields or raises an error, and when it made the runtime forget the code, as a
+breakpoint does. `LEAVE` is the way out at one instruction, and is stitched
+where there is a breakpoint. Tier 2 deopt lands on a flushed entry too, once
+optimizing-tier builds it.
+
+The instructions that index or compare values of any type (`GETKEY.V`,
+`SETKEY.V`, `GETIDX.V`, `SETIDX.V` and `EQ.V`) are not copied, and neither is
+the load of a constant (`K`). Their stencils call one function each in the runtime
+(`src/nupp/runtime/core/stitchindex.nupp`), because a copy took 300 to 450
+bytes and such copies were more than half of all stitched code.
 
 Calls from a stencil into the runtime, for allocation slow paths, failure and
 the dynamic edge, reach what `native/corec/stencilcalls.c` names. Every
@@ -377,6 +392,7 @@ graph TD
     stencil_first_call["stencil-first-call Stitch run-time code on first call (R7)"]
     stencil_transfer["stencil-transfer Move between the interpreter and stitched code by a jump (R4)"]
     stencil_hot_functions["stencil-hot-functions Stitch only hot functions, into shared pages, in the compiler too (R7)"]
+    stencil_stay["stencil-stay Stay in stitched code across calls and what has no stencil (R7)"]
     stencil_conformance["stencil-conformance Pass the conformance suite on stitched code (R5)"]
     stencil_debug["stencil-debug Map breakpoints and publish code to perf (R8)"]
   end
@@ -409,7 +425,8 @@ graph TD
   stencil_shims --> stencil_first_call
   stencil_first_call --> stencil_transfer
   stencil_transfer --> stencil_hot_functions
-  stencil_hot_functions --> stencil_conformance
+  stencil_hot_functions --> stencil_stay
+  stencil_stay --> stencil_conformance
   stencil_conformance --> stencil_debug
   stencil_debug --> stencil_typed_pieces
   stencil_typed_pieces --> stencil_self_build
@@ -454,6 +471,9 @@ graph TD
   - [x] `stencil-hot-functions` Stitch only hot functions, into shared pages, in the compiler too (R7)
     - In-process tests see a function stitched on the call asked for and 41 functions put in one mapping, and a bridge contract adds code to sealed pages and has every other addition refused.
     - With `NUPP_CORE_JIT=1` the compiler and each of its workers start the stitcher, and without it neither does.
+  - [ ] `stencil-stay` Stay in stitched code across calls and what has no stencil (R7)
+    - In-process tests see 21,891 typed calls and returns go into stitched code from the interpreter fewer than 10,000 times, code go on after an instruction without a stencil, and errors, yields and returns run by the interpreter for stitched code give the interpreter's result.
+    - `nupp.core.stitch.service` counts how often a program goes into and out of stitched code, how many instructions it passes there, and what the runtime does for it by opcode.
   - [ ] `stencil-conformance` Pass the conformance suite on stitched code (R5)
     - `NUPP_CORE_TYPED=1 NUPP_CORE_JIT=1 ./bin/nupp test --fresh --group=conformance`, whose harness stitches each function on its first call, passes every case the interpreter passes, on arm64 and x86-64 Linux, on macOS and on the Windows legs.
   - [x] `stencil-debug` Map breakpoints and publish code to perf (R8)

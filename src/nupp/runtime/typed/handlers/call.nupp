@@ -12,8 +12,8 @@ apart, and what the verifier (nupp.core.bytecode.verify) checks each by:
 
 | Opcode | Callee | Checked against |
 | --- | --- | --- |
-| `CALL` | A function of the image, constant `d` | That function's signature |
-| `CALLIMPORT` | A function the image imports, constant `d` | The import's signature |
+| `CALL` | Function `w`, of the caller's module | That function's signature |
+| `CALLIMPORT` | Function `w`, of another module | That function's signature |
 | `CALLF` | A function value | Nothing: a cast can make any value a function |
 | `CALLI` | An interface's method, number `d` | Nothing: a cast can make any value an interface |
 | `CALLC` | A C function, C signature constant `d` | That C signature |
@@ -21,10 +21,12 @@ apart, and what the verifier (nupp.core.bytecode.verify) checks each by:
 An interface's value is still a table, so its metatable is its method table:
 `CALLI`'s callee arrives in slot `a` as today's instructions load a method, and
 `d` is the method's number among the interface's methods in name order, which no
-handler reads. `CALLF` and `CALLI` enter the callee as today's calls do, which
-checks each argument, and whoever uses a result checks it. A C function is called
-through its descriptor in slot `a`, the C signature's run-time form, with its
-arguments packed as a foreign call packs them.
+handler reads. All four enter the callee as today's calls do, which checks each
+argument, and whoever uses a result checks it: `CALL` and `CALLIMPORT` are the calls
+of a known function that no typed entry can take. Its closure is in slot `a`, for its
+captures, and is held to be of `w` or a reload of it. A C function is called
+through the descriptor its C signature keeps, with its arguments where they are, and
+gives one value, nil for none; slot `a` is the call's to use.
 
 `CALLT` calls function `w` at its typed entry, with each argument and result in
 the window its type names
@@ -39,33 +41,35 @@ const values = require("nupp.runtime.vm.values")
 const ops = require("nupp.runtime.core.guestops")
 const access = require("nupp.runtime.core.frameaccess")
 const frames = require("nupp.runtime.core.frames")
-const guestscope = require("nupp.runtime.core.guestscope")
 const guestforeign = require("nupp.runtime.core.guestforeign")
 local {
     fieldA,
     fieldB,
     fieldC,
+    fieldD,
     fieldWInteger,
     nextInstruction,
     resultCount
 } = require("nupp.runtime.typed.handlers.fields")
 
---- A call of function `d` of the image.
+--- A call of function `w`, one of the caller's module.
 export const CALL = declare.family({
     name = "CALL",
-    operands = {a = "v", b = "n", c = "n", d = "k"},
+    operands = {a = "v", b = "n", c = "n", w = "n"},
     allocates = true,
     suspends = false,
-    role = "call"
+    role = "call",
+    target = "w"
 })
 
---- A call of function `d`, one the image imports.
+--- A call of function `w`, one another module exports.
 export const CALLIMPORT = declare.family({
     name = "CALLIMPORT",
-    operands = {a = "v", b = "n", c = "n", d = "k"},
+    operands = {a = "v", b = "n", c = "n", w = "n"},
     allocates = true,
     suspends = false,
-    role = "callimport"
+    role = "callimport",
+    target = "w"
 })
 
 --- A call of the function value in slot `a`.
@@ -96,12 +100,6 @@ export const CALLC = declare.family({
     suspends = false,
     role = "callc"
 })
-
--- A C call through its descriptor. It is a helper, not a member call in the
--- handler, so the generator never reads it as a call of the `call` handler.
-local function foreignCall(ctx: voidptr, descriptor: uint64, pack: uint64): uint64
-    return guestforeign.call(ctx, descriptor, pack)
-end
 
 --- A typed call of function `w`, whose closure is in value slot `a`. Its value
 --- arguments follow from `a + 1` and its integer, float and vector arguments
@@ -146,14 +144,14 @@ export function call(
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
-    if ops.callTable(
+    if ops.callValue(
         ctx,
         frame,
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
         resultCount(fieldC(pc)),
-        0ULL
+        native.word(fieldWInteger(pc))
     ) ~= ops.CALL_STARTED then
         return native.fail()
     end
@@ -179,14 +177,14 @@ export function callimport(
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
-    if ops.callTable(
+    if ops.callValue(
         ctx,
         frame,
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
         resultCount(fieldC(pc)),
-        0ULL
+        native.word(fieldWInteger(pc))
     ) ~= ops.CALL_STARTED then
         return native.fail()
     end
@@ -220,7 +218,8 @@ export function callf(
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(fieldC(pc))
+        resultCount(fieldC(pc)),
+        ops.ANY_CALLEE
     ) ~= ops.CALL_STARTED then
         return native.fail()
     end
@@ -253,7 +252,8 @@ export function calli(
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(fieldC(pc))
+        resultCount(fieldC(pc)),
+        ops.ANY_CALLEE
     ) ~= ops.CALL_STARTED then
         return native.fail()
     end
@@ -268,8 +268,8 @@ export function calli(
     return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
---- The arguments move into one pack, which slot `a + 1` roots while C runs,
---- and the answer replaces it there.
+--- The arguments' slots root what C is lent until it returns, and the answer
+--- replaces the first.
 export function callc(
     pc: declare.Static<voidptr>,
     regs: voidptr,
@@ -281,15 +281,15 @@ export function callc(
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
-    local descriptor = slots.readValue(frame, regs, fieldA(pc))
-    local pack = guestscope.packValues(
+    local answer = guestforeign.staged(
         ctx,
-        native.offset(regs, native.index(native.word(fieldA(pc)) + 1ULL) * 8),
-        native.word(fieldB(pc)),
-        0ULL
+        frame,
+        pc,
+        native.word(fieldD(pc)),
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc))
     )
-    slots.writeValue(frame, regs, fieldA(pc) + 1, pack)
-    slots.writeValue(frame, regs, fieldA(pc) + 1, foreignCall(ctx, descriptor, pack))
+    slots.writeValue(frame, regs, fieldA(pc) + 1, answer)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

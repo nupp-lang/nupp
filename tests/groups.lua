@@ -192,7 +192,7 @@ docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
 cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest builderstest safepointstest scalarpassestest stencilstest stitchtest firstcalltest tieruptest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
-framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
+framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest provednumberstest typedforeigntest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"

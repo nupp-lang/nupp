@@ -270,15 +270,15 @@ end
 
 function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
     -- What a role or a constant names reaches the compiler's table.
-    local calling = FAMILY:gsub("operands = {}", "operands = {d = \"k\"},\n    role = \"call\"")
+    local calling = FAMILY:gsub("operands = {}", "operands = {d = \"k\"},\n    role = \"callc\"")
     local written = declarations.generate({
         list = HEADER .. "NOP\n",
         families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = calling}
     })[declarations.TABLE_PATH]
-    test(written:find("role = \"call\"", 1, true) ~= nil, written)
-    test(written:find("pool = \"function\"", 1, true) ~= nil, written)
-    -- An unknown role, a constant of no kind, and a call through a constant
-    -- that is not a function are refused.
+    test(written:find("role = \"callc\"", 1, true) ~= nil, written)
+    test(written:find("pool = \"csig\"", 1, true) ~= nil, written)
+    -- An unknown role, a constant of no kind, and a C call through a constant
+    -- that is not a C signature are refused.
     local cases = {
         {"operands = {},\n    role = \"jump\"", "NOP has role jump, which the verifier does not know"},
         {"operands = {d = \"k\"}", "NOP reads a constant and names no pool kind"},
@@ -394,12 +394,12 @@ end
 function M.callsAreSafepointsTheVerifierChecksByRole(): nil
     local codes = loader("nupp.core.bytecode.opcodes")
     local roles = {
-        CALL = "call function",
-        CALLIMPORT = "callimport function",
+        CALL = "call ",
+        CALLIMPORT = "callimport ",
         CALLF = "callf ",
         CALLI = "callf ",
         CALLC = "callc csig",
-        ["ANYCAST.I64"] = "plain type",
+        ["ANYCAST.I64"] = "plain ",
         PANIC = "plain "
     }
     for name, want in pairs(roles) do

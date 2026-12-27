@@ -284,6 +284,8 @@ export function of(code: any, catalog: any): {Fallback}
                     reason = reasonFor(proofs, line, builds)
                 elseif op == "CALLT" then
                     reason = answerOf(instruction, functions, catalog)
+                elseif op == "CALLC" then
+                    reason = "a C function's result may be boxed"
                 elseif op == "NewCell" then
                     reason = "a local a closure captures"
                 elseif op == "LibCall" then

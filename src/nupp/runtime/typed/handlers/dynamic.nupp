@@ -12,7 +12,6 @@ panic. Boxing is today's `BOX`, whose values carry their type already.
 const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
 const ops = require("nupp.runtime.core.guestops")
 const context = require("nupp.runtime.core.context")
 const guesterrors = require("nupp.runtime.core.guesterrors")
@@ -21,16 +20,15 @@ const integers = require("nupp.runtime.core.coreintegers")
 local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 local {floatBits} = require("nupp.runtime.typed.handlers.objects")
 
---- Typed slot `a` holding the `any` in value slot `b`, narrowed to type `d`.
+--- Typed slot `a` holding the `any` in value slot `b`, narrowed to the opcode's type.
 --- An integer narrows only to an integer type and a float only to a float
 --- type: narrowing converts nothing.
 export const ANYCAST = declare.family({
     name = "ANYCAST",
     types = {"I64", "F64"},
-    operands = {a = "out t", b = "v", d = "k"},
+    operands = {a = "out t", b = "v"},
     allocates = false,
-    suspends = false,
-    pool = "type"
+    suspends = false
 })
 
 -- The type id of the box `value`: today's values hold an integer's or a

@@ -14,10 +14,10 @@ local record stitchcalls
     --- first instruction, 1 for how many it has, 2 for its frame's value
     --- slots and 3 for its integer slots. 4 asks for the address of the
     --- instruction the running call was made from, 5 for a closure of the
-    --- function, and 6 for the newest pages of stitched code, or 0. For a function
-    --- that turned hot, 15 asks for the index of the loop header it is wanted from,
-    --- or 0 for its typed entry, 8 for the address of its profile, or 0, and 9 for
-    --- its id.
+    --- function, 6 for the newest pages of stitched code, or 0, and 7 for
+    --- whether stores mark snapshot cards, 1 or 0. For a function that turned hot,
+    --- 15 asks for the index of the loop header it is wanted from, or 0 for its typed
+    --- entry, 8 for the address of its profile, or 0, and 9 for its id.
     ---
     --- Sixty-four times a function's id plus one, added to `which`, asks it of the body
     --- that function has now in place of the one being stitched: 0, 1 and 8 as above, 9
