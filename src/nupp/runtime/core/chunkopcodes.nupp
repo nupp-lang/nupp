@@ -552,6 +552,20 @@ export function shape(op: uint64): uint64
         return 0x7102ULL
     elseif op == 212ULL then -- TYPED_NEWCELL_FRAME
         return 0x7006ULL
+    elseif op == 213ULL then -- TYPED_LISTLEN
+        return 0x27804ULL
+    elseif op == 214ULL then -- TYPED_LISTGET_I64
+        return 0xA7804ULL
+    elseif op == 215ULL then -- TYPED_LISTGET_F64
+        return 0x2087804ULL
+    elseif op == 216ULL then -- TYPED_LISTGET_V
+        return 0x87806ULL
+    elseif op == 217ULL then -- TYPED_LISTSET_I64
+        return 0xC7802ULL
+    elseif op == 218ULL then -- TYPED_LISTSET_F64
+        return 0x8047802ULL
+    elseif op == 219ULL then -- TYPED_LISTSET_V
+        return 0x4780AULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -1010,6 +1024,20 @@ export function objects(op: uint64): uint64
         return 0x20000000AULL
     elseif op == 212ULL then -- TYPED_NEWCELL_FRAME
         return 0x20000000BULL
+    elseif op == 213ULL then -- TYPED_LISTLEN
+        return 0x20000000202ULL
+    elseif op == 214ULL then -- TYPED_LISTGET_I64
+        return 0x20000000202ULL
+    elseif op == 215ULL then -- TYPED_LISTGET_F64
+        return 0x202ULL
+    elseif op == 216ULL then -- TYPED_LISTGET_V
+        return 0x200000001ULL
+    elseif op == 217ULL then -- TYPED_LISTSET_I64
+        return 0x102ULL
+    elseif op == 218ULL then -- TYPED_LISTSET_F64
+        return 0x102ULL
+    elseif op == 219ULL then -- TYPED_LISTSET_V
+        return 0x102ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then

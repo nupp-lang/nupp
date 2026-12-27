@@ -359,7 +359,7 @@ export function firstRaw(at: uint64): uint64
         return 0ULL
     end
 
-    return heap.HEADER_BYTES // WORD_BYTES + storagelayout.refsOf(word)
+    return heap.HEADER_BYTES // WORD_BYTES + storagelayout.referenceWords(at)
 end
 
 --- A frame object on the values stack of the task `ctx` runs.
@@ -526,14 +526,18 @@ local function cleared(h: heap.Heap*, o: heap.Header*, refs: uint64, raws: uint6
 end
 
 --- A collected object of `refs` reference words, each nil, and `raws` raw
---- words, each zero.
-export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+--- words, each zero, on heap `h`: a cell whose traced words are the references.
+export function collectedObjectIn(h: heap.Heap*, refs: uint64, raws: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
         tables.drain(h)
 
         return cleared(h, collector.allocate(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES), refs, raws)
     end
+end
+
+--- A collected object on the heap of the task `ctx` runs.
+export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    return collectedObjectIn(@unsafe native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, refs, raws)
 end
 
 --- `collectedObject` for compiled code that put the allocation off

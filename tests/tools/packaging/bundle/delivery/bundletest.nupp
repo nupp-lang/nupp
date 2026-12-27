@@ -763,6 +763,32 @@ do
         return game:poll(current)
     end) == 60045)
 end
+
+-- What changed since the last capture, put together, resumes as a capture would.
+do
+    local game = vm.spawn(counter, 40)
+    local token = game:generation()
+    local recording = vm.Recording.empty()
+    local whole = game:record()
+    recording:add(whole)
+    local changed = ""
+    for _ = 1, 3 do
+        game:step(token, 0)
+        changed = game:record()
+        assert(game:poll(token) == "active")
+        recording:add(changed)
+    end
+    assert(#changed < #whole)
+    assert(not pcall(function(): nil
+        vm.Recording.empty():add(changed)
+    end))
+    local fork = game:fork(recording:checkpoint())
+    local forkToken = fork:generation()
+    assert(finish(function(): (string?, string?)
+        fork:step(forkToken, 0)
+        return fork:poll(forkToken)
+    end) == 60045)
+end
 print("supervised core checkpoint")
 ]]
     )

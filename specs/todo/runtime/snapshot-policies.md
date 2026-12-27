@@ -146,10 +146,10 @@ graph TD
   - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
     - Depends on spec: `snapshot-identity`
     - Depends on spec: `snapshot-cards`
-    - The write barrier marks changed objects on snapshot cards while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
+    - The write barrier marks changed objects on snapshot cards while history is enabled. A failed capture makes the next one a full one. Large buffers record 4 KiB dirty ranges, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
   - [ ] `snapshot-delta-capture` Capture deltas and build keyframes off the game thread
     - Door: one-way: history segments become keyframes plus deltas.
-    - A delta capture copies only dirty objects, changed roots, task frames and scheduler state on the game thread, and encodes off it. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas.
+    - A delta capture writes only dirty objects, changed roots, task frames and scheduler state on the game thread. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas, and are the bytes an ordinary capture would have been. A capture the native walk cannot record is a whole checkpoint, and the next one is a full one.
     - If the per-slot design wins, force rollover and verify that a new keyframe precedes the next delta. A retained branch and start-up base still resolve the old IDs.
     - A restore answers which saved identity each restored object had, so a debugger can match an object of a replay to the marks of its recording. An in-process test restores a chain and finds every object of the last capture under its own identity.
     - A numeric column changing from 0 to 1 and back to 0 between keyframes restores as 0. Both history representations must match independent full captures over the same ticks under the same byte budget. The second implementation to land runs the joint comparison.
@@ -185,7 +185,7 @@ graph TD
     - Door: one-way: the project records each durable type's fingerprint in a file it commits.
     - A durable type whose recorded fingerprint changes without a `serde.Migration` fails the build.
 - [ ] `snapshot-loaded-code` Save what code loaded at run time makes (**PARALLEL**) (**PHASE**)
-  - [ ] `snapshot-chunk-types` Save records that loaded chunks declare whatever the collector has done
+  - [x] `snapshot-chunk-types` Save records that loaded chunks declare whatever the collector has done
     - Every chunk `load` compiles is checked as the module `nupp.chunk`, so the first record of each has the same declaration key. The runtime therefore holds their types weakly, and a save of such a record loads only while something else holds its type. Two chunks' types can also make a key ambiguous.
     - Give each chunk's declarations keys of their own, and hold their types as a program's are held without growing each time a program loads the same text. A test saves a record a chunk declared, drops the chunk, collects and loads the save. Another saves records two chunks declared at the same place, and a third loads one text many times in bounded memory.
   - [ ] `snapshot-entry-types` Restore types a program's first module declares without running it again

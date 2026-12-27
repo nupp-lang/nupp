@@ -5,7 +5,15 @@ word, its layout word, says what the reservation is and how long. It is an
 integer, so nothing reads it as a reference, whose low byte, a heap header's kind,
 is heap.KIND_FREED, so anything handed the reservation as a heap object reads a
 freed one.
+
+A typed object's description is its two counts: the lowering puts a type's
+references first and its raw words after them, each a word, so how many of each it
+has says where every one is. `referenceWords` and `rawWords` read them from an
+object of any class, a collected one's from its heap header, and everything that
+walks a typed object asks them.
 ]]
+
+const native = require("nupp.runtime.vm.intrinsics")
 
 const values = require("nupp.runtime.vm.values")
 const heap = require("nupp.runtime.vm.heap")
@@ -77,6 +85,34 @@ end
 --- The raw words of the layout word `word`.
 export function rawsOf(word: uint64): uint64
     return (word >> RAWS_SHIFT) & COUNT_MASK
+end
+
+local function isCollected(word: uint64): boolean
+    return word & COUNT_MASK == heap.KIND_CELL
+end
+
+--- The reference words of the typed object whose header is at `at`, whichever class
+--- holds it. They start heap.HEADER_BYTES past it.
+export function referenceWords(at: uint64): uint64
+    local word = native.load64(native.pointer(at), 0)
+    if isCollected(word) then
+        return native.load64(native.pointer(at), native.fieldOffset<heap.Header>("auxLen"))
+    end
+
+    return refsOf(word)
+end
+
+--- The raw words of the typed object whose header is at `at`, which follow its
+--- references. 0 for a captured variable's cell.
+export function rawWords(at: uint64): uint64
+    local word = native.load64(native.pointer(at), 0)
+    if isCollected(word) then
+        local bytes = native.word(native.load32(native.pointer(at), native.fieldOffset<heap.Header>("size")))
+
+        return (bytes - heap.HEADER_BYTES) // WORD_BYTES - referenceWords(at)
+    end
+
+    return rawsOf(word)
 end
 
 --- The bytes a reservation of `words` words past its header takes on a data stack,

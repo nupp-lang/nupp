@@ -11,12 +11,13 @@ const values = require("nupp.runtime.vm.values")
 const dataarrays = require("nupp.runtime.core.dataarrayaccess")
 const frames = require("nupp.runtime.core.frames")
 const datastacks = require("nupp.runtime.core.datastacks")
+const storagelayout = require("nupp.runtime.core.storagelayout")
 const typedstorage = require("nupp.runtime.core.typedstorage")
+const childwalk = require("nupp.runtime.vm.childwalk")
 const collector = require("nupp.runtime.vm.collector")
 const tables = require("nupp.runtime.core.coretables")
 const framedbacking = require("nupp.runtime.core.framedbacking")
 const framedsnapshot = require("nupp.runtime.core.framedsnapshot")
-const storagelayout = require("nupp.runtime.core.storagelayout")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -119,6 +120,77 @@ export function regions(framed: uint64, after: uint64): uint64
         answer = answer | bit(typedstorage.closeRegionIn(state, cursor(state) + 16ULL) ~= 0ULL, 2048ULL)
         answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL or cursor(state) ~= first, 4096ULL)
         datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+    end
+
+    return answer
+end
+
+-- Fills `object`, of two references and three raw words, and whether the one
+-- description every walk asks finds each of them.
+local function described(object: uint64): boolean
+    local at = object & values.PAYLOAD
+    local refs = storagelayout.referenceWords(at)
+    if object == 0ULL or refs ~= 2ULL or storagelayout.rawWords(at) ~= 3ULL then
+        return false
+    end
+    local word: uint64 = 0ULL
+    while word < refs do
+        if fieldAt(object, word) ~= values.NIL then
+            return false
+        end
+        setField(object, word, values.TAG_INTEGER | word)
+        word = word + 1ULL
+    end
+    while word < refs + storagelayout.rawWords(at) do
+        setField(object, word, values.TAG_OBJ | word)
+        word = word + 1ULL
+    end
+
+    return true
+end
+
+-- How many of its two references the collector's walk of `object` finds, or 3 where
+-- it finds anything else.
+local function traced(object: uint64): uint64
+    @unsafe do
+        local state = childwalk.Cursor(0ULL, 0ULL, values.NIL)
+        local walk = state as childwalk.Cursor*
+        local found: uint64 = 0ULL
+        while childwalk.childNext(native.pointer(object & values.PAYLOAD) as heap.Header*, walk) ~= 0ULL do
+            if walk.value ~= values.TAG_INTEGER | found then
+                return 3ULL
+            end
+            found = found + 1ULL
+        end
+
+        return found
+    end
+end
+
+-- A frame, a region and a collected object of one type have one description, and the
+-- collector traces the references it names and no raw word.
+export function oneLayout(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local state = native.pointer(stateWithStacks(a))
+            local entered = frames.dataMark(state)
+            answer = answer | bit(not described(typedstorage.frameObjectIn(state, 2ULL, 3ULL)), 1ULL)
+            local start = typedstorage.openRegionIn(state)
+            answer = answer | bit(not described(typedstorage.regionObjectIn(state, 2ULL, 3ULL)), 2ULL)
+            local made = typedstorage.collectedObjectIn(h, 2ULL, 3ULL)
+            answer = answer | bit(not described(made), 4ULL)
+            answer = answer | bit(traced(made) ~= 2ULL, 8ULL)
+            local captured = typedstorage.collectedObjectIn(h, 1ULL, 0ULL) & values.PAYLOAD
+            answer = answer
+                | bit(storagelayout.referenceWords(captured) ~= 1ULL or storagelayout.rawWords(captured) ~= 0ULL, 16ULL)
+            answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 32ULL)
+            answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 64ULL)
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            heap.destroy(h)
+        end
     end
 
     return answer

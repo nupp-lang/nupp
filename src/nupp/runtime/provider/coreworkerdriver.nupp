@@ -45,17 +45,35 @@ local function snapshots(): any
     return _G.require(name)
 end
 
+-- The recording of the entry, from the first capture of its changes on.
+local recorder: any = nil
+
+-- The entry's continuation, or with `recording` a capture of what changed since the
+-- last, or of everything when `recording` is `"full"`.
+local function taken(entry: thread, recording: any): string
+    if recording == nil then
+        return snapshots().saveThread(entry)
+    end
+    recorder = recorder or snapshots().Recorder.start(entry)
+    if recording == "full" then
+        recorder:restart()
+    end
+
+    return recorder:packed()
+end
+
 -- The entry's continuation, once it stands where a checkpoint can resume
 -- it: a slice may stop it inside a call no checkpoint resumes, so it runs a
 -- few instructions at a time until it does not. Answers the bytes, or why
--- there are none and, when the entry ended meanwhile, its last slice.
+-- there are none and, when the entry ended meanwhile, its last slice. `taken` says
+-- what `recording` asks for.
 -- shortcut: each try takes a whole continuation; a cheaper look at whether
 -- the frames can resume would spare that.
-local function settled(entry: thread): (string?, string?, any)
+local function settled(entry: thread, recording: any): (string?, string?, any)
     local problem = "the entry did not stop where a checkpoint can resume it"
     for _ = 1, SETTLE_TRIES do
         local ok, bytes = pcall(function(): string
-            return snapshots().saveThread(entry)
+            return taken(entry, recording)
         end)
         if ok then
             return bytes as string, nil, nil
@@ -80,7 +98,7 @@ local function serveCommands(control: any, replies: any, entry: thread): any
         return nil
     end
     assert((command as any).kind == "pause", "nupp: invalid dedicated worker command")
-    local held, problem, ended = settled(entry)
+    local held, problem, ended = settled(entry, (command as any).recording)
     channels.sendApart(replies, {kind = "paused", number = (command as any).number})
     while true do
         local next = channels.receiveApart(control)
@@ -99,12 +117,20 @@ end
 
 --- Runs a dedicated worker's entry: the call `request` names, or the
 --- continuation `continuation` a checkpoint took, whose channels have the
---- identities `keys` gives. Answers what the entry returns, and raises what
+--- identities `keys` gives, and whose objects had `identities` when they were
+--- recorded. Answers what the entry returns, and raises what
 --- it raises.
-export function drive(control: any, replies: any, request: string?, continuation: string?, keys: any): ...any
+export function drive(
+    control: any,
+    replies: any,
+    request: string?,
+    continuation: string?,
+    keys: any,
+    identities: string?
+): ...any
     local entry: thread
     if continuation ~= nil then
-        entry = snapshots().loadThread(continuation, keys)
+        entry = snapshots().loadThread(continuation, keys, nil, identities)
     else
         local callable, arguments = lanes.called(request as string, channels.REQUEST)
         -- The function is the chain's bottom frame: a frame of ours waiting

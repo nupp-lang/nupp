@@ -77,6 +77,15 @@
         CALL(uint64_t, guestops_assume, "nupp.runtime.core.guestops.assume", \
              (void *ctx, void *frame, void *pc, uint64_t value, void *scope), \
              (ctx, frame, pc, value, scope)) \
+        CALL(uint64_t, guestindex_count, "nupp.runtime.core.guestindex.count", \
+             (uint64_t subject), \
+             (subject)) \
+        CALL(bool, guestindex_storeWord, "nupp.runtime.core.guestindex.storeWord", \
+             (void *ctx, uint64_t subject, uint64_t kind, uint64_t index, uint64_t bits), \
+             (ctx, subject, kind, index, bits)) \
+        CALL(bool, guestindex_storeElement, "nupp.runtime.core.guestindex.storeElement", \
+             (void *ctx, uint64_t subject, uint64_t index, uint64_t value, void *scope), \
+             (ctx, subject, index, value, scope)) \
         CALL(uint64_t, guestops_callValue, "nupp.runtime.core.guestops.callValue", \
              (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t hint, \
               void *scope), \

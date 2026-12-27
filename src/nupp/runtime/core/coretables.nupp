@@ -804,6 +804,49 @@ export function listedPosition(table: uint64, key: uint64): uint64
     end
 end
 
+--- Stores the 64 raw bits `bits` as element `index` of `table`, packed as integers or
+--- floats of that width, or appends them where the packed part has room. Answers
+--- whether it did. A float's must be a value's, whose only NaN is `values.QNAN`.
+export function storePacked(h: heap.Heap*, table: uint64, index: uint64, bits: uint64): boolean
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        local d = packedof(o)
+        local at = (index - 1ULL) * WORD_BYTES
+        if index - 1ULL > d.len // WORD_BYTES then
+            return false
+        end
+        if at == d.len then
+            if d.cap - d.len < WORD_BYTES then
+                return false
+            end
+            if storage.commit(d, WORD_BYTES) ~= storage.OK then
+                return false
+            end
+        end
+        collector.written(h, o)
+        native.store64(native.pointer(d.base), native.index(at), bits)
+
+        return true
+    end
+end
+
+--- Stores `value`, which is not nil, as element `index` of the general table `table`
+--- where its array part holds that key, and answers whether it did.
+export function replaceElement(h: heap.Heap*, table: uint64, index: uint64, value: uint64): boolean
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        local a = arrayOf(o)
+        if index - 1ULL >= a.length then
+            return false
+        end
+        collector.insertion(h, o, value)
+        native.store64(native.pointer(a.base), native.index((index - 1ULL) * WORD_BYTES), value)
+        collector.arraystore(h, o, index - 1ULL, value)
+
+        return true
+    end
+end
+
 -- The value at a key as Lua reads one, a float key normalized first; nil for
 -- nil and NaN keys.
 export function lookup(h: heap.Heap*, table: uint64, key: uint64): uint64

@@ -1,0 +1,455 @@
+--[[
+Recording: checkpoints that write only the objects changed since the last one
+(hostcalls.snapshotencode), for nupp.runtime.provider.checkpointencoder.
+
+A recording gives each object a number the first time a capture reaches it, and
+the object keeps that number until it is freed. A capture writes the objects made
+since the last, those the snapshot cards name (nupp.runtime.vm.snapshotcards), the
+ones the guest classifies at every capture and the numbers freed objects gave back.
+Everything else is as the last capture wrote it. An object is written as
+nupp.runtime.core.guestsnapshotencode writes it, except that no string says it is a
+key; nupp.runtime.snapshotchain puts captures together into a checkpoint that does.
+
+A capture is a short protocol, every step one call:
+
+  RECORD (root, configuration)  takes the marks; answers true when this capture
+                                has to write every object, which the
+                                configuration's key 9 asks for
+  TOUCH (object)                has the object written though no store marked it
+  WALK (answer or nil)          writes what is left, from the object it stopped at
+                                as the guest's answer says; answers as an encoding
+                                does
+  CHANGED (object)              whether the object was made, written or run since
+                                the last capture
+  RECORDED                      answers what was written
+  END                           ends the capture. One that RECORDED did not answer
+                                for leaves the numbers unknown, and the next writes
+                                every object
+
+What was written is two words, whether it is every object plus 2 when the root is an
+object, and the root's number or its bits; then an entry for each object: its number
+and one of the FORM_ values, 32 bits each, and what the form says. The collector is
+paused from RECORD to END.
+]]
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const cards = require("nupp.runtime.vm.snapshotcards")
+const scope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const tables = require("nupp.runtime.core.coretables")
+const storage = require("nupp.runtime.core.corestorage")
+const storagepages = require("nupp.runtime.core.storagepages")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+const encode = require("nupp.runtime.core.guestsnapshotencode")
+
+const RECORD: uint64 = 4ULL
+const TOUCH: uint64 = 5ULL
+const WALK: uint64 = 6ULL
+const CHANGED: uint64 = 7ULL
+const RECORDED: uint64 = 8ULL
+const END: uint64 = 9ULL
+
+-- An object's length and bytes; for a new one its address and its reuse count or
+-- serial first; the offset, length and bytes that changed in a buffer's; and an
+-- object that was freed.
+const FORM_WRITTEN: uint64 = 0ULL
+const FORM_NEW: uint64 = 1ULL
+const FORM_PATCH: uint64 = 2ULL
+const FORM_FREED: uint64 = 3ULL
+
+const CONFIG_FULL: uint64 = 9ULL
+const FULL: uint64 = 1ULL
+const ROOT_OBJECT: uint64 = 2ULL
+const HEADER_BYTES: uint64 = 16ULL
+const RANGE_WORDS: uint64 = 4ULL
+-- A buffer is written as its kind, its elements' kind and its length, then its bytes.
+const BUFFER_LEAD: uint64 = 6ULL
+-- The answer's key that says the walk writes objects like this one itself from now on.
+const ANSWER_SETTLED: uint64 = 7ULL
+
+-- An address, since a function that may raise can't answer a pointer.
+local function recorderOf(ctx: voidptr): uint64
+    return scope.snapshotScratch(ctx) + native.word(native.fieldOffset<scratch.Scratch>("recorder"))
+end
+
+local function field(e: voidptr, at: int64): voidptr
+    return native.offset(e, at)
+end
+
+local function queueOf(e: voidptr): voidptr
+    return field(e, native.fieldOffset<scratch.Encoder>("queue"))
+end
+
+local function serialsOf(e: voidptr): voidptr
+    return field(e, native.fieldOffset<scratch.Encoder>("serials"))
+end
+
+local function idsOf(e: voidptr): voidptr
+    return field(e, native.fieldOffset<scratch.Encoder>("ids"))
+end
+
+-- The number of `value`, plus one, or 0 when no capture has reached it.
+local function numbered(e: voidptr, value: uint64): uint64
+    local slot = scratch.probe(idsOf(e), value)
+    if native.load64(slot, 0) ~= value then
+        return 0ULL
+    end
+
+    return native.load64(slot, 8) + 1ULL
+end
+
+-- Has object `id` written, once more when it already was.
+local function queue(e: voidptr, id: uint64, marks: uint64): nil
+    local flags = scratch.wordAt(encode.marksOf(e), id)
+    if flags & encode.MARK_QUEUED == 0ULL then
+        local _ = scratch.push(queueOf(e), id)
+    end
+    scratch.setWordAt(encode.marksOf(e), id, flags | marks | encode.MARK_QUEUED)
+end
+
+local function forget(e: voidptr): nil
+    scratch.setRunLength(encode.objectsOf(e), 0ULL)
+    scratch.setRunLength(encode.marksOf(e), 0ULL)
+    scratch.setRunLength(serialsOf(e), 0ULL)
+    scratch.setRunLength(field(e, native.fieldOffset<scratch.Encoder>("spare")), 0ULL)
+    scratch.clear(idsOf(e))
+end
+
+-- Clears what the last capture marked, and queues what the guest classifies at every
+-- one.
+local function settle(e: voidptr): nil
+    local marks = encode.marksOf(e)
+    local objects = encode.objectsOf(e)
+    local count = scratch.words(marks)
+    local id: uint64 = 0ULL
+    while id < count do
+        local flags = scratch.wordAt(marks, id) & ~(encode.MARK_NEW | encode.MARK_QUEUED | encode.MARK_CHANGED)
+        scratch.setWordAt(marks, id, flags)
+        if flags & encode.MARK_ASKED ~= 0ULL and scratch.wordAt(objects, id) ~= 0ULL then
+            queue(e, id, 0ULL)
+        end
+        id = id + 1ULL
+    end
+end
+
+-- Takes back the numbers of the objects freed since the last capture.
+local function release(h: heap.Heap*, e: voidptr): nil
+    @unsafe do
+        local freed = native.pointer(cards.freed(h)) as heap.Words*
+        local i: uint64 = 0ULL
+        while i + 1ULL < freed.count do
+            local value = values.TAG_OBJ | heap.wordAt(freed, i)
+            local id = numbered(e, value)
+            -- One made at the address since is another object.
+            if id ~= 0ULL and scratch.wordAt(serialsOf(e), id - 1ULL) == heap.wordAt(freed, i + 1ULL) then
+                id = id - 1ULL
+                scratch.remove(idsOf(e), value)
+                scratch.setWordAt(encode.objectsOf(e), id, 0ULL)
+                scratch.setWordAt(encode.marksOf(e), id, 0ULL)
+                local _ = scratch.push(field(e, native.fieldOffset<scratch.Encoder>("spare")), id)
+                encode.putWord(e, id)
+                encode.putWord(e, FORM_FREED)
+            end
+            i = i + 2ULL
+        end
+    end
+end
+
+-- What the marks were taken into, and how many of its words are objects.
+local function takenOf(h: heap.Heap*): heap.Words*
+    return @unsafe(native.pointer(cards.tracked(h)) as heap.Tracking*).taken
+end
+
+-- Takes the marks into `takenOf`: the objects, in pairs of words, and then the
+-- changed ranges of the large buffers among them. Answers how many words the objects
+-- are, plus one when they are not all that changed.
+local function take(h: heap.Heap*): uint64
+    local out = takenOf(h)
+    @unsafe do
+        -- A capture that failed left some.
+        local full = out.count ~= 0ULL
+        out.count = 0ULL
+        storagepages.markExposed(h)
+        if cards.take(h, out) then
+            full = true
+        end
+        local objects = out.count
+        local i: uint64 = 0ULL
+        while i < objects do
+            storagepages.take(h, heap.wordAt(out, i), out)
+            i = i + 2ULL
+        end
+
+        return objects | native.chooseWord(full, 1ULL, 0ULL)
+    end
+end
+
+-- The heap's identity epoch, plus one: numbers from another name other objects.
+local function epochOf(h: heap.Heap*): uint64
+    @unsafe do
+        local identity = h.identity
+        if identity == nil then
+            return 0ULL
+        end
+
+        return identity.epoch + 1ULL
+    end
+end
+
+local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
+    local h = guestvalues.guestheap(ctx)
+    if not cards.on(h) then
+        error("snapshot: stores mark nothing until marking is on")
+    end
+    local e = native.pointer(recorderOf(ctx))
+    encode.configure(ctx, e, config)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("recording"), 1ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("heap"), @unsafe native.address(h as voidptr))
+    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), 0ULL)
+    scratch.setRunLength(queueOf(e), 0ULL)
+    local body = encode.bodyOf(e)
+    local _ = scratch.reserveBytes(body, HEADER_BYTES)
+    scratch.setRunLength(body, HEADER_BYTES)
+    local taken = take(h)
+    local known = native.load64(e, native.fieldOffset<scratch.Encoder>("known"))
+    local full = taken & 1ULL ~= 0ULL
+        or known == 0ULL
+        or known ~= epochOf(h)
+        or tables.get(config & values.PAYLOAD, values.TAG_INTEGER | CONFIG_FULL) == values.TRUE
+    native.store64(e, native.fieldOffset<scratch.Encoder>("known"), 0ULL)
+    if full then
+        forget(e)
+    else
+        settle(e)
+        release(h, e)
+        local out = takenOf(h)
+        local objects = taken & ~1ULL
+        local i: uint64 = 0ULL
+        while i < objects do
+            local id = numbered(e, values.TAG_OBJ | heap.wordAt(out, i))
+            if id ~= 0ULL then
+                queue(e, id - 1ULL, encode.MARK_CHANGED)
+            end
+            i = i + 2ULL
+        end
+    end
+    cards.forgetFreed(h, @unsafe(native.pointer(cards.freed(h)) as heap.Words*).count)
+    -- Until the root is known the second word is how many of `takenOf`'s are objects.
+    local header = native.pointer(scratch.runBase(body))
+    native.store64(header, 0, native.chooseWord(full, FULL, 0ULL))
+    native.store64(header, 8, taken & ~1ULL)
+    encode.setRoot(e, root)
+
+    return native.chooseWord(full, values.TRUE, values.FALSE)
+end
+
+local function active(ctx: voidptr): uint64
+    local e = recorderOf(ctx)
+    if native.load64(native.pointer(e), native.fieldOffset<scratch.Encoder>("active")) == 0ULL then
+        error("snapshot: no recording is running")
+    end
+
+    return e
+end
+
+-- Writes only what changed in the large buffer `value`, numbered `id`, when the last
+-- capture wrote one of its length. Whether it did.
+local function patched(h: heap.Heap*, e: voidptr, id: uint64, value: uint64): boolean
+    local object = value & values.PAYLOAD
+    local flags = scratch.wordAt(encode.marksOf(e), id)
+    if guestvalues.objkind(value) ~= heap.KIND_CORE_STORAGE
+        or flags & encode.MARK_NEW ~= 0ULL
+        or storage.ownerof(object) ~= object
+    then
+        return false
+    end
+    local length = storage.bytelength(object)
+    if length < storagepages.LARGE_BYTES
+        or flags >> encode.LENGTH_SHIFT ~= length + 1ULL
+        or not storage.readable(object, 0ULL, length)
+    then
+        return false
+    end
+    local out = takenOf(h)
+    @unsafe do
+        local words = out.count
+        -- The ranges follow the objects, a buffer's identity first in each.
+        local i = native.load64(native.pointer(scratch.runBase(encode.bodyOf(e))), 8)
+        while i + RANGE_WORDS <= words do
+            if heap.wordAt(out, i) == object then
+                local at = heap.wordAt(out, i + 2ULL)
+                local bytes = heap.wordAt(out, i + 3ULL)
+                encode.putWord(e, id)
+                encode.putWord(e, FORM_PATCH)
+                encode.putWord(e, BUFFER_LEAD + at)
+                encode.putWord(e, bytes)
+                encode.putBytes(e, storage.storagebase(object) + at, bytes)
+            end
+            i = i + RANGE_WORDS
+        end
+    end
+
+    return true
+end
+
+-- Opens the entry of object `id`; answers where its length goes.
+local function open(e: voidptr, id: uint64, value: uint64): uint64
+    encode.putWord(e, id)
+    if scratch.wordAt(encode.marksOf(e), id) & encode.MARK_NEW == 0ULL then
+        encode.putWord(e, FORM_WRITTEN)
+    else
+        encode.putWord(e, FORM_NEW)
+        local address = value & values.PAYLOAD
+        local serial = scratch.wordAt(serialsOf(e), id)
+        encode.putWord(e, address)
+        encode.putWord(e, address >> 32ULL)
+        encode.putWord(e, serial)
+        encode.putWord(e, serial >> 32ULL)
+    end
+
+    return encode.placeholder(e)
+end
+
+-- Object `id` is written: a TOUCH from here on has it written again.
+local function written(e: voidptr, id: uint64): nil
+    local marks = encode.marksOf(e)
+    scratch.setWordAt(marks, id, scratch.wordAt(marks, id) & ~encode.MARK_QUEUED)
+end
+
+local function close(e: voidptr, id: uint64, value: uint64, lengthAt: uint64): nil
+    encode.patch(e, lengthAt, scratch.runLength(encode.bodyOf(e)) - lengthAt - 4ULL)
+    written(e, id)
+    if guestvalues.objkind(value) == heap.KIND_CORE_STORAGE then
+        local marks = encode.marksOf(e)
+        local flags = scratch.wordAt(marks, id) & ((1ULL << encode.LENGTH_SHIFT) - 1ULL)
+        local length = storage.bytelength(value & values.PAYLOAD) + 1ULL
+        scratch.setWordAt(marks, id, flags | (length << encode.LENGTH_SHIFT))
+    end
+end
+
+-- Writes the queued objects from the cursor on, and answers as
+-- guestsnapshotencode's `walk` does.
+local function walk(ctx: voidptr, e: voidptr): uint64
+    local h = guestvalues.guestheap(ctx)
+    local body = encode.bodyOf(e)
+    while true do
+        if encode.failed(e) or scratch.runLength(body) > encode.LIMIT then
+            encode.fail(e)
+            return values.FALSE
+        end
+        local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
+        if cursor >= scratch.words(queueOf(e)) then
+            return values.TRUE
+        end
+        local id = scratch.wordAt(queueOf(e), cursor)
+        local value = scratch.wordAt(encode.objectsOf(e), id)
+        if patched(h, e, id, value) then
+            written(e, id)
+        else
+            local start = scratch.runLength(body)
+            local lengthAt = open(e, id, value)
+            local answer = encode.writeNative(ctx, e, id, value)
+            if answer == encode.ASK then
+                scratch.setRunLength(body, start)
+                local marks = encode.marksOf(e)
+                scratch.setWordAt(marks, id, scratch.wordAt(marks, id) | encode.MARK_ASKED)
+                return value
+            elseif answer == encode.REFUSED then
+                encode.fail(e)
+                return values.FALSE
+            end
+            close(e, id, value, lengthAt)
+        end
+        native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), cursor + 1ULL)
+    end
+
+    return values.FALSE
+end
+
+-- Writes the object the walk stopped at as `answer` says, and goes on.
+local function resume(ctx: voidptr, e: voidptr, answer: uint64): uint64
+    if answer == values.NIL then
+        return walk(ctx, e)
+    elseif guestvalues.objkind(answer) ~= heap.KIND_TABLE then
+        error("snapshot: a recording takes an answer")
+    end
+    local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
+    if encode.failed(e) or cursor >= scratch.words(queueOf(e)) then
+        return values.FALSE
+    end
+    local id = scratch.wordAt(queueOf(e), cursor)
+    local value = scratch.wordAt(encode.objectsOf(e), id)
+    local lengthAt = open(e, id, value)
+    if encode.writeAnswer(ctx, e, id, answer) ~= encode.WRITTEN then
+        encode.fail(e)
+        return values.FALSE
+    end
+    close(e, id, value, lengthAt)
+    if tables.get(answer & values.PAYLOAD, values.TAG_INTEGER | ANSWER_SETTLED) == values.TRUE then
+        local marks = encode.marksOf(e)
+        scratch.setWordAt(marks, id, scratch.wordAt(marks, id) & ~encode.MARK_ASKED)
+    end
+    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), cursor + 1ULL)
+
+    return walk(ctx, e)
+end
+
+-- What this capture wrote, whose numbers the next goes on from.
+local function recorded(ctx: voidptr, e: voidptr): uint64
+    local body = encode.bodyOf(e)
+    if encode.failed(e)
+        or native.load64(e, native.fieldOffset<scratch.Encoder>("cursor")) < scratch.words(queueOf(e))
+    then
+        return values.FALSE
+    end
+    local header = native.pointer(scratch.runBase(body))
+    local object = native.load64(e, native.fieldOffset<scratch.Encoder>("rootObject")) == 1ULL
+    native.store64(header, 0, native.load64(header, 0) | native.chooseWord(object, ROOT_OBJECT, 0ULL))
+    native.store64(header, 8, native.load64(e, native.fieldOffset<scratch.Encoder>("root")))
+    local made = scope.makeString(ctx, scratch.runBase(body), scratch.runLength(body))
+    if made == 0ULL then
+        error("not enough memory")
+    end
+    local h = guestvalues.guestheap(ctx)
+    @unsafe do
+        takenOf(h).count = 0ULL
+    end
+    native.store64(e, native.fieldOffset<scratch.Encoder>("known"), epochOf(h))
+
+    return values.TAG_OBJ | made
+end
+
+-- hostcalls.snapshotencode(operation, a, b) for the operations past an encoding's.
+export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uint64
+    local op = operation & values.PAYLOAD
+    if op == RECORD then
+        return begin(ctx, a, b)
+    elseif op == END then
+        return encode.rest(ctx, native.pointer(recorderOf(ctx)))
+    end
+    local e = native.pointer(active(ctx))
+    if op == WALK then
+        return resume(ctx, e, a)
+    elseif op == RECORDED then
+        return recorded(ctx, e)
+    elseif op == TOUCH or op == CHANGED then
+        local id: uint64 = 0ULL
+        if a & values.TAG_MASK == values.TAG_OBJ then
+            id = numbered(e, a)
+        end
+        if op == TOUCH then
+            if id ~= 0ULL then
+                queue(e, id - 1ULL, encode.MARK_CHANGED)
+            end
+
+            return values.NIL
+        end
+        local changed = id == 0ULL or scratch.wordAt(encode.marksOf(e), id - 1ULL) & encode.MARK_CHANGED ~= 0ULL
+
+        return native.chooseWord(changed, values.TRUE, values.FALSE)
+    end
+    error("snapshot: no such encoding operation")
+
+    return values.NIL
+end
