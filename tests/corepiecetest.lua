@@ -250,7 +250,8 @@ local function same(linked, expected)
         "instanceCapacity",
         "instanceCreations",
         "frameDepth",
-        "diagnostics"
+        "diagnostics",
+        "callOrigins"
     }) do
         local found = difference(linked[key], expected[key], key)
         assert(found == nil, found)
@@ -790,6 +791,178 @@ function M.linkingHoldsWhatAPieceReadOfAnotherInitializer()
             8
         )
     )
+end
+
+-- Runs `action` with programs compiled for the typed interpreter, when this process's
+-- runtime runs what they compile to.
+local function withTyped(action)
+    executable.useTyped(true)
+    local ok, problem = pcall(function()
+        if executable.typedFor(require("nupp.compiler.vm.coretarget").capture()) then
+            action()
+        end
+    end)
+    executable.useTyped(false)
+    assert(ok, problem)
+end
+
+-- A record's methods are what one module calls of another by name: an exported function
+-- is called through the value the module holds. `double` has the entry its declaration
+-- gives it. `first` answers what an unknown read did, so its entry gives a value where
+-- its declaration says an integer. `count` takes any number of arguments, which only an
+-- ordinary call gathers for it, so it has no typed entry. `make` builds a record for
+-- `total`, which only calls within the module can take in their own storage, and
+-- `scaled` cleans an owned value up by a typed call.
+local TYPED_ALPHA = [[
+module pieces.alpha
+export record Counter
+    value: integer
+end
+function Counter:double(value: integer): integer return value * 2 end
+function Counter:first(values: {integer}): integer return values[1] end
+function Counter:count(value: integer, ...: integer): integer return value + select("#", ...) end
+export record Pair
+    left: integer
+    right: integer
+end
+export function make(left: integer, right: integer): Pair
+    return Pair(left = left, right = right)
+end
+export function total(n: integer): integer
+    local sum: integer = 0
+    for i = 1, n do
+        local pair = make(i, 1)
+        sum = sum + pair.left + pair.right
+    end
+    return sum
+end
+local record File
+    id: integer
+    constructor(self, id: integer): affine(File, File.destroy)
+        self.id = id
+    end
+    function destroy(takes self): nil
+    end
+end
+export function scaled(n: integer): integer
+    local file = File(n)
+    return file.id * 3
+end
+]]
+
+local TYPED_BETA = [[
+module pieces.beta
+local alpha = require("pieces.alpha")
+export function through(n: integer): integer
+    local counter = alpha.Counter(value = n)
+    return counter:double(n) + counter:first({n}) + counter:count(n, 1, 2) + alpha.total(n) + alpha.scaled(n)
+end
+export function made(n: integer): integer
+    local pair = alpha.make(n, 2)
+    return pair.left + pair.right
+end
+]]
+
+local TYPED_MAIN = [[
+module pieces.main
+local beta = require("pieces.beta")
+export const result = beta.through(3) + beta.made(4)
+]]
+
+local function typedSources(alpha)
+    return {
+        {name = "pieces.alpha", text = alpha or TYPED_ALPHA},
+        {name = "pieces.beta", text = TYPED_BETA},
+        {name = "pieces.main", text = TYPED_MAIN}
+    }
+end
+
+-- The piece of module `name` in `built`, whose record provider goes before what uses
+-- it, and its place.
+local function pieceOf(built, name)
+    for index, piece in ipairs(built) do
+        if piece.module.name == name then
+            return piece, index
+        end
+    end
+    error("no piece of " .. name)
+end
+
+-- `built` with the piece of alpha from `other`.
+local function withAlphaOf(built, other)
+    local copy = copyPieces(built)
+    local _, place = pieceOf(built, "pieces.alpha")
+    copy[place] = pieceOf(other, "pieces.alpha")
+
+    return copy
+end
+
+-- The entry `piece` calls function `key` of another module by.
+local function entryCalled(piece, key)
+    for _, symbol in ipairs(piece.symbols) do
+        if symbol.key == key then
+            return symbol.entry
+        end
+    end
+end
+
+function M.typedPiecesLinkToTheWholeProgram()
+    withTyped(function()
+        local piececontracts = require("nupp.compiler.vm.piececontracts")
+        local built = corepiece.compile(checkedProgram(typedSources()))
+        for _, piece in ipairs(built) do
+            test.eq(piececontracts.check(piece), nil, piece.module.name)
+        end
+        same(
+            corelink.link(built, "pieces.main"),
+            executable.fromChecked(program.compile(checkedProgram(typedSources()), route.profile()), 8, nil, nil, true)
+        )
+    end)
+end
+
+function M.typedPiecesCallEachOtherByDeclaredEntries()
+    withTyped(function()
+        local built = corepiece.compile(checkedProgram(typedSources()))
+        local alpha, beta = pieceOf(built, "pieces.alpha"), pieceOf(built, "pieces.beta")
+        test.eq(entryCalled(beta, "Counter:double"), "vi>i")
+        test.eq(entryCalled(beta, "Counter:first"), "")
+        test.eq(entryCalled(beta, "Counter:count"), "")
+        local typedCalls = 0
+        for _, fn in ipairs(beta.functions) do
+            for _, call in ipairs(fn.calls) do
+                if call.target >= #beta.owners and fn.instructions[call.pc + 1][1] == "CALLT" then
+                    typedCalls = typedCalls + 1
+                end
+            end
+        end
+        test.eq(typedCalls, 1, "beta's typed calls of alpha")
+        -- What a module publishes beside its initializer's kind is only the entries its
+        -- declarations don't give.
+        local published = corepiece.initializerResult(alpha)
+        assert(not published:find("double", 1, true) and not published:find("count", 1, true), published)
+        assert(corepiece.initializerKind(published) == corepiece.initializerKind(corepiece.initializerResult(beta)))
+    end)
+end
+
+function M.linkingHoldsTypedCallsToTheirCalleesEntries()
+    withTyped(function()
+        local built = corepiece.compile(checkedProgram(typedSources()))
+        -- The same declaration, whose body now answers a value it read, which is only
+        -- known to be a number when a caller uses it.
+        local changed = corepiece.compile(
+            checkedProgram(
+                typedSources((TYPED_ALPHA:gsub("return value %* 2", "local held = {value} return held[value]")))
+            )
+        )
+        local kept = corepiece.compile(checkedProgram(typedSources((TYPED_ALPHA:gsub("value %* 2", "value * 3")))))
+        same(corelink.link(withAlphaOf(built, kept), "pieces.main"), corelink.link(kept, "pieces.main"))
+        refuses(
+            function()
+                corelink.link(withAlphaOf(built, changed), "pieces.main")
+            end,
+            "has typed entry 'vi>v', not the 'vi>i'"
+        )
+    end)
 end
 
 -- A module that reads one later in the program reads its initializer result
