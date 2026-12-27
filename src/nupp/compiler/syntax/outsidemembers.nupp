@@ -9,8 +9,9 @@ It stays a statement where it is written, and its function is added to the type'
 table there.
 
 A function that names a type and still follows the older rules stays a `funcStmt`:
-`function File:close()`, one with a type written on `self`, one that repeats a type
-parameter, and one whose signature a record or a struct lists in its block.
+`function File:close()`, one with a type written on `self`, an operator that types its
+first operand instead of taking `self`, one that repeats a type parameter, and one whose
+signature a record or a struct lists in its block.
 ]]
 module nupp.compiler.syntax.outsidemembers
 
@@ -85,6 +86,9 @@ export function belongs(declaration: any, name: lexer.Token, body: any, annotati
     elseif name.text == CONSTRUCTOR or annotations[DEFAULT] or annotations.override then
         return true
     elseif namesSelf(body) and not bareSelf(body) then
+        return false
+    elseif name.text:sub(1, 2) == "__" and not bareSelf(body) then
+        -- An operator that types its operands is held to the block's `metamethod`.
         return false
     elseif declaration.declKind == "interface" then
         -- A static function of an interface may still be written with no annotation.

@@ -126,6 +126,24 @@ local function markPath(c: state.Checker, method: any): nil
     end
 end
 
+-- Holds the operator `method`, whose type past its receiver is `checked`, to the
+-- `metamethod` its type's block declares for it.
+local function checkContract(c: state.Checker, method: any, owner: any, checked: any): nil
+    local name = method.name.text
+    for _, entry in ipairs(method.ownerDeclaration.entries or {}) do
+        if entry.kind == "metamethodDecl" and entry.name.text == name and owner.metamethods[name] then
+            local receiver = method.body.receiverContractType or generics.ownInstance(owner)
+            c.checkMetamethodValue(
+                method.name,
+                name,
+                generics.addSelf(checked, receiver, method.body.receiverMode),
+                c.metamethodOf(owner, name) or owner.metamethods[name],
+                owner
+            )
+        end
+    end
+end
+
 --- Checks the body of the function `method` where it is written.
 export function check(c: state.Checker, method: any): nil
     local declaration = method.ownerDeclaration
@@ -155,6 +173,9 @@ export function check(c: state.Checker, method: any): nil
     end)
     c.raises.check(method, body)
     c.popScope()
+    if receiver then
+        checkContract(c, method, owner, checked)
+    end
     local entry = method.memberEntry
     if entry == nil then
         return
