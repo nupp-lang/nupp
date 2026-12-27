@@ -3,7 +3,7 @@
 const tally = require("nupp.core.catalogmodulestally")
 
 tally.runs.loads = tally.runs.loads + 1
-local ready = 1
+local ready: integer = 1
 
 export function answer(): integer
     return ready
