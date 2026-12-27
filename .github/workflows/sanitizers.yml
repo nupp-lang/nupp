@@ -34,7 +34,7 @@ jobs:
       - name: Install the bridge SDK
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 libclang-rt-18-dev libicu-dev pkg-config
+          sudo apt-get install -y clang-18 libclang-rt-18-dev
 
       # The runner's kernel randomizes 32 bits of the mmap base, which puts
       # mappings where the sanitizer runtimes expect their shadow memory and

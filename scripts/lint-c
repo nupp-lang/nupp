@@ -13,9 +13,9 @@
 # else, so a finding in one is reported once.
 #
 # A few files are left out where they cannot be compiled: the NEON benchmark
-# kernels on a host that is not ARM64, base64.c, whose generated header only
-# exists in the older checkout its comment builds it in, and the two import-c
-# fixtures that are not complete C.
+# kernels on a host that is not ARM64, the glibc floor off Linux, base64.c,
+# whose generated header only exists in the older checkout its comment builds
+# it in, and the two import-c fixtures that are not complete C.
 set -eu
 
 cd "$(git rev-parse --show-toplevel)"
@@ -130,6 +130,10 @@ libcurl() {
     printf '%s\n' "$patched"
 }
 
+icu() {
+    unpack "icu4c-$ICU_VERSION-sources.tgz" "$ICU_URL" "$ICU_SHA256" icu
+}
+
 libuv() {
     unpack "libuv-v$LIBUV_VERSION.tar.gz" "$LIBUV_URL" "$LIBUV_SHA256" \
         "libuv-v$LIBUV_VERSION"
@@ -199,6 +203,14 @@ flags() {
         native/corebridge/hostwin64.h | native/corebridge/winpipe.c | native/corebridge/winposix.* | tests/core/*win64*.c | tests/core/units/win64*.c)
             echo skip
             ;;
+        # These hold glibc to an older version, so they need its headers.
+        native/corebridge/glibcfloor.c | scripts/c-libraries/glibcfloor.h)
+            if [ "$(uname -s)" = Linux ]; then
+                echo ""
+            else
+                echo skip
+            fi
+            ;;
         # A stencil's header stands on its own, beside no emitted runtime.
         native/corec/nuppstencil.h | tests/core/typed/stencils/*)
             echo "-I$ROOT/native/corec"
@@ -231,7 +243,7 @@ flags() {
             if [ "$(uname -s)" = Darwin ]; then
                 echo ""
             else
-                pkg-config --cflags icu-uc
+                echo "-isystem $(icu)/source/common"
             fi
             ;;
         native/corebridge/uv.c | native/corebridge/process.c | native/corebridge/worker.c | native/corebridge/channel.c | native/corebridge/reports.c | tests/core/uvcontracts.c)
@@ -271,8 +283,10 @@ flags() {
             echo "-isystem $(isal)/include -I$ROOT/native/crc $defines"
             ;;
         tests/fixtures/c-libraries/probe.c)
-            echo "-isystem $(zlib) -isystem $(openssl)/include -isystem $(libcurl)/include" \
-                "'-DNUPP_EXPECT_TARGET=\\\"lint\\\"'"
+            # CMake builds this with the GNU extensions, which declare setenv.
+            echo "-D_GNU_SOURCE=1 -isystem $(zlib) -isystem $(openssl)/include -isystem $(libcurl)/include" \
+                "'-DNUPP_EXPECT_TARGET=\\\"lint\\\"'" \
+                "'-DNUPP_PROBE_CONFIG=\\\"openssl.cnf\\\"'"
             ;;
         tests/fixtures/c-libraries/sqlite/probe.c) echo "-isystem $(sqlite)" ;;
         scripts/c-libraries/libffiprobe.c) echo "-isystem $(libffi)" ;;
