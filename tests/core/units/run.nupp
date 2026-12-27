@@ -341,8 +341,11 @@ local UNITS: any = {
     },
     {
         name = "heapunits",
-        modules = {"heapunits", "unitentry"},
+        modules = {"heapunits", "untracedunits", "unitentry"},
         entries = {
+            {"untracedunits", "unread", 1},
+            {"untracedunits", "aged", 1},
+            {"untracedunits", "stepped", 2},
             {"heapunits", "chain", 2},
             {"heapunits", "garbage", 2},
             {"heapunits", "alternate", 2},
@@ -358,7 +361,13 @@ local UNITS: any = {
                 {"representable", {-4096, 8192}, 0},
                 {"representable", {0, limit}, 1},
                 {"representable", {1, limit}, 0},
-                {"representable", {0, limit + 1}, 0}
+                {"representable", {0, limit + 1}, 0},
+                -- Objects that hold no reference, which a collection never reads.
+                {"unread", {100000}, 0},
+                {"unread", {1}, 0},
+                {"aged", {3000}, 0},
+                {"stepped", {2000, 1}, 0},
+                {"stepped", {2000, 700}, 0}
             }
             for _, stress in ipairs({0, 1}) do
                 for _, n in ipairs(stress == 0 and {1, 10, 1000} or {1, 7, 64}) do

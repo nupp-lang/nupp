@@ -22,16 +22,17 @@ local function weakClearable(value: uint64): boolean
     end
 end
 
-local function weakHolds(value: uint64, mode: uint64): boolean
+local function weakHolds(h: heap.Heap*, value: uint64, mode: uint64): boolean
     @unsafe do
         if not weakClearable(value) then
             return true
         end
         local o = native.pointer(value & values.PAYLOAD) as heap.Header*
-        if mode & MINOR ~= 0ULL and (o.flags as uint64) & heap.F_OLD ~= 0ULL then
+        if mode & MINOR ~= 0ULL and heap.ageAt(h, native.address(o as voidptr)) & heap.F_OLD ~= 0ULL then
             return true
         end
-        return o.color as uint64 ~= heap.COLOR_WHITE
+
+        return heap.colorOf(h, o) ~= heap.COLOR_WHITE
     end
 end
 
@@ -50,7 +51,7 @@ export function weakMarkViews(
         local i: uint64 = 0ULL
         while i < length do
             local item = native.load64(array, native.index(i * 8ULL))
-            if not weakValues or weakHolds(item, mode) then
+            if not weakValues or weakHolds(h, item, mode) then
                 if marking.shadeValue(h, item) then
                     grayed = true
                 end
@@ -69,7 +70,7 @@ export function weakMarkViews(
             -- dead: the entry is cleared, and nothing would reach the key.
             if key ~= values.NIL and item ~= values.NIL then
                 visited = visited + 2ULL
-                if (not weakKeys or weakHolds(key, mode)) and (not weakValues or weakHolds(item, mode)) then
+                if (not weakKeys or weakHolds(h, key, mode)) and (not weakValues or weakHolds(h, item, mode)) then
                     if marking.shadeValue(h, key) then
                         grayed = true
                     end
@@ -94,6 +95,7 @@ end
 -- Clearing preserves bucket keys and insertion ranks. Arrays trim trailing nils
 -- only after a value is cleared, preserving an unchanged owner's current extent.
 export function weakClearViews(
+    h: heap.Heap*,
     array: voidptr,
     length: uint64,
     buckets: voidptr,
@@ -110,7 +112,7 @@ export function weakClearViews(
             local i: uint64 = 0ULL
             while i < length do
                 local item = native.load64(array, native.index(i * 8ULL))
-                if not weakHolds(item, mode) then
+                if not weakHolds(h, item, mode) then
                     native.store64(array, native.index(i * 8ULL), values.NIL)
                     changed = true
                     arrayChanged = true
@@ -130,10 +132,10 @@ export function weakClearViews(
             local item = native.load64(buckets, native.index(i * 16ULL + 8ULL))
             if key ~= values.NIL and item ~= values.NIL then
                 local gone: boolean = false
-                if mode & 1ULL ~= 0ULL and not weakHolds(key, mode) then
+                if mode & 1ULL ~= 0ULL and not weakHolds(h, key, mode) then
                     gone = true
                 end
-                if mode & 2ULL ~= 0ULL and not weakHolds(item, mode) then
+                if mode & 2ULL ~= 0ULL and not weakHolds(h, item, mode) then
                     gone = true
                 end
                 if gone then
