@@ -36,6 +36,7 @@ const PROTECT = 1
 const FREE = 3
 const LOAD = 7
 const STORE64 = 9
+const COUNT = 13
 
 const MACHINES: {[string]: string} = {aarch64 = "arm64", x86_64 = "x64"}
 
@@ -265,6 +266,38 @@ end
 --- Has the runtime stitch no more functions. What is stitched keeps running.
 export function stop(): nil
     calls.install(nil)
+end
+
+--- What this thread's program has done in stitched code: how often it went in, how
+--- many instructions it passed there, those a branch skipped too, and how often it
+--- left for the interpreter at each opcode, by its number.
+export type Traffic = {
+    entries: integer,
+    instructions: integer,
+    exits: {[integer]: integer}
+}
+
+-- What the bridge counts besides the exits at each of these many opcodes.
+const OPCODES: integer = 256
+
+const ENTRIES: integer = OPCODES
+const PASSED: integer = OPCODES + 1
+
+--- How much this thread's program has used what was stitched.
+export function traffic(): Traffic
+    local exits: {[integer]: integer} = {}
+    for opcode = 0, OPCODES - 1 do
+        local left = nupp_core_code(COUNT, 0, opcode) as integer
+        if left > 0 then
+            exits[opcode] = left
+        end
+    end
+
+    return {
+        entries = nupp_core_code(COUNT, 0, ENTRIES) as integer,
+        instructions = nupp_core_code(COUNT, 0, PASSED) as integer,
+        exits = exits
+    }
 end
 
 --- How many functions were stitched, and why each other one was refused.

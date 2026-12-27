@@ -23,6 +23,11 @@ that has the function stitched, from the caller's frame, before it is made.
 Stitched code leaves at a typed call for `resume`, which makes the call and
 goes on in the function's code, and in the caller's when that returns.
 
+Stitched code also leaves at an instruction it has no stencil for. The interpreter
+runs that one, and the code goes on after it when its frame still is where it was.
+A return to a function with code goes on in that code too. After a call, a yield, or
+an error, the interpreter goes on from wherever the program is then.
+
 Stitched code leaves at a back edge, where the interpreter stops a cancelled
 program, charges a budget and runs finalizers (gueststep). It goes on at the
 loop's header at once when there is nothing of that to do.
@@ -65,11 +70,13 @@ const reload = require("nupp.runtime.core.guestreload")
 const threads = require("nupp.runtime.core.threads")
 
 --- What the functions for each site answer besides the address of code to run:
---- go on interpreting, the frame of a call is active, or the entry failed.
+--- go on interpreting, the frame of a call is active, the entry failed, or
+--- interpret one instruction of a function whose code goes on after it.
 const INTERPRET: uint64 = 0ULL
 
 const STARTED: uint64 = 1ULL
 const FAILED: uint64 = 2ULL
+const STEP: uint64 = 3ULL
 
 -- What a function's state reaches when it is hot. A back edge adds one to it.
 -- Stitching takes as long as interpreting the function some thousand times.
@@ -90,6 +97,7 @@ const FIRST_INSTRUCTION: uint64 = 0ULL
 const JUMP: uint64 = 1ULL
 const ANY: uint64 = 2ULL
 const CALL: uint64 = 3ULL
+const RETURN: uint64 = 5ULL
 const INTERPRETER: uint64 = 256ULL
 
 const OPCODES: uint64 = 256ULL
@@ -414,6 +422,16 @@ export function stop(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return answer
 end
 
+-- Whether `opcode` is a typed function's return.
+local function typedReturn(opcode: uint64): boolean
+    return opcode == opcodes.TYPED_RET_I
+        or opcode == opcodes.TYPED_RET_F
+        or opcode == opcodes.TYPED_RET_V
+        or opcode == opcodes.TYPED_RET_X
+        or opcode == opcodes.TYPED_RET_0
+        or opcode == opcodes.TYPED_RET_N
+end
+
 --- The site whose handler runs opcode `opcode` when nothing stops at it:
 --- INTERPRETER and more for the interpreter's own.
 export function site(ctx: voidptr, opcode: uint64): uint64
@@ -425,6 +443,8 @@ export function site(ctx: voidptr, opcode: uint64): uint64
             return JUMP
         elseif opcode == opcodes.TYPED_CALLT then
             return CALL
+        elseif opcode == opcodes.RET or opcode == opcodes.RET_N or opcode == opcodes.RET_V or typedReturn(opcode) then
+            return RETURN
         end
     end
 
@@ -479,9 +499,10 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return STARTED
 end
 
---- Where stitched code left for the interpreter at `pc` in `frame`, or a call
---- STARTED: the address of the code to go on in, when that frame's function
---- has some there, or as `typedCall` or `enter` answers.
+--- Where stitched code left for the interpreter at `pc` in `frame`, a call
+--- STARTED, or one instruction was interpreted: the address of the code to go on
+--- in, when that frame's function has some there, STEP when it has some but not
+--- there, or as `typedCall` or `enter` answers.
 export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local state = stateOf(services, frame)
@@ -489,27 +510,35 @@ export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         return INTERPRET
     end
     local held = native.load64(native.pointer(state), 0)
-    if usable(held) and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL then
-        if opcodeAt(pc) == opcodes.TYPED_CALLT then
-            return typedCall(ctx, frame, pc)
+    if not usable(held) then
+        return INTERPRET
+    end
+    if field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) ~= 0ULL then
+        return codeAt(frame, pc, held)
+    end
+    if opcodeAt(pc) == opcodes.TYPED_CALLT then
+        return typedCall(ctx, frame, pc)
+    end
+    local at = pc
+    local header = headerFrom(frame, pc)
+    if header ~= 0ULL then
+        if busy(ctx) then
+            return STEP
         end
-        local header = headerFrom(frame, pc)
-        if header ~= 0ULL then
-            if busy(ctx) then
-                return INTERPRET
-            end
-
-            return codeAt(frame, native.pointer(header), held)
-        end
+        at = native.pointer(header)
+    end
+    local code = codeAt(frame, at, held)
+    if code == INTERPRET then
+        return STEP
     end
 
-    return codeAt(frame, pc, held)
+    return code
 end
 
 -- Has the entry's dispatch table send opcode `opcode` to `handler`.
-local function dispatch(ctx: voidptr, opcode: uint64, handler: uint64): nil
+local function dispatch(services: voidptr, opcode: uint64, handler: uint64): nil
     native.store64(
-        native.loadPointer(ctx, context.DISPATCH_TABLE),
+        native.loadPointer(services, native.fieldOffset<guestscope.Services>("stitchtable")),
         native.index((opcode & 0xffULL) * WORD_BYTES),
         handler
     )
@@ -519,6 +548,13 @@ end
 -- breakpoints while there are any.
 local function redirect(ctx: voidptr): nil
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if field(services, native.fieldOffset<guestscope.Services>("stitchtable")) == 0ULL then
+        native.store64(
+            services,
+            native.fieldOffset<guestscope.Services>("stitchtable"),
+            native.load64(ctx, context.DISPATCH_TABLE)
+        )
+    end
     local stops = field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) ~= 0ULL
     local opcode: uint64 = 0ULL
     while opcode < OPCODES do
@@ -526,7 +562,7 @@ local function redirect(ctx: voidptr): nil
         if not stops then
             chosen = site(ctx, opcode)
         end
-        dispatch(ctx, opcode, compiled.stitchingHandler(chosen))
+        dispatch(services, opcode, compiled.stitchingHandler(chosen))
         opcode = opcode + 1ULL
     end
 end
