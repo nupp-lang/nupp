@@ -425,6 +425,24 @@ end
     end)
 end
 
+-- `string.find` is the language's own, even in a project with a module `string`.
+-- Loading that module for it would add a dependency the file doesn't have.
+function M.anAliasOfAGlobalsMemberLoadsNoModule(): nil
+    const files = {
+        ["src/string.nupp"] = "export const LIMIT = 3\n",
+        [
+            "src/app.nupp"
+        ] = "local find = string.find\n\nexport function has(text: string): boolean\n    return find(text, \"x\", 1, true) ~= nil\nend\n"
+    }
+    withProject(files, function(dir: string): nil
+        const path = dir .. "/src/app.nupp"
+        const env = envOf(dir)
+        const diags = check.check(parser.parse(readFile(path), path), path, env)
+        testAssert.eq(#diags, 0, diags[1] and diags[1].message)
+        testAssert.eq(env.loaded["string"], nil)
+    end)
+end
+
 --- `source` moved to imports, formatted, beside the shapes module.
 local function migrated(source: string): (string, any)
     local text, warnings = "", nil

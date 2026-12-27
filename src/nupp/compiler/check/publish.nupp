@@ -8,7 +8,6 @@ repeats the name it copies, by the `redundant-alias` lint.
 ]]
 
 local T = require("nupp.compiler.types")
-local apiidentity = require("nupp.compiler.apiidentity")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local lints = require("nupp.compiler.lints")
@@ -28,44 +27,35 @@ end
 
 -- The module and exported member an expression reads, following locals that only
 -- name one. A module itself has no member.
-local function forwarded(c: state.Checker, node: any): (string?, string?)
-    local env: any = c.env
-    if not env or not env.resolveModuleExports then
+--
+-- It says only what checking the expression already recorded. Asking the project what
+-- a path such as `math.floor` names would load a module of that name, which the file
+-- never depended on, and could close an import cycle that isn't there.
+local function forwarded(node: any): (string?, string?)
+    local definition = node.kind == "name" and node.token and node.token.definition or nil
+    if definition and definition.reassigned then
         return nil, nil
-    end
-    local definition = node.kind == "name" and node.token and node.token.definition
-    local path: string? = definition and not definition.reassigned and definition.aliasedPath or nil
-    if not path and node.kind == "dotIndex" and node.name and node.obj then
-        local holder = node.obj
-        local held = holder.kind == "name" and holder.token and holder.token.definition
-        if held and held.aliasedPath then
-            path = held.aliasedPath .. "." .. node.name.text
-        elseif holder.kind == "call" and holder.requiredModule then
-            path = holder.requiredModule .. "." .. node.name.text
+    elseif definition and definition.aliased then
+        return definition.aliased.module, definition.aliased.member
+    elseif node.qualifiedModule then
+        local members = node.qualifiedMembers or {}
+        if #members > 1 then
+            return nil, nil
         end
-    elseif node.kind == "call" and node.requiredModule then
+        return node.qualifiedModule, members[1]
+    elseif node.kind == "name" then
+        return definition and definition.requiredModule or node.requiredModule, nil
+    elseif node.kind == "call" then
         return node.requiredModule, nil
-    end
-    path = path or apiidentity.sourceExpression(c, node)
-    if not path then
+    elseif node.kind ~= "dotIndex" or not node.name or not node.obj then
         return nil, nil
     end
-    local module, member = path:match("^(.*)%.([^.]+)$")
-    if module then
-        local exports = env.resolveModuleExports(env, module)
-        if exports
-            and (
-                exports.values and exports.values[member as string] or exports.types and exports.types[member as string]
-            )
-        then
-            return module, member
-        end
-    end
-    if env.resolveModuleExports(env, path) then
-        return path, nil
+    local module, member = forwarded(node.obj)
+    if not module or member then
+        return nil, nil
     end
 
-    return nil, nil
+    return module, node.name.text
 end
 
 -- Whether exporting a value of this type copies it, so the copy is a constant of
@@ -89,11 +79,11 @@ export function noteAlias(c: state.Checker, stat: any): nil
     if not definition then
         return
     end
-    local module, member = forwarded(c, value)
+    local module, member = forwarded(value)
     if not module then
         return
     end
-    definition.aliasedPath = member and module .. "." .. member or module
+    definition.aliased = {module = module, member = member}
     if value.kind == "dotIndex" and value.name and value.name.text == name.text and not stat.exported then
         local aliases = (c as any).redundantAliases or {}
         aliases[#aliases + 1] = {stat = stat, value = value, name = name, allowed = c.suppressed(LINT)}
@@ -135,7 +125,7 @@ export function exportedConstant(c: state.Checker, name: any, value: any, t: T.T
     if not value or copied(t) then
         return
     end
-    local module, member = forwarded(c, value)
+    local module, member = forwarded(value)
     if module then
         second(c, name, name.text, module, member)
     end
