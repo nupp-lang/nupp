@@ -115,10 +115,7 @@ local function graded(tasks: string, name: string, workspace: string, at: string
     harness.remove(folder)
     harness.copyTree(workspace, folder)
     harness.write(harness.join(folder, "nupp.lua"), MANIFEST)
-    harness.write(
-        harness.join(folder, "main.nupp"),
-        harness.read(harness.join(tasks, name, "project", "main.nupp"))
-    )
+    harness.write(harness.join(folder, "main.nupp"), harness.read(harness.join(tasks, name, "project", "main.nupp")))
     harness.write(harness.join(folder, "check.nupp"), harness.read(harness.join(tasks, name, "check.nupp")))
 
     return folder
