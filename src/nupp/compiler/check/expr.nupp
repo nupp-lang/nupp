@@ -245,7 +245,8 @@ export function install(c: state.Checker): nil
             end
         end
         node.sendableCaptures = captures
-        node.sendableModule = c.result.declaredModuleName
+        -- A program that exports nothing is still the module it runs as.
+        node.sendableModule = c.result.declaredModuleName or c.result.moduleName
         local token = syntaxview.firstToken(c.view, node)
         node.sendableMember = ("__nuppSendable_%d"):format(token and token.offset or 0)
         if not node.sendableModule then
