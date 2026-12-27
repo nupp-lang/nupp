@@ -821,6 +821,10 @@ export record Checker
 
     checkFuncbody: function(body: any, selfType: Type?): Type
 
+    --- Keeps and restores the checks of single functions, in a run that records them
+    --- (nupp.compiler.check.bodies).
+    bodies: any
+
     --- The `ffi.C` namespace as the program has declared it.
     cNamespaceType: function(): Type
 
@@ -856,6 +860,10 @@ export record Checker
     --- `local M = {}` and filled in one statement at a time, so what it exports is what
     --- was added to it rather than what the constructor said.
     moduleFields: {[string]: Type}
+
+    --- How many assignments have been folded into `moduleFields`. A function whose body
+    --- makes one says something of the module that its signature does not.
+    moduleWrites: integer
 
     --- Where each `moduleFields` entry was written. A field's export diagnostic points
     --- here rather than at the module's `return`, which is often lines away from the

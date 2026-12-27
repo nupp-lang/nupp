@@ -1,0 +1,6 @@
+{
+  "about": "Restored functions against a fresh check of the compiler's own modules: a module whose functions were partly restored from an earlier check's records says, proves and declares what one that walked them all does",
+  "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/restorecheck.nupp"],
+  "floor": 40,
+  "paths": ["src/nupp/compiler/check/", "src/nupp/compiler/project/", "src/nupp/compiler/analysis.nupp", "src/nupp/compiler/types/", "tests/compiler/checks/restorecheck.nupp"]
+}

@@ -32,6 +32,7 @@ local diagnosticMod = require("nupp.compiler.diagnostic")
 local anchors = require("nupp.compiler.syntax.anchors")
 local fixits = require("nupp.compiler.check.fixits")
 local annotate = require("nupp.compiler.check.annotate")
+local bodies = require("nupp.compiler.check.bodies")
 local ownership = require("nupp.compiler.check.ownership")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local protocolrefusals = require("nupp.compiler.check.protocolrefusals")
@@ -416,6 +417,70 @@ local function reportModuleLocals(c: state.Checker, root: any, declaredModule: b
                 )
             then
                 counted(actual, actual.declKind == "struct" and 2 or 1)
+            end
+        end
+    end
+end
+
+--- Reports each public parameter or result type `body` leaves for its body to say.
+--- What a module exports is what it wrote, so no body can change it.
+local function reportUnwritten(c: state.Checker, body: any, what: string): nil
+    local view = c.view
+    if body == nil then
+        return
+    end
+    for index, parameter in ipairs(S.field(view, body, "params") or {}) do
+        local name = S.field(view, parameter, "name")
+        if name
+            and not S.field(view, parameter, "type")
+            and not parameter.vararg
+            and not (index == 1 and name.text == "self" and what ~= "an exported function")
+        then
+            c.diag("NUPP2106", name, what .. " must write every public parameter type")
+        end
+    end
+    if not S.field(view, body, "rets") and not S.field(view, body, "returnPack") then
+        c.diag("NUPP2106", body, what .. " must write its public result type")
+    end
+end
+
+--- Holds the two other ways a module exports a function to the same rule: a constant
+--- bound to one, and a method of an exported type declared outside it. A method the
+--- type declares inside has its signature there.
+local function reportUnwrittenMembers(c: state.Checker, root: any): nil
+    local view = c.view
+    local declared: {[string]: {[string]: boolean}} = {}
+    for _, block in ipairs(S.field(view, root, "blocks") or {}) do
+        for _, statement in ipairs(S.field(view, block, "stats") or {}) do
+            local actual = statement
+            while actual and (S.kind(view, actual) == "exportStmt" or S.kind(view, actual) == "pragmaStmt") do
+                actual = S.field(view, actual, "stat")
+            end
+            local kind = actual and S.kind(view, actual)
+            if kind == "recordDecl" and S.field(view, actual, "name") then
+                local members: {[string]: boolean} = {}
+                for _, entry in ipairs(S.field(view, actual, "entries") or {}) do
+                    if S.kind(view, entry) == "fieldDecl" and S.field(view, entry, "name") then
+                        members[S.field(view, entry, "name").text] = true
+                    end
+                end
+                declared[S.field(view, actual, "name").text] = members
+            elseif kind == "localStmt" and actual.exported and actual.isConst then
+                for index, value in ipairs(S.field(view, actual, "exprs") or {}) do
+                    local typed = (S.field(view, actual, "types") or {})[index]
+                    if not typed and S.kind(view, value) == "funcExpr" then
+                        reportUnwritten(c, S.field(view, value, "body"), "an exported function")
+                    end
+                end
+            elseif kind == "funcStmt" and not S.field(view, actual, "comptimeTok") then
+                local name = S.field(view, actual, "name")
+                local base = name and S.field(view, name, "base")
+                local member = name and (S.field(view, name, "method") or name[#name])
+                local owner = base and member and member ~= base and c.moduleExports.types[base.text]
+                local inside = base and declared[base.text]
+                if owner and owner.tag == "nominal" and not (inside and inside[member.text]) then
+                    reportUnwritten(c, S.field(view, actual, "body"), "a method of an exported type")
+                end
             end
         end
     end
@@ -1108,6 +1173,7 @@ export function check(
     opts: state.Options?
 ): {Diagnostic}, Type?, state.ModuleExports
     local checkedState: any = result
+    bodies.reopen(result.root)
     checkpoint.restore(checkedState)
     checkpoint.withdrawSpecialized(checkedState)
     checkedState.optimizationSyntax = nil
@@ -1234,6 +1300,7 @@ export function check(
         resolvingAlias = {},
         lastCallRets = nil,
         moduleFields = {},
+        moduleWrites = 0,
         moduleFieldTokens = {},
         moduleFieldsUnwritten = {},
         moduleFieldDefs = {},
@@ -1758,6 +1825,9 @@ export function check(
 
         return def
     end
+    -- By use, the deprecated declaration it was reported against. Of this check and not
+    -- on the token, which a second check of the same tree finds again.
+    local deprecationsReported: {[any]: any} = {}
     c.markToken = function(tok, def, t, kind)
         if not tok then
             return
@@ -1770,8 +1840,8 @@ export function check(
             and def.token
             and def.token.offset == tok.offset
             and (not def.filename or def.filename == filename)
-        if deprecated and not declaration and tok.deprecationReported ~= def then
-            tok.deprecationReported = def
+        if deprecated and not declaration and deprecationsReported[tok] ~= def then
+            deprecationsReported[tok] = def
             local label = def.name or tok.text
             local msg = label .. " is deprecated"
             if deprecated.reason and deprecated.reason ~= "" then
@@ -2559,6 +2629,7 @@ export function check(
             end
         end
         c.moduleFields[member.text] = written
+        c.moduleWrites = c.moduleWrites + 1
         c.moduleFieldTokens[member.text] = member
         if value then
             c.moduleFieldValues[member.text] = value
@@ -2742,30 +2813,7 @@ export function check(
             end
             -- Nothing untyped crosses a module boundary.
             if c.opts.strict then
-                for _, parameter in ipairs(
-                    S.field(view, stat, "body") and S.field(view, S.field(view, stat, "body"), "params") or {}
-                ) do
-                    if S.field(view, parameter, "name")
-                        and not S.field(view, parameter, "type")
-                        and not parameter.vararg
-                    then
-                        c.diag(
-                            "NUPP2106",
-                            S.field(view, parameter, "name"),
-                            "an exported function must write every public parameter type"
-                        )
-                    end
-                end
-                if S.field(view, stat, "body")
-                    and not S.field(view, S.field(view, stat, "body"), "rets")
-                    and not S.field(view, S.field(view, stat, "body"), "returnPack")
-                then
-                    c.diag(
-                        "NUPP2106",
-                        S.field(view, stat, "body"),
-                        "an exported function must write its public result type"
-                    )
-                end
+                reportUnwritten(c, S.field(view, stat, "body"), "an exported function")
             end
             stat.isConst = true
             statHandlers[S.kind(view, stat)](stat)
@@ -3033,6 +3081,8 @@ export function check(
                 -- bounds in the ordinary lexical scope.
                 if S.field(view, decl, "generics") then
                     local typeParams, packParams, constParams, paramKinds = {}, {}, {}, {}
+                    local written = S.field(view, S.field(view, decl, "generics"), "defaults") or {}
+                    local paramDefaults = {}
                     for position, nameTok in ipairs(S.field(view, S.field(view, decl, "generics"), "names") or {}) do
                         local isPack = S.field(view, S.field(view, decl, "generics"), "packs")
                             and S.field(view, S.field(view, decl, "generics"), "packs")[position]
@@ -3052,9 +3102,13 @@ export function check(
                             typeParams[#typeParams + 1] = c.typevarAt(nameTok, "nominal")
                             paramKinds[position] = "type"
                         end
+                        -- `Later<T>` may leave out what the declaration defaults.
+                        if not isPack and written[position] then
+                            paramDefaults[position] = written[position]
+                        end
                     end
                     n.typeParams, n.packParams, n.constParams = typeParams, packParams, constParams
-                    n.paramKinds = paramKinds
+                    n.paramKinds, n.paramDefaults = paramKinds, paramDefaults
                 end
                 local visible: {[string]: string | false} = {}
                 for name, module in pairs(bound) do
@@ -3440,6 +3494,65 @@ export function check(
         return signature
     end
 
+    -- The name token and body of an exported function whose signature is all written,
+    -- so that nothing its body does is needed to know what a caller sees.
+    local function writtenExport(stat: any): (any, any)
+        local decl, exported = stat, false
+        while decl and (S.kind(view, decl) == "pragmaStmt" or S.kind(view, decl) == "exportStmt") do
+            exported = exported or S.kind(view, decl) == "exportStmt"
+            decl = S.field(view, decl, "stat")
+        end
+        local kind = decl and S.kind(view, decl)
+        if not exported or kind ~= "funcStmt" and kind ~= "localFuncStmt" or S.field(view, decl, "comptimeTok") then
+            return nil, nil
+        end
+        local name: any, body = S.field(view, decl, "name"), S.field(view, decl, "body")
+        if kind == "funcStmt" then
+            if not name or #name ~= 1 or S.field(view, name, "method") then
+                return nil, nil
+            end
+            name = S.field(view, name, "base")
+        end
+        if not name or not body or not S.field(view, body, "returnPack") or c.moduleFieldValues[name.text] ~= body then
+            return nil, nil
+        end
+        for _, parameter in ipairs(S.field(view, body, "params") or {}) do
+            if not S.field(view, parameter, "type") and not S.field(view, parameter, "constDomainTok") then
+                return nil, nil
+            end
+        end
+
+        return name, body
+    end
+
+    --- Checks a statement set aside until the ones after it were checked. It sees the
+    --- names bound where it is written, and none that a later statement bound.
+    ---
+    --- @param visible the root scope's bindings where the statement is written
+    --- @param check checks the statement
+    local function checkAsWritten(visible: {[string]: state.Binding}, check: function(): nil): nil
+        local vars = c.scope.vars
+        local later: {[string]: state.Binding} = {}
+        for name, bound in pairs(vars) do
+            local was = visible[name]
+            if was == nil or was.definition ~= bound.definition then
+                later[name] = bound
+            end
+        end
+        for name in pairs(later) do
+            local was = visible[name]
+            if was then
+                vars[name] = was
+            else
+                vars[name] = nil
+            end
+        end
+        check()
+        for name, bound in pairs(later) do
+            vars[name] = bound
+        end
+    end
+
     --- Checks every statement of a block, hoisting the declarations in it first so they
     --- may name one another whatever the order.
     ---
@@ -3501,6 +3614,10 @@ export function check(
             runDeclarations, runBodies = {}, {}
         end
 
+        -- An exported function's body is checked after the module's own statements,
+        -- against the signature it writes, which every caller already has.
+        local bodies: {function(): nil} = {}
+
         for i, stat in ipairs(S.items(view, stats)) do
             c.nextStat = stats[i + 1]
             local decl = stat
@@ -3525,7 +3642,33 @@ export function check(
                 }
             else
                 settleRun()
-                checkStat(stat)
+                local name, body = nil, nil
+                if c.scope == c.rootScope and not c.opts.declarationFile then
+                    name, body = writtenExport(stat)
+                end
+                if name and body then
+                    local signature = c.moduleFields[name.text] or T.any
+                    local bound = c.bindVar(name.text, signature, true, name, "function")
+                    bound.constant = true
+                    local visible: {[string]: state.Binding} = {}
+                    for each, binding in pairs(c.scope.vars) do
+                        visible[each] = binding
+                    end
+                    local following = stats[i + 1]
+                    bodies[#bodies + 1] = function(): nil
+                        checkAsWritten(visible, function(): nil
+                            c.nextStat = following
+                            -- The statement declares the name itself.
+                            local declared = c.scope.vars[name.text]
+                            if declared then
+                                declared.constant = false
+                            end
+                            checkStat(stat)
+                        end)
+                    end
+                else
+                    checkStat(stat)
+                end
             end
             if c.callMayMutate then
                 c.facts.invalidateForCall()
@@ -3533,6 +3676,13 @@ export function check(
             end
         end
         settleRun()
+        for _, checkBody in ipairs(bodies) do
+            checkBody()
+            if c.callMayMutate then
+                c.facts.invalidateForCall()
+                c.callMayMutate = false
+            end
+        end
         c.nextStat = wasNext
         if block and S.kind(view, block) == "block" and #(c.scope.automaticOwners or {}) > 0 then
             block.automaticOwners = c.scope.automaticOwners
@@ -3588,6 +3738,9 @@ export function check(
         imports.find(c, result.root)
     end
 
+    if opts and opts.bodies then
+        c.bodies = bodies.install(c, opts.bodies)
+    end
     -- Bind top-level statements in the root scope for module returns.
     for _, block in ipairs(result.root.blocks) do
         c.checkBlock(block, true)
@@ -3600,6 +3753,9 @@ export function check(
     end
     if declaredModuleName then
         reportRedeclaredExports(c, result.root)
+        if c.opts.strict then
+            reportUnwrittenMembers(c, result.root)
+        end
     end
     if declaredModuleName then
         if not cst.moduleValue(result.root) then
@@ -3745,6 +3901,14 @@ export function check(
                         exact.member,
                         "callableRelations"
                     )
+                    if c.bodies then
+                        c.bodies.imported(
+                            node,
+                            node.importedEffects,
+                            node.importedRelations,
+                            exact.module .. "\0" .. exact.member
+                        )
+                    end
                 end
             end
             for _, child in ipairs(S.items(view, node)) do
@@ -3754,12 +3918,16 @@ export function check(
 
         importEffects(result.root)
 
-        local analysisFacts = analysis.run(result as Target, c)
+        c.snapshotPolicy.mark()
+        local analysisFacts = analysis.run(result as Target, c, c.bodies)
         -- The narrow direct case needs no protected call: the acquisition is the
         -- block's final statement, there is no live-interval body to raise, and every
         -- cleanup body is visible and proven non-raising by the same effect summaries
         -- used elsewhere. Everything less certain keeps the shared protected lowering.
-        local effectQueries = analysis.queries(analysisFacts)
+        local effectQueries: any = analysis.queries(analysisFacts)
+        if c.bodies then
+            effectQueries = c.bodies.noting(effectQueries)
+        end
         -- An editor offers per-function inspection, so it asks for the functions the
         -- analysis found, each with the name it is shown under.
         if opts and opts.functionInspection then
@@ -3901,6 +4069,9 @@ export function check(
         c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
         editions.report(c, result.root)
         protocolrefusals.report(c)
+        if c.bodies then
+            c.bodies.settle(analysisFacts.functions)
+        end
         result.moduleExports = c.moduleExports
         result.cNamespaceType = c.cNamespaceType()
         reflection.bindRuntimeDeclarations(result.root, result.moduleName or result.declaredModuleName or "<chunk>")

@@ -812,6 +812,48 @@ function M.decodesApplicationsThroughGenerics(): nil
     assert(recursive, "recursive application")
 end
 
+-- A result that keeps an argument in one of its fields says which. The fields of an
+-- applied generic are filled in after the function is, so the image says it.
+function M.aFunctionKeepsTheFieldItsResultPreservesAnArgumentIn(): nil
+    local element = T.typevar("Element", "preserve:box")
+    local box = indexed("PreservedBox", "/project/sample.nupp")
+    box.typeParams = {element}
+    box.byname = {held = element}
+    box.writeByname = {held = element}
+    box.fieldOrder = {"held"}
+    box.fieldDefs = {held = {name = "held"}}
+    box.typeBounds = {}
+    box.writeFieldDefs = box.fieldDefs
+    local value = T.typevar("Value", "preserve:make")
+    local made = generics.instantiate(box, {[element] = value})
+    local make = T.funcWith(T.func({value}, {made}, false, nil, nil, {value}), {preservesResults = {1}})
+    testAssert.eq(stable(make.preservesPaths), stable({{"held"}}), "the function made here")
+    local loaded, image = roundTrip(make)
+    testAssert.eq(stable(loaded.preservesPaths), stable({{"held"}}), "the function read back")
+    local _, again = roundTrip(loaded)
+    testAssert.eq(stable(again.descriptor), stable(image.descriptor), "the image written from it")
+end
+
+-- Another session builds the same packs in another order, and has to write the same
+-- interface for a function that returns one or the other.
+function M.alternativeResultsAreOrderedByWhatTheyAre(): nil
+    local function alternatives(first: string, second: string): string
+        local made: {any} = {}
+        for index, name in ipairs({first, second}) do
+            made[index] = T.pack({T.nominal(name, "record", "/project/sample.nupp\0" .. name)})
+        end
+        local names: {string} = {}
+        for index, pack in ipairs(T.packUnion(made).alternatives) do
+            names[index] = pack.head[1].name
+        end
+
+        return table.concat(names, " ")
+    end
+
+    testAssert.eq(alternatives("ResultA", "ResultB"), "ResultA ResultB", "built in order")
+    testAssert.eq(alternatives("ResultD", "ResultC"), "ResultC ResultD", "built the other way round")
+end
+
 function M.completesSharedRecursiveApplicationsInOneDecodeWalk(): nil
     local count = 16
     local parameter = T.typevar("Element", "interface-image:refresh-batch")
