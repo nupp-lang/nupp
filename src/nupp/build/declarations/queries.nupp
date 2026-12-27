@@ -34,7 +34,7 @@ local fs = require("nupp.compiler.fs")
 export const DIRECTORY = "src/nupp/compiler/queries/kinds"
 
 --- The list that numbers them.
-export const LIST_PATH = "src/nupp/compiler/queries/kinds.list"
+const LIST_PATH = "src/nupp/compiler/queries/kinds.list"
 
 --- The generated numbers.
 export const NUMBERS_PATH = "src/nupp/compiler/queries/kindnumbers.nupp"
