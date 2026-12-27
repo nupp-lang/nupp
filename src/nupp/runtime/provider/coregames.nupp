@@ -2,6 +2,7 @@
 
 const snapshots = require("nupp.vm.snapshot")
 const checkpoints = require("nupp.runtime.provider.coresnapshot")
+const chains = require("nupp.runtime.snapshotchain")
 const data = require("nupp.snapshot")
 const restorepolicies = require("nupp.runtime.restorepolicies")
 const lanes = require("nupp.runtime.workerlanes")
@@ -265,16 +266,28 @@ local function checkClock(now: number): nil
     )
 end
 
-local function capture(thread: thread, terminal: Event?, files: any, now: number, wakeAt: number?): string
-    return data.saveData({
-        continuation = snapshots.saveThread(thread),
-        terminal = terminal,
+-- The game a worker serves: its stopped driver, what that ended with, the
+-- game's clock and the time on it the driver sleeps until.
+local record Session
+    thread: thread
+    terminal: Event?
+    now: number
+    wakeAt: number?
+
+    --- Nil until a capture is recorded.
+    recorder: checkpoints.Recorder?
+end
+
+-- What a checkpoint holds beside its continuation.
+local function envelope(session: Session, files: any): {[string]: any}
+    return {
+        terminal = session.terminal,
         files = files,
-        now = now,
-        wakeAt = wakeAt,
+        now = session.now,
+        wakeAt = session.wakeAt,
         random = snapshots.randomSequence(),
         host = hostfacts.read()
-    })
+    }
 end
 
 -- Continues `math.random`'s sequence where the capture left it, and says what
@@ -374,6 +387,13 @@ export record Game is own.Closeable, restorepolicies.Drainable
         return exchange(self._state, {kind = "capture"}) as string
     end
 
+    --- What changed since the last recorded capture, for a `Recording`. The first,
+    --- and one asked for with `full`, holds everything.
+    --- @raises string when this runtime has no stores that mark what they change
+    function record(borrows self, full: boolean?): string
+        return exchange(self._state, {kind = "record", full = full == true}) as string
+    end
+
     function drain(borrows self, milliseconds: number, interrupt: boolean): (string?, operations.Drained)
         local reply = exchange(self._state, {kind = "capture", drain = milliseconds, interrupt = interrupt})
 
@@ -443,6 +463,39 @@ export record Game is own.Closeable, restorepolicies.Drainable
     end
 end
 
+--- A game's recorded captures, put together away from the game: on any thread, and
+--- while the game goes on.
+export record Recording
+    @private _chain: chains.Chain
+    @private _saved: {[string]: any}?
+
+    --- One that has no capture yet.
+    function empty(): Recording
+        return Recording(_chain = chains.Chain.empty())
+    end
+
+    --- Takes in the game's next recorded capture, the first of which holds everything.
+    --- @raises string when it goes on from a capture this recording lacks
+    function add(self, capture: string): nil
+        local saved = data.loadData(capture)
+        assert(type(saved) == "table" and type(saved.recorded) == "string", "invalid recorded capture")
+        self._chain:add(chains.unpack(saved.recorded as string))
+        saved.recorded = nil
+        self._saved = saved as {[string]: any}
+    end
+
+    --- The checkpoint `Game.capture` would have answered in place of the last capture.
+    --- It also carries the identities the game's objects had, which
+    --- `nupp.vm.snapshot`'s `recordedIdentity` answers in the restored game.
+    function checkpoint(self): string
+        local saved = assert(self._saved, "a recording needs a capture")
+        local continuation, identities = self._chain:checkpoint(snapshots.checksum, snapshots.joinTask)
+        saved.continuation, saved.identities = continuation, identities
+
+        return data.saveData(saved)
+    end
+end
+
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
     if restorepolicies.loading() then
         -- The program's own first module, say, loaded again for a policy it declares.
@@ -478,16 +531,6 @@ local function progress(thread: thread, slice: integer): (Event, number?)
     return {status = "active"}, nil
 end
 
--- Enters without running the application. Commands drive the restored root.
--- The game a worker serves: its stopped driver, what that ended with, the
--- game's clock and the time on it the driver sleeps until.
-local record Session
-    thread: thread
-    terminal: Event?
-    now: number
-    wakeAt: number?
-end
-
 local function run(session: Session, slice: integer): Event
     local event, nextWake = progress(session.thread, slice)
     session.wakeAt = nextWake
@@ -515,15 +558,20 @@ local function step(session: Session, now: number): Event
     return run(session, SLICE)
 end
 
--- The session's checkpoint. `interrupted` are the operations it leaves out,
--- whose sockets no value holds.
-local function image(session: Session, interrupted: {operations.PendingOperation}): string
+-- What `write` made of the session's stopped driver, beside the rest of its state.
+-- `interrupted` are the operations a capture leaves out, whose sockets no value holds.
+local function captured(
+    session: Session,
+    interrupted: {operations.PendingOperation},
+    write: function({[string]: any}): nil
+): string
     local problem = scheduler.waitProblem()
     if problem ~= nil then
         error("snapshot: the game cannot be captured: " .. problem, 0)
     end
     local _ = restorepolicies.takeEndpoints()
-    local saved = capture(session.thread, session.terminal, fileState.checkpointFiles(), session.now, session.wakeAt)
+    local saved = envelope(session, fileState.checkpointFiles())
+    write(saved)
     -- A socket no `io.net` value holds is one nothing would tell that its peer
     -- is gone, unless the wait that opens it is interrupted.
     local sockets = netcalls.number(LIVE_SOCKETS, 0, 0) - restorepolicies.takeEndpoints()
@@ -534,7 +582,33 @@ local function image(session: Session, interrupted: {operations.PendingOperation
     end
     assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. OPEN_SOCKETS)
 
-    return saved
+    return data.saveData(saved)
+end
+
+-- The session's checkpoint.
+local function image(session: Session, interrupted: {operations.PendingOperation}): string
+    return captured(session, interrupted, function(saved: {[string]: any}): nil
+        saved.continuation = snapshots.saveThread(session.thread)
+    end)
+end
+
+-- What changed since the last recorded capture, or everything with `full` and for the
+-- first (`Recording`).
+local function recorded(session: Session, full: boolean): string
+    local recorder = session.recorder or checkpoints.Recorder.start(session.thread)
+    session.recorder = recorder
+    if full then
+        recorder:restart()
+    end
+    local ok, saved = pcall(captured, session, {}, function(saved: {[string]: any}): nil
+        saved.recorded = recorder:packed()
+    end)
+    if not ok then
+        recorder:restart()
+        error(saved, 0)
+    end
+
+    return saved as string
 end
 
 -- How many instructions may take the game past what `problem` says, or nil when it
@@ -552,14 +626,13 @@ local function passing(problem: string): integer?
     return nil
 end
 
--- The session's checkpoint, once the game stands where one can resume it: a slice stops
--- it anywhere. With `interrupting` the game starts no operation meanwhile, and the
--- checkpoint leaves out those in flight.
-local function settledImage(session: Session, interrupting: boolean): string
+-- What `take` captures, once the game stands where a capture can resume it: a slice
+-- stops it anywhere. With `interrupting` the game starts no operation meanwhile.
+local function settled(session: Session, interrupting: boolean, take: function(): string): string
     local problem = ""
     local left = SETTLE_LIMIT
     while true do
-        local saved, bytes = pcall(image, session, interrupting and scheduler.pendingOperations() or {})
+        local saved, bytes = pcall(take)
         if saved then
             return bytes as string
         end
@@ -574,6 +647,21 @@ local function settledImage(session: Session, interrupting: boolean): string
         left -= slice
     end
     error(problem, 0)
+end
+
+-- The session's checkpoint, which leaves out the operations in flight when
+-- `interrupting`.
+local function settledImage(session: Session, interrupting: boolean): string
+    return settled(session, interrupting, function(): string
+        return image(session, interrupting and scheduler.pendingOperations() or {})
+    end)
+end
+
+-- The session's recorded capture.
+local function settledRecording(session: Session, full: boolean): string
+    return settled(session, false, function(): string
+        return recorded(session, full)
+    end)
 end
 
 -- Whether a capture may leave `pending` out: a network request or stream may be
@@ -679,7 +767,7 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
 
         -- Again, since starting this instance has loaded more. The game hasn't run.
         checkpoints.bindRuntime()
-        local restored = snapshots.loadThread(saved.continuation, nil, mode)
+        local restored = snapshots.loadThread(saved.continuation, nil, mode, saved.identities as string?)
         report = adoptHost(saved, mode)
 
         return restored, saved.terminal, now, wakeAt
@@ -716,6 +804,8 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
                 end
 
                 return settledImage(session, false)
+            elseif request.kind == "record" then
+                return settledRecording(session, request.full as boolean)
             elseif request.kind == "step" then
                 return step(session, request.now as number)
             end

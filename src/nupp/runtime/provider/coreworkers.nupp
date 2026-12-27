@@ -65,6 +65,9 @@ local record Task
     link: any
     captured: any
     channels: any
+
+    --- What names it in recorded captures, once one had it.
+    recorded: integer?
 end
 
 local function final(state: string): boolean
@@ -274,9 +277,10 @@ const LINK_BYTES = 256 * 1024 * 1024
 -- The request that runs `task` dedicated, under the driver
 -- (`nupp.runtime.provider.coreworkerdriver`): the call `request` names, or
 -- with `continuation` the one a checkpoint took, whose channels have the
--- identities `keys` gives. The task keeps the two private channels the
+-- identities `keys` gives, and its objects `identities` when it was recorded. The
+-- task keeps the two private channels the
 -- driver answers its commands on.
-local function driven(task: any, request: string?, continuation: string?, keys: any): string
+local function driven(task: any, request: string?, continuation: string?, keys: any, identities: string?): string
     local link: any = {}
     -- Two commands: a pause a checkpoint gave up on, and the resume after it.
     local commands, control = channels.create(link, 2, LINK_BYTES)
@@ -289,7 +293,7 @@ local function driven(task: any, request: string?, continuation: string?, keys: 
     return lanes.request(
         "nupp.runtime.provider.coreworkerdriver",
         "drive",
-        support.pack(control, replies, request, continuation, keys),
+        support.pack(control, replies, request, continuation, keys, identities),
         nil,
         channels.REQUEST,
         nil,
@@ -602,6 +606,20 @@ export function anyLive(): boolean
     return false
 end
 
+--- The dedicated workers still running, which a recorded capture stops without a
+--- look at whether the program reaches them.
+export function running(): {any}
+    refresh()
+    local tasks: {any} = {}
+    for _, task in ipairs(live) do
+        if task.dedicated and task.state ~= "queued" and not final(task.state) then
+            tasks[#tasks + 1] = task
+        end
+    end
+
+    return tasks
+end
+
 --- The metatable of every task, whose tables a checkpoint captures one by
 --- one (`checkpointTask`).
 export function taskMetatable(): any
@@ -636,8 +654,11 @@ end
 --- finds queued on their channels is what they left. The parent's own wait
 --- for its workers is dropped until `resumeAll`. Tasks the checkpoint does
 --- not reach go on.
+---
+--- With `recording` each answers what changed since its last recorded capture, or
+--- everything when `recording` is `"full"`.
 --- @raises string where a task is pooled, still queued, or does not answer
-export function pauseAll(tasks: {any}): nil
+export function pauseAll(tasks: {any}, recording: ("changes" | "full")?): nil
     refresh()
     local reached: {any} = {}
     for _, task in ipairs(tasks) do
@@ -664,7 +685,7 @@ export function pauseAll(tasks: {any}): nil
     stopped = paused
     local ended: {any} = {}
     for _, task in ipairs(reached) do
-        local answer, why = ask(task, {kind = "pause"})
+        local answer, why = ask(task, {kind = "pause", recording = recording})
         if answer ~= nil then
             paused[#paused + 1] = task
         elseif why == "late" or why == "busy" then
@@ -707,6 +728,31 @@ export function pauseAll(tasks: {any}): nil
         task.channels = channels.captureScope(owner._channelOwner or owner)
     end
     wakes.release()
+end
+
+-- The number the next task to be recorded has.
+local nextRecorded: integer = 1
+
+--- The number `task` has in recorded captures.
+export function recordedNumber(task: any): integer
+    local number = task.recorded
+    if number == nil then
+        number = nextRecorded
+        nextRecorded += 1
+        task.recorded = number
+    end
+
+    return number as integer
+end
+
+--- What the workers `pauseAll` stopped for a recorded capture answered, by number.
+export function recordedCaptures(): {[integer]: string}
+    local captures: {[integer]: string} = {}
+    for _, task in ipairs(stopped or {}) do
+        captures[recordedNumber(task)] = task.captured as string
+    end
+
+    return captures
 end
 
 --- `value` as a checkpoint holds it when it is a worker task this instance
@@ -807,7 +853,7 @@ export function adoptTasks(objects: {[integer]: any}, pending: {any}, keys: {[in
     for _, entry in ipairs(pending) do
         local task = entry.task
         task.owner = assert(owners[task], "snapshot: a restored worker task has no scope")
-        local request = driven(task, nil, entry.saved.continuation, keys)
+        local request = driven(task, nil, entry.saved.continuation, keys, entry.saved.identities)
         begin(task, lanes.start(request))
         if task.requested then
             lanes.cancel(task.id)

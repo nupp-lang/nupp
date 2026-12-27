@@ -738,6 +738,7 @@ local RESOURCES = {
         source = "src/nupp/runtime/provider/checkpointencoder.nupp",
         output = "nupp/compiler/nupp/runtime/provider/checkpointencoder.nupp"
     },
+    {source = "src/nupp/runtime/snapshotchain.nupp", output = "nupp/compiler/nupp/runtime/snapshotchain.nupp"},
     {
         source = "src/nupp/runtime/provider/snapshotwrites.nupp",
         output = "nupp/compiler/nupp/runtime/provider/snapshotwrites.nupp"

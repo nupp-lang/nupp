@@ -24,7 +24,7 @@ const PAGE_SHIFT: uint64 = 12ULL
 const PAGE_BYTES: uint64 = 4096ULL
 
 -- The bytes from which a capture is told a buffer's changed pages.
-const LARGE_BYTES: uint64 = 65536ULL
+export const LARGE_BYTES: uint64 = 65536ULL
 
 -- The descriptor of the storage object `o` owns, or 0.
 local function descriptorOf(o: heap.Header*): uint64
