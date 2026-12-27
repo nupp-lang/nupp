@@ -91,6 +91,10 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         path: string
     }} = {}
     local removed: {any} = {}
+    -- The statement after each one that may open a block inside the file, and the
+    -- statements that open one.
+    local following: {[any]: any} = {}
+    local opening: {[any]: boolean} = {}
     local ours: {[any]: boolean} = {}
     -- The first name of each `Point as Spot`, which binds nothing here.
     local selected: {[any]: boolean} = {}
@@ -202,6 +206,12 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
                 inPlace[#inPlace + 1] = {node = node, path = module}
             end
             return
+        end
+        if node.stats and parent ~= nil and parent ~= result.root and #node.stats > 0 then
+            opening[node.stats[1]] = true
+            for index = 1, #node.stats - 1 do
+                following[node.stats[index]] = node.stats[index + 1]
+            end
         end
         for _, child in ipairs(node) do
             walk(child, node)
@@ -375,6 +385,15 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             if ending then
                 from = from - #indent
                 to = (ending as integer) - 1
+                if opening[stat] then
+                    -- The blank line after it would open the block.
+                    local blank = source:match("^[ \t]*\n()", to + 1)
+                    if blank then
+                        to = (blank as integer) - 1
+                    elseif following[stat] then
+                        opening[following[stat]] = true
+                    end
+                end
             end
             replace(from, to, "")
         end
