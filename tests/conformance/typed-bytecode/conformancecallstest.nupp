@@ -169,11 +169,11 @@ conformance.case("typed-bytecode#typed-opcodes", "CALLC a C function is called t
         [[
 cdef function labs(n: int64): int64
 local function magnitude(n: int64): int64
-    return labs(n)
+    return labs(n) + 1
 end
 return magnitude(-5)
 ]],
-        5
+        6
     )
 end)
 

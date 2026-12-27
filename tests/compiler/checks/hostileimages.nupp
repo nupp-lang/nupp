@@ -86,6 +86,10 @@ end
 local function counted(n: int64, ...: any): int64
     return n + 1
 end
+-- No one calls it, so nothing but its own signature row says how it is called.
+local function spare(x: float64, ...: any): float64
+    return x + 1.0
+end
 local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local total = add(n, 2)
     local part = half(1.0)
@@ -110,7 +114,7 @@ local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local foreign = labs(n)
     local size = scaled:scale(n) + 1
     local text = string.format("%d", total)
-    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, untyped, plain, size, gathered, foreign)
+    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, untyped, plain, size, gathered, foreign, spare)
 end
 
 return donor as any
@@ -642,10 +646,13 @@ end
 -- the compiler gives none, and what makes its signature one of a fixed number.
 local function gathering(): (Change, Change)
     local rows = HEADER + wordAt(donor, HEADER + SIGNATURES * WORD)
+    local gathered = gatheredCall()
+    local called = gathered ~= nil and wordAt(donor, siteOf(gathered as Place) + SITE.signature * WORD) or -1
     for _, place in ipairs(places[bytecode.typedIds()["ENTER"] as integer] ?? {} as {Place}) do
-        local row = rows + functionWord(place.id, RECORD.signature) * SIGNATURE.words * WORD
-        local variadic = row + SIGNATURE.variadic * WORD
-        if wordAt(donor, variadic) == 1 then
+        local signature = functionWord(place.id, RECORD.signature)
+        local variadic = rows + (signature * SIGNATURE.words + SIGNATURE.variadic) * WORD
+        -- A call of the function would name the signature too.
+        if signature ~= called and wordAt(donor, variadic) == 1 then
             return operand(place, SIGNED, 1, 4), {at = variadic, bytes = littleEndian(0, WORD)}
         end
     end
