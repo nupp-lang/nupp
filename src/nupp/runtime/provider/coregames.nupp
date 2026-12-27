@@ -29,10 +29,16 @@ const TIMER_WAIT = 6
 const DRAIN_SLICE = 8192
 const DRAIN_REST_MS = 1
 
--- How often a capture tries again where the game stopped at a point no checkpoint
--- resumes from, and how many instructions the game runs between two tries.
-const SETTLE_TRIES = 256
+-- How many instructions a capture lets the game run past a point no checkpoint resumes
+-- from, and how many between two tries.
+const SETTLE_LIMIT = 4096
 const SETTLE_SLICE = 16
+
+-- The end of the refusal of a socket no `io.net` value holds. The library may be about
+-- to put it in one, or have just taken it from one. A try copies the whole game to
+-- learn it, so there are few.
+const OPEN_SOCKETS = " live socket endpoints"
+const SOCKET_SLICE = 256
 
 -- What a checkpoint refuses such a point with (`nupp.runtime.core.threads`): inside a
 -- call the library makes, which ends as the game goes on.
@@ -526,19 +532,24 @@ local function image(session: Session, interrupted: {operations.PendingOperation
             sockets -= 1
         end
     end
-    assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. " live socket endpoints")
+    assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. OPEN_SOCKETS)
 
     return saved
 end
 
-local function passing(problem: string): boolean
+-- How many instructions may take the game past what `problem` says, or nil when it
+-- won't go away by itself.
+local function passing(problem: string): integer?
+    if problem:find(OPEN_SOCKETS, 1, true) ~= nil then
+        return SOCKET_SLICE
+    end
     for _, refusal in ipairs(PASSING) do
         if problem:find(refusal, 1, true) ~= nil then
-            return true
+            return SETTLE_SLICE
         end
     end
 
-    return false
+    return nil
 end
 
 -- The session's checkpoint, once the game stands where one can resume it: a slice stops
@@ -546,18 +557,21 @@ end
 -- checkpoint leaves out those in flight.
 local function settledImage(session: Session, interrupting: boolean): string
     local problem = ""
-    for _ = 1, SETTLE_TRIES do
+    local left = SETTLE_LIMIT
+    while true do
         local saved, bytes = pcall(image, session, interrupting and scheduler.pendingOperations() or {})
         if saved then
             return bytes as string
         end
         problem = tostring(bytes)
-        if session.terminal ~= nil or session.wakeAt ~= nil or not passing(problem) then
+        local slice = passing(problem)
+        if slice == nil or left <= 0 or session.terminal ~= nil or session.wakeAt ~= nil then
             break
         end
         operations.drain(interrupting)
-        local _ = run(session, SETTLE_SLICE)
+        local _ = run(session, slice)
         operations.drain(false)
+        left -= slice
     end
     error(problem, 0)
 end
