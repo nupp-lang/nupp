@@ -1344,6 +1344,7 @@ export function check(
     -- file-local, and because the alternative is process state deciding what a
     -- program means.
     c.cDeclared = {}
+    c.cNamespaceUses = 0
     c.cDefinedFunctions = {}
     c.recordEffect = function(effect: string)
         result.effects[effect] = true
@@ -2208,6 +2209,7 @@ export function check(
     --- A file that declared nothing gets an empty shape rather than `any`, so
     --- reaching a symbol it never declared is NUPP2004 instead of silence.
     c.cNamespaceType = function(): Type
+        c.cNamespaceUses = c.cNamespaceUses + 1
         local decls: {[string]: Type} = {}
         local resolved = c.opts._capabilityResolution or capabilities.resolve()
         local cinterop = capabilities.get(resolved, "cinterop")
@@ -2245,6 +2247,7 @@ export function check(
 
     --- Records the names a `cdef` block or a `cheader` call declared in this file.
     c.recordCDeclarations = function(names: {[string]: any}?): nil
+        c.cNamespaceUses = c.cNamespaceUses + 1
         for name in pairs(names or {}) do
             c.cDeclared[name] = true
         end
