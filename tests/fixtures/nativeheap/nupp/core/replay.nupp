@@ -583,7 +583,7 @@ local function buffersArena(r: Replay*, borrows a: arena.Arena*): nil
 end
 
 -- Replays standard input; writes the counts and answers the disagreements.
-local function replayTrace(): int64
+export function replayTrace(): int64
     @unsafe do
         do
             local a = arena.openGrowable(1048576);

@@ -41,13 +41,15 @@ const SETTLE_SLICE = 16
 const OPEN_SOCKETS = " live socket endpoints"
 const SOCKET_SLICE = 256
 
--- What a checkpoint refuses such a point with (`nupp.runtime.core.threads`): inside a
--- call the library makes, which ends as the game goes on.
+-- What a checkpoint refuses such a point with (`nupp.runtime.core.threads` and
+-- `scheduler.waitProblem`): inside a call the library makes, which ends as the game
+-- goes on.
 const PASSING = {
     "waits on a call a checkpoint cannot resume",
     "holds object or spill storage",
     "must use coroutine.resume",
-    "must be driven by its scheduler"
+    "must be driven by its scheduler",
+    "the scheduler is changing its waits"
 }
 const MAX_EXACT_TIME = 9007199254740991
 const LIVE_SOCKETS = 37

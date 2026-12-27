@@ -142,6 +142,55 @@ function M.aRestoreFailsAnInterruptedWait(): nil
     end)
 end
 
+-- A wait a restored game brought is not in the running scheduler's list, whatever its
+-- `index` says: that place may be empty or hold another task's wait.
+function M.aRestoredWaitEndsWithoutTheListItWasIn(): nil
+    supervised(function(): nil
+        local scope = coroutine.scope()
+        local wakes: {function(nil): nil} = {}
+
+        local function waiter(): string
+            local ok, problem = pcall(function(): nil
+                coroutine.suspend("nupp.io.net read", function(wake: function(nil): nil): function(): nil
+                    wakes[#wakes + 1] = wake
+
+                    return function(): nil
+                    end
+                end)
+            end)
+
+            return ok and "answered" or tostring(problem)
+        end
+
+        local first, second = scope:spawn(waiter), scope:spawn(waiter)
+        scope:spawn(function(): nil
+            local entries = scheduler.captureDrained().parked
+            test.eq(#entries, 2)
+            -- An ended wait has left the list, so with a place in it again it is what a
+            -- restore makes.
+            wakes[1](nil)
+            local restored, other = entries[1], entries[2]
+            test.eq(#scheduler.captureDrained().parked, 1)
+            for place = 1, 2 do
+                for _, ending in ipairs({"refuse", "interrupt"}) do
+                    restored.index = place
+                    restored[ending]()
+                    test.eq(restored.index, 0)
+                    assert(scheduler.captureDrained().parked[1] == other)
+                    test.eq(other.index, 1)
+                end
+            end
+            wakes[2](nil)
+            assert(scheduler.captureDrained() == nil)
+            restored.index = 1
+            restored.refuse()
+            test.eq(restored.index, 0)
+        end):await()
+        test.eq(first:await(), "answered")
+        test.eq(second:await(), "answered")
+    end)
+end
+
 local record Game is snapshot.Capturable
     left: {snapshot.PendingOperation}
     interrupts: boolean = false

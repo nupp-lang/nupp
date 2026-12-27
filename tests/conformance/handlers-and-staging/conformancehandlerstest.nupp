@@ -60,9 +60,8 @@ conformance.case(
     "handlers-and-staging#specialization-keys-and-termination",
     "a position takes a bounded number of fact sets",
     function(): nil
-        conformance.present("src/nupp/core/tier2/*.nupp")
-    end,
-    OPTIMIZING
+        conformance.holds("src/nupp/core/optimize/construct.nupp", "#blocks[index] >= FACT_SETS")
+    end
 )
 
 conformance.case("handlers-and-staging#devirtualization", "a call goes into the functions it usually runs", function(): nil
@@ -78,14 +77,9 @@ conformance.case(
     end
 )
 
-conformance.case(
-    "handlers-and-staging#builder-functions",
-    "each handler has a builder function",
-    function(): nil
-        conformance.present("build/generated/nupp/core/builders*.nupp")
-    end,
-    OPTIMIZING
-)
+conformance.case("handlers-and-staging#builder-functions", "each handler has a builder function", function(): nil
+    conformance.holds("src/nupp/build/declarations/init.nupp", "build/generated/nupp/core/optimize/builders.nupp")
+end)
 
 conformance.case("handlers-and-staging#slow-paths", "a panic leaves through the runtime", function(): nil
     conformance.traps("local function fail(): nil\n    error(\"slow path\")\nend\nfail()\n", "slow path")
@@ -122,15 +116,10 @@ conformance.case("handlers-and-staging#stencils", "stencils are built from the h
     conformance.present("src/nupp/core/stencils/*.nupp")
 end)
 
-conformance.case(
-    "handlers-and-staging#tier-2",
-    "tier 2 builds graphs by running builders",
-    function(): nil
-        conformance.present("src/nupp/core/tier2/*.nupp")
-        conformance.present("src/nupp/compiler/vm/graph.nupp")
-    end,
-    OPTIMIZING
-)
+conformance.case("handlers-and-staging#tier-2", "tier 2 builds graphs by running builders", function(): nil
+    conformance.holds("src/nupp/core/optimize/construct.nupp", "nupp.core.optimize.builders")
+    conformance.present("src/nupp/compiler/vm/graphflat.nupp")
+end)
 
 conformance.case(
     "handlers-and-staging#ahead-of-time-code",

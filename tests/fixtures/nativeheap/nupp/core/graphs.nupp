@@ -81,7 +81,7 @@ end
 
 -- A list of `kept` nodes from a root and `dropped` nodes nothing holds:
 -- after a whole cycle the list survives.
-local function listSurvives(kept: uint64, dropped: uint64): int64
+export function listSurvives(kept: uint64, dropped: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -111,7 +111,7 @@ end
 
 -- Rings: `rings` cycles of `size` nodes, every other one reachable from a
 -- root slot; the unreachable rings go whatever their cycles say.
-local function rings(count: uint64, size: uint64): int64
+export function rings(count: uint64, size: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -149,7 +149,7 @@ end
 -- Wide fan-out: one node of `width` slots (a large object past 4,092), each
 -- slot a child with a payload of `bytes`; the children of odd slots are
 -- dropped before collecting.
-local function fanOut(width: uint64, bytes: uint64): int64
+export function fanOut(width: uint64, bytes: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -180,7 +180,7 @@ end
 -- A chain built while collection interleaves one small step with every
 -- allocation, the oracle at each cycle's end and tombstones for the freed:
 -- the interleaved test. Every seventh node also takes a fresh leaf.
-local function interleaved(count: uint64): int64
+export function interleaved(count: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -220,7 +220,7 @@ end
 -- nodes listed in an arena array the collector does not see; then the root's
 -- first subtree unlinked and one more node allocated, so a stressed cycle
 -- runs on the smaller tree.
-local function stressed(count: uint64): int64
+export function stressed(count: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -258,7 +258,7 @@ end
 -- constructor wrote. The child's only other path is unlinked before marking
 -- reaches it, so without the initial scan it would be freed. Answers 1 when
 -- the child survived.
-local function initializedBlack(): int64
+export function initializedBlack(): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -304,7 +304,7 @@ end
 -- the only path to a white node is moved into it. With the barrier the node
 -- survives; `skip` stores without it, and the node is lost. Answers 1 when
 -- it survived.
-local function barrierKeeps(skip: boolean): int64
+export function barrierKeeps(skip: boolean): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -347,7 +347,7 @@ end
 -- two varargs below the callee's header, and stale words: a number, a nil, a
 -- freed object's address and an address inside an object. Answers the
 -- survivors once the frames are the only roots.
-local function frames(): int64
+export function frames(): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -412,7 +412,7 @@ end
 -- Handles (4.7), handle scopes and constant pools: each holds one node.
 -- Answers survivors with all three, then after a handle is released and the
 -- scope closed (the constant pool stays).
-local function handlesAndScopes(): int64
+export function handlesAndScopes(): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -472,7 +472,7 @@ end
 -- `scopedRegistration`'s case with the registration ended by hand. The
 -- native core runs this one: its ownership review admits no owning pointer
 -- returned as `collector.rooted` returns one.
-local function explicitRegistration(): int64
+export function explicitRegistration(): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -499,7 +499,7 @@ end
 -- bounded ring of survivors; collection runs from allocation debt alone.
 -- Answers cycles run, a thousand times, plus survivors after a final cycle;
 -- live bytes must stay under twice the threshold's floor or it answers -1.
-local function paced(count: uint64, keep: uint64): int64
+export function paced(count: uint64, keep: uint64): int64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
@@ -581,7 +581,7 @@ local function collectNanos(live: uint64): uint64
 end
 
 -- Null object tags are not candidates; stale nonnull tags still count.
-local function nonnullRootCandidates(): uint64
+export function nonnullRootCandidates(): uint64
     @unsafe do
         do
             local a = arena.openGrowable(65536);
