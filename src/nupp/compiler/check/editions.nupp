@@ -3,15 +3,16 @@ What an edition 2 file is told once it has been typed.
 
 Edition 2's refusals are decided while the file is checked but reported after
 it, because each fix names a type only the rest of the file settles: the type
-an initializer has, the use that says what an empty `{}` holds, or the type a
+of the values reaching a `number`, the use that says what an empty `{}` holds, or the type a
 constant meets.
 ]]
 module nupp.compiler.check.editions
 
+local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
-local editiontypes = require("nupp.compiler.check.editiontypes")
+local editionnumbers = require("nupp.compiler.check.editionnumbers")
 local editiontables = require("nupp.compiler.check.editiontables")
 local editionconstants = require("nupp.compiler.check.editionconstants")
 
@@ -51,10 +52,15 @@ local function reportConstants(c: state.Checker): nil
 end
 
 --- Each empty `{}` bound with no annotation, with the annotation its first use
---- implies.
+--- implies. One filled by name has a shape, and is left alone.
 local function reportTables(c: state.Checker): nil
     for _, pending in ipairs(c.untypedTables) do
-        local annotation = editiontables.annotation(c.view, pending)
+        local annotation = editiontables.annotation(c.view, pending, function(name: string): boolean
+            return T.builtins[name] ~= nil or c.lookupType(name) ~= nil
+        end)
+        if annotation == nil then
+            continue
+        end
         local edit = c.edits.replaceToken(pending.name, pending.name.text .. ": " .. annotation)
         c.diag(
             "NUPP2154",
@@ -66,18 +72,31 @@ local function reportTables(c: state.Checker): nil
     end
 end
 
---- Each `number` annotation, with the type its binding's initializer implies.
-local function reportNumbers(c: state.Checker): nil
+--- Each `number` annotation, with the type the values reaching it imply.
+local function reportNumbers(c: state.Checker, root: any): nil
+    if #c.retiredNumbers == 0 then
+        return
+    end
+    local names = editionnumbers.names(c.view, root, c.retiredNumbers)
+    -- An exported signature is resolved more than once.
+    local reported: {[any]: boolean} = {}
     for _, annotation in ipairs(c.retiredNumbers) do
-        local initializer: any = annotation.numberInitializer
-        local implied = editiontypes.impliedName(initializer and initializer.inferredType or nil)
+        if reported[annotation] then
+            continue
+        end
+        reported[annotation] = true
+        local implied = names[annotation] or "f64"
         local edit = c.edits.replaceToken(annotation.base, implied)
         c.diag(
             "NUPP2152",
             annotation.base,
             "edition 2 has no number; name an integer or a float type",
             {c.edits.fix(("write `%s`"):format(implied), edit)},
-            {help = ("`%s` is what initializes this binding; a float that holds integers is `f64`"):format(implied)}
+            {
+                help = (
+                    "`%s` is what this file's values say it holds; a float that holds integers is `f64`"
+                ):format(implied)
+            }
         )
     end
 end
@@ -115,8 +134,8 @@ end
 
 --- Report what the file's edition refuses. An edition 1 file records nothing,
 --- so this reports nothing for it.
-export function report(c: state.Checker): nil
+export function report(c: state.Checker, root: any): nil
     reportConstants(c)
     reportTables(c)
-    reportNumbers(c)
+    reportNumbers(c, root)
 end

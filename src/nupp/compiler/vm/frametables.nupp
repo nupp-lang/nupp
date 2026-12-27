@@ -1,0 +1,224 @@
+module nupp.compiler.vm.frametables
+
+--[[
+Which tables of a graph go in frame storage (nupp.runtime.core.framedtables): the
+arrays, maps, sets and plain tables a function makes and nothing outside it sees.
+
+A table in frame storage is a table, so today's instructions read and write it. What
+it may not do is outlive its frame, so every use of the value that made it, or of a
+block parameter every edge brings that value, has to be one that keeps it nowhere:
+the table of an index, a store or a length, or the first argument of a library call
+that borrows one (nupp.compiler.vm.corelibrary). A call, a return, a capture, a store
+of the table anywhere or a comparison keeps it on the collected heap, and so does a
+test of whether it is nil. The runtime checks the same of a loaded chunk
+(nupp.runtime.core.objectadmission).
+
+A table may grow, on the stack it is on, until its frame returns. One made in a loop
+goes in a region the loop closes each pass (nupp.compiler.vm.loopregions).
+]]
+
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+
+--- The form the runtime gives a set (nupp.runtime.core.coretables.FORM_SET); a packed
+--- array's is its element kind, and any other table's is 0.
+export const FORM_SET: integer = 12
+
+-- The most elements a table is made with room for.
+const MOST: integer = 4096
+
+--- A table a graph makes for itself: the block and operation that make it, the values
+--- that hold it, its form, and the elements and keyed entries to make room for.
+export record Candidate
+    block: integer
+    at: integer
+    held: {[integer]: boolean}
+    form: integer
+    sequence: integer
+    entries: integer
+end
+
+-- The integer value `value` of graph `g` always is, or nil. `where` is where each value
+-- is made.
+local function integerAt(g: any, where: {[integer]: {integer}}, value: integer?): integer?
+    local site = value ~= nil and where[value as integer] or nil
+    if site == nil then
+        return nil
+    end
+    local block = g.blocks[site[1]]
+    if block.op[site[2]] ~= "K" then
+        return nil
+    end
+    local constant = g.constants[(block.args[site[2]][1] as integer) + 1]
+    -- The catalog keeps one as its little-endian bytes. Nothing here needs a large one.
+    if constant == nil or constant.kind ~= "int64" or constant.value:sub(3) ~= "\0\0\0\0\0\0" then
+        return nil
+    end
+    local low, high = constant.value:byte(1, 2)
+
+    return (low + high * 256) as integer
+end
+
+-- The table operation `at` of `block` makes, its uses yet to be looked at, or nil when
+-- it makes none.
+local function made(g: any, where: {[integer]: {integer}}, block: any, at: integer): Candidate?
+    local op, args = block.op[at], block.args[at]
+    local dst = block.dst[at]
+    if dst == nil or dst == 0 then
+        return nil
+    end
+    local out = Candidate(block = block.id, at = at, held = {}, form = 0, sequence = 0, entries = 0)
+    if op == "NewTable" then
+        return out
+    elseif op ~= "LibCall" then
+        return nil
+    end
+    local id = corelibrary.split(args[1])
+    local first = integerAt(g, where, args[2])
+    local second = integerAt(g, where, args[3])
+    if id == corelibrary.id("TABLE_NEWARRAY") and first ~= nil and second ~= nil then
+        out.form, out.sequence = first as integer, second as integer
+    elseif id == corelibrary.id("TABLE_NEW") and first ~= nil and second ~= nil then
+        out.sequence, out.entries = first as integer, second as integer
+    elseif id == corelibrary.id("TABLE_NEWSET") and first ~= nil then
+        out.form, out.entries = FORM_SET, first as integer
+    else
+        return nil
+    end
+    if out.sequence > MOST or out.entries > MOST then
+        return nil
+    end
+
+    return out
+end
+
+-- Whether operation `op` with operands `args`, the first `immediates` of them no
+-- values, keeps none of `held` anywhere.
+local function borrows(op: string, args: {integer}, immediates: integer, held: {[integer]: boolean}): boolean
+    local lent = immediates + 1
+    for index = lent + 1, #args do
+        if held[args[index]] then
+            return false
+        end
+    end
+    if not held[args[lent]] then
+        return true
+    elseif op == "LibCall" then
+        local id = corelibrary.split(args[1])
+
+        return corelibrary.borrows(id)
+    end
+
+    return op == "GetIdx" or op == "SetIdx" or op == "Len"
+end
+
+-- Whether terminator `term` reads one of `held` outside its edges.
+local function ends(term: any, held: {[integer]: boolean}): boolean
+    if held[term.value or 0] or held[term.callee or 0] or held[term.spread or 0] then
+        return true
+    end
+    for _, list in ipairs({term.values or {}, term.args or {}}) do
+        for _, value in ipairs(list) do
+            if held[value] then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- Whether every use of `held` in graph `g` borrows the table.
+local function stays(g: any, immediates: {[string]: integer}, held: {[integer]: boolean}): boolean
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if not borrows(op, block.args[at], immediates[op] or 0, held) then
+                return false
+            end
+        end
+        if ends(block.term, held) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Gives `table`, which `block` makes, room for what the rest of the block puts in it:
+-- the elements at 1, 2 and on, and the entries with string keys.
+local function measure(g: any, where: {[integer]: {integer}}, names: {[integer]: string}, table: Candidate): nil
+    local block = g.blocks[table.block]
+    local sequence: integer, entries: integer = 0, 0
+    for at = table.at + 1, #block.op do
+        local args = block.args[at]
+        if block.op[at] == "SetIdx" and table.held[args[1]] then
+            if names[args[2]] ~= nil then
+                entries += 1
+            elseif integerAt(g, where, args[2]) == sequence + 1 then
+                sequence += 1
+            end
+        end
+    end
+    table.sequence = math.min(math.max(table.sequence, sequence), MOST) as integer
+    if table.form == 0 then
+        table.entries = math.min(math.max(table.entries, entries), MOST) as integer
+    end
+end
+
+-- Whether a check for a landed error may follow operation `at` of `block` with nothing
+-- but copies between, which `load` refuses after an instruction that makes a table.
+local function checked(g: any, block: any, at: integer, landed: integer): boolean
+    local seen: {[integer]: boolean} = {}
+    local pending: {{any}} = {{block, at + 1}}
+    while #pending > 0 do
+        local entry = table.remove(pending) as {any}
+        local each, from = entry[1], entry[2] as integer
+        while each.op[from] == "Nil" or each.op[from] == "Move" do
+            from += 1
+        end
+        if each.op[from] == "LibCall" and corelibrary.split(each.args[from][1]) == landed then
+            return true
+        elseif each.op[from] == nil then
+            for _, edge in ipairs(each.term.edges or {}) do
+                if not seen[edge.target] then
+                    seen[edge.target] = true
+                    pending[#pending + 1] = {g.blocks[edge.target], 1}
+                end
+            end
+        end
+    end
+
+    return false
+end
+
+--- The tables graph `g` makes that may go in frame storage, in order, but for the ones
+--- `claimed` says something else keeps, by block and operation. `where`, `names` and
+--- `immediates` are its reader's (nupp.compiler.vm.typedrecords), as are `lands` and
+--- `aliases`, which answers the values that hold what one made.
+export function find(
+    g: any,
+    where: {[integer]: {integer}},
+    names: {[integer]: string},
+    immediates: {[string]: integer},
+    lands: boolean,
+    aliases: function(any, integer): {[integer]: boolean}?,
+    claimed: function(integer, integer): boolean
+): {Candidate}
+    local out: {Candidate} = {}
+    local landed = corelibrary.id("LANDED")
+    for _, block in ipairs(g.blocks) do
+        for at in ipairs(block.op) do
+            local table = made(g, where, block, at)
+            if table == nil or claimed(block.id, at) or lands and checked(g, block, at, landed) then
+                continue
+            end
+            local held = aliases(g, block.dst[at])
+            if held ~= nil and stays(g, immediates, held) then
+                table.held = held
+                measure(g, where, names, table)
+                out[#out + 1] = table
+            end
+        end
+    end
+
+    return out
+end

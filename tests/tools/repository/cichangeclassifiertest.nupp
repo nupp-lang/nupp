@@ -749,7 +749,8 @@ function M.toolchainAndWorkflowChangesSelectEverything(): nil
         "scripts/toolchain",
         "scripts/toolchain.pins",
         ".github/workflows/compiler.yml",
-        "nupp.lua"
+        "nupp.lua",
+        "package.nupp"
     }) do
         selects(path, broadJobs())
     end
