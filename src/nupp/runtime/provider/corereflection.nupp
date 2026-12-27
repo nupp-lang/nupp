@@ -62,6 +62,32 @@ end
 --- type compares it (guestmeta).
 export const DECLARATION = "__nuppdecl"
 
+-- The type each record declaration made last, by the declaration's key. A save names a
+-- type by that key, and the code that declared it may be gone by the time the save is
+-- loaded, so nothing else need hold the type. The types of loaded chunks are not here,
+-- since every chunk's declarations have the same keys.
+local declaredTypes: {[string]: any} = {}
+
+--- Records that `owner` is the record type `shape` describes, which a snapshot saves
+--- its values by. `loaded` says a chunk declared it.
+export function declareShape(owner: any, shape: any, loaded: boolean): nil
+    shape.declaration = {key = shape.key}
+    snapshotShapes()[owner] = shape
+    rawset(owner, DECLARATION, shape.declaration)
+    if not loaded and shape.key ~= nil then
+        declaredTypes[shape.key as string] = owner
+    end
+end
+
+--- Whether the declaration that made the record type `owner` has since made another.
+--- What finds a type by name passes over such a type, which may or may not have been
+--- collected.
+export function superseded(owner: any, shape: any): boolean
+    local latest = shape.key ~= nil and declaredTypes[shape.key as string] or nil
+
+    return latest ~= nil and latest ~= owner
+end
+
 --- Whether two record types are of one declaration: the one type, or that type and a
 --- copy of it a snapshot restored, which code restored with it holds.
 export function sameDeclaration(one: any, other: any): boolean
@@ -77,7 +103,7 @@ end
 
 --- Has the copies of record types among `objects`, which a snapshot restored, share
 --- the declarations of this program's own types. A type this program hasn't declared,
---- or has declared twice, stays apart.
+--- or that two loaded chunks declared, stays apart.
 export function adoptDeclarations(objects: {[integer]: any}): nil
     local known: {[string]: any}? = nil
     for _, object in pairs(objects) do
@@ -86,8 +112,8 @@ export function adoptDeclarations(objects: {[integer]: any}): nil
             local byKey = known
             if byKey == nil then
                 byKey = {}
-                for _, shape in pairs(snapshotShapes()) do
-                    if shape.key ~= nil then
+                for owner, shape in pairs(snapshotShapes()) do
+                    if shape.key ~= nil and not superseded(owner, shape) then
                         byKey[shape.key as string] = byKey[shape.key as string] == nil and shape.declaration or false
                     end
                 end
