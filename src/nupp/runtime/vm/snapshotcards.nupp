@@ -16,10 +16,12 @@ const heap = require("nupp.runtime.vm.heap")
 
 const WORD_BYTES: uint64 = 8ULL
 
--- Cards in a chunk's table of them, eight to a word.
+-- Cards in a chunk's table of them, eight to a word: heap.SNAPSHOT_CARD_BYTES of them,
+-- each for `1 << heap.SNAPSHOT_CARD_SHIFT` bytes. The runtime's C takes a constant
+-- as it is written, so these are not computed.
 const CARDS_PER_WORD: uint64 = 8ULL
-const CARD_WORDS: uint64 = heap.SNAPSHOT_CARD_BYTES // CARDS_PER_WORD
-const CARD_SPAN: uint64 = 1ULL << heap.SNAPSHOT_CARD_SHIFT
+const CARD_WORDS: uint64 = 64ULL
+const CARD_SPAN: uint64 = 512ULL
 
 --- Whether the stores into `h` mark cards.
 export function on(h: heap.Heap*): boolean

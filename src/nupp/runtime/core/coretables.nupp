@@ -549,6 +549,8 @@ export function reserve(h: heap.Heap*, table: uint64, sequence: uint64, entries:
     end
     @unsafe do
         local object = native.pointer(table) as heap.Header*
+        -- Growing can change the order its entries are met in.
+        collector.written(h, object)
         -- A packed array holds no keyed entries; only its elements need room.
         if packedkind(table) ~= 0ULL then
             local status = packedreserve(object, packedof(object), sequence)
