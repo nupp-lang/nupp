@@ -60,6 +60,7 @@ export type Header = {
     path: string,
     moduleName: string?,
     declaredModuleName: string?,
+    exports: boolean?,
     moduleToken: any?,
 
     --- The local the file returns, which qualified declarations attach to. Part of the
@@ -452,6 +453,7 @@ export function new(rootDir: string, opts: table?): Inc
         if a.path ~= b.path
             or a.moduleName ~= b.moduleName
             or a.declaredModuleName ~= b.declaredModuleName
+            or a.exports ~= b.exports
             or (a.moduleToken and a.moduleToken.offset) ~= (b.moduleToken and b.moduleToken.offset)
             or a.moduleLocal ~= b.moduleLocal
             or #a.declarations ~= #b.declarations
@@ -660,6 +662,7 @@ export function new(rootDir: string, opts: table?): Inc
             return {
                 definition = index.moduleDefinitions[name] or false,
                 declared = index.declaredModules[name] == true,
+                value = index.valueModules[name] == true,
                 internal = index.internalModules[name] == true,
                 internalTree = index.internalTrees[name] == true,
             }
@@ -696,6 +699,7 @@ export function new(rootDir: string, opts: table?): Inc
 
     local indexView: any = {
         declaredModules = keyedIndexView("declared"),
+        valueModules = keyedIndexView("value"),
         moduleDefinitions = keyedIndexView("definition"),
         internalModules = keyedIndexView("internal"),
         internalTrees = keyedIndexView("internalTree"),

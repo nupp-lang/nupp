@@ -175,6 +175,11 @@ export function install(c: state.Checker): state.ExprHandlers
             -- legacy return-table module stays unreachable this way, so migration is
             -- explicit rather than reinterpreting some Lua table as a package tree.
             local declared = registry.declaredModules and registry.declaredModules[candidate] or false
+            -- An import names its package outright, so a path that goes on from one
+            -- also reaches the modules below it that only return a value.
+            if imported and not declared then
+                declared = registry.valueModules and registry.valueModules[candidate] or false
+            end
             if not declared and c.env.bundled then
                 local shipped = c.env.bundled[candidate]
                 declared = shipped ~= nil and shipped ~= false and shipped.declared == true
