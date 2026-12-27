@@ -667,15 +667,12 @@ conformance.case(
     "a comptime result may share and cycle",
     function(): nil
         local source = [[
-local record Node
-    next: Node?
+const ring: any = comptime do
+    local first, second = {}, {}
+    first.next, second.next = second, first
+    return first
 end
-local ring = comptime do
-    local node = Node(next = nil)
-    node.next = node
-    return node
-end
-return ring.next == ring
+return ring.next.next == ring
 ]]
         test.eq(conformance.run(source), true)
     end,

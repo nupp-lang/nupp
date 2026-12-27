@@ -112,6 +112,7 @@ conformance.case(
     function(): nil
         local counts = conformance.opcodes(NO_ESCAPE, true)
         test(counts["ADD.I64"] ~= nil, "the sum is typed")
+        conformance.present("src/nupp/runtime/core/cards.nupp")
         test(counts["BARRIER"] == nil, "no store here can need a barrier")
     end,
     COLLECTOR
