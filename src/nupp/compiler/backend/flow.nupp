@@ -1,4 +1,4 @@
-module nupp.compiler.backend.arm64.flow
+module nupp.compiler.backend.flow
 
 -- The blocks selection emits and how they enter one another: which a branch
 -- reaches, the loops that call nothing and what each block is entered with.

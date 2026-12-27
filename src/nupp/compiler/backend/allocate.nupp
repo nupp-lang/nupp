@@ -14,6 +14,10 @@ export record Target
     -- writes at its definition and reloads after such a call; without this,
     -- the value is spilled for its whole life.
     saveAcrossCalls: boolean?
+    -- Whether what spilling a value costs is weighed against how long it
+    -- would hold a register. With few registers, a value read twice at once
+    -- is worth one more than a value read three times over a whole function.
+    weighsLength: boolean?
     -- Where each argument of the convention goes (allocator IDs), to hint
     -- the values that a call takes, a function receives or a return gives.
     integerArguments: {integer}?
@@ -66,6 +70,9 @@ export record Allocation
     conservativeBlocks: integer
     conservativeValues: integer
 end
+
+-- What a weight is scaled by before its length divides it.
+const LENGTH_SCALE = 1 << 20
 
 local CALL, INDIRECT = ir.opcode("call"), ir.opcode("call_indirect")
 local ICONST, FCONST, ADDRESS = ir.opcode("iconst"), ir.opcode("fconst"), ir.opcode("stack_addr")
@@ -518,8 +525,20 @@ local function shared(
         uses[value] = uses[value] + 1
     end
 
+    local lengths: {integer} = zeros(#f.valueKinds)
+    if target.weighsLength == true then
+        for w = 1, #f.valueKinds do
+            local ranges = a.ranges[w] or none
+            for r = 1, #ranges, 3 do
+                lengths[w] = lengths[w] + ranges[r + 1] - ranges[r] + 1
+            end
+        end
+    end
+
     local function weight(w: integer): integer
-        return uses[w] + 1
+        local reads = uses[w] + 1
+
+        return lengths[w] == 0 and reads or reads * LENGTH_SCALE // lengths[w]
     end
 
     for _, v in ipairs(values) do

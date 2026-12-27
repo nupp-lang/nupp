@@ -29,7 +29,9 @@ export const win64PreservedFloats = {71, 72, 73, 74, 75, 76, 77, 78, 79, 80}
 export const win64FloatArguments = {65, 66, 67, 68}
 local integerArguments = {8, 7, 3, 2, 9, 10}
 export const floatArguments = {65, 66, 67, 68, 69, 70, 71, 72}
-export const integerRegisters = {8, 7, 9, 10, 4, 6}
+-- RCX and RDX come last of those a call clobbers: a shift by a register, a
+-- division and a wide multiply put them aside.
+export const integerRegisters = {8, 7, 9, 10, 2, 3, 4, 6}
 export const floatRegisters = {65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78}
 
 export function register(location: integer): integer
@@ -66,6 +68,8 @@ export function allocator(systemV: boolean): allocate.Target
         preservedC = c,
         scratchInt = SCRATCH + 1,
         scratchFloat = FLOAT_SCRATCH + 65,
+        saveAcrossCalls = true,
+        weighsLength = true,
         integerArguments = integerArguments,
         floatArguments = floatArguments
     )
