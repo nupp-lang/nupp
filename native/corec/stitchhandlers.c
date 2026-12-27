@@ -16,17 +16,27 @@
 #include "servicescope.h"
 #include "stitching.h"
 
-enum { DISPLACEMENT_OFFSET = 4, INSTRUCTION_BYTES = 16, OPCODES = 256 };
+enum {
+  DISPLACEMENT_OFFSET = 4,
+  INSTRUCTION_BYTES = 16,
+  OPCODES = 256,
+
+  /* What is counted besides each opcode. */
+  ENTRIES = OPCODES,
+  PASSED,
+  LEFT,
+  COUNTS
+};
 
 extern const nupp_handler nupp_dispatch[OPCODES];
 
-/* What this thread's program has done in stitched code: how often it left at
- * each opcode, how often it went in, and how many instructions it passed there.
- */
-static _Thread_local uint64_t counts[OPCODES + 2];
+/* What this thread's program has done in stitched code: how often it had the
+ * runtime do each opcode, how often it went in, how many instructions it passed
+ * there, and how often the interpreter went on from there. */
+static _Thread_local uint64_t counts[COUNTS];
 
 uint64_t nuppstitchcount (uint64_t which) {
-  return which < OPCODES + 2 ? counts[which] : 0;
+  return which < COUNTS ? counts[which] : 0;
 }
 
 /* Has `next` name the active frame, where it starts. */
@@ -99,13 +109,29 @@ static bool follows (const struct stitchedexit *before,
          after->pc == (const uint8_t *)before->pc + INSTRUCTION_BYTES;
 }
 
-/* Runs the stitched code at `code` from the instruction at `next`, and leaves
- * in `next` where it left. */
-static uint64_t enter (uint64_t code, void *ctx, struct stitchedexit *next) {
-  const uint8_t *from = next->pc;
-  void *frame = next->frame;
+/* Whether the instruction at `before`, which returned to `caller` if it
+ * returned, went on in the frame of the function it called, or in the one it
+ * returned to. A coroutine ends and yields in frames that are neither. */
+static bool calls (const struct stitchedexit *before, uint64_t caller,
+                   const struct stitchedexit *after) {
+  const frames_Frame *frame = after->frame;
 
-  /* Code goes on at the header of a loop its jump closes. */
+  if (stitching_returns(*(const uint8_t *)before->pc)) {
+    return (uint64_t)(uintptr_t)frame == caller;
+  }
+
+  return frame != before->frame &&
+         frame->previous == (uint64_t)(uintptr_t)before->frame;
+}
+
+/* The instruction where this thread's program went into the stitched code it is
+ * in, or went on there after the runtime did one. */
+static _Thread_local const uint8_t *entered;
+
+/* Notes going into code at `next`, a back edge as the header it goes to. */
+static void arrive (const struct stitchedexit *next) {
+  const uint8_t *from = next->pc;
+
   if (*from == CHUNKOPCODES_JMP || *from == CHUNKOPCODES_JMP_IF ||
       *from == CHUNKOPCODES_JMP_IF_NOT) {
     int64_t displacement = native_load32(from, DISPLACEMENT_OFFSET);
@@ -115,21 +141,134 @@ static uint64_t enter (uint64_t code, void *ctx, struct stitchedexit *next) {
     }
   }
 
-  uint64_t result = nuppstitchedenter((const void *)(uintptr_t)code,
-                                      next->frame, next->regs, ctx, next);
+  entered = from;
+}
 
-  counts[OPCODES]++;
+/* Counts the instructions passed up to `pc`, where the runtime takes over. */
+static void depart (const uint8_t *pc) {
+  counts[*pc]++;
 
-  if (next->pc) {
-    const uint8_t *left = next->pc;
-    counts[*left]++;
+  if (pc > entered) {
+    counts[PASSED] += (uint64_t)(pc - entered) / INSTRUCTION_BYTES;
+  }
+}
 
-    if (next->frame == frame && left > from) {
-      counts[OPCODES + 1] += (uint64_t)(left - from) / INSTRUCTION_BYTES;
-    }
+/* Where stitched code goes on that had an instruction done for it. */
+static _Thread_local struct stitchedmove moved;
+
+static const struct stitchedmove *go (const struct stitchedexit *next,
+                                      uint64_t code) {
+  moved.to = *next;
+
+  if (code == STITCHING_INTERPRET || !next->pc) {
+    moved.code = (uint64_t)(uintptr_t)nuppstitchedleave;
+    counts[LEFT]++;
+  }
+  else {
+    moved.code = code;
+    arrive(next);
   }
 
-  return result;
+  return &moved;
+}
+
+/* Does what `answer`, from one of stitching's functions, says for stitched code
+ * that is at `next`, until the program is where there is code again or the
+ * interpreter goes on. */
+static const struct stitchedmove *onward (uint64_t answer, void *ctx,
+                                          struct stitchedexit *next) {
+  servicescope_ServiceScope *scope =
+      native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+
+  while (answer == STITCHING_STARTED || answer == STITCHING_STEP) {
+    if (answer == STITCHING_STARTED) {
+      enterframe(ctx, next);
+    }
+    else {
+      const struct stitchedexit before = *next;
+      uint64_t caller = ((const frames_Frame *)before.frame)->previous;
+
+      step(ctx, next);
+
+      if (!next->pc ||
+          (!follows(&before, next) && !calls(&before, caller, next))) {
+        return go(next, STITCHING_INTERPRET);
+      }
+    }
+
+    answer =
+        checked(scope, stitching_resume(ctx, next->frame, next->pc, scope));
+  }
+
+  if (answer == STITCHING_FAILED) {
+    next->pc = NULL;
+  }
+
+  return go(next, answer);
+}
+
+/* The instruction at `pc` in `at`, with the frame's windows. */
+static struct stitchedexit within (void *at, void *pc) {
+  const frames_Frame *frame = at;
+
+  return (struct stitchedexit){pc, at, (void *)(uintptr_t)frame->values,
+                               (void *)(uintptr_t)frame->integers,
+                               (void *)(uintptr_t)frame->floats};
+}
+
+const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
+                                             const void *from) {
+  servicescope_ServiceScope *scope =
+      native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+  struct stitchedexit next = within(at, pc);
+
+  depart(from);
+
+  return onward(checked(scope, stitching_resume(ctx, at, pc, scope)), ctx,
+                &next);
+}
+
+const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
+  servicescope_ServiceScope *scope =
+      native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+  struct stitchedexit next = within(at, pc);
+
+  depart(pc);
+
+  uint64_t answer = checked(scope, stitching_within(ctx, at, pc, scope));
+
+  if (answer != STITCHING_STEP) {
+    return onward(answer, ctx, &next);
+  }
+
+  const struct stitchedexit before = next;
+  uint64_t caller = ((const frames_Frame *)at)->previous;
+
+  step(ctx, &next);
+
+  if (next.pc && follows(&before, &next) && stitching_current(ctx, at)) {
+    entered = next.pc;
+
+    return NULL;
+  }
+
+  if (!next.pc || !calls(&before, caller, &next)) {
+    return go(&next, STITCHING_INTERPRET);
+  }
+
+  answer = checked(scope, stitching_resume(ctx, next.frame, next.pc, scope));
+
+  return onward(answer, ctx, &next);
+}
+
+/* Runs the stitched code at `code` from the instruction at `next`, and leaves
+ * in `next` where it left. */
+static uint64_t enter (uint64_t code, void *ctx, struct stitchedexit *next) {
+  counts[ENTRIES]++;
+  arrive(next);
+
+  return nuppstitchedenter((const void *)(uintptr_t)code, next->frame,
+                           next->regs, ctx, next);
 }
 
 /* Does what `answer`, from one of stitching's functions for a site, says, and
@@ -165,10 +304,16 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
       }
     }
     else {
+      const struct stitchedexit before = *next;
       uint64_t result = enter(answer, ctx, next);
 
       if (!next->pc) {
         return result;
+      }
+
+      /* It left at once, for the interpreter to run this instruction. */
+      if (next->pc == before.pc && next->frame == before.frame) {
+        return 0;
       }
     }
 

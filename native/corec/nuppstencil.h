@@ -23,11 +23,41 @@
 #define NUPP_STENCIL_COLD NUPP_HANDLER __attribute__((noinline, cold)) uint64_t
 
 /* Where a stencil goes: the next instruction, its jump's target, or out of
-   stitched code to whatever frame is active. The last takes the program
-   counter and the integer and float windows in i0, i1 and i2. */
+   stitched code to the interpreter. The last takes the program counter and the
+   integer and float windows in i0, i1 and i2. */
 NUPP_HANDLER uint64_t NUPP_HOLE_NEXT(NUPP_STENCIL_PARAMS);
 NUPP_HANDLER uint64_t NUPP_HOLE_TARGET(NUPP_STENCIL_PARAMS);
 NUPP_HANDLER uint64_t NUPP_HOLE_EXIT(NUPP_STENCIL_PARAMS);
+
+/* What the runtime does for an instruction in place of a copy of its handler
+   (native/corec/stitchhandlers.c): null once the code can go on at the next
+   stencil, or else where nuppstitchedgo goes on. */
+#define NUPP_STENCIL_DOES(name, symbol)                                        \
+  extern const void *name(void *ctx, void *frame, void *pc) __asm__(symbol)
+
+NUPP_STENCIL_DOES(nuppstitchstep, "nupp.stitch.step");
+
+/* Where the code goes on once the stencil of `from` went to `pc` in another
+   frame. */
+extern const void *nuppstitchonward (void *ctx, void *frame, void *pc,
+                                     void *from) __asm__("nupp.stitch.onward");
+
+/* Goes on where `i0`, what one of those answered, says. */
+NUPP_HANDLER
+uint64_t nuppstitchedgo(NUPP_STENCIL_PARAMS) __asm__("nupp.stitch.go");
+
+/* The body of a stencil that has the runtime do its instruction. Its slots are
+   in the frame, and it leaves nothing in a register. */
+#define NUPP_STENCIL_HAVE(does)                                                \
+  i0 = (uint64_t)does(ctx, frame, (void *)NUPP_WORD64(NUPP_HOLE_PC));          \
+  __asm__ volatile("" : "=r"(i1), "=r"(i2), "=r"(i3));                         \
+  __asm__ volatile("" : NUPP_ANY_FLOAT(f0), NUPP_ANY_FLOAT(f1));               \
+                                                                               \
+  if (__builtin_expect(i0 != 0, 0)) {                                          \
+    NUPP_MUSTTAIL return nuppstitchedgo(NUPP_STENCIL_ARGS);                    \
+  }                                                                            \
+                                                                               \
+  NUPP_MUSTTAIL return NUPP_HOLE_NEXT(NUPP_STENCIL_ARGS)
 
 /* A hole is weak, so the compiler infers nothing from its address: not that it
    is nonzero, and not that two of them differ. */
@@ -90,7 +120,8 @@ typedef double __attribute__((may_alias)) nupp_slotfloat;
   (NUPP_SLOT_AT(nupp_slotword, hole, bytes) = (value))
 #define NUPP_SET_SLOT_FLOAT(hole, bytes, value)                                \
   (NUPP_SLOT_AT(nupp_slotfloat, hole, bytes) = (value))
-#define NUPP_CLOBBER_FLOAT(name) __asm__("" : "=x"(name))
+#define NUPP_ANY_FLOAT(name) "=x"(name)
+#define NUPP_CLOBBER_FLOAT(name) __asm__("" : NUPP_ANY_FLOAT(name))
 
 /* The doubles from here up are whole. */
 #define NUPP_WHOLE 4503599627370496.0
@@ -163,7 +194,8 @@ typedef struct nupp_window {
   NUPP_SLOT_STORE(uint64_t, "r", "x", hole, bytes, value)
 #define NUPP_SET_SLOT_FLOAT(hole, bytes, value)                                \
   NUPP_SLOT_STORE(double, "w", "d", hole, bytes, value)
-#define NUPP_CLOBBER_FLOAT(name) __asm__("" : "=w"(name))
+#define NUPP_ANY_FLOAT(name) "=w"(name)
+#define NUPP_CLOBBER_FLOAT(name) __asm__("" : NUPP_ANY_FLOAT(name))
 #else
 #error "stencils are built for x86-64 and arm64"
 #endif

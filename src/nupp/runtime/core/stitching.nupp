@@ -20,17 +20,14 @@ A back edge does the same.
 
 A typed call enters its function past the first instruction, so it is the call
 that has the function stitched, from the caller's frame, before it is made.
-Stitched code leaves at a typed call for `resume`, which makes the call and
-goes on in the function's code, and in the caller's when that returns.
-
-Stitched code also leaves at an instruction it has no stencil for. The interpreter
-runs that one, and the code goes on after it when its frame still is where it was.
-A return to a function with code goes on in that code too. After a call, a yield, or
-an error, the interpreter goes on from wherever the program is then.
-
-Stitched code leaves at a back edge, where the interpreter stops a cancelled
-program, charges a budget and runs finalizers (gueststep). It goes on at the
-loop's header at once when there is nothing of that to do.
+Stitched code calls the runtime at a typed call, a back edge, and an instruction it
+has no stencil for (nuppstitchstep in native/corec/stitchhandlers.c). `within`
+makes the typed call. It goes on at the loop's header when the interpreter has
+nothing to do at the back edge: stop a cancelled program, charge a budget or run
+finalizers (gueststep). Otherwise the interpreter's handler runs the one
+instruction. The code goes on after it, or in the code of the function called or
+returned to. After a yield or an error, or where there is no code, the interpreter
+goes on from wherever the program is then.
 
 The stitcher puts the code of many functions in the same pages, which stay
 mapped until the entry closes: a function's id is never reused and its
@@ -422,9 +419,12 @@ export function stop(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return answer
 end
 
--- Whether `opcode` is a typed function's return.
-local function typedReturn(opcode: uint64): boolean
-    return opcode == opcodes.TYPED_RET_I
+--- Whether `opcode` returns from its function.
+export function returns(opcode: uint64): boolean
+    return opcode == opcodes.RET
+        or opcode == opcodes.RET_N
+        or opcode == opcodes.RET_V
+        or opcode == opcodes.TYPED_RET_I
         or opcode == opcodes.TYPED_RET_F
         or opcode == opcodes.TYPED_RET_V
         or opcode == opcodes.TYPED_RET_X
@@ -443,7 +443,7 @@ export function site(ctx: voidptr, opcode: uint64): uint64
             return JUMP
         elseif opcode == opcodes.TYPED_CALLT then
             return CALL
-        elseif opcode == opcodes.RET or opcode == opcodes.RET_N or opcode == opcodes.RET_V or typedReturn(opcode) then
+        elseif returns(opcode) then
             return RETURN
         end
     end
@@ -499,6 +499,17 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return STARTED
 end
 
+--- Whether the code `frame` runs is still its function's, with no breakpoint
+--- anywhere: an instruction interpreted for it can have the runtime forget it.
+export function current(ctx: voidptr, frame: voidptr): boolean
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local state = stateOf(services, frame)
+
+    return state ~= 0ULL
+        and usable(native.load64(native.pointer(state), 0))
+        and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL
+end
+
 --- Where stitched code left for the interpreter at `pc` in `frame`, a call
 --- STARTED, or one instruction was interpreted: the address of the code to go on
 --- in, when that frame's function has some there, STEP when it has some but not
@@ -528,6 +539,30 @@ export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         at = native.pointer(header)
     end
     local code = codeAt(frame, at, held)
+    if code == INTERPRET then
+        return STEP
+    end
+
+    return code
+end
+
+--- What stitched code of `frame`'s function does at `pc`, an instruction it has no
+--- stencil for: STEP to interpret it, INTERPRET to leave there, the address of the
+--- code of the loop's header, or as `typedCall` answers.
+export function within(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    if not current(ctx, frame) then
+        return INTERPRET
+    end
+    if opcodeAt(pc) == opcodes.TYPED_CALLT then
+        return typedCall(ctx, frame, pc)
+    end
+    local header = headerFrom(frame, pc)
+    if header == 0ULL or busy(ctx) then
+        return STEP
+    end
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local held = native.load64(native.pointer(stateOf(services, frame)), 0)
+    local code = codeAt(frame, native.pointer(header), held)
     if code == INTERPRET then
         return STEP
     end
@@ -754,6 +789,9 @@ end
 -- its own functions reach. Nothing makes this call: no operation is 0 here.
 local function reached(ctx: voidptr): uint64
     local nowhere = native.pointer(0ULL)
+    if current(ctx, nowhere) or returns(0ULL) then
+        return within(ctx, nowhere, nowhere)
+    end
 
     return enter(
         ctx,

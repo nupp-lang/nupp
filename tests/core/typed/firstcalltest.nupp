@@ -189,9 +189,9 @@ return measure({1, 2, 3})
         33,
         2
     )
-    local after = service.traffic()
-    -- In at its first instruction and after each length.
-    assert((after.entries as integer) - (before.entries as integer) >= 3, "the code was left for good")
+    local length = bytecode.describe("Len").id as integer
+    local ran = (service.traffic().done[length] or 0) as integer - (before.done[length] or 0) as integer
+    assert(ran >= 2, "the code was left at the first length")
 end
 
 -- What the interpreter runs for stitched code may raise an error, yield, call back
@@ -267,6 +267,7 @@ function M.stitchedFunctionsShareTheirPages(): nil
 end
 
 function M.callsAndReturnsGoOnInStitchedCode(): nil
+    local before = service.traffic().entries as integer
     same(
         [[
 local function fib(n: integer): integer
@@ -274,6 +275,9 @@ local function fib(n: integer): integer
         return n
     end
     return fib(n - 1) + fib(n - 2)
+    -- Its 21,891 calls and returns stay in code.
+    local entries = service.traffic().entries as integer - before
+    assert(entries < 10000, ("the interpreter went into code %d times"):format(entries))
 end
 
 return fib(20)

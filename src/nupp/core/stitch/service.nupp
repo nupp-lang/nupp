@@ -268,35 +268,39 @@ export function stop(): nil
     calls.install(nil)
 end
 
---- What this thread's program has done in stitched code: how often it went in, how
---- many instructions it passed there, those a branch skipped too, and how often it
---- left for the interpreter at each opcode, by its number.
+--- What this thread's program has done in stitched code: how often it went in from
+--- the interpreter and how often that went on from there, how many instructions it
+--- passed there, those a branch skipped too, and how often the runtime did one for it
+--- or changed frames for one, by the number of its opcode.
 export type Traffic = {
     entries: integer,
+    exits: integer,
     instructions: integer,
-    exits: {[integer]: integer}
+    done: {[integer]: integer}
 }
 
--- What the bridge counts besides the exits at each of these many opcodes.
+-- What the bridge counts besides each of these many opcodes.
 const OPCODES: integer = 256
 
 const ENTRIES: integer = OPCODES
 const PASSED: integer = OPCODES + 1
+const LEFT: integer = OPCODES + 2
 
 --- How much this thread's program has used what was stitched.
 export function traffic(): Traffic
-    local exits: {[integer]: integer} = {}
+    local done: {[integer]: integer} = {}
     for opcode = 0, OPCODES - 1 do
-        local left = nupp_core_code(COUNT, 0, opcode) as integer
-        if left > 0 then
-            exits[opcode] = left
+        local times = nupp_core_code(COUNT, 0, opcode) as integer
+        if times > 0 then
+            done[opcode] = times
         end
     end
 
     return {
         entries = nupp_core_code(COUNT, 0, ENTRIES) as integer,
+        exits = nupp_core_code(COUNT, 0, LEFT) as integer,
         instructions = nupp_core_code(COUNT, 0, PASSED) as integer,
-        exits = exits
+        done = done
     }
 end
 

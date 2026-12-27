@@ -1,14 +1,13 @@
 --[[
 A function of the running program as the stitcher takes it (nupp.core.stitch):
 its 16-byte instructions, where the runtime has them. Typed instructions
-interleave with today's there, so one that is not typed is where stitched code
-leaves for the interpreter. Those that mean the same as a typed one are the
+interleave with today's there, and stitched code has the interpreter's handler run
+one that is not typed (`STEP`). Those that mean the same as a typed one are the
 exception (`TODAYS`), and so are forward jumps, `Jmp` as `JMP`; one that tests what
-a typed comparison left is stitched as the comparison that jumps. A jump back
-stays the interpreter's, since that is where it stops a cancelled program and
-runs finalizers. A typed call also leaves: the runtime makes it
-(nupp.runtime.core.stitching), since that is where the function it calls is
-stitched.
+a typed comparison left is stitched as the comparison that jumps. The runtime
+makes a jump back, since that is where it stops a cancelled program and runs
+finalizers, and a typed call, since that is where the function it calls is
+stitched (nupp.runtime.core.stitching).
 ]]
 module nupp.core.stitch.program
 
@@ -133,7 +132,7 @@ local function comparison(
     while index > 1 and not joins[index] do
         index -= 1
         local before = instructions[index]
-        if before.opcode == variants.LEAVE or before.opcode.flow ~= "next" then
+        if before.opcode.flow ~= "next" then
             return nil
         end
         for _, given in ipairs(before.opcode.fields) do
@@ -216,7 +215,7 @@ export function read(
         end
         instructions[
             index
-        ] = {opcode = opcode or variants.LEAVE, operands = operands, target = target, address = address}
+        ] = {opcode = opcode or variants.STEP, operands = operands, target = target, address = address}
         if number == JMP or number == JMP_IF or number == JMP_IF_NOT then
             joins[onward] = true
             if onward <= index then

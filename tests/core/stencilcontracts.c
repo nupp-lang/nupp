@@ -228,6 +228,23 @@ ABSENT(uint64_t, typedstorage_resultObject,
        (void *ctx, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(void, typedstorage_storeReference,
        (void *ctx, uint64_t object, uint64_t word, uint64_t value, void *scope))
+
+const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
+                                             const void *from) {
+  static struct stitchedmove move;
+
+  (void)ctx;
+  assert(from);
+  assert(at == frames[1]);
+  move = (struct stitchedmove){
+      {pc, at, windows[1], windows[1] + 1, windows[1] + 2},
+      (uint64_t)(uintptr_t)nuppstitchedleave};
+
+  return &move;
+}
+
+ABSENT(const struct stitchedmove *, nuppstitchstep,
+       (void *ctx, void *at, void *pc))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))
 ABSENT(uint64_t, step_foreignCall,
        (void *ctx, uint64_t descriptor, uint64_t pack, void *scope))

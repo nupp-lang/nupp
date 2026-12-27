@@ -10,7 +10,7 @@
 /* clang-format off */
 
 /* Every runtime function a stencil calls: its result, its C name, its Nupp
- * name, its parameters and its arguments. The last is the service scope for a
+ * name (`nupp.stitch` for one written in C), its parameters and its arguments. The last is the service scope for a
  * function the runtime's C declares with one. stitchtest holds the list to the
  * stencil tables. */
 #define STENCIL_CALLS(CALL) \
@@ -161,6 +161,12 @@
         CALL(void, typedstorage_storeReference, "nupp.runtime.core.typedstorage.storeReference", \
              (void *ctx, uint64_t object, uint64_t word, uint64_t value, void *scope), \
              (ctx, object, word, value, scope)) \
+        CALL(const struct stitchedmove *, nuppstitchstep, "nupp.stitch.step", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchonward, "nupp.stitch.onward", \
+             (void *ctx, void *at, void *pc, const void *from), \
+             (ctx, at, pc, from)) \
         CALL(uint64_t, step_boxedType, "nupp.runtime.typed.step.boxedType", \
              (uint64_t value), \
              (value)) \
@@ -191,12 +197,14 @@ STENCIL_CALLS(PASS)
 #define FROM_STENCIL(name) name
 #endif
 
-/* The offsets that leaving stitched code stores at. */
+/* The offsets that leaving stitched code stores at, and going on loads from. */
 _Static_assert(offsetof(struct stitchedexit, pc) == 0, "pc");
 _Static_assert(offsetof(struct stitchedexit, frame) == 8, "frame");
 _Static_assert(offsetof(struct stitchedexit, regs) == 16, "regs");
 _Static_assert(offsetof(struct stitchedexit, ints) == 24, "ints");
 _Static_assert(offsetof(struct stitchedexit, floats) == 32, "floats");
+_Static_assert(offsetof(struct stitchedmove, to) == 0, "to");
+_Static_assert(offsetof(struct stitchedmove, code) == 40, "code");
 
 /* Entering and leaving are written with the registers of the stencils'
  * convention (nupp.core.stencils.convention) and not in C, whose compilers do
@@ -210,7 +218,9 @@ _Static_assert(offsetof(struct stitchedexit, floats) == 32, "floats");
 #define ENTRY(name)                                                            \
   ".text\n\t.p2align 4\n\t.globl " LABEL(name) "\n" LABEL(name) ":\n\t"
 
-extern void nuppstitchedleave (void);
+/* Goes on where a `struct stitchedmove` says, which a stencil has in its first
+ * cache register. */
+extern void nuppstitchedgo (void);
 
 #if defined(__x86_64__)
 
@@ -298,6 +308,14 @@ __asm__(ENTRY(nuppstitchedleave) "movq 8(%rsp), %rax\n\t"
                                  "movq %rsi, 32(%rax)\n\t"
                                  "retq\n\t");
 
+__asm__(ENTRY(nuppstitchedgo) "movq 8(%r15), %r12\n\t"
+                              "movq 16(%r15), %r13\n\t"
+                              "movq 24(%r15), %rdi\n\t"
+                              "movq 32(%r15), %rsi\n\t"
+                              "movq 40(%r15), %rax\n\t"
+                              "movq (%r15), %r15\n\t"
+                              "jmpq *%rax\n\t");
+
 #elif defined(__aarch64__)
 
 __asm__(ENTRY(nuppstitchedenter) "stp x29, x30, [sp, #-176]!\n\t"
@@ -335,6 +353,12 @@ __asm__(ENTRY(nuppstitchedleave) "ldr x16, [sp, #160]\n\t"
                                  "stp x24, x25, [x16, #24]\n\t"
                                  "ret\n\t");
 
+__asm__(ENTRY(nuppstitchedgo) "ldp x20, x21, [x23, #8]\n\t"
+                              "ldp x24, x25, [x23, #24]\n\t"
+                              "ldr x16, [x23, #40]\n\t"
+                              "ldr x23, [x23]\n\t"
+                              "br x16\n\t");
+
 #else
 #error "stencils are built for x86-64 and arm64"
 #endif
@@ -348,6 +372,7 @@ uint64_t nuppstencilcall (const char *name, size_t bytes) {
 #define ADDRESS(result, name, symbol, parameters, arguments)                   \
   {symbol, (void (*)(void))FROM_STENCIL(name)},
       STENCIL_CALLS(ADDRESS){"NUPP_HOLE_EXIT", nuppstitchedleave},
+      {"nupp.stitch.go", nuppstitchedgo},
   };
 
   for (size_t at = 0; at < sizeof(calls) / sizeof(calls[0]); at++) {

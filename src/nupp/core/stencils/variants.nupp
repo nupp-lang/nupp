@@ -18,8 +18,9 @@ export const LIMIT: integer = 8
 --- The name of the variant every opcode has.
 export const GENERIC = "generic"
 
---- What the stitcher takes for an instruction that has no stencil: leaving for
---- the interpreter there. It is no opcode, but has a stencil as one does.
+--- What the stitcher takes for an instruction the interpreter is to go on from,
+--- one with a breakpoint for example. It is no opcode, but has a stencil as one
+--- does.
 export const LEAVE: any = {
     name = "LEAVE",
     constant = "LEAVE",
@@ -27,6 +28,19 @@ export const LEAVE: any = {
     fields = {},
     allocates = false,
     suspends = false,
+    role = "plain"
+}
+
+--- What the stitcher takes for an instruction that has no stencil: the
+--- interpreter's handler runs it, and the code goes on after it. It is no opcode
+--- either.
+export const STEP: any = {
+    name = "STEP",
+    constant = "STEP",
+    flow = "stop",
+    fields = {},
+    allocates = true,
+    suspends = true,
     role = "plain"
 }
 

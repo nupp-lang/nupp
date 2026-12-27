@@ -23,6 +23,12 @@ struct stitchedexit {
   void *floats;
 };
 
+/** Where stitched code goes on once the runtime did an instruction for it. */
+struct stitchedmove {
+  struct stitchedexit to;
+  uint64_t code; /**< The code to jump to, which may be the way out. */
+};
+
 /**
  * @brief Runs stitched code from one of its flushed entries.
  *
@@ -59,11 +65,41 @@ uint64_t nuppstencilcall (const char *name, size_t bytes);
 uint64_t nuppstitchhandler (uint64_t site);
 
 /**
+ * @brief Does an instruction stitched code has no stencil for: makes a typed
+ * call, takes a back edge, or runs the interpreter's own handler.
+ *
+ * @param ctx The context.
+ * @param at The active frame, which holds every slot.
+ * @param pc The instruction.
+ * @return Null when the code goes on at the instruction after it. Otherwise
+ * where it goes on, until this thread's next call: the code of another frame or
+ * place, or out to the interpreter.
+ */
+const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc);
+
+/**
+ * @brief Finds where stitched code goes on once an instruction of its own went
+ * to another frame.
+ *
+ * @param ctx The context.
+ * @param at The frame that is active now.
+ * @param pc The instruction it goes on at.
+ * @param from The instruction that went there.
+ * @return As `nuppstitchstep`, never null.
+ */
+const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
+                                             const void *from);
+
+/** @brief The way out of stitched code, which it jumps to. */
+extern void nuppstitchedleave (void);
+
+/**
  * @brief Counts what this thread's program did in stitched code.
  *
- * @param which An opcode for how often the code left at it, 256 for how often
- * the program went into code, and 257 for how many instructions it passed
- * there, those a branch skipped too.
+ * @param which An opcode for how often the code had the runtime do it, 256 for
+ * how often the program went into code, 257 for how many instructions it passed
+ * there, those a branch skipped too, and 258 for how often the interpreter went
+ * on from there.
  */
 uint64_t nuppstitchcount (uint64_t which);
 
