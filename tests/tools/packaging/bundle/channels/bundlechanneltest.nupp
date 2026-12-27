@@ -373,7 +373,7 @@ local function stressRuns(dir: any): any
         return
     end
     -- The launcher names the bundle. The bridge beside it takes the input
-    -- words that ask for a collection mode, as tests/core/guests/run.lua
+    -- words that ask for a collection mode, as tests/core/guests/run.nupp
     -- writes them, and its workers inherit them (native/corebridge/main.c).
     local launcher = assert(io.open(dir .. "/build/app", "rb"))
     local generation = assert(launcher:read("*a"):match("app%.core/(%x+)"))

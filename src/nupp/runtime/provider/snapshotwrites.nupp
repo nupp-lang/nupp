@@ -1,0 +1,98 @@
+--[[
+What changed between captures: the objects a program made or wrote, and those it
+freed, each by its snapshot identity (nupp.runtime.core.guestsnapshotwrites).
+
+Marking takes effect in the function that turned it on once that function makes a
+call, goes round a loop or returns, so turn it on from a function of its own. The
+first capture after it is a full one.
+]]
+local hostcalls = require("nupp.runtime.hostcalls")
+
+const OFF = 0
+const ON = 1
+const TAKE = 2
+const RESTORE = 3
+const FREED = 4
+const ACCEPT = 5
+
+const WORD_BYTES: integer = 8
+
+-- The word of `text` at byte `at`, its lowest byte first.
+local function word(text: string, at: integer): integer
+    local bits: integer = 0
+    for place = WORD_BYTES - 1, 0, -1 do
+        bits = bits << 8 | (text:byte(at + place) as integer)
+    end
+
+    return bits
+end
+
+--- Has every store mark the object it writes, or stops that. What was marked is
+--- forgotten when it stops.
+--- @raises string when this runtime has no stores that mark
+export function mark(on: boolean): nil
+    hostcalls.snapshotwrites(on and ON or OFF, nil)
+end
+
+--- The objects made or written since the last take, which the next one leaves out
+--- unless they are written again. The text is the caller's to keep; `objects` reads it.
+export function take(): string
+    return hostcalls.snapshotwrites(TAKE, nil) as string
+end
+
+--- Gives back what `take` answered to a capture that failed, for the next one.
+export function restore(written: string): nil
+    hostcalls.snapshotwrites(RESTORE, written)
+end
+
+--- Whether `written` leaves out changes made before marking was on, so that the
+--- capture has to be a full one.
+export function full(written: string): boolean
+    return word(written, 1) & 1 ~= 0
+end
+
+--- The objects freed since the last `accept`, which `objects` reads. The runtime
+--- keeps them until then.
+export function freed(): string
+    return hostcalls.snapshotwrites(FREED, nil) as string
+end
+
+--- Forgets the freed objects of `gone`, once the capture that took them is
+--- accepted. Those freed since stay.
+export function accept(gone: string): nil
+    hostcalls.snapshotwrites(ACCEPT, gone)
+end
+
+-- The words of `text` from byte `first` to byte `last`.
+local function words(text: string, first: integer, last: integer): {integer}
+    local out: {integer} = {}
+    for at = first, last, WORD_BYTES do
+        out[#out + 1] = word(text, at)
+    end
+
+    return out
+end
+
+-- The last byte of the objects of `written`, which `take` answered.
+local function objectsEnd(written: string): integer
+    return WORD_BYTES + (word(written, 1) >> 1) * 2 * WORD_BYTES
+end
+
+--- The objects of a text `take` or `freed` answered: each one's address, and the
+--- reuse count or serial that tells it from others at that address, in turn.
+export function objects(text: string): {integer}
+    if #text % (2 * WORD_BYTES) == 0 then
+        return words(text, 1, #text)
+    end
+
+    return words(text, WORD_BYTES + 1, objectsEnd(text))
+end
+
+--- What changed in the large buffers among the objects of `written`, which `take`
+--- answered: each range's buffer, as `objects` names it, then the offset of its first
+--- byte from 0 and how many there are. An object of a buffer that has 64 KiB or more
+--- and no range here holds the bytes it did. Any other object may have changed
+--- anywhere.
+export function ranges(written: string): {integer}
+    return words(written, objectsEnd(written) + 1, #written)
+end

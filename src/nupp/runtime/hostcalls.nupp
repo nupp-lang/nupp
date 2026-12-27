@@ -29,7 +29,9 @@ local record hostcalls
     snapshotthreadstate: function(value: thread): any
     snapshotnewthread: function(main: boolean?): thread
     snapshotrestorethread: function(value: any): thread
-    snapshotfillthread: function(value: thread, state: any): nil
+    -- `value` is a thread to fill with `state`, or, with no state, one to put back
+    -- in its chain or a restored state whose modules are then loaded.
+    snapshotfillthread: function(value: any, state: any): nil
     snapshotstepthread: function(value: thread, instructions: integer): {[integer]: any}
     -- Checkpoint tests' probe of the running coroutine's data stacks
     -- (`nupp.runtime.core.datasnapshot`'s `probe`): 0 pushes a value and
@@ -39,6 +41,10 @@ local record hostcalls
     -- 0 begins at a root with a configuration, 1 answers the object it
     -- stopped at, 2 frames it behind a schema section, 3 ends it.
     snapshotencode: function(op: integer, a: any, b: any, c: any): any
+    -- The objects changed between captures (`nupp.runtime.core.guestsnapshotwrites`):
+    -- 0 and 1 stop and start marking stores, 2 takes the objects written, 3 gives
+    -- back what a failed capture took, 4 answers those freed and 5 forgets them.
+    snapshotwrites: function(op: integer, text: string?): string?
     -- A counted table has the true marker and no numeric storage descriptor.
     snapshotinspectstorage: function(value: any): ({any} | true | nil)
     snapshotnewstorage: function(kind: integer, bytes: string): any

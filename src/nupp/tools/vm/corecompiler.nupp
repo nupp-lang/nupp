@@ -25,7 +25,7 @@ and, on the core, the runtime's kernels (`nupp.core.kernelcompiler`) -- is
 kept in the shared store under everything it was made from, the compiler
 running included, so what it emits follows from the sources and that compiler
 alone: a rebuild emits the bytes a cold build does
-(tests/core/guests/incremental.lua).
+(tests/core/guests/incremental.nupp).
 ]]
 const fs = require("nupp.compiler.fs")
 const process = require("nupp.compiler.process")

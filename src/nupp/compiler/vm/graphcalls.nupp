@@ -584,7 +584,7 @@ export function checkcontract(contract: any): nil
                 and call.args
                 and call.args.exprs[1]
                 and (call.args.exprs[1].inferredType == called or anySignatures[call] == called)
-                or callback and argument and argument.inferredType == called
+                or callback and argument and (argument.inferredType == called or anySignatures[call] == called)
                 or not protected and not callback and (call.calleeType == called or anySignatures[call] == called)
             )
             and (not call.scalarIntrinsic or not protected and not callback and scalarValueCall(call, called))
@@ -849,6 +849,7 @@ local coreLibrary: {[string]: boolean} = {
     ["hostcalls.snapshotstepthread"] = true,
     ["hostcalls.snapshotdatastack"] = true,
     ["hostcalls.snapshotencode"] = true,
+    ["hostcalls.snapshotwrites"] = true,
     ["hostcalls.workercancellation"] = true,
     ["hostcalls.instructionbudget"] = true,
     ["hostcalls.hotreplace"] = true,
@@ -2140,13 +2141,18 @@ end
 export function callbackInvokeContract(call: any, given: integer, spread: boolean?): any
     local argument = callbackArgument(call)
     assert(argument ~= nil, "call takes no callback")
+    local called = call.args.exprs[argument].inferredType
+    -- One the checker knows no type for is called as a call through `any` is.
+    if called ~= nil and called.tag == "any" then
+        called = anySignature(call, 1)
+    end
     local contract = {
         dynamic = true,
         callback = argument,
         given = given,
         spread = spread == true or nil,
         call = call,
-        callSignature = call.args.exprs[argument].inferredType,
+        callSignature = called,
         effects = invokeEffects(nil)
     }
     checkcontract(contract)

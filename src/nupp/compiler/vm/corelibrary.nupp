@@ -304,7 +304,8 @@ local subjectrows: {Subject} = {
             {name = "SNAPSHOT_FILL_THREAD", id = 251, call = "hostcalls.snapshotfillthread", min = 2, max = 2},
             {name = "SNAPSHOT_STEP_THREAD", id = 252, call = "hostcalls.snapshotstepthread", min = 2, max = 2},
             {name = "SNAPSHOT_DATA_STACK", id = 255, call = "hostcalls.snapshotdatastack", min = 2, max = 2},
-            {name = "SNAPSHOT_ENCODE", id = 259, call = "hostcalls.snapshotencode", min = 4, max = 4}
+            {name = "SNAPSHOT_ENCODE", id = 259, call = "hostcalls.snapshotencode", min = 4, max = 4},
+            {name = "SNAPSHOT_WRITES", id = 278, call = "hostcalls.snapshotwrites", min = 2, max = 2}
         }
     },
     {
@@ -826,15 +827,17 @@ local subjectrows: {Subject} = {
     },
     {
         -- string.byte, string.find and string.match leaving every result in
-        -- the scope's one result pack (`fills`). A file of their own:
-        -- librarycalls' top level is full.
+        -- the scope's one result pack (`fills`), and a substring compared where
+        -- it stands. A file of their own: librarycalls' top level is full.
         name = "stringfills",
         range = false,
         output = "stringfills",
         calls = {
             {name = "STRING_BYTE_FILL", id = 186, text = "NAME_BYTE", fills = "string.byte"},
             {name = "STRING_FIND_FILL", id = 187, text = "NAME_FIND", fills = "string.find"},
-            {name = "STRING_MATCH_FILL", id = 188, text = "NAME_MATCH", fills = "string.match"}
+            {name = "STRING_MATCH_FILL", id = 188, text = "NAME_MATCH", fills = "string.match"},
+            -- string.sub(s, i, j) == other, which makes no string.
+            {name = "STRING_SUB_EQUALS", id = 279, text = "NAME_SUB", min = 4, max = 4}
         }
     },
     {

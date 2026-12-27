@@ -65,10 +65,9 @@ export interface Window
 
     --- The same as an iterator, for `for deltaSeconds in win:frames() do`. The
     --- closure holds no state of its own, so an early `break` leaves nothing
-    --- abandoned, and once the window has closed it answers nil. It carries no
-    --- borrow of the window: Nupp cannot state one on a closure result of an
-    --- interface member.
-    @readonly frames: function(borrows self: Window): FrameSource
+    --- abandoned, and once the window has closed it answers nil. It borrows the
+    --- window.
+    @readonly frames: function(borrows self: Window): FrameSource borrows (self)
 end
 
 --- The provider's writable view of a window. The public `Window` is the

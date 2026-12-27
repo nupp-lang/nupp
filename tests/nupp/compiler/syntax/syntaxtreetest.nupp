@@ -290,7 +290,9 @@ export function theAccessorsReadBackEveryNamedChild(): nil
     end
     local missing: {string} = {}
     for _, item in ipairs(PRODUCTIONS) do
-        if not seen[item.kind] then
+        -- The parser reads a `module` line only to refuse it, so no source it accepts
+        -- has one.
+        if not seen[item.kind] and item.kind ~= "moduleStmt" then
             missing[#missing + 1] = item.kind
         end
     end

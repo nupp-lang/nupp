@@ -91,6 +91,25 @@ function M.whatIsMissingSaysWhy(): nil
     test.eq(at(report, "state.lost").missing, "left out")
 end
 
+-- A variable that nothing reads again says so, in an answer and in what a person reads.
+function M.anUnkeptValueSaysWhy(): nil
+    local report = read()
+    local shown = at(report, "gone")
+    test.contains(shown.note, "nothing reads it after this line")
+    test.contains(view.line(shown), "<unavailable: not kept")
+    test.eq(at(report, "state.password").note, nil)
+    local _, stopped = at(report, "gone.length")
+    test.contains(stopped, "gone was not kept")
+end
+
+function M.aBuiltInFunctionHasNoPlace(): nil
+    test.eq(view.called("error", ""), "error")
+    test.eq(view.called("<function>#5", ""), "(built-in)")
+    test.eq(view.called("<function>#5", "main.nupp"), "<function>#5", "the program's own keeps its key")
+    test.eq(view.place("", 0), nil)
+    test.eq(view.place("@main.nupp", 3), "main.nupp:3")
+end
+
 function M.aCollectionIsShownAPageAtATime(): nil
     local report = read()
     local page = {depth = 1, entries = 4, text = 64}

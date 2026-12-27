@@ -272,6 +272,7 @@ once, write each string once, keep a sequence of integers as the differences
 between them, and compress the whole. To see where the bytes of a save go, run
 [`nupp snapshot inspect FILE`](../../../reference/cli.md#snapshot), or call
 `nupp.snapshot.sizes`, which gives the bytes by root, by type and by field path.
+Two types of one name are listed with their modules, as `Actor (game.world)` is.
 A test keeps a save small by holding it to a number of bytes:
 
 ```nupp:fragment

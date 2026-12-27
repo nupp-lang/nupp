@@ -340,6 +340,50 @@ function M.importsAndFunctionsOutsideATypeAreFollowed(): nil
     end
 end
 
+-- A parameter written without a mode takes one from what the body passes it to, so a
+-- caller two calls away is checked against a mode that no signature spells.
+function M.aModeFoundInABodyReachesEveryCaller(): nil
+    local source = [[
+local function above(borrows v: uint32*, n: integer): integer
+    return push(v, n)
+end
+
+local function grow(v: uint32*?, n: integer): integer
+    return n + 1
+end
+
+export function push(v: uint32*?, n: integer): integer
+    return grow(v, n)
+end
+
+export function below(borrows v: uint32*): integer
+    return push(v, 1)
+end
+
+export function use(borrows v: uint32*): integer
+    return above(v, 2)
+end
+]]
+    local direct = replaced(source, "return grow(v, n)", "return grow(nil, n)")
+    local keeps = replaced(source, "return n + 1", "local held = {v} return n + #held")
+    for _, step in ipairs({
+        {"the callee keeps it", source, keeps},
+        {"the callee no longer keeps it", keeps, source},
+        {"it is passed on", direct, source},
+        {"it is no longer passed on", source, direct}
+    }) do
+        local what, from, to = step[1] as string, step[2] as string, step[3] as string
+        local inc = session({[MAIN] = from}, true)
+        inc.checkFile(MAIN)
+        inc.changeDocument(MAIN, to)
+        local again = said(inc.checkFile(MAIN))
+        testAssert.eq(again, said(session({[MAIN] = to}, false).checkFile(MAIN)), what)
+        if to == keeps then
+            assert(again:find("NUPP2603", 1, true) ~= nil, "a borrow handed to a function that keeps it is reported")
+        end
+    end
+end
+
 -- What one function declares to C is what another's `ffi.C` holds. Left out, a declarer
 -- would take the names with it, and a reader would keep one that is gone.
 function M.aCDeclarationReachesTheFunctionsThatReadIt(): nil
@@ -391,7 +435,7 @@ end
 -- A saved type is compared with a file no function's record covers.
 function M.aFunctionThatRegistersASavedTypeIsAlwaysWalked(): nil
     local source = [[
-local record Settings
+export record Settings
     level: integer
 end
 
@@ -413,6 +457,82 @@ end
     inc.changeDocument(MAIN, replaced(source, "value + 1", "value + 2"))
     inc.checkFile(MAIN)
     testAssert.eq(inc.bodies.counts[MAIN].body, 2, "the edited function and the one that registers")
+end
+
+-- What callers learn from the body of a function written outside its type: what it
+-- borrows and changes, whether it allocates, and what of the file it writes.
+function M.aMembersBodyReachesItsCallers(): nil
+    local source = [[
+local record Counter
+    total: integer
+    names: {string}
+end
+
+local held = {count = 0}
+
+function Counter.add(self, by: integer): integer
+    return self.total + by
+end
+
+function Counter.first(self, names: {string}): string
+    return names[1] or ""
+end
+
+function Counter.scaled(by: number): number
+    return by * 2
+end
+
+local function quiet(value: number): number
+    @noalloc do
+        return Counter.scaled(value)
+    end
+end
+
+local function reads(counter: Counter): integer
+    local before = counter.total
+    counter:add(1)
+
+    return before + counter.total
+end
+
+local function lists(counter: Counter, names: {string}): string
+    return counter:first(names)
+end
+
+local function apart(value: integer): number
+    return value + held.count
+end
+
+export function all(names: {string}): string
+    local counter = Counter(total = 1, names = {})
+
+    return lists(counter, names) .. tostring(quiet(1) + reads(counter) + apart(1))
+end
+]]
+    for _, edit in ipairs({
+        {"return self.total + by", "return self.total - by"},
+        {"return by * 2", "local made = {by}\n    return made[1] or 0"},
+        {"return self.total + by", "self.total = self.total + by\n    return self.total"},
+        {"return self.total + by", "held.count = held.count + by\n    return self.total"},
+        {"return self.total + by", "local add = function(): integer return by end\n    return self.total + add()"},
+        {"return self.total + by", "return self:first(self.names) == \"\" and by or self.total"},
+        {"return self.total + by", "error(\"never\")"},
+        {"return names[1] or \"\"", "self.names = names\n    return names[1] or \"\""},
+        {"return names[1] or \"\"", "names[1] = \"changed\"\n    return names[1] or \"\""},
+    }) do
+        local old, new = edit[1] as string, edit[2] as string
+        local inc = session({[MAIN] = source}, true)
+        testAssert.eq(said(inc.checkFile(MAIN)), "", "the project checks")
+        local changed = replaced(source, old, new)
+        -- There and back: neither check may keep what the other found.
+        for _, text in ipairs({changed, source}) do
+            inc.changeDocument(MAIN, text)
+            local again = inc.checkFile(MAIN)
+            local fresh = session({[MAIN] = text}, false).checkFile(MAIN)
+            testAssert.eq(said(again), said(fresh), "diagnostics around " .. new)
+            testAssert.eq(facts(again), facts(fresh), "facts around " .. new)
+        end
+    end
 end
 
 -- What one process keeps, the next one is offered as text.

@@ -153,8 +153,10 @@ local record Native is contracts.MutableWindow
         return self.pump:next(self, || -> self:drive())
     end
 
-    function frames(borrows self): types.FrameSource
-        return || -> self:nextFrame()
+    function frames(borrows self): types.FrameSource borrows (self)
+        return function(): number?
+            return self:nextFrame()
+        end
     end
 
     function shutdown(borrows self): nil

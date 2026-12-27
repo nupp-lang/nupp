@@ -86,7 +86,7 @@ export const LIMIT = 4
 
 local OUTSIDE = [==[
 export interface Shut
-    close: function(takes self): nil
+    close: function(self): nil
     both: function(self): nil
 end
 export record Door is Shut
@@ -96,7 +96,7 @@ function Door.constructor(self, name: string)
     self.name = name
 end
 --- Shuts it.
-function Door.close(takes self): nil
+function Door.close(self): nil
     print(self.name)
 end
 function Door.open(name: string): Door
@@ -287,13 +287,17 @@ function M.methodsOutsideTheBlockBelongToTheirType(): nil
         test.eq(result.definitions[1].kind, kind, name)
     end
     local shown = assert(search.find("Door.close", {show = true})).definitions[1]
-    test.eq(shown.source, "--- Shuts it.\nfunction Door.close(takes self): nil\n    print(self.name)\nend")
+    test.eq(shown.source, "--- Shuts it.\nfunction Door.close(self): nil\n    print(self.name)\nend")
     local result = assert(search.find("Door.close", {}))
     test.deepeq(result.incomplete, {})
     test.deepeq(listed(result.definitions[1]), {
         "interface shape.nupp:20 self:close()",
         "call shape.nupp:23 Door.open(\"front\"):close()",
     })
+    -- The type's name before a function's own is where it belongs, and no use.
+    for _, use in ipairs(assert(search.find("shape.Door", {})).definitions[1].uses) do
+        test.isnil(use.text:match("^function Door%.c"), use.text)
+    end
     local callers = assert(search.find("Door.open", {callers = true})).definitions[1].callers
     test.eq(callers[1].name, "shape.use")
     local members: {string} = {}
@@ -301,6 +305,32 @@ function M.methodsOutsideTheBlockBelongToTheirType(): nil
         members[#members + 1] = member.name
     end
     test.deepeq(members, {"name", "constructor", "close", "open"})
+    -- An interface lists every signature, and a default's body stands for its own.
+    members = {}
+    for _, member in ipairs(assert(search.find("shape.Shut", {outline = true})).definitions[1].members) do
+        members[
+            #members + 1
+        ] = member.name .. " " .. tostring(member.range.start.line) .. " " .. tostring(member.default)
+    end
+    test.deepeq(members, {"close 2 nil", "both 19 true"})
+end
+
+-- `function Other:close()` and `function File.open()` below their types.
+function M.bothFormsOutsideTheBlockAreShownAndOutlined(): nil
+    for name, source in pairs({
+        ["Other.close"] = "function Other:close()\n    self.n = 0\nend",
+        ["Other:close"] = "function Other:close()\n    self.n = 0\nend",
+        [
+            "File.open"
+        ] = "function File.open(name: string): File\n" .. "    return File(name = name, limits = {low = 1})\nend",
+    }) do
+        test.eq((only(name, {show = true})).source, source, name)
+    end
+    local lines: {string} = {}
+    for _, member in ipairs((only("shapes.Other", {outline = true})).members) do
+        lines[#lines + 1] = member.kind .. " " .. member.name
+    end
+    test.deepeq(lines, {"field n", "method close"})
 end
 
 function M.anInterfaceMethodListsWhatImplementsIt(): nil
@@ -486,6 +516,12 @@ function M.theLibraryIsSearchedWhenTheProjectHasNothing(): nil
     local format = only("string.format", {definitionsOnly = true})
     test.eq(format.name, "string.format")
     test.eq(format.file, "nupp:libraries.nupp")
+    -- What a library module keeps to itself is found only by its full name.
+    for _, options in ipairs({{definitionsOnly = true}, {definitionsOnly = true, dependencies = true}}) do
+        test.deepeq(find("nothing", options).definitions, {})
+    end
+    local private = only("nupp.runtime.provider.coreworkers.nothing", {definitionsOnly = true})
+    test.eq(private.file, "nupp:nupp/runtime/provider/coreworkers.nupp")
 end
 
 function M.usesAreKeptUntilAnEditReachesThem(): nil
@@ -545,7 +581,7 @@ function M.textGroupsUsesByHowTheyReachIt(): nil
         table.concat(parts),
         table.concat(
             {
-                "shapes.nupp:10    function close(self)",
+                "shapes.nupp:9    function close(self)",
                 "",
                 "pool.nupp:4    file:close()",
                 "",

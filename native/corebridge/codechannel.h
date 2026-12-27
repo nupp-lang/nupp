@@ -31,7 +31,8 @@ enum codeoperation {
   CODE_STORE64,
   CODE_CALL,
   CODE_HANDLER,
-  CODE_ADD
+  CODE_ADD,
+  CODE_COUNT
 };
 
 /* The compile requests a thread's running program has made and its compiler
@@ -279,6 +280,8 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
       return code ? nuppstencilcall(code, bytes) : 0;
     case CODE_HANDLER:
       return nuppstitchhandler(bytes);
+    case CODE_COUNT:
+      return nuppstitchcount(bytes);
 #endif
     default:
       return 0;

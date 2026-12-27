@@ -556,6 +556,7 @@ export function new(rootDir: string, opts: table?): Inc
             return {
                 definition = index.moduleDefinitions[name] or false,
                 declared = index.declaredModules[name] == true,
+                value = index.valueModules[name] == true,
                 internal = index.internalModules[name] == true,
                 internalTree = index.internalTrees[name] == true,
             }
@@ -592,6 +593,7 @@ export function new(rootDir: string, opts: table?): Inc
 
     local indexView: any = {
         declaredModules = keyedIndexView("declared"),
+        valueModules = keyedIndexView("value"),
         moduleDefinitions = keyedIndexView("definition"),
         internalModules = keyedIndexView("internal"),
         internalTrees = keyedIndexView("internalTree"),
@@ -1617,7 +1619,7 @@ export function new(rootDir: string, opts: table?): Inc
             for _, definition in ipairs(semantic.annotations or {}) do
                 env.annotations:define(definition)
             end
-            q:setInput("importedModule", name, semantic)
+            q:supplyInput("importedModule", name, semantic)
         end
     end
 

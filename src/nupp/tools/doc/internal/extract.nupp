@@ -2290,6 +2290,15 @@ local function publishedItems(stat: any, publisher: string, items: {any}): nil
     end
 end
 
+-- The contract a prelude file declares. The file is named here for its page, so only
+-- its path says which one it is: `prelude/x.nupp` as the compiler carries it, or
+-- `vm/prelude/x.nupp` in the compiler's own checkout.
+local function preludeContract(path: string?): string?
+    local file = "/" .. normalize(path or "")
+
+    return preludeContracts.modules[file] or preludeContracts.modules[file:match("/vm(/prelude/[^/]+)$") or ""]
+end
+
 export function extract(source: string, path: string?, name: string, opts: Options?): Module?, {LexError}, {Module}?
     opts = opts or {} as Options
     local parsed = parser.parse(source, path)
@@ -2357,8 +2366,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
         end
     end
     result.text = headerDoc(parsed.root, parsed.tokens) or ""
-    -- A prelude file is named here for its page, so its path says which contract it is.
-    local contractModule = preludeContracts.modules["/" .. (path or "")] or cst.declaredModule(parsed.root, name)
+    local contractModule = preludeContract(path) or cst.declaredModule(parsed.root, name)
     local namespaceContract = contractModule ~= nil
         and result.moduleLocal ~= nil
         and preludeContracts.records[contractModule] == result.moduleLocal
@@ -2656,7 +2664,9 @@ export function extract(source: string, path: string?, name: string, opts: Optio
 
     -- A private implementation can publish its existing declarations under a host
     -- table's public namespace without making its own module a public API.
-    local namespace = headerNamespace(parsed.root)
+    -- A prelude contract names a namespace above the declaration that holds it, even
+    -- above its first one.
+    local namespace = not namespaceContract and headerNamespace(parsed.root) or nil
     if namespace ~= nil and namespace ~= name then
         local projection = extract(source, path, namespace, {includePrivate = false})
         if projection then

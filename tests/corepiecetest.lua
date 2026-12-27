@@ -1,7 +1,4 @@
 local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("nupp.compiler.check")
-local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -10,6 +7,7 @@ local corelink = require("nupp.compiler.vm.corelink")
 local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordfactory = require("tests.helpers.recordfactory")
+local checkedProgram = require("tests.helpers.checkedprogram")
 local M = {}
 
 local ALPHA = [[
@@ -48,53 +46,6 @@ local function apply(f: function(integer): integer, value: integer): integer
 end
 export const result = beta.sixfold(apply(alpha.double, 1))
 ]]
-
--- A program of `sources` ({name, text}), each checked in one environment that
--- holds those before it, its last the entry.
-local function checkedProgram(sources, order, directory)
-    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    local declared = env.ensureProjectIndex(env).declaredModules
-    local modules = {}
-    for index, source in ipairs(sources) do
-        local file = source.name .. ".nupp"
-        local path = directory and directory .. "/" .. file or "=" .. file
-        local parsed = parser.parse(source.text, path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
-        local diagnostics, moduleType = checker.check(parsed, path, env, {
-            moduleName = source.name,
-            strict = false,
-            lints = {["unused-binding"] = "off"}
-        })
-        for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", diagnostic.message)
-        end
-        declared[source.name] = true
-        env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}
-        modules[
-            index
-        ] = {
-            name = source.name,
-            path = path,
-            chunkname = directory and "@" .. file,
-            parsed = parsed,
-            diagnostics = diagnostics
-        }
-    end
-
-    local described = modules
-    if order then
-        described = {}
-        for index, at in ipairs(order) do
-            described[index] = modules[at]
-        end
-    end
-
-    local entry = sources[#sources].name
-
-    -- Keep dependency indexes stable and the entry initializer last.
-
-    return program.describe(recordfactory.inputs(described, entry), entry)
-end
 
 local function sources(alpha)
     return {
@@ -672,10 +623,7 @@ end
 
 function M.unchangedPiecesRelinkAfterAnEarlyModuleGainsAFunction()
     local before = pieces()
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "export function zero(): integer return 0 end\n"
-    )
+    local edited = "export function zero(): integer return 0 end\n" .. ALPHA
     local after = pieces(edited)
     -- The new function precedes every function of the later modules, so each
     -- of their owners moves; their pieces do not change.
@@ -690,10 +638,7 @@ function M.aotProfilesFindTheSameDefinitionAfterOwnerNumbersMove()
     local text = "nupp-aot-profile/1\npieces.beta\tsixfold\npieces.main\tremoved\n"
     local names = guestaot.readProfile(text)
     local before = corelink.link(pieces(), "pieces.main", nil, true)
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "export function zero(): integer return 0 end\n"
-    )
+    local edited = "export function zero(): integer return 0 end\n" .. ALPHA
     local after = corelink.link(pieces(edited), "pieces.main", nil, true)
     local first, absent = guestaot.resolveProfile(names, corelink.profileOwners(before))
     local shifted, stillAbsent = guestaot.resolveProfile(names, corelink.profileOwners(after))
@@ -917,15 +862,17 @@ function M.typedPiecesCallEachOtherByDeclaredEntries()
         test.eq(entryCalled(beta, "Counter:double"), "vi>i")
         test.eq(entryCalled(beta, "Counter:first"), "")
         test.eq(entryCalled(beta, "Counter:count"), "")
-        local typedCalls = 0
+        local calls = {}
         for _, fn in ipairs(beta.functions) do
             for _, call in ipairs(fn.calls) do
-                if call.target >= #beta.owners and fn.instructions[call.pc + 1][1] == "CALLT" then
-                    typedCalls = typedCalls + 1
+                if call.target >= #beta.owners then
+                    local name = fn.instructions[call.pc + 1][1]
+                    calls[name] = (calls[name] or 0) + 1
                 end
             end
         end
-        test.eq(typedCalls, 1, "beta's typed calls of alpha")
+        test.eq(calls.CALLT, 1, "beta's calls of alpha's typed entries")
+        test.eq(calls.CALLIMPORT, 2, "beta's calls of alpha's functions with no entry it knows")
         -- What a module publishes beside its initializer's kind is only the entries its
         -- declarations don't give.
         local published = corepiece.initializerResult(alpha)
@@ -951,6 +898,112 @@ function M.linkingHoldsTypedCallsToTheirCalleesEntries()
                 corelink.link(withAlphaOf(built, changed), "pieces.main")
             end,
             "has typed entry 'vi>v', not the 'vi>i'"
+        )
+    end)
+end
+
+-- A generic each other module calls: `total` directly and through `again`, which
+-- exports it once more, and `Box.sum`, a method of a generic record.
+local GENERIC_SUMS = [[
+export function total<T is number>(items: {T}, start: T): T
+    local sum = start
+    for _, item in ipairs(items) do
+        sum = sum + item
+    end
+    return sum
+end
+export record Box<T is number>
+    items: {T}
+    function sum(self, start: T): T
+        local held = start
+        for _, item in ipairs(self.items) do
+            held = held + item
+        end
+        return held
+    end
+end
+]]
+
+local function genericSources(sums)
+    return {
+        {name = "pieces.sums", text = sums or GENERIC_SUMS},
+        {
+            name = "pieces.again",
+            text = "local sums = require(\"pieces.sums\")\nexport const total = sums.total\n"
+        },
+        {
+            name = "pieces.left",
+            text = "local sums = require(\"pieces.sums\")\n"
+            .. "export function run(): integer\n    local box = sums.Box(items = {4, 5})\n"
+            .. "    return sums.total({1, 2}, 0) + box:sum(1)\nend\n"
+        },
+        {
+            name = "pieces.main",
+            text = "local again = require(\"pieces.again\")\nlocal left = require(\"pieces.left\")\n"
+            .. "export const result = left.run() + again.total({3}, 1)\n"
+            .. "export const half = again.total({0.5}, 1.5)\n"
+        }
+    }
+end
+
+-- Two modules that ask for the same version of a generic get one, whichever way they
+-- name it, and the linked program is the one compiled whole.
+function M.piecesShareTheVersionsOfAGeneric()
+    withTyped(function()
+        local piececontracts = require("nupp.compiler.vm.piececontracts")
+        local built = corepiece.compile(checkedProgram(genericSources()))
+        for _, piece in ipairs(built) do
+            test.eq(piececontracts.check(piece), nil, piece.module.name)
+        end
+        local linked = corelink.link(built, "pieces.main")
+        same(
+            linked,
+            executable.fromChecked(
+                program.compile(checkedProgram(genericSources()), route.profile()),
+                8,
+                nil,
+                nil,
+                true
+            )
+        )
+        local made = {}
+        for _, fn in ipairs(linked.functions) do
+            if fn.version ~= nil then
+                made[fn.version] = (made[fn.version] or 0) + 1
+            end
+        end
+        test.eq(made["pieces.sums:total[T=int64]"], 1)
+        test.eq(made["pieces.sums:total[T=float64]"], 1)
+    end)
+end
+
+-- A piece names the version it was compiled against. When the generic's module changes
+-- so that it offers another, the link refuses the old piece.
+function M.linkingRefusesAVersionItsModuleNoLongerOffers()
+    withTyped(function()
+        local built = corepiece.compile(checkedProgram(genericSources()))
+        -- Making a closure leaves the generic with no versions.
+        local changed = corepiece.compile(
+            checkedProgram(
+                genericSources(
+                    (
+                        GENERIC_SUMS:gsub(
+                            "local sum = start",
+                            "local function first(): T\n        return start\n    end\n    local sum = first()",
+                            1
+                        )
+                    )
+                )
+            )
+        )
+        local mixed = copyPieces(built)
+        local _, place = pieceOf(built, "pieces.sums")
+        mixed[place] = pieceOf(changed, "pieces.sums")
+        refuses(
+            function()
+                corelink.link(mixed, "pieces.main")
+            end,
+            "offered another version of"
         )
     end)
 end
@@ -996,10 +1049,7 @@ function M.keptPiecesLinkAsTheyWereBuilt()
         before[index] = kept(piece)
     end
     same(corelink.link(before, "pieces.main"), whole())
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "export function zero(): integer return 0 end\n"
-    )
+    local edited = "export function zero(): integer return 0 end\n" .. ALPHA
     local after = pieces(edited)
     same(corelink.link(copyPieces(before, after[1]), "pieces.main"), whole(edited))
 end

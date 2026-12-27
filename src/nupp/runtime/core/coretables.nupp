@@ -46,6 +46,7 @@ const storage = require("nupp.runtime.core.storage")
 const strings = require("nupp.runtime.core.corestrings")
 const shared = require("nupp.runtime.core.sharedbacking")
 const pages = require("nupp.runtime.core.pagemappings")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 export const OK: uint64 = 0ULL
 export const BAD_KEY: uint64 = 1ULL
@@ -176,10 +177,10 @@ export function drain(h: heap.Heap*): nil
             elseif o.aux as uint64 == heap.KIND_THREAD then
                 local thread = native.pointer(address + heap.HEADER_BYTES) as heap.ThreadBody*
                 if thread.pages ~= 0ULL then
-                    heap.releaseChunks(thread.pages)
+                    datastacks.releaseChunks(thread.pages)
                     thread.pages = 0ULL
                 end
-                heap.releaseDataStacks(thread.datastacks)
+                datastacks.releaseDataStacks(thread.datastacks)
             end
             local _ = heap.wordsPop(h.released)
             heap.recycle(h, o)
@@ -554,6 +555,8 @@ export function reserve(h: heap.Heap*, table: uint64, sequence: uint64, entries:
     end
     @unsafe do
         local object = native.pointer(table) as heap.Header*
+        -- Growing can change the order its entries are met in.
+        collector.written(h, object)
         -- A packed array holds no keyed entries; only its elements need room.
         if packedkind(table) ~= 0ULL then
             local status = packedreserve(object, packedof(object), sequence)
@@ -641,6 +644,7 @@ export function createAt(h: heap.Heap*, address: uint64, form: uint64, sequence:
         local bytes = bytesAt() - heap.HEADER_BYTES
         native.store64(native.pointer(address), 0, 0ULL)
         o.kind = heap.KIND_TABLE
+        o.sizeClass = heap.CLASS_STACKED
         o.size = bytesAt()
         o.aux = 0ULL
         initializeTable(o, bytes)
@@ -949,6 +953,8 @@ export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): u
         local o = native.pointer(table) as heap.Header*
         local kind = packedkind(table)
         if kind ~= 0ULL and position(key) ~= 0ULL then
+            -- A packed element is no reference, so no barrier sees it.
+            collector.written(h, o)
             local status = packedset(h, o, kind, position(key), value)
             if status ~= 1ULL then
                 return status

@@ -21,6 +21,7 @@ const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
 const threads = require("nupp.runtime.core.threads")
 const datasnapshot = require("nupp.runtime.core.datasnapshot")
 const guestsnapshotencode = require("nupp.runtime.core.guestsnapshotencode")
+const guestsnapshotwrites = require("nupp.runtime.core.guestsnapshotwrites")
 const context = require("nupp.runtime.core.context")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
@@ -400,6 +401,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return getenv(ctx, a)
     elseif id == librarycalls.STRING_SUB then
         return gueststrings.sub(ctx, a, b, c)
+    elseif id == stringfills.STRING_SUB_EQUALS then
+        return gueststrings.subequals(ctx, a, b, c, d)
     elseif id == librarycalls.STRING_BYTE then
         return gueststrings.bytes(ctx, a, b, c, guestscope.RESULTS_ONE)
     elseif id == librarycalls.STRING_BYTE_ALL then
@@ -512,9 +515,16 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == snapshotlibrary.SNAPSHOT_RESTORE_THREAD then
         local thread = threads.newCheckpoint(ctx)
         threads.restoreCheckpoint(ctx, thread, a)
+        guestscope.hold(ctx, thread)
+        threads.publishModules(ctx, a)
+        guestscope.release(ctx)
         return thread
     elseif id == snapshotlibrary.SNAPSHOT_FILL_THREAD then
         if b == values.NIL then
+            if guestvalues.objkind(a) == heap.KIND_TABLE then
+                return threads.publishModules(ctx, a)
+            end
+
             return threads.activateCheckpoint(a)
         end
 
@@ -534,6 +544,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return answer
     elseif id == snapshotlibrary.SNAPSHOT_ENCODE then
         return guestsnapshotencode.call(ctx, a, b, c)
+    elseif id == snapshotlibrary.SNAPSHOT_WRITES then
+        return guestsnapshotwrites.call(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_INSPECT_STORAGE then
         return guestsnapshotstorage.inspect(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_STORAGE then

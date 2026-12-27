@@ -28,7 +28,9 @@ object of a field access, or an argument to a call that neither keeps nor
 returns that parameter nor puts it in something it builds. The store facts
 (nupp.compiler.storeeffects) say so. They leave strings out, so a string passed to
 a call is collected. An array, map, set or table is held to less: only its own
-function may use it, by index, length or loop (`moves`). A value no local binds stays when the operation that reads it
+function may use it, by index, length or loop (`moves`). A closure is held to its own
+function calling it, or a library function that calls it and keeps it nowhere
+(`called`). A value no local binds stays when the operation that reads it
 is one of these, or copies what it needs. A
 nested function that names it, an assignment to it, and every other use as a
 value fail closed, as do a construction not bound by `local` and a
@@ -43,6 +45,7 @@ save finds a policy by walking objects, and a frame's own words name no type
 
 const allocationsites = require("nupp.compiler.allocationsites")
 const cst = require("nupp.compiler.syntax.cst")
+const preludecontracts = require("nupp.compiler.preludecontracts")
 const storeeffects = require("nupp.compiler.storeeffects")
 const types = require("nupp.compiler.types")
 
@@ -232,6 +235,74 @@ local function moves(parents: {[any]: any}, value: any): string?
     return nil
 end
 
+-- The library functions that call the function they are given and keep it nowhere, by
+-- its place among their arguments. The lowering makes that call itself.
+const CALLERS: {[string]: integer} = {pcall = 1, xpcall = 1, ["table.sort"] = 2}
+
+-- The library function `call` names itself, or nil.
+local function libraryNamed(call: any): string?
+    local callee = call.obj
+    if call.resolvedGlobal ~= nil then
+        return call.resolvedGlobal
+    elseif call.kind ~= "call" or callee == nil or callee.kind ~= "dotIndex" or callee.name == nil then
+        return nil
+    end
+    local token = callee.obj.kind == "name" and callee.obj.token or nil
+
+    return token ~= nil and preludecontracts.runtimeBinding(token.definition) and token.text .. "." .. callee.name.text
+        or nil
+end
+
+-- Nil when the use `value` of a closure only calls it, or why the lowering would have
+-- to put it on the collected heap (nupp.compiler.vm.frameclosures).
+local function called(parents: {[any]: any}, value: any): string?
+    local parent = parents[value]
+    if parent.kind == "call" and parent.obj == value then
+        return nil
+    elseif parent.kind == "args" then
+        local call = parents[parent]
+        local library = libraryNamed(call)
+        local t = value.inferredType
+        -- A comparator that may be nil goes through the sort's own state.
+        if library ~= nil
+            and CALLERS[library] == positionIn(argumentsOf(call), value)
+            and (library ~= "table.sort" or t ~= nil and t.tag == "func")
+        then
+            return nil
+        end
+        return "it is a function passed to a call"
+    elseif parent.kind == "binop" or parent.kind == "unop" then
+        return "an operator compares or tests it"
+    elseif parent.cond == value then
+        return "it is tested"
+    end
+
+    return "it is used as a value"
+end
+
+const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
+
+-- Whether assignment `assign`, which reads `value`, gives it to a local declared before
+-- a loop around the assignment, where the loop's next pass can see it.
+local function outlivesPass(parents: {[any]: any}, assign: any, value: any): boolean
+    local target = (assign.targets or {})[positionIn(assign.exprs, value)]
+    local definition = target ~= nil and target.kind == "name" and target.token.definition or nil
+    local declared = definition ~= nil and definition.token or nil
+    if declared == nil or declared.offset == nil then
+        return false
+    end
+    local at = parents[assign]
+    while at ~= nil and not NESTED[at.kind] do
+        local first = LOOPS[at.kind] and cst.firstToken(at) or nil
+        if first and declared.offset < first.offset then
+            return true
+        end
+        at = parents[at]
+    end
+
+    return false
+end
+
 -- Nil when the use `value` keeps a value of `kind` in the body, or why it does
 -- not. `parents` holds the node around each node. A return is allowed when
 -- `returning` is set.
@@ -262,24 +333,29 @@ local function kept(queries: Queries, parents: {[any]: any}, value: any, kind: s
         return "it is returned"
     elseif use == "assignStmt" and positionIn(parent.targets, value) > 0 or use == "compoundAssign" then
         return "it is assigned again"
+    elseif use == "assignStmt" and outlivesPass(parents, parent, value) then
+        return "the loop's next pass can see it"
     end
 
     return "it is used as a value"
 end
 
--- The same, for a table also why the lowering would have to put it on the collected
--- heap.
+-- The same, for a table or a closure also why the lowering would have to put it on the
+-- collected heap.
 local function mention(queries: Queries, parents: {[any]: any}, value: any, kind: string, returning: boolean): string?
-    local why = kept(queries, parents, value, kind, returning)
-    if why ~= nil or not TABLES[kind] then
-        return why
-    end
     local use = value
     while parents[use].kind == "paren" do
         use = parents[use]
     end
+    if kind == "closure" and called(parents, use) == nil then
+        return nil
+    end
+    local why = kept(queries, parents, value, kind, returning)
+    if why ~= nil or not TABLES[kind] and kind ~= "closure" then
+        return why
+    end
 
-    return moves(parents, use)
+    return kind == "closure" and called(parents, use) or moves(parents, use)
 end
 
 --- Nil when every mention of `definition` in `body` keeps the value there,
@@ -461,12 +537,7 @@ end
 
 -- Why the kinds the lowering has no frame storage for go on the collected heap even
 -- when they stay in their body.
-const COLLECTED: {
-    [string]: string
-} = {
-    string = "a string built at run time is interned with the others",
-    closure = "a closure is made on the collected heap"
-}
+const COLLECTED: {[string]: string} = {string = "a string built at run time is interned with the others"}
 
 -- Nil when the value of `site` stays in its body, or why it does not.
 local function escaped(
@@ -501,7 +572,11 @@ local function leaves(
     site: allocationsites.Site,
     returning: boolean
 ): string?
-    return restores(site.node) or escaped(queries, found, site, returning) or COLLECTED[site.kind]
+    return restores(site.node)
+        or escaped(queries, found, site, returning)
+        or COLLECTED[site.kind]
+        or site.kind == "closure" and affine(site.node.inferredType) and "it owns what it captures"
+        or nil
 end
 
 -- What each kind of allocation is called in a sentence.

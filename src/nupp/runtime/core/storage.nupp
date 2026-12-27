@@ -46,6 +46,10 @@ export struct Storage
     pending: uint64
     closed: uint64
     error: uint64
+    -- Which pages changed since a capture, and whether C has been given an address in
+    -- the bytes (nupp.runtime.core.storagepages).
+    pages: uint64
+    exposed: uint64
 end
 
 export struct CopyStats
@@ -69,6 +73,8 @@ export function clear(borrows s: Storage*): nil
         s.pending = 0ULL
         s.closed = 0ULL
         s.error = 0ULL
+        s.pages = 0ULL
+        s.exposed = 0ULL
     end
 end
 

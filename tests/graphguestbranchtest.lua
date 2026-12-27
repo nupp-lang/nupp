@@ -402,7 +402,7 @@ function M.bindingConditionGuestRetainsScopeCapturesAndCleanup()
     file:close()
     local complete = accept(source, path, route.profile(), 8)
     assert(complete.catalog.cleanupOwners)
-    local owned = program.select(complete.catalog, "nupp.core.catalogbindingconditions", "guarded")
+    local owned = program.select(complete.catalog, "guest_branch_fixture", "guarded")
     test.eq(complete.catalog.cleanupOwners[owned.id], true)
 end
 

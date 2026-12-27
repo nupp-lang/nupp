@@ -20,6 +20,7 @@ check to the serial checker before a partial record is published.
 const arg2 = io.cli.args
 
 local envMod = require("nupp.compiler.project.env")
+local fingerprint = require("nupp.compiler.project.fingerprint")
 local fs = require("nupp.compiler.fs")
 local moduleTargets = require("nupp.compiler.standardsurface")
 local protocol = require("nupp.tools.build.parallelcheckprotocol")
@@ -560,9 +561,13 @@ export function run(input: any): (any?, string?)
             reason = tostring(reason),
         })
         report:at("resolve")
+        -- One process gives the same answers and can take several times as long, so a
+        -- run that ends up there says why. What a worker printed is for a trace.
         if tracing() then
             io.stderr:write("parallel cold check fell back: " .. tostring(reason) .. "\n")
         end
+        local why = tostring(reason):gsub("; worker said .*$", "]")
+        report:warn("continuing in one process, workers stopped: " .. why)
 
         return nil, tostring(reason)
     end
@@ -692,6 +697,16 @@ export function run(input: any): (any?, string?)
         end
         if answer.schema ~= 1 or answer.requestId ~= request.requestId then
             error("parallel check worker returned a mismatched response", 0)
+        end
+        -- A compiler started without its launcher reaches its workers through the
+        -- checkout's, which runs the compiler kept there. What that one finds would be
+        -- recorded as this one's.
+        if answer.compiler ~= fingerprint.runningCompiler() then
+            error(
+                "parallel check worker runs another compiler; start this one through bin/nupp, "
+                .. "or set NUPP_CORE_RUNTIME and NUPP_CORE_COMPILER to it",
+                0
+            )
         end
 
         return answer

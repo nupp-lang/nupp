@@ -35,7 +35,7 @@ local LIB = table.concat(
 )
 
 -- Where `double` is declared in LIB, as an LSP position.
-local LIB_LINE, LIB_CHARACTER = 4, 16
+local LIB_LINE, LIB_CHARACTER = 2, 16
 
 local MAIN = table.concat(
     {"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer + lib.point().x)", "",},
@@ -420,9 +420,9 @@ function M.aCancellationDuringAnInterfaceRecheckLeavesFreshAnswers(): nil
     local agent = connect("lines")
     agrees(dir, agent, "main.nupp", 1, 19, "warm")
     -- Asked last, so it alone is open and rechecked before the request runs.
-    agrees(dir, agent, "shapes.nupp", 2, 14, "warm")
+    agrees(dir, agent, "shapes.nupp", 0, 14, "warm")
     write(dir, "shapes.nupp", (SHAPES:gsub("    x: integer", "    z: integer")))
-    local at = {textDocument = textDocument(dir .. "/shapes.nupp"), position = {line = 2, character = 14}}
+    local at = {textDocument = textDocument(dir .. "/shapes.nupp"), position = {line = 0, character = 14}}
     local asked = false
     local id = agent.send("textDocument/references", at)
     server.onPump(function(_, answering)

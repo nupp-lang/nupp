@@ -69,9 +69,7 @@ assert(next(left, key) == nil)
 
 
 def fixture(cases):
-    header = '''module nupp.bench.setstorage.workloads
-
-local steps = assert(tonumber(os.getenv("NUPP_SET_BENCH_STEPS") or "0")) as integer
+    header = '''local steps = assert(tonumber(os.getenv("NUPP_SET_BENCH_STEPS") or "0")) as integer
 local name = assert(os.getenv("NUPP_SET_BENCH_CASE"))
 
 '''

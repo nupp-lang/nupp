@@ -254,6 +254,71 @@ print(value)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- The bundle of the program `dir` built, without the runtime beside it.
+local function bundleBytes(dir: any): string
+    local found: string? = nil
+    for _, path in ipairs(fs.listFiles(dir .. BUILT .. ".core")) do
+        if path:match("%.bundle$") then
+            assert(found == nil, "one build writes one bundle")
+            found = assert(readFile(path), "cannot read " .. path)
+        end
+    end
+
+    assert(found ~= nil, "the build writes a bundle under " .. dir)
+
+    return found as string
+end
+
+-- An ordinary build pays nothing for `nupp run --debug`: its bundle has no module of
+-- the debugger and names no variable, and debugging the same source first changes no
+-- byte of it. `debugrowstest` holds each function's code to the same bytes with and
+-- without the rows that name variables.
+function M.anOrdinaryBuildCarriesNothingOfTheDebugger(): nil
+    local dir = tempProject({
+        ["nupp.lua"] = MANIFEST:gsub("app%.main", "main"):gsub("resources = [^\n]*\n", ""),
+        [
+            "src/main.nupp"
+        ] = [[
+local record Entry
+    amount: integer
+end
+
+local function total(ledgerentries: {Entry}): integer
+    local runningbalance: integer = 0
+    for place = 1, #ledgerentries do
+        local currententry = ledgerentries[place]
+        runningbalance = runningbalance + currententry.amount
+    end
+
+    return runningbalance
+end
+
+print("the balance", total({Entry(amount = 40), Entry(amount = 2)}))
+]],
+    })
+
+    local function built(): string
+        loader("tests.helpers.scratchdir").remove(dir .. "/build")
+        local out, ok = run(dir, "'" .. NUPP .. "' build")
+        assert(ok, "the program builds: " .. out)
+
+        return bundleBytes(dir)
+    end
+
+    local before = built()
+    assert(before:find("the balance", 1, true), "what the bundle holds can be searched")
+    for _, name in ipairs({"ledgerentries", "runningbalance", "currententry"}) do
+        assert(not before:find(name, 1, true), "the bundle names the variable " .. name)
+    end
+    for _, name in ipairs({"nupp.tools.", "variablerows", "debugsections", "reportcalls"}) do
+        assert(not before:find(name, 1, true), "the bundle carries " .. name)
+    end
+    local out, ok = run(dir, "'" .. NUPP .. "' run --debug src/main.nupp")
+    assert(ok and out:find("the balance\t42", 1, true), "the program runs with --debug: " .. out)
+    assert(before == built(), "debugging a program changes nothing in its ordinary build")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 local SNAPSHOT_PATH = "src/nupp/internal/snapshotapp.nupp"
 local SNAPSHOT_PROGRAM = [[
 local snapshot = require("nupp.snapshot")
@@ -715,8 +780,20 @@ local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
 local clock = require("nupp.vm.clock")
 local identity = require("nupp.internal.identity")
+local world = require("nupp.internal.world")
+
+-- Made here, so the game's instance meets the types before anything loads their module.
+local held = world.create("held")
 
 local function player(name: string): string
+    held:visit()
+    -- The library's functions, and a coroutine one made, live across the capture.
+    local wrap: any, create: any = coroutine.wrap, coroutine.create
+    local running: any = wrap(function(): integer
+        coroutine.yield(1)
+        return 2
+    end)
+    assert(running() == 1)
     local mine = identity.Identity(name = name, made = "first")
     math.randomseed(7)
     local before = math.random(1000000)
@@ -725,6 +802,18 @@ local function player(name: string): string
         n = n + ((i % 5) as integer)
     end
     assert(n == 32000)
+    assert(running() == 2)
+    held:visit()
+    assert(held.visits == 2 and held.home.name == "held", "the game's record is the one it began with")
+    assert(wrap == coroutine.wrap and create == coroutine.create, "the game's functions are the library's")
+    local after: any = wrap(function(): integer
+        return 3
+    end)
+    assert(after() == 3)
+    local ok, made = coroutine.resume(create(function(): integer
+        return 4
+    end))
+    assert(ok and made == 4)
     return mine.made .. " " .. before .. " " .. math.random(1000000) .. " " .. math.random(1000000)
 end
 
@@ -800,10 +889,95 @@ export const policy = snapshot.policy<Identity, IdentityState>({
 ]]
     )
     identity:close()
+    local world = assert(io.open(dir .. "/src/nupp/internal/world.nupp", "wb"))
+    world:write(
+        [[
+export record Place
+    name: string
+end
+
+export record World
+    home: Place
+    visits: integer
+
+    function visit(exclusive self): nil
+        self.visits = self.visits + 1
+    end
+end
+
+export function create(name: string): World
+    return World(home = Place(name = name), visits = 0)
+end
+]]
+    )
+    world:close()
     local built, builtOk = run(dir, "'" .. NUPP .. "' build")
     assert(builtOk, "the restore mode binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "restore modes\n", output)
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
+function M.aGameStartsHoweverLateItsProgramLoadsTheVm(): nil
+    local dir = snapshotProject(
+        [[
+local scheduler = require("nupp.runtime.scheduler")
+local snapshot = require("nupp.snapshot")
+local clock = require("nupp.vm.clock")
+
+@nosuspend
+local function sink(_: string?, _: number?, _: number?, _: string?): nil
+end
+
+-- The runtime's functions reach the program's now, before `nupp.vm` loads.
+scheduler.reportWorker(sink)
+local vm = require("nupp.vm")
+
+local function player(): integer
+    local held: any, compile: any = sink, load
+    local n: integer = 0
+    for i = 1, 16000 do
+        n = n + ((i % 5) as integer)
+    end
+    held(nil, nil, nil, nil)
+    assert(compile == load, "the game's load is the library's")
+
+    return n + (compile("return 6")() as integer)
+end
+
+local function finish(borrows game: any): integer
+    for _ = 1, 4000 do
+        local status, payload = game:poll(game:generation())
+        if status == "done" then
+            return snapshot.loadData(payload as string) as integer
+        elseif status == nil then
+            clock.sleep(1)
+        else
+            assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
+            game:step(game:generation(), 0)
+        end
+    end
+    error("the player did not finish")
+end
+
+do
+    local game = vm.spawn(player)
+    game:step(game:generation(), 0)
+    local checkpoint = game:capture()
+    do
+        local fork = game:fork(checkpoint)
+        fork:step(fork:generation(), 0)
+        assert(finish(fork) == 32006)
+    end
+    assert(finish(game) == 32006)
+end
+print("started late")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the late binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "started late\n", output)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1132,9 +1306,9 @@ local clock = require("nupp.vm.clock")
 local net = require("io.net")
 local http = require("io.http")
 
--- A server that answers once the game's clock reaches 500, and the client that
--- asks it.
-local function exchange(): string
+-- A server that answers once the clock reaches `answered`, and the client that asks
+-- it.
+local function exchange(answered: number): string
     local scope = coroutine.scope()
     local port: integer = 0
     local server = scope:spawn(function(): nil
@@ -1145,7 +1319,7 @@ local function exchange(): string
         while not head:find("\r\n\r\n", 1, true) do
             head = head .. assert(connection:read(4096))
         end
-        coroutine.sleepuntil(500)
+        coroutine.sleepuntil(answered)
         -- In a restored game the connection is closed, and this writes nothing.
         local _ = connection:write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nanswer")
         connection:close()
@@ -1189,6 +1363,30 @@ local function journal(): string
     return "wrote " .. written
 end
 
+-- Opens and closes sockets, so that slices stop in every part of both.
+local function doors(): integer
+    local opened: integer = 0
+    for _ = 1, 100 do
+        local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
+        opened += 1
+        listener:close()
+    end
+
+    return opened
+end
+
+-- What the journal's file holds, or "" before the first write.
+local function part(number: integer): string
+    local file = io.open("part" .. number, "rb")
+    if file == nil then
+        return ""
+    end
+    local text = assert(file:read("*a"))
+    file:close()
+
+    return text
+end
+
 local function advance(borrows game: any, now: number): (string, any)
     game:step(game:generation(), now)
     for _ = 1, 4000 do
@@ -1201,19 +1399,29 @@ local function advance(borrows game: any, now: number): (string, any)
     error("the game did not finish its slice")
 end
 
-local function finish(borrows game: any, now: number): string
+-- How the game ends once its clock stands at `now`, and what with.
+local function outcome(borrows game: any, now: number): (string, string)
     for _ = 1, 5000 do
         local status, value = advance(game, now)
-        if status == "done" then
-            return value as string
+        if status ~= "active" then
+            return status, tostring(value)
         end
-        assert(status == "active", value)
     end
     error("the game did not finish")
 end
 
+local function finish(borrows game: any, now: number): string
+    local status, value = outcome(game, now)
+    assert(status == "done", value)
+
+    return value
+end
+
+-- The program does what its game will do first, which must not change what the game's
+-- first checkpoint names.
+assert(exchange(0) == "answer")
 do
-    local game = vm.spawn(exchange)
+    local game = vm.spawn(exchange, 500)
     local report: snapshot.DrainReport? = nil
     for _ = 1, 2000 do
         assert(advance(game, 0) == "active")
@@ -1223,17 +1431,38 @@ do
             break
         end
     end
+    -- A fork ends wherever its game was stopped: here as it sends the request, before
+    -- anything waits for the answer.
+    for _ = 1, 10 do
+        local early = snapshot.capture(game, {drain = 0, ontimeout = "capture"})
+        assert(early ~= nil)
+        do
+            local fork = game:fork(early)
+            local status, value = outcome(fork, 600)
+            assert(status == "failed" or value:find("^failed: "), value)
+        end
+        assert(advance(game, 0) == "active")
+    end
     -- The server waits for the game's clock, so the request can't finish.
     local image, pending = snapshot.capture(game, {drain = 0.2})
     assert(image == nil and pending ~= nil and not pending.captured)
     local text = tostring(pending)
     assert(text:find("HTTP GET, started at .+:%d+"), text)
-    local interrupted, left = snapshot.capture(game, {drain = 0.1, ontimeout = "capture"})
-    assert(interrupted ~= nil and left ~= nil and left.captured)
-    do
-        local fork = game:fork(interrupted)
-        local answer = finish(fork, 600)
-        assert(answer:find("^failed: .*interrupted by restore"), answer)
+    -- Each round stops the game somewhere else in its waits.
+    for round = 1, 12 do
+        local interrupted, left = snapshot.capture(game, {drain = 0.02, ontimeout = "capture"})
+        assert(interrupted ~= nil and left ~= nil and left.captured)
+        if round == 1 then
+            -- Longer than the 100 the fork's clock goes past the server's deadline,
+            -- which must not move with the host's.
+            clock.sleep(150)
+        end
+        do
+            local fork = game:fork(interrupted)
+            local answer = finish(fork, 600)
+            assert(answer:find("^failed: .*interrupted by restore"), answer)
+        end
+        assert(advance(game, 0) == "active")
     end
     -- The game itself goes on, and is answered.
     local answer = finish(game, 600)
@@ -1247,11 +1476,18 @@ do
         end
         local image, report = snapshot.capture(game, {drain = 5})
         assert(image ~= nil and report == nil, tostring(report))
-        local first = assert(io.open("part1", "rb")):read("*a")
-        local second = assert(io.open("part2", "rb")):read("*a")
-        assert(first == second, "a capture fell between two writes")
+        assert(part(1) == part(2), "a capture fell between two writes")
     end
     assert(finish(game, 0) == "wrote 400")
+end
+do
+    local game = vm.spawn(doors)
+    local slices = 0
+    while advance(game, 0) == "active" do
+        slices = slices + 1
+        assert(#game:capture() > 0)
+    end
+    assert(slices > 10, slices .. " slices")
 end
 print("drained")
 ]]

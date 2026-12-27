@@ -165,6 +165,9 @@ export type Ops = {
     --- The obligation a coroutine suspension would strand, if any.
     liveSuspensionObligation: function(): string?,
 
+    --- Reports a use of a function whose captured owner was moved, once per node.
+    refuseMovedCapture: function(entry: any, node: any): nil,
+
     --- Releases the lifetime counters held by a borrow or dependent owner.
     releaseBorrowLinks: function(entry: any),
 
@@ -1468,6 +1471,25 @@ export function install(c: state.Checker): Ops
         activeSourceHolders = activeSourceHolders + 1
     end
 
+    --- A local function checks its captured owners where it is used rather than
+    --- holding a lexical loan on them, so a use after the move is refused here.
+    function own.refuseMovedCapture(entry, node)
+        local facts = own.capabilityFacts(entry, nil, false)
+        if not facts or not facts.capturedBorrowRoots or node.ownershipUseReported then
+            return
+        end
+        for _, root in ipairs(facts.roots or {}) do
+            if root.moved then
+                local related = root.movedAt and c.related(root.movedAt, "captured owner was moved here") or nil
+                c.diag("NUPP2602", node, "a local function cannot read a captured owner after it was moved", nil, {
+                    related = related and {related} or nil
+                })
+                node.ownershipUseReported = true
+                return
+            end
+        end
+    end
+
     --- Releases every lifetime link carried by a borrow or dependent owner. An
     --- exclusive link is counted separately so a shared operation can distinguish a
     --- live writer from another shared reader without weakening ordinary borrow
@@ -1708,8 +1730,12 @@ export function install(c: state.Checker): Ops
                 aggregate = rawType(own.resourceBehind(aggregate))
             end
             local declared = aggregate and aggregate.tag == "nominal" and aggregate.byname[field] or nil
+            local lent = container and container.lentFields or nil
+            if lent and not (lent.fields[field] and (container.functionDepth or 0) == c.functionDepth) then
+                lent = nil
+            end
             if not container
-                or own.ownershipKind(container.t) ~= "affine"
+                or own.ownershipKind(container.t) ~= "affine" and not lent
                 or own.ownershipKind(declared) ~= "affine"
             then
                 c.diag("NUPP2602", expr, "only a declared affine field of a named owning record can move")
@@ -1762,7 +1788,18 @@ export function install(c: state.Checker): Ops
             container.movedFields[field] = true
             container.movedFieldTypes = container.movedFieldTypes or {}
             container.movedFieldTypes[field] = t
-            if container.automaticOwner then
+            if lent then
+                -- The record goes on without the field, which holds nil from here even
+                -- where the body raises before it refills it.
+                local taking = lent.body
+                if not lent.recorded then
+                    lent.recorded = true
+                    taking.lentParameters = taking.lentParameters or {}
+                    taking.lentParameters[#taking.lentParameters + 1] = lent.owner
+                end
+                expr.fieldTake = true
+                expr.automaticOwnerMove = {owner = lent.owner, field = field, clearField = true}
+            elseif container.automaticOwner then
                 expr.automaticOwnerMove = {owner = container.automaticOwner, field = field, clearField = wholeCleanup}
                 container.automaticOwner.movedFields = container.automaticOwner.movedFields or {}
                 container.automaticOwner.movedFields[field] = true

@@ -32,11 +32,14 @@ const datasnapshot = require("nupp.runtime.core.datasnapshot")
 const loader = require("nupp.runtime.core.guestloader")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarytexts = require("nupp.runtime.core.librarytexts")
+const loadlibrary = require("nupp.runtime.core.loadlibrary")
+const modules = require("nupp.runtime.core.modules")
 const guestlanding = require("nupp.runtime.core.guestlanding")
 const guestreplay = require("nupp.runtime.core.guestreplay")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const strings = require("nupp.runtime.core.corestrings")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- The body: heap.ThreadBody's words first, then the control only this
 -- module reads.
@@ -152,7 +155,7 @@ end
 -- Gives back the stacks of `t`, a thread done with them.
 local function release(ctx: voidptr, t: voidptr): nil
     native.store64(t, native.fieldOffset<Thread>("segment"), 0ULL)
-    heap.releaseDataStacks(native.load64(t, native.fieldOffset<Thread>("datastacks")))
+    datastacks.releaseDataStacks(native.load64(t, native.fieldOffset<Thread>("datastacks")))
     local pages = native.load64(t, native.fieldOffset<Thread>("pages"))
     if pages ~= 0ULL then
         native.store64(t, native.fieldOffset<Thread>("pages"), 0ULL)
@@ -881,13 +884,55 @@ local function libraryAt(code: uint64, resume: uint64, slot: uint64, count: uint
         and native.word(native.load32(prev, 4)) == call
 end
 
--- A frame a checkpoint rebuilds above its caller: an ordinary call's, or a
--- pcall's, which the scheduler wraps each task body and drive in.
+-- Whether a frame resumes at `resume` after a call of a chunk's entry, which
+-- answers a new instance each time. Any other module frame's caller is a
+-- `require`, whose module the program loads once.
+local function startsInstance(code: uint64, resume: uint64, slot: uint64, count: uint64): boolean
+    return libraryAt(code, resume, slot, count, loadlibrary.MODULE_START)
+end
+
+-- Whether a frame resumes at `resume` after what runs module chunk `target` and
+-- lands its value in `slot`.
+local function startsModule(
+    ctx: voidptr,
+    code: uint64,
+    resume: uint64,
+    slot: uint64,
+    count: uint64,
+    target: uint64
+): boolean
+    if resume == 0ULL or resume >= count then
+        return false
+    elseif startsInstance(code, resume, slot, count) then
+        return loader.entry(ctx, target)
+    elseif libraryAt(code, resume, slot, count, librarycalls.MODULE_REQUIRE) then
+        return true
+    end
+    local prev = native.pointer(code + (resume - 1ULL) * INSTRUCTION)
+
+    return native.word(native.load8(prev, 0)) == opcodes.REQUIRE
+        and native.word(native.load8(prev, 1)) == slot
+        and native.word(native.load32(prev, 4)) == target
+end
+
+-- A frame a checkpoint rebuilds above its caller: an ordinary call's, a
+-- module's in its first run, or a pcall's, which the scheduler wraps each task
+-- body and drive in.
 local function resumableResult(kind: uint64): boolean
     return kind == frames.CALLER_DESTINATION
         or kind == frames.PROTECTED_DESTINATION
         or kind == frames.PROTECTED_PACK_DESTINATION
         or kind == frames.TYPED_DESTINATION
+        or kind == frames.MODULE_DESTINATION
+        or kind == frames.PACK_DESTINATION
+end
+
+-- Whether the call at `site` hands its caller every result as one pack, as the
+-- argument `f()` of `assert(f())` does: it names no count of its own.
+local function takesPack(site: voidptr): boolean
+    local op = native.word(native.load8(site, 0))
+
+    return (op == opcodes.CALL_K or op == opcodes.CALL_V) and native.load8(site, 4) == 0
 end
 
 -- Whether the instruction before `resume` yields into `slot`: the library
@@ -1241,7 +1286,10 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             putWord(h, image, SAVED_ID, loader.savedId(c, id))
             saveIdentity(ctx, h, image, id)
             putWord(h, image, SAVED_PC, native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")))
-            put(h, image, SAVED_CLOSURE, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
+            -- One in an older frame's storage is among the references into the data
+            -- stacks.
+            local running = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+            put(h, image, SAVED_CLOSURE, native.chooseWord(datasnapshot.inside(state, running), values.NIL, running))
             putWord(h, image, SAVED_RESULT_SLOT, native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")))
             putWord(h, image, SAVED_RESULT_COUNT, native.load64(frame, native.fieldOffset<frames.Frame>("resultCount")))
             putWord(h, image, SAVED_RESULT_KIND, native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")))
@@ -1262,9 +1310,25 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             end
             saveWords(h, image, SAVED_VALUE_COUNT + 1ULL + count, frame)
             activeFrame = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+            if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.MODULE_DESTINATION then
+                -- What a module published before its first run ended, past the
+                -- registers: a `require` in a cycle finds it.
+                local caller = native.pointer(activeFrame)
+                local published = modules.cached(ctx, id)
+                if published ~= 0ULL
+                    and not startsInstance(
+                        native.load64(caller, native.fieldOffset<frames.Frame>("code")),
+                        native.load64(caller, native.fieldOffset<frames.Frame>("resumePC")),
+                        native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")),
+                        native.load64(caller, native.fieldOffset<frames.Frame>("instructionCount"))
+                    )
+                then
+                    put(h, image, SAVED_VALUE_COUNT + 1ULL + count + registerWords(frame), published)
+                end
+            end
             index = index - 1ULL
         end
-        datasnapshot.describe(h, state, top, depth, pack, SAVED_STACKS)
+        datasnapshot.describe(h, state, top, depth, pack, SAVED_STACKS, c)
         tables.drain(h)
         guestscope.release(ctx)
 
@@ -1320,7 +1384,35 @@ local function checkpointInfo(c: voidptr, id: uint64): uint64
     return native.address(info)
 end
 
-local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yielding: uint64, body: uint64): nil
+-- Whether function `id`, whose code is `info`'s, is a version stopped at `pc` in its
+-- call of what replaced its generic: from its second instruction to its first return.
+-- Only there does a frame of it hold another closure, whose captures it doesn't read.
+local function callsReplacement(c: voidptr, info: voidptr, id: uint64, pc: uint64): boolean
+    if pc == 0ULL or not catalog.isVersion(c, id) then
+        return false
+    end
+    local code = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
+    local count = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+    local at: uint64 = 1ULL
+    while at < pc and at < count do
+        local op = native.word(native.load8(native.pointer(code + at * INSTRUCTION), 0))
+        if op >= opcodes.TYPED_RET_I and op <= opcodes.TYPED_RET_N then
+            return false
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
+local function verifyCheckpoint(
+    ctx: voidptr,
+    c: voidptr,
+    pack: uint64,
+    depth: uint64,
+    yielding: uint64,
+    body: uint64
+): nil
     local parent = native.pointer(0ULL)
     local parentResume: uint64 = 0ULL
     local checkpointStatus = wordAt(pack, SAVED_STATUS)
@@ -1336,9 +1428,17 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         local closure = valueAt(image, SAVED_CLOSURE)
         local slot = wordAt(image, SAVED_RESULT_SLOT)
         local wanted = wordAt(image, SAVED_RESULT_COUNT)
+        local kind = wordAt(image, SAVED_RESULT_KIND)
         local info = native.pointer(checkpointInfo(c, id))
         local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
-        if target(closure) ~= id + 1ULL
+        local callee = kind == frames.MODULE_DESTINATION and closure == values.NIL and modules.initializer(c, id)
+        local held = target(closure)
+        -- `runsClosures` checks one in a frame's storage, once that is rebuilt. A
+        -- module's first run has none.
+        if closure ~= values.NIL
+            and held ~= id + 1ULL
+            and not catalog.versionOf(c, id, held)
+            and not callsReplacement(c, info, id, pc)
             or not savedIdentity(c, image, id)
             or (index == 1ULL and closure ~= body)
             or (pc == 0ULL and (index ~= depth or not paused))
@@ -1366,12 +1466,25 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             end
             register = register + 1ULL
         end
-        local kind = wordAt(image, SAVED_RESULT_KIND)
         if index == 1ULL then
             if slot ~= 0ULL or wanted ~= 1ULL or kind ~= frames.THREAD_DESTINATION then
                 error("snapshot: invalid coroutine root result")
             end
-        elseif kind ~= frames.CALLER_DESTINATION and kind ~= frames.TYPED_DESTINATION then
+        elseif kind == frames.MODULE_DESTINATION then
+            local code = native.load64(parent, native.fieldOffset<frames.FunctionInfo>("code"))
+            local instructions = native.load64(parent, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+            if not callee or wanted ~= 1ULL or not startsModule(ctx, code, parentResume, slot, instructions, id) then
+                error("snapshot: coroutine return destination changed")
+            end
+            if startsInstance(code, parentResume, slot, instructions) then
+                if valueAt(image, first + registers) ~= values.NIL then
+                    error("snapshot: invalid coroutine module")
+                end
+            elseif modules.cached(ctx, id) ~= 0ULL then
+                -- Two of one module's values would be in use at once.
+                texts.moduleLoaded(ctx, modules.nameOf(ctx, id))
+            end
+        elseif kind == frames.PROTECTED_DESTINATION or kind == frames.PROTECTED_PACK_DESTINATION then
             -- A pcall: the parent waits after its PCall, whose admitted
             -- instruction names the base; the results land past its status.
             local site = native.pointer(
@@ -1381,8 +1494,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
                 ) + (parentResume - 1ULL) * INSTRUCTION
             )
             local requested = native.word(native.load8(site, 4))
-            if not resumableResult(kind)
-                or native.word(native.load8(site, 0)) ~= opcodes.P_CALL
+            if native.word(native.load8(site, 0)) ~= opcodes.P_CALL
                 or native.word(native.load8(site, 2)) + 1ULL ~= slot
                 or (kind == frames.PROTECTED_PACK_DESTINATION) ~= (requested == 0ULL)
                 or wanted ~= native.chooseWord(requested == 0ULL, 1ULL, requested)
@@ -1405,6 +1517,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             -- result landing in the window's last slot. No callsite records it.
             if slot + 1ULL ~= native.load64(parent, native.fieldOffset<frames.FunctionInfo>("valueCount"))
                 or wanted ~= 1ULL
+                or kind == frames.PACK_DESTINATION
             then
                 error("snapshot: coroutine return destination changed")
             end
@@ -1416,22 +1529,20 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             end
             local site = native.pointer(contract)
             local expected = native.load64(site, native.fieldOffset<catalog.Callsite>("target"))
-            local typedCall = native.word(
-                native.load8(
-                    native.pointer(
-                        native.load64(
-                            parent,
-                            native.fieldOffset<frames.FunctionInfo>("code")
-                        ) + (parentResume - 1ULL) * INSTRUCTION
-                    ),
-                    0
-                )
-            ) == opcodes.TYPED_CALLT
-            if (expected ~= 0xffffffffULL and expected ~= id)
+            local called = native.pointer(
+                native.load64(
+                    parent,
+                    native.fieldOffset<frames.FunctionInfo>("code")
+                ) + (parentResume - 1ULL) * INSTRUCTION
+            )
+            local typedCall = native.word(native.load8(called, 0)) == opcodes.TYPED_CALLT
+            if not resumableResult(kind)
+                or (expected ~= 0xffffffffULL and expected ~= id)
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("resumePC")) ~= parentResume
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("resultSlot")) ~= slot
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) ~= wanted
                 or (kind == frames.TYPED_DESTINATION) ~= typedCall
+                or (kind == frames.PACK_DESTINATION) ~= takesPack(called)
             then
                 error("snapshot: coroutine return destination changed")
             end
@@ -1446,6 +1557,32 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         parent, parentResume = info, pc
         index = index + 1ULL
     end
+end
+
+-- Whether each of the `depth` frames of `state` whose closure is in frame storage runs
+-- one of its function, and every other has a closure or is a module's first run, which
+-- `verifyCheckpoint` checked.
+local function runsClosures(state: voidptr, depth: uint64): boolean
+    local at = native.load64(state, native.fieldOffset<frames.State>("active"))
+    local left = depth
+    while left > 0ULL do
+        local frame = native.pointer(at)
+        local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+        local initial = native.load64(
+            frame,
+            native.fieldOffset<frames.Frame>("resultKind")
+        ) == frames.MODULE_DESTINATION
+        if closure == values.NIL and not initial
+            or datasnapshot.inside(state, closure)
+            and target(closure) ~= native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) + 1ULL
+        then
+            return false
+        end
+        at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+        left = left - 1ULL
+    end
+
+    return true
 end
 
 local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint64, t: voidptr, depth: uint64): boolean
@@ -1493,6 +1630,8 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
                 or (kind == frames.PROTECTED_DESTINATION and frames.protect(state, child) ~= 1ULL)
                 or (kind == frames.PROTECTED_PACK_DESTINATION and frames.protectpack(state, child) ~= 1ULL)
                 or (kind == frames.TYPED_DESTINATION and frames.typedresult(state, child) ~= 1ULL)
+                or (kind == frames.MODULE_DESTINATION and frames.moduleresult(state, child) ~= 1ULL)
+                or (kind == frames.PACK_DESTINATION and frames.packResults(state, child) ~= 1ULL)
                 or frames.publish(state, parent, child, parentResume) ~= 1ULL
             )
         then
@@ -1553,7 +1692,7 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
     then
         error("snapshot: invalid coroutine checkpoint state")
     end
-    verifyCheckpoint(c, pack, depth, yielding, body)
+    verifyCheckpoint(ctx, c, pack, depth, yielding, body)
     local image = valueAt(pack, SAVED_STACKS)
     datasnapshot.refuse(datasnapshot.check(image, depth))
     @unsafe do
@@ -1570,8 +1709,13 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
             restoredState,
             native.load64(restoredState, native.fieldOffset<frames.State>("active")),
             depth,
-            image
+            image,
+            c
         )
+        if problem == 0ULL and not runsClosures(restoredState, depth) then
+            frames.clearData(restoredState)
+            problem = datasnapshot.BAD_REFERENCE
+        end
         if problem ~= 0ULL then
             collector.scopeClose(h, mark)
             datasnapshot.refuse(problem)
@@ -1592,6 +1736,37 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
 
         return values.NIL
     end
+end
+
+-- Loads what the modules restored checkpoint `value` pauses in their first run had
+-- published. This runs once nothing in the graph can be refused, so a restore
+-- that fails leaves no module half loaded.
+export function publishModules(ctx: voidptr, value: uint64): uint64
+    local pack = value & values.PAYLOAD
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local depth = wordAt(pack, SAVED_DEPTH)
+    local index: uint64 = 2ULL
+    while index <= depth do
+        local image = tableAt(pack, SAVED_RESUMER + index)
+        if wordAt(image, SAVED_RESULT_KIND) == frames.MODULE_DESTINATION then
+            local id = loader.restoredId(c, wordAt(image, SAVED_ID))
+            local info = native.pointer(checkpointInfo(c, id))
+            local registers = native.load64(
+                info,
+                native.fieldOffset<frames.FunctionInfo>("integerCount")
+            ) + native.load64(
+                info,
+                native.fieldOffset<frames.FunctionInfo>("floatCount")
+            ) + 2ULL * native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount"))
+            local published = valueAt(image, SAVED_VALUE_COUNT + 1ULL + wordAt(image, SAVED_VALUE_COUNT) + registers)
+            if published ~= values.NIL then
+                modules.store(ctx, id, published)
+            end
+        end
+        index = index + 1ULL
+    end
+
+    return values.NIL
 end
 
 -- All the graph's shells and frame windows exist when this runs. A child

@@ -730,6 +730,15 @@ local function waitNanos(deadline: number?): integer
     return 0
 end
 
+-- Raises what a wait on `descriptor` answered. A checkpoint can stop a game between
+-- reading the poller and waiting on it: the restored game then waits on the poller of
+-- the instance it was saved in, which this one refuses, and only has to look again.
+local function failed(descriptor: integer, event: integer): nil
+    if descriptor == poller then
+        error("reactor: the poller failed: " .. filecalls.reason(-event), 0)
+    end
+end
+
 export type OwnerWait = function(integer, integer): integer
 
 -- The scheduler gets one owner turn, including when no legacy event is ready.
@@ -743,7 +752,7 @@ export function waitOwner(poll: OwnerWait, deadline: number?): nil
     end
     local event = poll(descriptor, nanos)
     if event < 0 then
-        error("reactor: the poller failed: " .. filecalls.reason(-event), 0)
+        failed(descriptor, event)
     elseif event > 0 then
         dispatch(event)
     end
@@ -756,7 +765,6 @@ end
 --- has passed makes this one turn that does not wait.
 export function wait(deadline: number?): integer
     local before = delivered
-    local descriptor = openpoller()
     if #early > 0 then
         deliverEarly()
         return delivered - before
@@ -765,10 +773,11 @@ export function wait(deadline: number?): integer
         if deadline == nil and count == 0 then
             return 0
         end
+        local descriptor = openpoller()
         local nanos = waitNanos(deadline)
         local event = pollcalls.wait(descriptor, nanos)
         if event < 0 then
-            error("reactor: the poller failed: " .. filecalls.reason(-event), 0)
+            failed(descriptor, event)
         end
         local taken = 0
         while event > 0 and taken < BATCH do

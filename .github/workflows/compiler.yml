@@ -818,7 +818,7 @@ jobs:
             build/cache/headers.buf
             build/cache/type-functions.buf
           key: &windows-check-key >-
-            nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**',
+            nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**',
             'evals/lib/**', 'nupp.lua', 'scripts/toolchain.pins') }}
           restore-keys: nupp-windows-check-v2-
 
@@ -866,7 +866,7 @@ jobs:
           NUPP_GUEST_MODES: normal
           NUPP_GUEST_QUICK: 1
           NUPP_GUEST_JOB_TIMEOUT: 180
-        run: ../../../bin/nupp run run.lua fresh
+        run: ../../../bin/nupp run run.nupp fresh
 
       # Keep the external corpus and the C importer explicit. A configured
       # corpus used to be absent and silently skipped, while an import-c failure

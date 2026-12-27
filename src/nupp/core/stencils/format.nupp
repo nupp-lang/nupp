@@ -49,8 +49,11 @@ export type Table = {
     registers: {[string]: string},
     stencils: {Stencil},
 
-    --- Each stencil by `OPCODE VARIANT`.
-    byName: {[string]: Stencil}
+    --- Each stencil by `OPCODE VARIANT`. `find` also reads those still in `unread`.
+    byName: {[string]: Stencil},
+
+    --- The text of the stencils not read yet, by their opcode.
+    unread: {[string]: string}
 }
 
 -- The code bytes one line holds.
@@ -112,10 +115,8 @@ export function encode(contents: Table, arguments: {string}): string
     return table.concat(out, "\n") .. "\n"
 end
 
---- Reads what `encode` wrote.
---- @raises string at the line that is not of this version's text
-export function decode(text: string): Table
-    local out: Table = {machine = "", clang = "", source = "", registers = {}, stencils = {}, byName = {}}
+-- Reads `text` into `out`.
+local function read(out: Table, text: string): nil
     local stencil: Stencil? = nil
     local piece: Piece? = nil
     local number = 0
@@ -226,6 +227,48 @@ export function decode(text: string): Table
             end
         end
     end
+end
+
+local function none(): Table
+    return {machine = "", clang = "", source = "", registers = {}, stencils = {}, byName = {}, unread = {}}
+end
+
+--- Reads what `encode` wrote.
+--- @raises string at the line that is not of this version's text
+export function decode(text: string): Table
+    local out = none()
+    read(out, text)
 
     return out
+end
+
+--- What `decode` answers for `texts` together, but with stencils read only as
+--- `find` asks for them. The first text is the header, and each other holds
+--- stencils of one opcode.
+--- @raises string as `decode` does, of the header
+export function open(texts: {string}): Table
+    local out = none()
+    read(out, texts[1] as string)
+    for index = 2, #texts do
+        local text = texts[index] as string
+        local opcode = text:match("^stencil (%S+)")
+        if opcode == nil then
+            error("stencil table: text " .. tostring(index) .. " starts with no stencil", 0)
+        end
+        out.unread[opcode as string] = (out.unread[opcode as string] or "") .. text
+    end
+
+    return out
+end
+
+--- The stencil `name`, an opcode and a variant, of `contents`, or nil when it has none.
+export function find(contents: Table, name: string): Stencil?
+    local opcode = name:match("^%S+") or name
+    local text = contents.unread[opcode]
+    if text ~= nil then
+        contents.unread[opcode] = nil
+        read(contents, text as string)
+    end
+
+    return contents.byName[name]
 end
