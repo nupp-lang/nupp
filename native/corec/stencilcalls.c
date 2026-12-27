@@ -180,6 +180,9 @@
         CALL(const struct stitchedmove *, nuppstitchconstant, "nupp.stitch.constant", \
              (void *ctx, void *at, void *pc), \
              (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchlibrary, "nupp.stitch.library", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
         CALL(const struct stitchedmove *, nuppstitchonward, "nupp.stitch.onward", \
              (void *ctx, void *at, void *pc, const void *from), \
              (ctx, at, pc, from)) \

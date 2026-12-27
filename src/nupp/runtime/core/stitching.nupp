@@ -909,6 +909,7 @@ local function reached(ctx: voidptr): uint64
         nowhere,
         nowhere
     ) + stitchindex.setidx(ctx, nowhere, nowhere, nowhere) + stitchindex.eq(ctx, nowhere, nowhere, nowhere)
+    shared = shared + stitchindex.library(ctx, nowhere, nowhere, nowhere)
     if shared + stitchindex.constant(ctx, nowhere, nowhere, nowhere) == stitchindex.DONE
         or current(ctx, nowhere)
         or stitched(ctx, nowhere)

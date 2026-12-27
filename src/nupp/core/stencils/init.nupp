@@ -159,8 +159,8 @@ end
 
 --- Every stencil of `from` (`runtime`), in opcode order, each opcode's
 --- generic one first, then the one that leaves, the one that has the
---- interpreter run an instruction, the one that marks and the one that loads a
---- constant.
+--- interpreter run an instruction, the one that marks, the one that loads a
+--- constant and the one that makes a library call.
 --- @raises string at the position of a handler a stencil cannot be made of
 export function sources(from: any): {Source}
     local out: {Source} = {}
@@ -186,6 +186,7 @@ export function sources(from: any): {Source}
     out[#out + 1] = have(variants.STEP, "nuppstitchstep")
     out[#out + 1] = mark()
     out[#out + 1] = have(variants.CONSTANT, "nuppstitchconstant")
+    out[#out + 1] = have(variants.LIBRARY, "nuppstitchlibrary")
 
     return out
 end

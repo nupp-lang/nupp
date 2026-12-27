@@ -252,6 +252,8 @@ ABSENT(const struct stitchedmove *, nuppstitchsetidx,
        (void *ctx, void *at, void *pc))
 ABSENT(const struct stitchedmove *, nuppstitchconstant,
        (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitchlibrary,
+       (void *ctx, void *at, void *pc))
 ABSENT(const struct stitchedmove *, nuppstitcheq,
        (void *ctx, void *at, void *pc))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))

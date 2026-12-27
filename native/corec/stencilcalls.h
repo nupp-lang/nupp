@@ -89,6 +89,7 @@ NUPP_STITCH_SHARED(getidx);
 NUPP_STITCH_SHARED(setidx);
 NUPP_STITCH_SHARED(eq);
 NUPP_STITCH_SHARED(constant);
+NUPP_STITCH_SHARED(library);
 
 /**
  * @brief Finds where stitched code goes on once an instruction of its own went

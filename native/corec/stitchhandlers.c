@@ -24,9 +24,9 @@ enum {
 
   /* What is counted besides each opcode. */
   ENTRIES = OPCODES,
-  PASSED,
-  LEFT,
-  COUNTS
+  PASSED = OPCODES + 1,
+  LEFT = OPCODES + 2,
+  COUNTS = OPCODES + 3
 };
 
 extern const nupp_handler nupp_dispatch[OPCODES];
@@ -305,7 +305,12 @@ elsewhere (uint64_t status, void *ctx, void *at, void *pc) {
       status = STITCHINDEX_FAILED;                                             \
     }                                                                          \
                                                                                \
-    return status == STITCHINDEX_DONE ? NULL : elsewhere(status, ctx, at, pc); \
+    if (status == STITCHINDEX_DONE) {                                          \
+      return NULL;                                                             \
+    }                                                                          \
+                                                                               \
+    return status == STITCHINDEX_STEP ? nuppstitchstep(ctx, at, pc)            \
+                                      : elsewhere(status, ctx, at, pc);        \
   }
 
 SHARED(getkey)
@@ -314,6 +319,7 @@ SHARED(getidx)
 SHARED(setidx)
 SHARED(eq)
 SHARED(constant)
+SHARED(library)
 
 /* Runs the stitched code at `code` from the instruction at `next`, and leaves
  * in `next` where it left. */

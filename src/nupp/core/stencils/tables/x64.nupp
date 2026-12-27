@@ -9,7 +9,7 @@ export const TEXT: {
 format 1
 machine x64
 clang 23.1.1
-source 84b4f939ebf48be8eb0b3c3750083e6488b1ffe31913aa8dddc4cfd85f01ea91
+source 0f5a3d500153f944a83a85cd4f91d1e18da8f8a938ace7dfd6ed2c2e3c64db7b
 register frame r12
 register regs r13
 register ctx r14
@@ -5801,6 +5801,14 @@ stencil K generic falls clobbers
 code 5048ba00000000000000004c89f74c89e6e8000000004885c074094989c758e9000000004531ff58e900000000
 hole 3 abs64 NUPP_HOLE_PC 0
 hole 18 rel32 nupp.stitch.constant -4
+hole 32 rel32 nupp.stitch.go -4
+hole 41 rel32 NUPP_HOLE_NEXT -4
+]],
+    [[
+stencil LibCall generic falls clobbers
+code 5048ba00000000000000004c89f74c89e6e8000000004885c074094989c758e9000000004531ff58e900000000
+hole 3 abs64 NUPP_HOLE_PC 0
+hole 18 rel32 nupp.stitch.library -4
 hole 32 rel32 nupp.stitch.go -4
 hole 41 rel32 NUPP_HOLE_NEXT -4
 ]]
