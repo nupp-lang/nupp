@@ -571,10 +571,10 @@ return table.concat({
     end)
 }, "\n")
 ]],
-        "false 25: attempt to perform arithmetic on a string value\n"
-        .. "false 31: attempt to index a number value\n"
-        .. "false 35: attempt to index a number value\n"
-        .. "false 38: attempt to get length of a number value\n"
+        "false 27: attempt to perform arithmetic on a string value\n"
+        .. "false 33: attempt to index a number value\n"
+        .. "false 37: attempt to index a number value\n"
+        .. "false 40: attempt to get length of a number value\n"
         .. "true w1"
     )
 end
