@@ -277,7 +277,7 @@ return a.x
 ]]
         test.eq(conformance.run(source), 1)
     end,
-    TYPES
+    {edition = 2}
 )
 
 conformance.case("language-core#records-structs-and-interfaces", "a record is shared on assignment", function(): nil
@@ -435,7 +435,7 @@ return Point(x = 1, y = 2) == Point(x = 1, y = 2)
 ]]
         test.eq(conformance.run(source), true)
     end,
-    TYPES
+    {edition = 2}
 )
 
 conformance.case(

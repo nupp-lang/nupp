@@ -1406,6 +1406,9 @@ export function hooks(keepRecords: boolean?): any
         end
         return nil
     end
+    profile.structCopy = function(ctx: any, node: any): integer
+        return taggedstructs.copy(ctx, node)
+    end
     profile.construction = function(ctx: any, node: any, expected: string?): integer
         need(expected == nil or expected == "tagged", "record requires tagged destination")
         local origin = recordOrigin(node.inferredType)

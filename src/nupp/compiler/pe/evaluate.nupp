@@ -233,7 +233,7 @@ local function survey(m: Module): any
             return mayBeNil(e.yes) or mayBeNil(e.no)
         elseif kind == "let" then
             return mayBeNil(e.body)
-        elseif kind == "cast" then
+        elseif kind == "cast" or kind == "copy" then
             return mayBeNil(e.operand)
         elseif kind == "test" then
             return false
@@ -2716,6 +2716,8 @@ local function guestEval(ev: any, e: any): any
         -- evaluated here.
         local node = checkedNode(ev, e, "isExpr")
         return guest.lower(ev, "typeTest", node, {[node.expr] = lift(ev, e, eval(ev, e.operand))}, nil)
+    elseif kind == "copy" then
+        return guestTyped(ev, guest.lower(ev, "structCopy", e.node, {[e.node] = lift(ev, e, eval(ev, e.operand))}, nil), e.type)
     elseif kind == "lowered" then
         -- A construct the profile lowers whole from its checked node, each
         -- operand evaluated as the lowering asks for it.
@@ -3004,6 +3006,10 @@ local function loopFacts(ev: any, s: any): any
         end
         if kind == "var" then
             reads[e.var] = true
+        elseif kind == "copy" then
+            -- Storage the graph makes as it runs.
+            opaque = true
+            expression(e.operand)
         elseif kind == "unop" or kind == "cast" or kind == "test" then
             expression(e.operand)
         elseif kind == "binop" then

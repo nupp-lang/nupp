@@ -31,9 +31,10 @@ checked type, an expression the type the checker inferred for it, and a
 function and a call the effect summary of the body they run.
 
 Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
-`call`, `prim`, `index`, `new`, `table`, `cast`, `test`, `module`,
+`call`, `prim`, `index`, `new`, `table`, `cast`, `copy`, `test`, `module`,
 `member`, `seq`, `lowered` and `vararg`, a variadic function's extra
-arguments. A `seq` is statements run for the value that follows them: a
+arguments. A `copy` is a struct of its own with its operand's bytes, which
+edition 2 makes where a struct is given a new place. A `seq` is statements run for the value that follows them: a
 `switch`, `do` or or-exit expression among other operands. A `lowered` is a
 construct the lowering profile owns whole, by the `hook` it names, with the
 operands it evaluates as `parts`: an optional call, an interpolated string,
@@ -678,7 +679,8 @@ local function nested(st: any, body: any, name: string, n: integer?): integer
     return fn.index
 end
 
-expression = function(st: any, node: any): any
+-- `node` as written, before the copy it may be given.
+local function written(st: any, node: any): any
     local kind = node.kind
     if kind == "funcExpr" then
         -- A closure over the variables it reads, made by the tagged profile.
@@ -812,6 +814,15 @@ expression = function(st: any, node: any): any
     end
 
     return refuse(node, "expression " .. tostring(kind))
+end
+
+expression = function(st: any, node: any): any
+    local made = written(st, node)
+    if node.structCopy == nil then
+        return made
+    end
+
+    return expressionNode(node, {kind = "copy", operand = made})
 end
 
 -- The place an assignment writes, with its object and key evaluated now.

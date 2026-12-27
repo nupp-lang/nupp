@@ -1,0 +1,501 @@
+--[[
+The structs a file names and where it writes them.
+
+Two questions about a struct a new place is given are answered from the syntax the
+checker typed: whether either side is written afterward, and whether anything but
+the function holding a variable can reach its bytes. `nupp.compiler.check.structcopies`
+leaves a copy out by the answers, and `nupp migrate` flags a site by the first
+(`nupp.tools.editionstructs`).
+
+A place is a variable and the fields read from it. A struct is written where a field
+of it is assigned, a method that may write its receiver is called on it, or it is an
+argument its function changes in place. A write in the same loop as a site, or in
+another function, counts as after it.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local structvalues = require("nupp.compiler.check.structvalues")
+
+local type Span = {first: integer, last: integer}
+
+-- `whole` is a write that may reach any field of the place.
+local type Write = {offset: integer, within: any, whole: boolean}
+
+const FUNCTIONS: {
+    [string]: boolean
+} = {localFuncStmt = true, funcStmt = true, inlineMethod = true, constructorDecl = true, funcExpr = true, shortfn = true}
+
+const LOOPS: {
+    [string]: boolean
+} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
+
+--- What passes the value of one operand on.
+const PASSES: {
+    [string]: boolean
+} = {paren = true, castExpr = true, ternary = true, binop = true, orExitExpr = true}
+
+--- Operators that read both their operands in place.
+const COMPARES: {[string]: boolean} = {["=="] = true, ["~="] = true}
+
+local function offsetOf(node: any): integer
+    local first = cst.firstToken(node)
+
+    return first and math.tointeger(first.offset) or 0
+end
+
+local function endOf(node: any): integer
+    local last = cst.lastToken(node)
+
+    return last and math.tointeger(last.offset) or 0
+end
+
+local function unwrapped(node: any): any
+    local at = node
+    while at ~= nil and (at.kind == "paren" or at.kind == "castExpr") do
+        at = at.expr
+    end
+
+    return at
+end
+
+local function isPath(node: any): boolean
+    return node ~= nil and (node.kind == "dotIndex" or node.kind == "bracketIndex")
+end
+
+--- The name expression the place `node` starts from, or nil.
+local function rootOf(node: any): any
+    local at = unwrapped(node)
+    while isPath(at) do
+        at = unwrapped(at.obj)
+    end
+
+    return at ~= nil and at.kind == "name" and at.token and at or nil
+end
+
+local function indexIn(list: any, node: any): integer?
+    for index, item in ipairs(list or {}) do
+        if item == node then
+            return index
+        end
+    end
+
+    return nil
+end
+
+--- What a file does with its structs.
+export record Writes
+    --- A place as text: its variable's number, then the fields it goes through.
+    placeOf: function(node: any): string?
+
+    --- Whether `place` is written after `node`.
+    after: function(place: string?, node: any): boolean
+
+    --- Whether `place` is written anywhere.
+    ever: function(place: string?): boolean
+
+    --- The place that `node`'s value is given, or nil for one with no name here. A
+    --- field of a value being made is its name after a dot.
+    destination: function(node: any): string?
+
+    --- The name token of the `local` that `node` is the value of, or nil.
+    bound: function(node: any): any
+
+    --- The place of the variable that name token `name` declares.
+    nameOf: function(name: any): string?
+
+    --- Whether the call that `node` is an argument of changes `node`'s variable
+    --- through another argument.
+    changedBeside: function(node: any): boolean
+
+    --- The parameter of this file's function that `node` is the argument for.
+    parameter: function(node: any): any
+
+    --- How the variable that place `node` starts from was declared: the function
+    --- holding it and whether it is a parameter. Nil for one of another file.
+    declared: function(node: any): any
+
+    --- The function `node` is in, or nil for the file's own body.
+    holder: function(node: any): any
+
+    --- Whether only the function that declares a variable can reach the struct in
+    --- it, by the variable's definition: no closure captures it, and nothing takes
+    --- a reference to it that this file does not follow.
+    private: function(definition: any): boolean
+
+    --- Every node of the file, in source order.
+    nodes: {any}
+end
+
+--- Reads the structs of the checked file `root`.
+export function read(root: any): Writes
+    local parents: {[any]: any} = {}
+    local within: {[any]: any} = {}
+    local declaredIn: {[any]: any} = {}
+    local loops: {Span} = {}
+    -- A function of the file by its definition: its body, whose parameters it holds.
+    local callees: {[any]: any} = {}
+    local numbered: {[any]: integer} = {}
+    local count: integer = 0
+    local nodes: {any} = {}
+    -- A backward jump makes a loop of any statements.
+    local jumps = false
+
+    local function placeOf(given: any): string?
+        local node = unwrapped(given)
+        if node == nil then
+            return nil
+        elseif node.kind == "name" then
+            local definition = node.token and node.token.definition
+            if definition == nil then
+                return nil
+            end
+            if numbered[definition] == nil then
+                count += 1
+                numbered[definition] = count
+            end
+
+            return tostring(numbered[definition])
+        elseif isPath(node) then
+            local owner = placeOf(node.obj)
+            if owner == nil then
+                return nil
+            end
+
+            return owner .. (node.kind == "dotIndex" and "." .. node.name.text or "[]")
+        end
+
+        return nil
+    end
+
+    -- The writes of each place, and of each field whatever holds it.
+    local writes: {[string]: {Write}} = {}
+
+    local function record(node: any, whole: boolean): nil
+        local place = placeOf(node)
+        if place == nil then
+            return
+        end
+        local write: Write = {offset = offsetOf(node), within = within[node] or false, whole = whole}
+        local keys: {string} = {place}
+        local field = place:match("%.[^%.%[%]]+$")
+        if field ~= nil then
+            keys[2] = field as string
+        end
+        for _, key in ipairs(keys) do
+            local list = writes[key] or {}
+            list[#list + 1] = write
+            writes[key] = list
+        end
+    end
+
+    -- Records that `target` is assigned: each struct it goes through is written, and
+    -- so is a struct that is itself a field of one.
+    local function assigned(target: any): nil
+        local at = unwrapped(target)
+        if not isPath(at) then
+            return
+        end
+        if structvalues.named(at.inferredType) and structvalues.named(at.obj.inferredType) then
+            record(at, true)
+        end
+        at = unwrapped(at.obj)
+        while at ~= nil do
+            if structvalues.named(at.inferredType) then
+                record(at, false)
+            end
+            at = isPath(at) and unwrapped(at.obj) or nil
+        end
+    end
+
+    local function walk(node: any, parent: any, holder: any): nil
+        if type(node) ~= "table" or cst.isToken(node) then
+            return
+        end
+        parents[node], within[node] = parent, holder
+        nodes[#nodes + 1] = node
+        local inner = holder
+        if FUNCTIONS[node.kind] then
+            inner = node
+            local body = node.kind == "shortfn" and node or node.body
+            for _, param in ipairs(body and body.params or {}) do
+                if param.name and param.name.definition then
+                    declaredIn[param.name.definition] = {holder = node, parameter = true, mode = param.modeTok}
+                end
+            end
+            local name = node.kind == "localFuncStmt" and node.name or nil
+            if name and name.definition then
+                callees[name.definition] = body
+            end
+        elseif node.kind == "localStmt" then
+            for _, name in ipairs(node.names or {}) do
+                if name.definition then
+                    declaredIn[name.definition] = {holder = holder, parameter = false}
+                end
+            end
+        elseif node.kind == "gotoStmt" then
+            jumps = true
+        elseif LOOPS[node.kind] then
+            loops[#loops + 1] = {first = offsetOf(node), last = endOf(node)}
+        end
+        for _, child in ipairs(node) do
+            walk(child, node, inner)
+        end
+    end
+
+    walk(root, nil, nil)
+
+    local methods: {[string]: boolean} = {}
+    for _, node in ipairs(nodes) do
+        if node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets or {}) do
+                assigned(target)
+                local name = unwrapped(target)
+                if name ~= nil and name.kind == "name" and name.token and name.token.definition then
+                    -- A call of a name given another function is not known.
+                    callees[name.token.definition] = nil
+                end
+            end
+        elseif node.kind == "compoundAssign" then
+            assigned(node.target)
+        elseif node.changedInPlace then
+            record(node, true)
+        elseif node.kind == "inlineMethod" and node.name then
+            methods[node.name.text] = true
+        end
+    end
+
+    -- The methods that may write their receiver, by name: one that writes `self`, or
+    -- calls another that does on it. A method of another file may too.
+    local writers: {[string]: boolean} = {}
+
+    local function writesSelf(node: any): boolean
+        local holder = within[node]
+        if not holder or holder.kind ~= "inlineMethod" or not holder.name or writers[holder.name.text] then
+            return false
+        end
+        local name = rootOf(node)
+        if name == nil or name.token.text ~= "self" then
+            return false
+        end
+        writers[holder.name.text] = true
+
+        return true
+    end
+
+    local function mayWrite(node: any): boolean
+        return node.kind == "methodCall"
+            and node.name ~= nil
+            and (writers[node.name.text] or not methods[node.name.text]) == true
+    end
+
+    local changed = true
+    while changed do
+        changed = false
+        for _, node in ipairs(nodes) do
+            local found = false
+            if node.kind == "assignStmt" then
+                for _, target in ipairs(node.targets or {}) do
+                    found = isPath(unwrapped(target)) and writesSelf(target) or found
+                end
+            elseif node.kind == "compoundAssign" then
+                found = isPath(unwrapped(node.target)) and writesSelf(node.target)
+            elseif node.changedInPlace then
+                found = writesSelf(node)
+            elseif mayWrite(node) then
+                found = writesSelf(node.obj)
+            end
+            changed = changed or found
+        end
+    end
+    for _, node in ipairs(nodes) do
+        if mayWrite(node) and structvalues.named(node.obj.inferredType) then
+            record(node.obj, true)
+        end
+    end
+
+    local function follows(write: Write, node: any): boolean
+        local at = offsetOf(node)
+        if jumps or write.offset > at or write.within ~= (within[node] or false) then
+            return true
+        end
+        for _, loop in ipairs(loops) do
+            if loop.first <= at and at <= loop.last and loop.first <= write.offset and write.offset <= loop.last then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function after(place: string?, node: any): boolean
+        if place == nil then
+            return false
+        end
+        for _, write in ipairs(writes[place] or {}) do
+            if follows(write, node) then
+                return true
+            end
+        end
+        -- A write that may reach any field of what holds the place.
+        local owner = place:match("^(.+)%.[^%.%[%]]+$") or place:match("^(.+)%[%]$")
+        while owner ~= nil do
+            for _, write in ipairs(writes[owner as string] or {}) do
+                if write.whole and follows(write, node) then
+                    return true
+                end
+            end
+            owner = owner:match("^(.+)%.[^%.%[%]]+$") or owner:match("^(.+)%[%]$")
+        end
+
+        return false
+    end
+
+    -- The expression `node` is the value of, past what only passes it on, and what
+    -- holds that.
+    local function outermost(node: any): (any, any)
+        local at, parent = node, parents[node]
+        while parent ~= nil and PASSES[parent.kind] do
+            at, parent = parent, parents[parent]
+        end
+
+        return at, parent
+    end
+
+    local function nameOf(name: any): string?
+        return placeOf({kind = "name", token = name})
+    end
+
+    local function bound(node: any): any
+        local value, parent = outermost(node)
+        if parent ~= nil and parent.kind == "localStmt" then
+            local index = indexIn(parent.exprs, value)
+            local name = index and parent.names[index as integer] or nil
+
+            return name and name.definition and name or nil
+        end
+
+        return nil
+    end
+
+    local function changedBeside(node: any): boolean
+        local value, parent = outermost(node)
+        local name = rootOf(node)
+        for _, other in ipairs(parent and parent.exprs or {}) do
+            local beside = rootOf(other)
+            if other ~= value
+                and other.changedInPlace
+                and beside ~= nil
+                and name ~= nil
+                and beside.token.definition == name.token.definition
+            then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function destination(node: any): string?
+        local value, parent = outermost(node)
+        local name = bound(node)
+        if name ~= nil then
+            return nameOf(name)
+        elseif parent == nil then
+            return nil
+        elseif parent.kind == "assignStmt" then
+            local index = indexIn(parent.exprs, value)
+
+            return index and placeOf(parent.targets[index as integer]) or nil
+        elseif (parent.kind == "namedArg" or parent.kind == "fieldNamed") and parent.name then
+            return "." .. parent.name.text
+        end
+
+        return nil
+    end
+
+    local function parameter(node: any): any
+        local value, parent = outermost(node)
+        local call = parent and parents[parent]
+        local callee = call and call.kind == "call" and unwrapped(call.obj) or nil
+        local body = callee and callee.kind == "name" and callee.token and callees[callee.token.definition] or nil
+        local index = body and indexIn(parent.exprs, value) or nil
+
+        return index and body.params and body.params[index as integer] or nil
+    end
+
+    -- Variables whose struct something other than their own function may reach.
+    local shared: {[any]: boolean} = {}
+
+    -- Whether the use `node` of a variable neither leaves its function nor takes a
+    -- reference to its bytes.
+    local function followed(node: any): boolean
+        if structvalues.named(node.inferredType) == nil then
+            return false
+        end
+        local at, parent = node, parents[node]
+        while parent ~= nil
+            and (parent.kind == "paren" or isPath(parent) and parent.obj == at)
+        do
+            at, parent = parent, parents[parent]
+        end
+        if structvalues.named(at.inferredType) == nil then
+            -- A scalar's value, but an array inside the struct is a reference to it.
+            local held: any = at.inferredType
+
+            return held ~= nil and held.tag ~= "carray" and held.tag ~= "any"
+        elseif at.readInPlace then
+            -- One changed in place is a write, and one borrowed may be kept.
+            return at.changedInPlace == true and not at.addressed
+        elseif parent == nil then
+            return false
+        elseif parent.kind == "methodCall" then
+            return parent.obj ~= at or methods[parent.name.text] == true
+        elseif parent.kind == "binop" and not at.structCopy then
+            return COMPARES[parent.op.text] == true
+        end
+
+        -- A value assigned with no copy is one whose store copies its bytes, as the
+        -- construction of a struct does.
+        local args = parent.kind == "namedArg" and parents[parent] or parent
+        local call = parents[args]
+
+        return at.structCopy ~= nil
+            or parent.kind == "assignStmt"
+            or call ~= nil and call.args == args and call.structConstruct ~= nil
+    end
+
+    for _, node in ipairs(nodes) do
+        local definition = node.kind == "name" and node.token and node.token.definition or nil
+        if definition ~= nil and not shared[definition] then
+            local declared = declaredIn[definition]
+            if declared == nil or declared.holder ~= within[node] or not followed(node) then
+                shared[definition] = true
+            end
+        end
+    end
+
+    return Writes(
+        placeOf = placeOf,
+        after = after,
+        ever = function(place: string?): boolean
+            return place ~= nil and writes[place] ~= nil
+        end,
+        destination = destination,
+        bound = bound,
+        nameOf = nameOf,
+        changedBeside = changedBeside,
+        parameter = parameter,
+        declared = function(node: any): any
+            local name = rootOf(node)
+
+            return name and declaredIn[name.token.definition] or nil
+        end,
+        holder = function(node: any): any
+            return within[node]
+        end,
+        private = function(definition: any): boolean
+            return declaredIn[definition] ~= nil and not shared[definition] and not jumps
+        end,
+        nodes = nodes
+    )
+end

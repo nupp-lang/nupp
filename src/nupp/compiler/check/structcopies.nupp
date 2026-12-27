@@ -1,0 +1,130 @@
+--[[
+The copies of structs an edition 2 file makes.
+
+Every expression that `nupp.compiler.check.structvalues` finds is given a copy, and
+then a copy is left out where no program can tell. That is where neither side is
+written while both are live, by `nupp.compiler.check.structwrites`:
+
+- `local b = a` shares `a`'s bytes when both are reached only by their own function
+  and neither is written after it;
+- an argument is read in place when the caller's struct is one of its own variables,
+  or a field of one, and the function is one of this file's that neither writes its
+  parameter nor lets it out;
+- `return a` gives up the function's own variable, when the variable holds a struct
+  made for it.
+]]
+
+local T = require("nupp.compiler.types")
+local state = require("nupp.compiler.check.state")
+local structvalues = require("nupp.compiler.check.structvalues")
+local structwrites = require("nupp.compiler.check.structwrites")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local S = require("nupp.compiler.check.syntaxreads")
+
+local type Site = {node: any, use: structvalues.Use}
+
+--- Marks each `==` and `~=` under `root` that compares two structs field by field:
+--- both operands are of one struct that declares no `__eq` of its own.
+local function markEquality(c: state.Checker, root: any): nil
+    if S.kind(c.view, root) == "binop" then
+        local op: string = S.field(c.view, root, "op").text
+        if op == "==" or op == "~=" then
+            local left = S.field(c.view, root, "lhs").inferredType
+            local right = S.field(c.view, root, "rhs").inferredType
+            local declared = structvalues.named(T.unwrapOwnership(left))
+            root.structEqual = declared ~= nil
+                and declared == structvalues.named(T.unwrapOwnership(right))
+                and c.metamethodOf(declared, "__eq") == nil
+        end
+    end
+    for _, child in ipairs(syntaxview.children(c.view, root)) do
+        markEquality(c, child)
+    end
+end
+
+--- Whether only its own function can reach the variable name token `name` stands for.
+local function own(facts: structwrites.Writes, name: any): boolean
+    return name ~= nil and name.definition ~= nil and facts.private(name.definition)
+end
+
+--- The name token the place `node` starts from, through fields only.
+local function rootToken(node: any): any
+    local at = node
+    while at ~= nil and at.kind ~= "name" do
+        if at.kind == "dotIndex" then
+            at = at.obj
+        elseif at.kind == "paren" then
+            at = at.expr
+        else
+            return nil
+        end
+    end
+
+    return at and at.token
+end
+
+--- Leaves out each copy among `sites` that no program can tell from sharing.
+local function elide(root: any, sites: {Site}): nil
+    local facts = structwrites.read(root)
+    -- Variables that share another's bytes, so returning one is not giving it up.
+    local sharing: {[any]: boolean} = {}
+
+    -- Whether the struct at `node` is its own function's. What a borrowed parameter
+    -- or a receiver names may be anyone's.
+    local function owned(node: any): boolean
+        local declared = facts.declared(node)
+
+        return declared ~= nil and declared.mode == nil and own(facts, rootToken(node))
+    end
+
+    for _, site in ipairs(sites) do
+        local node = site.node
+        local shared = false
+        if site.use == "binding" and owned(node) then
+            local target = facts.bound(node)
+            shared = own(facts, target)
+                and not facts.after(facts.placeOf(node), node)
+                and not facts.after(facts.nameOf(target), node)
+            if shared then
+                sharing[target.definition] = true
+                sharing[rootToken(node).definition] = true
+            end
+        elseif site.use == "argument" and owned(node) then
+            local param = facts.parameter(node)
+            shared = param ~= nil
+                and param.modeTok == nil
+                and own(facts, param.name)
+                and not facts.ever(facts.nameOf(param.name))
+                and not facts.changedBeside(node)
+        end
+        if shared then
+            node.structCopy = nil
+        end
+    end
+    for _, site in ipairs(sites) do
+        local node = site.node
+        if site.use == "return"
+            and node.kind == "name"
+            and owned(node)
+            and not sharing[node.token.definition]
+            and not facts.declared(node).parameter
+            and not facts.after(facts.placeOf(node), node)
+        then
+            node.structCopy = nil
+        end
+    end
+end
+
+--- Marks each expression of edition 2 file `root` that copies the struct it reads, and
+--- each comparison of two structs.
+export function mark(c: state.Checker, root: any): nil
+    local sites: {Site} = {}
+    structvalues.each(c.view, root, function(node: any, use: structvalues.Use): nil
+        node.structCopy = use
+        sites[#sites + 1] = {node = node, use = use}
+    end)
+    markEquality(c, root)
+    if #sites > 0 then
+        elide(root, sites)
+    end
+end

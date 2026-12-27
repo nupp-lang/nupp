@@ -1,0 +1,265 @@
+-- A struct as an edition 2 value: each new place holds bytes of its own, reading in
+-- place shares them, and `==` compares them field by field.
+local test = require("assert")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local envs: any = loader("nupp.compiler.project.env")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+
+const POINT = [[
+local struct Point
+    x: i64
+    y: i64
+end
+local struct Line
+    from: Point
+    to: Point
+end
+local record Box
+    point: Point
+end
+]]
+
+local programs: integer = 0
+
+-- What `source` returns, compiled in `edition` with the typed lowering or without.
+local function answer(source: string, typed: boolean, edition: integer): any
+    programs += 1
+    local name = "structvalue" .. programs
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(
+        corechunk.compileProgram,
+        source,
+        name .. ".nupp",
+        "@" .. name .. ".nupp",
+        name,
+        nil,
+        nil,
+        true,
+        edition
+    )
+    executable.useTyped(false)
+    assert(ok, tostring(bytes))
+    assert(bytes, tostring(problem) .. "\n" .. source)
+    local value, failure = load(bytes as string, "@" .. name .. ".nupp", "b")
+    assert(failure == nil, tostring(failure))
+
+    return value
+end
+
+-- Holds `body`, an edition 2 program over `Point`, `Line` and `Box`, to `expected`.
+local function gives(body: string, expected: any): nil
+    for _, typed in ipairs({false, true}) do
+        local label = (typed and "typed" or "plain") .. ":\n" .. body
+        test.eq(answer(POINT .. body, typed, 2), expected, label)
+    end
+end
+
+local M = {}
+
+function M.aBoundStructIsACopy(): nil
+    gives("local a = Point(x = 1)\nlocal b = a\nb.x = 2\nreturn a.x", 1)
+    gives("local a = Point(x = 1)\nlocal b = a\na.x = 2\nreturn b.x", 1)
+    gives("local a, b = Point(x = 1), Point(x = 5)\nb = a\nb.x = 2\nreturn a.x", 1)
+    gives("local a, b = Point(x = 1), Point(x = 5)\na, b = b, a\na.x = 7\nreturn a.x * 10 + b.x", 71)
+    gives("local a = Point(x = 1)\nlocal b = true ? a : Point(x = 3)\nb.x = 2\nreturn a.x", 1)
+    gives("local a: Point? = Point(x = 1)\nlocal b = a or Point(x = 3)\nb.x = 2\nreturn a?.x", 1)
+end
+
+function M.anOptionalStructIsCopiedWhereItIsPresent(): nil
+    gives(
+        [[
+local function kept(p: Point?): i64
+    local q = p
+    if q == nil or p == nil then
+        return 0
+    end
+    q.x = 9
+    return p.x
+end
+return kept(nil) + kept(Point(x = 4))]],
+        4
+    )
+end
+
+function M.aPassedStructIsACopy(): nil
+    gives("local function set(p: Point): nil\n    p.x = 2\nend\nlocal a = Point(x = 1)\nset(a)\nreturn a.x", 1)
+    gives(
+        "local function set(exclusive p: Point): nil\n    p.x = 2\nend\nlocal a = Point(x = 1)\nset(a)\nreturn a.x",
+        2
+    )
+end
+
+function M.aMethodReachesItsReceiver(): nil
+    gives(
+        [[
+local struct Counter
+    n: i64
+
+    function add(self): nil
+        self.n += 1
+    end
+end
+local c = Counter(n = 1)
+c:add()
+return c.n]],
+        2
+    )
+end
+
+function M.aReturnedStructIsACopy(): nil
+    gives(
+        [[
+local held = Point(x = 1)
+local function get(): Point
+    return held
+end
+local a = get()
+a.x = 2
+return held.x]],
+        1
+    )
+    gives("local held = Point(x = 1)\nlocal get = || -> held\nlocal a = get()\na.x = 2\nreturn held.x", 1)
+end
+
+function M.aStoredStructIsACopy(): nil
+    gives("local a = Point(x = 1)\nlocal box = Box(point = a)\na.x = 2\nreturn box.point.x", 1)
+    gives("local a = Point(x = 1)\nlocal box = Box(point = Point())\nbox.point = a\na.x = 2\nreturn box.point.x", 1)
+    gives("local a = Point(x = 1)\nlocal line = Line(from = a, to = a)\nline.to.x = 2\nreturn a.x + line.from.x", 2)
+    gives("local a = Point(x = 1)\nlocal line = Line()\nline.to = a\na.x = 2\nreturn line.to.x", 1)
+end
+
+function M.aNestedStructIsReadInPlace(): nil
+    gives("local line = Line()\nline.to.x = 3\nreturn line.to.x", 3)
+    gives("local line = Line()\nlocal to = line.to\nto.x = 3\nreturn line.to.x", 0)
+end
+
+function M.aClosureSharesTheStructItCaptures(): nil
+    gives("local a = Point(x = 1)\nlocal function read(): i64\n    return a.x\nend\na.x = 2\nreturn read()", 2)
+    gives("local a = Point(x = 1)\nlocal function set(): nil\n    a.x = 2\nend\nset()\nreturn a.x", 2)
+    gives(
+        "local a = Point(x = 1)\nlocal function read(): i64\n    return a.x\nend\na = Point(x = 5)\nreturn read()",
+        5
+    )
+end
+
+function M.aStructAGenericFunctionGivesIsACopy(): nil
+    gives(
+        "local function same<T>(v: T): T\n    return v\nend\nlocal a = Point(x = 1)\nlocal b = same(a)\nb.x = 2\nreturn a.x",
+        1
+    )
+    gives(
+        [[
+local function twice<T>(v: T): {T}
+    return {v, v}
+end
+local list = twice(Point(x = 1))
+local a = list[0]
+a.x = 2
+return list[1].x]],
+        1
+    )
+end
+
+function M.aStructReadOutOfAnAnyIsACopy(): nil
+    gives("local a = Point(x = 1)\nlocal held: any = a\na.x = 2\nreturn (held as Point).x", 1)
+    gives("local held: any = Point(x = 1)\nlocal a = held as Point\na.x = 2\nreturn (held as Point).x", 1)
+end
+
+function M.structsCompareFieldByField(): nil
+    gives("return Point(x = 1, y = 2) == Point(x = 1, y = 2)", true)
+    gives("return Point(x = 1, y = 2) == Point(x = 1, y = 3)", false)
+    gives("return Point(x = 1, y = 2) ~= Point(x = 1, y = 3)", true)
+    gives("return Line(to = Point(x = 1)) == Line(to = Point(x = 1))", true)
+    gives("return Line(to = Point(x = 1)) == Line(from = Point(x = 1))", false)
+    gives(
+        "local a: Point? = nil\nlocal b: Point? = Point(x = 1)\nlocal c: Point? = Point(x = 1)\nreturn a ~= b and b == c",
+        true
+    )
+    gives("local struct F\n    v: f64\nend\nlocal a = F(v = 0.0 / 0.0)\nreturn a == a", false)
+end
+
+function M.aStructsOwnEqualityIsUsed(): nil
+    gives(
+        [[
+local struct Tag
+    id: i64
+    seen: i64
+
+    function __eq(self, other: Tag): boolean
+        return self.id == other.id
+    end
+end
+return Tag(id = 1, seen = 1) == Tag(id = 1, seen = 2)]],
+        true
+    )
+end
+
+-- How many copies `body` makes, as the checker marks them.
+local function copies(body: string): integer
+    local parsed = parser.parse(POINT .. body, "structcopies.nupp")
+    test.eq(#parsed.errors, 0, body)
+    for _, found in ipairs((check.check(parsed, "structcopies.nupp", envs.new(".", {cache = false}), {edition = 2}))) do
+        assert(found.severity ~= "error", tostring(found.message) .. "\n" .. body)
+    end
+    local count: integer = 0
+
+    local function walk(node: any): nil
+        if type(node) == "table" and node.trivia == nil then
+            count += node.structCopy ~= nil and 1 or 0
+            for _, child in ipairs(node) do
+                walk(child)
+            end
+        end
+    end
+
+    walk(parsed.root)
+
+    return count
+end
+
+const READS = "local function sum(p: Point): i64\n    return p.x + p.y\nend\n"
+const WRITES = "local function set(p: Point): nil\n    p.x = 2\nend\n"
+const KEEPS = "local function keep(p: Point): function(): i64\n    return || -> p.x\nend\n"
+
+function M.aCopyNobodyCanTellIsLeftOut(): nil
+    test.eq(copies(READS .. "local a = Point(x = 1)\nreturn sum(a)"), 0, "a function that only reads")
+    test.eq(copies("local a = Point(x = 1)\nlocal b = a\nreturn a.x + b.x"), 0, "two names nobody writes")
+    local made = "local function made(): Point\n    local p = Point(x = 1)\n    p.y = 2\n    return p\nend\n"
+    test.eq(copies(made .. "return made().x"), 0, "a struct the function made")
+end
+
+function M.aCopySomeoneCanTellIsKept(): nil
+    test.eq(copies("local a = Point(x = 1)\nlocal b = a\nb.x = 2\nreturn a.x"), 1, "the new name is written")
+    test.eq(copies("local a = Point(x = 1)\nlocal b = a\na.x = 2\nreturn b.x"), 1, "the old name is written")
+    test.eq(copies(WRITES .. "local a = Point(x = 1)\nset(a)\nreturn a.x"), 1, "the function writes it")
+    test.eq(copies(KEEPS .. "local a = Point(x = 1)\nlocal f = keep(a)\na.x = 2\nreturn f()"), 1, "a closure keeps it")
+    local captured = "local a = Point(x = 1)\nlocal function read(): i64\n    return a.x\nend\nlocal b = a\n"
+    test.eq(copies(captured .. "return b.x + read()"), 1, "a closure holds the old name")
+end
+
+function M.aSharedNameIsStillCopiedWhenItIsReturned(): nil
+    gives(
+        [[
+local function same(p: Point): Point
+    local q = p
+    return q
+end
+local a = Point(x = 1)
+local b = same(a)
+b.x = 2
+return a.x]],
+        1
+    )
+end
+
+function M.editionOneKeepsItsReferences(): nil
+    local source = "local struct Point\n    x: int64\nend\nlocal a = Point(1)\nlocal b = a\nb.x = 2\nreturn a.x"
+    test.eq(answer(source, false, 1), 2)
+end
+
+return M

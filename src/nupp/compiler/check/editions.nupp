@@ -16,6 +16,7 @@ local F = require("nupp.compiler.syntax.syntaxfields")
 local editionnumbers = require("nupp.compiler.check.editionnumbers")
 local editiontables = require("nupp.compiler.check.editiontables")
 local editionconstants = require("nupp.compiler.check.editionconstants")
+local structcopies = require("nupp.compiler.check.structcopies")
 
 --- The tokens that hold a string's text, whole or up to an interpolation.
 const STRING_TOKENS: {
@@ -172,4 +173,5 @@ export function report(c: state.Checker, root: any): nil
     reportConstants(c)
     reportTables(c)
     reportNumbers(c, root)
+    structcopies.mark(c, root)
 end

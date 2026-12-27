@@ -1,0 +1,64 @@
+-- `nupp migrate --edition 2` flags each site where edition 2's copy of a struct
+-- changes what an edition 1 program means, and changes none of them.
+local test = require("assert")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
+local loader: any = require
+local envs: any = loader("nupp.compiler.project.env")
+local migrate: any = loader("nupp.tools.editionmigrate")
+
+const HEAD = [[
+local struct Point
+    x: int64
+end
+local record Box
+    point: Point
+end
+]]
+
+-- The lines after `HEAD` that hold a flag about a struct, in order.
+local function flagged(body: string): string
+    local source = HEAD .. body .. "\n"
+    local plan, why = migrate.planSource(source, "test.nupp", envs.new(".", {cache = false}))
+    test.eq(why, nil, "the source plans")
+    local lines: {string} = {}
+    for _, flag in ipairs(plan.flagged) do
+        if flag.rule == "struct" then
+            lines[#lines + 1] = tostring(flag.line - 6)
+        end
+    end
+    table.sort(lines)
+
+    return table.concat(lines, " ")
+end
+
+local M = {}
+
+function M.aBindingIsFlaggedWhenEitherSideIsWrittenAfterIt(): nil
+    test.eq(flagged("local a = Point(1)\nlocal b = a\nb.x = 2\nreturn a"), "2")
+    test.eq(flagged("local a = Point(1)\nlocal b = a\na.x = 2\nreturn b"), "2")
+    test.eq(flagged("local a = Point(1)\na.x = 2\nlocal b = a\nreturn a.x + b.x"), "")
+    test.eq(flagged("local a = Point(1)\nfor _ = 1, 2 do\n    a.x += 1\n    local b = a\n    print(b.x)\nend"), "4")
+end
+
+function M.anArgumentIsFlaggedWhenTheFunctionWritesIt(): nil
+    local writes = "local function set(p: Point): nil\n    p.x = 2\nend\nlocal a = Point(1)\nset(a)\nreturn a"
+    test.eq(flagged(writes), "1 5")
+    local reads = "local function get(p: Point): int64\n    return p.x\nend\nlocal a = Point(1)\nreturn get(a)"
+    test.eq(flagged(reads), "")
+    local given = "local function set(exclusive p: Point): nil\n    p.x = 2\nend\nlocal a = Point(1)\nset(a)\nreturn a"
+    test.eq(flagged(given), "")
+end
+
+function M.aStoreIsFlaggedWhenEitherSideIsWrittenAfterIt(): nil
+    test.eq(flagged("local a = Point(1)\nlocal box = Box(point = a)\na.x = 2\nreturn box"), "2")
+    test.eq(flagged("local a = Point(1)\nlocal box = Box(point = a)\nbox.point.x = 2\nreturn a"), "2")
+    test.eq(flagged("local a = Point(1)\nlocal box = Box(point = a)\nreturn box"), "")
+end
+
+function M.aResultThatOutlivesTheCallIsFlaggedAtItsReturn(): nil
+    test.eq(flagged("local held = Point(1)\nlocal function get(): Point\n    return held\nend\nreturn get"), "3")
+    test.eq(flagged("local function made(): Point\n    local p = Point(1)\n    p.x = 2\n    return p\nend\nreturn made"), "")
+end
+
+return M

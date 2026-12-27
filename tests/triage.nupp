@@ -196,6 +196,7 @@ edgestest                     | keep        | -                     | the projec
 editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
 editionarraytest              | keep        | -                     | the checker and library: edition 2's Array<T> as a program uses it, its bounds, loops, literals and methods, plain and typed
 editionmaptest                | keep        | -                     | the checker and library: edition 2's maps and sets, hashed and sorted, their literals, order, loops and operators, plain and typed
+editionstructstest            | keep        | -                     | nupp migrate --edition 2: the struct bindings, arguments, stores and returns it flags
 editiontest                   | keep        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2
 effectregiontest              | keep        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase
 effecttransporttest           | keep        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding
@@ -522,6 +523,7 @@ stringbuffernamespacetest     | keep        | -                     | the standa
 stringhelperstest             | keep        | -                     | the standard library: the plain-text string helpers, their results and their refusals
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
+structvaluetest               | keep        | -                     | a struct as an edition 2 value: copied where it is given a new place, compared field by field
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
 suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.nupp` gives it
 suitetriagetest               | keep        | -                     | holds `tests/triage.nupp` to the suites on disk

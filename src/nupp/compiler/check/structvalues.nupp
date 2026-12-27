@@ -1,0 +1,251 @@
+--[[
+Where an edition 2 module copies a struct.
+
+Edition 2 holds a struct by value. A struct's bytes are storage the program
+reaches by reference, so a variable, a field or an element stays the only one to
+name its bytes while every expression that reads one of them copies it where it
+is given a new place: bound to a name, passed as an argument, returned, or
+stored in a record, a table or a variable. Construction and the result of a
+function of this file, whose `return` copies, are storage nothing else names, and
+are given their place as they are. Any other call's result is copied: a generic
+function or one of edition 1 may give a struct it still holds.
+
+Reading in place copies nothing: a field or an element of a struct, a method's
+receiver, a `borrows` or `exclusive` argument, an operand and a comparison. A
+closure shares the variable it captures, so capturing copies nothing either. A
+struct stored in a struct's field or in an array of structs has its bytes
+copied by the store.
+
+`nupp.compiler.check.structcopies` leaves `structCopy` on each expression to copy
+once the file is typed, which the core form (`nupp.compiler.pe.coreform`) reads.
+]]
+
+local T = require("nupp.compiler.types")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local S = require("nupp.compiler.check.syntaxreads")
+
+--- What gives an expression a new place.
+export type Use = "binding" | "argument" | "return" | "store"
+
+--- The expressions that read a place rather than make a value.
+const PLACES: {
+    [string]: boolean
+} = {name = true, dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
+
+--- The operators that give one of their operands.
+const CHOOSES: {[string]: boolean} = {["and"] = true, ["or"] = true, ["??"] = true}
+
+const COMPARES: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+
+--- `t` as the program wrote it, or nil for one whose value is a loan of another's.
+local function held(t: T.Type?): T.Type?
+    local at: any = t
+    while at ~= nil and (at.tag == "const" or at.tag == "genericAlias") do
+        at = at.tag == "const" and at.inner or at.body
+    end
+    if at == nil or at.tag == "borrowed" or at.tag == "affine" or at.tag == "pinned" then
+        return nil
+    end
+
+    return at as T.Type
+end
+
+--- The struct declaration `t` names, or nil. An optional struct names its struct.
+export function named(t: T.Type?): T.Nominal?
+    local at: any = held(t)
+    if at ~= nil and at.tag == "union" and at.hasNil and #at.members == 2 then
+        at = held(at.members[1].tag == "nil" and at.members[2] or at.members[1])
+    end
+    local declared = at and (at.origin or at)
+    if declared and declared.tag == "nominal" and declared.declKind == "struct" then
+        return declared as T.Nominal
+    end
+
+    return nil
+end
+
+--- Records at argument `node` that its parameter reads it in place: one that borrows
+--- it, or a pointer or C parameter, which is given the bytes' address.
+export function pass(node: any, mode: string?, expected: T.Type?, foreign: boolean): nil
+    local pointer = foreign or expected ~= nil and T.unwrapOwnership(expected).tag == "ptr"
+    node.readInPlace = pointer or mode == "borrows" or mode == "exclusive"
+    node.changedInPlace = pointer or mode == "exclusive"
+    node.addressed = pointer
+end
+
+--- Whether the result of call `node` may be a struct something else holds.
+local function shared(view: syntaxview.View, node: any): boolean
+    local method = S.kind(view, node) == "methodCall" and S.field(view, node, "name") or nil
+    local signature: any = node.calleeType or method and method.inferredType
+    if node.recordConstruct
+        or node.structConstruct
+        or signature == nil
+        or signature.tag ~= "func"
+        or #signature.rets ~= 1
+        or signature.retPack.tail ~= nil
+    then
+        -- Several results are given as they are, since a copy is of one value.
+        return false
+    end
+    local callee = method == nil and S.field(view, node, "obj") or nil
+    local token = callee and S.kind(view, callee) == "name" and S.field(view, callee, "token") or nil
+    local definition = token and token.definition
+    local copies = definition ~= nil
+        and definition.filename == view.parse.filename
+        and #(signature.typeParams or {}) == 0
+
+    return not copies
+end
+
+--- Calls `found` with each expression of `root` that reads a struct where it is given a
+--- new place, and what gives it one, in source order.
+export function each(view: syntaxview.View, root: any, found: function(node: any, use: Use): nil): nil
+    local visit: function(node: any, use: Use?): nil
+
+    local function all(nodes: any, use: Use?): nil
+        for _, node in ipairs(nodes or {}) do
+            visit(node, use)
+        end
+    end
+
+    local function field(node: any, name: string, use: Use?): nil
+        local child = S.field(view, node, name)
+        if child ~= nil then
+            visit(child, use)
+        end
+    end
+
+    -- A call's arguments. A struct's construction stores the bytes of a struct it is
+    -- given, and another's holds what it is given.
+    local function arguments(node: any): nil
+        local args = S.field(view, node, "args")
+        if args == nil then
+            return
+        end
+        local use: Use? = "argument"
+        if node.structConstruct then
+            use = nil
+        elseif node.recordConstruct then
+            use = "store"
+        end
+        all(S.field(view, args, "exprs"), use)
+        field(args, "table", use)
+    end
+
+    -- What an assignment of `count` values gives the value of `target`. One value
+    -- stored in a struct's bytes is copied by the store. Several are all read before
+    -- the first is written, so each is copied first.
+    local function assigned(target: any, count: integer): Use?
+        if target == nil or S.kind(view, target) == "name" then
+            return "binding"
+        end
+        local owner = S.field(view, target, "obj")
+        local t = owner and T.unwrapOwnership(owner.inferredType or T.any) as any or nil
+        if count == 1 and t and (t.tag == "carray" or t.tag == "ptr" or named(t)) then
+            return nil
+        end
+
+        return "store"
+    end
+
+    local function binary(node: any, use: Use?): nil
+        local op: string = S.field(view, node, "op").text
+        if CHOOSES[op] then
+            -- A struct is never false, so `and` never gives the one on its left.
+            field(node, "lhs", op ~= "and" and use or nil)
+            field(node, "rhs", use)
+        elseif COMPARES[op] then
+            field(node, "lhs", nil)
+            field(node, "rhs", nil)
+        else
+            -- An operator is a method of one operand, and is given the other.
+            local left = S.field(view, node, "lhs")
+            local receives = left ~= nil and named(left.inferredType) ~= nil
+            field(node, "lhs", not receives and "argument" or nil)
+            field(node, "rhs", receives and "argument" or nil)
+        end
+    end
+
+    visit = function(node: any, use: Use?): nil
+        if syntaxview.isToken(node) then
+            return
+        end
+        local kind = S.kind(view, node)
+        if PLACES[kind] then
+            node.structCopy = nil
+            if use ~= nil and not node.readInPlace and named(node.inferredType) then
+                found(node, use)
+            end
+            if kind ~= "name" then
+                field(node, "obj", nil)
+                field(node, "expr", nil)
+            end
+        elseif kind == "paren" or kind == "castExpr" or kind == "orExitExpr" then
+            local name = kind == "orExitExpr" and "operand" or "expr"
+            local inner = S.field(view, node, name)
+            local given = not node.readInPlace and use or nil
+            node.structCopy = nil
+            if kind == "castExpr" and given ~= nil and inner ~= nil then
+                -- What an `any` holds is a struct once it is read as one.
+                if named(node.inferredType) and not named(inner.inferredType) then
+                    found(node, given)
+                    given = nil
+                end
+            end
+            field(node, name, given)
+        elseif kind == "namedArg" then
+            field(node, "value", use)
+        elseif kind == "ternary" then
+            field(node, "cond", nil)
+            field(node, "ifTrue", use)
+            field(node, "ifFalse", use)
+        elseif kind == "binop" then
+            binary(node, use)
+        elseif kind == "call" or kind == "safeCall" or kind == "methodCall" then
+            node.structCopy = nil
+            if use ~= nil and not node.readInPlace and named(node.inferredType) and shared(view, node) then
+                found(node, use)
+            end
+            field(node, "obj", nil)
+            arguments(node)
+        elseif kind == "fieldItem" or kind == "fieldNamed" then
+            field(node, "value", "store")
+        elseif kind == "fieldBracket" then
+            field(node, "key", "store")
+            field(node, "value", "store")
+        elseif kind == "localStmt" then
+            all(S.field(view, node, "exprs"), "binding")
+            field(node, "patternSource", nil)
+        elseif kind == "assignStmt" then
+            local targets = S.field(view, node, "targets") or {}
+            all(targets, nil)
+            for index, value in ipairs(S.field(view, node, "exprs") or {}) do
+                visit(value, assigned(targets[index], #targets))
+            end
+        elseif kind == "compoundAssign" then
+            local target = S.field(view, node, "target")
+            field(node, "target", nil)
+            field(node, "value", assigned(target, 1))
+        elseif kind == "returnStmt" then
+            all(S.field(view, node, "exprs"), not S.field(view, node, "constructorReturn") and "return" or nil)
+        elseif kind == "shortfn" then
+            field(node, "body", nil)
+            field(node, "expr", "return")
+        elseif kind == "yieldStmt" then
+            field(node, "value", "binding")
+        elseif kind == "switchCase" or kind == "switchElse" then
+            all(S.field(view, node, "values"), nil)
+            field(node, "guard", nil)
+            field(node, "expr", "binding")
+            field(node, "body", nil)
+        elseif kind == "ifClause" or kind == "elseifClause" then
+            field(node, "cond", S.field(view, node, "binding") and "binding" or nil)
+            field(node, "body", nil)
+        else
+            all(syntaxview.children(view, node), nil)
+        end
+    end
+    visit(root, nil)
+end

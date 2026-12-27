@@ -769,6 +769,137 @@ export function assignElement(ctx: any, node: any, declared: any, slot: integer,
     ctx.emit(node, "LibCall", {corelibrary.id("STORAGE_COPY"), slot, value, size}, "tagged")
 end
 
+-- `value`, a struct or nil of `node`'s checked type, as a struct of its own: new
+-- storage with its bytes, which an edition 2 module gives each new place.
+export function copy(ctx: any, node: any): integer
+    local optional = origin(node.inferredType) == nil
+    local declared = need(origin(present(node.inferredType, true)), "a struct copy has no struct type")
+    local held = ctx.hold(ctx.expression(node, "tagged"))
+
+    local function made(c: any): nil
+        local size = layout(declared).size
+        local storage = c.hold(allocation(c, node, declared, integerConstant(c, node, 1)))
+        if size > 0 then
+            local count = integerConstant(c, node, size)
+            c.emit(
+                node,
+                "LibCall",
+                {corelibrary.id("STORAGE_COPY"), c.readHeld(storage), c.readHeld(held), count},
+                "tagged"
+            )
+        end
+        c.write(held, c.readHeld(storage))
+        c.release(storage)
+    end
+
+    if optional then
+        local none = ctx.emit(node, "Eq", {ctx.readHeld(held), ctx.emit(node, "Nil", {}, "tagged")}, "tagged")
+        ctx.when(node, none, made, nil, true)
+    else
+        made(ctx)
+    end
+    local result = ctx.readHeld(held)
+    ctx.release(held)
+
+    return result
+end
+
+-- Runs `equal` where every field of the structs held in `left` and `right`, both of
+-- `declared`, holds the same: a number compared as `==` compares it, so a NaN is
+-- never the same, a nested struct by its own fields and a fixed array by its
+-- elements.
+local function whenSame(ctx: any, node: any, declared: any, left: any, right: any, equal: any): nil
+    local names: {string} = declared.fieldOrder or {}
+
+    local function test(c: any, a: integer, b: integer, rest: any): nil
+        c.when(node, c.emit(node, "Eq", {a, b}, "tagged"), rest)
+    end
+
+    local field: function(c: any, index: integer): nil
+    field = function(c: any, index: integer): nil
+        local name = names[index]
+        if name == nil then
+            equal(c)
+            return
+        end
+        local reached = member(declared, name)
+
+        local function rest(inner: any): nil
+            field(inner, index + 1)
+        end
+
+        refuseUnless(reached.vector == nil, "comparing a struct with a fixed vector field is not lowered")
+        if reached.nested then
+            local a = c.hold(load(c, node, c.readHeld(left), reached))
+            local b = c.hold(load(c, node, c.readHeld(right), reached))
+            whenSame(c, node, reached.nested, a, b, rest)
+            c.release(b)
+            c.release(a)
+        elseif reached.element then
+            local width = (reached.size as integer) // (reached.count as integer)
+
+            local function item(inner: any, at: integer): nil
+                if at == reached.count then
+                    rest(inner)
+                    return
+                end
+                local offset = (reached.offset as integer) + at * width
+                local a = fetch(inner, node, inner.readHeld(left), reached.element, offset)
+                local b = fetch(inner, node, inner.readHeld(right), reached.element, offset)
+                test(inner, a, b, function(deeper: any): nil
+                    item(deeper, at + 1)
+                end)
+            end
+
+            item(c, 0)
+        else
+            local a = c.hold(load(c, node, c.readHeld(left), reached))
+            local b = load(c, node, c.readHeld(right), reached)
+            test(c, c.readHeld(a), b, rest)
+            c.release(a)
+        end
+    end
+    field(ctx, 1)
+end
+
+-- `a == b` or `a ~= b` of two structs of one declaration, either of which may be
+-- nil, compared field by field (`node.structEqual`).
+export function compare(ctx: any, node: any, a: integer, b: integer): integer
+    local left, right = ctx.hold(a), ctx.hold(b)
+    local declared = need(origin(present(node.lhs.inferredType, true)), "a struct comparison has no struct type")
+    local result = ctx.hold(ctx.emit(node, "K", {pool(ctx, "false", "")}, "tagged"))
+
+    local function bothPresent(c: any): nil
+        whenSame(c, node, declared, left, right, function(inner: any): nil
+            inner.write(result, inner.emit(node, "K", {pool(inner, "true", "")}, "tagged"))
+        end)
+    end
+
+    if origin(node.lhs.inferredType) and origin(node.rhs.inferredType) then
+        bothPresent(ctx)
+    else
+        local function absent(c: any, held: any): integer
+            return c.emit(node, "Eq", {c.readHeld(held), c.emit(node, "Nil", {}, "tagged")}, "tagged") as integer
+        end
+
+        ctx.when(node, absent(ctx, left), function(c: any): nil
+            c.write(result, absent(c, right))
+        end)
+        ctx.when(node, absent(ctx, left), function(c: any): nil
+            c.when(node, absent(c, right), bothPresent, nil, true)
+        end, nil, true)
+    end
+    local same = ctx.readHeld(result)
+    ctx.release(result)
+    ctx.release(right)
+    ctx.release(left)
+    if node.op.text == "~=" then
+        return ctx.emit(node, "Not", {same}, "tagged") as integer
+    end
+
+    return same
+end
+
 -- Full recursive C types, so libffi classifies structs from their actual
 -- members. A size-only descriptor loses mixed floating/integer ABI classes.
 const CODES: {

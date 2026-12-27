@@ -580,6 +580,13 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
             return substringEquals(ctx, node, call, other, operation == "~=")
         end
     end
+    if node.structEqual then
+        local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
+        if operands == nil then
+            return nil
+        end
+        return taggedstructs.compare(ctx, node, operands[1], operands[2])
+    end
     -- `a ~= b` is `not (a == b)`.
     if operation == "~=" then
         local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})

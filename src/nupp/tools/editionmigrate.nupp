@@ -16,6 +16,9 @@ A file is planned in two passes, each from the checker's types:
    `number` (`NUPP2152`), the long sized names (`NUPP2153`) and an empty `{}`
    with no type to take (`NUPP2154`).
 
+A struct that both sides of a binding, an argument or a store may still change is
+flagged, since edition 2 copies it there (`nupp.tools.editionstructs`).
+
 Any other site the new edition reads differently -- a position held in a name
 the tool cannot follow, a string edition 2 validates where it is made, a
 constant the type cannot hold -- is flagged with its rule and its reason as a
@@ -34,6 +37,7 @@ local relations = require("nupp.compiler.types.relations")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local editiongroups = require("nupp.tools.editiongroups")
+local editionstructs = require("nupp.tools.editionstructs")
 local migrate = require("nupp.tools.migrate")
 
 --- The code every flagged site is reported under.
@@ -1114,6 +1118,7 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
         end
     end)
     movePositions(p, parsed.root, env, source)
+    editionstructs.flag(parsed, p.text, p.flag)
     local moved, first = applied(source, edits)
 
     -- A fix gives a value a type, which can show an error where it is used, and
