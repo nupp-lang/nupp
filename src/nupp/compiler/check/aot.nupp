@@ -110,13 +110,13 @@ export function install(c: state.Checker): Ops
                 local name = F.DotIndex.name(view, callee)
                 local baseExact = base ~= nil and (base as any).exactCallExport or nil
                 if baseExact ~= nil and name ~= nil then
-                    exact = {identity = baseExact.identity .. "." .. name.text,}
+                    exact = {identity = baseExact.identity .. "." .. name.text, own = baseExact.own}
                 end
                 local token = base ~= nil and F.NameExpr.is(view, base) and F.NameExpr.token(view, base) or nil
                 local definition = token ~= nil and (token as any).definition or nil
                 local moduleName = definition ~= nil and definition.requiredModule or nil
                 if exact == nil and moduleName ~= nil and name ~= nil then
-                    exact = {identity = moduleName .. "." .. name.text,}
+                    exact = apiidentity.exportOf(c, moduleName, name.text)
                 end
             end
             if exact == nil and callee ~= nil and F.NameExpr.is(view, callee) then
@@ -126,7 +126,7 @@ export function install(c: state.Checker): Ops
             end
 
             if exact == nil and callee ~= nil then
-                local identity = apiidentity.sourceExpression(c, callee)
+                local identity = apiidentity.expression(c, callee)
                 if identity ~= nil then
                     exact = {identity = identity,}
                 end
@@ -161,7 +161,7 @@ export function install(c: state.Checker): Ops
                     return nil, nil, nil
                 end
                 local exact = exactCall(current)
-                local identity = exact ~= nil and apiidentity.canonical(exact.identity) or nil
+                local identity = exact ~= nil and not exact.own and apiidentity.canonical(exact.identity) or nil
                 if identity ~= nil then
                     local key = identity:lower()
                     local contract = reducerContracts.CONSTRUCTORS[key] or reducerContracts.FLOATING[key]
@@ -302,7 +302,7 @@ export function install(c: state.Checker): Ops
             if kind == "call" then
                 local callee = F.Call.obj(view, current)
                 local exact = exactCall(current)
-                if exact ~= nil and apiidentity.canonical(exact.identity) == "io.gpu.workgroups" then
+                if exact ~= nil and not exact.own and apiidentity.canonical(exact.identity) == "io.gpu.workgroups" then
                     walk(callee, false)
                     local args = argumentsOf(F.Call.args(view, current))
                     walk(args[1], false)

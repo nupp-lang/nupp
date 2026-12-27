@@ -54,6 +54,47 @@ export function declaring(t: any): string
     return t.moduleName or t.sealedModule or ""
 end
 
+--- Whether `member` of the module `module` is a program's own, though the library also
+--- has a module of that name, or nil where the library has none. With no `member`,
+--- whether the module is. The answer holds for one check, since a program may gain or
+--- lose the file.
+export function isOwn(c: any, module: string, member: string?): boolean?
+    local env = c.env
+    if env == nil or env.ownsExport == nil then
+        return nil
+    end
+    local known: {[string]: any} = c.ownExports or {}
+    c.ownExports = known
+    local first = member ~= nil and member:match("^[^.]+") or nil
+    local key = first ~= nil and module .. "\0" .. first or module
+    local own = known[key]
+    if own == nil then
+        own = env.ownsExport(env, module, first)
+        known[key] = own == nil and "none" or own
+    end
+    if own == "none" then
+        return nil
+    end
+
+    return own
+end
+
+--- What a use of the export `member` of `module` carries to say which one it is.
+export function exportOf(c: any, module: string, member: string): any
+    return {
+        module = module,
+        member = member,
+        identity = module .. "." .. member,
+        own = isOwn(c, module, member) or nil,
+    }
+end
+
+--- The module of a use that `exportOf` describes, or an empty name where the export is
+--- a program's own under the name of one of the library's.
+export function exporting(exact: any): string
+    return exact.own and "" or exact.module
+end
+
 export function legacy(path: string): string
     if path:sub(1, 7) == "io.gpu." then
         for _, private in ipairs(PRIVATE_MODULES) do
@@ -164,14 +205,66 @@ export function sourceExpression(c: any, node: any): string?
     return nil
 end
 
+-- Whether `path` leads through a program's own module, though the library has one of
+-- that name. The longest module name in it is the one that decides.
+local function ownPath(c: any, path: string): boolean
+    local module: string? = path
+    while module do
+        local own = isOwn(c, module, path:sub(#module + 2):match("^[^.]+"))
+        if own ~= nil then
+            return own
+        end
+        module = module:match("^(.*)%.[^.]+$")
+    end
+
+    return false
+end
+
+-- Whether a name is one of the language's own, such as `math`, or an alias of a member
+-- of one. A program's module of that name doesn't change what it means.
+local function isBuiltin(c: any, text: string, definition: any): boolean
+    if not definition then
+        return false
+    end
+    local builtin = c.env and c.env.globals and c.env.globals[text]
+
+    return builtin ~= nil and definition == builtin.definition
+        or definition.namespacePath ~= nil and not definition.requiredModule and not definition.exactCallExport
+end
+
+-- The two that follow answer only for the library's own: a path through a program's
+-- module of the same name has no intrinsic meaning.
 local function resolvePath(c: any, written: string): string?
     local path = sourcePath(c, written)
-    return path and canonicalPath(path) or nil
+    local root = written:match("^[^.]+") or written
+    local entry = c.lookupEntry(root)
+    if path == nil or not isBuiltin(c, root, entry and entry.definition) and ownPath(c, path) then
+        return nil
+    end
+
+    return canonicalPath(path)
 end
 
 export function expression(c: any, node: any): string?
     local path = sourceExpression(c, node)
-    return path and canonicalPath(path) or nil
+    if path == nil then
+        return nil
+    end
+    local root = node
+    while root.kind == "dotIndex" and root.obj do
+        root = root.obj
+    end
+    local token = root.kind == "name" and root.token
+    local definition = nil
+    if token then
+        local entry = not token.definition and c.lookupEntry(token.text)
+        definition = token.definition or entry and entry.definition
+    end
+    if not (token and isBuiltin(c, token.text, definition)) and ownPath(c, path) then
+        return nil
+    end
+
+    return canonicalPath(path)
 end
 
 export const canonical = canonicalPath

@@ -152,6 +152,7 @@ local function copyDefinition(definition: any): any?
         -- through: `table.Array.destroy` reaches the cleanup `nupp.array`
         -- declares only by way of the module `Array` is bound to.
         requiredModule = definition.requiredModule,
+        ownModule = definition.ownModule,
         namespacePath = definition.namespacePath,
         scalarIntrinsic = definition.scalarIntrinsic,
         -- What an exported `@inline` function's callers are compiled from.
@@ -169,7 +170,12 @@ local function copyDefinition(definition: any): any?
     end
     local exact = definition.exactCallExport
     if type(exact) == "table" then
-        copied.exactCallExport = {module = exact.module, member = exact.member, identity = exact.identity,}
+        copied.exactCallExport = {
+            module = exact.module,
+            member = exact.member,
+            identity = exact.identity,
+            own = exact.own,
+        }
     end
 
     return copied

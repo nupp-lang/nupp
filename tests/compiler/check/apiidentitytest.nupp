@@ -169,6 +169,53 @@ end
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 end
 
+-- The same holds for functions the checker gives a meaning of its own, whether a
+-- program reaches its module through `require`, an import of a member or a path. What
+-- the program's module publishes from the library's is still the library's.
+function M.aProgramsOwnFunctionIsNotTheLibrarys(): nil
+    local source = [[
+local assert = require("assert")
+local handles = require("own")
+local {range} = require("bytes.span")
+export function count(value: integer?): integer
+    assert.that(value)
+    handles.drop(3)
+    handles.drop(3)
+    return range(1, 2)
+end
+]]
+    local dir = projects.create({
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["src/assert.nupp"] = [[
+export function that(value: any): nil
+end
+]],
+        ["src/own.nupp"] = [[
+export function drop(count: integer): integer
+    return count
+end
+]],
+        [
+            "src/bytes/span.nupp"
+        ] = [[
+export nupp.mem.span.{fromString}
+export function range(first: integer, last: integer): integer
+    return last - first
+end
+]],
+        ["src/main.nupp"] = source,
+    })
+    local env = envMod.new(dir, {cache = false})
+    local _, diagnostics = envMod.checkModuleSource(env, dir .. "/src/main.nupp", source)
+    test.eq(env.ownsExport(env, "own", "drop"), true)
+    test.eq(env.ownsExport(env, "bytes.span", "range"), true)
+    test.eq(env.ownsExport(env, "bytes.span", "fromString"), false, "a published library function is the library's")
+    test.eq(env.ownsExport(env, "simd", "load"), false, "the program has no such module")
+    test.eq(env.ownsExport(env, "main"), nil, "the library has no such module")
+    os.remove(dir, true)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+end
+
 function M.preservesOneNominalAndOneEvaluatorLibrary(): nil
     local env = finalEnv()
     test.eq(identities.lookup(env.globalTypes, "types.reflect"), env.globalTypes["types.reflect"])

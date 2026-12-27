@@ -170,7 +170,10 @@ export function install(c: state.Checker): state.StatHandlers
                         local holder = c.lookupEntry(S.field(view, source, "token").text)
                         moduleName = holder and holder.requiredModule
                     end
-                    effect = effect or moduleName and native.forModuleMember(moduleName, fieldName)
+                    effect = effect
+                        or moduleName
+                        and not apiidentity.isOwn(c, moduleName, fieldName)
+                        and native.forModuleMember(moduleName, fieldName)
                     if effect then
                         -- A value selected by a pattern carries the same runtime
                         -- dependency as an ordinary member read, including aliases.
@@ -247,11 +250,7 @@ export function install(c: state.Checker): state.StatHandlers
                         end
                         if source.requiredModule then
                             boundEntry.requiredModule = source.requiredModule
-                            boundEntry.exactCallExport = {
-                                module = source.requiredModule,
-                                member = fieldName,
-                                identity = source.requiredModule .. "." .. fieldName,
-                            }
+                            boundEntry.exactCallExport = apiidentity.exportOf(c, source.requiredModule, fieldName)
                             if boundEntry.definition then
                                 boundEntry.definition.requiredModule = source.requiredModule
                                 boundEntry.definition.exactCallExport = boundEntry.exactCallExport
@@ -649,13 +648,10 @@ export function install(c: state.Checker): state.StatHandlers
                 -- whole of what an editor needs to find where one of them was written.
                 if boundEntry.definition then
                     boundEntry.definition.requiredModule = initNode.requiredModule
+                    boundEntry.definition.ownModule = apiidentity.isOwn(c, initNode.requiredModule) or nil
                 end
                 if boundEntry.t and T.unwrapOwnership(boundEntry.t).tag == "func" then
-                    boundEntry.exactCallExport = {
-                        module = initNode.requiredModule,
-                        member = "$return",
-                        identity = initNode.requiredModule .. ".$return",
-                    }
+                    boundEntry.exactCallExport = apiidentity.exportOf(c, initNode.requiredModule, "$return")
                     if boundEntry.definition then
                         boundEntry.definition.exactCallExport = boundEntry.exactCallExport
                     end
@@ -704,7 +700,10 @@ export function install(c: state.Checker): state.StatHandlers
                 and boundEntry.definition
                 and stat.isConst
                 and rangeExport
-                and (rangeExport.module == "nupp.mem.indexed" or rangeExport.module == "bytes.span")
+                and (
+                    apiidentity.exporting(rangeExport) == "nupp.mem.indexed"
+                    or apiidentity.exporting(rangeExport) == "bytes.span"
+                )
                 and rangeExport.member == "range"
                 and indexedRangeCall
             then

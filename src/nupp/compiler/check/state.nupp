@@ -91,6 +91,10 @@ export type Definition = {
     qualifiedName: string?,
     qualifiedRootDefinition: any,
     requiredModule: string?,
+
+    --- That `requiredModule` is a program's own, under the name of one of the
+    --- library's.
+    ownModule: boolean?,
     exactCallExport: any,
     libraryAlias: string?,
     libraryAliasOf: any,
