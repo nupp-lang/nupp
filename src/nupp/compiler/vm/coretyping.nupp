@@ -462,7 +462,10 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
     local words = counted(g)
     local expected: {[integer]: string} = {}
     for value, kind in pairs(kinds) do
-        expected[value] = kindClass(kind) or NILABLE_CLASSES[kind]
+        local held = kindClass(kind) or NILABLE_CLASSES[kind]
+        if held ~= nil then
+            expected[value] = held
+        end
     end
     local unmade = unfinished(g)
     local unsure = (next(computed) ~= nil or next(words) ~= nil) and doubtful(g) or {}
