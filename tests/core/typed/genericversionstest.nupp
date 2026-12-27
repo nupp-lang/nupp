@@ -746,7 +746,11 @@ local function spared<T is number>(value: T?, by: T, times: integer): T
     if value == nil then
         return -reached
     end
-    return -value + (value // by) * reached
+    local left = value
+    for _ = 1, 1 do
+        left = -value + (value // by) * reached
+    end
+    return left
 end
 local least = -9223372036854775807 - 1
 local none: integer? = nil
