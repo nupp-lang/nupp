@@ -644,6 +644,22 @@ function M.whatAStatementReadsReachesEveryFunction(): nil
     fixture.remove(dir)
 end
 
+-- An editor tells of a header by the path it was opened under.
+function M.aSessionToldOfAHeaderByAnotherPathReadsItAgain(): nil
+    local dir = fixture.tempProject({["src/probe.h"] = "int probe_add(int a, int b);\n"})
+    local main = dir .. "/src/m.nupp"
+    local inc = incremental.new(dir, {memoryOnly = true, cache = false, config = {include = {"src"}}})
+    inc.openDocument(
+        main,
+        "const C = cheader(\"probe.h\")\n\nexport function run(): integer\n    return C.probe_add(1, 2)\nend\n"
+    )
+    testAssert.eq(said(inc.checkFile(main)), "", "the project checks")
+    fixture.write(dir .. "/src/probe.h", "int probe_sum(int a, int b);\n")
+    inc.diskChanged(dir .. "/src/../src/probe.h", 2)
+    assert(said(inc.checkFile(main)):find("NUPP2004", 1, true), "the old name is refused")
+    fixture.remove(dir)
+end
+
 -- What one process keeps, the next one is offered as text.
 function M.recordsReachALaterProcess(): nil
     local inc = session(FILES, true)
