@@ -273,3 +273,50 @@ export function ranges(): uint64
 
     return answer
 end
+
+-- Bits, for storage made before stores were marked: a narrow buffer written after the
+-- first capture is taken, and so is a large one, as the page written; a third the
+-- program left alone is not; and the next capture finds neither.
+export function madeBefore(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = tracked(a)
+            local mark = collector.scopeOpen(h)
+            local out = heap.zeroWords(a)
+            local narrow = corestorage.newstorage(h, corestorage.UINT8, 1000ULL)
+            collector.scopePush(h, values.TAG_OBJ | narrow)
+            local large = corestorage.newstorage(h, corestorage.UINT8, 100000ULL)
+            collector.scopePush(h, values.TAG_OBJ | large)
+            -- The third lies two cards on, so that the others' never covers it.
+            local i: uint64 = 0ULL
+            while i < 64ULL do
+                local _filler = small(h)
+                i = i + 1ULL
+            end
+            local still = corestorage.newstorage(h, corestorage.UINT8, 100000ULL)
+            collector.scopePush(h, values.TAG_OBJ | still)
+            cards.trackStores(h, a, true)
+            local _ = cards.take(h, out)
+            out.count = 0ULL
+            storagepages.take(h, large, out)
+
+            corestorage.written(h, narrow, corestorage.storagebase(narrow) + 10ULL, 1ULL)
+            corestorage.written(h, large, corestorage.storagebase(large) + 8192ULL, 1ULL)
+            out.count = 0ULL
+            _ = cards.take(h, out)
+            answer = bit(names(h, out, narrow), 0ULL) | bit(names(h, out, large), 1ULL)
+            answer = answer | bit(not names(h, out, still), 2ULL)
+            answer = answer | bit(takesOne(h, out, large, 8192ULL, 4096ULL), 3ULL)
+            out.count = 0ULL
+            _ = cards.take(h, out)
+            answer = answer | bit(not names(h, out, narrow) and not names(h, out, large), 4ULL)
+            collector.scopeClose(h, mark)
+            heap.wordsRelease(out)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end

@@ -333,10 +333,17 @@ local UNITS: any = {
             {"cardunits", "stores", 0},
             {"cardunits", "givenBack", 0},
             {"cardunits", "collected", 0},
-            {"cardunits", "ranges", 0}
+            {"cardunits", "ranges", 0},
+            {"cardunits", "madeBefore", 0}
         },
         cases = function(): ...any
-            return {{"stores", {}, 63}, {"givenBack", {}, 15}, {"collected", {}, 7}, {"ranges", {}, 255}}
+            return {
+                {"stores", {}, 63},
+                {"givenBack", {}, 15},
+                {"collected", {}, 7},
+                {"ranges", {}, 255},
+                {"madeBefore", {}, 31}
+            }
         end
     },
     {
