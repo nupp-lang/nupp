@@ -16,12 +16,14 @@ const entries = require("nupp.core.optimize.entries")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const guesses = require("nupp.core.optimize.guesses")
 const lower = require("nupp.core.optimize.lower")
+const phases = require("nupp.core.optimize.phases")
 const pages = require("nupp.core.stitch.pages")
 const program = require("nupp.core.stitch.program")
 const source = require("nupp.core.optimize.source")
 const transport = require("nupp.core.transportbundle")
 local context = require("nupp.runtime.core.context")
 local graphstage = require("nupp.compiler.pe.graphstage")
+const {type Phases} = require("nupp.core.optimize.phases")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 const {type Builders, type Result} = require("nupp.core.optimize.construct")
 const {type Refusals} = require("nupp.core.optimize.compile")
@@ -145,14 +147,17 @@ export function layoutOf(kit: Kit): function(string): integer
     end
 end
 
--- Fills new pages with the code of `built` for `request`: the code's address.
+-- Fills new pages with the code of `built` for `request`: the code's address. Adds what
+-- each step took to `spent`.
 local function place(
     kit: Kit,
     request: Request,
     opcodes: {integer},
     built: Result,
-    failures: {[integer]: integer}
+    failures: {[integer]: integer},
+    spent: Phases
 ): integer
+    local started = os.clock()
     local where: lower.Place = {
         code = request.code,
         opcodes = opcodes,
@@ -167,12 +172,15 @@ local function place(
         failures = failures
     }
     local graph = lower.run(built.graph, where)
+    started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
-    local emitted = graphstage.emit(flatverify.nested(graph, "handler"), {
-        machine = kit.machine,
-        dispatch = context.DISPATCH_TABLE,
-        check = true
-    })
+    phases.lap(spent, "verify", started)
+    local emitted = graphstage.emit(
+        flatverify.nested(graph, "handler"),
+        {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
+        spent
+    )
+    started = os.clock()
     local way = entries.of(kit.machine, request.code, lower.entriesOf(where), emitted.frameBytes as integer, {
         integers = where.layout("nupp.runtime.core.frames.Frame.integers"),
         floats = where.layout("nupp.runtime.core.frames.Frame.floats")
@@ -207,6 +215,8 @@ local function place(
         pages.free(at, mapped)
         error(problem, 0)
     end
+
+    phases.lap(spent, "place", started)
 
     return at + entries.HEADER_AT
 end
@@ -323,7 +333,7 @@ local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: 
         emit = function(built: Result, _: any): any
             inlined = built.inlined
 
-            return place(kit, request, opcodes, built, failures)
+            return place(kit, request, opcodes, built, failures, refusals.phases)
         end
     })
 
@@ -339,6 +349,7 @@ export function fitting(refusals: Refusals, id: integer, calls: boolean, attempt
         return
     end
     local first = compile.none()
+    first.phases = refusals.phases
     attempt(first, true)
     local refused = first.functions[id]
     if refused == nil then

@@ -63,7 +63,12 @@ const OPTIMIZING = os.getenv("NUPP_CORE_TIER") == "2" and require("nupp.core.opt
 local status = root.main(argv)
 if OPTIMIZING then
     local counts = require("nupp.core.optimize.service").stop()
-    io.stderr:write(("tier 2: %d made, %d refused, %.2f s\n"):format(counts.made, #counts.refused, counts.seconds))
+    local checks, all = require("nupp.core.optimize.phases").checking(counts.phases)
+    io.stderr:write(
+        (
+            "tier 2: %d made, %d refused, %.2f s, %.0f%% of it checking\n"
+        ):format(counts.made, #counts.refused, counts.seconds, all > 0.0 and 100.0 * checks / all or 0.0)
+    )
     for _, problem in ipairs(counts.refused) do
         io.stderr:write("tier 2: ", problem, "\n")
     end
