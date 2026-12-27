@@ -205,4 +205,22 @@ function M.plainDataMatchesTheCodec(): nil
     assert(copy.continuation == continuation and copy[long] == long .. "!" and copy.files[1].position == 12)
 end
 
+function M.aSaveNamesOnlyWhatTheRuntimeHadBeforeTheProgramRan(): nil
+    local scheduler = require("nupp.runtime.scheduler")
+    coresnapshot.bindRuntime()
+
+    @nosuspend
+    local function sink(_: string?, _: number?, _: number?, _: string?): nil
+    end
+
+    -- The scheduler's own functions reach the program's function now, and an instance
+    -- that loads the save has no such function to name.
+    scheduler.reportWorker(sink)
+    local saved, bytes = pcall(coresnapshot.saveThread, suspended({sink = sink}))
+    scheduler.reportWorker(nil)
+    assert(saved, bytes)
+    local copy = restored(bytes as string)
+    assert(type(copy.sink) == "function" and copy.sink ~= sink)
+end
+
 return M
