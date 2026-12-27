@@ -283,6 +283,34 @@ const bytes = snapshot.save(world)
 assert(#bytes <= 200000, "run `nupp snapshot inspect` to see what grew")
 ```
 
+## Save only what changed
+
+A program that sets the same world up every time it starts need not save it.
+`nupp.snapshot.base` keeps the world as start-up made it, and a save given that
+base holds only what changed since:
+
+```nupp
+local snapshot = require("nupp.snapshot")
+
+local world = {tiles = {}}
+for index = 1, 1000 do
+    world.tiles[index] = {height = index % 7}
+end
+const base = snapshot.base(world)
+
+world.tiles[40].height = 12
+local bytes = snapshot.save(world, {base = base})
+assert(#bytes < 200)
+
+local restored = snapshot.load(bytes, {base = base})
+assert(restored.tiles[40].height == 12)
+```
+
+A fresh process of the same build makes the same base and loads the save. Make
+the base at the same point of every run, before anything that differs from one
+to the next, such as reading input or a random seed. A program whose base differs
+refuses the save, naming both bases.
+
 ## Related
 
 - [Serialization](serde.md) keeps codecs off types through bindings, and

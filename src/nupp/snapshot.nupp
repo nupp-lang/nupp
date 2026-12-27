@@ -56,11 +56,16 @@ and version; migrating an older version is not yet supported and is refused.
 string is written once, a sequence of integers is their differences, and the
 whole is compressed. `sizes` says where the bytes of either went, by root, by
 type and by field path, and so does `nupp snapshot inspect FILE`.
+
+`base` keeps a value as the program made it when it started. A save given that
+base holds only what changed since, and a fresh process of the same build, which
+makes the same base, loads it.
 ]]
 
 const host = require("nupp.vm.snapshot")
 const files = require("nupp.vm.files")
 const restorepolicies = require("nupp.runtime.restorepolicies")
+const basedsave = require("nupp.runtime.basedsave")
 const compactsave = require("nupp.runtime.compactsave")
 const operations = require("nupp.runtime.operations")
 const savesizes = require("nupp.runtime.savesizes")
@@ -94,6 +99,15 @@ export type Resource = {
 --- the restore policy of an identity or a secret makes a new one, or refuses.
 export type Mode = restorepolicies.Mode
 
+--- A value as the program made it when it started, which `Options` names so that
+--- a save holds only what changed since.
+---
+--- @field id the same in every process whose value was the same
+export record Base
+    @readonly id: string
+    @private _base: basedsave.Base
+end
+
 --- What a save or restore applies.
 ---
 --- @field policies per-shape policies
@@ -101,7 +115,10 @@ export type Mode = restorepolicies.Mode
 --- @field shape the runtime shape name the restored root must have
 --- @field mode what a restore makes, `"resume"` unless given
 --- @field validate checks the candidate before publication; raising aborts it
+--- @field base the start-up base a save holds the changes since, and a load
+---     finds the rest in
 export type Options = {
+    base: Base?,
     policies: {Policy}?,
     resources: {Resource}?,
     shape: string?,
@@ -183,13 +200,54 @@ function Prepared.close(takes self: Prepared): nil
     host.discard(state._staged, state._resources)
 end
 
---- Saves the graph `value` reaches.
+--- Keeps the graph `value` reaches as a base for later saves of it. Call it at
+--- the same point of every run, once the program has set the value up and before
+--- anything a run does differently, such as reading input. `options` are those the
+--- saves use.
+---
+--- ```nupp
+--- const snapshot = require("nupp.snapshot")
+---
+--- local world = {tiles = {}, players = {}}
+--- for index = 1, 1000 do
+---     world.tiles[index] = {height = index % 7}
+--- end
+--- const base = snapshot.base(world)
+---
+--- world.tiles[40].height = 12
+--- local bytes = snapshot.save(world, {base = base})
+--- assert(#bytes < 200)
+--- assert(snapshot.load(bytes, {base = base}).tiles[40].height == 12)
+--- ```
+--- @raises string as `save`
+export function base(value: any, options: Options?): Base
+    local policies = options ~= nil and options.policies or nil
+    local resources = options ~= nil and options.resources or nil
+    local made = basedsave.baseOf(host.save(value, policies, resources))
+
+    return Base(id = made.id, _base = made)
+end
+
+-- The graph a save holds, with what it left to a base.
+local function graphOf(bytes: string, options: Options?): string
+    local against = options ~= nil and options.base or nil
+    if against ~= nil and basedsave.isBased(bytes) then
+        return basedsave.unpack(bytes, against._base)
+    end
+
+    return compactsave.unpack(bytes)
+end
+
+--- Saves the graph `value` reaches. With a `base`, an object unchanged since is
+--- left out, and only a program with the same base can load the save.
 --- @raises string when the graph holds a resource it cannot save, or a hook fails
 export function save(value: any, options: Options?): string
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
+    local against = options ~= nil and options.base or nil
+    local graph = host.save(value, policies, resources)
 
-    return compactsave.pack(host.save(value, policies, resources))
+    return against ~= nil and basedsave.pack(graph, against._base) or compactsave.pack(graph)
 end
 
 -- `graph` is a save's graph: its bytes, unpacked.
@@ -215,7 +273,7 @@ end
 --- run and `validate` passed. Nothing is published until `publish`.
 --- @raises string when the snapshot is malformed, or a restore or check fails
 export function prepare(bytes: string, options: Options?): affine(Prepared)
-    return prepareValue(compactsave.unpack(bytes), options, true)
+    return prepareValue(graphOf(bytes, options), options, true)
 end
 
 --- Restores a graph and publishes it: `prepare` and `publish` in one step.
@@ -233,7 +291,7 @@ export function loadInto(bytes: string, target: any, options: Options?): any
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
     local value = host.loadInto(
-        compactsave.unpack(bytes),
+        graphOf(bytes, options),
         target,
         policies,
         resources,
@@ -428,20 +486,25 @@ export type SizeReport = {
 }
 
 --- Says where the bytes of a save go, whether `save` or `durable` wrote it,
---- without restoring it. A test can hold a save to a number of bytes with it.
---- @raises string when the bytes are not a save
-export function sizes(bytes: string): SizeReport
-    local graph = compactsave.unpack(bytes)
-    local graphs: {[string]: string} = {value = graph}
+--- without restoring it. A test can hold a save to a number of bytes with it. A
+--- save made against a base is read `against` that base, and an object unchanged since
+--- counts for the few bytes that say so.
+--- @raises string when the bytes are not a save, or need another base
+export function sizes(bytes: string, against: Base?): SizeReport
+    local traces: {[string]: savesizes.Traced} = {}
     local isDurable, found = pcall(envelope, bytes)
     if isDurable then
-        graphs = {}
-        graphs.root = compactsave.unpack(found.root as string)
+        traces.root = savesizes.traced(compactsave.unpack(found.root as string))
         for name, saved in pairs(found.sections) do
-            graphs["section " .. tostring(name)] = compactsave.unpack(saved as string)
+            traces["section " .. tostring(name)] = savesizes.traced(compactsave.unpack(saved as string))
         end
+    elseif against ~= nil and basedsave.isBased(bytes) then
+        local trace, encoded = basedsave.traced(bytes, against._base)
+        traces.value = {trace = trace, encoded = encoded}
+    else
+        traces.value = savesizes.traced(compactsave.unpack(bytes))
     end
-    local measured = savesizes.measure(graphs)
+    local measured = savesizes.measure(traces)
 
     return {
         bytes = #bytes,

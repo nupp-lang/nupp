@@ -24,7 +24,9 @@ local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local repeated = require("nupp.compiler.check.repeated")
 
 --- The calls whose first argument is a capture's root.
-export const CAPTURES: {[string]: boolean} = {["nupp.snapshot.save"] = true, ["nupp.snapshot.durable"] = true,}
+export const CAPTURES: {
+    [string]: boolean
+} = {["nupp.snapshot.save"] = true, ["nupp.snapshot.base"] = true, ["nupp.snapshot.durable"] = true,}
 
 const OVERRIDE_LINT = "snapshot-field-override"
 
@@ -34,6 +36,7 @@ export const SAVES: {
     [string]: boolean
 } = {
     ["nupp.snapshot.save"] = true,
+    ["nupp.snapshot.base"] = true,
     ["nupp.snapshot.load"] = true,
     ["nupp.snapshot.loadInto"] = true,
     ["nupp.snapshot.prepare"] = true,

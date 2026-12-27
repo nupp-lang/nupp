@@ -55,11 +55,25 @@ local function largestFirst(sizes: {Size}): {Size}
     return sizes
 end
 
---- The sizes of the graphs in `graphs`, each named by its root.
---- @raises string when one is no graph the snapshot codec wrote
-export function measure(graphs: {[string]: string}): Sizes
+--- A graph's trace, and the bytes of its encoding.
+export type Traced = {
+    trace: compactsave.Trace,
+    encoded: integer
+}
+
+--- The trace of graph `graph`.
+--- @raises string when it is no graph the snapshot codec wrote
+export function traced(graph: string): Traced
+    local trace: compactsave.Trace = {sizes = {}, parents = {}, steps = {}, types = {}, schemas = {}}
+    local encoded = compactsave.encode(graph, trace)
+
+    return {trace = trace, encoded = #encoded}
+end
+
+--- The sizes of the graphs that `traces` are of, each named by its root.
+export function measure(traces: {[string]: Traced}): Sizes
     local names: {string} = {}
-    for name in pairs(graphs) do
+    for name in pairs(traces) do
         names[#names + 1] = name
     end
     table.sort(names)
@@ -101,8 +115,8 @@ export function measure(graphs: {[string]: string}): Sizes
     end
 
     for _, name in ipairs(names) do
-        local trace: compactsave.Trace = {sizes = {}, parents = {}, steps = {}, types = {}, schemas = {}}
-        local bytes = #compactsave.encode(graphs[name] as string, trace)
+        local found = traces[name] as Traced
+        local trace, bytes = found.trace, found.encoded
         encoded += bytes
         roots[#roots + 1] = {name = name, count = #trace.sizes, bytes = bytes}
 

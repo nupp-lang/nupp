@@ -5,7 +5,8 @@ which the native walk writes and reads fast and a checkpoint kept in memory
 wants. A save that is stored or sent wants few bytes, so `pack` encodes it again
 and `unpack` gives the same graph back, byte for byte.
 
-A packed save is `MAGIC`, one byte that is 1 when the rest is deflated, and the
+A packed save is `MAGIC`, one byte that is 1 when the rest is deflated and 2 more
+when it holds what changed since a base (nupp.runtime.basedsave), and the
 encoding. A count, an id or an integer is a varint
 (nupp.core.bytecode.varint). In order:
 
@@ -43,15 +44,21 @@ const compression = require("nupp.compression")
 const MAGIC = "NUPPSAV2"
 const STORED = 0
 const DEFLATED = 1
+-- Added to either in a save that holds what changed since a base.
+const BASED = 2
 const FORMAT = "deflate-raw"
 
 -- The graph's frame: magic, kind, payload length, payload checksum, payload,
 -- which opens with the code flag and digest.
 const GRAPH_MAGIC = "NUPPSAV1"
-const GRAPH_HEADER = 21
+export const GRAPH_HEADER = 21
 const CHECKSUM_AT = 18
 const CHECKSUM_BYTES = 4
 const DIGEST_BYTES = 32
+
+--- The bytes of the code flag and digest.
+export const CODE_BYTES = DIGEST_BYTES + 1
+
 -- The graph codec's limit on a frame.
 const LIMIT = 256 * 1024 * 1024
 -- Counts and ids are four bytes there.
@@ -71,6 +78,10 @@ const KIND_THREAD = 18
 const KIND_MAIN = 19
 const KIND_SET = 20
 
+--- An object that is its base's, whose number follows. No graph the codec writes
+--- has one (nupp.runtime.basedsave).
+export const KIND_BASE = 255
+
 -- An object's tag here. A tag from RECORD up is a record: twice its schema's
 -- number, and one more when it holds entries that are no fields. `_KEY` is a
 -- string some table is keyed by.
@@ -89,6 +100,8 @@ const TAG_CLOSURE = 11
 const TAG_CELL = 12
 const TAG_THREAD = 13
 const TAG_MAIN = 14
+-- A base's object: how far its number is past the one after the last such.
+const TAG_BASE = 15
 const TAG_RECORD = 16
 
 -- A value's lowest bits: an even one is an integer, `OBJECT` an object's number
@@ -122,7 +135,7 @@ const DELTAS = 1
 -- The graph's references: a tag, then a value's eight bytes or an object's
 -- four-byte number.
 const REF_BITS = 0
-const REF_OBJECT = 1
+export const REF_OBJECT = 1
 const BITS_REF_BYTES = 9
 
 -- The bits of the values the graph writes in place.
@@ -225,9 +238,9 @@ local function pathStep(key: string): string
 end
 
 --- The bytes `pack` compresses: graph `graph` in the encoding above. `trace`,
---- when given, is filled.
+--- when given, is filled. `based` lets it hold objects of a base.
 --- @raises string when `graph` is not one the codec wrote
-export function encode(graph: string, trace: Trace?): string
+export function encode(graph: string, trace: Trace?, based: boolean?): string
     if #graph < GRAPH_HEADER or graph:sub(1, #GRAPH_MAGIC) ~= GRAPH_MAGIC then
         fail("is not a graph")
     end
@@ -553,6 +566,9 @@ export function encode(graph: string, trace: Trace?): string
         return kind == KIND_SET and "set" or "table"
     end
 
+    -- The number a base's object is most likely to have: one past the last.
+    local expected: integer = 0
+
     -- Writes the object at `at` and answers what it is.
     local function writeObject(): string
         local kind = byte()
@@ -606,6 +622,12 @@ export function encode(graph: string, trace: Trace?): string
         elseif kind == KIND_MAIN then
             put(TAG_MAIN)
             return "coroutine"
+        elseif kind == KIND_BASE and based then
+            put(TAG_BASE)
+            local id = u32()
+            signed((id - expected) as uint64)
+            expected = id + 1
+            return "unchanged"
         end
         fail("has an object of no known kind")
     end
@@ -654,9 +676,10 @@ end
 
 --- The graph `encode` made `bytes` of. A count makes this allocate no more than
 --- the bytes left can hold, and the whole graph is held to the codec's limit. Its
---- checksum is the one `encode` read, which the codec verifies.
+--- checksum is the one `encode` read, which the codec verifies. `based` lets it
+--- hold objects of a base.
 --- @raises string saying what is wrong with the save
-export function decode(bytes: string): string
+export function decode(bytes: string, based: boolean?): string
     local at: integer = 1
     local parts: {string} = {}
     local size: integer = 0
@@ -859,6 +882,8 @@ export function decode(bytes: string): string
         end
     end
 
+    local expected: integer = 0
+
     local function object(): nil
         local tag = number("an object's tag")
         if tag >= TAG_RECORD then
@@ -915,6 +940,13 @@ export function decode(bytes: string): string
             value()
         elseif tag == TAG_MAIN then
             put(string.char(KIND_MAIN))
+        elseif tag == TAG_BASE and based then
+            local id = (expected as uint64) + varints.unzigzag(wide("a base's object"))
+            if id > MOST then
+                fail("names an object its base does not have")
+            end
+            put(string.char(KIND_BASE) .. u32bytes(id as integer))
+            expected = (id as integer) + 1
         else
             fail("has an object of no known kind")
         end
@@ -944,28 +976,55 @@ export function decode(bytes: string): string
     return table.concat({GRAPH_MAGIC, kind, storage.encodeUint64(size as uint64), checksum, table.concat(parts)})
 end
 
+--- A graph with the frame of graph `like`, its checksum included, and `payload`.
+export function withPayload(like: string, payload: string): string
+    return table.concat({
+        like:sub(1, #GRAPH_MAGIC + 1),
+        storage.encodeUint64(#payload as uint64),
+        like:sub(CHECKSUM_AT, GRAPH_HEADER),
+        payload
+    })
+end
+
+--- A save of `body`, compressed when that is shorter. `based` marks one that
+--- holds what changed since a base.
+export function frame(body: string, based: boolean): string
+    local how = based and BASED or 0
+    local deflated = compression.compress(FORMAT):compress(body)
+    if #deflated < #body then
+        return MAGIC .. string.char(how + DEFLATED) .. deflated
+    end
+
+    return MAGIC .. string.char(how + STORED) .. body
+end
+
+--- What `frame` was given.
+--- @raises string when `bytes` are not a save, or a damaged one
+export function body(bytes: string): (string, boolean)
+    local how = bytes:byte(#MAGIC + 1)
+    if bytes:sub(1, #MAGIC) ~= MAGIC or how == nil or how > BASED + DEFLATED then
+        error("snapshot: these bytes are not a save this version of Nupp reads", 0)
+    end
+    local held = bytes:sub(#MAGIC + 2)
+    if how % BASED == DEFLATED then
+        held = compression.compress(FORMAT):decompress(held, {maxoutputbytes = LIMIT})
+    end
+
+    return held, how >= BASED
+end
+
 --- Graph `graph` as a save is kept.
 --- @raises string when `graph` is not one the codec wrote
 export function pack(graph: string): string
-    local encoded = encode(graph)
-    local deflated = compression.compress(FORMAT):compress(encoded)
-    if #deflated < #encoded then
-        return MAGIC .. string.char(DEFLATED) .. deflated
-    end
-
-    return MAGIC .. string.char(STORED) .. encoded
+    return frame(encode(graph), false)
 end
 
 --- The graph `pack` made `bytes` of.
 --- @raises string saying what is wrong with the save
 export function unpack(bytes: string): string
-    local how = bytes:byte(#MAGIC + 1)
-    if bytes:sub(1, #MAGIC) ~= MAGIC or how ~= STORED and how ~= DEFLATED then
-        error("snapshot: these bytes are not a save this version of Nupp reads", 0)
-    end
-    local encoded = bytes:sub(#MAGIC + 2)
-    if how == DEFLATED then
-        encoded = compression.compress(FORMAT):decompress(encoded, {maxoutputbytes = LIMIT})
+    local encoded, based = body(bytes)
+    if based then
+        fail("holds what changed since a start-up base, and needs that base")
     end
 
     return decode(encoded)

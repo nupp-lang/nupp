@@ -544,7 +544,9 @@ nothing derivable:
 1. **Delta against start-up.** Module initialization is deterministic and
    restore does not rerun it, so the base of a save is the program's heap
    after start-up, which every copy of the same build can recreate. An
-   object unchanged since start-up is referenced, not stored.
+   object unchanged since start-up is referenced, not stored. The program names
+   the point: `nupp.snapshot.base(world)` keeps the graph, and a save or load
+   given that base uses it.
 2. **Nothing derived.** Assets are identities and hashes, GPU contents rebuild
    from their origins, compiled code is excluded, and caches and weak
    entries are dropped.
@@ -570,9 +572,15 @@ A durable type whose fingerprint changes without a migration fails the build:
 the project records each durable type's fingerprint, and a change needs a
 `serde.Migration` from the old one.
 
-The start-up base and change tracking since start-up need stable object IDs,
-the decision [incremental representation](#incremental-representation)
-leaves open.
+**Decided:** the start-up base needs no object IDs. A save compares the two graphs
+and matches objects by their place under the roots
+(`nupp.runtime.basedsave`), so a wrong match costs bytes and never a wrong
+restore. It still walks everything reachable: 0.5 s for 10,000 entities on an
+older compiler, about what encoding the whole graph takes. 100 changed entities
+of those save as 1.6 KB, against 93 KB. A save names its base by a digest, and a
+load whose program made another base refuses it. A durable save has no base,
+since a new build starts with other data. Deltas in memory still need stable
+IDs ([incremental representation](#incremental-representation)).
 
 #### Versioned durable saves
 
@@ -627,9 +635,8 @@ Full keyframes plus forward deltas:
   `auxPtr`, `auxLen`) with no spare word. The choice is a header word (8 bytes
   per object and one store per allocation) or a side table that also records a
   serial so slot reuse cannot confuse it. Decide it in the runtime contracts,
-  measured on the parser and checker workloads. Deltas, the
-  [start-up base](#encoding-and-size) and history from inputs all wait on
-  it.
+  measured on the parser and checker workloads. Deltas and history from inputs
+  wait on it.
 
   **Decided: slot address plus a per-slot reuse count**
   ([runtime contracts 4.15](nupp-runtime-contracts.md#4-collector)). Objects never move,
@@ -641,17 +648,16 @@ Full keyframes plus forward deltas:
   the count when it hands out a freed slot, one store beside the header it
   already writes. The header stays 32 bytes.
 
-  The side arrays exist only while history or a start-up base is enabled.
+  The side arrays exist only while history is enabled.
   A chunk allocated before that starts its counts at zero, which is correct
-  because no earlier capture in this epoch named its objects. With both
-  features disabled, no counters are maintained.
+  because no earlier capture in this epoch named its objects. With history
+  disabled, no counters are maintained.
 
   Keep a large allocation's count outside its mapping so release and remap
   at the same address cannot repeat an ID. Before a count wraps, signal
   rollover and start a fresh identity epoch. The next capture establishes a
   keyframe in that epoch before another delta can refer to its IDs. Never
-  compare a reset count with IDs from a retained branch or start-up base
-  without its epoch. A capture writes IDs as local references in its own
+  compare a reset count with IDs from a retained branch without its epoch. A capture writes IDs as local references in its own
   encoding. The full ID identifies objects across captures.
 
   The header-word alternative costs 8 bytes per object, 25% of the smallest

@@ -463,6 +463,7 @@ simdfixedlanestest            | keep        | -                     | integratio
 simdreducertest               | keep        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
 snapshotclitest               | keep        | -                     | nupp snapshot inspect prints where a save's bytes go
 snapshotpolicytest            | port        | -                     | the checker: captures are held to restore policies, and `prepare` to reversible effects
+snapshotbasetest              | keep        | -                     | a save against a start-up base holds only what changed and gives the whole graph back byte for byte
 snapshotdraintest             | keep        | -                     | a drain holds new operations, lets an atomic step finish and reports what is left
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
 snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse

@@ -166,7 +166,8 @@ graph TD
   - [x] `snapshot-typed-encoding` Encode saves by schema and type
     - Door: one-way: changes the one current save format.
     - Each durable type's schema appears once. Objects carry a type index and ordered values, integers and references are variable-length, strings share one table, numeric arrays are columns with delta-encoded integers, and the outer framing compresses through `bytes.compress`. A fixture shows the size against the current format.
-  - [ ] `snapshot-startup-base` Save only what changed since start-up
+  - [x] `snapshot-startup-base` Save only what changed since start-up
+    - Door: one-way: expose `nupp.snapshot.base` and the `base` option of a save and a load.
     - A save references objects unchanged since start-up instead of storing them, and restores in a fresh process of the same build. A world mostly unchanged since start-up saves only its changed objects.
   - [x] `snapshot-size-report` Report where a save's bytes go
     - Door: one-way: expose `nupp.snapshot.SizeReport` and `nupp snapshot inspect FILE`.
