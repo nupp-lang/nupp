@@ -163,6 +163,40 @@ level.root.enemies[3] = Enemy(hp = 5)
     )
 end
 
+function M.aFieldLeftToItsDefaultGoesInTheRegion(): nil
+    accepts(
+        [[
+local record Item
+    count: integer = 4
+    label: string = "x"
+    sizes: {integer} = {1, 2}
+end
+local record Bag
+    item: Item?
+end
+local function empty(): Bag
+    return Bag()
+end
+local bag = region.create(empty)
+bag.root.item = Item()
+bag.root.item = Item(count = 5)
+]]
+    )
+end
+
+function M.anOlderValueInsideABuiltOneIsRefused(): nil
+    refuses(
+        [[
+local function add(enemy: Enemy): nil
+    local level = region.create(load, "cave")
+    level.root.boss = Enemy(hp = 1, target = enemy)
+end
+]],
+        "NUPP2623",
+        "can't be stored in `level.root.boss`"
+    )
+end
+
 function M.anOlderValueCannotGoInTheRegion(): nil
     refuses(
         [[

@@ -375,8 +375,9 @@ export function install(c: state.Checker): Ops
             local built = value.construction and not value.constructorEntry
             if built and value.recordFields ~= nil then
                 -- What a construction holds is what landed in its fields, named or not.
+                -- A field's default is a constant.
                 for _, binding in ipairs(value.recordFields) do
-                    if not fresh(queries, binding.node or binding.defaultValue, depth + 1) then
+                    if not binding.isDefault and not fresh(queries, binding.node, depth + 1) then
                         return false
                     end
                 end
