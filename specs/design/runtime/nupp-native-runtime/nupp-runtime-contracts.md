@@ -508,7 +508,7 @@ replaces the count with a serial it takes when mapped, since a later mapping
 may land at the same address. The counts are one `uint32` per slot in a
 side array each chunk maps, recorded in `ChunkHeader.counts`, and the
 allocator raises a slot's count when it hands the slot out again. The header
-stays 32 bytes. Identity is off unless `heap.enableIdentity` turns it on for
+stays 32 bytes. Identity is off unless `snapshotcards.enableIdentity` turns it on for
 a heap; off, no array is mapped and the allocator only tests one pointer
 when it reuses a slot. A count at its limit restarts at 0 and raises the
 epoch, which changes every identity in the heap at once, so no identity

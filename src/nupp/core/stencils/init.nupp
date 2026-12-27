@@ -346,7 +346,8 @@ export function build(root: string, clang: string, machine: string, stencils: {S
         source = digest(root, machine, text),
         registers = convention.registers(object),
         stencils = {},
-        byName = {}
+        byName = {},
+        unread = {}
     }
     for _, item in ipairs(stencils) do
         local stencil = item.stencil

@@ -11,6 +11,7 @@ local coretarget: any = loader("nupp.compiler.vm.coretarget")
 local legacy: any = loader("tests.helpers.legacymetatables")
 local perf: any = loader("nupp.core.stitch.perf")
 local service: any = loader("nupp.core.stitch.service")
+local calls: any = loader("nupp.runtime.stitchcalls")
 local writes: any = loader("nupp.runtime.provider.snapshotwrites")
 
 const JIT = "NUPP_CORE_JIT"
@@ -465,7 +466,7 @@ return work
     local work = run(source)
     local before = service.report().stitched as integer
     local answer = work(function(): boolean
-        return service.start()
+        return service.start(nil, 4096)
     end)
     local made = (service.report().stitched as integer) - before
     service.stop()
@@ -476,6 +477,81 @@ return work
     end
     test.eq(answer, 200010000)
     assert(made >= 1, "the loop was found hot: " .. table.concat(service.report().refused, "; "))
+end
+
+-- A stitcher that answers nil is asked about a function again once it has been called
+-- as often as it had, and one that answers false is not.
+function M.aFunctionPutOffIsAskedAboutAgain(): nil
+    local twice = run("local function twice(n: integer): integer\n    return n * 2\nend\nreturn twice")
+    local asked: {[integer]: integer} = {}
+    allow("1")
+    calls.install(2)
+    local installed = calls.install(function(): any
+        local at = calls.request(0) as integer
+        asked[at] = (asked[at] or 0) + 1
+
+        if asked[at] == 3 then
+            return false
+        end
+
+        return nil
+    end)
+    if not installed then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local counts: {integer} = {}
+    for n = 1, 10 do
+        assert(twice(n) == n * 2)
+        local most: integer = 0
+        for _, count in pairs(asked) do
+            if count > most then
+                most = count
+            end
+        end
+        counts[n] = most
+    end
+    calls.install(nil)
+    allow("0")
+    test.eq(counts[1], 0, "it is not hot yet")
+    test.eq(counts[6], 3, "every second call asks")
+    test.eq(counts[10], 3, "until the stitcher refuses it")
+end
+
+-- With no number of calls asked for, stitching keeps to its share of the time.
+function M.stitchingWaitsOnceItHasTakenItsShareOfTheTime(): nil
+    local counted = run(
+        [[
+local function twice(n: integer): integer
+    return n * 2
+end
+
+return function(times: integer): integer
+    local total = 0
+    for i = 1, times do
+        total = total + twice(i)
+    end
+    return total
+end
+]]
+    )
+    allow("1")
+    if not service.start() then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local report = service.report()
+    local seconds, stitched, waited = report.seconds, report.stitched, report.waited
+    report.seconds = 1e9
+    local ok, total = pcall(counted, 40000)
+    service.stop()
+    allow("0")
+    report.seconds = seconds
+    test.eq(ok and total, 1600040000)
+    test.eq(report.stitched, stitched, "nothing is stitched")
+    assert(report.waited >= waited + 2, "a hot function is asked about again")
 end
 
 -- A list of `NODES` records the collector owns, whose numbers the program writes on
@@ -633,6 +709,71 @@ function M.aCaptureNamesTheChangedPagesOfALargeBuffer(): nil
     if not done then
         error(failure, 0)
     end
+end
+
+-- A finalizer is called from slots of the same frame the stitcher answers in, so a
+-- loop's jump takes the answer before it runs one that came due meanwhile.
+function M.aFinalizerDueWhileStitchingLosesNoAnswer(): nil
+    local spin = run(
+        [[
+local function spin(state: any): integer
+    local turns: integer = 0
+    while not state.asked do
+        turns = turns + 1
+    end
+    return turns
+end
+
+return spin
+]]
+    )
+    local state: any = {asked = false, finalized = false}
+    local weak: any = legacy.set({}, {__mode = "v"})
+
+    local function drop(): nil
+        weak[1] = {}
+        legacy.set({}, {
+            __gc = function(): nil
+                state.finalized = true
+            end
+        })
+    end
+
+    -- Allocates until a collection has run. A loop would run the finalizer itself.
+    local function collect(turns: integer): nil
+        if weak[1] ~= nil and turns > 0 then
+            state.kept = ("x"):rep(1048576 + turns)
+            collect(turns - 1)
+        end
+    end
+
+    -- Refuses every function, `spin` once a finalizer is due.
+    local function refusing(): any
+        if calls.request(5) == spin then
+            state.asked = true
+            drop()
+            collect(4000)
+            state.due = weak[1] == nil and not state.finalized
+        end
+
+        return false
+    end
+
+    allow("1")
+    -- A function is then hot after as many turns of its loop as it can take.
+    if not (calls.install(16384) and calls.install(refusing)) then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local turns = spin(state)
+    local waiting = calls.request(1)
+    calls.install(nil)
+    allow("0")
+    assert(turns > 0, "the loop ran until it was stitched")
+    test.eq(state.due, true, "a finalizer came due while it was")
+    test.eq(state.finalized, true, "and ran after it")
+    test.eq(waiting, nil, "the stitcher is free for the next function")
 end
 
 function M.failuresAreTheInterpretersOwn(): nil

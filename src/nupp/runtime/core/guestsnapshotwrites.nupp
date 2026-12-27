@@ -45,14 +45,14 @@ local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
             native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
         ) as arena.Arena*
         if on then
-            heap.enableIdentity(h, storage, native.address(h as voidptr))
+            cards.enableIdentity(h, storage, native.address(h as voidptr))
         end
-        heap.trackStores(h, storage, on)
+        cards.trackStores(h, storage, on)
         if on then
             storagepages.listExposed(h)
         end
         if not stitching.remark(ctx) and on then
-            heap.trackStores(h, storage, false)
+            cards.trackStores(h, storage, false)
             error("snapshot: this runtime has no stores that mark")
         end
     end
