@@ -185,7 +185,7 @@ graph TD
     - Door: one-way: the project records each durable type's fingerprint in a file it commits.
     - A durable type whose recorded fingerprint changes without a `serde.Migration` fails the build.
 - [ ] `snapshot-loaded-code` Save what code loaded at run time makes (**PARALLEL**) (**PHASE**)
-  - [ ] `snapshot-chunk-types` Save records that loaded chunks declare whatever the collector has done
+  - [x] `snapshot-chunk-types` Save records that loaded chunks declare whatever the collector has done
     - Every chunk `load` compiles is checked as the module `nupp.chunk`, so the first record of each has the same declaration key. The runtime therefore holds their types weakly, and a save of such a record loads only while something else holds its type. Two chunks' types can also make a key ambiguous.
     - Give each chunk's declarations keys of their own, and hold their types as a program's are held without growing each time a program loads the same text. A test saves a record a chunk declared, drops the chunk, collects and loads the save. Another saves records two chunks declared at the same place, and a third loads one text many times in bounded memory.
   - [ ] `snapshot-entry-types` Restore types a program's first module declares without running it again

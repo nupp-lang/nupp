@@ -451,7 +451,15 @@ local function recordCodec(
         end
         local shape = shapes[owner]
         local name = nameOf(owner)
-        assert(ownerNamed(name) == owner, "snapshot: duplicate record name " .. name)
+        if ownerNamed(name) ~= owner then
+            -- A load would give the value the newer type, whose methods hold other
+            -- state.
+            assert(
+                not reflection.superseded(owner, shape),
+                "snapshot: record " .. shape.name .. " was declared again after this value was made"
+            )
+            error("snapshot: duplicate record name " .. shape.name)
+        end
         local fields: {string} = {}
         local types: {string} = {}
         local referenced: {[integer]: any} = {}
