@@ -86,3 +86,9 @@ export function carry(g: any, copy: any): nil
         wrapping[copy] = wraps
     end
 end
+
+--- Drops what was recorded of graph `g`, and with it the checked program that working
+--- it out reads.
+export function forget(g: any): nil
+    recorded[g], answered[g], wrapping[g] = nil, nil, nil
+end

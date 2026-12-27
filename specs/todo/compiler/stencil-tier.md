@@ -26,7 +26,7 @@ handlers (src/nupp/runtime/typed/handlers/*.nupp)
   read             code bytes and holes, checked in as stencil tables
 typed bytecode
   stitch           copy each instruction's stencil, patch its holes
-  publish          dev image code section, or the bridge on first call
+  publish          dev image code section, or the bridge once a function is hot
 ```
 
 ## Requirements
@@ -51,9 +51,9 @@ typed bytecode
 - R6. A dev build stitches each function at build time, with the function as
   the unit. After a body edit it re-stitches only the functions whose code
   query reran and patches their entries into the image in place.
-- R7. With `NUPP_CORE_JIT=1`, code loaded at run time is stitched on its
-  first call and a hot loop in the interpreter continues in stitched code at
-  its header. Without it, the interpreter runs everything, as today.
+- R7. With `NUPP_CORE_JIT=1`, a function is stitched once it is called or
+  loops often enough, and a hot loop in the interpreter continues in stitched
+  code at its header. Without it, the interpreter runs everything, as today.
 - R8. A breakpoint maps one to one between a bytecode position and stitched
   code, and on Linux stitched code is published to `perf` as a map or
   jitdump.
@@ -64,7 +64,7 @@ typed bytecode
 - R10. The compiler is lowered to typed bytecode and builds itself on the new
   core, and `nupp fixpoint --runtime core` passes with every stage after the
   seed on it.
-- R11. The last phase deletes the untyped bytecode and the `gueststep`
+- R11. The `stencil-deletions` phase deletes the untyped bytecode and the `gueststep`
   handlers, with everything that reads only them.
 - R12. Compiler sources, the standard library and the runtime use only what
   the pinned image understands, and the runtime keeps loading the pinned
@@ -123,7 +123,7 @@ The compiler itself is built by `scripts/core-self-build`, which
 | --- | --- |
 | `src/nupp/core/stencils/` | The generator: specialization of each handler, the C rendering, the ELF object reader, the register conventions and the variant set |
 | `src/nupp/core/stencils/tables/` | `arm64.nupp` and `x64.nupp`, the stencil tables the generator writes and a test holds to it |
-| `src/nupp/core/stitch/` | The stitcher: typed bytecode and a stencil table in, code bytes and a position map out, required by the runtime's first-call path and the compiler's dev build alike, with the perf map and jitdump writer |
+| `src/nupp/core/stitch/` | The stitcher: typed bytecode and a stencil table in, code bytes and a position map out, required by the runtime's hot-function path and the compiler's dev build alike, with the perf map and jitdump writer |
 | `src/nupp/compiler/queries/code.nupp` | The Code query kind |
 | `native/corec/stencilcalls.c` | The way into stitched code, out of it, and from it to the runtime, per operating system |
 | `native/corec/stitchhandlers.c` | The handlers that go from the interpreter into stitched code, and the one that stops at a breakpoint |
@@ -210,8 +210,15 @@ operand-location counts on the gate fixtures.
 Stitching a function copies its stencils in bytecode order, patches operand,
 constant and target holes, elides fall-through jumps and appends a position
 map from each bytecode position to its code offset and cache state. Code goes
-through `compiledcode` and `nupp_core_code` as tier-up code does today, under
-`NUPP_CORE_JIT=1`.
+through `nupp_core_code`, under `NUPP_CORE_JIT=1`.
+
+Stitched functions share pages. The stitcher maps 1 MB at a time and adds each
+function's code to it with the bridge's `CODE_ADD`, which makes only the pages
+the code lands in writable, and executable again before it returns. Pages
+belong to one program and only its thread runs them, so none of its code runs
+meanwhile. A mapping per function would take at least a page each, which for
+the compiler's 13,825 functions is 226 MB with macOS's 16 KB pages. The runtime
+unmaps them when the program ends.
 
 On arm64 a conditional branch straight to `NUPP_HOLE_TARGET` reaches 1 MB, or
 32 KB when it tests one bit. A jump placed after the function's code would be
@@ -224,13 +231,21 @@ At run time the stitcher is Nupp code the program carries
 the entry's dispatch table, for `ENTER`, `CALLT` and jumps. The interpreter's own handlers don't change, so a program without the stitcher
 pays nothing for it.
 
-`ENTER` calls the stitcher the first time a function is entered and then runs
+A function's calls and backward jumps are counted, and it is stitched on its
+eighth call, on its 32nd backward jump, or by a mix of both. A program that
+installs the stitcher can ask for another number of calls, and the tests ask
+for one. The `ENTER` that makes a function hot calls the stitcher and then runs
 the code it made. `CALLT` enters a function past its `ENTER`, so its handler
 has the function stitched before it makes the call. Stitched code leaves at a
-`CALLT`, and the runtime makes the call and goes on in the function's code. A function already running then has its backward jumps
-counted, and past the threshold it is stitched and goes on at the header's
-flushed entry with the frame as it is. Each function's state is a word in a
-table by its id: a count, its code's address, or that it stays interpreted.
+`CALLT`, and the runtime makes the call and goes on in the function's code. A
+loop that makes its function hot goes on at the header's flushed entry with the
+frame as it is. Each function's state is a word in a table by its id: a count,
+its code's address, or that it stays interpreted.
+
+The compiler starts the stitcher in its own instance (`tools/vm/coreroot.nupp`)
+and in each worker's (`runtime/workerentry.nupp`) when it runs with
+`NUPP_CORE_JIT=1`. A program with workers does not carry the stitcher unless it
+names it, and its workers then start it as well.
 
 An instruction with no stencil, such as an untyped call, is stitched as
 `LEAVE`, which stores the instruction's address and leaves for the
@@ -266,11 +281,14 @@ the image moves, so a body edit relinks nothing.
 ### Self-build on the new core
 
 `scripts/core-self-build` lowers the compiler with the typed lowering and runs
-it on the new core, with dev images stitched from stencils where the host has
-a JIT. Then the fixpoint's stage 1, built by the pinned seed on today's core,
+it on the new core, stitched as it runs where the host has a JIT. Then the fixpoint's stage 1, built by the pinned seed on today's core,
 builds stage 2 on the new core, and stage 2 builds stage 3, which must match
 it byte for byte. `bin/nupp` runs the new core by default, and `--core typed`
 is removed.
+
+This needs nothing of dev builds: a compiler that stitches what it runs is
+enough. So the self-build, the typed seed and the deletions come before the
+phases that choose variants and build dev binaries.
 
 The untyped bytecode cannot go in the same step. The pinned seed's image is
 untyped, and the runtime must keep loading it until the pin moves (R12). So a
@@ -308,7 +326,7 @@ tier for its speed is a later decision for the owner, not a condition here.
 
 ### Deleted
 
-The last phase deletes:
+The `stencil-deletions` phase deletes:
 
 - `vm/corebytecode.nupp` and every untyped instruction shape in
   `runtime/core/chunkopcodes.nupp` and `chunkadmission.nupp`, with the
@@ -327,7 +345,7 @@ in the loops `pe/tierup.nupp` compiles today.
 - **A hand-written template JIT or single-pass baseline compiler.** It is a
   second implementation of every opcode, which R1 forbids.
 - **Stitching a whole module at load.** It costs memory and start-up for
-  functions that never run. Run-time code is stitched on first call.
+  functions that never run, or run once. Run-time code is stitched when hot.
 - **Generating stencils at build time.** The pinned seed has no step that
   runs clang before building the compiler, and requiring clang of every build
   host would make it a dependency of `nupp build`. The checked-in tables are
@@ -356,8 +374,20 @@ graph TD
     stencil_shims["stencil-shims Call the runtime from stencils through per-system shims (R5)"]
     stencil_first_call["stencil-first-call Stitch run-time code on first call (R7)"]
     stencil_transfer["stencil-transfer Move between the interpreter and stitched code by a jump (R4)"]
+    stencil_hot_functions["stencil-hot-functions Stitch only hot functions, into shared pages, in the compiler too (R7)"]
     stencil_conformance["stencil-conformance Pass the conformance suite on stitched code (R5)"]
     stencil_debug["stencil-debug Map breakpoints and publish code to perf (R8)"]
+  end
+  subgraph phase_stencil_self_host["stencil-self-host Build the compiler on the new core"]
+    stencil_typed_pieces["stencil-typed-pieces Compile typed programs a module at a time (R10)"]
+    stencil_self_build["stencil-self-build Build the compiler with itself on the new core (R10)"]
+    stencil_default_core["stencil-default-core Run the new core by default and remove --core typed (R10)"]
+    stencil_seed_release["stencil-seed-release Publish a seed whose image is typed bytecode"]
+    stencil_pin_move["stencil-pin-move Pin the typed seed (R12)"]
+  end
+  subgraph phase_stencil_deletions["stencil-deletions Delete the untyped bytecode and the gueststep handlers"]
+    stencil_delete_untyped["stencil-delete-untyped Delete the untyped bytecode (R11)"]
+    stencil_delete_gueststep["stencil-delete-gueststep Delete the gueststep handlers and what compiles them (R11)"]
   end
   subgraph phase_stencil_gate["stencil-gate Build the speedup gate and choose the variants"]
     stencil_speedup_gate["stencil-speedup-gate Add the stencil speedup gate (R9)"]
@@ -368,18 +398,7 @@ graph TD
     stencil_dev_image["stencil-dev-image Write stitched code into the dev image (R6)"]
     stencil_dev_patch["stencil-dev-patch Patch a re-stitched function into the image in place (R6)"]
   end
-  subgraph phase_stencil_self_host["stencil-self-host Build the compiler on the new core"]
-    stencil_self_build["stencil-self-build Build the compiler with itself on the new core (R10)"]
-    stencil_default_core["stencil-default-core Run the new core by default and remove --core typed (R10)"]
-    stencil_seed_release["stencil-seed-release Publish a seed whose image is typed bytecode"]
-    stencil_pin_move["stencil-pin-move Pin the typed seed (R12)"]
-  end
-  subgraph phase_stencil_deletions["stencil-deletions Delete the untyped bytecode and the gueststep handlers"]
-    stencil_delete_untyped["stencil-delete-untyped Delete the untyped bytecode (R11)"]
-    stencil_delete_gueststep["stencil-delete-gueststep Delete the gueststep handlers and what compiles them (R11)"]
-  end
   spec_core_interpreter[["spec core-interpreter"]]
-  spec_incremental_core[["spec incremental-core"]]
   stencil_render --> stencil_specialize
   stencil_specialize --> stencil_objects
   stencil_objects --> stencil_tables
@@ -387,21 +406,22 @@ graph TD
   stencil_stitcher --> stencil_shims
   stencil_shims --> stencil_first_call
   stencil_first_call --> stencil_transfer
-  stencil_transfer --> stencil_conformance
+  stencil_transfer --> stencil_hot_functions
+  stencil_hot_functions --> stencil_conformance
   stencil_conformance --> stencil_debug
-  stencil_debug --> stencil_speedup_gate
-  stencil_speedup_gate --> stencil_variants
-  stencil_variants --> stencil_code_query
-  stencil_code_query --> stencil_dev_image
-  stencil_dev_image --> stencil_dev_patch
-  stencil_dev_patch --> stencil_self_build
+  stencil_debug --> stencil_typed_pieces
+  stencil_typed_pieces --> stencil_self_build
   stencil_self_build --> stencil_default_core
   stencil_default_core --> stencil_seed_release
   stencil_seed_release --> stencil_pin_move
   stencil_pin_move --> stencil_delete_untyped
   stencil_delete_untyped --> stencil_delete_gueststep
+  stencil_delete_gueststep --> stencil_speedup_gate
+  stencil_speedup_gate --> stencil_variants
+  stencil_variants --> stencil_code_query
+  stencil_code_query --> stencil_dev_image
+  stencil_dev_image --> stencil_dev_patch
   spec_core_interpreter --> stencil_specialize
-  spec_incremental_core --> stencil_code_query
 ```
 <!-- /task-graph -->
 
@@ -429,27 +449,18 @@ graph TD
     - With `NUPP_CORE_JIT=1`, an in-process test sees a function's first call stitch it and a hot loop entered in the interpreter continue in stitched code at its header, and without it sees the interpreter run both.
   - [x] `stencil-transfer` Move between the interpreter and stitched code by a jump (R4)
     - An in-process test leaves stitched code for the interpreter at every flushed entry of a fixture function and enters it back at each loop header, and every run returns the interpreter's result with the same frame contents.
+  - [x] `stencil-hot-functions` Stitch only hot functions, into shared pages, in the compiler too (R7)
+    - In-process tests see a function stitched on the call asked for and 41 functions put in one mapping, and a bridge contract adds code to sealed pages and has every other addition refused.
+    - With `NUPP_CORE_JIT=1` the compiler and each of its workers start the stitcher, and without it neither does.
   - [ ] `stencil-conformance` Pass the conformance suite on stitched code (R5)
-    - `./bin/nupp test --group=conformance --core typed` with the harness's tier-up threshold at zero passes every case the interpreter passes, on arm64 and x86-64 Linux, on macOS and on the Windows legs.
+    - `NUPP_CORE_TYPED=1 NUPP_CORE_JIT=1 ./bin/nupp test --fresh --group=conformance`, whose harness stitches each function on its first call, passes every case the interpreter passes, on arm64 and x86-64 Linux, on macOS and on the Windows legs.
   - [x] `stencil-debug` Map breakpoints and publish code to perf (R8)
     - Door: one-way: `NUPP_CORE_PERF` is a new environment variable with the values `map` and `jitdump`.
     - An in-process test sets a breakpoint at every position of a fixture function and stops at each in order, and on Linux reads every published function from the perf map and from the jitdump file.
-- [ ] `stencil-gate` Build the speedup gate and choose the variants (**PHASE**)
-  - [x] `stencil-speedup-gate` Add the stencil speedup gate (R9)
-    - Door: one-way: `stencil-speedup` is a new `bench/gates/run` gate name and a new value in its report schema.
-    - `bench/gates/run --gate stencil-speedup` reports the interpreter-to-stencil ratio per AWFY benchmark and by geometric mean with 95% confidence intervals, and `bench/gates/run --schema` names it.
-  - [ ] `stencil-variants` Choose the variant set from measured operand locations (R3, R9)
-    - `src/nupp/core/stencils/variants.nupp` lists the variants the operand-location counts from the gate fixtures select, no opcode exceeds eight, and the phase PR records the counts and the share of instructions that took a generic variant.
-- [ ] `stencil-dev-builds` Build dev binaries from stencils (**PHASE**)
-  - [ ] `stencil-code-query` Add the Code query kind (R6)
-    - Depends on spec: `incremental-core`
-    - `src/nupp/compiler/queries/code.nupp` declares the kind and `kinds.list` appends it, and after the private body edit in `bench/compiler-reuse/edits.py` only the edited function's code query reruns.
-  - [ ] `stencil-dev-image` Write stitched code into the dev image (R6)
-    - Door: one-way: dev images gain a code section and an entry table that the runtime loads.
-    - A dev image built from a fixture project runs every function from its code section, and an in-process test loads one whose code section is missing or corrupt and runs it on the interpreter.
-  - [ ] `stencil-dev-patch` Patch a re-stitched function into the image in place (R6)
-    - After a private body edit, an in-process test finds the image bytes changed only in the edited function's slot and entry, or only in an appended slot and its entry when the function outgrew its slot.
 - [ ] `stencil-self-host` Build the compiler on the new core (**PHASE**)
+  - [ ] `stencil-typed-pieces` Compile typed programs a module at a time (R10)
+    - In-process tests link typed modules compiled apart into the executable the whole program compiles to, and have the linker refuse a call whose callee has another typed entry than its caller expects.
+    - `NUPP_CORE_TYPED=1` builds the compiler with any number of workers, and fails if the compiler it makes holds no typed function.
   - [ ] `stencil-self-build` Build the compiler with itself on the new core (R10)
     - `scripts/core-self-build` lowers the compiler to typed bytecode and runs it on the new core, and `nupp fixpoint --runtime core` passes with stages 2 and 3 on it, byte-identical, on Linux and macOS.
   - [ ] `stencil-default-core` Run the new core by default and remove `--core typed` (R10)
@@ -466,3 +477,18 @@ graph TD
     - `vm/corebytecode.nupp`, the untyped shapes in `runtime/core/chunkopcodes.nupp` and `chunkadmission.nupp` and the untyped image decoder are gone, loading an untyped image is refused with its format named, and `nupp fixpoint --runtime core` passes.
   - [ ] `stencil-delete-gueststep` Delete the `gueststep` handlers and what compiles them (R11)
     - `runtime/core/gueststep.nupp`, the guest operations only it calls, `pe/handlers.nupp`'s derivation from `step`, the kit route of `pe/tierup.nupp` and `pe/background.nupp`, and `core/guestaot.nupp` are gone, and `nupp fixpoint --runtime core` passes.
+- [ ] `stencil-gate` Build the speedup gate and choose the variants (**PHASE**)
+  - [x] `stencil-speedup-gate` Add the stencil speedup gate (R9)
+    - Door: one-way: `stencil-speedup` is a new `bench/gates/run` gate name and a new value in its report schema.
+    - `bench/gates/run --gate stencil-speedup` reports the interpreter-to-stencil ratio per AWFY benchmark and by geometric mean with 95% confidence intervals, and `bench/gates/run --schema` names it.
+  - [ ] `stencil-variants` Choose the variant set from measured operand locations (R3, R9)
+    - `src/nupp/core/stencils/variants.nupp` lists the variants the operand-location counts from the gate fixtures select, no opcode exceeds eight, and the phase PR records the counts and the share of instructions that took a generic variant.
+- [ ] `stencil-dev-builds` Build dev binaries from stencils (**PHASE**)
+  - [ ] `stencil-code-query` Add the Code query kind (R6)
+    - Start it once `incr-query-kinds` and `incr-bodies` in [incremental-core](incremental-core.md) and `interp-queries` in [core-interpreter](core-interpreter.md) are done. It needs nothing else of either spec.
+    - `src/nupp/compiler/queries/code.nupp` declares the kind and `kinds.list` appends it, and after the private body edit in `bench/compiler-reuse/edits.py` only the edited function's code query reruns.
+  - [ ] `stencil-dev-image` Write stitched code into the dev image (R6)
+    - Door: one-way: dev images gain a code section and an entry table that the runtime loads.
+    - A dev image built from a fixture project runs every function from its code section, and an in-process test loads one whose code section is missing or corrupt and runs it on the interpreter.
+  - [ ] `stencil-dev-patch` Patch a re-stitched function into the image in place (R6)
+    - After a private body edit, an in-process test finds the image bytes changed only in the edited function's slot and entry, or only in an appended slot and its entry when the function outgrew its slot.

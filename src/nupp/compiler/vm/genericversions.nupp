@@ -303,10 +303,10 @@ local function sizeOf(g: any): integer
     return count
 end
 
---- What the call by contract `contract` calls, for the typed lowering: the version
---- `calls` gives it, or its checked owner. A protected or handled call answers a status
---- before the callee's results, and any other target is not known here.
-export function calleeOf(normalized: any, owners: {any}, calls: {[integer]: Version}, contract: any): any
+-- What the call by contract `contract` calls, for the typed lowering: the version
+-- `calls` gives it, or its checked owner. A protected or handled call answers a status
+-- before the callee's results, and any other target is not known here.
+local function calleeOf(normalized: any, owners: {any}, calls: {[integer]: Version}, contract: any): any
     if contract.protected or contract.handled then
         return nil
     end

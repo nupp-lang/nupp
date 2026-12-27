@@ -87,12 +87,9 @@ export const RECORD_WORDS: integer = 15
 -- The word of its descriptor that finds the typed block.
 const TYPED_WORD = 20
 
---- `source` compiled for the typed interpreter: its chunk, the name it loads
---- under, and each typed function's record, code, instruction and value counts, and
+--- Each typed function of `chunk`: its record, code, instruction and value counts, and
 --- row in the typed block.
-export function typedChunk(source: string): (string, string, {any})
-    local made, name = compiled(source, true)
-    local chunk: string = made
+export function typedFunctions(chunk: string): {any}
     local enter = bytecode.typedIds()["ENTER"]
     local functions: {any} = {}
     -- The typed rows follow the block's header, C signatures and types.
@@ -114,7 +111,15 @@ export function typedChunk(source: string): (string, string, {any})
         end
     end
 
-    return chunk, name, functions
+    return functions
+end
+
+--- `source` compiled for the typed interpreter: its chunk, the name it loads
+--- under, and its `typedFunctions`.
+export function typedChunk(source: string): (string, string, {any})
+    local made, name = compiled(source, true)
+
+    return made, name, typedFunctions(made as string)
 end
 
 --- Checks that `chunk` with `replacement` at byte `at` (from zero) is not one

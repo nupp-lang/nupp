@@ -209,7 +209,8 @@ export function write(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64
 end
 
 --- `left == right` for the instruction at `pc`, a metamethod's result landing in
---- slot `into` as a boolean.
+--- slot `into` as a boolean. A handler answers for values that aren't two objects
+--- itself: a call for each costs more than the comparison.
 export function equal(ctx: voidptr, frame: voidptr, pc: voidptr, left: uint64, right: uint64, into: uint64): uint64
     if guestarith.equal(left, right) == 1ULL then
         return values.TRUE
