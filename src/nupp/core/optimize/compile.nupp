@@ -41,6 +41,9 @@ export type Request = {
     builders: Builders,
     flowOf: function(string): Flow?,
 
+    --- The byte of the loop header to start at, for a frame that is in the loop.
+    start: integer?,
+
     --- What to guess at an instruction (nupp.core.optimize.guesses).
     assumed: (function(integer): integer?)?,
 
@@ -72,6 +75,7 @@ export function run(refusals: Refusals, request: Request): any
     local ok, answer = pcall(function(): any
         local built = construct.build(request.instructions, request.builders, {
             flowOf = request.flowOf,
+            start = request.start,
             assumed = request.assumed
         })
         rule = "guards"

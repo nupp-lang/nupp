@@ -48,6 +48,10 @@ export type Options = {
     --- interpreter. None is refused when this is left out.
     flowOf: (function(string): Flow?)?,
 
+    --- The byte of the instruction to start at in place of the function's first: a
+    --- loop's header, for a frame that is already in the loop.
+    start: integer?,
+
     --- Called ahead of each builder: what a profile assumes there, given to
     --- `staged.assume`.
     observe: (function(Builder, integer): nil)?,
@@ -169,7 +173,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     staged.begin(b, entry)
     b.closed[entry] = true
     staged.enter(b, entry)
-    local starts = entryOf(instructions)
+    local starts = options ~= nil and options.start or entryOf(instructions)
     goTo(starts)
 
     -- Leaves instruction `index`, which has no builder, to the interpreter.

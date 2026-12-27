@@ -16,6 +16,11 @@ Whoever called it goes on from there, once it has given back the registers and
 the stack the code ran on: a handler built by another compiler can then follow
 it. A failure returns with the record's handler zero.
 
+Published code has no record of its own (nupp.core.optimize.entries). It is entered
+as stitched code is, with the address of its caller's `stitchedexit` for its first
+argument and the `pc` in that record, and leaves in the record where the function
+goes on. The runtime finds the code or handler for that. A failure leaves no `pc`.
+
 A guard that fails leaves the same way: its frame state says what its block
 writes to the frame first and where the interpreter goes on.
 
@@ -39,8 +44,8 @@ export type Place = {
     opcodes: {integer},
 
     --- The address of the exit record, which the code writes up to the word at
-    --- EXIT_HANDLER.
-    exits: integer,
+    --- EXIT_HANDLER, or nil for published code.
+    exits: integer?,
 
     --- Where the guest context holds the address of the dispatch table.
     dispatch: integer,
@@ -69,6 +74,12 @@ const WORD = 8
 --- Where the exit record holds the address of the handler to go on in, after
 --- the arguments it takes.
 export const EXIT_HANDLER = flat.RESUMED * WORD
+
+-- Where a `stitchedexit` (native/corec/stencilcalls.h) holds each of the handler
+-- ABI's arguments, and whether a guard failed. It holds no context.
+const LEFT: {integer} = {0, 16, 24, 32, -1, 8}
+
+const LEFT_FAILED = 40
 
 -- The service scope's word that a failure sets.
 const SCOPE_ERROR = "nupp.runtime.core.servicescope.ServiceScope.error"
@@ -161,11 +172,28 @@ end
 -- the first of which is the address of `byte` of this function where that is
 -- known.
 local function exit(l: Lowering, at: integer, byte: integer?, passed: {integer}): nil
-    local exits = address(l, at, l.place.exits)
+    local record = l.place.exits
+    if record == nil then
+        for index, offset in ipairs(LEFT) do
+            if offset >= 0 then
+                store(l, at, PC, offset, emit(l, at, "NativeAddress", "uint64", passed[index]))
+            end
+        end
+        return
+    end
+    local exits = address(l, at, record)
     store(l, at, exits, EXIT_HANDLER, handlerOf(l, at, byte, passed[PC], passed[CTX]))
     for index = 1, flat.RESUMED do
         store(l, at, exits, (index - 1) * WORD, emit(l, at, "NativeAddress", "uint64", passed[index]))
     end
+end
+
+-- Ends block `at` where the function failed: it goes on nowhere.
+local function fail(l: Lowering, at: integer, position: integer): nil
+    if l.place.exits == nil then
+        store(l, at, PC, LEFT[PC], emit(l, at, "NativeConstant", "uint64", 0))
+    end
+    flat.terminate(l.to, at, "fail", {}, {}, position)
 end
 
 -- Leaves with the six values a `leave` of the read graph's block `from`
@@ -297,7 +325,7 @@ local function runtimeCall(l: Lowering, at: integer, id: integer, last: {[intege
     end
 
     local failed = flat.block(l.to)
-    flat.terminate(l.to, failed, "fail", {}, {}, g.positions[id])
+    fail(l, failed, g.positions[id])
 
     return goOn(l, at, id, emit(l, at, "NativeICmp", "boolean", problem, none, "=="), failed, last)
 end
@@ -341,6 +369,9 @@ local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: in
         store(l, failed, count, 0, emit(l, failed, "IAdd", "uint64", before, one))
     end
     exit(l, failed, state.pc, arguments)
+    if l.place.exits == nil then
+        store(l, failed, PC, LEFT_FAILED, emit(l, failed, "NativeConstant", "uint64", 1))
+    end
     flat.terminate(l.to, failed, "fail", {}, {}, g.positions[id])
     local after = goOn(l, at, id, l.values[flat.argument(g, id, 1) as integer], failed, last)
     for _, value in ipairs(passed) do
@@ -410,6 +441,9 @@ local function block(l: Lowering, from: integer): nil
         leave(l, from, at)
         flat.terminate(l.to, at, "fail", {}, {}, position)
         return
+    elseif g.terminators[from] == "fail" then
+        fail(l, at, position)
+        return
     end
     local values: {any} = {}
     for index = 1, g.terminatorCounts[from] do
@@ -425,8 +459,17 @@ local function block(l: Lowering, from: integer): nil
     end
 end
 
+-- The address the function is entered at, in block `at`.
+local function entered(l: Lowering, at: integer): integer
+    if l.place.exits == nil then
+        return load(l, at, "uint64", PC, word(l, at, LEFT[PC]), WORD)
+    end
+
+    return emit(l, at, "NativeAddress", "uint64", PC)
+end
+
 -- Goes from block `at` to the entry of `entries`, in order of their bytes, that
--- the first argument is the address of. One of them is.
+-- it was entered at. It is one of them.
 local function choose(l: Lowering, at: integer, entries: {integer}, first: integer, last: integer): nil
     local byte = entries[first]
     if first == last then
@@ -439,16 +482,20 @@ local function choose(l: Lowering, at: integer, entries: {integer}, first: integ
             end
         end
         local starts = byte == l.place.entry and target == 0
+        local pc: integer = PC
+        if not starts and l.place.exits == nil then
+            pc = address(l, at, l.place.code + byte)
+        end
         flat.terminate(l.to, at, "jump", {}, {starts and l.blocks[1] or target}, 0)
         if not starts then
             for index = 1, flat.RESUMED do
-                flat.carry(l.to, flat.edgeOf(l.to, at, 1), index)
+                flat.carry(l.to, flat.edgeOf(l.to, at, 1), index == PC and pc or index)
             end
         end
         return
     end
     local middle = (first + last) // 2
-    local pc = emit(l, at, "NativeAddress", "uint64", PC)
+    local pc = entered(l, at)
     local bound = emit(l, at, "NativeConstant", "uint64", l.place.code + entries[middle])
     local low, high = flat.block(l.to), flat.block(l.to)
     flat.terminate(l.to, at, "branch", {emit(l, at, "NativeICmp", "boolean", pc, bound, "<=")}, {low, high}, 0)
@@ -479,6 +526,11 @@ export function run(g: Graph, place: Place): Graph
     local l: Lowering = {from = g, to = to, place = place, values = {}, blocks = {}, made = {}, read = {}}
     for id = 1, g.parameterCount do
         l.values[id] = id
+    end
+    if place.exits == nil then
+        -- The graph knows every `pc` without its first argument, which is not one here.
+        -- What reads it is refused as reading no value.
+        l.values[PC] = 0
     end
     local entry = flat.block(to)
     for from = 1, #g.heads do

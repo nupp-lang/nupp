@@ -1,0 +1,223 @@
+module nupp.core.optimize.entries
+
+--[[
+The way into tier 2's published code, and back out (specs/todo/compiler/optimizing-tier.md,
+"Compiling while the program runs").
+
+The runtime enters it as it enters stitched code: `nuppstitchedenter`
+(native/corec/stencilcalls.c) puts the frame, its value window and the context in the
+registers of the stencils' convention, and the address of the caller's `stitchedexit`
+on the stack. The owned backends take a handler's arguments in the registers of an
+ordinary call and spill to an arena they are given, so ahead of the code go a few
+instructions that turn one into the other, with a short piece for each instruction
+the code can be entered at. The arena is room on the native stack: two threads, or
+a function entered again below itself, never share one.
+]]
+
+const arm = require("nupp.compiler.backend.arm64.encode")
+const code = require("nupp.compiler.backend.x64.code")
+const patch = require("nupp.core.stitch.patch")
+const transport = require("nupp.core.transportbundle")
+const x64 = require("nupp.compiler.backend.x64.encode")
+
+--- What goes ahead of the code, and how far into it each entry is, by the byte of the
+--- instruction it is for.
+export type Entries = {
+    bytes: string,
+    offsets: {[integer]: integer}
+}
+
+--- Where a frame holds the addresses of its integer and float windows
+--- (nupp.runtime.core.frames).
+export type Windows = {
+    integers: integer,
+    floats: integer
+}
+
+const WORD = 8
+const ALIGNMENT = 16
+
+-- The most room the code may take on the stack. No more than a page, which a
+-- platform that grows the stack a page at a time may be past at once.
+const FRAME_LIMIT = 4080
+
+const ARM64 = "aarch64"
+
+-- x86-64's registers, in the order an ordinary call passes arguments, and those the
+-- stencils' convention keeps the frame, the value window and the context in.
+const RAX = 0
+const RCX = 1
+const RDX = 2
+const RSP = 4
+const RSI = 6
+const RDI = 7
+const R8 = 8
+const R9 = 9
+const X64_FRAME = 12
+const X64_VALUES = 13
+const X64_CONTEXT = 14
+const X64_ARENA = 15
+
+-- Where nuppstitchedenter leaves the exit record's address, above what it called.
+const X64_LEFT = 8
+
+const X64_JUMP = "\xe9"
+
+-- The same for arm64, where the code's return address is saved after the arena.
+const SCRATCH = 9
+const ARM64_FRAME = 20
+const ARM64_VALUES = 21
+const ARM64_CONTEXT = 22
+const ARM64_ARENA = 23
+const LINK = 30
+const SP = 31
+const ARM64_LEFT = 160
+const HALF_BITS = 16
+const HALF = 0xffff
+const HALVES = 4
+const INSTRUCTION = 4
+
+-- The places x86-64's branches go: what the entries share, where the code returns to
+-- and the code.
+const SHARED = 1
+const BACK = 2
+const BODY = 3
+
+local function x64Entries(address: integer, entries: {integer}, frameBytes: integer, windows: Windows): Entries
+    -- The call that came here left the stack 8 bytes past where a call wants it.
+    local room = frameBytes + -frameBytes % ALIGNMENT + WORD
+    local b = code.new()
+    local offsets: {[integer]: integer} = {}
+    for _, byte in ipairs(entries) do
+        offsets[byte] = b.size
+        code.write(b, x64.memory(64, "\x8b", RDI, RSP, X64_LEFT))
+        code.write(b, x64.moveImmediate(RAX, address + byte))
+        code.branch(b, X64_JUMP, SHARED)
+    end
+    code.label(b, SHARED)
+    code.write(b, x64.memory(64, "\x89", RAX, RDI, 0))
+    code.write(b, x64.memory(64, "\x8d", RSP, RSP, -room))
+    code.write(b, x64.registers(64, "\x89", RSP, X64_ARENA))
+    code.branch(b, "\x48\x8d\x05", BACK)
+    code.write(b, x64.memory(64, "\x89", RAX, X64_ARENA, 0))
+    code.write(b, x64.registers(64, "\x89", X64_VALUES, RSI))
+    code.write(b, x64.memory(64, "\x8b", RDX, X64_FRAME, windows.integers))
+    code.write(b, x64.memory(64, "\x8b", RCX, X64_FRAME, windows.floats))
+    code.write(b, x64.registers(64, "\x89", X64_CONTEXT, R8))
+    code.write(b, x64.registers(64, "\x89", X64_FRAME, R9))
+    code.branch(b, X64_JUMP, BODY)
+    code.label(b, BACK)
+    code.write(b, x64.memory(64, "\x8d", RSP, RSP, room))
+    code.write(b, "\xc3")
+    code.write(b, ("\xcc"):rep(-b.size % ALIGNMENT))
+    code.label(b, BODY)
+
+    return {bytes = code.finish(b).bytes, offsets = offsets}
+end
+
+-- How many instructions an entry of arm64's is, and what they share.
+const ARM64_ENTRY = 3 + HALVES - 1
+
+const ARM64_SHARED = 12
+
+local function arm64Entries(address: integer, entries: {integer}, frameBytes: integer, windows: Windows): Entries
+    local arena = frameBytes + -frameBytes % ALIGNMENT
+    local room = arena + ALIGNMENT
+    local words: {integer} = {}
+
+    local function emit(word: integer): nil
+        words[#words + 1] = word
+    end
+
+    local offsets: {[integer]: integer} = {}
+    local shared = #entries * ARM64_ENTRY
+    for _, byte in ipairs(entries) do
+        offsets[byte] = #words * INSTRUCTION
+        local pc = address + byte
+        emit(arm.ldr(WORD, 0, SP, ARM64_LEFT))
+        emit(arm.movz(64, SCRATCH, pc & HALF, 0))
+        for half = 1, HALVES - 1 do
+            emit(arm.movk(64, SCRATCH, pc >> half * HALF_BITS & HALF, half))
+        end
+        emit(arm.b((shared - #words) * INSTRUCTION))
+    end
+    emit(arm.str(WORD, SCRATCH, 0, 0))
+    emit(arm.sub_imm(64, SP, SP, room, 0))
+    emit(arm.str(WORD, LINK, SP, arena))
+    emit(arm.add_imm(64, ARM64_ARENA, SP, 0, 0))
+    emit(arm.mov_reg(64, 1, ARM64_VALUES))
+    emit(arm.ldr(WORD, 2, ARM64_FRAME, windows.integers))
+    emit(arm.ldr(WORD, 3, ARM64_FRAME, windows.floats))
+    emit(arm.mov_reg(64, 4, ARM64_CONTEXT))
+    emit(arm.mov_reg(64, 5, ARM64_FRAME))
+    local body = shared + ARM64_SHARED + 1
+    body += -body % (ALIGNMENT // INSTRUCTION)
+    emit(arm.bl((body - #words) * INSTRUCTION))
+    emit(arm.ldr(WORD, LINK, SP, arena))
+    emit(arm.add_imm(64, SP, SP, room, 0))
+    emit(arm.ret(LINK))
+    while #words < body do
+        emit(arm.brk(0))
+    end
+
+    return {bytes = transport.wordBytes(words), offsets = offsets}
+end
+
+--- What to put ahead of code for `machine` that needs `frameBytes` of arena, of the
+--- function whose bytecode is at `address`. It can be entered at each byte of
+--- `entries` (nupp.core.optimize.lower's `entriesOf`).
+--- @raises string when the code takes too much of the stack
+export function of(
+    machine: string,
+    address: integer,
+    entries: {integer},
+    frameBytes: integer,
+    windows: Windows
+): Entries
+    if frameBytes > FRAME_LIMIT - 2 * ALIGNMENT then
+        error(("tier 2: the code takes %d bytes of the stack"):format(frameBytes), 0)
+    end
+
+    return (machine == ARM64 and arm64Entries or x64Entries)(address, entries, frameBytes, windows)
+end
+
+-- What compiledcode.Stitched holds ahead of its instructions' offsets, and the bytes of
+-- one.
+const HEADER_WORDS = 4
+
+const OFFSET_BYTES = 4
+
+--- How many bytes come ahead of the entries in the pages of a function of
+--- `instructions` instructions: its header and their offsets.
+export function startOf(instructions: integer): integer
+    local bytes = HEADER_WORDS * WORD + instructions * OFFSET_BYTES
+
+    return bytes + -bytes % ALIGNMENT
+end
+
+--- The pages of a function of `instructions` instructions, each `instructionBytes`
+--- long, as the runtime reads them (compiledcode.Stitched): `mapped` bytes, which
+--- start with this and hold `body` after it. It goes on in older code where this
+--- has no entry.
+export function published(
+    entries: Entries,
+    body: string,
+    instructions: integer,
+    instructionBytes: integer,
+    mapped: integer
+): string
+    local start = startOf(instructions)
+    local offsets: {string} = {}
+    for index = 1, instructions do
+        local at = entries.offsets[(index - 1) * instructionBytes]
+        offsets[index] = patch.bytes(at ~= nil and start + at or 0, OFFSET_BYTES)
+    end
+    -- The bytes mapped, the instructions, the code this replaces, which the runtime
+    -- fills in, and that it runs other code where it has none.
+    local header = patch.bytes(
+        mapped,
+        WORD
+    ) .. patch.bytes(instructions, WORD) .. patch.bytes(0, WORD) .. patch.bytes(1, WORD) .. table.concat(offsets)
+
+    return header .. ("\0"):rep(start - #header) .. entries.bytes .. body
+end
