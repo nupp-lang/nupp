@@ -47,7 +47,9 @@ local function admits(owner: any, spec: any, domains: any, value: any): boolean
             local mt: any = type(value) == "table" and getmetatable(value)
             if type(value) == "table" and type(mt) == "table" then
                 local class = nominal(owner, spec, domain)
-                if type(class) == "table" and mt == class then
+                if type(class) == "table"
+                    and (mt == class or require("nupp.runtime.provider.corereflection").sameDeclaration(mt, class))
+                then
                     return true
                 end
             end
@@ -110,8 +112,13 @@ export function create(owner: any, spec: any): any
         require("nupp.runtime.protocol").describe(owner, spec.shownName, spec.fields)
     end
     if spec.snapshotName ~= nil then
-        local shapes = require("nupp.runtime.provider.corereflection").snapshotShapes()
-        shapes[owner] = {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey}
+        local reflection = require("nupp.runtime.provider.corereflection")
+        local shapes = reflection.snapshotShapes()
+        local declaration = {key = spec.snapshotKey}
+        shapes[
+            owner
+        ] = {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey, declaration = declaration}
+        rawset(owner, reflection.DECLARATION, declaration)
     end
     local loader = spec.loader
 

@@ -21,6 +21,7 @@ const filecalls = require("nupp.runtime.filecalls")
 const filesystem = require("nupp.runtime.filesystem")
 const errors = require("nupp.runtime.filesystemerror")
 const reactor = require("nupp.runtime.reactor")
+const operations = require("nupp.runtime.operations")
 
 --- The access an open asks for, added together.
 export const READING = 1
@@ -87,7 +88,18 @@ export function submit(operation: reactor.Operation): reactor.Completion
     elseif kind ~= reactor.SEEK
         and (reactor.pollable(operation.descriptor) and kind ~= reactor.OPEN or reactor.parks())
     then
-        return reactor.await(operation)
+        operations.hold()
+        local entry = operations.begin(
+            kind == reactor.OPEN and "file open" or kind == reactor.READ and "file read" or "file write",
+            "file"
+        )
+        local ok, completion = pcall(reactor.await, operation)
+        operations.finish(entry)
+        if not ok then
+            error(completion, 0)
+        end
+
+        return completion as reactor.Completion
     end
 
     return complete(operation)

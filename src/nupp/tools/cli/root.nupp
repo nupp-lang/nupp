@@ -60,6 +60,7 @@ function Root.subcommands(): {cliModule.CommandType}
         require("nupp.tools.cli.migrate").commandType,
         require("nupp.tools.cli.exportc").commandType,
         require("nupp.tools.cli.lsp").commandType,
+        require("nupp.tools.cli.snapshot").commandType,
         require("nupp.tools.cli.version").commandType,
         Help,
     }

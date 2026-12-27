@@ -33,6 +33,10 @@ local type CompilerSurface = {
     --- The child body may borrow the scope it is started on. A scope joins every
     --- child before it settles, so such a borrow cannot outlive what it borrows.
     bodyMayBorrowScope: boolean?,
+
+    --- Its arguments name a saved type, which nupp.compiler.check.durabletypes
+    --- holds to the project's record of it.
+    registersDurable: boolean?,
     endpointsMustBorrowScope: boolean?
 }
 
@@ -50,6 +54,7 @@ local workerSurface: CompilerSurface = {
 export const COMPILER_SURFACES: {
     [string]: {[string]: {[string]: CompilerSurface}}
 } = {
+    ["nupp.serde.internal.persistence"] = {Registry = {register = {registersDurable = true}}},
     ["nupp.workers.contracts"] = {Scope = {spawn = {rotate = true, sendableLast = true,},},},
     [
         "nupp.tasks"

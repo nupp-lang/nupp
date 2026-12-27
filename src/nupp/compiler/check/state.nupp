@@ -441,6 +441,9 @@ export record Checker
     --- Snapshot captures the file makes, checked against restore policies.
     snapshotCapture: any
 
+    --- Saved types the file registers, held to the project's record of them.
+    durableTypes: any
+
     --- The types and values this file publishes to the project.
     moduleExports: any
 

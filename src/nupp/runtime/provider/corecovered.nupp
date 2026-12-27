@@ -97,7 +97,8 @@ end
 export function binding(
     saved: codec.RecordSchema,
     run: RunHook,
-    stage: (function(any, any): nil)?
+    stage: (function(any, any): nil)?,
+    mode: restorepolicies.Mode?
 ): codec.RecordBinding?
     local crossing = saved.name:sub(1, #STANDIN) == STANDIN
     if not crossing and saved.name:sub(1, #SAVED) ~= SAVED then
@@ -136,7 +137,7 @@ export function binding(
             local made = run(
                 "prepare",
                 function(given: any): any
-                    return prepare(given, {mode = "resume", path = path})
+                    return prepare(given, {mode = mode or "resume", path = path})
                 end,
                 descriptor
             )

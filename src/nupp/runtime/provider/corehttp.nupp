@@ -6,6 +6,7 @@ const calls = require("nupp.runtime.httpcalls")
 const pollcalls = require("nupp.runtime.pollcalls")
 const filecalls = require("nupp.runtime.filecalls")
 const files = require("nupp.runtime.files")
+const operations = require("nupp.runtime.operations")
 local {type UploadFile} = require("nupp.io.http.internal.readiness")
 local {type Completion} = require("nupp.runtime.reactor")
 -- Regular upload descriptors are never watched. CLOSE preserves pending
@@ -15,6 +16,16 @@ const NANOS_PER_MS = 1000000
 const MAX_WAIT_MS = 2147483647
 local clients: {[integer]: {[integer]: boolean}} = {}
 local owners: {[integer]: integer} = {}
+
+-- The requests a supervised game's drain waits for, until the whole response is
+-- read or the request is released.
+local tracked: {[integer]: any} = {}
+
+local function finished(request: integer): nil
+    operations.finish(tracked[request])
+    tracked[request] = nil
+end
+
 -- Like the core reactor's own poller, this lives in the service journal.
 local waitToken: integer? = nil
 
@@ -123,6 +134,7 @@ export function clientSend(
     end
     owners[request] = client
     live[request] = true
+    tracked[request] = operations.begin("HTTP " .. method, "request", nil)
 
     return request, nil, nil
 end
@@ -135,6 +147,7 @@ export function clientRelease(client: integer): nil
     clients[client] = nil
     for request in pairs(requests) do
         owners[request] = nil
+        finished(request)
     end
     calls.close(client)
 end
@@ -176,6 +189,7 @@ export function transferRelease(request: integer): boolean
         return false
     end
     owners[request] = nil
+    finished(request)
     local requests = clients[client]
     if requests ~= nil then
         requests[request] = nil
@@ -194,6 +208,7 @@ export function transferHead(request: integer): (string, integer?, integer?, str
     if result == nil then
         return "pending", nil, nil, nil, nil, nil
     elseif type(result) == "number" then
+        finished(request)
         return "failed", nil, nil, nil, nil, calls.failure(request) or "the HTTP transfer is closed"
     end
     local bytes = result as string
@@ -219,6 +234,7 @@ export function bodyRead(request: integer, count: integer): (string, string?, st
     if type(value) == "string" then
         local bytes = value as string
         if #bytes == 0 then
+            finished(request)
             return "eof", nil, nil
         end
 
@@ -226,6 +242,7 @@ export function bodyRead(request: integer, count: integer): (string, string?, st
     elseif value == -1 then
         return "pending", nil, nil
     end
+    finished(request)
 
     return "failed", nil, calls.failure(request) or "the HTTP transfer is closed"
 end

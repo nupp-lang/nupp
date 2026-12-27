@@ -26,6 +26,7 @@ nothing else can run.
 local calls = require("nupp.runtime.taskcalls")
 local pollcalls = require("nupp.runtime.pollcalls")
 local reactor = require("nupp.runtime.reactor")
+const operations = require("nupp.runtime.operations")
 local nativeTimers = require("nupp.runtime.provider.nativetime")
 local suspension = require("nupp.suspension")
 local taskCancellation = require("nupp.suspension.cancellation")
@@ -252,6 +253,11 @@ end
 local suspended: {any} = {}
 local suspendCursor: integer = 0
 
+-- Tasks a drain holds before an external operation, and the waits a restored
+-- game's capture interrupted, which the next step fails.
+local held: {any} = {}
+local interrupted: {any}? = nil
+
 local ownerWait: reactor.OwnerWait? = nil
 local ownerActive: (function(): boolean)? = nil
 
@@ -329,9 +335,31 @@ local function fireDueTimers(now: number): nil
     end
 end
 
+-- Wakes what the drain held, once it is over.
+local function releaseHeld(): nil
+    local waiters = held
+    held = {}
+    for _, waiter in ipairs(waiters) do
+        wake(waiter, true)
+    end
+end
+
+local function failInterrupted(waits: {any}): nil
+    interrupted = nil
+    for _, entry in ipairs(waits) do
+        entry.interrupt()
+    end
+end
+
 -- Runs one runnable task, or waits for the nearest timer and fires what is
 -- due. Raises when nothing could ever wake the caller.
 local function step(): nil
+    if interrupted ~= nil then
+        failInterrupted(interrupted as {any})
+    end
+    if #held > 0 and not operations.draining() then
+        releaseHeld()
+    end
     local poll = ownerWait
     if readyCount > 0 and poll ~= nil and ownerWork() then
         ownerTurn(poll, calls.now() as number)
@@ -364,8 +392,12 @@ local function step(): nil
             wait(SOURCE_SLICE_MS, owner)
             return
         end
-        -- Only I/O can wake a task now: the reactor waits for it.
-        if reactor.pending() > 0 then
+        -- Only I/O can wake a task now: the reactor waits for it. A supervised
+        -- game's driver may have a deadline, so it gets control back.
+        if operations.tracking() and (reactor.pending() > 0 or #held > 0) then
+            reactor.wait(os.monotonic() + SOURCE_SLICE_MS)
+            return
+        elseif reactor.pending() > 0 then
             reactor.wait(nil)
             return
         end
@@ -373,7 +405,14 @@ local function step(): nil
     end
     local now = calls.now() as number
     local at = timers[1].at as number
-    if at > now then
+    if at > now and not polling and owner == nil and reactor.pending() == 0 and #held == 0 and calls.hasclock() then
+        -- A supervised game's clock is its driver's, which steps it again then.
+        calls.waituntil(at)
+        now = calls.now() as number
+    elseif at > now and #held > 0 then
+        reactor.wait(os.monotonic() + SOURCE_SLICE_MS)
+        now = calls.now() as number
+    elseif at > now then
         wait((polling or owner ~= nil) and math.min(at - now, SOURCE_SLICE_MS) or at - now, owner)
         now = calls.now() as number
     end
@@ -391,6 +430,23 @@ local current: @nosuspend function(): any = function(): any
     end
 
     return calls.data(thread)
+end
+
+-- The innermost `nupp.snapshot.atomic` section of the code outside any task;
+-- a task's is in its record, and a task started inside one is in it too.
+local rootSection: any = nil
+
+-- Every open section.
+local sections: {any} = {}
+
+local function sectionHere(): any
+    local record = current()
+    local section = rootSection
+    if record ~= nil then
+        section = record.section
+    end
+
+    return section ~= nil and section.open and section or nil
 end
 
 -- The scopes each root or task opened, innermost last.
@@ -587,6 +643,7 @@ end
 -- What a suspended wait's park answers once its waker fires.
 local WOKEN = reactor.Completion(value = 0)
 local NO_SOURCE = reactor.Completion(value = -1)
+local INTERRUPTED = reactor.Completion(value = -2)
 
 -- A suspended wait parks its task through the reactor's park until the
 -- wait's own waker fires. A cancellation that wakes the park abandons the
@@ -630,11 +687,28 @@ local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Wa
                 end
             end
 
+            -- A restored game's entry is not in its scheduler's list.
+            entry.interrupt = function(): nil
+                if suspended[entry.index] == entry then
+                    settle()
+                elseif entry.index == 0 then
+                    return
+                end
+                entry.index = 0
+                if record ~= nil then
+                    record.inspectionWait = nil
+                end
+                resume(INTERRUPTED)
+            end
+
             return function(): nil
                 settle()
                 cancel()
             end
         end)
+        if answer.value == INTERRUPTED.value then
+            error(operations.interrupted(waiting.operation), 0)
+        end
         if answer.value == NO_SOURCE.value then
             error(("nupp: %s cannot complete: no readiness source is registered"):format(waiting.operation), 0)
         end
@@ -1136,6 +1210,7 @@ local function start(scope: any, name: any, body: any, arguments: any, releaseOn
         times = scope.inspectTimes and inspection.begin(true) or nil,
         started = false,
         queued = false,
+        section = sectionHere(),
         index = #scope.children + 1
     }
     calls.setdata(thread, record)
@@ -1870,6 +1945,114 @@ end
 installOwnerWait(waitOwnerCall, ownerActiveCall)
 
 ----------------------------------------------------------------------------
+-- Drains
+----------------------------------------------------------------------------
+
+local function holdWhileDraining(): nil
+    while operations.draining() and sectionHere() == nil do
+        park(
+            function(waiter: any): nil
+                held[#held + 1] = waiter
+            end,
+            false,
+            "a capture's drain"
+        )
+    end
+end
+
+operations.install(holdWhileDraining)
+
+local function closeSection(section: any): nil
+    section.open = false
+    for index = 1, #sections do
+        if sections[index] == section then
+            table.remove(sections, index)
+            break
+        end
+    end
+end
+
+--- Runs `body` as one section no capture falls inside, and answers what it
+--- returned. Inside another, it is part of that one.
+export function atomic(body: any): ...any
+    if sectionHere() ~= nil then
+        return body()
+    end
+    holdWhileDraining()
+    local record = current()
+    local section = {open = true, where = operations.origin()}
+    local before: any = nil
+    if record ~= nil then
+        before = record.section
+        record.section = section
+    else
+        before = rootSection
+        rootSection = section
+    end
+    sections[#sections + 1] = section
+    local results: any = packed(pcall(body))
+    if record ~= nil then
+        record.section = before
+    else
+        rootSection = before
+    end
+    closeSection(section)
+    if not results[1] then
+        error(results[2], 0)
+    end
+
+    return table.unpack(results, 2, results.n as integer)
+end
+
+--- What is in flight in a supervised game, oldest first of each sort.
+export function pendingOperations(): {operations.PendingOperation}
+    local pending = operations.list()
+
+    local function add(waiting: any): nil
+        local kind = operations.waitKind(waiting.operation)
+        if kind ~= nil then
+            pending[#pending + 1] = {operation = waiting.operation, kind = kind, where = waiting.origin or ""}
+        end
+    end
+
+    for _, entry in ipairs(suspended) do
+        add(entry.waiting)
+    end
+    for _, waiting in ipairs(readiness.blocked()) do
+        add(waiting)
+    end
+    for _, section in ipairs(sections) do
+        pending[#pending + 1] = {operation = "nupp.snapshot.atomic", kind = "atomic", where = section.where}
+    end
+    if #pending == 0 and reactor.pending() > 0 then
+        pending[1] = {operation = "I/O", kind = "file", where = ""}
+    end
+
+    return pending
+end
+
+--- What a capture's drain leaves for a restored game: the waits the capture
+--- interrupts and the tasks the drain holds. Nil when there is neither.
+export function captureDrained(): any
+    local blocked = readiness.blocked()
+    if #suspended == 0 and #blocked == 0 and #held == 0 then
+        return nil
+    end
+
+    return {parked = {table.unpack(suspended)}, blocked = blocked, held = {table.unpack(held)}}
+end
+
+--- Takes in what `captureDrained` answered: the restored game's next step fails
+--- the interrupted waits and wakes the held tasks.
+export function adoptDrained(saved: any): nil
+    interrupted = saved.parked
+    held = saved.held
+    for _, waiting in ipairs(saved.blocked) do
+        waiting.interrupted = true
+    end
+end
+
+----------------------------------------------------------------------------
 -- Whole-game capture
 ----------------------------------------------------------------------------
 
@@ -1890,21 +2073,34 @@ export function snapshotTables(): {[any]: string}
     return {[timers] = "scheduler timers"}
 end
 
+--- Why a capture cannot stop here, or nil: inside an `atomic` section, or in a
+--- wait that something outside ends, unless the capture interrupts those.
+export function waitProblem(): string?
+    if #sections > 0 then
+        return "a nupp.snapshot.atomic section is running"
+    elseif not operations.interrupting() and (#suspended > 0 or #readiness.blocked() > 0) then
+        return "a task waits on a suspension source"
+    end
+
+    return nil
+end
+
 --- Why the scheduler's tasks cannot be captured now, or nil: a suspension
 --- source or I/O would wake one, or a timer the capture does not carry, unless
---- `carriesTimers` says it does.
+--- `carriesTimers` says it does. A capture that interrupts network waits
+--- carries what is suspended.
 export function captureProblem(carriesTimers: boolean): string?
     -- Reads the timers and changes nothing: a dedicated worker's driver asks
     -- this while its entry may be stopped inside a change to them.
     if not carriesTimers and timerWaits() then
         return "a task or scope waits on a timer"
-    elseif #suspended > 0 then
-        return "a task waits on a suspension source"
-    elseif reactor.pending() > 0 then
+    end
+    local problem = waitProblem()
+    if problem == nil and reactor.pending() > 0 then
         return "a task waits on I/O"
     end
 
-    return nil
+    return problem
 end
 
 --- The scopes coroutine `thread` opened, innermost last, or nil.

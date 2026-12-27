@@ -40,6 +40,7 @@ const {type Buffer, copyStringToSpan} = require("nupp.io.internal.bytes")
 const {type Path} = require("io.internal.files.path")
 
 local suspension = require("nupp.suspension")
+const operations = require("nupp.runtime.operations")
 local span = require("bytes.span")
 local physical = require("nupp.runtime.storage")
 local spanStringValue: function(borrows source: const uint8[?], count: integer): string = physical.string as any
@@ -347,6 +348,7 @@ local function writeAll(
     highWater: integer,
     borrows bytes: string | span.Span<uint8>
 ): (boolean, string?)
+    operations.hold()
     -- Built once. The wait does not vary with the piece being sent, and a
     -- closure built per iteration is what stops this loop compiling.
     local waitingBelow = highWater
@@ -1033,6 +1035,7 @@ export record Datagram is own.Closeable
         if self._closed then
             return false, io.toError("the datagram socket is closed")
         end
+        operations.hold()
 
         return answered(
             self._provider:sendto(
@@ -1187,6 +1190,7 @@ export function connect(options: ConnectOptions): (affine(Stream)?, io.Error?)
     -- the connect: a bad bound with an unreachable peer would otherwise be
     -- reported as the peer's fault and never as the caller's.
     const highWater = positive(options.sendhighwater or DEFAULT_HIGH_WATER, "net.connect sendHighWater", 2)
+    operations.hold()
     local request: any = nil
     local why: string? = nil
     if options.path ~= nil then

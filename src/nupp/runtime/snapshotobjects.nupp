@@ -2,3 +2,10 @@
 
 -- Negate these numbers for snapshot shell IDs. Closure targets are nonnegative.
 export const SET: uint64 = 2ULL
+
+--- A typed object: reference words, then raw words that nothing reads as
+--- references. A shell's size is its references in the low bits and its raw
+--- words from RAW_SHIFT up.
+export const TYPED_OBJECT: uint64 = 3ULL
+
+export const RAW_SHIFT: uint64 = 24ULL

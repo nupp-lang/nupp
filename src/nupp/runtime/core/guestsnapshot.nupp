@@ -11,6 +11,7 @@ const reload = require("nupp.runtime.core.guestreload")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const guesttables = require("nupp.runtime.core.guesttables")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 const snapshotobjects = require("nupp.runtime.snapshotobjects")
 const strings = require("nupp.runtime.core.corestrings")
 const scratch = require("nupp.runtime.core.snapshotscratch")
@@ -155,7 +156,23 @@ export function reloadRecipe(ctx: voidptr): uint64
     return values.TAG_OBJ | made
 end
 
--- The number closure `value`'s function is saved by, or the cells' own.
+-- What a snapshot calls a typed object, and the most words of either kind one
+-- may have.
+const TYPED_OBJECT: uint64 = (0ULL - snapshotobjects.TYPED_OBJECT) & values.PAYLOAD
+const WORDS_MASK: uint64 = (1ULL << snapshotobjects.RAW_SHIFT) - 1ULL
+const WORD_BYTES: uint64 = 8ULL
+
+--- How many raw words follow the traced ones of the heap.KIND_CELL object at
+--- `header`: 0 for a captured variable's, and a typed object's raw fields
+--- (typedstorage).
+export function rawWords(header: voidptr): uint64
+    local bytes = native.word(native.load32(header, native.fieldOffset<heap.Header>("size"))) - heap.HEADER_BYTES
+
+    return bytes // WORD_BYTES - native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+end
+
+-- The number closure `value`'s function is saved by, or what a cell or a typed
+-- object has in its place.
 export function functionId(ctx: voidptr, value: uint64): uint64
     local kind = guestvalues.objkind(value)
     if kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL then
@@ -166,7 +183,11 @@ export function functionId(ctx: voidptr, value: uint64): uint64
         error("snapshot: executable value is still being restored")
     end
     if kind == heap.KIND_CELL then
-        return (values.TAG_INTEGER | values.PAYLOAD)
+        if rawWords(header) ~= 0ULL or native.load64(header, native.fieldOffset<heap.Header>("auxLen")) ~= 1ULL then
+            return values.TAG_INTEGER | TYPED_OBJECT
+        end
+
+        return values.TAG_INTEGER | values.PAYLOAD
     end
     local target = ops.heapTarget(value)
     if target == 0ULL then
@@ -185,7 +206,9 @@ export function functionId(ctx: voidptr, value: uint64): uint64
     return values.TAG_INTEGER | loader.savedId(native.loadPointer(ctx, context.CATALOG), id)
 end
 
-export function capture(value: uint64, key: uint64): uint64
+-- Reference `key` of `value`, how many it has for 0, or for -1 the bytes of the
+-- raw words behind them.
+export function capture(ctx: voidptr, value: uint64, key: uint64): uint64
     local kind = guestvalues.objkind(value)
     if (kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL) or key & values.TAG_MASK ~= values.TAG_INTEGER then
         error("snapshot: invalid capture source or index")
@@ -196,6 +219,18 @@ export function capture(value: uint64, key: uint64): uint64
     local index = key & values.PAYLOAD
     if index == 0ULL then
         return values.TAG_INTEGER | count
+    end
+    if index == values.PAYLOAD and kind == heap.KIND_CELL then
+        local made = scope.makeString(
+            ctx,
+            native.load64(header, native.fieldOffset<heap.Header>("auxPtr")) + count * WORD_BYTES,
+            rawWords(header) * WORD_BYTES
+        )
+        if made == 0ULL then
+            error("snapshot: cannot copy an object's numbers")
+        end
+
+        return values.TAG_OBJ | made
     end
     if index > count then
         error("snapshot: invalid capture index")
@@ -217,6 +252,12 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
     if id == ((0ULL - snapshotobjects.SET) & values.PAYLOAD) then
         return guesttables.newSet(ctx, size)
     end
+    if id == TYPED_OBJECT then
+        local made = typedstorage.collectedObject(ctx, count & WORDS_MASK, count >> snapshotobjects.RAW_SHIFT)
+        native.store32(native.pointer(made & values.PAYLOAD), native.fieldOffset<heap.Header>("aux"), 1)
+
+        return made
+    end
     local c = native.loadPointer(ctx, context.CATALOG)
     local kind, marker, length = heap.KIND_CLOSURE, 0ULL, count + 1ULL
     if target == (values.TAG_INTEGER | values.PAYLOAD) then
@@ -236,6 +277,27 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
     scope.initialized(ctx, header)
 
     return values.TAG_OBJ | header
+end
+
+-- Fills the raw words of the object at `header` from `bytes`, what `capture`
+-- answers for -1, or nil for an object that has none.
+local function fillRaw(header: voidptr, bytes: uint64): nil
+    local size = rawWords(header) * WORD_BYTES
+    if size == 0ULL then
+        return
+    end
+    local text = strings.header(bytes)
+    if text == 0ULL or strings.length(text) ~= size then
+        error("snapshot: an object's numbers do not fit it")
+    end
+    scratch.copy(
+        native.load64(
+            header,
+            native.fieldOffset<heap.Header>("auxPtr")
+        ) + native.load64(header, native.fieldOffset<heap.Header>("auxLen")) * WORD_BYTES,
+        strings.bytes(text),
+        size
+    )
 end
 
 export function fill(ctx: voidptr, object: uint64, packed: uint64): uint64
@@ -260,6 +322,8 @@ export function fill(ctx: voidptr, object: uint64, packed: uint64): uint64
     end
     if kind == heap.KIND_CLOSURE then
         scope.store(ctx, address, 0ULL, values.TAG_INTEGER | (marker - 1ULL))
+    else
+        fillRaw(header, tables.get(source, values.TAG_INTEGER))
     end
     native.store32(header, native.fieldOffset<heap.Header>("aux"), 0)
 

@@ -57,6 +57,50 @@ export function snapshotShapes(): {[any]: any}
     return shapes
 end
 
+--- The field of a record type that says which declaration it is of: a table that
+--- `snapshotShapes` has for it too, as `declaration`. The core's test of a record's
+--- type compares it (guestmeta).
+export const DECLARATION = "__nuppdecl"
+
+--- Whether two record types are of one declaration: the one type, or that type and a
+--- copy of it a snapshot restored, which code restored with it holds.
+export function sameDeclaration(one: any, other: any): boolean
+    if one == other then
+        return true
+    elseif type(one) ~= "table" or type(other) ~= "table" then
+        return false
+    end
+    local declared = rawget(one, DECLARATION)
+
+    return declared ~= nil and declared == rawget(other, DECLARATION)
+end
+
+--- Has the copies of record types among `objects`, which a snapshot restored, share
+--- the declarations of this program's own types. A type this program hasn't declared,
+--- or has declared twice, stays apart.
+export function adoptDeclarations(objects: {[integer]: any}): nil
+    local known: {[string]: any}? = nil
+    for _, object in pairs(objects) do
+        local declared: any = type(object) == "table" and rawget(object, DECLARATION) or nil
+        if type(declared) == "table" and declared.key ~= nil then
+            local byKey = known
+            if byKey == nil then
+                byKey = {}
+                for _, shape in pairs(snapshotShapes()) do
+                    if shape.key ~= nil then
+                        byKey[shape.key as string] = byKey[shape.key as string] == nil and shape.declaration or false
+                    end
+                end
+                known = byKey
+            end
+            local own = byKey[declared.key as string]
+            if own then
+                rawset(object, DECLARATION, own)
+            end
+        end
+    end
+end
+
 -- What nupp.runtime.restorepolicies keeps for this program.
 export function policySpace(): {[any]: any}
     local space = namespace()

@@ -549,7 +549,15 @@ export function environment(state: any): (any, any)
             return boundedString(table.concat(values, separator, first, last), "table.concat result")
         end,
         insert = table.insert,
-        remove = table.remove,
+        -- Called here because a pinned compiler reads `table.remove` as nil when
+        -- it is a value.
+        remove = function(values, position)
+            if position == nil then
+                return table.remove(values)
+            end
+
+            return table.remove(values, position)
+        end,
         clone = function(t)
             local out = {}
             for k, v in next, t do

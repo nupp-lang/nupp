@@ -11,6 +11,9 @@ const fileState = require("nupp.vm.files")
 const streams = require("nupp.runtime.luastreams")
 const taskcalls = require("nupp.runtime.taskcalls")
 const netcalls = require("nupp.runtime.netcalls")
+const hostfacts = require("nupp.runtime.hostfacts")
+const operations = require("nupp.runtime.operations")
+const scheduler = require("nupp.runtime.scheduler")
 
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
@@ -19,12 +22,34 @@ const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.vm"
 const CHANNEL_BYTES = 256 * 1024 * 1024
 const SLICE = 1024
 const TIMER_WAIT = 6
+
+-- A drain steps a game further at a time, and rests between steps, since most
+-- of its time goes to waiting.
+const DRAIN_SLICE = 8192
+const DRAIN_REST_MS = 1
 const MAX_EXACT_TIME = 9007199254740991
 const LIVE_SOCKETS = 37
+
+-- The wait whose socket no value holds yet (`nupp.io.net`).
+const CONNECT_WAIT = "nupp.io.net connect"
 
 local type Event = {
     status: string,
     payload: string?
+}
+
+--- What a restore found different from the capture.
+---
+--- @field mode whether it resumed the captured game or forked a copy
+--- @field elapsed how far the wall clock moved, in milliseconds. The game's own
+---     clock goes on from the captured time.
+--- @field changed the facts of the host that differ, by name: its platform and
+---     processors, the program's arguments, and the environment variables
+---     `nupp.runtime.hostfacts` lists
+export type RestoreReport = {
+    mode: restorepolicies.Mode,
+    elapsed: number,
+    changed: {string}
 }
 
 local record Lane
@@ -34,6 +59,9 @@ local record Lane
     worker: integer
     pending: boolean = false
     now: number
+
+    --- Nil for a game no capture made.
+    report: RestoreReport?
 end
 
 local record State
@@ -122,7 +150,7 @@ local function retire(lane: Lane): string?
     return not ok and tostring(reason) or outcome.failure
 end
 
-local function candidate(checkpoint: string): Lane
+local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
     local scope: any = {}
     local worker: integer? = nil
     local ok, result = pcall(function(): Lane
@@ -131,7 +159,7 @@ local function candidate(checkpoint: string): Lane
         local packet = lanes.request(
             "nupp.vm",
             "_serve",
-            {values = {inbound, outbound, checkpoint}, count = 3},
+            {values = {inbound, outbound, checkpoint, mode}, count = 4},
             nil,
             channels.REQUEST
         )
@@ -142,7 +170,14 @@ local function candidate(checkpoint: string): Lane
         local ready = receive(receiver)
         assert(ready.ok, ready.value)
 
-        return Lane(channelScope = scope, sender = sender, receiver = receiver, worker = started, now = ready.now)
+        return Lane(
+            channelScope = scope,
+            sender = sender,
+            receiver = receiver,
+            worker = started,
+            now = ready.now,
+            report = ready.report
+        )
     end)
     if not ok then
         if worker ~= nil then
@@ -171,8 +206,23 @@ local function capture(thread: thread, terminal: Event?, files: any, now: number
         terminal = terminal,
         files = files,
         now = now,
-        wakeAt = wakeAt
+        wakeAt = wakeAt,
+        random = snapshots.randomSequence(),
+        host = hostfacts.read()
     })
+end
+
+-- Continues `math.random`'s sequence where the capture left it, and says what
+-- the host has that the capture's did not. A new game has neither.
+local function adoptHost(saved: any, mode: restorepolicies.Mode): RestoreReport?
+    if saved.host == nil then
+        return nil
+    end
+    snapshots.randomSequence(saved.random as string)
+    local before = saved.host as hostfacts.Facts
+    local after = hostfacts.read()
+
+    return {mode = mode, elapsed = after.walltime - before.walltime, changed = hostfacts.changed(before, after)}
 end
 
 export record PreparedVm is own.Closeable
@@ -188,16 +238,23 @@ export record PreparedVm is own.Closeable
             local _ = retire(lane)
         end
     end
+
+    --- What the restore found different from the capture.
+    function report(borrows self): RestoreReport?
+        local lane = self._candidate
+
+        return lane ~= nil and lane.report or nil
+    end
 end
 
-export record Game is own.Closeable
+export record Game is own.Closeable, restorepolicies.Drainable
     @private _state: State
 
-    function start(checkpoint: string): affine(Game)
+    function start(checkpoint: string, mode: restorepolicies.Mode): affine(Game)
         local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
         nextGame = nextGame + 1
         local game: affine(Game) = Game(_state = state)
-        state.lane = candidate(checkpoint)
+        state.lane = candidate(checkpoint, mode)
 
         return game
     end
@@ -247,10 +304,27 @@ export record Game is own.Closeable
         return exchange(self._state, {kind = "capture"}) as string
     end
 
+    function drain(borrows self, milliseconds: number, interrupt: boolean): (string?, operations.Drained)
+        local reply = exchange(self._state, {kind = "capture", drain = milliseconds, interrupt = interrupt})
+
+        return reply.image as string?, reply.drained as operations.Drained
+    end
+
+    --- Another game from a capture of this one. It draws identities and
+    --- secrets of its own: every restore policy is told `"fork"`, and one whose
+    --- type cannot be made anew refuses.
     function fork(borrows self, checkpoint: string): affine(Game)
         assert(self._state.lane ~= nil, "game is closed")
 
-        return Game.start(checkpoint)
+        return Game.start(checkpoint, "fork")
+    end
+
+    --- What the restore that made this game found different from the capture,
+    --- or nil for a game no capture made.
+    function report(borrows self): RestoreReport?
+        local lane = self._state.lane
+
+        return lane ~= nil and lane.report or nil
     end
 
     function prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
@@ -261,7 +335,7 @@ export record Game is own.Closeable
         local ok, staged = pcall(function(): Lane
             settle(state, lane)
 
-            return candidate(checkpoint)
+            return candidate(checkpoint, "resume")
         end)
         state.exchanging = false
         if not ok then
@@ -302,11 +376,11 @@ end
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
     local thread = raw.create(body, ...)
 
-    return Game.start(capture(thread, nil, nil, 0, nil))
+    return Game.start(data.saveData({continuation = snapshots.saveThread(thread), now = 0}), "resume")
 end
 
-local function progress(thread: thread): (Event, number?)
-    local result = snapshots.stepThread(thread, SLICE)
+local function progress(thread: thread, slice: integer): (Event, number?)
+    local result = snapshots.stepThread(thread, slice)
     local tag = result[1]
     if tag == 1 then
         return {status = "done", payload = data.saveData(result[2])}, nil
@@ -320,13 +394,143 @@ local function progress(thread: thread): (Event, number?)
 end
 
 -- Enters without running the application. Commands drive the restored root.
-export function _serve(inbound: any, outbound: any, checkpoint: string): nil
+-- The game a worker serves: its stopped driver, what that ended with, the
+-- game's clock and the time on it the driver sleeps until.
+local record Session
+    thread: thread
+    terminal: Event?
+    now: number
+    wakeAt: number?
+end
+
+local function run(session: Session, slice: integer): Event
+    local event, nextWake = progress(session.thread, slice)
+    session.wakeAt = nextWake
+    if event.status ~= "active" then
+        session.terminal = event
+    end
+
+    return event
+end
+
+local function step(session: Session, now: number): Event
+    checkClock(now)
+    assert(now >= session.now, "scheduler clock cannot move backward")
+    taskcalls.setclock(now)
+    session.now = now
+    local terminal = session.terminal
+    if terminal ~= nil then
+        return terminal
+    end
+    local wakeAt = session.wakeAt
+    if wakeAt ~= nil and now < wakeAt then
+        return {status = "active"}
+    end
+
+    return run(session, SLICE)
+end
+
+-- The session's checkpoint. `interrupted` are the operations it leaves out,
+-- whose sockets no value holds.
+local function image(session: Session, interrupted: {operations.PendingOperation}): string
+    local problem = scheduler.waitProblem()
+    if problem ~= nil then
+        error("snapshot: the game cannot be captured: " .. problem, 0)
+    end
+    local _ = restorepolicies.takeEndpoints()
+    local saved = capture(session.thread, session.terminal, fileState.checkpointFiles(), session.now, session.wakeAt)
+    -- A socket no `io.net` value holds is one nothing would tell that its peer
+    -- is gone, unless the wait that opens it is interrupted.
+    local sockets = netcalls.number(LIVE_SOCKETS, 0, 0) - restorepolicies.takeEndpoints()
+    for _, operation in ipairs(interrupted) do
+        if operation.operation == CONNECT_WAIT then
+            sockets -= 1
+        end
+    end
+    assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. " live socket endpoints")
+
+    return saved
+end
+
+-- Whether a capture may leave `pending` out: a network request or stream may be
+-- interrupted, and nothing else.
+local function interruptible(pending: {operations.PendingOperation}): boolean
+    for _, operation in ipairs(pending) do
+        if operation.kind ~= "request" and operation.kind ~= "stream" then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Whether only streams are in flight, which a drain does not wait for.
+local function quiet(pending: {operations.PendingOperation}): boolean
+    for _, operation in ipairs(pending) do
+        local awaited = operation.kind ~= "stream"
+        if awaited then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Steps the game, which starts no operation meanwhile, until nothing but
+-- streams is in flight, `milliseconds` pass or it can go no further. Answers
+-- what is left.
+local function settleOperations(session: Session, milliseconds: number): {operations.PendingOperation}
+    local deadline = os.monotonic() + milliseconds
+    local pending = scheduler.pendingOperations()
+    while not quiet(pending) and session.terminal == nil and session.wakeAt == nil and os.monotonic() < deadline do
+        local _ = run(session, DRAIN_SLICE)
+        pending = scheduler.pendingOperations()
+        if not quiet(pending) then
+            taskcalls.sleep(DRAIN_REST_MS)
+        end
+    end
+
+    return pending
+end
+
+local type DrainReply = {
+    image: string?,
+    drained: operations.Drained
+}
+
+local function drained(session: Session, milliseconds: number, interrupt: boolean): DrainReply
+    local started = os.monotonic()
+    operations.drain(true)
+    local settled, found = pcall(settleOperations, session, milliseconds)
+    -- The tasks the drain holds go on at the next step, here or in a restored game.
+    operations.drain(false)
+    if not settled then
+        error(found, 0)
+    end
+    local pending = found as {operations.PendingOperation}
+    local report: operations.Drained = {elapsed = os.monotonic() - started, pending = pending}
+    if not quiet(pending) and not (interrupt and interruptible(pending)) then
+        return {drained = report}
+    end
+    operations.interrupt(true)
+    local saved, bytes = pcall(image, session, pending)
+    operations.interrupt(false)
+    if not saved then
+        error(bytes, 0)
+    end
+
+    return {image = bytes as string, drained = report}
+end
+
+export function _serve(inbound: any, outbound: any, checkpoint: string, mode: restorepolicies.Mode): nil
     -- The driver has its own slices and a close command. Its control loop
     -- runs without the normal one-shot job's worker cancellation counter.
     hostcalls.workercancellation(nil)
+    operations.track(true)
     local _ = require("nupp.runtime.luaio")
     streams.enableCheckpointFiles()
     fileState.carryWholeTable(true)
+    local report: RestoreReport? = nil
     local opened, root, outcome, initialNow, initialWake = pcall(function(): (thread, Event?, number, number?)
         local saved = data.loadData(checkpoint)
         assert(type(saved) == "table" and type(saved.continuation) == "string", "invalid game checkpoint")
@@ -340,16 +544,21 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
             fileState.restoreFiles(saved.files)
         end
 
-        return snapshots.loadThread(saved.continuation), saved.terminal, now, wakeAt
+        local restored = snapshots.loadThread(saved.continuation, nil, mode)
+        report = adoptHost(saved, mode)
+
+        return restored, saved.terminal, now, wakeAt
     end)
-    outbound:send({ok = opened, value = not opened and tostring(root) or nil, now = initialNow})
+    outbound:send({ok = opened, value = not opened and tostring(root) or nil, now = initialNow, report = report})
     if not opened then
         return
     end
-    local thread = root as thread
-    local terminal: Event? = outcome
-    local now = initialNow as number
-    local wakeAt = initialWake as number?
+    local session = Session(
+        thread = root as thread,
+        terminal = outcome,
+        now = initialNow as number,
+        wakeAt = initialWake as number?
+    )
     while true do
         local request = receive(inbound)
         if request.kind == "close" then
@@ -358,33 +567,13 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
         end
         local ok, value = pcall(function(): any
             if request.kind == "capture" then
-                local _ = restorepolicies.takeEndpoints()
-                local saved = capture(thread, terminal, fileState.checkpointFiles(), now, wakeAt)
-                -- A socket no `io.net` value holds is one nothing would tell
-                -- that its peer is gone.
-                local sockets = netcalls.number(LIVE_SOCKETS, 0, 0) - restorepolicies.takeEndpoints()
-                assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. " live socket endpoints")
+                if request.drain ~= nil then
+                    return drained(session, request.drain as number, request.interrupt as boolean)
+                end
 
-                return saved
+                return image(session, {})
             elseif request.kind == "step" then
-                local nextTime = request.now as number
-                checkClock(nextTime)
-                assert(nextTime >= now, "scheduler clock cannot move backward")
-                taskcalls.setclock(nextTime)
-                now = nextTime
-                if terminal ~= nil then
-                    return terminal
-                end
-                if wakeAt ~= nil and now < wakeAt then
-                    return {status = "active"}
-                end
-                local event, nextWake = progress(thread)
-                wakeAt = nextWake
-                if event.status ~= "active" then
-                    terminal = event
-                end
-
-                return event
+                return step(session, request.now as number)
             end
             error("invalid supervised core command", 0)
         end)
