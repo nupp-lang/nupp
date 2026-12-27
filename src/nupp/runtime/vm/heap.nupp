@@ -77,6 +77,26 @@ export const F_LISTED: uint64 = 128
 --- The size class byte of an object allocated on its own.
 export const CLASS_LARGE: uint64 = 255
 
+--- The size class byte of a table on a data stack, which no chunk holds and no
+--- capture copies by itself.
+export const CLASS_STACKED: uint64 = 254
+
+--- The bits of `Heap.marking`, which every store of the runtime tests at once: a
+--- marking phase, whose stores shade what they store, and snapshot cards, whose
+--- stores mark the object they store into.
+export const MARKING_CYCLE: uint64 = 1
+
+export const MARKING_CARDS: uint64 = 2
+
+--- How many bytes of a chunk one snapshot card covers, as a shift, and the bytes of
+--- a chunk's cards.
+export const SNAPSHOT_CARD_SHIFT: uint64 = 9
+
+export const SNAPSHOT_CARD_BYTES: uint64 = 512
+
+-- How many bytes card tables are mapped at once, enough for 128 chunks.
+const CARD_BLOCK_BYTES: uint64 = 65536
+
 --- Collector phases.
 export const PHASE_IDLE: uint64 = 0
 
@@ -90,9 +110,11 @@ export const CHUNK_HEADER_BYTES: uint64 = 64
 export const CLASS_COUNT: uint64 = 30
 export const LARGEST_SLOT: uint64 = 32768
 
---- Bytes before a large object's header: its index in the large list and the
---- size of its mapping.
-export const LARGE_PREFIX: uint64 = 16
+--- Bytes before a large object's header: its index in the large list, the
+--- size of its mapping and, at LARGE_CARD, the card it has to itself.
+export const LARGE_PREFIX: uint64 = 32
+
+export const LARGE_CARD: uint64 = 16
 
 --- Chunks mapped at once; the mapping is one chunk longer so an aligned run
 --- of this many fits inside it.
@@ -183,63 +205,17 @@ export struct CellBody
     value: uint64
 end
 
---- A frame stack that grows in chunks (the core's `frames.Chunk`): each
---- chunk's descriptor holds a segment's words (base, limit, cursor, issued,
---- top), then STACK_CHUNK, the chunk below, the chunk above and the bytes
---- the chunk maps, its descriptor first (0 for a first chunk its owner
---- mapped), and the free list a first chunk carved from a slab goes back to
---- (0 for none). Frames fill the chunks from the first up, so those above the one
---- holding the top frame are empty: one is kept for the next call, and any
---- past it are given back at the next collection.
-export const STACK_CHUNK: uint64 = 0x4b4e554843ULL
-
-export const STACK_TAG: int64 = 40
-export const STACK_ABOVE: int64 = 56
-export const STACK_BYTES: int64 = 64
-export const STACK_POOL: int64 = 72
-
---- The chunk above `chunk` in its stack, or 0: also for a descriptor that
---- is not a chunk's.
-export function chunkAbove(chunk: uint64): uint64
-    @unsafe do
-        if native.load64(native.pointer(chunk), STACK_TAG) ~= STACK_CHUNK then
-            return 0ULL
-        end
-        return native.load64(native.pointer(chunk), STACK_ABOVE)
-    end
-end
-
---- Unmaps the chunk `chunk` and every chunk above it; a first chunk carved
---- from a slab goes back to its free list instead, linked through `above`.
-export function releaseChunks(chunk: uint64): nil
-    @unsafe do
-        local at = chunk
-        while at ~= 0ULL do
-            local above = chunkAbove(at)
-            local bytes = native.load64(native.pointer(at), STACK_BYTES)
-            local pool = native.load64(native.pointer(at), STACK_POOL)
-            if bytes ~= 0ULL then
-                os.unmapPages(native.pointer(at), bytes)
-            elseif pool ~= 0ULL then
-                native.store64(native.pointer(at), STACK_ABOVE, native.load64(native.pointer(pool), 0))
-                native.store64(native.pointer(pool), 0, at)
-            end
-            at = above
-        end
-    end
-end
-
 --- A coroutine's inline payload begins with these words; the runtime that
 --- runs it (`nupp.runtime.core.threads`) keeps its control after them, the
 --- first of it here for what reads another thread's calls (`failurereport`):
 --- whether it runs, how its resumer takes what it yields or raises, and the
 --- state and frame the resumer waits in. The
 --- first five are traced values, and `segment` addresses the first chunk
---- of its frame stack (see STACK_CHUNK), each chunk's first and third words
+--- of its frame stack (see datastacks.STACK_CHUNK), each chunk's first and third words
 --- the base and cursor bounding the frame words the walk reads as root
 --- candidates, or is zero. `pages` is that first chunk while the thread
 --- holds its stack, which a released thread gives back. `datastacks`
---- addresses the thread's data stacks (see DATA_STACKS), or is zero.
+--- addresses the thread's data stacks (see datastacks.DATA_STACKS), or is zero.
 export struct ThreadBody
     body: uint64
     resumer: uint64
@@ -254,48 +230,6 @@ export struct ThreadBody
     mode: uint64
     resumerstate: uint64
     resumerframe: uint64
-end
-
---- A thread's data stacks (the core's `frames.DataStacks`): DATA_STACKS
---- descriptors of DATA_STACK_BYTES each, every one the base, limit and
---- cursor of its bump storage, the bytes its reservation maps from base,
---- the guard gap past limit included, and the end of what is committed.
---- A base of zero is a stack not yet
---- reserved. The first VALUE_STACKS hold tagged values, which the walk reads
---- from base to cursor as root candidates; the last holds raw bytes.
-export const DATA_STACKS: uint64 = 3ULL
-
-export const VALUE_STACKS: uint64 = 2ULL
-
-export const DATA_STACK_BYTES: uint64 = 40ULL
-export const DATA_BASE: int64 = 0
-export const DATA_LIMIT: int64 = 8
-export const DATA_CURSOR: int64 = 16
-export const DATA_MAPPED: int64 = 24
-export const DATA_COMMITTED: int64 = 32
-
---- Unmaps the reservations of the data stacks at `first` and leaves each
---- descriptor zero.
-export function releaseDataStacks(first: uint64): nil
-    @unsafe do
-        if first == 0ULL then
-            return
-        end
-        local index: uint64 = 0ULL
-        while index < DATA_STACKS do
-            local d = native.pointer(first + index * DATA_STACK_BYTES)
-            local base = native.load64(d, DATA_BASE)
-            if base ~= 0ULL then
-                os.unmapPages(native.pointer(base), native.load64(d, DATA_MAPPED))
-            end
-            native.store64(d, DATA_BASE, 0ULL)
-            native.store64(d, DATA_LIMIT, 0ULL)
-            native.store64(d, DATA_CURSOR, 0ULL)
-            native.store64(d, DATA_MAPPED, 0ULL)
-            native.store64(d, DATA_COMMITTED, 0ULL)
-            index = index + 1ULL
-        end
-    end
 end
 
 --- A chunk's first bytes: class, slot size, slot count and its index in
@@ -314,6 +248,10 @@ export struct ChunkHeader
     --- The mapping of one `uint32` reuse count per slot while snapshot
     --- identity is on, or 0 (see `Identity`).
     counts: uint64
+
+    --- The chunk's snapshot cards, a byte each, once a program has marked its
+    --- stores, or 0 (see `Tracking`).
+    cards: uint64
 end
 
 --- One size class: its free list, threaded through the freed headers'
@@ -574,6 +512,34 @@ export struct Identity
     largeSerials: Words*
 end
 
+--- What a heap keeps while its stores mark snapshot cards
+--- (specs/todo/runtime/snapshot-cards.md, nupp.runtime.vm.snapshotcards). A card
+--- covers the headers in its bytes of a chunk, so a marked one says that an object
+--- whose header it covers was made or written since a capture last took it.
+export struct Tracking
+    --- The mappings card tables are carved from, and the room left in the last.
+    blocks: Words*
+
+    cursor: uint64
+    limit: uint64
+
+    --- The identity of each object freed since a capture last took them: its
+    --- address, then its reuse count or serial.
+    freed: Words*
+
+    --- What a capture is taking, until it has a copy of its own
+    --- (nupp.runtime.core.guestsnapshotwrites).
+    taken: Words*
+
+    --- The identity of each storage C was given an address in, so that it may write
+    --- there (nupp.runtime.core.storagepages).
+    exposed: Words*
+
+    --- Whether the marks don't yet cover every change since the last capture, so
+    --- the next has to be a full one.
+    full: uint64
+end
+
 --- The heap: the allocator's state, the collector's, and the roots it walks.
 --- It lives in the caller's arena, as everything it points to does but the
 --- chunks, the large objects and the vectors' own mappings.
@@ -582,7 +548,8 @@ export struct Heap
 
     integerIndex: WeakIndex*
 
-    --- 1 while marking: a store checks this one byte before the barrier.
+    --- MARKING_CYCLE while marking and MARKING_CARDS while stores mark snapshot
+    --- cards: a store checks this one byte before the barrier.
     marking: uint8
 
     phase: int64
@@ -728,6 +695,9 @@ export struct Heap
     --- The regions the program holds (`regionpages.Pool`), whose traced blocks
     --- are roots, or 0 until it makes one.
     programRegions: uint64
+
+    --- Snapshot cards, once a program has marked its stores.
+    tracking: Tracking*?
 end
 
 -- ---- words over mappings ---------------------------------------------------
@@ -1095,7 +1065,9 @@ end
 -- ---- the heap record
 -- -----------------------------------------------------------------
 
-local function zeroWords(borrows a: arena.Arena*): Words* borrows (a)
+--- An empty vector of words whose record lives in `a`; `wordsRelease` unmaps what it
+--- comes to hold.
+export function zeroWords(borrows a: arena.Arena*): Words* borrows (a)
     @unsafe do
         local raw = arena.alloc(a, native.sizeOf<Words>(), native.alignmentOf<Words>())
         if raw == nil then
@@ -1258,6 +1230,20 @@ local function releaseLarge(h: Heap*): nil
     end
 end
 
+local function releaseTracking(tracking: Tracking*): nil
+    @unsafe do
+        local i: uint64 = 0ULL
+        while i < tracking.blocks.count do
+            unmapAt(wordAt(tracking.blocks, i), CARD_BLOCK_BYTES)
+            i = i + 1ULL
+        end
+        wordsRelease(tracking.blocks)
+        wordsRelease(tracking.freed)
+        wordsRelease(tracking.taken)
+        wordsRelease(tracking.exposed)
+    end
+end
+
 --- Unmaps every chunk, large object and vector the heap mapped.
 export function destroy(h: Heap*): nil
     @unsafe do
@@ -1279,6 +1265,10 @@ export function destroy(h: Heap*): nil
         local identity = h.identity
         if identity ~= nil then
             wordsRelease(identity.largeSerials)
+        end
+        local tracking = h.tracking
+        if tracking ~= nil then
+            releaseTracking(tracking)
         end
         while i < h.regions.count do
             unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
@@ -1350,7 +1340,7 @@ end
 
 --- Maps a chunk's reuse counts, all zero: no capture has named its slots.
 --- A chunk that kept counts from a failed `enableIdentity` keeps them.
-local function mapCounts(chunk: ChunkHeader*): nil
+export function mapCounts(chunk: ChunkHeader*): nil
     @unsafe do
         if chunk.counts == 0ULL then
             chunk.counts = mapOrFail((chunk.slotCount as uint64) * 4ULL)
@@ -1401,6 +1391,51 @@ local function bumpCount(identity: Identity*, address: uint64): nil
     end
 end
 
+--- Gives `chunk` its snapshot cards, none of them marked, if it has none.
+export function mapCards(tracking: Tracking*, chunk: ChunkHeader*): nil
+    @unsafe do
+        if chunk.cards ~= 0ULL then
+            return
+        end
+        if tracking.limit - tracking.cursor < SNAPSHOT_CARD_BYTES then
+            local block = mapOrFail(CARD_BLOCK_BYTES)
+            wordsPush(tracking.blocks, block)
+            tracking.cursor = block
+            tracking.limit = block + CARD_BLOCK_BYTES
+        end
+        chunk.cards = tracking.cursor
+        tracking.cursor = tracking.cursor + SNAPSHOT_CARD_BYTES
+    end
+end
+
+local function markLarge(address: uint64): nil
+    @unsafe native.store8(native.pointer(address - LARGE_PREFIX + LARGE_CARD), 0, 1ULL)
+end
+
+local function markSlot(address: uint64): nil
+    @unsafe do
+        local chunk = native.pointer(address & ~CHUNK_MASK) as ChunkHeader*
+        native.store8(native.pointer(chunk.cards), native.index((address & CHUNK_MASK) >> SNAPSHOT_CARD_SHIFT), 1ULL)
+    end
+end
+
+--- Marks the snapshot card of object `o`, which this heap holds or a data stack
+--- does, whose objects have none. Only while MARKING_CARDS is on.
+export function markCard(o: Header*): nil
+    @unsafe do
+        local class = o.sizeClass as uint64
+        if class == CLASS_STACKED then
+            return
+        end
+        local address = native.address(o as voidptr)
+        if class == CLASS_LARGE then
+            markLarge(address)
+        else
+            markSlot(address)
+        end
+    end
+end
+
 --- Makes a fresh chunk its class's current one, retiring the previous.
 local function newChunk(h: Heap*, class: uint64): nil
     @unsafe do
@@ -1421,6 +1456,11 @@ local function newChunk(h: Heap*, class: uint64): nil
         local identity = h.identity
         if identity ~= nil then
             mapCounts(chunk)
+        end
+        chunk.cards = 0ULL
+        local tracking = h.tracking
+        if tracking ~= nil then
+            mapCards(tracking, chunk)
         end
         c.chunk = base
         c.cursor = base + CHUNK_HEADER_BYTES
@@ -1445,39 +1485,6 @@ export function chunkUsed(h: Heap*, base: uint64): uint64
 end
 
 -- ---- snapshot identity -----------------------------------------------------------
-
---- Turns snapshot identity on for the heap whose stable identity is `owner`:
---- every chunk gets its reuse counts and every large object a serial. Off,
---- the allocator pays nothing for it.
-export function enableIdentity(h: Heap*, borrows a: arena.Arena*, owner: uint64): nil
-    @unsafe do
-        local existing = h.identity
-        if existing ~= nil then
-            return
-        end
-        local raw = arena.alloc(a, native.sizeOf<Identity>(), native.alignmentOf<Identity>())
-        if raw == nil then
-            error("heap: the arena is full")
-        end
-        local serials = zeroWords(a)
-        local i: uint64 = 0
-        while i < h.chunks.count do
-            mapCounts(native.pointer(wordAt(h.chunks, i)) as ChunkHeader*)
-            i = i + 1
-        end
-        i = 0
-        while i < h.large.count do
-            wordsPush(serials, i + 1ULL)
-            i = i + 1
-        end
-        local identity = raw as Identity*
-        identity.heap = owner
-        identity.epoch = 0ULL
-        identity.largeSerial = h.large.count
-        identity.largeSerials = serials
-        h.identity = identity
-    end
-end
 
 --- With its address, the heap's `identity.heap` and `identity.epoch`, the
 --- part of a live object's snapshot identity that tells reuse apart: its
@@ -1554,6 +1561,9 @@ local function allocLarge(h: Heap*, size: uint64): uint64
         wordsPush(h.large, header)
         setAdd(h.largeSet, header)
         h.stats.large = h.stats.large + 1
+        if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+            markLarge(header)
+        end
         return header
     end
 end
@@ -1570,6 +1580,9 @@ local function takeSlot(h: Heap*, class: uint64): uint64
             if identity ~= nil then
                 bumpCount(identity, free)
             end
+            if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+                markSlot(free)
+            end
             return free
         end
         if c.cursor >= c.limit then
@@ -1577,6 +1590,9 @@ local function takeSlot(h: Heap*, class: uint64): uint64
         end
         local slot = c.cursor
         c.cursor = slot + c.slotBytes
+        if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+            markSlot(slot)
+        end
         return slot
     end
 end
@@ -1593,6 +1609,11 @@ local function reservereleased(h: Heap*): nil
             error("heap: released queue extent overflows")
         end
         wordsreserve(h.released, h.liveCount + queued + 1ULL)
+        -- Every object may die before a capture asks which did, too.
+        local tracking = h.tracking
+        if tracking ~= nil and (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+            wordsreserve(tracking.freed, tracking.freed.count + (h.liveCount + 1ULL) * 2ULL)
+        end
     end
 end
 
@@ -1726,6 +1747,12 @@ export function retire(h: Heap*, o: Header*): nil
         if metrics ~= nil then
             local row = allocationKind(metrics, o.kind as uint64)
             row.retiredObjects = row.retiredObjects + 1ULL
+        end
+        local tracking = h.tracking
+        if tracking ~= nil and (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+            -- `reservereleased` made the room, so this maps nothing.
+            wordsPush(tracking.freed, native.address(o as voidptr))
+            wordsPush(tracking.freed, identityOf(h, o))
         end
         o.aux = o.kind
         o.kind = KIND_FREED

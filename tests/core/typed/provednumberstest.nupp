@@ -1,0 +1,209 @@
+-- What a type test proves of a graph's values (nupp.compiler.vm.provednumbers), and
+-- what the typed lowering's classes make of it (nupp.compiler.vm.coretyping).
+local test = require("assert")
+
+-- The compiler's own modules, which a program outside it cannot name.
+local loader: any = require
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
+local coretyping: any = loader("nupp.compiler.vm.coretyping")
+local provednumbers: any = loader("nupp.compiler.vm.provednumbers")
+
+local M = {}
+
+-- The constants every graph here has.
+const CONSTANTS = {
+    {kind = "str", value = "integer"},
+    {kind = "str", value = "number"},
+    {kind = "int64", value = "\1\0\0\0\0\0\0\0"},
+    {kind = "str", value = "float"}
+}
+const INTEGER = 0
+const NUMBER = 1
+const ONE = 2
+const FLOAT = 3
+
+-- A block of `{op, dst, args...}` operations that ends with `term`.
+local function block(id: integer, params: {integer}, operations: {{any}}, term: any): any
+    local made: any = {id = id, params = params, op = {}, dst = {}, args = {}, term = term}
+    for at, operation in ipairs(operations) do
+        made.op[at], made.dst[at] = operation[1], operation[2]
+        local args: {any} = {}
+        for index = 3, #operation do
+            args[#args + 1] = operation[index]
+        end
+        made.args[at] = args
+    end
+
+    return made
+end
+
+local function graph(params: integer, blocks: {any}): any
+    return {nparams = params, constants = CONSTANTS, blocks = blocks}
+end
+
+local function goes(target: integer, ...: integer): any
+    return {target = target, args = {...}}
+end
+
+const RETURNS = {kind = "return", values = {}}
+
+-- Value `answer` says that `call(value)` is constant `text`, by values `answer - 2`
+-- and `answer - 1`.
+local function asks(call: string, value: integer, text: integer, answer: integer): {{any}}
+    return {
+        {"LibCall", answer - 2, corelibrary.id(call), value},
+        {"K", answer - 1, text},
+        {"Eq", answer, answer - 2, answer - 1}
+    }
+end
+
+local function typed(g: any): any
+    return coretyping.classes(g, nil, function(_: any): any
+        return nil
+    end)
+end
+
+function M.aTestProvesAnIntegerOnTheEdgeItTakes(): nil
+    local g = graph(1, {
+        block(1, {1}, asks("MATH_TYPE", 1, INTEGER, 4), {
+            kind = "branch",
+            value = 4,
+            edges = {goes(2), goes(3)}
+        }),
+        block(2, {}, {{"K", 5, ONE}, {"Add", 6, 1, 5}}, RETURNS),
+        block(3, {}, {{"K", 7, ONE}, {"Add", 8, 1, 7}}, RETURNS)
+    })
+    local proved = provednumbers.of(g)
+    test.eq(proved[2][1], "i")
+    test.eq(proved[3][1], nil)
+    test.eq(proved[1][1], nil)
+
+    local made = typed(g)
+    test.eq(made.of[6], "i")
+    test.eq(made.wraps[6], true, "the sum wraps as today's does")
+    test.eq(made.of[8], nil, "nothing is known where the test failed")
+    test.eq(made.of[1], nil, "the value itself stays tagged")
+end
+
+function M.aNumberIsAFloatOnlyOnceItIsNoInteger(): nil
+    local g = graph(1, {
+        block(1, {1}, asks("MATH_TYPE", 1, INTEGER, 4), {
+            kind = "branch",
+            value = 4,
+            edges = {goes(3), goes(2)}
+        }),
+        block(2, {}, asks("TYPE", 1, NUMBER, 7), {kind = "branch", value = 7, edges = {goes(4), goes(3)}}),
+        block(3, {}, {}, RETURNS),
+        block(4, {}, {{"Mul", 8, 1, 1}}, RETURNS)
+    })
+    local proved = provednumbers.of(g)
+    test.eq(proved[4][1], "f")
+    test.eq(proved[3][1], nil, "an integer on one edge and no number on the other")
+    test.eq(typed(g).of[8], "f")
+
+    local alone = graph(1, {
+        block(1, {1}, asks("TYPE", 1, NUMBER, 4), {
+            kind = "branch",
+            value = 4,
+            edges = {goes(2), goes(2)}
+        }),
+        block(2, {}, {}, RETURNS)
+    })
+    test.eq(provednumbers.of(alone)[2][1], nil, "a number may be either kind")
+
+    local float = graph(1, {
+        block(1, {1}, asks("MATH_TYPE", 1, FLOAT, 4), {
+            kind = "branch",
+            value = 4,
+            edges = {goes(2), goes(3)}
+        }),
+        block(2, {}, {}, RETURNS),
+        block(3, {}, {}, RETURNS)
+    })
+    test.eq(provednumbers.of(float)[2][1], "f")
+end
+
+function M.aNotTurnsTheEdgesAround(): nil
+    local operations = asks("MATH_TYPE", 1, INTEGER, 4)
+    operations[#operations + 1] = {"Not", 5, 4}
+    local g = graph(1, {
+        block(1, {1}, operations, {
+            kind = "branch",
+            value = 5,
+            edges = {goes(2), goes(3)}
+        }),
+        block(2, {}, {}, RETURNS),
+        block(3, {}, {}, RETURNS)
+    })
+    local proved = provednumbers.of(g)
+    test.eq(proved[2][1], nil)
+    test.eq(proved[3][1], "i")
+end
+
+-- Value 1 is proved before a loop whose parameter 5 starts as it and takes 6 each turn.
+local function loop(next: {any}): any
+    return graph(2, {
+        block(1, {1, 2}, asks("MATH_TYPE", 1, INTEGER, 5), {
+            kind = "branch",
+            value = 5,
+            edges = {goes(2, 1), goes(4)}
+        }),
+        block(2, {6}, {}, {kind = "branch", value = 2, edges = {goes(3), goes(4)}}),
+        block(3, {}, {{"K", 7, ONE}, next}, {kind = "jump", edges = {goes(2, 8)}}),
+        block(4, {}, {}, RETURNS)
+    })
+end
+
+function M.aLoopKeepsWhatEveryEdgeProves(): nil
+    local same = provednumbers.of(loop({"Move", 8, 1}))
+    test.eq(same[3][1], "i", "nothing changes the value a test proved")
+    test.eq(same[2][6], nil, "a value nothing tested comes back round")
+    test.eq(same[4][1], nil)
+end
+
+function M.whatAProvedIntegerReachesWraps(): nil
+    -- 8 is 1 + 1 and 9 is 8 + 1, both of them today's wrapping sums.
+    local g = graph(1, {
+        block(1, {1}, asks("MATH_TYPE", 1, INTEGER, 4), {
+            kind = "branch",
+            value = 4,
+            edges = {goes(2), goes(3)}
+        }),
+        block(2, {}, {{"K", 7, ONE}, {"Add", 8, 1, 7}, {"Add", 9, 8, 7}}, {kind = "jump", edges = {goes(3)}}),
+        block(3, {}, {{"K", 10, ONE}, {"Add", 11, 10, 10}}, RETURNS)
+    })
+    local made = typed(g)
+    test.eq(made.of[9], "i")
+    test.eq(made.wraps[9], true)
+    test.eq(made.of[11], "i")
+    test.eq(made.wraps[11], nil, "arithmetic on numbers known without a test still traps")
+end
+
+function M.divisionThatWouldTrapStaysUntyped(): nil
+    local g = graph(1, {
+        block(1, {1}, asks("MATH_TYPE", 1, INTEGER, 4), {
+            kind = "branch",
+            value = 4,
+            edges = {goes(2), goes(3)}
+        }),
+        block(
+            2,
+            {},
+            {
+                {"K", 7, ONE},
+                {"Add", 8, 1, 7},
+                {"LibCall", 9, corelibrary.id("FLOOR_DIVIDE"), 8, 7},
+                {"LibCall", 10, corelibrary.id("DIVIDE"), 1, 7}
+            },
+            RETURNS
+        ),
+        block(3, {}, {}, RETURNS)
+    })
+    local made = typed(g)
+    test.eq(made.of[8], "i")
+    test.eq(made.of[9], nil)
+    test.eq(made.wraps[9], true, "so it stays untyped where its result is unboxed after")
+    test.eq(made.of[10], "f")
+end
+
+return M

@@ -59,6 +59,7 @@ return guarded(11)
 -- A program that holds the opcodes `runCode` cannot write: the ones that name
 -- a call site, a function or a module. It answers without calling `donor`.
 const DONOR = [[
+cdef function labs(n: int64): int64
 local interface Scaled
     scale: function(self, n: int64): int64
 end
@@ -85,6 +86,11 @@ end
 local function counted(n: int64, ...: any): int64
     return n + 1
 end
+-- No one calls it, and its two numbers give it a signature row of its own: a row
+-- says how many numbers a function takes, not which kind.
+local function spare(x: float64, y: float64, ...: any): float64
+    return x + y
+end
 local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local total = add(n, 2)
     local part = half(1.0)
@@ -93,20 +99,17 @@ local function donor(f: any, n: int64, s: any, scaled: Scaled): any
         total = total + 1
         return s
     end
-    -- A function that holds no number, not even a list's index, keeps today's
-    -- instructions. Its constant is the one `requiring` changes, since a string in a
-    -- typed function is a KSTR.
-    local function untyped(): any
-        return s == "kept"
-    end
     nothing(n)
     local ok, problem = pcall(f, n)
     local all = {many(f(n))}
     f(many(n))
     local plain = f(n, 1)
+    -- No typed call gathers what a function of any number of arguments is given.
+    local gathered = counted(n)
+    local foreign = labs(n)
     local size = scaled:scale(n) + 1
     local text = string.format("%d", total)
-    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, untyped, plain, size, counted)
+    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, plain, size, gathered, foreign, spare)
 end
 
 return donor as any
@@ -589,14 +592,62 @@ local function valueCall(place: Place): Donated
     }
 end
 
+-- A typed call of function `counted`, which takes any number of arguments, with its
+-- row saying what its bytes do.
+local function knownCall(place: Place): Donated
+    local site = siteOf(place)
+    local room = valuesOf(place) - byteOf(place, A) - 1
+
+    local function field(offset: integer, row: integer, value: integer): Changes
+        return {operand(place, offset, value), {at = site + row * WORD, bytes = littleEndian(value, WORD)}}
+    end
+
+    local function target(value: integer): Changes
+        return {
+            operand(place, FUNCTION, value, WORD),
+            {at = site + SITE.target * WORD, bytes = littleEndian(value, WORD)}
+        }
+    end
+
+    return {
+        within = {field(B, SITE.arguments, math.min(room, ARGUMENTS)), field(C, SITE.wanted, math.min(room, RESULTS))},
+        past = {
+            field(B, SITE.arguments, math.min(room, ARGUMENTS) + 1),
+            field(C, SITE.wanted, math.min(room, RESULTS) + 1),
+            field(A, SITE.base, valuesOf(place) - 1),
+            target(owners),
+            target(ABSENT),
+            -- A callee the row does not know, and a row that spreads a pack.
+            {operand(place, FUNCTION, place.id, WORD)},
+            {{at = site + SITE.spread * WORD, bytes = littleEndian(1, WORD)}}
+        }
+    }
+end
+
+-- The donor's typed call of a function of any number of arguments.
+local function gatheredCall(): Place?
+    local rows = HEADER + wordAt(donor, HEADER + SIGNATURES * WORD)
+    for _, place in ipairs(places[bytecode.typedIds()["CALL"] as integer] ?? {} as {Place}) do
+        local row = rows + wordAt(donor, siteOf(place) + SITE.signature * WORD) * SIGNATURE.words * WORD
+        if wordAt(donor, row + SIGNATURE.variadic * WORD) == 1 then
+            return place
+        end
+    end
+
+    return nil
+end
+
 -- A typed entry for the donor's typed function of any number of arguments, which
 -- the compiler gives none, and what makes its signature one of a fixed number.
 local function gathering(): (Change, Change)
     local rows = HEADER + wordAt(donor, HEADER + SIGNATURES * WORD)
+    local gathered = gatheredCall()
+    local called = gathered ~= nil and wordAt(donor, siteOf(gathered as Place) + SITE.signature * WORD) or -1
     for _, place in ipairs(places[bytecode.typedIds()["ENTER"] as integer] ?? {} as {Place}) do
-        local row = rows + functionWord(place.id, RECORD.signature) * SIGNATURE.words * WORD
-        local variadic = row + SIGNATURE.variadic * WORD
-        if wordAt(donor, variadic) == 1 then
+        local signature = functionWord(place.id, RECORD.signature)
+        local variadic = rows + (signature * SIGNATURE.words + SIGNATURE.variadic) * WORD
+        -- A call of the function would name the signature too.
+        if signature ~= called and wordAt(donor, variadic) == 1 then
             return operand(place, SIGNED, 1, 4), {at = variadic, bytes = littleEndian(0, WORD)}
         end
     end
@@ -667,7 +718,7 @@ local function returning(place: Place, name: string, results: integer): string
     })
 end
 
--- The donor with the constant load at `place` made a `Require` of its own module:
+-- The donor with the string load at `place` made a `Require` of its own module:
 -- a loaded chunk's compiler writes none, since a chunk is one module. The
 -- operand is relocated, so its relocation joins the others, in the code's order.
 local function requiring(place: Place): string
@@ -695,6 +746,30 @@ local donations: {[string]: function(Place): Donated} = {
     PCall = untypedCall,
     CALLF = valueCall,
     CALLI = valueCall,
+    CALL = knownCall,
+    CALLIMPORT = function(place: Place): Donated
+        -- A chunk is one module, so its compiler writes none.
+        local call = knownCall(place)
+        call.from = altered(donor, {operand(place, 0, bytecode.typedIds()["CALLIMPORT"] as integer)})
+
+        return call
+    end,
+    CALLC = function(place: Place): Donated
+        local count = byteOf(place, B)
+
+        return {
+            within = {{}},
+            past = {
+                {operand(place, B, count + 1)},
+                {operand(place, C, 0)},
+                {operand(place, C, 2)},
+                {operand(place, A, valuesOf(place) - 1)},
+                -- No entry of its function's pool.
+                {operand(place, SIGNED, MOST_WORDS, 4)},
+                {operand(place, SIGNED, -1, 4)}
+            }
+        }
+    end,
     LibCall = function(place: Place): Donated
         local room = valuesOf(place) - byteOf(place, B) - 1
         local most = math.min(room, LIBRARY_ARGUMENTS)
@@ -720,6 +795,10 @@ local donations: {[string]: function(Place): Donated} = {
         local held = capturesOf(place.id)
 
         return {
+            -- The compiler writes a typed function's own form, of the same operands.
+            from = altered(donor, {
+                operand(place, 0, bytecode.opcodeIds()["GetUpval"] as integer)
+            }),
             within = {{operand(place, SIGNED, held - 1, 4)}},
             past = {{operand(place, SIGNED, held, 4)}, {operand(place, SIGNED, -1, 4)}}
         }
@@ -793,9 +872,14 @@ local donations: {[string]: function(Place): Donated} = {
 
 -- Where the donor holds what is made into each opcode the compiler writes none of.
 local converted: {[string]: function(): Place?} = {
-    Require = function(): Place?
-        return (places[bytecode.opcodeIds()["K"] as integer] ?? {} as {Place})[1]
+    GetUpval = function(): Place?
+        return (places[bytecode.typedIds()["GETUPVAL.V"] as integer] ?? {} as {Place})[1]
     end,
+    Require = function(): Place?
+        return (places[bytecode.typedIds()["KSTR"] as integer] ?? {} as {Place})[1]
+    end,
+    CALL = gatheredCall,
+    CALLIMPORT = gatheredCall,
     ["RET.X"] = spareReturn,
     ["RET.0"] = spareReturn,
     ["RET.N"] = spareReturn

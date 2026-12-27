@@ -49,7 +49,7 @@ local NEW_CLOSURE, GET_UPVAL, REQUIRE = opcode("NewClosure"), opcode("GetUpval")
 local relocated = bytecode.functionOperands()
 -- The instructions a call record names.
 const CALLS: {[integer]: boolean} = {}
-for _, name in ipairs({"CallK", "CallV", "PCall", "CALLT", "CALLF", "CALLI"}) do
+for _, name in ipairs({"CallK", "CallV", "PCall", "CALLT", "CALL", "CALLIMPORT", "CALLF", "CALLI"}) do
     CALLS[opcode(name)] = true
 end
 

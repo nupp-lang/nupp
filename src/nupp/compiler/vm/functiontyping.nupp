@@ -93,7 +93,7 @@ export function registers(g: any, class: {[integer]: string}): Registers?
             out.floatCount = base + used
         end
     end
-    if out.intCount + 1 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
+    if out.intCount + 2 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
         return nil
     end
 
@@ -135,7 +135,11 @@ export function facts(
     callee: function(any): any,
     idOf: function(integer): integer?
 ): Facts
-    local classes = coretyping.classes(g, owner, callee, checkedkinds.of(g))
+    local typed = coretyping.classes(g, owner, callee, checkedkinds.of(g))
+    local classes, wraps = typed.of, typed.wraps
+    for value in pairs(checkedkinds.wrapsOf(g)) do
+        wraps[value] = true
+    end
     local held = registers(g, classes)
     if held == nil then
         classes = {}
@@ -154,7 +158,7 @@ export function facts(
 
     return {
         classes = classes,
-        wraps = checkedkinds.wrapsOf(g),
+        wraps = wraps,
         constructions = constructions,
         cleaners = cleaners,
         methods = interfacecalls.of(g),

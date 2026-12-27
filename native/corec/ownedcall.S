@@ -102,6 +102,9 @@ SYMBOL(nuppownedsite\number):
     site 1
     site 2
     site 3
+    site 4
+    site 5
+    site 6
 
 .Lsite:
     stp x29, x30, [sp, #-(STATE_BYTES + 16)]!
@@ -263,6 +266,9 @@ SYMBOL(nuppownedsite\number):
     site 1
     site 2
     site 3
+    site 4
+    site 5
+    site 6
 
 .Lsite:
     sub rsp, STATE_BYTES + HOME

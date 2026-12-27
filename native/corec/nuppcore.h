@@ -286,6 +286,18 @@ static inline void slots_writeFloat (void *frame, void *window, int64_t slot,
   native_storeFloat(window, slot * 8, value);
 }
 
+/* Where an object's snapshot card is, as nupp.runtime.vm.heap's `markCard`
+   finds it; stitchhandlers.c checks these against it. */
+#define NUPP_CARD_PAYLOAD UINT64_C(0xffffffffffff)
+#define NUPP_CARD_KIND 6
+#define NUPP_CARD_CLASS 2
+#define NUPP_CARD_LARGE 255
+#define NUPP_CARD_STACKED 254
+#define NUPP_CARD_LARGEBACK 16
+#define NUPP_CARD_CHUNK UINT64_C(262143)
+#define NUPP_CARD_TABLE 32
+#define NUPP_CARD_SHIFT 9
+
 /* The next instruction's handler, through the context's dispatch table. */
 #define NUPP_DISPATCH_TABLE 40
 #define NUPP_DISPATCH(pc, regs, ints, floats, ctx, frame)                      \
