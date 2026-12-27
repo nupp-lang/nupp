@@ -27,16 +27,16 @@ export const starters: {any} = {}
 
 -- The environment given to the chunk each coroutine is starting, until that
 -- chunk reads it.
-local environments: {[thread]: table} = {}
+local environments: {[thread]: table?} = {}
 
 --- Gives the chunk this coroutine starts next environment `env`, or none.
 export function give(env: table?): nil
-    environments[coroutine.running()] = env
+    environments[assert(coroutine.running())] = env
 end
 
 --- The environment this coroutine's chunk was given, once.
 export function given(): table?
-    local running = coroutine.running()
+    local running = assert(coroutine.running())
     local env = environments[running]
     environments[running] = nil
 
