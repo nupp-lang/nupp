@@ -834,6 +834,7 @@ export record Checker
     --- How many times the walk declared to the C namespace or read it. One function's
     --- declarations are another's `ffi.C`, so neither's check stands by itself.
     cNamespaceUses: integer
+
     cDefinedFunctions: {[string]: Type}
 
     --- What a condition proves, on each side of it.
