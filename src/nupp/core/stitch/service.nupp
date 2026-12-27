@@ -53,6 +53,12 @@ const REGION_HEADER_BYTES: integer = 16
 -- pays only for a function that runs thousands of times.
 const CALLS: integer = 4096
 
+-- How much of the processor time the program has used stitching may take, as one
+-- part in this many, unless `start` is given a number of calls. A function that is hot
+-- when more has gone waits until it has run as much again, so a short program
+-- does not spend its time on code it hardly runs, and the hottest come first.
+const SHARE: integer = 10
+
 -- What `calls.request` answers for each of these.
 const CODE: integer = 0
 const INSTRUCTIONS: integer = 1
@@ -68,6 +74,11 @@ export type Counts = {
     stitched: integer,
     refused: {string},
 
+    --- How many times a hot function was put off, and the seconds of processor time
+    --- stitching took.
+    waited: integer,
+    seconds: number,
+
     --- The bytes of code, with what the runtime reads of it, and how many times
     --- pages were mapped for it.
     bytes: integer,
@@ -81,9 +92,12 @@ export type Counts = {
 --- from 1, of a function of `count` instructions.
 export type Leaves = function(index: integer, count: integer): boolean
 
-local counts: Counts = {stitched = 0, refused = {}, bytes = 0, regions = 0}
+local counts: Counts = {stitched = 0, refused = {}, waited = 0, seconds = 0.0, bytes = 0, regions = 0}
 local stencils: Table? = nil
 local leaves: Leaves? = nil
+
+-- Whether stitching keeps to its share of the time.
+local sparing: boolean = true
 
 -- What to call at each breakpoint, by its instruction's address.
 local stops: {[integer]: function(): nil} = {}
@@ -148,8 +162,14 @@ local function called(caller: any): string
 end
 
 -- What the runtime calls for a function that is hot: the address of
--- its code, or false when it is to be interpreted.
+-- its code, false when it is to be interpreted, or nil when it is to be asked
+-- about again later.
 local function stitchFunction(): any
+    local began = os.clock()
+    if sparing and counts.seconds * SHARE > began then
+        counts.waited += 1
+        return nil
+    end
     -- The frame it was called from. All else is protected: an error would leave
     -- the call unfinished, and the runtime stitches nothing until it finishes.
     local caller = perf.path() ~= nil and debug.getinfo(2, "S") or nil
@@ -157,7 +177,7 @@ local function stitchFunction(): any
         local name = caller ~= nil and called(caller) or nil
         local held = stencils
         if held == nil then
-            held = tables.of(MACHINES[system.architecture] as string)
+            held = tables.open(MACHINES[system.architecture] as string)
             stencils = held
         end
         local code = program.read(
@@ -180,6 +200,7 @@ local function stitchFunction(): any
 
         return at
     end)
+    counts.seconds += os.clock() - began
     local unused = untold
     untold = 0
     if not ok then
@@ -195,17 +216,19 @@ local function stitchFunction(): any
     return answer
 end
 
---- Has the runtime stitch each typed function from now on, on its call
---- number `after` or once it has looped that much: whether it does. Without
---- `after`, that is after a few calls. It does not without NUPP_CORE_JIT=1, or
---- on a machine or in a runtime that has no stitched code. With `at`, stitched code
---- leaves for the interpreter where that says, as well as where it has no
---- stencil, and goes on in stitched code from the next loop's header or call.
+--- Has the runtime stitch each typed function from now on, on its call number `after`
+--- or once it has looped that much: whether it does. Without `after`, that is after a
+--- few thousand calls, and while stitching has taken no more than its share of the
+--- program's time. It does not without NUPP_CORE_JIT=1, or on a machine or in a runtime
+--- that has no stitched code. With `at`, stitched code leaves for the interpreter where
+--- that says, as well as where it has no stencil, and goes on in stitched code from the
+--- next loop's header or call.
 export function start(at: Leaves?, after: integer?): boolean
     if MACHINES[system.architecture] == nil then
         return false
     end
     leaves = at
+    sparing = after == nil
     pages.begin()
     calls.install(after or CALLS)
 
