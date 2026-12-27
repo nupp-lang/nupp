@@ -520,6 +520,22 @@ function M.aStringMadeFromBytesIsCheckedInEditionTwo(): nil
     testAssert.eq(run(buffered:format(1, 2, 255), 1), "h\255", "edition 1 makes any string of a buffer")
 end
 
+-- The standard library's own modules call these helpers, so one that required any
+-- of those would close an import cycle.
+function M.theHelpersTheCheckerCallsRequireNothing(): nil
+    local source = assert(fs.readFile("src/nupp/internal/editiontwo.nupp"))
+    testAssert.eq(source:find("require%s*%("), nil, "the module stands alone")
+end
+
+function M.compileTimeFunctionsCountFromZeroInEditionTwo(): nil
+    local source = "@comptime local function pick(names: {string}, at: i64): string\n"
+        .. "    local last = \"\"\n    for i, name in ipairs(names) do\n"
+        .. "        if i == at then\n            last = names[i > 9 and 0 or i] .. name\n        end\n    end\n"
+        .. "    local first = string.find(last, \"b\")\n    return last .. tostring(first)\nend\n"
+        .. "return comptime do return pick({\"a\", \"b\"}, 1) end\n"
+    testAssert.eq(run(source, 2), "bb0", "loops, keys and reported positions")
+end
+
 function M.aStringReadFromAFileIsCheckedInEditionTwo(): nil
     local dir = tempProject({["text.txt"] = "caf\195\169\n", ["binary.bin"] = "a\255\n"})
     local text, binary = fs.join(dir, "text.txt"), fs.join(dir, "binary.bin")
@@ -553,7 +569,7 @@ local function checkedCall(src: any, edition: any): any
     return (last.exprs or {})[1]
 end
 
--- The `utf8` function a call was handed to, or nil when it was left alone.
+-- The helper a call was handed to, or nil when it was left alone.
 local function checkedBy(call: any): any
     local callee = call and call.kind == "call" and call.obj
     local loader = callee and callee.kind == "dotIndex" and callee.obj
