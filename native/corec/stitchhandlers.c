@@ -19,7 +19,6 @@
 #include "context.h"
 #include "frameaccess.h"
 #include "frames.h"
-#include "guestscope.h"
 #include "heap.h"
 #include "servicescope.h"
 #include "stitching.h"
@@ -34,9 +33,9 @@ enum {
 
   /* What is counted besides each opcode. */
   ENTRIES = OPCODES,
-  PASSED,
-  LEFT,
-  COUNTS
+  PASSED = OPCODES + 1,
+  LEFT = OPCODES + 2,
+  COUNTS = OPCODES + 3
 };
 
 /* A handler of the dispatch table, by the convention of the runtime's. `GO_ON`
@@ -390,7 +389,12 @@ elsewhere (uint64_t status, void *ctx, void *at, void *pc) {
       status = STITCHINDEX_FAILED;                                             \
     }                                                                          \
                                                                                \
-    return status == STITCHINDEX_DONE ? NULL : elsewhere(status, ctx, at, pc); \
+    if (status == STITCHINDEX_DONE) {                                          \
+      return NULL;                                                             \
+    }                                                                          \
+                                                                               \
+    return status == STITCHINDEX_STEP ? nuppstitchstep(ctx, at, pc)            \
+                                      : elsewhere(status, ctx, at, pc);        \
   }
 
 SHARED(getkey)
@@ -399,6 +403,7 @@ SHARED(getidx)
 SHARED(setidx)
 SHARED(eq)
 SHARED(constant)
+SHARED(library)
 
 /* Runs the stitched code at `code` from the instruction at `next`, and leaves
  * in `next` where it left. */
@@ -529,13 +534,12 @@ static HANDLER uint64_t returned (void *pc, void *regs, void *ints,
                                   void *floats, void *ctx, void *frame) {
   servicescope_ServiceScope *scope =
       native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+  uint64_t caller = WORD(frame, frames_Frame, previous);
 
-  /* Nothing is stitched yet. */
-  if (!WORD(scope, guestscope_Services, stitchregion)) {
+  if (!caller || !stitching_stitched(ctx, (void *)(uintptr_t)caller)) {
     GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
   }
 
-  uint64_t caller = WORD(frame, frames_Frame, previous);
   struct stitchedexit next = {pc, frame, regs, ints, floats};
   uint64_t result = step(ctx, &next);
 

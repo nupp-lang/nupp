@@ -78,7 +78,7 @@ const CONSTANTS: {
     {string}
 } = {
     {CORE_MODULES .. "chunkopcodes", "CHUNKOPCODES", "JMP", "JMP_IF", "JMP_IF_NOT"},
-    {CORE_MODULES .. "stitchindex", "STITCHINDEX", "DONE", "FAILED", "CALLED"},
+    {CORE_MODULES .. "stitchindex", "STITCHINDEX", "DONE", "FAILED", "CALLED", "STEP"},
     {
         VM_MODULES .. "heap",
         "HEAP",
@@ -120,7 +120,7 @@ const RECORDS: {
         "helper",
         "helperBytes"
     },
-    {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites", "stitchregion"},
+    {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites"},
     {"heap", "Header", "sizeClass"},
     {"heap", "ChunkHeader", "cards"},
     {"servicescope", "ServiceScope", "error"},

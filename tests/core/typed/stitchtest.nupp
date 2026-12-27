@@ -14,6 +14,7 @@ local tables: any = loader("nupp.core.stencils.tables")
 local format: any = loader("nupp.core.stencils.format")
 local words: any = loader("nupp.core.bytecode.words")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local fs: any = loader("nupp.compiler.fs")
 
 local M = {}
@@ -483,6 +484,16 @@ function M.onlyAForwardJumpIsStitched(): nil
     local code = running({wide("ENTER", 1, 0, 0, 0, 0), jumping("Jmp", 0, -1)}, 1, 1)
     test.eq(code.instructions[2].opcode.name, "STEP")
     test.eq(code.instructions[2].target, nil)
+end
+
+function M.onlyALibraryCallThatAnswersAtOnceHasAStencil(): nil
+    local call = bytecode.describe("LibCall").id as integer
+    for name, stencil in pairs({BXOR = "LibCall", STRING_BYTE = "LibCall", LANDED = "LibCall", ERROR = "STEP"}) do
+        local low = call | 2 << 8 | 2 << 24 | (corelibrary.id(name) as integer) << 32
+        local read = running({wide("ENTER", 0, 0, 0, 0, 0), {low, 0}, {UNTYPED, 0}}, 4, 0).instructions[2]
+        test.eq(read.opcode.name, stencil, name)
+        test.eq(read.operands.a, stencil == "LibCall" and 2 or nil, name .. " writes its result's slot")
+    end
 end
 
 function M.whatMeansTheSameAsATypedOneIsStitched(): nil

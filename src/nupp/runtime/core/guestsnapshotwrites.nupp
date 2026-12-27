@@ -64,7 +64,7 @@ local function textOf(h: heap.Heap*, words: heap.Words*): uint64
         error("snapshot: no memory for the objects written")
     end
 
-    return text
+    return values.TAG_OBJ | text
 end
 
 -- Marks again what the `words` words at `base` name, `objects` objects and then the

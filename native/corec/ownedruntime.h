@@ -59,6 +59,7 @@ typedef struct servicescope_ServiceScope {
        (void *ctx, void *frame, void *pc, void *scope),                        \
        (ctx, frame, pc, scope))                                                \
   CALL(bool, stitching_current, (void *ctx, void *frame), (ctx, frame))        \
+  CALL(bool, stitching_stitched, (void *ctx, void *frame), (ctx, frame))       \
   CALL(bool, stitching_returns, (uint64_t opcode), (opcode))                   \
   CALL(void, stitching_stored, (void *frame, void *pc), (frame, pc))           \
   CALL(uint64_t, stitchindex_getkey,                                           \
@@ -77,6 +78,9 @@ typedef struct servicescope_ServiceScope {
        (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
        (ctx, frame, pc, regs, scope))                                          \
   CALL(uint64_t, stitchindex_constant,                                         \
+       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
+       (ctx, frame, pc, regs, scope))                                          \
+  CALL(uint64_t, stitchindex_library,                                          \
        (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
        (ctx, frame, pc, regs, scope))                                          \
   CALL(uint64_t, stitching_site, (void *ctx, uint64_t opcode), (ctx, opcode))

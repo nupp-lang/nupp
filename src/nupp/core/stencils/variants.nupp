@@ -56,6 +56,19 @@ export const CONSTANT: any = {
     role = "plain"
 }
 
+--- What the stitcher takes for a library call that answers without calling anything of
+--- the program's (nupp.core.stitch.program): the runtime's one copy of those, which
+--- does what `STEP` does when its arguments are not the usual ones.
+export const LIBRARY: any = {
+    name = "LibCall",
+    constant = "LIBRARY",
+    flow = "next",
+    fields = {{offset = 1, class = "v", mode = "def"}},
+    allocates = true,
+    suspends = false,
+    role = "plain"
+}
+
 --- What the stitcher puts before a store of a raw word while stores mark snapshot
 --- cards: it marks the object or span in value slot `a`. It is no opcode either.
 export const MARK: any = {
