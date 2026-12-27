@@ -74,7 +74,7 @@ end
 --- The literals that are no text: an edition 2 string is always valid UTF-8.
 local function reportLiterals(c: state.Checker): nil
     for _, token in ipairs(c.result.tokens) do
-        if STRING_TOKENS[token.kind] and utf8.len(denoted(token)) == nil then
+        if STRING_TOKENS[token.kind] and not utf8.isvalid(denoted(token)) then
             c.diag("NUPP2170", token, "this literal is not valid UTF-8, and an edition 2 string always is", nil, {
                 help = "write a character by its code point, as in `\\u{e9}`, and hold binary data in `bytes`"
             })

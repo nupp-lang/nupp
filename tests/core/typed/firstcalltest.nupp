@@ -199,19 +199,19 @@ return work
     test.eq(made, 0)
 end
 
--- The interpreter runs an instruction with no stencil, here a table's length, and
--- the code goes on after it.
+-- The interpreter runs an instruction with no stencil, here a string's length, and
+-- the code goes on after it. A plain list's length has one.
 function M.codeGoesOnAfterAnInstructionWithoutAStencil(): nil
     local before = service.traffic()
     same(
         [[
-local function measure(list: {integer}): integer
-    local first = #list
-    local second = #list
+local function measure(text: string): integer
+    local first = #text
+    local second = #text
     return first * 10 + second
 end
 
-return measure({1, 2, 3})
+return measure("abc")
 ]],
         33,
         2
