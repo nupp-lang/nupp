@@ -142,11 +142,8 @@ conformance.case(
     "a suspended typed frame goes in a snapshot beside a record and globals of its chunk",
     function(): nil
         -- The chunk is one `load` runs, so its functions hold its environment.
-        -- The record is held as an `any`, which makes it a table: a save drops the
-        -- numbers of a record the typed lowering builds on the heap, since it takes
-        -- one for a cell.
-        -- Pending: a record held by a suspended typed frame comes back from a
-        -- snapshot without its type. The next batch of compiler changes fixes it.
+        -- One record is held as an `any`, which makes it a table, and the other is an
+        -- object typed code builds on the heap.
         local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
         test.eq(
             conformance.runCode(
@@ -157,9 +154,10 @@ local record Point
     x: integer
 end
 local co = coroutine.create(function(): integer
-    local point: any = Point(x = 5)
+    local point: any, own = Point(x = 5), Point(x = 2)
     local answer = body(7) as integer
     assert(point is Point, "the record keeps its type")
+    assert(own.x == 2, "and the one typed code builds its number")
     return math.max(answer + (point.x as integer), Point(x = 1).x)
 end)
 local ok, sent = coroutine.resume(co)
@@ -172,8 +170,7 @@ return answer as int64
             ),
             12
         )
-    end,
-    {pending = "core-interpreter"}
+    end
 )
 
 conformance.case(
