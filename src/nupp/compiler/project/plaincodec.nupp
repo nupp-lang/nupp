@@ -644,15 +644,17 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     if trailer ~= nil then
         trailer.begin()
     end
+    -- Counted, since a root may be nil.
     local roots: {any} = {value}
+    local rootCount: integer = 1
     discover(value)
     local index: integer = 1
     while true do
         if index > #objects then
-            if trailer == nil or #roots > 1 or not trailer.needed() then
+            if trailer == nil or rootCount > 1 or not trailer.needed() then
                 break
             end
-            roots[2] = trailer.value()
+            roots[2], rootCount = trailer.value(), 2
             discover(roots[2])
             if index > #objects then
                 break
@@ -827,7 +829,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         put(string.rep("\0", 1 + CODE_DIGEST_BYTES))
     end
     put(schemaSection(schemas))
-    refs(roots, #roots)
+    refs(roots, rootCount)
     put(u32bytes(#objects))
     for _, pending in ipairs(objects) do
         put(string.char(pending.kind))
