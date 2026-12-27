@@ -3,7 +3,7 @@ local x64 = require("nupp.compiler.backend.x64.encode")
 local code = require("nupp.compiler.backend.x64.code")
 local entry = require("nupp.compiler.backend.x64.entry")
 
-local RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 = 0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+local RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, R13, R14, R15 = 0, 1, 2, 6, 7, 8, 9, 10, 11, 13, 14, 15
 local JUMP, JE, JNE = "\xe9", "\x0f\x84", "\x0f\x85"
 local CHARGE = "nupp.runtime.core.guestops.charge"
 local FAIL = "nupp.runtime.core.guestops.fail"
@@ -13,6 +13,8 @@ local BACK_EDGE = "nupp.runtime.core.tiering.backEdge"
 return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, stopOpcode, systemV, measure)
     local b = code.new()
     local serial = 0
+    -- How many bytes come before each label.
+    local offsetOf = {}
 
     local function new()
         serial = serial + 1
@@ -25,6 +27,7 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
 
     local function here(label)
         code.label(b, label)
+        offsetOf[label] = b.size
     end
 
     local function branch(op, label)
@@ -77,7 +80,7 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
 
     local function memoryConst(value, offset)
         constant(R10, value)
-        store(R10, R12, offset)
+        store(R10, R14, offset)
     end
 
     local function resume()
@@ -102,16 +105,18 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     local adapter = entry.packet(systemV, layout.spill)
     -- All code labels are relative to the end of the packet adapter.
     here(base)
-    move(R14, RSI) -- output
-    load(R12, RDI, 40) -- scratch
+    -- Nupp code keeps R14 and R15 and may overwrite every other register, so R14
+    -- holds the scratch memory, which the stand-ins below read too.
+    load(R14, RDI, 40)
+    store(RSI, R14, layout.output)
     load(R13, RDI, 72) -- input
     load(R10, R15, 0) -- adapter's return address
-    store(R10, R12, layout.returned)
+    store(R10, R14, layout.returned)
     rip(R10, returned)
     store(R10, R15, 0)
 
-    address(R10, R12, layout.data)
-    store(R10, R12, ctx + layout.dataPointer)
+    address(R10, R14, layout.data)
+    store(R10, R14, ctx + layout.dataPointer)
     constant(R11, layout.dataWord)
     move(RAX, R11)
     constant(RCX, layout.dataWords)
@@ -125,12 +130,12 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
 
     for i = 0, 2 do
         load(R10, R13, i * 8)
-        store(R10, R12, ctx + i * 8)
+        store(R10, R14, ctx + i * 8)
     end
-    address(R10, R12, layout.dispatch)
-    store(R10, R12, ctx + s.dispatch)
-    address(R11, R12, scope)
-    store(R11, R12, ctx + s.serviceScope)
+    address(R10, R14, layout.dispatch)
+    store(R10, R14, ctx + s.dispatch)
+    address(R11, R14, scope)
+    store(R11, R14, ctx + s.serviceScope)
     rip(R11, halt)
     for op = 0, 255 do
         store(R11, R10, op * 8)
@@ -141,21 +146,21 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
         store(R11, R10, op * 8)
     end
 
-    address(R10, R12, layout.body)
-    store(R10, R12, layout.header + s.auxPtr)
+    address(R10, R14, layout.body)
+    store(R10, R14, layout.header + s.auxPtr)
     memoryConst(layout.cellBody, layout.body)
     constant(R10, s.kindCell)
-    emit(x64.memory(8, "\x88", R10, R12, layout.header + s.kind))
+    emit(x64.memory(8, "\x88", R10, R14, layout.header + s.kind))
     constant(R11, layout.cell)
     constant(R10, layout.tagObject)
-    address(RAX, R12, layout.header)
+    address(RAX, R14, layout.header)
     bin("\x0b", RAX, R10)
-    store(RAX, R12, layout.cellValue)
+    store(RAX, R14, layout.cellValue)
     for i = 0, 7 do
         load(R10, R13, (5 + i) * 8)
         bin("\x3b", R10, R11)
         bin("\x0f\x44", R10, RAX)
-        store(R10, R12, layout.frame + 32 + i * 8)
+        store(R10, R14, layout.frame + 32 + i * 8)
     end
 
     load(R10, R13, 24)
@@ -166,24 +171,25 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     rip(RDI, bytecode)
     shl(R10, 4)
     bin("\x03", RDI, R10)
-    address(RSI, R12, layout.frame + 32)
+    address(RSI, R14, layout.frame + 32)
     if measure then
         ticks()
-        store(RAX, R12, layout.ticks)
+        store(RAX, R14, layout.ticks)
     end
     constant(RDX, 0x10)
     constant(RCX, 0x20)
-    address(R8, R12, ctx)
-    address(R9, R12, layout.frame)
+    address(R8, R14, ctx)
+    address(R9, R14, layout.frame)
     jump(R11)
 
     here(returned)
-    store(RAX, R14, 0)
+    load(R13, R14, layout.output)
+    store(RAX, R13, 0)
     if measure then
         ticks()
-        load(R10, R12, layout.ticks)
+        load(R10, R14, layout.ticks)
         bin("\x2b", RAX, R10)
-        store(RAX, R14, 17 * 8)
+        store(RAX, R13, 17 * 8)
     end
     for i, offset in ipairs({
         ctx,
@@ -194,18 +200,18 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
         layout.charges,
         layout.fails
     }) do
-        load(R10, R12, offset)
-        store(R10, R14, i * 8)
+        load(R10, R14, offset)
+        store(R10, R13, i * 8)
     end
     constant(R11, layout.cell)
-    load(RAX, R12, layout.cellValue)
+    load(RAX, R14, layout.cellValue)
     for i = 0, 7 do
-        load(R10, R12, layout.frame + 32 + i * 8)
+        load(R10, R14, layout.frame + 32 + i * 8)
         bin("\x3b", R10, RAX)
         bin("\x0f\x44", R10, R11)
-        store(R10, R14, (8 + i) * 8)
+        store(R10, R13, (8 + i) * 8)
     end
-    load(R10, R12, layout.quantum)
+    load(R10, R14, layout.quantum)
     test(R10)
     local notParked = new()
     branch(JE, notParked)
@@ -214,16 +220,16 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     shr(R10, 4)
     inc(R10)
     here(notParked)
-    store(R10, R14, 16 * 8)
+    store(R10, R13, 16 * 8)
     constant(RAX, 0)
-    load(R10, R12, layout.returned)
+    load(R10, R14, layout.returned)
     jump(R10)
 
     -- Runtime stand-ins use the same internal continuation as handlers.
     symbols[CHARGE] = b.size
-    load(R10, R12, layout.charges)
+    load(R10, R14, layout.charges)
     inc(R10)
-    store(R10, R12, layout.charges)
+    store(R10, R14, layout.charges)
     load(R10, RDI, 16)
     test(R10)
     local ready, budget, stop = new(), new(), new()
@@ -240,7 +246,7 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     branch(JNE, ready)
     constant(R10, layout.quantumStatus)
     store(R10, RDI, 16)
-    store(RDX, R12, layout.quantum)
+    store(RDX, R14, layout.quantum)
     here(stop)
     constant(RAX, 0)
     resume()
@@ -249,15 +255,15 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     resume()
 
     symbols[FAIL] = b.size
-    load(R10, R12, layout.fails)
+    load(R10, R14, layout.fails)
     inc(R10)
-    store(R10, R12, layout.fails)
+    store(R10, R14, layout.fails)
     store(RCX, R8, s.scopeError)
     resume()
 
     symbols[CELL_HEADER] = b.size
-    load(R10, R12, layout.cellValue)
-    address(R11, R12, layout.header)
+    load(R10, R14, layout.cellValue)
+    address(R11, R14, layout.header)
     constant(RAX, 0)
     bin("\x3b", RDI, R10)
     bin("\x0f\x44", RAX, R11)
@@ -276,7 +282,7 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     bin("\x2b", R11, R10)
     shr(R11, 4)
     inc(R11)
-    store(R11, R12, layout.exit)
+    store(R11, R14, layout.exit)
     constant(RAX, 7)
     resume()
 
@@ -298,7 +304,7 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     for i = 0, #program // 16 - 1 do
         local op = program:byte(i * 16 + 1)
         local label = compiled and i == enteredAt and compiledAt or handlerLabels[op] or halt
-        emit(x64.littleEndian(b.labels[label], 8))
+        emit(x64.littleEndian(offsetOf[label], 8))
     end
 
     local offsets = {}
@@ -308,5 +314,5 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
 
     return adapter .. code.finish(
         b
-    ).bytes, {symbols = offsets, entry = compiled and #adapter + b.labels[compiledAt], halt = #adapter + b.labels[halt]}
+    ).bytes, {symbols = offsets, entry = compiled and #adapter + offsetOf[compiledAt], halt = #adapter + offsetOf[halt]}
 end
