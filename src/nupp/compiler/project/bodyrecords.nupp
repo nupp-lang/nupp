@@ -326,7 +326,15 @@ export function new(
                     return same
                 end)
             end,
-            between = between,
+            between = function(required: {[string]: boolean}): string
+                -- The check read all of it already. Read here it would count as read by
+                -- the end of the check, where a change reaches every function.
+                local _, found = q:observe(function(): string
+                    return between(required)
+                end)
+
+                return found
+            end,
             moved = {},
             records = nil,
             walked = {},
