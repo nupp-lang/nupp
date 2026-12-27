@@ -60,8 +60,9 @@ local callables: codec.CallableBindings = {
 -- names each bound object, `objects` finds it by name. The state those modules
 -- keep for the game travels in its threads' checkpoints under RUNTIME_STATE:
 -- each coroutine's scopes and handler, and with the `root` the ready queue, the
--- timers and the default files the game chose. The library functions a frame stopped in
--- are bound the same way, and the standard files by name.
+-- timers, the default files the game chose and the restore policies its program
+-- had. The library functions a frame stopped in are bound the same way, and the
+-- standard files by name.
 -- `restored` collects the threads a load filled to hand it back,
 -- `channels` the channels it made again and `tasks` the live worker tasks
 -- it starts once those channels are made.
@@ -109,7 +110,14 @@ local threadBindings: codec.ThreadBindings = {
         local queue = root and taskqueue.captureQueue() or nil
         local defaults = root and files.captureDefaults() or nil
         local drained = root and scheduler.captureDrained() or nil
-        if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil or drained ~= nil then
+        local covering = root and restorepolicies.carried() or nil
+        if scopes ~= nil
+        or installation ~= nil
+        or queue ~= nil
+        or defaults ~= nil
+        or drained ~= nil
+        or covering ~= nil
+        then
             state[
                 RUNTIME_STATE
             ] = {
@@ -118,7 +126,8 @@ local threadBindings: codec.ThreadBindings = {
                 queue = queue,
                 timers = timers,
                 defaults = defaults,
-                drained = drained
+                drained = drained,
+                policies = covering
             }
         end
 
@@ -1243,6 +1252,9 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?, mode: res
                 timers = carried.timers
                 defaults = carried.defaults
                 drained = carried.drained
+                if carried.policies ~= nil then
+                    restorepolicies.adopt(carried.policies)
+                end
             end
         end
     end

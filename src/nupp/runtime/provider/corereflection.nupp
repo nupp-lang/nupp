@@ -93,6 +93,14 @@ export function superseded(owner: any, shape: any): boolean
     return latest ~= nil and latest ~= owner
 end
 
+--- The key of the declaration that `owner` is a type of, or nil when it isn't one. A
+--- copy a snapshot restored has no shape here, and answers its declaration's.
+export function declarationKey(owner: any): string?
+    local declared = type(owner) == "table" and rawget(owner, DECLARATION) or nil
+
+    return type(declared) == "table" and declared.key as string? or nil
+end
+
 --- Whether two record types are of one declaration: the one type, or that type and a
 --- copy of it a snapshot restored, which code restored with it holds.
 export function sameDeclaration(one: any, other: any): boolean

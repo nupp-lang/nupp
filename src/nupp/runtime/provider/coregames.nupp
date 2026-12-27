@@ -374,6 +374,10 @@ export record Game is own.Closeable, restorepolicies.Drainable
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
+    if restorepolicies.loading() then
+        -- The program's own first module, say, loaded again for a policy it declares.
+        error("nupp.vm.spawn: this module is loading for a restore policy it declares", 0)
+    end
     local thread = raw.create(body, ...)
 
     return Game.start(data.saveData({continuation = snapshots.saveThread(thread), now = 0}), "resume")
