@@ -341,7 +341,7 @@ local UNITS: any = {
                 {"stores", {}, 63},
                 {"givenBack", {}, 15},
                 {"collected", {}, 7},
-                {"ranges", {}, 255},
+                {"ranges", {}, 511},
                 {"madeBefore", {}, 31}
             }
         end
