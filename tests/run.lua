@@ -3015,6 +3015,7 @@ local PROCESS_ISOLATED = {
     firstcalltest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
+    evaldebuggingtest = true,
     evalsemanticstest = true,
     evalstest = true,
     templatemanifesttest = true,

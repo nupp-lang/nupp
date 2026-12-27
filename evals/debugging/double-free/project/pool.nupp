@@ -1,0 +1,52 @@
+-- A fixed set of slots for the things in a game, handed out and taken back.
+module pool
+
+export record Thing
+    kind: string
+    x: number
+    speed: number
+    life: integer
+    alive: boolean
+end
+
+export record Pool
+    things: {Thing}
+    free: {integer}
+
+    --- Puts a new thing in a free slot and says which, or nil when none is free.
+    function spawn(self, kind: string, x: number, speed: number, life: integer): integer?
+        local slot = table.remove(self.free)
+        if slot == nil then
+            return nil
+        end
+        local thing = self.things[slot]
+        thing.kind, thing.x, thing.speed, thing.life, thing.alive = kind, x, speed, life, true
+
+        return slot
+    end
+
+    function release(self, slot: integer): nil
+        self.things[slot].alive = false
+        self.free[#self.free + 1] = slot
+    end
+
+    function count(self): integer
+        local alive: integer = 0
+        for _, thing in ipairs(self.things) do
+            alive = alive + (thing.alive and 1 or 0)
+        end
+
+        return alive
+    end
+end
+
+export function create(size: integer): Pool
+    local things: {Thing} = {}
+    local free: {integer} = {}
+    for slot = 1, size do
+        things[slot] = Thing(kind = "", x = 0.0, speed = 0.0, life = 0, alive = false)
+        free[slot] = size - slot + 1
+    end
+
+    return Pool(things = things, free = free)
+end

@@ -440,6 +440,8 @@ scopes.evalstest = "integration"
 
 scopes.evalcatalogtest = "integration"
 
+scopes.evaldebuggingtest = "integration"
+
 scopes.evalfilesystemtest = "integration"
 
 scopes.projectprocessbinarytest = "integration"
@@ -739,6 +741,7 @@ enable(
     [[
 integration/compiler/evals/catalog
 integration/compiler/evals/compiler
+integration/compiler/evals/debugging
 integration/compiler/evals/filesystem
 integration/compiler/evals/semantics
 ]]

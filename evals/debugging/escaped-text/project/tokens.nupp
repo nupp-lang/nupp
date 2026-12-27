@@ -1,0 +1,59 @@
+-- Splits a settings file into tokens.
+module tokens
+
+export record Token
+    kind: "name" | "text" | "number" | "sign"
+    text: string
+    line: integer
+end
+
+const ESCAPES: {[string]: string} = {n = "\n", t = "\t"}
+
+-- The text from the quote at `start`, and where what follows it begins.
+local function quoted(source: string, start: integer): (string, integer)
+    local parts: {string} = {}
+    local at = start + 1
+    while at <= #source do
+        local here = source:sub(at, at)
+        if here == "\"" and source:sub(at - 1, at - 1) ~= "\\" then
+            return table.concat(parts), at + 1
+        elseif here == "\\" then
+            local escaped = source:sub(at + 1, at + 1)
+            parts[#parts + 1] = ESCAPES[escaped] or escaped
+            at = at + 2
+        else
+            parts[#parts + 1] = here
+            at = at + 1
+        end
+    end
+    error("a text is never closed")
+end
+
+export function split(source: string): {Token}
+    local found: {Token} = {}
+    local line: integer = 1
+    local at: integer = 1
+    while at <= #source do
+        local here = source:sub(at, at)
+        if here == "\n" then
+            line = line + 1
+            at = at + 1
+        elseif here:match("%s") then
+            at = at + 1
+        elseif here == "\"" then
+            local text, next = quoted(source, at)
+            found[#found + 1] = Token(kind = "text", text = text, line = line)
+            at = next
+        else
+            local name = source:match("^[%a_][%w_]*", at)
+            local number = source:match("^%d+", at)
+            local text = name or number or here
+            found[
+                #found + 1
+            ] = Token(kind = name and "name" or number and "number" or "sign", text = text, line = line)
+            at = at + #text
+        end
+    end
+
+    return found
+end

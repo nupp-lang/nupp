@@ -1,0 +1,256 @@
+local harness = require("harness")
+local sweep = require("sweep")
+local tier3 = require("tier3eval")
+local json = require("serde.json")
+
+local arguments = {...} as {string}
+
+local USAGE = [[usage: ./bin/nupp run evals/tier3.nupp [TASK...] [OPTIONS]
+
+Have an agent fix programs with a planted bug, with the debugger and without.
+
+Options:
+  --verify          check the tasks themselves, without an agent, and exit
+  --nupp PATH       compiler the tasks run on (default: ./bin/nupp)
+  --model MODEL     Claude model name
+  --runs N          runs of each task under each condition (default: 1)
+  --condition NAME  debugger or plain alone (default: both)
+  --budget DOLLARS  the most one run may cost (default: 1.00)
+  --timeout SECONDS kill each runaway agent (default: 600)
+  --jobs N          concurrent agents (default: 2)
+  --out DIRECTORY   result directory (default: evals/results)
+  --label NAME      scoreboard filename prefix (default: debugging)
+  --keep            retain each workspace
+  -h, --help        show this help]]
+
+const TASKS = "evals/debugging"
+const BOTH: {tier3.Condition} = {"debugger" as tier3.Condition, "plain" as tier3.Condition}
+
+local type Run = {name: string, condition: tier3.Condition, attempt: integer}
+
+local function valueAfter(index: integer, option: string): string
+    local value = arguments[index + 1]
+    if value == nil then
+        error(option .. " requires a value", 0)
+    end
+
+    return value
+end
+
+local function positive(value: string, option: string): number
+    local number = tonumber(value)
+    if number == nil or number <= 0 then
+        error(option .. " must be a positive number", 0)
+    end
+
+    return number
+end
+
+local function count(value: string, option: string): integer
+    local whole = math.tointeger(positive(value, option))
+    if whole == nil then
+        error(option .. " must be a whole number", 0)
+    end
+
+    return whole
+end
+
+local function verify(nupp: string, names: {string}, jobs: integer): integer
+    local wrong = 0
+    local problems = sweep.parallel(names, jobs, function(name: string): any
+        return tier3.verify(nupp, TASKS, name) or json.NULL
+    end)
+    for index, name in ipairs(names) do
+        local problem = problems[index]
+        wrong = wrong + (problem ~= json.NULL and 1 or 0)
+        print("  " .. name .. ": " .. (problem == json.NULL and "ok" or tostring(problem)))
+    end
+
+    return wrong == 0 and 0 or 1
+end
+
+local function percent(rate: any): string
+    return rate.tasks == 0 and "-" or ("%d/%d"):format(rate.passed, rate.tasks)
+end
+
+local function middle(spread: any, format: string): string
+    return spread == json.NULL and "-" or format:format(spread.median)
+end
+
+local function line(name: string, side: any): nil
+    print(
+        (" %-28s %7s %10s %7s"):format(
+            name,
+            percent(side.overall),
+            middle(side.cost, "$%.4f"),
+            middle(side.turns, "%.0f")
+        )
+    )
+end
+
+local function report(summary: any): nil
+    print()
+    print(" condition, task              passed       cost   turns")
+    print(" ───────────────────────────  ──────  ─────────  ──────")
+    local names: {string} = {}
+    for name in pairs(summary.tasks) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, condition in ipairs({"debugger", "plain"}) do
+        line(condition, summary[condition])
+        for _, name in ipairs(names) do
+            line("  " .. name, summary.tasks[name][condition])
+        end
+    end
+    local operations: {string} = {}
+    for name in pairs(summary.operations) do
+        operations[#operations + 1] = name
+    end
+    table.sort(operations)
+    for _, name in ipairs(operations) do
+        local used = summary.operations[name]
+        print((" %s: %d calls in %d runs, %d of them passed"):format(name, used.calls, used.runs, used.passed))
+    end
+end
+
+local function main(): integer
+    local names: {string} = {}
+    local nupp, out, label = "bin/nupp", "evals/results", "debugging"
+    local model: string? = nil
+    local conditions = BOTH
+    local runs: integer, jobs: integer = 1, 2
+    local budget, timeout = 1.0, 600.0
+    local keep, verifying = false, false
+    local index: integer = 1
+    while index <= #arguments do
+        local argument = arguments[index]
+        if argument == "-h" or argument == "--help" then
+            print(USAGE)
+
+            return 0
+        elseif argument == "--verify" then
+            verifying = true
+        elseif argument == "--keep" then
+            keep = true
+        elseif argument:sub(1, 2) == "--" then
+            local value = valueAfter(index, argument)
+            index = index + 1
+            if argument == "--nupp" then
+                nupp = value
+            elseif argument == "--model" then
+                model = value
+            elseif argument == "--out" then
+                out = value
+            elseif argument == "--label" then
+                label = value
+            elseif argument == "--runs" then
+                runs = count(value, argument)
+            elseif argument == "--jobs" then
+                jobs = count(value, argument)
+            elseif argument == "--budget" then
+                budget = positive(value, argument)
+            elseif argument == "--timeout" then
+                timeout = positive(value, argument)
+            elseif argument == "--condition" then
+                if value ~= "debugger" and value ~= "plain" then
+                    error("--condition is debugger or plain", 0)
+                end
+                conditions = {value as tier3.Condition}
+            else
+                error("unknown option " .. argument, 0)
+            end
+        else
+            names[#names + 1] = argument
+        end
+        index = index + 1
+    end
+    nupp = harness.absolute(nupp)
+    out = harness.absolute(out)
+    if not os.exists(nupp) then
+        error("no compiler at " .. nupp, 0)
+    end
+    if #names == 0 then
+        names = tier3.names(TASKS)
+    end
+    for _, name in ipairs(names) do
+        if not os.exists(harness.join(TASKS, name, "check.nupp")) then
+            error("no task is named " .. name, 0)
+        end
+    end
+    if verifying then
+        return verify(nupp, names, jobs)
+    end
+    if not harness.commandAvailable("claude") then
+        error("the `claude` CLI is not on PATH", 0)
+    end
+    local made, reason = os.mkdir(out)
+    if not made then
+        error("cannot create " .. out .. ": " .. tostring(reason), 0)
+    end
+
+    -- Alternating the conditions spreads whatever changes over a sweep across both.
+    local planned: {[string]: Run} = {}
+    local order: {string} = {}
+    for attempt = 1, runs do
+        for _, name in ipairs(names) do
+            for _, condition in ipairs(conditions) do
+                local key = name .. " " .. condition .. " " .. tostring(attempt)
+                order[#order + 1] = key
+                planned[key] = {name = name, condition = condition, attempt = attempt}
+            end
+        end
+    end
+    print(("%d run(s), %d at a time, model %s, at most $%.2f each"):format(#order, jobs, model or "default", budget))
+    local options: tier3.Options = {
+        nupp = nupp,
+        tasks = TASKS,
+        out = out,
+        model = model,
+        timeout = timeout,
+        budget = budget,
+        keep = keep
+    }
+    local invalid: {any} = {}
+    local records: {any} = {}
+    sweep.parallel(
+        order,
+        jobs,
+        function(key: string): any
+            local run = planned[key] as Run
+            local ok, record = pcall(tier3.evaluate, options, run.name, run.condition, run.attempt)
+            if ok then
+                records[#records + 1] = record
+            else
+                invalid[#invalid + 1] = {run = key, why = tostring(record)}
+            end
+
+            return {key = key, mark = not ok and "SKIP" or record.grade.passed and "pass" or "FAIL"}
+        end,
+        function(done: integer, answer: any): nil
+            print(("  [%3d/%d] %s %s"):format(done, #order, answer.mark, answer.key))
+            io.stdout:flush()
+        end
+    )
+    local summary = tier3.summarize(records)
+    summary.model = model or "default"
+    summary.budgetUsd = budget
+    summary.runs = runs
+    summary.invalid = json.asarray(invalid)
+    local board = harness.join(out, label .. "-scoreboard.json")
+    harness.writeJson(board, summary)
+    report(summary)
+    for _, item in ipairs(invalid) do
+        print(" could not be posed: " .. item.run .. ": " .. item.why:sub(1, 90))
+    end
+    print("\n scoreboard=" .. board)
+
+    return 0
+end
+
+local ok, status = pcall(main)
+if not ok then
+    io.stderr:write("tier3: " .. tostring(status) .. "\n")
+    os.exit(2)
+end
+os.exit(status as integer)

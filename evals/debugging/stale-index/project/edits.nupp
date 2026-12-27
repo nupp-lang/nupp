@@ -1,0 +1,32 @@
+-- The morning's edits, one a line: what to do, and to whom.
+module edits
+
+export const TEXT = [==[
+add Ada 555-0101
+add Ben 555-0102
+add Cleo 555-0103
+add Dov 555-0104
+add Eve 555-0105
+call Cleo
+call Ada
+remove Gus
+add Fay 555-0106
+remove Ben
+call Dov
+add Gus 555-0107
+call Ada
+rename Cleo Chloe
+add Hal 555-0108
+call Eve
+remove Ada
+add Ira 555-0109
+call Chloe
+rename Dov Dovid
+remove Gus
+call Ira
+add Joy 555-0110
+call Dovid
+call Fay
+call Hal
+call Joy
+]==]

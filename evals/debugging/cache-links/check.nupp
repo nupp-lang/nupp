@@ -1,0 +1,38 @@
+local cache = require("cache")
+
+for room = 1, 6 do
+    local kept = cache.create(room)
+    -- The same cache, as a plain list from the newest to the oldest.
+    local order: {string} = {}
+    local values: {[string]: string} = {}
+
+    local function use(key: string): nil
+        for index, known in ipairs(order) do
+            if known == key then
+                table.remove(order, index)
+                break
+            end
+        end
+        table.insert(order, 1, key)
+    end
+
+    local seed = room
+    for step = 1, 500 do
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        local key = "k" .. tostring(seed // 65536 % 9)
+        if seed // 1048576 % 2 == 0 then
+            assert(kept:get(key) == values[key], "step " .. tostring(step) .. " of " .. tostring(room))
+            if values[key] ~= nil then
+                use(key)
+            end
+        else
+            kept:put(key, tostring(step))
+            use(key)
+            values[key] = tostring(step)
+            if #order > room then
+                values[table.remove(order) as string] = nil
+            end
+        end
+        assert(kept.size == #order)
+    end
+end

@@ -4,7 +4,7 @@ module batcheval
 
 local harness = require("harness")
 local tier1 = require("tier1eval")
-local tasks = require("coroutine")
+local sweep = require("sweep")
 
 local json = require("serde.json")
 
@@ -19,43 +19,6 @@ type batch.Options = {
     lean: boolean
 }
 
-local function parallel(
-    values: {string},
-    jobs: integer,
-    body: function(string): any,
-    completed: (function(integer, any): nil)?
-): {any}
-    local answers: {any} = {}
-    local nextIndex: integer = 1
-    local doneCount: integer = 0
-
-    local function worker(): nil
-        while true do
-            local index = nextIndex
-            nextIndex = nextIndex + 1
-            local value = values[index]
-            if value == nil then
-                return
-            end
-            local answer = body(value)
-            answers[index] = answer
-            doneCount = doneCount + 1
-            if completed ~= nil then
-                completed(doneCount, answer)
-            end
-        end
-    end
-
-    do
-        const scope = tasks.scope()
-        for _ = 1, math.min(jobs, #values) do
-            scope:spawn(worker)
-        end
-    end
-
-    return answers
-end
-
 function batch.runnable(nupp: string, jobs: integer): {string}
     local listed = harness.run({nupp, "explain", "--list", "--json"})
     if listed.returncode ~= 0 then
@@ -63,7 +26,7 @@ function batch.runnable(nupp: string, jobs: integer): {string}
     end
     local decoded = json.decodevalue(listed.stdout, json.NULL)
     local codes: {string} = type(decoded.codes) == "table" and decoded.codes or {}
-    local found = parallel(
+    local found = sweep.parallel(
         codes,
         jobs,
         function(code: string): any
@@ -120,41 +83,6 @@ function batch.one(options: batch.Options, code: string): any
     }
 end
 
-local function rate(records: {any}): any
-    local passed = 0
-    for _, record in ipairs(records) do
-        if record.grade.passed == true then
-            passed = passed + 1
-        end
-    end
-
-    return {
-        tasks = #records,
-        passed = passed,
-        rate = #records > 0 and harness.rounded(passed / #records, 3) or json.NULL,
-    }
-end
-
-local function spread(values: {number}): any
-    if #values == 0 then
-        return json.NULL
-    end
-    table.sort(values)
-    local middle = (#values + 1) // 2
-    local median = #values % 2 == 1 and values[middle] or (values[middle] + values[middle + 1]) / 2
-    local total = 0
-    for _, value in ipairs(values) do
-        total = total + value
-    end
-
-    return {
-        median = harness.rounded(median, 4),
-        min = harness.rounded(values[1], 4),
-        max = harness.rounded(values[#values], 4),
-        total = harness.rounded(total, 4),
-    }
-end
-
 function batch.summarize(records: {any}): any
     local valid: {any} = {}
     local invalid: {any} = {}
@@ -208,12 +136,12 @@ function batch.summarize(records: {any}): any
     end
 
     return {
-        overall = rate(valid),
-        withFix = rate(withFix),
-        withoutFix = rate(withoutFix),
-        cost = spread(costs),
-        toolCalls = spread(tools),
-        nuppInvocations = spread(nupps),
+        overall = sweep.rate(valid),
+        withFix = sweep.rate(withFix),
+        withoutFix = sweep.rate(withoutFix),
+        cost = sweep.spread(costs),
+        toolCalls = sweep.spread(tools),
+        nuppInvocations = sweep.spread(nupps),
         invalid = json.asarray(invalidItems),
         failed = json.asarray(failed),
         suspicious = json.asarray(suspicious),
@@ -268,7 +196,7 @@ function batch.report(summary: any, model: string?, elapsedSeconds: number): nil
 end
 
 function batch.run(options: batch.Options, codes: {string}): {any}
-    return parallel(
+    return sweep.parallel(
         codes,
         options.jobs,
         function(code: string): any

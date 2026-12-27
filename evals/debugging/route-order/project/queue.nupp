@@ -1,0 +1,56 @@
+-- A priority queue: the entry with the lowest cost comes out first.
+module queue
+
+export record Entry
+    place: string
+    cost: number
+end
+
+export record Queue
+    heap: {Entry}
+
+    function push(self, place: string, cost: number): nil
+        local heap = self.heap
+        heap[#heap + 1] = Entry(place = place, cost = cost)
+        local at: integer = #heap
+        while at > 1 do
+            local parent = at // 2
+            if heap[parent].cost <= heap[at].cost then
+                break
+            end
+            heap[parent], heap[at] = heap[at], heap[parent]
+            at = parent
+        end
+    end
+
+    function pop(self): Entry?
+        local heap = self.heap
+        local first = heap[1]
+        if first == nil then
+            return nil
+        end
+        local last = table.remove(heap) as Entry
+        if #heap == 0 then
+            return first
+        end
+        heap[1] = last
+        local at: integer = 1
+        while at * 2 <= #heap do
+            local child = at * 2
+            if child + 1 < #heap and heap[child + 1].cost < heap[child].cost then
+                child = child + 1
+            end
+            if heap[at].cost <= heap[child].cost then
+                break
+            end
+            heap[at], heap[child] = heap[child], heap[at]
+            at = child
+        end
+
+        return first
+    end
+end
+
+export function create(): Queue
+    return Queue(heap = {})
+end

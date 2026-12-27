@@ -33,10 +33,6 @@ function mathutil.double(value: number): number return value * 2 end
 return mathutil
 ]]
 
-local function shellQuote(value: string): string
-    return "'" .. value:gsub("'", "'\\''") .. "'"
-end
-
 function tier1.loadTask(nupp: string, code: string): any
     local done = harness.run({nupp, "explain", code, "--json"})
     if done.returncode ~= 0 then
@@ -66,12 +62,7 @@ function tier1.makeWorkspace(root: string, nupp: string, entry: any): string
     harness.write(harness.join(workspace, "nupp.lua"), MANIFEST)
     harness.write(harness.join(workspace, "sample.nupp"), entry.wrong)
     harness.write(harness.join(workspace, "mathutil.nupp"), COMPANION)
-    local shim = harness.join(bin, "nupp")
-    harness.write(shim, "#!/bin/sh\nexec " .. shellQuote(nupp) .. " \"$@\"\n")
-    local chmod = harness.run({"chmod", "+x", shim})
-    if chmod.returncode ~= 0 then
-        error("cannot make the compiler shim executable: " .. chmod.stderr, 2)
-    end
+    harness.shim(bin, nupp)
 
     return workspace
 end

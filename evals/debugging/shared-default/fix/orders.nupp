@@ -1,0 +1,39 @@
+-- Orders, each with the options it was placed with or the shop's own.
+module orders
+
+export type Options = {currency: string, notes: {string}, discounts: {[string]: number}}
+
+export record Order
+    customer: string
+    lines: {number}
+    options: Options
+
+    --- Takes `share` off what `reason` covers. A reason counts once.
+    function discount(self, reason: string, share: number): nil
+        self.options.discounts[reason] = share
+        self.options.notes[#self.options.notes + 1] = reason
+    end
+
+    function total(self): number
+        local sum = 0.0
+        for _, line in ipairs(self.lines) do
+            sum = sum + line
+        end
+        local off = 0.0
+        for _, share in pairs(self.options.discounts) do
+            off = off + share
+        end
+        assert(off < 1.0, self.customer .. "'s discounts come to more than the order")
+
+        return sum * (1.0 - off)
+    end
+end
+
+-- The options of an order placed with none, which are its own to change.
+local function shop(): Options
+    return {currency = "USD", notes = {}, discounts = {}}
+end
+
+export function place(customer: string, lines: {number}, options: Options?): Order
+    return Order(customer = customer, lines = lines, options = options or shop())
+end

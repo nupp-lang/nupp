@@ -1,0 +1,20 @@
+-- Reads settings: `name = value` lines, where a value is a number or a text.
+module settings
+
+const tokens = require("tokens")
+
+export function read(source: string): {[string]: string}
+    local values: {[string]: string} = {}
+    local split = tokens.split(source)
+    local at: integer = 1
+    while at <= #split do
+        local name, sign, value = split[at], split[at + 1], split[at + 2]
+        if name.kind ~= "name" or sign == nil or sign.text ~= "=" or value == nil or value.kind == "sign" then
+            error("line " .. tostring(name.line) .. ": a setting is written `name = value`")
+        end
+        values[name.text] = value.text
+        at = at + 3
+    end
+
+    return values
+end

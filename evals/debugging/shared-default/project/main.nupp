@@ -1,0 +1,25 @@
+local orders = require("orders")
+
+local type Request = {customer: string, lines: {number}, reasons: {string}}
+
+const SHARES: {[string]: number} = {student = 0.1, loyal = 0.25, damaged = 0.4, seasonal = 0.15, staff = 0.3}
+
+local requests: {Request} = {
+    {customer = "Ada", lines = {12.5, 8.0}, reasons = {"student"}},
+    {customer = "Ben", lines = {30.0}, reasons = {}},
+    {customer = "Cleo", lines = {4.0, 4.0, 9.5}, reasons = {"loyal"}},
+    {customer = "Dov", lines = {99.0}, reasons = {"damaged"}},
+    {customer = "Eve", lines = {15.0, 2.5}, reasons = {}},
+    {customer = "Fay", lines = {61.0}, reasons = {"student", "seasonal"}},
+    {customer = "Gus", lines = {18.0}, reasons = {}},
+    {customer = "Hal", lines = {22.0, 7.0}, reasons = {"staff"}},
+    {customer = "Ira", lines = {5.0}, reasons = {}},
+}
+
+for _, request in ipairs(requests) do
+    local order = orders.place(request.customer, request.lines)
+    for _, reason in ipairs(request.reasons) do
+        order:discount(reason, SHARES[reason] or 0.0)
+    end
+    print(("%-5s %8.2f"):format(request.customer, order:total()))
+end

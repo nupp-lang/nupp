@@ -191,6 +191,7 @@ effectregiontest              | keep        | -                     | the checke
 effecttransporttest           | keep        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding
 elseiftest                    | keep        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
 evalcatalogtest               | keep        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
+evaldebuggingtest             | keep        | -                     | integration: each debugging task fails as planted and passes repaired
 evalfilesystemtest            | keep        | -                     | integration: copies diffs and writes readable records
 evalsemanticstest             | keep        | -                     | integration: grades and summarizes evaluation results
 evalstest                     | keep        | -                     | integration: the evaluation harness is implemented and tested in nupp

@@ -1,0 +1,20 @@
+-- Each debugging task holds: its program and its check fail as they stand, and both
+-- pass once it is repaired.
+local harness = require("harness")
+local sweep = require("sweep")
+local tier3 = require("tier3eval")
+local json = require("serde.json")
+
+const TASKS = "evals/debugging"
+
+local compiler = harness.absolute("bin/nupp")
+local names = tier3.names(TASKS)
+assert(#names > 0, "there are tasks")
+local problems = sweep.parallel(names, 4, function(name: string): any
+    return tier3.verify(compiler, TASKS, name) or json.NULL
+end)
+for index, name in ipairs(names) do
+    assert(problems[index] == json.NULL, name .. ": " .. tostring(problems[index]))
+end
+
+print("evaluation harness self-test passed")

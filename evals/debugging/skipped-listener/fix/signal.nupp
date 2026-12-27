@@ -1,0 +1,39 @@
+-- A list of functions to call when something happens.
+module signal
+
+export type Listener = function(string): nil
+
+export record Signal
+    listeners: {Listener}
+
+    function connect(self, listener: Listener): nil
+        self.listeners[#self.listeners + 1] = listener
+    end
+
+    function disconnect(self, listener: Listener): nil
+        for index, known in ipairs(self.listeners) do
+            if known == listener then
+                table.remove(self.listeners, index)
+
+                return
+            end
+        end
+    end
+
+    --- Calls every listener that was connected when this started, in the order
+    --- they were connected.
+    function emit(self, value: string): nil
+        -- A listener may disconnect itself, which moves the ones after it.
+        local called: {Listener} = {}
+        for index, listener in ipairs(self.listeners) do
+            called[index] = listener
+        end
+        for _, listener in ipairs(called) do
+            listener(value)
+        end
+    end
+end
+
+export function create(): Signal
+    return Signal(listeners = {})
+end

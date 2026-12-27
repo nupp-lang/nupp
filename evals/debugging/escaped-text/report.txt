@@ -1,0 +1,2 @@
+`nupp run main.nupp` reads a settings file. It says the file is wrong near its end,
+and the file is right.
