@@ -24,6 +24,9 @@ module nupp.compiler.vm.piececontracts
 --   no contract calls a cleanup of the piece;
 -- * typed entries: what an owner's typed entry takes and gives, and what a
 --   function symbol's callee is taken to, is written as one;
+-- * versions: each is of a function of the piece that captures nothing, named after it,
+--   and makes its generic's calls. What a function runs is the piece's versions and the
+--   ones its symbols name, and a typed call names one of those or its contract's target;
 -- * source identity: a function has a line for each instruction, or none;
 -- * checked effects: every call is effectful, and an owner recorded as pure
 --   makes no call, require or closure.
@@ -141,10 +144,61 @@ local function symbols(piece: any): nil
             need(index(symbol.signature, #piece.signatures), "a function symbol names no signature")
             need(piece.signatures[symbol.signature + 1].kind == "callable", "a function symbol is an initializer")
             need(entered(symbol.entry), "a function symbol's typed entry is malformed")
+        elseif symbol.kind == "version" then
+            need(type(symbol.key) == "string" and type(symbol.kinds) == "string", "a version symbol names no version")
+            local offer = symbol.offer
+            if offer ~= nil then
+                need(
+                    type(offer) == "table"
+                    and type(offer.module) == "string"
+                    and type(offer.key) == "string"
+                    and type(offer.loops) == "boolean"
+                    and type(offer.result) == "string"
+                    and offer.entry == symbol.entry
+                    and symbol.entry ~= ""
+                    and entered(symbol.entry),
+                    "a version symbol's offer is malformed"
+                )
+                local _ = list(offer.params)
+                need(index(symbol.signature, #piece.signatures), "a version symbol names no signature")
+                need(piece.signatures[symbol.signature + 1].kind == "callable", "a version symbol is an initializer")
+            end
         else
             need(symbol.kind == "module", "unknown symbol kind")
         end
     end
+end
+
+-- The versions of the piece's generics.
+local function versions(piece: any): nil
+    list(piece.versions)
+    local seen: {[string]: boolean} = {}
+    for _, version in ipairs(piece.versions) do
+        need(type(version) == "table" and type(version.key) == "string", "a version has no key")
+        need(index(version.generic, #piece.owners) and version.generic > 0, "a version is of no function")
+        local owner = piece.owners[version.generic + 1]
+        local key = owner.key as string
+        need(owner.captures == 0, "a version captures")
+        need(
+            (version.key as string):sub(1, #key + 1) == key .. "[" and not seen[version.key],
+            "a version is not named after its generic"
+        )
+        seen[version.key] = true
+    end
+end
+
+-- The signature the version at local id `target` is called by, or nil when it names
+-- none there is.
+local function versionSignature(piece: any, target: integer): integer?
+    local count, names = #piece.owners, #piece.owners + #piece.symbols
+    if target >= names then
+        local version = piece.versions[target - names + 1]
+
+        return version ~= nil and piece.owners[version.generic + 1].signature or nil
+    end
+    local symbol = target >= count and piece.symbols[target - count + 1] or nil
+
+    return symbol ~= nil and symbol.kind == "version" and symbol.offer ~= nil and symbol.signature or nil
 end
 
 -- The signature a call to `target` is by, or nil when it names no function.
@@ -209,10 +263,17 @@ local function resumptions(fn: any, size: integer): nil
     end
 end
 
--- Owner `at`'s function: its calls are its contracts, its requires name
--- modules, and its code names only what the piece has.
-local function code(piece: any, at: integer, calls: integer): nil
-    local fn, owner = piece.functions[at], piece.owners[at]
+-- The function at `position`, of the owner at `at` or a version of it: its calls are
+-- the owner's contracts, its requires name modules, and its code names only what the
+-- piece has.
+local function code(piece: any, position: integer, at: integer, calls: integer): nil
+    local fn, owner = piece.functions[position], piece.owners[at]
+    local running: {[integer]: boolean} = {}
+    list(piece.runs[position])
+    for _, id in ipairs(piece.runs[position]) do
+        need(math.type(id) == "integer" and versionSignature(piece, id) ~= nil, "a function runs no such version")
+        running[id] = true
+    end
     need(type(fn) == "table" and type(fn.code) == "string", "a function has no code")
     local size = fn.instructionCount
     need(
@@ -238,8 +299,10 @@ local function code(piece: any, at: integer, calls: integer): nil
         need(
             contract ~= nil
             and contract.owner == at - 1
-            and call.target == contract.target
-            and call.signature == contract.signature,
+            and (
+                call.target == contract.target and call.signature == contract.signature
+                or running[call.target] == true and call.signature == versionSignature(piece, call.target)
+            ),
             "a call differs from its contract"
         )
         if not made[call.contract] then
@@ -249,7 +312,7 @@ local function code(piece: any, at: integer, calls: integer): nil
     need(named == calls, "calls differ from their contracts")
     resumptions(fn, size as integer)
     need(fn.lines == nil or list(fn.lines) == 0 or #fn.lines == size, "lines differ from code")
-    local count = #piece.owners
+    local count, names = #piece.owners, #piece.owners + #piece.symbols
     for _, target in ipairs(fn.requires or {}) do
         need(
             target == 0
@@ -263,7 +326,7 @@ local function code(piece: any, at: integer, calls: integer): nil
         owner.effect == 1 or #fn.calls == 0 and #(fn.requires or {}) == 0 and not fn.anyModule,
         "a pure owner has effects"
     )
-    local places = piece.relocations[at]
+    local places = piece.relocations[position]
     list(places)
     local next = 1
     for pc = 1, size do
@@ -284,7 +347,12 @@ local function code(piece: any, at: integer, calls: integer): nil
             elseif op == REQUIRE then
                 need(value == 0 or value >= count and index(value, count + #piece.symbols), "a require names no module")
             else
-                need(value == absent or index(value, count + #piece.symbols), "a call names no target")
+                need(
+                    value == absent
+                    or running[value] == true
+                    or index(value, names) and versionSignature(piece, value) == nil,
+                    "a call names no target"
+                )
             end
         elseif op == GET_UPVAL then
             need(word(fn.code, base + 4, 4) < owner.captures, "an upvalue read is past its owner's captures")
@@ -303,13 +371,19 @@ local function holds(piece: any): nil
     signatures(piece)
     owners(piece)
     symbols(piece)
+    versions(piece)
     local calls = contracts(piece)
+    local functions = #piece.owners + #piece.versions
     need(
-        list(piece.functions) == #piece.owners and list(piece.relocations) == #piece.owners,
+        list(piece.functions) == functions and list(piece.relocations) == functions and list(piece.runs) == functions,
         "functions differ from owners"
     )
     for at = 1, #piece.owners do
-        code(piece, at, calls[at])
+        code(piece, at, at, calls[at])
+    end
+    for index, version in ipairs(piece.versions) do
+        local generic = (version.generic as integer) + 1
+        code(piece, #piece.owners + index, generic, calls[generic])
     end
 end
 

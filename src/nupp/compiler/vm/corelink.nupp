@@ -9,8 +9,13 @@ module nupp.compiler.vm.corelink
 -- call records that name an owner, a symbol, a signature or a contract are
 -- rewritten through it.
 --
+-- After its functions come the versions of its generics that they reach
+-- (nupp.compiler.vm.genericversions), in the order of their names. The rest are left
+-- out.
+--
 -- Linking checks what no piece can see alone: that every symbol names a function or
 -- module the program has, by the signature and the typed entry its caller expects; that
+-- each version a piece asked another module for is what that module offers now; that
 -- module names are unique and the entry initializes last; that what a piece read of
 -- another module's initializer result holds; and the program's resource bounds,
 -- instance budget and frame depth (`coregraphextent.bound`).
@@ -20,6 +25,7 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local corepiece = require("nupp.compiler.vm.corepiece")
+const genericversions = require("nupp.compiler.vm.genericversions")
 local budget = require("nupp.compiler.vm.coregraphbudget")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 const extents = require("nupp.compiler.vm.coregraphextent")
@@ -89,6 +95,11 @@ local function resolve(pieces: {any}, byName: {[string]: integer}, places: {{int
             ids[at] = places[index][at]
         end
         for _, symbol in ipairs(piece.symbols) do
+            if symbol.kind == "version" then
+                -- `keepVersions` gives it one, when the program keeps it.
+                ids[#ids + 1] = schema.describe(corepiece.VERSION).absent as integer
+                continue
+            end
             local target = need(
                 byName[symbol.module],
                 "module " .. tostring(symbol.module) .. " named by " .. piece.module.name .. " is not linked"
@@ -150,6 +161,140 @@ local function resolve(pieces: {any}, byName: {[string]: integer}, places: {{int
     end
 
     return resolved
+end
+
+-- A version a program keeps: its name in it, the piece it is in, its place among that
+-- piece's versions, and its program id.
+local record Kept
+    name: string
+    piece: integer
+    at: integer
+    id: integer
+end
+
+-- The versions of `pieces`' generics that their functions reach, in the order of their
+-- ids, which start at `first`. Gives each piece in `symbols` the ids of the versions
+-- its symbols name and then of its own. One nothing reaches has the id `absent`, and no
+-- function the program has names it.
+local function keepVersions(
+    pieces: {any},
+    byName: {[string]: integer},
+    symbols: {{integer}},
+    first: integer,
+    absent: integer
+): {Kept}
+    local results: {[string]: string} = {}
+    local keyed: {{[string]: integer}} = {}
+    for index, piece in ipairs(pieces) do
+        results[piece.module.name] = corepiece.initializerResult(piece)
+        local keys: {[string]: integer} = {}
+        for at, version in ipairs(piece.versions) do
+            keys[version.key] = at
+        end
+        keyed[index] = keys
+    end
+    local known: {[string]: Kept} = {}
+    local kept: {Kept} = {}
+
+    local function keep(index: integer, at: integer): Kept
+        local name = pieces[index].module.name .. ":" .. pieces[index].versions[at].key
+        local found = known[name]
+        if found == nil then
+            found = Kept(name = name, piece = index, at = at, id = 0)
+            known[name] = found
+            kept[#kept + 1] = found as Kept
+        end
+
+        return found as Kept
+    end
+
+    -- By piece and local id, the version it names.
+    local named: {{[integer]: Kept}} = {}
+    -- By piece and symbol, the version of another module it names and where that is.
+    local offered: {{[integer]: {integer}}} = {}
+    for index, piece in ipairs(pieces) do
+        named[index], offered[index] = {}, {}
+        for at, symbol in ipairs(piece.symbols) do
+            if symbol.kind == "version" then
+                local offer = genericversions.offer(
+                    function(name: string): string?
+                        return results[name]
+                    end,
+                    symbol.module,
+                    symbol.key,
+                    symbol.kinds
+                )
+                local read = symbol.offer
+                need(
+                    (offer == nil) == (read == nil)
+                    and (
+                        offer == nil
+                        or offer.module == read.module
+                        and offer.key == read.key
+                        and offer.entry == read.entry
+                        and offer.loops == read.loops
+                        and table.concat(offer.params, ",") == table.concat(read.params, ",")
+                        and offer.result == read.result
+                    ),
+                    piece.module.name
+                    .. " was built when "
+                    .. symbol.module
+                    .. " offered another version of "
+                    .. symbol.key
+                    .. symbol.kinds
+                )
+                if offer ~= nil then
+                    local target = need(byName[offer.module], "module " .. offer.module .. " is not linked") as integer
+                    local place = need(keyed[target][offer.key], "version " .. offer.key .. " is missing") as integer
+                    offered[index][#piece.owners + at - 1] = {target, place}
+                end
+            end
+        end
+    end
+
+    -- Keeps what function `at` of piece `index` runs.
+    local function reach(index: integer, at: integer): nil
+        local piece = pieces[index]
+        local own = #piece.owners + #piece.symbols
+        for _, id in ipairs(piece.runs[at]) do
+            if named[index][id] == nil then
+                local place = id >= own and {index, id - own + 1}
+                    or need(offered[index][id], "a call runs no version") as {integer}
+                named[index][id] = keep(place[1] as integer, place[2] as integer)
+            end
+        end
+    end
+
+    for index, piece in ipairs(pieces) do
+        for at = 1, #piece.owners do
+            reach(index, at)
+        end
+    end
+    local next: integer = 1
+    while next <= #kept do
+        local version = kept[next]
+        reach(version.piece, #pieces[version.piece].owners + version.at)
+        next += 1
+    end
+    table.sort(kept, function(a: Kept, b: Kept): boolean
+        return a.name < b.name
+    end)
+    for index, version in ipairs(kept) do
+        version.id = first + index - 1
+    end
+    for index, piece in ipairs(pieces) do
+        local ids = symbols[index]
+        for at = #piece.owners, #piece.owners + #piece.symbols + #piece.versions - 1 do
+            local version = named[index][at]
+            if version ~= nil then
+                ids[at + 1] = version.id
+            elseif ids[at + 1] == nil then
+                ids[at + 1] = absent
+            end
+        end
+    end
+
+    return kept
 end
 
 -- Signature interning in the order normalizing a whole program takes:
@@ -313,6 +458,8 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
     need(pieces[count].module.name == entry, "entry module must initialize last")
     local places, order = placeOwners(pieces)
     local symbols = resolve(pieces, byName, places)
+    local kept = keepVersions(pieces, byName, symbols, #order, absent)
+    need(#order + #kept <= bounds.owners, "program function budget exceeded")
     local ranges: {{{integer}}} = {}
     for index, piece in ipairs(pieces) do
         ranges[index] = contractRanges(piece)
@@ -365,8 +512,51 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
     -- The contracts before each function, and the calls: a typed function may make one
     -- contract's call in each of two bodies, and calls its cleanups by none.
     local first: integer = 0
+    -- By program id, the contracts before each function's own.
+    local firsts: {integer} = {}
     local origins: {integer} = {}
     local moved = false
+
+    -- Places function `at` of piece `index` at program id `id`: the owner at `generic`,
+    -- whose contracts follow the program's first `before`, or a version of it.
+    local function add(index: integer, at: integer, generic: integer, id: integer, before: integer): any
+        local piece = pieces[index]
+        local range = ranges[index][generic]
+        local fn = piece.functions[at]
+        local firstCall = #origins
+        for _, made in ipairs(fn.calls) do
+            local contract = made.contract as integer
+            local origin: integer = extents.RELEASE
+            if contract ~= origin then
+                need(contract >= range[1] and contract < range[1] + range[2], "piece calls differ from its contracts")
+                origin = (before + contract - range[1]) as integer
+            end
+            moved = moved or origin ~= #origins
+            origins[#origins + 1] = origin
+        end
+        need(#origins <= bounds.calls, "program call budget exceeded")
+        local placed = place(
+            fn,
+            piece.relocations[at],
+            id,
+            firstCall,
+            symbols[index],
+            function(signature: integer): integer
+                return signatureOf(index, signature)
+            end,
+            absent
+        )
+        -- What a canonical suspended frame names the function by: its
+        -- module's interface digest and its definition key.
+        placed.digest, placed.symbol = piece.module["interface"], piece.owners[generic].key or ""
+        if fn.typed ~= nil then
+            placed.typed = identified(fn.typed, digests)
+        end
+        functions[id + 1] = placed
+
+        return placed
+    end
+
     for id, item in ipairs(order) do
         local index = item[1]
         local piece, at = pieces[index], item[2]
@@ -386,36 +576,8 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         end
         catalog[id] = record
         local range = ranges[index][at + 1]
-        local fn = piece.functions[at + 1]
-        local firstCall = #origins
-        for _, made in ipairs(fn.calls) do
-            local at = made.contract as integer
-            local origin: integer = extents.RELEASE
-            if at ~= origin then
-                need(at >= range[1] and at < range[1] + range[2], "piece calls differ from its contracts")
-                origin = (first + at - range[1]) as integer
-            end
-            moved = moved or origin ~= #origins
-            origins[#origins + 1] = origin
-        end
-        need(#origins <= bounds.calls, "program call budget exceeded")
-        functions[id] = place(
-            fn,
-            piece.relocations[at + 1],
-            id - 1,
-            firstCall,
-            symbols[index],
-            function(signature: integer): integer
-                return signatureOf(index, signature)
-            end,
-            absent
-        )
-        -- What a canonical suspended frame names the function by: its
-        -- module's interface digest and its definition key.
-        functions[id].digest, functions[id].symbol = piece.module["interface"], owner.key or ""
-        if fn.typed ~= nil then
-            functions[id].typed = identified(fn.typed, digests)
-        end
+        firsts[id] = first
+        local _ = add(index, at + 1, at + 1, id - 1, first)
         if diagnosed then
             for slot = range[1] + 1, range[1] + range[2] do
                 diagnostics[#diagnostics + 1] = piece.diagnostics[slot]
@@ -423,6 +585,19 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         end
         first += range[2]
         need(first <= bounds.calls, "program call budget exceeded")
+    end
+    for _, version in ipairs(kept) do
+        local held = pieces[version.piece].versions[version.at]
+        local generic = (held.generic as integer) + 1
+        local id = places[version.piece][generic] as integer
+        local placed = add(
+            version.piece,
+            #pieces[version.piece].owners + version.at,
+            generic,
+            version.id,
+            firsts[id + 1] as integer
+        )
+        placed.generic, placed.symbol = id, held.key
     end
     local modules: {any} = {}
     for index, piece in ipairs(pieces) do

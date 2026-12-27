@@ -1,7 +1,7 @@
 module nupp.compiler.vm.genericversions
 
 --[[
-The typed versions of a program's generic functions
+The typed versions of generic functions
 (specs/todo/compiler/core-interpreter.md#generic-versions): bodies in which the values
 of a type parameter are integers or floats, held unboxed.
 
@@ -11,32 +11,56 @@ that can only fail (nupp.compiler.instantiations.coldCalls) always do. A version
 same graph derived again with a kind given to its type parameters: nothing is lowered
 from source twice.
 
-A version is named by its generic and the kind of each type parameter, never by the
-types themselves, so every call in the program with the same kinds runs one version,
-whichever module it is in.
+A module makes the versions of its own generics, for every kind their type parameters
+can have, without knowing who calls them: so its piece (nupp.compiler.vm.corepiece) is
+the same whatever the rest of the program is. It publishes the ones other modules can
+call. A version is named by its generic and the kind of each type parameter, never by
+the types themselves, so every call with the same kinds runs one version, whichever
+module it is in. A program keeps only the ones its functions call.
 ]]
 
 const types = require("nupp.compiler.types")
 const instantiations = require("nupp.compiler.instantiations")
+const {type Selected} = require("nupp.compiler.instantiations")
 const checkedkinds = require("nupp.compiler.vm.checkedkinds")
 const coretyping = require("nupp.compiler.vm.coretyping")
-const definitionkeys = require("nupp.compiler.vm.definitionkeys")
 const programgraph = require("nupp.compiler.vm.programgraph")
 
 --- How many versions one generic may have. Past it, calls run the ordinary body.
 export const PER_GENERIC: integer = 8
 
---- How many graph operations a program's versions may hold together. Past it, calls run
+--- How many graph operations a module's versions may hold together. Past it, calls run
 --- the ordinary body.
-export const PER_PROGRAM: integer = 65536
+export const PER_MODULE: integer = 8192
 
---- One version: its function `id`, past those of the checked program, and `generic`,
---- the id of the function it is a version of. It stands for its checked owner where the
---- typed lowering asks for one (nupp.compiler.vm.coretyping.classes).
+-- How many ways to give a generic's type parameters kinds are tried.
+const CONSIDERED: integer = 32
+
+--- A call of a version that may exist: of the generic `name` of `module`, for `kinds`,
+--- as in `[T=int64]`. It stands for the checked owner of the function the call names
+--- where the typed lowering asks for one (nupp.compiler.vm.coretyping.classes).
+--- `often` when the call may run more than once.
+export record Call
+    module: string
+    name: string
+    kinds: string
+    often: boolean
+
+    --- The kinds of the version's parameters, and of its one result.
+    paramKinds: {string}
+
+    resultKind: string?
+end
+
+--- One version: of the generic at `generic` among its module's owners, from 1, named
+--- `key` within its module. It stands for its checked owner where the typed lowering
+--- asks for one. `loops` when its body does, and `published` when other modules can
+--- call it.
 export record Version
-    id: integer
     generic: integer
     key: string
+    loops: boolean
+    published: boolean
 
     --- The kind of each type parameter that has one, by name.
     bound: {[string]: string}
@@ -46,15 +70,38 @@ export record Version
 
     resultKind: string?
 
-    --- By call contract, the version the call runs.
-    calls: {[integer]: Version}
+    --- By call contract, the version the call asks for.
+    calls: {[integer]: Call}
 end
 
---- A program's versions, in the order of their ids, and the version each call outside
---- one runs, by contract.
-export type Versions = {
+--- A module's versions, in the order of their keys, the version each call of its
+--- functions asks for, by contract, and the names it exports other functions under.
+export type Plan = {
+    module: string,
     list: {Version},
-    calls: {[integer]: Version}
+    calls: {[integer]: Call},
+    forwards: {[string]: string}
+}
+
+--- A module as `plan` reads it: its owners in order, their lowered graphs as the
+--- evaluator built them and those graphs' semantic copies, the contracts these name,
+--- each owner's definition key, and the checked owner of the function an id names.
+export type Module = {
+    name: string,
+    owners: {any},
+    sources: {any},
+    graphs: {any},
+    contracts: {any},
+    absent: integer,
+    keys: {[any]: string},
+    catalog: any,
+    named: function(integer): any
+}
+
+--- The version a call runs, for the typed lowering: its function's id and signature.
+export type Target = {
+    id: integer,
+    signature: integer
 }
 
 -- `t` without what does not change the values it has.
@@ -87,87 +134,157 @@ local function kindOf(t: any, bound: {[string]: string}): string?
     return class == "i" and "int64" or class == "f" and "float64" or nil
 end
 
--- What a program's versions are worked out from: its checked catalog, its lowered
--- graphs as the evaluator built them, their semantic copies and contracts, and what is
--- found.
+-- What a module's versions are worked out from, and those found.
 local record Search
-    catalog: any
-    sources: {any}
-    normalized: any
-    keys: {[any]: string}
+    module: Module
 
-    --- What the program's modules export.
-    exports: instantiations.Exports
-
-    --- By checked owner, whether it can have versions.
-    allowed: {[any]: boolean}
-
-    --- The program's calls that can only fail.
+    --- The module's calls that can only fail.
     cold: {[any]: boolean}
 
-    --- The versions asked for, by key and in order, and those a call that may run often
-    --- asks for.
+    --- The versions considered, by key.
     known: {[string]: Version}
 
     list: {Version}
-    frequent: {[Version]: boolean}
 end
 
--- Whether function `owner` can have versions: a version has no closure of its own, so
+-- A type parameter that can be a number, and the kinds it can have.
+local type Numeric = {
+    name: string,
+    kinds: {string}
+}
+
+-- The kinds of number a type parameter bounded by `bound` can have. Only the values of
+-- one with some are computed with.
+local function kindsWithin(bound: any): {string}
+    bound = plain(bound)
+    if bound == nil then
+        return {}
+    elseif bound.tag == "number" then
+        return {"int64", "float64"}
+    elseif bound.tag == "union" then
+        local held: {[string]: boolean} = {}
+        for _, member in ipairs(bound.members or {}) do
+            local kinds = kindsWithin(member)
+            if #kinds == 0 then
+                return {}
+            end
+            for _, kind in ipairs(kinds) do
+                held[kind] = true
+            end
+        end
+        local out: {string} = {}
+        for _, kind in ipairs({"int64", "float64"}) do
+            if held[kind] then
+                out[#out + 1] = kind
+            end
+        end
+
+        return out
+    end
+    local kind = kindOf(bound, {})
+
+    return kind ~= nil and {kind} or {}
+end
+
+-- Adds to `into` the type parameters `declared`, a function or record type, has that
+-- can be numbers. False when one hides another of the same name.
+local function numericOf(declared: any, into: {Numeric}): boolean
+    for index, parameter in ipairs(declared ~= nil and declared.typeParams or {}) do
+        for _, other in ipairs(into) do
+            if other.name == parameter.name then
+                return false
+            end
+        end
+        local kinds = kindsWithin((declared.typeBounds or {})[index])
+        if #kinds > 0 then
+            into[#into + 1] = {name = parameter.name, kinds = kinds}
+        end
+    end
+
+    return true
+end
+
+-- The record method `owner` is declared in, or nil when it isn't a method.
+local function recordOf(module: Module, owner: any): any
+    local definition = module.catalog.recordMembers[owner.node]
+    local declared = definition ~= nil and plain(definition.type) or nil
+
+    return declared ~= nil and declared.tag == "nominal" and (declared.origin or declared) or nil
+end
+
+-- Whether the owner at `at` can have versions: a version has no closure of its own, so
 -- one that captures or makes closures has none, and neither has one that takes `...`,
 -- nor a constructor, whose arguments today's calls check.
-local function allows(search: Search, owner: any): boolean
-    local held = search.allowed[owner]
-    if held ~= nil then
-        return held
+local function allows(module: Module, at: integer): boolean
+    local owner = module.owners[at]
+    if owner.kind ~= "function"
+        or owner.node.kind == "constructorDecl"
+        or #owner.captures > 0
+        or owner.variadic
+        or #(owner.body.coreCaptureParams or {}) > 0
+    then
+        return false
     end
-    local ok = owner.kind == "function"
-        and owner.node.kind ~= "constructorDecl"
-        and #owner.captures == 0
-        and not owner.variadic
-    if ok then
-        for _, block in ipairs(search.normalized.graphs[(owner.id as integer) + 1].blocks) do
-            for _, op in ipairs(block.op) do
-                ok = ok and op ~= "Closure"
+    for _, block in ipairs(module.graphs[at].blocks) do
+        for _, op in ipairs(block.op) do
+            if op == "Closure" then
+                return false
             end
         end
     end
-    search.allowed[owner] = ok
 
-    return ok
+    return true
 end
 
--- The kind `call` gives each type parameter of `owner` that has one, by name: the ones
--- the function declares, bound by the call, and its record's, bound by the receiver.
--- `bound` gives the kinds of the calling version's own. Nil when it gives none, or when
--- a parameter of the function hides one of its record's.
-local function bindings(owner: any, call: any, bound: {[string]: string}): {[string]: string}?
-    local found: {[string]: string} = {}
-    local named: {[string]: boolean} = {}
-    for _, parameter in ipairs(owner.signature.typeParams or {}) do
-        named[parameter.name] = true
+-- `bound` as a version's key has it, as in `[K=int64,V=float64]`.
+local function written(bound: {[string]: string}): string
+    local names: {string} = {}
+    for name, kind in pairs(bound) do
+        names[#names + 1] = name .. "=" .. kind
     end
-    for parameter, argument in pairs(call.genericBindings or {}) do
-        local name = parameter.name
-        if name ~= nil and named[name] then
-            found[name] = kindOf(argument, bound) as string
-        end
-    end
-    if call.kind == "methodCall" and call.obj ~= nil then
-        local receiver = plain(call.obj.inferredType)
-        if receiver ~= nil and receiver.tag == "nominal" then
-            local declared = (receiver.origin or receiver).typeParams or {}
-            local arguments = receiver.typeArgs or declared
-            for index, parameter in ipairs(declared) do
-                if named[parameter.name] then
-                    return nil
+    table.sort(names)
+
+    return "[" .. table.concat(names, ",") .. "]"
+end
+
+-- The ways to give `numeric` kinds that are tried, those that give every one a kind
+-- first.
+local function choices(numeric: {Numeric}): {{[string]: string}}
+    local whole: {{[string]: string}}, partial: {{[string]: string}} = {}, {}
+    local bound: {[string]: string} = {}
+
+    local function choose(at: integer, all: boolean): nil
+        if #whole >= CONSIDERED then
+            return
+        elseif at > #numeric then
+            if next(bound) ~= nil and (all or #partial < CONSIDERED) then
+                local made: {[string]: string} = {}
+                for name, kind in pairs(bound) do
+                    made[name] = kind
                 end
-                found[parameter.name] = kindOf(arguments[index], bound) as string
+                local into = all and whole or partial
+                into[#into + 1] = made
             end
+
+            return
+        end
+        local parameter = numeric[at]
+        for _, kind in ipairs(parameter.kinds) do
+            bound[parameter.name] = kind
+            choose(at + 1, all)
+        end
+        bound[parameter.name] = nil
+        choose(at + 1, false)
+    end
+
+    choose(1, true)
+    for _, made in ipairs(partial) do
+        if #whole < CONSIDERED then
+            whole[#whole + 1] = made
         end
     end
 
-    return next(found) ~= nil and found or nil
+    return whole
 end
 
 -- The kinds `owner`'s parameters and its one result have under `bound`, and whether any
@@ -219,59 +336,110 @@ local function looping(g: any): {[integer]: boolean}
     return out
 end
 
--- The version of the generic that invoke `block` of checked owner `caller` calls, whose
--- own type parameters are the kinds `bound` names, asked for as it is found.
-local function wanted(search: Search, caller: any, block: any, bound: {[string]: string}): Version?
-    local contract = search.normalized.contracts[block.term.contract + 1]
-    if contract.protected or contract.handled then
+-- The kinds the call `call` gives those type parameters of `declared`, a function type,
+-- and of `receiver`, the record a method is called on, that can be numbers, by name.
+-- `bound` gives the kinds of the calling version's own. Nil when it gives none.
+local function bindings(declared: any, receiver: any, call: any, bound: {[string]: string}): {[string]: string}?
+    local numeric: {Numeric} = {}
+    local record = receiver ~= nil and (receiver.origin or receiver) or nil
+    if not numericOf(declared, numeric) or record ~= nil and not numericOf(record, numeric) then
         return nil
     end
-    local call = search.sources[(caller.id as integer) + 1].blocks[block.id].term.contract.call
-    local owner: any = nil
-    if contract.target ~= search.normalized.schema.absent then
-        owner = search.catalog.owners[(contract.target as integer) + 1]
-    else
-        -- A call of another module's function calls the value it exports, which the
-        -- checker knows and nothing can replace.
-        local node = instantiations.exportedCallee(search.exports, call)
-        owner = node ~= nil and search.catalog.byBody[node.body] or nil
-        if owner == nil then
-            return nil
+    local given: {[string]: string} = {}
+    for parameter, argument in pairs(call.genericBindings or {}) do
+        if parameter.name ~= nil then
+            given[parameter.name] = kindOf(argument, bound) as string
         end
     end
-    if search.cold[call] or not allows(search, owner) then
-        return nil
+    for index, parameter in ipairs(record ~= nil and record.typeParams or {}) do
+        given[parameter.name] = kindOf((receiver.typeArgs or record.typeParams)[index], bound) as string
     end
-    local found = bindings(owner, call, bound)
-    if found == nil then
-        return nil
-    end
-    local names: {string} = {}
-    for name, kind in pairs(found) do
-        names[#names + 1] = name .. "=" .. kind
-    end
-    table.sort(names)
-    local key = ("%s:%s[%s]"):format(owner.scope.name, search.keys[owner], table.concat(names, ","))
-    local version = search.known[key]
-    if version == nil then
-        local kinds, result, gained = kindsOf(owner, found)
-        if not gained then
-            return nil
-        end
-        version = Version(
-            id = 0,
-            generic = owner.id,
-            key = key,
-            bound = found,
-            paramKinds = kinds,
-            resultKind = result,
-            calls = {}
-        )
-        search.known[key] = version
-        search.list[#search.list + 1] = version as Version
+    local found: {[string]: string} = {}
+    for _, parameter in ipairs(numeric) do
+        found[parameter.name] = given[parameter.name] as string
     end
 
-    return version
+    return next(found) ~= nil and found or nil
+end
+
+-- What the callee of function type `declared` takes and gives under `bound`, and
+-- whether any of it follows from `bound`: `kindsOf` for a call that knows only the
+-- type.
+local function kindsOfType(declared: any, bound: {[string]: string}): ({string}, string?, boolean)
+    local kinds: {string} = {}
+    local gained = false
+
+    local function kindIn(t: any): string?
+        local held = plain(t)
+        gained = gained or held ~= nil and held.tag == "typevar" and bound[held.name] ~= nil
+
+        return kindOf(t, bound)
+    end
+
+    for index, parameter in ipairs(declared.params) do
+        kinds[index] = kindIn(parameter) or "value"
+    end
+    local result = #declared.rets == 1 and kindIn(declared.rets[1]) or nil
+
+    return kinds, result, gained
+end
+
+-- The version invoke `block` of the owner at `at` asks for, whose own type parameters
+-- are the kinds `bound` names. `often` when the call may run more than once.
+local function asked(search: Search, at: integer, block: any, bound: {[string]: string}, often: boolean): Call?
+    local module = search.module
+    local term = block.term
+    local contract = module.contracts[(term.contract as integer) + 1]
+    if contract.protected or contract.handled or term.spread or term.open then
+        return nil
+    end
+    local call = module.sources[at].blocks[block.id].term.contract.call
+    if search.cold[call] then
+        return nil
+    end
+    local from: string, name: string = "", ""
+    local found: {[string]: string}? = nil
+    local kinds: {string}, result: string?, gained: boolean = {}, nil, false
+    if contract.target ~= module.absent then
+        local owner = module.named(contract.target)
+        if owner == nil or owner.kind ~= "function" then
+            return nil
+        end
+        local receiver = call.kind == "methodCall" and call.obj ~= nil and plain(call.obj.inferredType) or nil
+        if receiver ~= nil and receiver.tag ~= "nominal" then
+            receiver = nil
+        end
+        found = bindings(owner.signature, receiver, call, bound)
+        if found ~= nil then
+            from, name = owner.scope.name, module.keys[owner] as string
+            kinds, result, gained = kindsOf(owner, found as {[string]: string})
+        end
+    else
+        -- A call of another module's function calls the value it exports, whose type
+        -- and name the checker knows.
+        local selected = instantiations.exportCalled(call)
+        local declared = selected ~= nil and plain(call.obj.inferredType) or nil
+        if declared == nil or declared.tag ~= "func" then
+            return nil
+        end
+        found = bindings(declared, nil, call, bound)
+        if found ~= nil then
+            from, name = (selected as Selected).module, (selected as Selected).member
+            kinds, result, gained = kindsOfType(declared, found as {[string]: string})
+        end
+    end
+    if found == nil or not gained then
+        return nil
+    end
+
+    return Call(
+        module = from,
+        name = name,
+        kinds = written(found as {[string]: string}),
+        often = often,
+        paramKinds = kinds,
+        resultKind = result
+    )
 end
 
 -- The operations of graph `g` that have a typed form where its values are `classes`.
@@ -303,110 +471,92 @@ local function sizeOf(g: any): integer
     return count
 end
 
--- What the call by contract `contract` calls, for the typed lowering: the version
--- `calls` gives it, or its checked owner. A protected or handled call answers a status
--- before the callee's results, and any other target is not known here.
-local function calleeOf(normalized: any, owners: {any}, calls: {[integer]: Version}, contract: any): any
-    if contract.protected or contract.handled then
-        return nil
-    end
-    local version = calls[contract.id as integer]
-    if version ~= nil or contract.target == normalized.schema.absent then
-        return version
-    end
-
-    return owners[(contract.target as integer) + 1]
-end
-
 -- Whether `version`'s body does more with unboxed values than the ordinary one: it has
 -- arithmetic or a comparison the ordinary body does on boxed values.
-local function gains(search: Search, version: Version): boolean
-    local normalized, owners = search.normalized, search.catalog.owners
-    local g = normalized.graphs[version.generic + 1]
+local function gains(module: Module, version: Version): boolean
+    local g = module.graphs[version.generic]
 
-    local function classes(owner: any, calls: {[integer]: Version}, kinds: {[integer]: string}): {[integer]: string}
+    local function classes(owner: any, calls: {[integer]: Call}, kinds: {[integer]: string}): {[integer]: string}
         return coretyping.classes(
             g,
             owner,
             function(term: any): any
-                return calleeOf(normalized, owners, calls, normalized.contracts[term.contract + 1])
+                local contract = module.contracts[(term.contract as integer) + 1]
+                if contract.protected or contract.handled then
+                    return nil
+                end
+
+                return calls[term.contract] or contract.target ~= module.absent and module.named(contract.target) or nil
             end,
             kinds
         )
     end
 
     local own = classes(version, version.calls, checkedkinds.under(g, version.bound))
-    local ordinary = classes(owners[version.generic + 1], {}, checkedkinds.of(g))
+    local ordinary = classes(module.owners[version.generic], {}, checkedkinds.of(g))
 
     return typedOperations(g, own) > typedOperations(g, ordinary)
 end
 
---- The versions of the generics `compiled`'s functions call, whose semantic tables are
---- `normalized`: each once, however many calls and modules ask for it. A version is
---- made when its body gains by it, or calls one that does, when some call of it may run
---- more than once or its own body loops, and within `PER_GENERIC` and `PER_PROGRAM`.
---- Any other call runs the ordinary body.
-export function of(compiled: any, normalized: any): Versions
-    local catalog = compiled.catalog
-    local search = Search(
-        catalog = catalog,
-        sources = compiled.graphs,
-        normalized = normalized,
-        keys = definitionkeys.of(catalog),
-        exports = instantiations.newExports(),
-        allowed = {},
-        cold = {},
-        known = {},
-        list = {},
-        frequent = {}
-    )
-    for _, module in ipairs(catalog.modules) do
-        local root = catalog.owners[(module.chunk as integer) + 1].node
-        instantiations.addExports(search.exports, module.name, root)
-        for call in pairs(instantiations.coldCalls(root)) do
-            search.cold[call] = true
-        end
-    end
-    local calls: {[integer]: Version} = {}
-    for index, g in ipairs(normalized.graphs) do
-        local owner = catalog.owners[index]
-        local loops: {[integer]: boolean}? = nil
-        for _, block in ipairs(g.blocks) do
-            local version = block.term.kind == "invoke" and wanted(search, owner, block, {}) or nil
-            if version ~= nil then
-                calls[block.term.contract] = version as Version
-                -- A module's chunk runs once.
-                if owner.kind == "module" and loops == nil then
-                    loops = looping(g)
-                end
-                if loops == nil or (loops as {[integer]: boolean})[block.id] then
-                    search.frequent[version as Version] = true
+-- The versions `module`'s generics may have, by key, with the calls each makes.
+local function consider(search: Search): nil
+    local module = search.module
+    for at, owner in ipairs(module.owners) do
+        local numeric: {Numeric} = {}
+        local record = owner.kind == "function" and recordOf(module, owner) or nil
+        if owner.kind == "function"
+            and numericOf(owner.signature, numeric)
+            and numericOf(record, numeric)
+            and #numeric > 0
+            and allows(module, at)
+        then
+            local loops = next(looping(module.graphs[at])) ~= nil
+            for _, bound in ipairs(choices(numeric)) do
+                local kinds, result, gained = kindsOf(owner, bound)
+                if gained then
+                    local version = Version(
+                        generic = at,
+                        key = (module.keys[owner] as string) .. written(bound),
+                        loops = loops,
+                        published = module.catalog.recordMembers[owner.node] ~= nil,
+                        bound = bound,
+                        paramKinds = kinds,
+                        resultKind = result,
+                        calls = {}
+                    )
+                    search.known[version.key] = version
+                    search.list[#search.list + 1] = version
                 end
             end
         end
     end
-    -- The list grows as versions ask for others.
-    local at: integer = 1
-    while at <= #search.list do
-        local version = search.list[at]
-        local g = normalized.graphs[version.generic + 1]
-        if next(looping(g)) ~= nil then
-            search.frequent[version] = true
-        end
-        for _, block in ipairs(g.blocks) do
-            local called = block.term.kind == "invoke"
-                and wanted(search, catalog.owners[version.generic + 1], block, version.bound)
+    for _, version in ipairs(search.list) do
+        for _, block in ipairs(module.graphs[version.generic].blocks) do
+            local call = block.term.kind == "invoke" and asked(search, version.generic, block, version.bound, true)
                 or nil
-            if called ~= nil then
-                version.calls[block.term.contract] = called as Version
-                search.frequent[called as Version] = true
+            if call ~= nil then
+                version.calls[block.term.contract] = call as Call
             end
         end
-        at += 1
     end
+end
+
+-- The version of `search`'s own module that `call` asks for, among those considered.
+local function ownOf(search: Search, call: Call): Version?
+    return call.module == search.module.name and search.known[call.name .. call.kinds] or nil
+end
+
+--- The versions of `module`'s generics, and the version each of its calls asks for. A
+--- version is made when its body gains by it, or calls one of the module's that does,
+--- and within `PER_GENERIC` and `PER_MODULE`. A call asks for one when it may run more
+--- than once, or the version's body loops. Any other call runs the ordinary body.
+export function plan(module: Module): Plan
+    local root = module.owners[1].node
+    local search = Search(module = module, cold = instantiations.coldCalls(root), known = {}, list = {})
+    consider(search)
     local gaining: {[Version]: boolean} = {}
     for _, version in ipairs(search.list) do
-        if gains(search, version) then
+        if gains(module, version) then
             gaining[version] = true
         end
     end
@@ -414,45 +564,198 @@ export function of(compiled: any, normalized: any): Versions
     while changed do
         changed = false
         for _, version in ipairs(search.list) do
-            for _, called in pairs(version.calls) do
-                if gaining[called] and not gaining[version] then
+            for _, call in pairs(version.calls) do
+                local called = ownOf(search, call)
+                if called ~= nil and gaining[called as Version] and not gaining[version] then
                     gaining[version], changed = true, true
                 end
             end
         end
     end
-    table.sort(search.list, function(a: Version, b: Version): boolean
-        return a.key < b.key
-    end)
     local kept: {Version} = {}
-    local held: {[Version]: boolean} = {}
     local perGeneric: {[integer]: integer} = {}
     local size: integer = 0
     for _, version in ipairs(search.list) do
         local count = (perGeneric[version.generic] or 0) + 1
-        local grown = size + sizeOf(normalized.graphs[version.generic + 1])
-        if gaining[version] and search.frequent[version] and count <= PER_GENERIC and grown <= PER_PROGRAM then
+        local grown = size + sizeOf(module.graphs[version.generic])
+        if gaining[version] and count <= PER_GENERIC and grown <= PER_MODULE then
             perGeneric[version.generic], size = count, grown
-            version.id = #normalized.graphs + #kept
             kept[#kept + 1] = version
-            held[version] = true
+        else
+            search.known[version.key] = nil
         end
     end
+    table.sort(kept, function(a: Version, b: Version): boolean
+        return a.key < b.key
+    end)
 
-    local function keep(asked: {[integer]: Version}): {[integer]: Version}
-        local out: {[integer]: Version} = {}
-        for contract, version in pairs(asked) do
-            if held[version] then
-                out[contract] = version
-            end
-        end
+    -- Whether `call` may run a version: one of its own module's has to be kept, and to
+    -- loop when the call runs once.
+    local function stands(call: Call): boolean
+        local own = ownOf(search, call)
 
-        return out
+        return call.module ~= module.name or own ~= nil and (call.often or (own as Version).loops)
     end
 
     for _, version in ipairs(kept) do
-        version.calls = keep(version.calls)
+        local calls: {[integer]: Call} = {}
+        for contract, call in pairs(version.calls) do
+            if stands(call) then
+                calls[contract] = call
+            end
+        end
+        version.calls = calls
+    end
+    local calls: {[integer]: Call} = {}
+    for at, g in ipairs(module.graphs) do
+        -- A module's chunk runs once.
+        local loops: {[integer]: boolean}? = at == 1 and looping(g) or nil
+        for _, block in ipairs(g.blocks) do
+            local often = loops == nil or (loops as {[integer]: boolean})[block.id] == true
+            local call = block.term.kind == "invoke" and asked(search, at, block, {}, often) or nil
+            if call ~= nil and stands(call as Call) then
+                calls[block.term.contract] = call as Call
+            end
+        end
     end
 
-    return {list = kept, calls = keep(calls)}
+    -- What it exports: its own functions, by their keys, and those of other modules.
+    local forwards: {[string]: string} = {}
+    local exported: {[integer]: boolean} = {}
+    local indices: {[any]: integer} = {}
+    for at, owner in ipairs(module.owners) do
+        indices[owner] = at
+    end
+    local exports = instantiations.newExports()
+    instantiations.addExports(exports, module.name, root)
+    for member, node in pairs(assert(exports.functions[module.name])) do
+        local owner = module.catalog.byBody[node.body]
+        if owner ~= nil then
+            exported[assert(indices[owner])] = true
+            if module.keys[owner] ~= member then
+                forwards[member] = module.name .. ":" .. (module.keys[owner] as string)
+            end
+        end
+    end
+    for member, source in pairs(assert(exports.forwarded[module.name])) do
+        forwards[member] = source.module .. ":" .. source.member
+    end
+    for _, version in ipairs(kept) do
+        version.published = version.published or exported[version.generic] == true
+    end
+
+    return {module = module.name, list = kept, calls = calls, forwards = forwards}
+end
+
+-- What a module publishes of its versions is a line for each, its key, its typed entry
+-- (nupp.compiler.vm.typedentries.text), whether it loops, and the kinds of its
+-- signature's parameters and result, then one for each name it exports a function under
+-- that is not the function's key in the module: `=`, the name, and where to look
+-- instead.
+const LINE = "\n"
+const FIELD = "\t"
+const LOOPS = "loops"
+const FORWARD = "="
+
+--- What a module whose versions are `made` publishes of them. `entry` gives each one's
+--- typed entry as `typedentries.text` writes it, empty for one other modules can't
+--- call, and `signature` the signature of the function at an index among its owners.
+export function published(made: Plan, entry: function(integer): string, signature: function(integer): any): string
+    local lines: {string} = {}
+    for at, version in ipairs(made.list) do
+        local typed = version.published and entry(at) or ""
+        if typed ~= "" then
+            local held = signature(version.generic)
+            lines[
+                #lines + 1
+            ] = table.concat(
+                {
+                    LINE .. version.key,
+                    typed,
+                    version.loops and LOOPS or "",
+                    table.concat(held.params, ",") .. ">" .. held.result
+                },
+                FIELD
+            )
+        end
+    end
+    local names: {string} = {}
+    for name in pairs(made.forwards) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        lines[#lines + 1] = LINE .. FORWARD .. name .. FIELD .. (made.forwards[name] as string)
+    end
+
+    return table.concat(lines)
+end
+
+--- A version as the module that made it published it.
+export type Offer = {
+    module: string,
+    key: string,
+    entry: string,
+    loops: boolean,
+    params: {string},
+    result: string
+}
+
+-- The version named `key` in what `module` published as `text`.
+local function offered(module: string, text: string, key: string): Offer?
+    local _, stop = text:find(LINE .. key .. FIELD, 1, true)
+    if stop == nil then
+        return nil
+    end
+    local entry, loops, params, result = text:match("^([^\t\n]*)\t([^\t\n]*)\t([^\t\n>]*)>([^\t\n]*)", stop + 1)
+    if entry == nil then
+        return nil
+    end
+    local kinds: {string} = {}
+    for kind in (params as string):gmatch("[^,]+") do
+        kinds[#kinds + 1] = kind
+    end
+
+    return {
+        module = module,
+        key = key,
+        entry = entry as string,
+        loops = loops == LOOPS,
+        params = kinds,
+        result = result as string
+    }
+end
+
+--- The version for `kinds` of what `module` exports as `name`, through any names other
+--- modules export it again under, where `results(name)` is what a module published. Nil
+--- when there is none, with the name of a module whose results it needed and didn't
+--- have.
+export function offer(
+    results: function(string): string?,
+    module: string,
+    name: string,
+    kinds: string
+): (Offer?, string?)
+    local seen: {[string]: boolean} = {}
+    while not seen[module .. ":" .. name] do
+        seen[module .. ":" .. name] = true
+        local text = results(module)
+        if text == nil then
+            return nil, module
+        end
+        local made = offered(module, text as string, name .. kinds)
+        if made ~= nil then
+            return made, nil
+        end
+        local _, stop = (text as string):find(LINE .. FORWARD .. name .. FIELD, 1, true)
+        if stop == nil then
+            return nil, nil
+        end
+        local where = (text as string):match("^[^\n]*", stop + 1) as string
+        -- A module's name has no colon, and a method's key has one.
+        local colon = assert(where:find(":", 1, true))
+        module, name = where:sub(1, colon - 1), where:sub(colon + 1)
+    end
+
+    return nil, nil
 end

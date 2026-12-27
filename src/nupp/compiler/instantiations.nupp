@@ -432,8 +432,8 @@ local function annotated(stat: any): any
     return stat
 end
 
--- What a checked name or path reads of another module: the module and the member.
-local type Selected = {
+--- What a checked name or path reads of another module: the module and the member.
+export type Selected = {
     @readonly module: string,
     @readonly member: string
 }
@@ -456,6 +456,12 @@ local function selected(node: any): Selected?
     local definition = node.token ~= nil and node.token.definition or nil
 
     return node.exactCallExport or definition ~= nil and definition.exactCallExport or nil
+end
+
+--- What `call` calls when the checker knows it is another module's export, by that
+--- module and the name it exports it under.
+export function exportCalled(call: any): Selected?
+    return call.kind == "call" and not call.unstableCall and selected(call.obj) or nil
 end
 
 --- An empty table of exports, which `addExports` fills a module at a time.

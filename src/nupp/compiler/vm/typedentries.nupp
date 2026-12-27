@@ -129,7 +129,7 @@ export function called(
     entries: {[integer]: Entry},
     class: {[integer]: string},
     term: any,
-    versions: {[integer]: genericversions.Version}?
+    versions: {[integer]: genericversions.Target}?
 ): (Entry?, integer?)
     local contract = catalog.contracts[term.contract + 1]
     if term.spread or term.open or term.results and #term.results ~= 1 or contract.protected or contract.handled then
@@ -216,12 +216,12 @@ export function place(normalized: any, typings: {any}, entries: {[integer]: Entr
             end
         end
         local entry = entries[typing.id as integer]
-        candidates[
-            typing.id as integer
-        ] = objectsignatures.Candidate(
+        candidates[typing.id as integer] = objectsignatures.Candidate(
             read = typing.read,
             constructions = typing.constructions,
-            entered = typing.objects and entry ~= nil,
+            -- A version takes and gives numbers alone, so its entry is the one its
+            -- module publishes.
+            entered = typing.objects and entry ~= nil and typing.version == nil,
             values = objectParameters(entry),
             calls = calls
         )

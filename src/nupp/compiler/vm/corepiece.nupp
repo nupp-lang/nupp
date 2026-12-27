@@ -18,6 +18,12 @@ module nupp.compiler.vm.corepiece
 -- other modules' calls may take, and each function symbol the one its piece's calls
 -- take, which a link holds the owner to.
 --
+-- It also makes the versions of its generics (nupp.compiler.vm.genericversions),
+-- numbered after its symbols, and publishes those other modules can call. A call of
+-- another module's generic names the version it asks for by a symbol of its own, with
+-- what that module publishes of it, or that it publishes none. Each function lists the
+-- versions its calls run: a link keeps the ones the program's functions reach.
+--
 -- A piece keeps none of its semantic graphs: what a link reads of them, their
 -- size against the program's budget, is measured as the piece finishes, and
 -- the graphs are let go with the rest of its lowering.
@@ -31,15 +37,17 @@ local route = require("nupp.compiler.pe.route")
 local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 const {type Facts} = require("nupp.compiler.vm.functiontyping")
 local functiontyping = require("nupp.compiler.vm.functiontyping")
+const genericversions = require("nupp.compiler.vm.genericversions")
 const typedentries = require("nupp.compiler.vm.typedentries")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 const checkedkinds = require("nupp.compiler.vm.checkedkinds")
 
--- Bumped when a piece's shape or meaning changes. From 4 each owner records
--- how many values its closures capture, which loading a kept piece checks
--- (nupp.compiler.vm.piececontracts); from 5 its module records its interface
--- digest, the empty string where the build records none; from 6 its typed entries.
-export const FORMAT = "core-piece/6"
+-- Bumped when a piece's shape or meaning changes. From 4 each owner records how many
+-- values its closures capture, which loading a kept piece checks
+-- (nupp.compiler.vm.piececontracts); from 5 its module records its interface digest,
+-- the empty string where the build records none; from 6 its typed entries; from 7 the
+-- versions of its generics.
+export const FORMAT = "core-piece/7"
 -- The profile pieces are compiled at: the one whose modules load lazily.
 export const VERSION = 8
 
@@ -54,7 +62,8 @@ end
 -- result kind, then a line for each function whose typed entry is not the one its
 -- declaration gives it, its definition key and the entry
 -- (nupp.compiler.vm.typedentries.text). The rest need no line, so a body edit seldom
--- changes what its module publishes.
+-- changes what its module publishes. Lines for the versions of its generics follow
+-- (nupp.compiler.vm.genericversions.published).
 const PUBLISHED_LINE = "\n"
 const PUBLISHED_FIELD = "\t"
 
@@ -68,7 +77,7 @@ end
 -- The typed entries in what a module `published`, by definition key.
 local function publishedEntries(published: string): {[string]: string}
     local entries: {[string]: string} = {}
-    for key, entry in published:gmatch("\n([^\t\n]*)\t([^\n]*)") do
+    for key, entry in published:gmatch("\n([^\t\n]*)\t([^\t\n]*)") do
         entries[key] = entry
     end
 
@@ -201,6 +210,8 @@ local function view(
         local id = #output.catalog + index - 1
         if symbol.kind == "function" then
             catalog[id + 1] = {id = id, kind = "function", signature = symbol.signature}
+        elseif symbol.kind == "version" then
+            catalog[id + 1] = {id = id, kind = "function"}
         else
             local known = (results or state.results)[symbol.module]
             local stub: any = {id = id, kind = "module"}
@@ -272,37 +283,172 @@ local function relocations(fn: any): {{integer}}
     return result
 end
 
--- What typing works out of the prepared module of `unit`, whose owners are `owners` and
--- whose ids name the checked owners `named`: each graph's facts, and what the module
--- publishes of its functions' entries. Gives each function symbol the entry its
--- declaration does.
-local function typed(state: any, unit: any, owners: {any}, symbols: {any}, named: {any}): ({Facts}, string)
+-- The version a call of a module runs, if it is made: the local id of one of its own,
+-- or of the symbol that names another module's. `often` as in genericversions.Call.
+local type Asked = {
+    id: integer,
+    often: boolean
+}
+
+-- A version of one of a module's generics: its local id, its generic's place among the
+-- module's owners, from 1, its key, whether it loops, and what its calls ask for.
+local type Version = {
+    id: integer,
+    generic: integer,
+    key: string,
+    loops: boolean,
+    calls: {[integer]: Asked}
+}
+
+-- What typing works out of a prepared module: each graph's facts and then each
+-- version's, what the module publishes, its versions, and what its functions' calls ask
+-- for, by contract.
+local type Typed = {
+    facts: {Facts},
+    entries: string,
+    versions: {Version},
+    calls: {[integer]: Asked}
+}
+
+-- The versions `made` plans for a module of `count` owners, with a symbol added to
+-- `symbols` for each version of another module's generic they or its functions ask for.
+local function versionsOf(made: genericversions.Plan, count: integer, symbols: {any}): ({Version}, {[integer]: Asked})
+    local bySymbol: {[string]: integer} = {}
+
+    local function name(calls: {[integer]: genericversions.Call}): nil
+        local order: {integer} = {}
+        for contract in pairs(calls) do
+            order[#order + 1] = contract
+        end
+        table.sort(order)
+        for _, contract in ipairs(order) do
+            local call = assert(calls[contract])
+            local named = call.module .. ":" .. call.name .. call.kinds
+            if call.module ~= made.module and bySymbol[named] == nil then
+                symbols[
+                    #symbols + 1
+                ] = {kind = "version", module = call.module, key = call.name, kinds = call.kinds, entry = ""}
+                bySymbol[named] = count + #symbols - 1
+            end
+        end
+    end
+
+    name(made.calls)
+    for _, version in ipairs(made.list) do
+        name(version.calls)
+    end
+    local own: {[string]: integer} = {}
+    for index, version in ipairs(made.list) do
+        own[version.key] = count + #symbols + index - 1
+    end
+
+    local function asked(calls: {[integer]: genericversions.Call}): {[integer]: Asked}
+        local out: {[integer]: Asked} = {}
+        for contract, call in pairs(calls) do
+            local key = call.name .. call.kinds
+            local id = call.module == made.module and own[key] or bySymbol[call.module .. ":" .. key]
+            out[contract] = {id = need(id, "a call asks for no version"), often = call.often}
+        end
+
+        return out
+    end
+
+    local versions: {Version} = {}
+    for index, version in ipairs(made.list) do
+        versions[
+            index
+        ] = {
+            id = own[version.key] as integer,
+            generic = version.generic,
+            key = version.key,
+            loops = version.loops,
+            calls = asked(version.calls)
+        }
+    end
+
+    return versions, asked(made.calls)
+end
+
+-- What typing works out of the prepared module of `unit`, whose owners are `owners`,
+-- lowered to `sources`, and whose ids name the checked owners `named`. Gives each
+-- function symbol the entry its declaration does.
+local function typed(state: any, unit: any, owners: {any}, sources: {any}, symbols: {any}, named: {any}): Typed
     local output = unit.output
     local locals: {[integer]: integer} = {}
     for index, owner in ipairs(owners) do
         locals[owner.id] = index - 1
     end
+    -- The functions it names, before the versions it asks for are named.
+    local functions = #symbols
 
     local function parameters(signature: integer?): {string}
         return signature ~= nil and output.signatures[signature + 1].params or {}
     end
 
-    local known: {Facts} = {}
-    for at, g in ipairs(output.graphs) do
-        known[at] = functiontyping.facts(
-            g,
-            owners[at],
+    local plan: genericversions.Plan = {module = owners[1].scope.name, list = {}, calls = {}, forwards = {}}
+    if not state.catalog.replaceable then
+        plan = genericversions.plan({
+            name = plan.module,
+            owners = owners,
+            sources = sources,
+            graphs = output.graphs,
+            contracts = output.contracts,
+            absent = output.schema.absent,
+            keys = state.keys,
+            catalog = state.catalog,
+            named = function(id: integer): any
+                return named[id + 1]
+            end
+        })
+    end
+
+    local function factsOf(at: integer, version: genericversions.Version?): Facts
+        local calls = version ~= nil and version.calls or plan.calls
+
+        return functiontyping.facts(
+            output.graphs[at],
+            version or owners[at],
             parameters(output.catalog[at].signature),
             function(term: any): any
-                return functiontyping.calleeOf(output, named, term)
+                return calls[term.contract] or functiontyping.calleeOf(output, named, term)
             end,
             function(owner: integer): integer?
                 return locals[owner]
-            end
+            end,
+            version ~= nil and version.bound or nil
         )
     end
-    functiontyping.place(output, known)
-    for index, symbol in ipairs(symbols) do
+
+    local known: {Facts} = {}
+    for at in ipairs(output.graphs) do
+        known[at] = factsOf(at, nil)
+    end
+    for _, version in ipairs(plan.list) do
+        known[#known + 1] = factsOf(version.generic, version)
+    end
+    local versions, calls = versionsOf(plan, #owners, symbols)
+    local first = #owners + #symbols
+
+    -- Its own versions, which are all that is known of what its calls ask for yet.
+    local function own(asked: {[integer]: Asked}): {[integer]: genericversions.Target}
+        local out: {[integer]: genericversions.Target} = {}
+        for contract, each in pairs(asked) do
+            if each.id >= first then
+                local generic = versions[each.id - first + 1].generic
+                out[contract] = {id = each.id, signature = output.catalog[generic].signature as integer}
+            end
+        end
+
+        return out
+    end
+
+    local placed: {functiontyping.Placed} = {}
+    for index, version in ipairs(versions) do
+        placed[index] = {id = version.id, generic = version.generic, key = version.key, calls = own(version.calls)}
+    end
+    functiontyping.place(output, known, placed, own(calls))
+    for index = 1, functions do
+        local symbol = symbols[index]
         if symbol.kind == "function" then
             symbol.entry = functiontyping.declared(named[#owners + index], parameters(symbol.signature))
         end
@@ -314,8 +460,17 @@ local function typed(state: any, unit: any, owners: {any}, symbols: {any}, named
             lines[#lines + 1] = PUBLISHED_LINE .. state.keys[owners[at]] .. PUBLISHED_FIELD .. entry
         end
     end
+    lines[#lines + 1] = genericversions.published(
+        plan,
+        function(at: integer): string
+            return typedentries.text(known[#owners + at].entry)
+        end,
+        function(generic: integer): any
+            return output.signatures[output.catalog[generic].signature + 1]
+        end
+    )
 
-    return known, table.concat(lines)
+    return {facts = known, entries = table.concat(lines), versions = versions, calls = calls}
 end
 
 -- Lowers and normalizes the owners without reading what other modules publish.
@@ -343,9 +498,9 @@ export function prepare(state: any, index: integer): nil
         contracts.contract(unit, at, owner, graphs[at])
     end
     need(unit.foundRequires == expected, "checked require graph is incomplete")
-    local facts: {Facts}?, entries = nil, ""
+    local typing: Typed? = nil
     if state.typed then
-        facts, entries = typed(state, unit, owners, symbols, named)
+        typing = typed(state, unit, owners, graphs, symbols, named)
     end
     -- What was recorded beside the graphs holds the checked program.
     for at, g in ipairs(graphs) do
@@ -372,8 +527,7 @@ export function prepare(state: any, index: integer): nil
         symbols = symbols,
         byModule = byModule,
         definitions = definitions,
-        facts = facts,
-        entries = entries,
+        typed = typing,
     }
 end
 
@@ -408,7 +562,11 @@ end
 export function initialize(state: any, index: integer, results: {[string]: string}?): string
     local prepared = need(state.started[index], "module piece has not been prepared")
     local early = view(state, prepared.unit, prepared.symbols, prepared.byModule, results)
-    local published = contracts.settle(prepared.unit, 1, early) .. prepared.entries
+    local published = contracts.settle(
+        prepared.unit,
+        1,
+        early
+    ) .. (prepared.typed ~= nil and prepared.typed.entries or "")
     state.results[prepared.module.name] = published
 
     return published
@@ -420,41 +578,116 @@ export function start(state: any, index: integer): nil
     initialize(state, index)
 end
 
--- The entry each function symbol of prepared module `started` has, by what its module
--- publishes when that is known.
+-- What the version symbol `symbol` names, by what the modules it goes through publish,
+-- or nil with the name of one whose results aren't known.
+local function offerOf(state: any, symbol: any): (genericversions.Offer?, string?)
+    return genericversions.offer(
+        function(name: string): string?
+            return state.results[name]
+        end,
+        symbol.module,
+        symbol.key,
+        symbol.kinds
+    )
+end
+
+-- The entry each function and version symbol of prepared module `started` has, by what
+-- its module publishes when that is known.
 local function resolveEntries(state: any, started: any): nil
     for _, symbol in ipairs(started.symbols) do
-        local published = symbol.entry ~= nil and state.results[symbol.module] or nil
-        if published ~= nil then
-            symbol.entry = publishedEntries(published)[symbol.key] or symbol.entry
+        if symbol.kind == "version" then
+            symbol.entry, symbol.offer = "", nil
+            local offer = offerOf(state, symbol)
+            if offer ~= nil then
+                symbol.entry, symbol.offer = offer.entry, offer
+            end
+        else
+            local published = symbol.entry ~= nil and state.results[symbol.module] or nil
+            if published ~= nil then
+                symbol.entry = publishedEntries(published)[symbol.key] or symbol.entry
+            end
         end
     end
 end
 
 -- The typings of prepared typed module `started`, whose graphs are derived against
--- `checked`.
+-- `checked`, and then of its versions. Gives each version symbol the signature its
+-- calls are by.
 local function typingsOf(state: any, started: any, checked: any): {functiontyping.Typing}
     resolveEntries(state, started)
-    local facts = started.facts as {Facts}
+    local held = started.typed as Typed
+    local count, symbols = #checked.graphs, started.symbols as {any}
+    local first = count + #symbols
     local entries: {[integer]: typedentries.Entry} = {}
-    for at, known in ipairs(facts) do
+    for at, known in ipairs(held.facts) do
         local entry = known.entry
         if entry ~= nil then
-            entries[at - 1] = entry
+            entries[at <= count and at - 1 or first + at - count - 1] = entry
         end
     end
-    for index, symbol in ipairs(started.symbols) do
+    for index, symbol in ipairs(symbols) do
         local entry = symbol.entry ~= nil and typedentries.named(symbol.entry) or nil
         if entry ~= nil then
-            entries[#facts + index - 1] = entry
+            entries[count + index - 1] = entry
+        end
+        if symbol.offer ~= nil then
+            symbol.signature = contracts.sign(started.unit, {
+                kind = "callable",
+                params = symbol.offer.params,
+                result = symbol.offer.result
+            })
         end
     end
+
+    local function targets(asked: {[integer]: Asked}): {[integer]: genericversions.Target}
+        local out: {[integer]: genericversions.Target} = {}
+        for contract, each in pairs(asked) do
+            if each.id >= first then
+                local generic = held.versions[each.id - first + 1].generic
+                out[contract] = {id = each.id, signature = checked.catalog[generic].signature as integer}
+            else
+                local symbol = symbols[each.id - count + 1]
+                if symbol.offer ~= nil and (each.often or symbol.offer.loops) then
+                    out[contract] = {id = each.id, signature = symbol.signature as integer}
+                end
+            end
+        end
+
+        return out
+    end
+
+    local calls = targets(held.calls)
     local typings: {functiontyping.Typing} = {}
     for at, g in ipairs(checked.graphs) do
-        typings[at] = functiontyping.typing(g, facts[at], entries)
+        typings[at] = functiontyping.typing(g, held.facts[at], entries, calls)
+    end
+    for index, version in ipairs(held.versions) do
+        typings[
+            count + index
+        ] = functiontyping.typing(checked.graphs[version.generic], held.facts[count + index], entries, nil, {
+            id = version.id,
+            generic = version.generic,
+            key = started.module.name .. ":" .. version.key,
+            calls = targets(version.calls)
+        })
     end
 
     return typings
+end
+
+-- The versions the calls of a function typed as `typing` run, by local id, in order.
+local function runs(typing: functiontyping.Typing?): {integer}
+    local seen: {[integer]: boolean} = {}
+    local out: {integer} = {}
+    for _, target in pairs(typing ~= nil and typing.versions or {}) do
+        if not seen[target.id] then
+            seen[target.id] = true
+            out[#out + 1] = target.id
+        end
+    end
+    table.sort(out)
+
+    return out
 end
 
 -- The content key of the `index`th module's piece, once it is `ready`: `digest` of
@@ -504,15 +737,17 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         kinds[at] = kind
     end
     local measured = semantic.piece(checked, #definitions, kinds)
-    local typings = started.facts ~= nil and typingsOf(state, started, checked) or {}
-    local functions: {any}, placed: {{{integer}}} = {}, {}
+    local typings: {functiontyping.Typing} = started.typed ~= nil and typingsOf(state, started, checked) or {}
+    local functions: {any}, placed: {{{integer}}}, run: {{integer}} = {}, {}, {}
     local output = unit.output
-    for at, g in ipairs(output.graphs) do
-        local fn = executable.derive(g, checked, state.runtimeTarget, typings[at])
+    local versions: {Version} = started.typed ~= nil and started.typed.versions or {}
+    for at = 1, #output.graphs + #versions do
+        local generic = at > #output.graphs and versions[at - #output.graphs].generic or at
+        local fn = executable.derive(output.graphs[generic], checked, state.runtimeTarget, typings[at])
         if fn.chunk ~= nil then
-            fn.defined, fn.source = definitions[at].lines, definitions[at].source
+            fn.defined, fn.source = definitions[generic].lines, definitions[generic].source
         end
-        functions[at], placed[at] = fn, relocations(fn)
+        functions[at], placed[at], run[at] = fn, relocations(fn), runs(typings[at])
         if retainInstructionDetails == false then
             fn.instructions, fn.positions, fn.blockPCs = nil, nil, nil
         end
@@ -528,8 +763,13 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
             effect = record.effect,
             key = definitions[at].key,
             captures = definitions[at].captures,
-            entry = started.facts ~= nil and at > 1 and typedentries.text(started.facts[at].entry) or nil
+            entry = started.typed ~= nil and at > 1 and typedentries.text(started.typed.facts[at].entry) or nil
         }
+    end
+
+    local made: {any} = {}
+    for index, version in ipairs(versions) do
+        made[index] = {generic = version.generic - 1, key = version.key}
     end
 
     return {
@@ -542,10 +782,12 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         contracts = output.contracts,
         functions = functions,
         relocations = placed,
+        versions = made,
+        runs = run,
         diagnostics = unit.diagnostics,
         diagnosed = executable.diagnosed(unit.diagnostics, output.graphs),
         observed = observed,
-        entries = started.entries,
+        entries = started.typed ~= nil and started.typed.entries or "",
         measured = measured
     }
 end
@@ -567,7 +809,12 @@ export function ready(state: any, index: integer): boolean
         end
     end
     for _, symbol in ipairs(started.symbols) do
-        if symbol.entry ~= nil and not known(symbol.module) then
+        if symbol.kind == "version" then
+            local _, missing = offerOf(state, symbol)
+            if missing ~= nil and state.carried[missing] then
+                return false
+            end
+        elseif symbol.entry ~= nil and not known(symbol.module) then
             return false
         end
     end
