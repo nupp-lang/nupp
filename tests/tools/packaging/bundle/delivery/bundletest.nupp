@@ -1363,6 +1363,18 @@ local function journal(): string
     return "wrote " .. written
 end
 
+-- Opens and closes sockets, so that slices stop in every part of both.
+local function doors(): integer
+    local opened: integer = 0
+    for _ = 1, 100 do
+        local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
+        opened += 1
+        listener:close()
+    end
+
+    return opened
+end
+
 -- What the journal's file holds, or "" before the first write.
 local function part(number: integer): string
     local file = io.open("part" .. number, "rb")
@@ -1467,6 +1479,15 @@ do
         assert(part(1) == part(2), "a capture fell between two writes")
     end
     assert(finish(game, 0) == "wrote 400")
+end
+do
+    local game = vm.spawn(doors)
+    local slices = 0
+    while advance(game, 0) == "active" do
+        slices = slices + 1
+        assert(#game:capture() > 0)
+    end
+    assert(slices > 10, slices .. " slices")
 end
 print("drained")
 ]]
