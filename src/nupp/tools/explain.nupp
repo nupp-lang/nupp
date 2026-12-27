@@ -579,7 +579,7 @@ local ENTRIES: {any} = {
         .. "scope. Bind the module with `require` before reading its members; the "
         .. "diagnostic names the require call that makes the program valid.",
         wrong = "local answer: number = mathutil.double(21)\nreturn answer\n",
-        right = "local mathutil = require(\"mathutil\")\n"
+        right = "local mathutil = require(\"lib.mathutil\")\n"
         .. "local answer: number = mathutil.double(21)\nreturn answer\n",
         related = {"NUPP2101", "NUPP2105"},
         docs = "docs/learn/language/modules.md#naming-a-member-from-another-file",

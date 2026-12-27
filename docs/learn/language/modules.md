@@ -197,8 +197,8 @@ to return `any`.
 
 ### Naming a member from another file
 
-A project file does not put its basename into every other file's scope. Reading
-a member of an unbound module is reported:
+A project file does not put its basename into every other file's scope. In a
+project with `src/lib/mathutil.nupp`, this is reported:
 
 ```nupp:fragment
 local answer: number = mathutil.double(21)
@@ -208,7 +208,7 @@ Bind the module first, and the diagnostic names the exact `require` call that
 makes the program valid:
 
 ```nupp:fragment
-local mathutil = require("mathutil")
+local mathutil = require("lib.mathutil")
 local answer: number = mathutil.double(21)
 ```
 
