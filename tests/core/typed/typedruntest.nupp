@@ -1391,4 +1391,37 @@ return span({2, 5}) .. " " .. span({3}) .. " " .. stepped(4) .. " " .. after({4,
     )
 end
 
+-- A function that holds no number is typed as well, the program's own included, so
+-- compiled code takes every function there is.
+function M.everyFunctionIsTyped(): nil
+    if not runtimeRunsTyped() then
+        test.suite.skip("the runtime does not dispatch the typed opcodes")
+    end
+    local source = [[
+local record Named
+    name: string
+end
+local function named(name: string): Named
+    return Named(name = name)
+end
+local function greeted(who: Named?): string
+    if who == nil then
+        return "nobody"
+    end
+    return "hello " .. (who as Named).name
+end
+local function each(list: {string}, act: function(string): string): string
+    local out = ""
+    for _, item in ipairs(list) do
+        out = out .. act(item)
+    end
+    return out
+end
+return greeted(nil) .. " " .. greeted(named("a")) .. " " .. each({"b", "c"}, |item: string| -> item .. "!")
+]]
+    local chunk, _, functions = typedChunk(source)
+    test.eq(#functions, word(chunk, HEADER + 2 * 8))
+    same(source, "nobody hello a b!c!")
+end
+
 return M
