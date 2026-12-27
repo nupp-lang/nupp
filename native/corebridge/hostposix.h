@@ -164,19 +164,23 @@ struct nuppmapping *nupp_core_map_file (const char *path) {
   else if (!S_ISREG(status.st_mode)) {
     failed = S_ISDIR(status.st_mode) ? EISDIR : EINVAL;
   }
-  else if (!(mapping = calloc(1, sizeof(*mapping)))) {
-    failed = ENOMEM;
-  }
-  else if (status.st_size > 0) {
-    void *address =
-        mmap(NULL, (size_t)status.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  else {
+    mapping = calloc(1, sizeof(*mapping));
 
-    if (address == MAP_FAILED) {
-      failed = errno;
+    if (!mapping) {
+      failed = ENOMEM;
     }
-    else {
-      mapping->address = address;
-      mapping->bytes = (uint64_t)status.st_size;
+    else if (status.st_size > 0) {
+      void *address =
+          mmap(NULL, (size_t)status.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+
+      if (address == MAP_FAILED) {
+        failed = errno;
+      }
+      else {
+        mapping->address = address;
+        mapping->bytes = (uint64_t)status.st_size;
+      }
     }
   }
 
