@@ -485,13 +485,15 @@ function M.aClosureOnlyItsMakerCallsGoesInFrameStorage(): nil
     for what, use in pairs({
         ["a store in a table"] = {"SetIdx", 0, 1, 2, 4},
         ["a comparison"] = {"Eq", 5, 4, 1},
-        ["another capture"] = {"NewCell", 5, 4},
         ["an argument"] = {"LibCall", 5, SETMETATABLE, 1, 4}
     } as {[string]: {any}}) do
         closures, cells = captured(use, call)
         test.eq(closures, 0, what)
         test.eq(cells, 0, what)
     end
+    closures, cells = captured({"NewCell", 5, 4}, call)
+    test.eq(closures, 0, "another capture")
+    test.eq(cells, 1, "only the new cell, which nothing else uses")
 end
 
 function M.anOwnedObjectGoesToItsFunctionsCaller(): nil

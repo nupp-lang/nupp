@@ -1523,7 +1523,7 @@ function M.aClosureThatGetsAwayIsCollected(): nil
     } = {
         returned = "return add",
         stored = "local kept = {add = add}\nreturn kept.add",
-        passed = "local same = rawequal(add, nil)\nreturn not same and add or nil",
+        passed = "local same = type(add) == \"nil\"\nreturn not same and add or nil",
         captured = "return function(): integer return add(1) end"
     }
     for what, use in pairs(uses) do
@@ -1592,7 +1592,7 @@ return run(3)
     )
     same(
         [[
-local function run(less: (function(integer, integer): boolean)?): integer
+local function run(less: any): integer
     local items: {integer} = {3, 1, 2}
     table.sort(items, less)
     return items[1] * 100 + items[2] * 10 + items[3]
