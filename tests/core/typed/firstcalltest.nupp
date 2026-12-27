@@ -21,7 +21,7 @@ local M = {}
 local serial = 0
 
 -- Sets the variable `name`. The suite has its process to itself
--- (PROCESS_ISOLATED in tests/run.lua).
+-- (PROCESS_ISOLATED in src/nupp/tools/test).
 local function set(name: string, value: string): nil
     local calls = legacy.rawget(_G, "__NUPP_TEST_HOST_CALLS")
     if calls.setenv ~= nil then

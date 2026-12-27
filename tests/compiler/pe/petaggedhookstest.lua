@@ -3,7 +3,7 @@
 -- construct through the profile's `loop` or `when` (table.sort's and
 -- string.gsub's calls, a numeric loop's zero-step refusal, an exact integer
 -- chain's fallback), and the evaluator builds each one into the tagged
--- guest graph. The core runs the fixture (tests/core/guests/run.lua, case
+-- guest graph. The core runs the fixture (tests/core/guests/run.nupp, case
 -- peTaggedHooks).
 local places = require("tests.helpers.places")
 local test = require("assert")

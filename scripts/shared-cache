@@ -9,7 +9,7 @@
 # kind of entry:
 #
 #   kernels/KEY.json     runtime kernel code (nupp.core.unitrunner)
-#   programs/KEY.bin     guest program selections (tests/core/guests/run.lua)
+#   programs/KEY.bin     guest program selections (tests/core/guests/run.nupp)
 #   project-pieces/KEY.bin  compiled project module pieces
 #   pieces/KEY.bin       compiled guest module pieces (nupp.core.piecestore)
 #

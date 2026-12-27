@@ -2,7 +2,7 @@
 -- `or return`, `or break` and `or continue`, in functions that hold no
 -- owner and in functions whose owners the exit releases, are built by the
 -- evaluator, and the program verifies whole. The core runs the fixture
--- (tests/core/guests/run.lua, case peOrExits), whose result records the order the owners closed in.
+-- (tests/core/guests/run.nupp, case peOrExits), whose result records the order the owners closed in.
 local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
