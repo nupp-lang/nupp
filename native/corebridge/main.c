@@ -1068,12 +1068,25 @@ static uint64_t imagecode (const void *section) {
 
 #endif
 
-/* Whether `operation` is done without the JIT: running the code the program's
- * image carries, which is no more compiled at run time than the bundle's own,
- * finding the handlers that go into it, and unmapping it. */
-static int aheadoftime (uint64_t operation) {
-  return operation == CODE_IMAGE || operation == CODE_HANDLER ||
-         operation == CODE_FREE;
+/* Whether the program runs code its image carries. */
+static atomic_bool imageruns;
+
+/* The handlers that go into no code: the store that marks snapshot cards, and
+ * the interpreter's own of each opcode, which is what goes back in its place
+ * (nupp.runtime.core.stitching). */
+enum { SITE_STORE = 4, SITE_INTERPRETER = 256 };
+
+/* Whether `operation` at `site` is done without the JIT: running the code the
+ * program's image carries, which is no more compiled at run time than the
+ * bundle's own, finding the handlers that go into it or into no code, and
+ * unmapping it. */
+static int aheadoftime (uint64_t operation, uint64_t site) {
+  if (operation == CODE_HANDLER) {
+    return site == SITE_STORE || site >= SITE_INTERPRETER ||
+           atomic_load(&imageruns);
+  }
+
+  return operation == CODE_IMAGE || operation == CODE_FREE;
 }
 
 /** Publishes code compiled at run time (partial-evaluation compiler,
@@ -1115,22 +1128,28 @@ static int aheadoftime (uint64_t operation) {
  *
  * CODE_IMAGE maps the code of the native code section at `code`
  * (native/corec/nativecode.h) and answers its address, or 0 when this runtime
- * cannot run it. It, CODE_HANDLER and CODE_FREE are done without the JIT
- * too. */
+ * cannot run it. It and CODE_FREE are done without the JIT too, and so is
+ * CODE_HANDLER once an image's code runs. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
 uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
   size_t page;
 
-  if (!aheadoftime(operation) && !jitallowed()) {
+  if (!aheadoftime(operation, bytes) && !jitallowed()) {
     return 0;
   }
 
 #ifdef NUPP_CORE_STITCHES
 
   if (operation == CODE_IMAGE) {
-    return imagecode(code);
+    uint64_t pages = imagecode(code);
+
+    if (pages) {
+      atomic_store(&imageruns, true);
+    }
+
+    return pages;
   }
 
   if (operation == CODE_FREE && staysmapped(code)) {

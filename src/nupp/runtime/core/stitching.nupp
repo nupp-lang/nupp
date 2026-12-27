@@ -789,7 +789,8 @@ end
 
 -- Whether a program can put the handler of `at` in the dispatch table: a traced
 -- entry sends every opcode to the handler that counts, a runtime without
--- compiled code has none of these, and one without NUPP_CORE_JIT=1 only STORE's.
+-- compiled code has none of these, and one without NUPP_CORE_JIT=1 only STORE's,
+-- unless the program's image carries code.
 local function redirects(services: voidptr, at: uint64): boolean
     return compiled.stitchingHandler(at) ~= 0ULL
         and field(services, native.fieldOffset<guestscope.Services>("allocationSites")) == 0ULL
@@ -869,14 +870,18 @@ export function attach(ctx: voidptr): boolean
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local c = native.loadPointer(ctx, context.CATALOG)
     local section = catalog.nativeSection(c, 0ULL)
-    if section == 0ULL or not redirects(services) or not openStates(services) then
+    if section == 0ULL then
         return false
     end
+    -- The handlers that go into its code are there only once it is.
     local pages = compiled.runImage(section)
     if pages == 0ULL then
         return false
     end
     native.store64(services, native.fieldOffset<guestscope.Services>("tierregion"), pages)
+    if not redirects(services, FIRST_INSTRUCTION) or not openStates(services) then
+        return false
+    end
     local count = native.load64(native.pointer(section), SECTION_FUNCTIONS)
     local table = native.pointer(section + native.load64(native.pointer(section), SECTION_TABLE))
     local states = native.loadPointer(services, native.fieldOffset<guestscope.Services>("stitched"))
@@ -1231,9 +1236,10 @@ local function request(ctx: voidptr, which: uint64): uint64
     return ints.make(guestvalues.guestheap(ctx), answer)
 end
 
--- Reaches what only native/corec's stitchhandlers.c and entry.c, and tier 2's code, call.
--- The runtime is emitted by whatever compiler builds it, the pinned seed among them, and
--- holds what its own functions reach. Nothing makes this call: no operation is 0 here.
+-- Reaches what only native/corec's stitchhandlers.c and entry.c, and tier 2's code,
+-- call. The runtime is emitted by whatever compiler builds it, the pinned seed among
+-- them, and holds what its own functions reach. Nothing makes this call: no operation
+-- is 0 here.
 local function reached(ctx: voidptr): uint64
     local nowhere = native.pointer(0ULL)
     if attach(ctx) then

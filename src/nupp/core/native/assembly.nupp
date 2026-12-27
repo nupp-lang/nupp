@@ -9,6 +9,7 @@ data, since its code cannot be written.
 runtime runs it in place of a copy when the image's section is the one it was written
 for (native/corec/nativelinked.h).
 ]]
+
 const section = require("nupp.core.native.section")
 const stubs = require("nupp.core.native.stubs")
 const {type Piece} = require("nupp.core.native.section")
