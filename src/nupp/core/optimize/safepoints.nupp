@@ -83,16 +83,14 @@ local function givenBy(g: Graph, at: integer): integer
     return g.terminators[at] == "leave" and flat.RESUMED or 0
 end
 
--- Gives each conversion the root of what it converts.
-local function convert(g: Graph, flow: Flow, roots: {integer}): nil
-    for _, at in ipairs(flow.order) do
-        local id = g.heads[at]
-        while id ~= 0 do
-            if g.operations[id] == "ValueOf" or g.operations[id] == "ValueBits" then
-                roots[g.results[id]] = roots[flat.argument(g, id, 1) as integer]
-            end
-            id = g.nexts[id]
+-- Gives each conversion in block `at` the root of what it converts.
+local function convert(g: Graph, roots: {integer}, at: integer): nil
+    local id = g.heads[at]
+    while id ~= 0 do
+        if g.operations[id] == "ValueOf" or g.operations[id] == "ValueBits" then
+            roots[g.results[id]] = roots[flat.argument(g, id, 1) as integer]
         end
+        id = g.nexts[id]
     end
 end
 
@@ -131,14 +129,18 @@ local function rootsOf(g: Graph, flow: Flow): {integer}
             roots[flat.parameterOf(g, at, index)] = flat.parameterOf(g, at, 1)
         end
     end
+    for _, at in ipairs(flow.order) do
+        convert(g, roots, at)
+    end
     local divided = true
     while divided do
         divided = false
-        convert(g, flow, roots)
         for _, at in ipairs(flow.order) do
             if not flow.resumed[at] then
                 divided = divide(g, flow, roots, at) or divided
             end
+            -- Before a later block compares a value with its bits.
+            convert(g, roots, at)
         end
     end
 

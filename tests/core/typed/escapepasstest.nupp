@@ -144,6 +144,14 @@ function M.aFailedGuessFindsTheObjectMade(): nil
     test.eq(checked.after, 1)
 end
 
+-- Loops in loops that carry an object beside its bits, which a collection has to take
+-- for one: each has a slot for the object and none for the bits.
+function M.anObjectAndItsBitsAreOneThroughLoops(): nil
+    for _, seed in ipairs({10402, 10457, 10727, 10946, 11404, 11451}) do
+        test.eq(objects.check(objects.generate(graphs.random(seed)), seed).refused, nil)
+    end
+end
+
 function M.randomFunctionsMeanTheSameWithFewerObjects(): nil
     local before, after = 0, 0
     for seed = 1, FUNCTIONS do

@@ -70,7 +70,7 @@ const SUMS_AT = 4
 -- would refuse at most one in REFUSED for a reference it can't find.
 const OBJECTS = 4
 const FEWER = 5
-const REFUSED = 10
+const REFUSED = 100
 
 -- More than any random graph takes.
 const FUEL = 1000000
