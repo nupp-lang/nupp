@@ -73,6 +73,21 @@ const EVERY_NAME: {[string]: boolean} = metatable.set({}, {
     end
 })
 
+-- Each read once, where it was first made.
+local function unique(reads: {bodies.Read}): {bodies.Read}
+    local seen: {[string]: boolean} = {}
+    local once: {bodies.Read} = {}
+    for _, each in ipairs(reads) do
+        local identity = table.concat({each.name, tostring(each.key), each.from or ""}, "\0\0")
+        if not seen[identity] then
+            seen[identity] = true
+            once[#once + 1] = each
+        end
+    end
+
+    return once
+end
+
 --- Keeps the records of one session.
 ---
 --- @param q the session's queries
@@ -91,6 +106,8 @@ export function new(
     local offered: {[string]: string} = {}
     local kept: (function(path: string): string?)? = nil
     local counts: {[string]: {[string]: integer}} = {}
+    -- What the path of a module that is not the project's amounts to.
+    local unknown = digest(stable(nil))
 
     local function declarationsOf(module: string): any
         return q:unrecorded("moduleDeclarations", module)
@@ -160,6 +177,17 @@ export function new(
             return value, mine
         end
 
+        -- Whether a read is one only the first function of a process to use a module of
+        -- the compiler's own makes: how it is found and loaded. Which function that is
+        -- depends on how a check was split up, and the compiler answers for the module.
+        local function loads(name: string, key: string): boolean
+            if name ~= "bundledModule" and name ~= "projectModuleDeclaration" and name ~= "moduleExports" then
+                return false
+            end
+
+            return fingerprint("bundledModule", key) == "bundled" and fingerprint("projectModulePath", key) == unknown
+        end
+
         -- What a module looks like to a reader of all of it, by module.
         local wholes: {[string]: string} = {}
 
@@ -199,13 +227,17 @@ export function new(
             reading = function(walk: function(): any, viewed: {[string]: boolean}): (any, {bodies.Read}?)
                 local value, mine = observed(walk)
                 local whole = true
-                for _, each in ipairs(mine) do
-                    local print = fingerprintOf(each.name, each.key, each.from, viewed)
-                    whole = whole and print ~= nil and (not MODULE[each.name] or finished(each.key))
-                    each.fingerprint = print or ""
+                local kept: {bodies.Read} = {}
+                for _, each in ipairs(unique(mine)) do
+                    if not loads(each.name, each.key) then
+                        local print = fingerprintOf(each.name, each.key, each.from, viewed)
+                        whole = whole and print ~= nil and (not MODULE[each.name] or finished(each.key))
+                        each.fingerprint = print or ""
+                        kept[#kept + 1] = each
+                    end
                 end
 
-                return value, whole and mine or nil
+                return value, whole and kept or nil
             end,
             replay = function(reads: {bodies.Read}): boolean
                 local same = true
@@ -260,8 +292,10 @@ export function new(
             store.moved = moved
             local value, mine = observed(rest)
             for _, each in ipairs(mine) do
-                each.fingerprint = fingerprintOf(each.name, each.key, each.from, names.byMember) or "?"
-                reading[#reading + 1] = each
+                if not loads(each.name, each.key) then
+                    each.fingerprint = fingerprintOf(each.name, each.key, each.from, names.byMember) or "?"
+                    reading[#reading + 1] = each
+                end
             end
 
             return value
@@ -293,16 +327,7 @@ export function new(
                     files[path] = nil
                     return
                 end
-                local seen: {[string]: boolean} = {}
-                local once: {bodies.Read} = {}
-                for _, each in ipairs(reading) do
-                    local identity = table.concat({each.name, tostring(each.key), each.from or ""}, "\0\0")
-                    if not seen[identity] then
-                        seen[identity] = true
-                        once[#once + 1] = each
-                    end
-                end
-                files[path] = {units = records, finish = once}
+                files[path] = {units = records, finish = unique(reading)}
             end
         }
     end

@@ -1422,8 +1422,8 @@ export type Reporter = {@readonly diag: function(code: string, at: any, msg: str
 --- What an earlier check found of the functions this one left out.
 export type Restore = {
     --- Told the functions of the file before anything is inferred. Marks each it
-    --- restores with `restored` and `restoredSummary`, and answers the bindings their
-    --- bodies change.
+    --- restores with `restored`, `restoredSummary` and `restoredLine`, and answers the
+    --- bindings their bodies change.
     found: function(functions: {any}): {any},
 
     --- What a record calls `key`, with its summary, or nil when it is gone.
@@ -1639,7 +1639,9 @@ export function run(result: Target, checker: Reporter?, restore: Restore?): Fact
     result.analysis = {functions = functions, byDefinition = byDefinition, bodies = bodies}
     local asked = bindQueries(result.analysis)
     if asked then
-        heapfacts.run(functions, byDefinition, knownCall, bodyContents, asked, result.root)
+        heapfacts.run(functions, byDefinition, knownCall, bodyContents, asked, result.root, function(key: string): any
+            return restore and restore.callee(key)
+        end)
     end
 
     return result.analysis

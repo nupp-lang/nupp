@@ -18,6 +18,31 @@ export type Dependencies = {
     fingerprint: function(name: string, key: any, digest: function(string): string): string?
 }
 
+--- What a reader of the project's declarations sees of a list of them.
+---
+--- @param placed whether where each one is counts
+export function entries(list: {any}?, placed: boolean): {any}
+    local seen: {any} = {}
+    for _, entry in ipairs(list or {}) do
+        local token = placed and entry.definition and entry.definition.token or nil
+        seen[
+            #seen + 1
+        ] = {
+            name = entry.name,
+            path = entry.path,
+            moduleName = entry.moduleName,
+            visibility = entry.visibility,
+            kind = entry.kind,
+            signature = entry.signature,
+            isAnnotation = entry.isAnnotation,
+            deprecated = entry.deprecated,
+            offset = token and token.offset or nil,
+        }
+    end
+
+    return seen
+end
+
 --- @param modulePath where a module's source is
 --- @param projectFingerprint digests an answer about the project or the library
 --- @param externalFingerprint digests a file that is no module

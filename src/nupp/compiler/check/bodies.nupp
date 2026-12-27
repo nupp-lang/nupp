@@ -26,6 +26,7 @@ module nupp.compiler.check.bodies
 
 local analysis = require("nupp.compiler.analysis")
 local cst = require("nupp.compiler.syntax.cst")
+local heapfacts = require("nupp.compiler.heapfacts")
 local metatable = require("nupp.internal.metatable")
 local outlineMod = require("nupp.compiler.check.outline")
 local stable = require("nupp.compiler.stable")
@@ -83,7 +84,10 @@ export type Record = {
 
     --- The answers about effect flags it asked for, by callee and flag.
     asked: {[string]: boolean},
-    effects: {string}
+    effects: {string},
+
+    --- What says where it reaches the collected heap, whatever its callees do now.
+    heap: {heapfacts.Kept}
 }
 
 --- What a run is given to restore from, and where it leaves its records.
@@ -211,13 +215,6 @@ local function plain(value: any): (any, boolean)
     local copied = copy(value)
 
     return ok and copied or nil, ok
-end
-
-local function moveHeap(summary: any, lines: integer): nil
-    local reach = summary and summary.heap and summary.heap.reach
-    if reach and reach.line then
-        reach.line = reach.line + lines
-    end
 end
 
 --- Installs the per-function check on a run, or answers nil when the run has nowhere
@@ -366,7 +363,8 @@ export function install(c: state.Checker, store: Store): Ops
             joined = {},
             facts = {},
             asked = {},
-            effects = effectNames
+            effects = effectNames,
+            heap = {}
         }
 
         return checked
@@ -496,7 +494,7 @@ export function install(c: state.Checker, store: Store): Ops
                     for _, field in ipairs(FIELDS) do
                         info.body[field] = plain(record.fields[field])
                     end
-                    moveHeap(info.body.effectSummary, (cst.firstToken(unit.stat) as any).line)
+                    info.restoredLine = (cst.firstToken(unit.stat) as any).line
                     info.restored = record
                     info.restoredSummary = info.body.effectSummary
                     for _, name in ipairs(record.replaces) do
@@ -578,18 +576,19 @@ export function install(c: state.Checker, store: Store): Ops
 
     -- All a callee's callers learn of it but the flags that join: their own paths,
     -- stores and escapes are worked out from it.
-    local function restOf(info: any): string
+    local function restOf(info: any, imported: boolean?): string
         local rest: {[string]: any} = {}
         for key, value in pairs(info.summary or {}) do
             if not analysis.JOINS[key] then
                 rest[key] = value
             end
         end
-        -- Where a function reaches the heap is a place in it. A caller repeats why.
+        -- Where a function reaches the heap is a place in it. Why is worked out again
+        -- for every caller in the file, and repeated by a caller in another.
         local heap = rest.heap
         if heap then
             local reach = heap.reach
-            rest.heap = {grows = heap.grows, reason = reach and reach.reason, rank = reach and reach.rank}
+            rest.heap = {grows = heap.grows, reason = imported and reach and reach.reason or nil}
         end
         local copy, ok = plain({rest, info.relations or false, info.paramNames or {}})
 
@@ -698,7 +697,7 @@ export function install(c: state.Checker, store: Store): Ops
             told["="] = table.concat(mine, " ")
             for key in pairs(imports) do
                 local known = ops.callee(key)
-                told[key] = known and restOf(known) or "absent"
+                told[key] = known and restOf(known, true) or "absent"
             end
 
             return told
@@ -764,7 +763,7 @@ export function install(c: state.Checker, store: Store): Ops
                 for member in pairs(store.moved) do
                     holds = holds and member ~= "*" and not unit.spelled[member]
                 end
-                if not holds then
+                if not holds or infoOf[unit.name] == nil or infoOf[unit.name].heapUnknown then
                     stale[unit.name] = true
                 end
                 records[unit.name] = record
@@ -779,7 +778,19 @@ export function install(c: state.Checker, store: Store): Ops
                         ok = ok and fits
                         found.fields[field] = copy
                     end
-                    moveHeap(found.fields.effectSummary, -((cst.firstToken(unit.stat) as any).line as integer))
+                    local summary = found.fields.effectSummary
+                    if summary then
+                        summary.heap = nil
+                    end
+                    found.heap = heapfacts.keep(
+                        info,
+                        function(callee: any): string?
+                            local key = infoKeys[callee] as string
+
+                            return key:sub(1, #unit.name + 1) ~= unit.name .. "/" and key or nil
+                        end,
+                        (cst.firstToken(unit.stat) as any).line as integer
+                    )
                     found.told = told
                     found.replaces = replaces[unit] or {}
                     found.facts = factsOf(unit, importsOf[unit] or {})
@@ -818,6 +829,9 @@ export function install(c: state.Checker, store: Store): Ops
                         stale[name] = true
                     end
                 end
+            elseif diagnostic.code == "NUPP2712" then
+                -- Its record was made when it stayed off the collected heap.
+                stale[unit.name] = true
             end
             -- What is left was said of the empty body a restored function was given.
         end

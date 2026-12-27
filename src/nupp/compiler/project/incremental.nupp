@@ -545,35 +545,12 @@ export function new(rootDir: string, opts: table?): Inc
     local contentDigest = env.compilerServices and env.compilerServices.hash and env.compilerServices.hash.digest
         or hash.digest
 
-    local function entrySurface(entry)
-        return {
-            name = entry.name,
-            path = entry.path,
-            moduleName = entry.moduleName,
-            visibility = entry.visibility,
-            kind = entry.kind,
-            signature = entry.signature,
-            isAnnotation = entry.isAnnotation,
-            deprecated = entry.deprecated,
-            offset = entry.definition and entry.definition.token and entry.definition.token.offset or nil,
-        }
-    end
-
-    local function entryListSurface(entries)
-        local out = {}
-        for _, entry in ipairs(entries or {}) do
-            out[#out + 1] = entrySurface(entry)
-        end
-
-        return out
-    end
-
     local function sameStable(a, b)
         return stable(a) == stable(b)
     end
 
     local function sameEntryLists(a, b)
-        return sameStable(entryListSurface(a), entryListSurface(b))
+        return sameStable(dependencies.entries(a, true), dependencies.entries(b, true))
     end
 
     q:define(
@@ -1795,7 +1772,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- Dependency fingerprints
     ---------------------------------------------------------------------
 
-    local function projectFingerprint(name, key)
+    local function projectFingerprint(name, key, unplaced)
         local value = q:get(name, key)
         if name == "projectEntries" or name == "projectPathEntries" or name == "projectAnnotations" then
             -- Staging a carried module also opens it, which puts its declarations in
@@ -1811,7 +1788,7 @@ export function new(rootDir: string, opts: table?): Inc
                     kept[#kept + 1] = entry
                 end
             end
-            value = entryListSurface(kept)
+            value = dependencies.entries(kept, not unplaced)
         elseif name == "projectModulePath"
             and type(value) == "string"
             and envMod.isStagedBundledSource(env, key, value)
@@ -1942,7 +1919,9 @@ export function new(rootDir: string, opts: table?): Inc
             q,
             contentDigest,
             function(name: string, key: any): string?
-                return recorded.fingerprint(name, key, contentDigest)
+                -- What a body found does not say where a declaration is.
+                return views.PROJECT_QUERY[name] and projectFingerprint(name, key, true)
+                or recorded.fingerprint(name, key, contentDigest)
             end,
             function(name: string): boolean
                 local target, held = checkOf(name)

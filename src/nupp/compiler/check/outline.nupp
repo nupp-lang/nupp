@@ -75,6 +75,18 @@ export type Outline = {
     pending: {[Unit]: function(): nil}
 }
 
+-- The comments a statement is documented by, of those above it.
+local function documented(above: string): string
+    local kept: {string} = {}
+    for line in above:gmatch("[^\n]+") do
+        if line:find("^%s*%-%-%-") then
+            kept[#kept + 1] = line .. "\n"
+        end
+    end
+
+    return table.concat(kept)
+end
+
 -- One top-level statement.
 local type Item = {
     index: integer,
@@ -219,7 +231,8 @@ export function of(
     local counts: {[string]: integer} = {}
     local at: integer = 1
     -- A statement's text starts where the last one stopped, so the comments that
-    -- document it are its own.
+    -- document it are its own. Those above a function that only remark on it are not
+    -- what its check reads.
     local from: integer = 0
     for index, stat in ipairs(stats) do
         local first, last = cst.firstToken(stat), cst.lastToken(stat)
@@ -232,7 +245,7 @@ export function of(
         local item: Item = {
             index = index as integer,
             shown = "",
-            text = text:sub(from + 1, to),
+            text = documented(text:sub(from + 1, first.offset)) .. text:sub(first.offset + 1, to),
             declares = {},
             shownNames = {},
             spelled = {},
@@ -315,7 +328,7 @@ export function of(
                         digest = nil,
                     }
                     item.unit = unit
-                    item.shown = text:sub(from + 1, bodyFrom)
+                    item.shown = documented(text:sub(from + 1, first.offset)) .. text:sub(first.offset + 1, bodyFrom)
                     outline.units[#outline.units + 1] = unit
                     outline.byBody[body] = unit
                 end

@@ -117,6 +117,7 @@ local function edited(path: string, old: string, new: string): (any, any)
 
     files[path] = replaced(files[path], old, new)
     inc.changeDocument(path, files[path])
+    inc.bodies.counts[MAIN] = nil
     local again = inc.checkFile(MAIN)
     local fresh = session(files, false).checkFile(MAIN)
     testAssert.eq(said(again), said(fresh), "diagnostics after the edit")
@@ -144,7 +145,7 @@ function M.aFactRerunsOnlyItsReaders(): nil
 end
 
 function M.aSignatureEditWalksItsCallers(): nil
-    local counts, result = edited(MAIN, "helper(value: integer)", "helper(value: string)")
+    local counts, result = edited(MAIN, "helper(value: number)", "helper(value: string)")
     testAssert.eq(counts.body, 3, "the edited function and its two callers")
     testAssert.eq(counts.signature, 1, "signatures changed")
     assert(said(result) ~= "", "the callers now pass the wrong type")
@@ -161,8 +162,7 @@ end
 
 function M.anotherModulesBodyEditChangesNothing(): nil
     local counts = edited(SHAPES, "box.width * box.height", "box.height * box.width")
-    testAssert.eq(counts.signature, 0, "signatures changed")
-    testAssert.eq(counts.facts, 0, "facts changed")
+    testAssert.eq(counts, nil, "the module was checked again")
 end
 
 -- A function that only moved keeps its check, and what it says is at its new place.

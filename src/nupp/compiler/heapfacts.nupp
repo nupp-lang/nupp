@@ -87,7 +87,13 @@ const FREE: {
 
 -- A call, or a cleanup that leaving a node runs.
 local type Site = {
+    --- The call, or nil for one an earlier check read.
     node: any,
+    line: integer,
+    column: integer,
+
+    --- What the call is written as.
+    name: string,
     cleanup: boolean,
 
     --- The function it runs, or nil when that is not visible.
@@ -105,12 +111,40 @@ local record Body
     -- The calls that can reach the heap in it, in source order.
     calls: {Site}
 
-    -- Those of them whose callee's own fact decides, once `causes` has read them.
+    -- Those of them whose callee's own fact decides, once the causes are read.
     open: {Site}
 
     -- The locals whose storage it grows, to hold against their placement.
     grown: {[any]: Reach}
+
+    -- The way there that no call to a function of this module leads to.
+    cause: Reach?
+
+    -- Whether placement was asked, and the way there it found.
+    asked: boolean
+    placed: Reach?
+
+    -- Whether an earlier check read it (`Kept`).
+    kept: boolean
 end
+
+--- What a later check needs of a body to say its fact again without reading it.
+export type Kept = {
+    grows: integer,
+    cause: Reach?,
+    asked: boolean,
+    placed: Reach?,
+
+    --- The calls whose callee's own fact decides. `callee` is a function's name in the
+    --- records, or the place in the same list of one written inside this function.
+    open: {{
+        line: integer,
+        column: integer,
+        name: string,
+        cleanup: boolean,
+        callee: string | integer
+    }}
+}
 
 -- A type without the ownership and constness written around it.
 local function plain(t: any): any
@@ -339,21 +373,131 @@ end
 
 -- The way to the heap through a callee that reaches it.
 local function through(site: Site, reach: Reach): Reach
-    local found = reachAt(
-        site.node,
-        site.cleanup and "it closes a value whose cleanup may allocate"
-        or "it calls " .. nameOf(site.node) .. ", where " .. reach.reason
-    )
-    found.rank = reach.rank + 1
+    return {
+        line = site.line,
+        column = site.column,
+        reason = site.cleanup and "it closes a value whose cleanup may allocate"
+        or "it calls " .. site.name .. ", where " .. reach.reason,
+        rank = reach.rank + 1
+    }
+end
 
-    return found
+local function moved(reach: Reach?, lines: integer): Reach?
+    return reach and {line = reach.line + lines, column = reach.column, reason = reach.reason, rank = reach.rank}
+end
+
+--- What to keep of a function `run` has answered for, with the functions written inside
+--- it that it calls, itself first.
+---
+--- @param info the function
+--- @param named what the records call another function, or nil for one inside this one
+--- @param line where the function starts, which the lines kept are counted from
+export function keep(info: any, named: function(info: any): string?, line: integer): {Kept}
+    local list: {Kept} = {}
+    local places: {[any]: integer} = {}
+
+    local function visit(each: any): integer
+        local known = places[each]
+        if known ~= nil then
+            return known
+        end
+        local body = each.heapBody as Body
+        local kept: Kept = {
+            grows = body.fact.grows,
+            cause = moved(body.cause, -line),
+            asked = body.asked,
+            placed = moved(body.placed, -line),
+            open = {}
+        }
+        list[#list + 1] = kept
+        local place = #list
+        places[each] = place
+        for _, site in ipairs(body.open) do
+            kept.open[
+                #kept.open + 1
+            ] = {
+                line = site.line - line,
+                column = site.column,
+                name = site.name,
+                cleanup = site.cleanup,
+                callee = named(site.callee) or visit(site.callee)
+            }
+        end
+
+        return place
+    end
+
+    visit(info)
+
+    return list
+end
+
+local function bodyOf(info: any, positions: {[any]: integer}, kept: boolean): Body
+    return Body(
+        info = info,
+        fact = {reach = nil, grows = 0},
+        positions = positions,
+        calls = {},
+        open = {},
+        grown = {},
+        cause = nil,
+        asked = false,
+        placed = nil,
+        kept = kept
+    )
+end
+
+-- The bodies `keep` left of a function, for the callers it has now.
+local function again(info: any, named: function(key: string): any): {Body}
+    local kept = info.restored.heap as {Kept}
+    local line = info.restoredLine as integer
+    local bodies: {Body} = {}
+    local callees: {any} = {}
+    for index, each in ipairs(kept) do
+        local body = bodyOf(info, {}, true)
+        body.cause, body.asked, body.placed = moved(each.cause, line), each.asked, moved(each.placed, line)
+        body.fact = {reach = body.cause, grows = each.grows}
+        bodies[index] = body
+        callees[index] = index == 1 and info or {summary = {heap = body.fact}, heapBody = body}
+    end
+    for index, each in ipairs(kept) do
+        local open = (bodies[index] as Body).open
+        for _, site in ipairs(each.open) do
+            local called = site.callee
+            open[
+                #open + 1
+            ] = {
+                node = nil,
+                line = site.line + line,
+                column = site.column,
+                name = site.name,
+                cleanup = site.cleanup,
+                callee = type(called) == "string" and named(called as string) or callees[called as integer]
+            }
+        end
+    end
+
+    return bodies
+end
+
+local function siteAt(node: any, cleanup: boolean, callee: any): Site
+    local token = firstToken(node)
+
+    return {
+        node = node,
+        line = token and token.line or 0,
+        column = token and token.col or 0,
+        name = cleanup and "" or nameOf(node),
+        cleanup = cleanup,
+        callee = callee
+    }
 end
 
 -- Joins the cleanups that leaving `node` runs.
 local function cleanups(body: Body, node: any, terminal: function(any): any): nil
     for _, owner in ipairs(node.automaticOwners or {}) do
         for _, cleanup in ipairs(owner.cleanups or {}) do
-            body.calls[#body.calls + 1] = {node = node, cleanup = true, callee = terminal(cleanup)}
+            body.calls[#body.calls + 1] = siteAt(node, true, terminal(cleanup))
         end
     end
 end
@@ -369,14 +513,7 @@ local function read(
     for binding, position in pairs(info.params or {}) do
         positions[binding] = position
     end
-    local body = Body(
-        info = info,
-        fact = {reach = nil, grows = 0},
-        positions = positions,
-        calls = {},
-        open = {},
-        grown = {}
-    )
+    local body = bodyOf(info, positions, false)
 
     local function walk(node: any): nil
         if node == nil or cst.isToken(node) or body.fact.reach ~= nil then
@@ -392,7 +529,7 @@ local function read(
         end
         cleanups(body, node, terminal)
         if CALLS[node.kind] then
-            body.calls[#body.calls + 1] = {node = node, cleanup = false, callee = calleeOf(node)}
+            body.calls[#body.calls + 1] = siteAt(node, false, calleeOf(node))
         elseif node.kind == "assignStmt" then
             for _, target in ipairs(node.targets or {}) do
                 if grows(target) then
@@ -436,13 +573,15 @@ end
 --- @param contentsOf the syntax a body runs
 --- @param queries what placement asks of the analysis
 --- @param root the module's tree
+--- @param named the function a record's name is for
 export function run(
     functions: {any},
     byDefinition: {[any]: any},
     known: function(any, {[any]: any}): any,
     contentsOf: function(any): any,
     queries: placement.Queries,
-    root: any
+    root: any,
+    named: function(key: string): any
 ): nil
     local function calleeOf(call: any): any
         if storeeffects.dispatches(call) then
@@ -462,9 +601,19 @@ export function run(
     local own: {[any]: boolean} = {}
     for _, info in ipairs(functions) do
         own[info] = true
-        if info.body and not info.restored then
-            local body = read(info, contentsOf(info.body), calleeOf, terminal)
-            bodies[#bodies + 1] = body
+        if info.body then
+            local body: Body
+            if info.restored then
+                local kept = again(info, named)
+                for _, each in ipairs(kept) do
+                    bodies[#bodies + 1] = each
+                end
+                body = assert(kept[1])
+            else
+                body = read(info, contentsOf(info.body), calleeOf, terminal)
+                bodies[#bodies + 1] = body
+            end
+            info.heapBody = body
             -- The callers here read the one, and an interface carries the other.
             info.summary.heap = body.fact
             info.body.effectSummary.heap = body.fact
@@ -499,6 +648,7 @@ export function run(
                 body.open[#body.open + 1] = site
             end
         end
+        body.cause = body.fact.reach
     end
 
     -- Gives each body with no answer the call nearest to a cause, the nearest first.
@@ -514,7 +664,8 @@ export function run(
                     local nearest: Reach? = nil
                     local from: Site? = nil
                     for _, site in ipairs(body.open) do
-                        local fact = site.callee.summary.heap as Fact?
+                        local callee = site.callee
+                        local fact = callee and callee.summary.heap as Fact?
                         local reach = fact and fact.reach
                         if reach ~= nil
                             and (placed or reach.rank < PLACED)
@@ -545,12 +696,16 @@ export function run(
     local asked: {[any]: Body} = {}
     for _, body in ipairs(bodies) do
         if body.fact.reach == nil then
-            asked[body.info.node] = body
-            unanswered[#unanswered + 1] = body.info.node
+            if body.kept then
+                -- One placement was not asked about has to be read for it to be.
+                body.info.heapUnknown = body.info.heapUnknown or not body.asked
+                body.fact.reach = body.placed
+            else
+                body.asked = true
+                asked[body.info.node] = body
+                unanswered[#unanswered + 1] = body.info.node
+            end
         end
-    end
-    if #unanswered == 0 then
-        return
     end
     local placed: {[any]: boolean} = {}
     placement.each(queries, root, unanswered, |site, proof| -> do
@@ -571,7 +726,7 @@ export function run(
             body.fact.reach = reach
         end
     end)
-    for _, body in ipairs(bodies) do
+    for _, body in pairs(asked) do
         if body.fact.reach == nil then
             for definition, reach in pairs(body.grown) do
                 local first = body.fact.reach
@@ -587,6 +742,7 @@ export function run(
                 end
             end
         end
+        body.placed = body.fact.reach
     end
     -- A function that reached the heap here answers for its callers.
     settle(true)
