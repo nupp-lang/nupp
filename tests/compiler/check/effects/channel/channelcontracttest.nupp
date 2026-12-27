@@ -195,6 +195,7 @@ local child = owner:work(receiving, function(takes incoming: Receiver<integer>):
     return kind == "value" and value or 0
 end)
 print(child:await())
+return nil
 ]]
     )
 end

@@ -5207,7 +5207,7 @@ function M.aCalledTakingClosureCleansItsCapture(): nil
         {
             "",
             "local resource = openClosureResource(7)",
-            "local callback = function(): integer takes (resource)",
+            "local function callback(): integer takes (resource)",
             "   return resource.value",
             "end",
             "local answer = callback()",
@@ -5232,7 +5232,7 @@ function M.aTakingClosureOverAnOwnedParameterGenerates(): nil
         {
             "",
             "local function use(takes resource: affine(ClosureResource, closeClosureResource)): integer",
-            "   local callback = function(): integer takes (resource)",
+            "   local function callback(): integer takes (resource)",
             "      return resource.value",
             "   end",
             "   return callback()",
@@ -5256,7 +5256,7 @@ function M.anUncalledTakingClosureCleansItsCapture(): nil
             "",
             "do",
             "   local resource = openClosureResource(7)",
-            "   local callback = function(): integer takes (resource)",
+            "   local function callback(): integer takes (resource)",
             "      return resource.value",
             "   end",
             "end",
@@ -5447,7 +5447,7 @@ function M.aRepeatableParameterCannotReceiveATakingClosure(): nil
     )
     local taking = {
         "local resource = openClosureResource(7)",
-        "local callback = function(): nil takes (resource)",
+        "local function callback(): nil takes (resource)",
         "   own.drop(resource)",
         "end",
     }
@@ -5504,7 +5504,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
             "",
             "local function body(): nil",
             "   local resource = openClosureResource(7)",
-            "   local finish = function(): nil takes (resource)",
+            "   local function finish(): nil takes (resource)",
             "      own.drop(resource)",
             "   end",
         },

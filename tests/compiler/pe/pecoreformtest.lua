@@ -371,7 +371,7 @@ function M.unsupportedSyntaxIsRefusedByName()
     local core, parsed = desugared(
         "local function f(x: integer): integer\n    if x < 1 then goto middle end\n"
         .. "    if x < 2 then goto middle end\n    ::again::\n    x = x + 1\n    ::middle::\n"
-        .. "    local function g(): integer return x end\n"
+        .. "    local g: function(): integer = function(): integer return x end\n"
         .. "    if g() < 4 then goto again end\n    return x\nend\nreturn f\n",
         "pegoto.nupp",
         refused

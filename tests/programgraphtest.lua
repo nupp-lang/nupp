@@ -1814,14 +1814,11 @@ return matches
 end
 
 function M.importedMethodSignaturesResolveToTheirCheckedBodies()
-    local dependency = checked(
-        [[
+    local dependency = checked([[
 export record Box
     function value(self): integer return 42 end
 end
-]],
-        "methodsource"
-    )
+]], "methodsource")
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     env.loaded.methodsource = {type = dependency.type, exports = dependency.parsed.moduleExports}
     local consumer = checked(
@@ -1883,30 +1880,20 @@ export const value: table = {Reader = Reader}
     local inputs = {base, dependency}
     if withOs then
         local standardos = checked(
-            'export function stat(path: string): string return "file" end\nexport const value: table = {stat = stat}',
+            'export const stat: function(string): string = function(path: string): string return "file" end\nexport const value: table = {stat = stat}',
             'nupp.runtime.standardos'
         )
         declared[standardos.name] = true
         env.loaded[standardos.name] = {type = standardos.type, exports = standardos.parsed.moduleExports}
-        inputs[
-            #inputs + 1
-        ] = checked('export const functions = {os = {}}', 'nupp.runtime.luaos')
+        inputs[#inputs + 1] = checked('export const functions = {os = {}}', 'nupp.runtime.luaos')
         inputs[#inputs + 1] = standardos
     end
     if withSharedBase then
-        inputs[
-            #inputs + 1
-        ] = checked('export const functions = {}', 'nupp.runtime.libraryvalues')
+        inputs[#inputs + 1] = checked('export const functions = {}', 'nupp.runtime.libraryvalues')
         for _, name in ipairs({"math", "table"}) do
             local member = name == "math" and "Random" or "Array"
             local extension = checked(
-                'export const '
-                .. member
-                .. ' = {}\nexport const value: table = {'
-                .. member
-                .. ' = '
-                .. member
-                .. '}',
+                'export const ' .. member .. ' = {}\nexport const value: table = {' .. member .. ' = ' .. member .. '}',
                 'nupp.runtime.standard' .. name
             )
             declared[extension.name] = true
@@ -1998,10 +1985,7 @@ end
 function M.checkedBuiltinAliasesRetainTheirSourceAndMappedTarget()
     local name = "nupp.runtime.luacoroutine"
     local extension = checked("export const value: table = {}", name)
-    local base = checked(
-        "export const functions = {coroutine = {}}",
-        "nupp.runtime.libraryvalues"
-    )
+    local base = checked("export const functions = {coroutine = {}}", "nupp.runtime.libraryvalues")
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local original = "nupp.runtime.standardcoroutine"
     env.ensureProjectIndex(env).declaredModules[original] = true
@@ -2316,10 +2300,7 @@ return Child()
 end
 
 local function stringmetagraph(source)
-    local base = checked(
-        "export const functions: {[string]: any} = {}",
-        graph.libraryModule("string")
-    )
+    local base = checked("export const functions: {[string]: any} = {}", graph.libraryModule("string"))
     local entry = checked(source, "nupp.core.stringmetainit")
     local p = program.describe({base, entry}, entry.name)
     local owner = p.owners[p.modules[2].chunk + 1]
@@ -2474,7 +2455,7 @@ end
 
 function M.checkedBuiltinRequireDoesNotAuthorizeShadowedAliasedOrUnprojectedLoaders()
     for _, source in ipairs({
-        'local function require(name: string): table return {} end\nreturn require("io")',
+        'local require: function(string): table = function(name: string): table return {} end\nreturn require("io")',
         'local loader = require\nreturn loader("io")',
         'return _G.require("io")',
     }) do
@@ -2494,7 +2475,9 @@ function M.checkedBuiltinRequireDoesNotAuthorizeShadowedAliasedOrUnprojectedLoad
 
         walk(input.parsed.root)
     end
-    local input = checked('local function require(name: string): table return {} end\nreturn require("io")')
+    local input = checked(
+        'local require: function(string): table = function(name: string): table return {} end\nreturn require("io")'
+    )
     local call = input.parsed.root.blocks[1].stats[2].exprs[1]
     call.standardRoot, call.namespacePath = 'io', 'io'
     call.runtimeLoader, call.requiredModule = 'require', 'io'

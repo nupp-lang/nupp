@@ -511,8 +511,12 @@ local FOREIGN = {
     {"a while", "local n = 0 while n < 2 do n = n + 1 add(abs(-n)) end", "1 2"},
     {"a repeat", "local n = 0 repeat n = n + 1 for i = 1, 2 do add(abs(-n * 10 - i)) end until n == 2", "11 12 21 22"},
     {"a generic for", "for _, v in ipairs({-4, -5}) do for i = 1, 1 do add(abs(v as int32)) end end", "4 5"},
-    {"a closure", "for i = 1, 2 do local f = function(): any return abs(-i) end add(f()) end", "1 2"},
-    {"a loop in a closure", "local f = function(): nil for i = 1, 2 do add(abs(-i)) end end f()", "1 2"},
+    {"a closure", "for i = 1, 2 do local f: function(): any = function(): any return abs(-i) end add(f()) end", "1 2"},
+    {
+        "a loop in a closure",
+        "local f: function(): nil = function(): nil for i = 1, 2 do add(abs(-i)) end end f()",
+        "1 2"
+    },
     {"a loop in a function", "local function f(): nil for i = 1, 2 do add(abs(-i)) end end f()", "1 2"},
     {"two functions", "for i = 1, 2 do add(abs(-i)) add(toupper(96 + i)) end", "1 65 2 66"},
     {"a loop that leaves the module", "if abs(-1) == 1 then for i = 1, 2 do add(abs(-i)) end end", "1 2"}
@@ -621,8 +625,12 @@ function M.aTopLevelDeclarationChangesTheWatchedChunk()
     test.eq(top("local c = 1\nc = 2\n" .. before), assigned, "an assigned local was renamed")
 
     -- A function an unread local holds is that function's change alone.
-    local holds = top("local f = function(): integer return 1 end\n" .. before)
-    test.eq(top("local f = function(): integer return 5 end\n" .. before), holds, "a held function's body changed")
+    local holds = top("local f: function(): integer = function(): integer return 1 end\n" .. before)
+    test.eq(
+        top("local f: function(): integer = function(): integer return 5 end\n" .. before),
+        holds,
+        "a held function's body changed"
+    )
 end
 
 -- A reload publishes a body only when its implementation changed, so that holds all the

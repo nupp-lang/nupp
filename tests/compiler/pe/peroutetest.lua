@@ -223,7 +223,7 @@ function M.anUnsupportedConstructIsACompileErrorAtItsPlace()
         "cannot compile function `f`: unsupported `...` outside a variadic function at peroutevararg.nupp:2:5"
     )
     test.eq(
-        refused("local held = function(): any\n    return ...\nend\nreturn held", "peroutenameless"),
+        refused("local held: function(): any = function(): any\n    return ...\nend\nreturn held", "peroutenameless"),
         "cannot compile a function: unsupported `...` outside a variadic function at peroutenameless.nupp:2:5"
     )
 end

@@ -33,7 +33,7 @@ local ops = {
     end
 }
 
-local triple = function(a: integer): integer
+local triple: function(integer): integer = function(a: integer): integer
     return a * 3
 end
 
@@ -61,7 +61,7 @@ end
 local function shorten(): integer
     local total: integer = 0
     for _ = 1ULL, 2ULL do
-        local f = function(a: integer): integer
+        local f: function(integer): integer = function(a: integer): integer
             return a + 1
         end
         total = f(total)
