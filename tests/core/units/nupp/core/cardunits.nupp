@@ -167,7 +167,7 @@ export function collected(): uint64
             local count = heap.identityOf(h, headerAt(dead))
             collector.scopeClose(h, inner)
             collector.fullCycle(h)
-            local freed = cards.freed(h)
+            local freed = native.pointer(cards.freed(h)) as heap.Words*
             local seen: uint64 = 0ULL
             local i: uint64 = 0ULL
             while i < freed.count do
@@ -178,7 +178,7 @@ export function collected(): uint64
             end
             answer = answer | bit(seen == 1ULL, 1ULL)
             cards.forgetFreed(h, freed.count)
-            answer = answer | bit(cards.freed(h).count == 0ULL, 2ULL)
+            answer = answer | bit((native.pointer(cards.freed(h)) as heap.Words*).count == 0ULL, 2ULL)
             collector.scopeClose(h, mark)
             heap.wordsRelease(out)
             heap.destroy(h)
