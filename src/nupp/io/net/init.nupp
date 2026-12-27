@@ -25,7 +25,6 @@ A listener and a connection are owners. See
 [ownership.md](docs/learn/runtime/ownership/borrowing.md) for the contract they are handed
 out under.
 ]]
-module nupp.io.net
 
 local valueType: function(borrows value: any): string = type as any
 
@@ -351,9 +350,11 @@ local function writeAll(
     -- Built once. The wait does not vary with the piece being sent, and a
     -- closure built per iteration is what stops this loop compiling.
     local waitingBelow = highWater
-    const hasRoom = function(): boolean
+
+    const function hasRoom(): boolean
         return chosen:pending(handle) < waitingBelow
     end
+
     local length: integer
     if valueType(bytes) == "string" then
         length = #(bytes as string)

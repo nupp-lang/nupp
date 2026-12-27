@@ -16,6 +16,7 @@ local avoozl = dofile("scripts/authorchecks/avoozl.lua")
 local json = dofile("scripts/authorchecks/json.lua")
 local docexamples = dofile("scripts/authorchecks/docexamples.lua")
 local uses = dofile("scripts/authorchecks/uses.lua")
+local reservedwords = dofile("scripts/authorchecks/reservedwords.lua")
 
 local M = {}
 
@@ -152,17 +153,74 @@ end
 function M.assembledExportsMatchTheRetainedInventory(): nil
     local check = dofile("scripts/authorchecks/moduleexports.lua").check
     local inventory = "specs/design/direct-module-export-inventory.md"
-    local c = fixture({}, {[inventory] = "- `src/a.nupp` — retained, callable value.\n- `src/b.nupp` — remaining.\n"})
+    local c = fixture({}, {
+        [inventory] = "- `src/a.nupp` — retained, callable value.\n- `src/b.nupp` — remaining.\n",
+        ["src/a.nupp"] = "local value = {}\n\nreturn value\n",
+        ["src/b.nupp"] = "return {\n    size = 1,\n}\n",
+        ["src/prose.nupp"] = "--[[\nreturn values last\n]]\nexport const size = 1\n",
+    })
     c.commit = "abc"
-    local found = check(c, context({{"git grep", "abc:src/a.nupp\n"}}))
+    local found = check(c, context({{"git grep", "abc:src/a.nupp\nabc:src/prose.nupp\n"}}))
     test.eq(joined(found), "")
     found = check(c, context({{"git grep", "abc:src/b.nupp\n"}}))
     test.eq(#found.problems, 2)
     test(joined(found):find("still lists src/a.nupp", 1, true) ~= nil)
-    test(joined(found):find("src/b.nupp uses export =", 1, true) ~= nil)
+    test(joined(found):find("src/b.nupp returns its module value", 1, true) ~= nil)
     test.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
     test.eq(runner.result(check(fixture({}, {}), context())), "fail")
     test.eq(runner.result(check(fixture({}, {[inventory] = "# No exceptions"}), context())), "pass")
+end
+
+function M.aReservedWordIsRefusedAsANameOnly(): nil
+    local lexer = "src/nupp/compiler/syntax/lexer.nupp"
+    local listed = "export const RESERVED: {[string]: boolean} = {}\n"
+        .. "for word in (\"continue export interface struct switch\"):gmatch(\"%S+\") do\n"
+    local legal = {
+        "export interface Closeable",
+        "    close: function(self): nil",
+        "end",
+        "local struct Point",
+        "end",
+        "export = {[\"interface\"] = 1} -- interface = 2",
+        "local shown = \"interface = 3\" .. [[struct.x]]",
+        "for i in items do",
+        "    if i then continue end",
+        "end",
+        "local size = switch shown do else 1 end",
+    }
+
+    local function found(base: any, head: any): any
+        return reservedwords.check(
+            fixture({[lexer] = listed, ["src/a.nupp"] = base}, {
+                [lexer] = listed,
+                ["src/a.nupp"] = head
+            }),
+            context()
+        )
+    end
+
+    test.eq(joined(found(nil, table.concat(legal, "\n"))), "")
+    for _, line in ipairs({
+        "local interface = 1",
+        "print(value.interface)",
+        "f(interface)",
+        "local t = {interface = 1}",
+        "local t = {a = 1, export = 2}",
+        "type T = {struct: string}",
+        "for _, struct in ipairs(t) do end",
+        "x = switch + 1",
+    }) do
+        local problems = found(nil, "local a = 1\n" .. line .. "\n").problems
+        test.eq(#problems, 1, line)
+        test(problems[1]:find("src/a.nupp:2: ", 1, true) ~= nil, problems[1])
+    end
+
+    -- One the base already has is not this change's.
+    local before = "local interface = 1\n"
+    test.eq(joined(found(before, before .. "local b = 2\n")), "")
+
+    -- A lexer this can't read fails rather than passing everything.
+    test.eq(runner.result(reservedwords.check(fixture({}, {[lexer] = "none"}), context())), "fail")
 end
 
 function M.aChangedManifestIsWhatItsPackageGenerates(): nil
@@ -447,6 +505,8 @@ function M.anExportsNameIsTheWordAfterItsKind(): nil
     test.eq(change.exportName("export sealed interface Shape"), "Shape")
     test.eq(change.exportName("export const LIMIT = 4"), "LIMIT")
     test.eq(change.exportName("local function x()"), nil)
+    test.eq(change.exportName("export = require(\"a.b\")"), nil)
+    test.eq(change.exportName("export a.internal.b.{X}"), nil)
     test.eq(change.moduleName("src/os/path.nupp"), "os.path")
     test.eq(change.moduleName("src/serde/init.nupp"), "serde")
 end

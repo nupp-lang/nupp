@@ -61,6 +61,7 @@ Every lint has a name and a stable code.
 | `inline-module-path` | `NUPP2520` | style | warning |
 | `false-default` | `NUPP2521` | correctness | error |
 | `snapshot-field-override` | `NUPP2522` | style | warning |
+| `redundant-alias` | `NUPP2523` | style | off |
 
 The name is what you write in configuration and suppressions; the code is what
 survives renaming and what tooling keys on. Either is accepted everywhere.
@@ -413,8 +414,6 @@ unnameable part of the API in case the missing export was accidental.
 
 ::: code-group
 ```nupp [src/private-export-type.nupp]
-module geom.shapes
-
 local record Coordinate
     x: number
     y: number
@@ -570,10 +569,10 @@ help: open one growable arena per function and fixed arenas (arena.open) beside 
 
 ### `inline-module-path`
 
-A declared module, or a type it exports, can be named by its whole dotted path
+A module that exports, or a type it exports, can be named by its whole dotted path
 anywhere in a file. That is valid source, and it hides what the file depends on
 inside an expression, so the lint asks for an import at the top instead. This
-project also contains `src/app/files.nupp`, which declares `module app.files`.
+project also has a module `app.files`.
 
 ::: code-group
 ```nupp:fragment [src/inline-module-path.nupp]
@@ -606,7 +605,7 @@ end
 return load
 ```
 
-The imports follow the `module` declaration and any inner annotations; module
+The imports follow any inner annotations; module
 documentation stays above them. Repeated paths share one binding, and a
 top-level module binding the file already has is reused when it is initialized
 before every use, never assigned and never shadowed. A simple local type alias
@@ -630,6 +629,23 @@ be trusted to call the builtin.
 its answer depends on the file alone. To fail a check on this lint without
 moving the project's level, `nupp check --deny inline-module-path` reports it as
 an error for that run.
+
+### `redundant-alias`
+
+A local alias that only repeats the name it copies saves a few letters and hides
+where the value comes from, so a search for `gpu.install` misses its uses. The
+lint asks for the qualified name at each use. It is off by default.
+
+```nupp:fragment
+import app.gpu
+
+const install = gpu.install     -- reported
+const onReady = gpu.install     -- says what the function is for
+```
+
+The fix deletes the alias and writes `gpu.install` at each use. A name that
+says something else is never reported, and neither is an alias that is assigned
+again.
 
 ### `false-default`
 

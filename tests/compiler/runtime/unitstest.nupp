@@ -61,13 +61,13 @@ function M.aFunctionKeepsWorkingAfterTheRun(): nil
 end
 
 function M.aModuleGivesItsExports(): nil
-    local source = "module plugin\n\nexport function area(w: integer, h: integer): integer\n    return w * h\nend\n"
+    local source = "export function area(w: integer, h: integer): integer\n    return w * h\nend\n"
     local unit = assert(compiler.compile<{@readonly area: function(integer, integer): integer}>(source, "plugin"))
     testAssert.eq(unit:run({}).area(6, 7), 42)
 end
 
 function M.eachRunHasItsOwnState(): nil
-    local source = "module counter\n\nlocal count: integer = 0\n\nexport function bump(): integer\n    count += 1\n    return count\nend\n"
+    local source = "local count: integer = 0\n\nexport function bump(): integer\n    count += 1\n    return count\nend\n"
     local unit = assert(compiler.compile<{@readonly bump: function(): integer}>(source, "counter"))
     local first, second = unit:run({}), unit:run({})
     testAssert.eq(first.bump(), 1)
@@ -109,7 +109,7 @@ function M.aResultOfAnotherTypeIsRefusedInTheSource(): nil
 end
 
 function M.aModuleOfAnotherTypeIsRefused(): nil
-    local _, err = compiler.compile<{area: function(): integer}>("module plugin\n\nexport const size = 1\n", "plugin")
+    local _, err = compiler.compile<{area: function(): integer}>("export const size = 1\n", "plugin")
     testAssert.eq(assert(refused(err).diagnostics[1]).code, "NUPP6003")
 end
 

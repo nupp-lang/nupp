@@ -1,5 +1,3 @@
-module nupp.core.catalogiofiles
-
 -- Lua's io on the core, as reference Lua 5.5 answers it: io.open's modes,
 -- results and errors; reads in every format; writes; seek positions; lines;
 -- setvbuf, flush and close; and an io.open handle closed as its owner leaves

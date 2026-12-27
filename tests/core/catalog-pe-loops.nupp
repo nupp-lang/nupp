@@ -1,5 +1,3 @@
-module nupp.core.catalogpeloops
-
 -- Numeric and generic loops over values not known until run time, built by
 -- the partial evaluator (peloopstest): the tagged profile settles each
 -- loop's mode, direction and end tests, or how it iterates, and the

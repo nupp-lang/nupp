@@ -1,5 +1,3 @@
-module nupp.core.keptcatalog
-
 -- A guest program's catalog kept between builds, so an edit checks and
 -- describes only what it reaches (`nupp.compiler.vm.stubmodules`).
 --

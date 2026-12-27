@@ -13,7 +13,6 @@ Reading and digesting a whole compiler tree costs about five milliseconds
 and no need for one. A shortcut would only be able to make this cheaper by
 making it wrong.
 ]]
-module nupp.compiler.project.fingerprint
 
 local hash = require("nupp.compiler.hash")
 local fs = require("nupp.compiler.fs")

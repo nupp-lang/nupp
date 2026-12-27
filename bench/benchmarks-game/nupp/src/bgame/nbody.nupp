@@ -2,7 +2,6 @@
 n-body: integrate the orbits of the Jovian planets around the sun, reporting
 the system's energy before and after `n` steps.
 ]]
-module bgame.nbody
 
 local PI: number = 3.141592653589793
 local SOLAR_MASS: number = 4.0 * PI * PI

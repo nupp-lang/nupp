@@ -1,5 +1,3 @@
-module nupp.core.cataloggcend
-
 -- At the program's end every table marked for finalization is finalized,
 -- as Lua's lua_close does: the pending ones first, then every marked one,
 -- alive or not, newest first. While that runs, setmetatable marks no table.

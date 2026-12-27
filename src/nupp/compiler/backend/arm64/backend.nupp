@@ -1,5 +1,4 @@
 -- The arm64 backend's record.
-module nupp.compiler.backend.arm64.backend
 
 const {
     type Assembled,

@@ -16,7 +16,6 @@ the pool would only block the same thread for longer. Seeks and closes do
 not wait, nor do the calls on names (`remove`, `rename`, `temporary` and
 `removetree`), which are not operations. Callers see only completions.
 ]]
-module nupp.runtime.files
 
 const filecalls = require("nupp.runtime.filecalls")
 const filesystem = require("nupp.runtime.filesystem")

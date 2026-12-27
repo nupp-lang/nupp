@@ -12,7 +12,6 @@ own.drop(cell)
 
 See [ownership](docs/learn/runtime/ownership/index.md) for moves and cleanup.
 ]]
-module own
 
 export type Copyable = own.Copyable
 

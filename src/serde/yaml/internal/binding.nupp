@@ -8,7 +8,6 @@ float, a big integer, a decimal or a number token is wanted; a mapping is read
 where a map or a one-member union is; a key is read as a string where the
 binding's keys are strings; and a timestamp is read from its RFC 3339 string.
 ]]
-module serde.yaml.internal.binding
 
 const assert2 = require("assert")
 

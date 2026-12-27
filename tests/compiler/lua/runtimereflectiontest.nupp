@@ -3,11 +3,11 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 -- First-class record type witnesses and lazy runtime descriptors.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function checked(source: any, moduleName: any): any

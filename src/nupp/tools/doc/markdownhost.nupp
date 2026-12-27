@@ -1,5 +1,4 @@
 @!internal
-module nupp.tools.doc.markdownhost
 
 --[[
 The Markdown renderer `nupp doc` writes HTML with: the pinned C library the

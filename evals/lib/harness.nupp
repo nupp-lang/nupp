@@ -1,5 +1,3 @@
-module harness
-
 const assert2 = require("assert")
 
 -- Shared process, transcript, filesystem, and accounting support for agent
@@ -413,4 +411,4 @@ function harness.rounded(value: number, places: integer): number
     return rounded(value, places)
 end
 
-export = harness
+return harness

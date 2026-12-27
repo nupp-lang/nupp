@@ -8,7 +8,6 @@ publishes. A function it cannot stitch stays in the interpreter.
 
 Nothing here runs unless the process was started with NUPP_CORE_JIT=1.
 ]]
-module nupp.core.stitch.service
 
 const patch = require("nupp.core.stitch.patch")
 const perf = require("nupp.core.stitch.perf")

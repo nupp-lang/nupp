@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestforeign
-
 -- Checked guest C calls. Nupp keeps types, values and lifetime policy;
 -- upstream libffi lays out arguments/results and enters the foreign ABI.
 const native = require("nupp.runtime.vm.intrinsics")

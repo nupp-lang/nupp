@@ -106,8 +106,6 @@ frame)`, and ends in `native.dispatch` to the next instruction, so it needs no
 syntax the pinned seed lacks:
 
 ```nupp
-module nupp.runtime.typed.handlers.arith
-
 const declare = require("nupp.runtime.typed.declare")
 
 export const ADD = declare.family({

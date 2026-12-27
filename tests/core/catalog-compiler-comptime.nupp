@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilercomptime
-
 -- `nupp build` on the core of a program whose values come from comptime
 -- blocks: the checker evaluates them and quotes each result as source, which
 -- the lowering parses in its place. An integer and a float, each a bit.

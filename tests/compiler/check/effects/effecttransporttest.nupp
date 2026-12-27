@@ -8,12 +8,12 @@ local testAssert = require("assert")
 -- definition: interning collapses two same-signature exports into one type, and the
 -- module shape alone has already lost which of them yields.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local T: any = loader("nupp.compiler.types")
 local relations: any = loader("nupp.compiler.types.relations")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 -- One environment for the whole suite.
 --
@@ -523,7 +523,7 @@ local function withProject(depSource: any, run: any): any
     write(mainPath, table.concat({"local dep = require(\"dep\")", "local f = dep.waiter", "return f",}, "\n"))
     local inc = incremental.new(dir)
     local ok, err = pcall(run, inc, depPath, mainPath, write)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end
@@ -618,7 +618,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
         end
         assert(found, "the rechecked consumer observes the yielding method")
     end)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end

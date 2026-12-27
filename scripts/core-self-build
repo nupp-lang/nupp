@@ -150,7 +150,7 @@ seed_compiler() (
     export NUPP_COMPILER_ROOT="$view"
     awk '
         /^@!internal$/ { next }
-        /^module nupp[.]prelude$/ || /^export = Namespaces$/ || /^local types = Namespaces[.]types$/ { next }
+        /^return Namespaces$/ || /^local types = Namespaces[.]types$/ { next }
         /^local record Namespaces$/ { fields = 1; next }
         fields && /^end$/ { fields = 0; next }
         fields && /^    (nupp|own|types): / { sub(/^    /, "local "); count++ }
@@ -159,7 +159,7 @@ seed_compiler() (
     ' "$view/vm/prelude/namespaces.nupp" > "$view/src/nupp/compiler/decls/prelude.d.nupp"
 
     awk '
-        /^module nupp[.](globals|libraries)$/ || /^export = (Globals|Libraries)$/ || /^local __nuppCloseFile = FileCleanup[.]close$/ { next }
+        /^return (Globals|Libraries)$/ || /^local __nuppCloseFile = FileCleanup[.]close$/ { next }
         /^local interface [A-Z]/ { sub(/^local /, "") }
         /^local record FileCleanup$/ { cleanup = 1; next }
         cleanup && /^    close: / { sub(/^    close: /, "local __nuppCloseFile: "); bound = 1 }
@@ -178,9 +178,7 @@ seed_compiler() (
     if ! "$@" __core-vm-bindings >/dev/null 2>&1; then
         for name in $names; do
             file="$view/src/nupp/runtime/vm/$name"
-            test "$(head -n 1 "$file.nupp")" = "module nupp.runtime.vm.$name"
-            sed -e '1d' -e 's/^export = /return /' "$file.nupp" > "$file.d.nupp"
-            rm "$file.nupp"
+            mv "$file.nupp" "$file.d.nupp"
         done
     fi
     "$@" __core-c "$view/out"

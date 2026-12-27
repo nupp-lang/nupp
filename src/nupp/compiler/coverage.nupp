@@ -1,5 +1,3 @@
-module nupp.compiler.coverage
-
 --[[
 The coverage sites of a checked module, independent of any backend.
 
@@ -62,6 +60,8 @@ const STATEMENTS: {
     repeatStmt = true,
     doStmt = true,
     funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
     returnStmt = true,
     breakStmt = true,
     continueStmt = true,

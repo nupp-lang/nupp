@@ -1,5 +1,3 @@
-module nupp.core.publishunits
-
 -- A running program that installs compiled code, runs it and frees it, with
 -- the code's owner traced by the collector (nupp.runtime.core.compiledcode).
 -- pepublishtest.lua builds it as a runtime unit and lends it its input:

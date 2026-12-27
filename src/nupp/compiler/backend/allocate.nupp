@@ -1,5 +1,3 @@
-module nupp.compiler.backend.allocate
-
 local ir = require("nupp.compiler.backend.ir")
 
 export record Target

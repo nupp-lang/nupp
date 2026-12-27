@@ -48,9 +48,9 @@ Lua is 78% of the test code. By directory, `tests/compiler/` holds 97,843
 lines of Lua in 183 files (33,079 in `check/`, 26,434 in `pe/`, 15,723 in
 `project/`), `tests/tools/` 37,367, `tests/stdlib/` 26,544, `tests/core/`
 15,642, `tests/integration/` 10,156, `tests/helpers/` 4,645 and the 71
-top-level suites 34,174. The runner is Lua too: `tests/run.lua` (4,920
-lines), `tests/groups.lua` (899), `tests/cache.lua` (711) and
-`tests/deal.lua`.
+top-level suites 34,174. The runner is Lua too: `run.lua` (4,920
+lines), `groups.lua` (899), `cache.lua` (711) and `deal.lua` in
+`tests/`.
 
 - 140 Lua test files and 32 Nupp test files call `io.popen`,
   `os.execute` or a process spawn. Some test the CLI; the inventory finds
@@ -130,7 +130,7 @@ return conformance.suite()
 
 ### Time budgets
 
-Each suite has a time budget, kept in `tests/budgets.lua` beside the
+Each suite has a time budget, kept in `tests/budgets.nupp` beside the
 runner's configuration. A suite is measured by the time the runner
 records for it on the hosted Linux arm64 runner, loading included, since
 a shared process gives no per-suite CPU time:
@@ -167,7 +167,7 @@ waits on it.
 `testprocesslinttest` scans every suite for process starts: `io.popen`,
 `os.execute`, the process library, and the helpers under `tests/helpers/`
 that reach them. A suite may start one only if it is on the CLI
-allowlist in `tests/groups.lua`, each entry naming the boundary it
+allowlist in `tests/groups.nupp`, each entry naming the boundary it
 tests: argument parsing, exit codes, stdout and stderr, or signals. The
 lint reports each suite outside the allowlist with its count of starts
 and fails when more suites start one than the ceiling recorded beside
@@ -313,7 +313,7 @@ graph TD
     - `scripts/author-checks` fails a name a change exports from a module under `src/nupp/` that nothing outside the module names, a file or suite the change deletes that `scripts/` or `.github/` still names, and a test case the change deletes that the PR body names with neither its replacement nor a reason. A case deleted with a suite the triage record retires or merges needs no line.
     - `authorcheckstest` covers each row with a fixture that passes, one that fails and one whose problem is on the base, and each row stops within its 60 s bound.
 - [ ] `suite-reset-runner` Port the runner to Nupp (**PHASE**)
-  - [ ] `suite-reset-runner-port` Port the runner, scheduler, cache and helpers
+  - [x] `suite-reset-runner-port` Port the runner, scheduler, cache and helpers
     - Door: one-way: the runner's configuration moves from `tests/groups.lua` to a Nupp module that the CI classifier and `scripts/test-changed` read.
     - `tests/run.lua`, `tests/groups.lua`, `tests/cache.lua`, `tests/deal.lua` and `tests/helpers/*.lua` are replaced by Nupp modules, and every `nupp test` option, `--json` and `--schema` behave as before on the runner's own tests.
     - `scripts/worktree` seeds the new timing record, and `cichangeclassifiertest` and `testcachetest` pass against `.github/ci-coverage.json`.

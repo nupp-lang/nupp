@@ -24,7 +24,6 @@ misquoted on every run, or a check that crashed on every run, until somebody
 deleted the file by hand. The body is sealed with a digest of itself, and a
 body that does not match its seal is a miss like any other.
 ]]
-module nupp.compiler.project.store
 
 local nativeBuffer: any = rawget(_G, "__nupp_plain_codec")
 local loaded = nativeBuffer ~= nil
@@ -111,6 +110,26 @@ local function encodeForStore(path: string, value: any): string?
     writeFailure(path, text)
 
     return nil
+end
+
+--- Encodes one entry's value, or nil when the codec refuses it.
+---
+--- Opening a store decodes every entry in it. A store that holds many large entries,
+--- of which one command reads a few, keeps them packed and unpacks what it reads.
+export function pack(value: any): string?
+    local ok, text = pcall(buffer.encode, value)
+
+    return ok and text or nil
+end
+
+--- The value `pack` encoded, or nil when `text` is not one.
+export function unpack(text: any): any
+    if type(text) ~= "string" then
+        return nil
+    end
+    local ok, value = pcall(buffer.decode, text)
+
+    return ok and value or nil
 end
 
 --- Seals an encoded body, preserving the file's other compiler stamps.

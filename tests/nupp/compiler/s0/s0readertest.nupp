@@ -1,5 +1,4 @@
 -- The owned backend's textual IR reader (nupp.compiler.backend.reader).
-module nupp.compiler.s0.s0readertest
 
 local reader = require("nupp.compiler.backend.reader")
 local ir = require("nupp.compiler.backend.ir")

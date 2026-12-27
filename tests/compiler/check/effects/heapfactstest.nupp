@@ -4,9 +4,9 @@ local M = {}
 
 local loader: any = require
 local parser = loader("nupp.compiler.syntax.parser")
-local check = loader("helpers.fragment")
+local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")
-local HERE: string = loader("helpers.paths").tests
+local HERE: string = loader("tests.helpers.paths").tests
 
 local environment: any
 
@@ -283,7 +283,6 @@ function M.anInterfaceCarriesTheFact(): nil
     local library = checked(
         "heaplibrary",
         [[
-module heaplibrary
 export record Item
     n: integer
 end
@@ -306,7 +305,6 @@ end
     worker.openDocument(
         path,
         [[
-module heapconsumer
 local heaplibrary = require("heaplibrary")
 export function adds(n: integer): integer
     return heaplibrary.add(n, 1)

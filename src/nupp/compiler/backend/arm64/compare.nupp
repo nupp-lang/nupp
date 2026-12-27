@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.compare
-
 -- Comparisons, the selects and branches that read their flags, and the ends of
 -- blocks.
 

@@ -3,13 +3,13 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local test = require("assert")
 local identities: any = loader("nupp.compiler.apiidentity")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
-local program: any = loader("program")
+local checker: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local T: any = loader("nupp.compiler.types")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local M = {}
 
 local sharedEnv: any
@@ -299,7 +299,7 @@ return length("abc")
     test.eq(
         run(
             [[
-local assert = function(value: string?): string? return value end
+local function assert(value: string?): string? return value end
 local value: string? = nil
 return assert(value) == nil
 ]]
@@ -319,7 +319,7 @@ local function withProject(source: any, callback: any): any
     file:write(source)
     file:close()
     local ok, failure = pcall(callback, finalEnv(dir))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(failure, 0)
     end
@@ -328,7 +328,6 @@ end
 function M.mixesImportedRuntimeExportsAndCompilerMembers(): nil
     withProject(
         [[
-module types
 export const answer: integer = 17
 export type Debug = nupp.__Debug
 @comptime
@@ -365,7 +364,6 @@ end
 
 function M.mixesImportedOwnershipIntrinsicsAndRuntimeMembers(): nil
     withProject([[
-module own
 export type Closeable = own.Closeable
 export const answer: integer = 23
 ]], function(env)
@@ -419,7 +417,6 @@ end
 function M.sealsImportedCompilerNamespacesThroughPersistedHelpers(): nil
     withProject(
         [[
-module types
 const builders = require("types")
 @comptime local function list(Element: type): type
     return builders.array(Element)
@@ -474,7 +471,6 @@ function M.identifiesClosedHelpersIndependentlyOfImportedAliasNames(): nil
         withProject(
             (
                 [[
-module types
 const ALIAS = require("types")
 @comptime
 export function Items(Element: type): type
@@ -531,7 +527,7 @@ end
 end
 
 function M.closesTopLevelCompilerImportsForDirectLocalTypeCalls(): nil
-    withProject("module types\nexport const answer: integer = 17", function(env)
+    withProject("export const answer: integer = 17", function(env)
         local _, errors = compile(
             [[
 local builders = require("types")
@@ -554,7 +550,7 @@ return #names
 end
 
 function M.closesImportedNamespacesForHelpersCalledFromComptimeBlocks(): nil
-    withProject("module types\nexport const answer: integer = 17", function(env)
+    withProject("export const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
 local builders = require("types")
@@ -590,7 +586,7 @@ return #names
 end
 
 function M.aBlockCallsAHelperClosedOverItsNamespaces(): nil
-    withProject("module types\nexport const answer: integer = 17", function(env)
+    withProject("export const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
 local builders = require("types")
@@ -658,7 +654,7 @@ local function accepts(...: unpackof __NuppFindResults("(%a+)", false)): nil end
 accepts(1, 3, "one")
 ]]
     local formatted = loader("nupp.tools.fmt").new():format(table.concat(pieces, "\n"))
-    withProject("module types\nexport const answer: integer = 17", function(env)
+    withProject("export const answer: integer = 17", function(env)
         local _, errors = compile(formatted, env)
         test.eq(errors, "", errors)
         local shadow = formatted:gsub(
@@ -736,7 +732,6 @@ end
 function M.referencedRecipeRefusalsKeepTheirDiagnostic(): nil
     withProject(
         [[
-module types
 @comptime
 export function Refuse(info: types.derive.Info): types.derive.Result<any>
     return types.derive.error("fixture refusal", info.reference)
@@ -815,7 +810,6 @@ end
 
 function M.recognizesDeclaredRootsWithoutAnAmbientBinding(): nil
     withProject([[
-module types
 export const answer: integer = 17
 ]], function(env)
         env.globals.types = nil
@@ -831,7 +825,6 @@ return api.answer, answer
         test.eq(errors, "", errors)
     end)
     withProject([[
-module own
 export const answer: integer = 17
 ]], function(env)
         env.globals.own = nil
@@ -852,7 +845,6 @@ end
 
 function M.loggingKeepsLazyLoweringThroughCanonicalBindings(): nil
     withProject([[
-module debug.log
 export function info(format: string, value: integer?): nil end
 ]], function(env)
         local missingModules = {}
@@ -944,7 +936,6 @@ local function withComptimeFacade(callback: any): ...any
             "nupp/internal/typehelper.nupp"
         ] = [[
 @!internal
-module nupp.internal.typehelper
 @comptime
 export function Parameters(F: type): typepack return types.parameters(F) end
 @comptime
@@ -955,7 +946,6 @@ export function Answer(): integer return 37 end
         [
             "coroutine/workers/contracts.nupp"
         ] = [[
-module coroutine.workers.contracts
 const implementation = require("nupp.internal.typehelper")
 export const submitted = implementation.Parameters
 export const identity = implementation.Identity
@@ -964,14 +954,12 @@ export const answer = implementation.Answer
         [
             "coroutine/workers/forward.nupp"
         ] = [[
-module coroutine.workers.forward
 const facade = require("coroutine.workers.contracts")
 export const parameters = facade.submitted
 ]],
         [
             "ordinary.nupp"
         ] = [[
-module ordinary
 local implementation = {Identity = function(value: integer): integer return value + 1 end}
 export const identity: function(integer): integer = implementation.Identity
 ]],
@@ -997,7 +985,7 @@ export const identity: function(integer): integer = implementation.Identity
     for name, old in pairs(saved) do
         package.loaded[name], package.preload[name] = old.loaded, old.preload
     end
-    loader("helpers.scratchdir").remove(root)
+    loader("tests.helpers.scratchdir").remove(root)
     assert(ok, failure)
 end
 
@@ -1070,7 +1058,6 @@ function M.exportedComptimeAliasesKeepRuntimeRefusalsAndOrdinaryShadows(): nil
         end
         local _, localLeak = compile(
             [[
-module coroutine.workers.leak
 const api = require("coroutine.workers.contracts")
 export const identity = api.identity
 export function leak(): any return identity end
@@ -1111,7 +1098,6 @@ function M.canonicalWorkKeepsTheWorkerCallSurfaceAndRetiresFork(): nil
     test.eq(surfaces.work.sendableLast, true)
     local _, errors, parsed = compile(
         [[
-module acceptingwork
 export function submit(borrows scope: coroutine.Scope): (integer, string?, nil)
     local task = scope:work(7, function(value: integer): (integer, string?, nil)
         return value + 1, "tail", nil
@@ -1144,7 +1130,6 @@ end
     test.eq(found[1].compilerFeatureEffect, "runtime.workers")
     local _, escaping = compile(
         [[
-module acceptingescape
 export function escape(borrows scope: coroutine.Scope): coroutine.Task<function(): integer>
     return scope:work(function(): integer return 1 end)
 end
@@ -1153,7 +1138,6 @@ end
     assert(escaping:find("NUPP2608", 1, true), escaping)
     local _, capture = compile(
         [[
-module acceptingcapture
 export function refuse(borrows scope: coroutine.Scope, value: thread): nil
     scope:work(function(): thread return value end)
 end
@@ -1233,7 +1217,6 @@ end
 function M.routesASpawnOverloadByItsParameterWhateverTheCandidateOrder(): nil
     local _, errors, parsed = compile(
         [[
-module routedspawn
 export function start(borrows scope: coroutine.Scope): nil
     local function visit(lane: integer): nil end
     scope:spawn(7, visit)

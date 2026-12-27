@@ -1,5 +1,3 @@
-module nupp.compiler.vm.taggedsets
-
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")

@@ -1,5 +1,3 @@
-module nupp.serde.internal.document
-
 const assert2 = require("assert")
 
 local core = require("nupp.serde.internal.value")

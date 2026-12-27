@@ -13,7 +13,6 @@ making a second file or device buffer would be wrong. A covered value crosses
 as a stand-in: a table of the same type with none of its fields, which saves as
 the descriptor taken from the live value.
 ]] @!internal
-module nupp.runtime.provider.corecovered
 
 local codec = require("nupp.compiler.project.plaincodec")
 local metatable = require("nupp.internal.metatable")

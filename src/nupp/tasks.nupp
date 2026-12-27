@@ -58,7 +58,6 @@ then, in FIFO order, up to a bounded number of activations per host turn.
 Nesting divides that bound rather than multiplying it, because the token belongs
 to the turn.
 ]]
-module nupp.tasks
 
 const {type Task as Task2} = require("nupp.workers.contracts")
 const {type Status as Status2} = require("nupp.workers.contracts")
@@ -133,7 +132,7 @@ end
 ---
 --- @param value whatever was caught
 --- @return whether this is a cancellation
-function tasks.isCancelled(value: any): boolean
+function tasks.isCancelled<E>(borrows value: E): boolean
     return runtimeCancellation.is(value) == true
 end
 
@@ -1003,9 +1002,11 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                 if registered ~= nil then
                     removeWaker(owner, registered)
                 end
-                const waker = function(_: boolean): nil
+
+                const function waker(_: boolean): nil
                     wake()
                 end
+
                 registered = waker
                 owner.wakers[#owner.wakers + 1] = waker
                 const deadline = owner.deadline
@@ -2588,4 +2589,4 @@ end
 
 rawset(tasks, "__lifecycle", lifecycle)
 
-export = tasks
+return tasks

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.buffercalls
 
 local record BufferCalls
     create: function(bytes: string, capacity: integer): any
@@ -20,4 +19,4 @@ local record BufferCalls
     dropwrite: function(borrows state: any, token: integer): nil
     viewoffset: function(borrows prepared: uint8[?]): integer
 end
-export = BufferCalls
+return BufferCalls

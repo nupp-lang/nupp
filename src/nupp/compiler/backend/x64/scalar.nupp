@@ -1,5 +1,4 @@
 -- Scalar instruction forms used by the x86-64 selector.
-module nupp.compiler.backend.x64.scalar
 
 local ir = require("nupp.compiler.backend.ir")
 local x64 = require("nupp.compiler.backend.x64.encode")

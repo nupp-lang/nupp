@@ -1,5 +1,3 @@
-module nupp.snapshot
-
 --[[
 Saves and restores of value graphs, with the policies, resources and lifecycle
 a game's saves need.

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corechunk
-
 --[[
 Lua source to a binary chunk the native core installs into its running
 program: what Lua's `load` compiles text with there (nupp.runtime.luaload).
@@ -119,7 +117,7 @@ local function positional(node: any): nil
 end
 
 -- Gives `any` to the call arguments checking left untyped (those of a call
--- the checker reads itself, `ffi.cdef [[...]]`): a chunk passes them as values.
+-- the checker reads itself, `ffi.declare [[...]]`): a chunk passes them as values.
 local function untyped(node: any): nil
     for _, argument in ipairs(node.exprs or {}) do
         if argument.inferredType == nil then
@@ -688,6 +686,18 @@ export function describeModule(
     if tree == nil then
         return nil, wrappedProblem
     end
+    -- What was put in front of the file's first statement isn't one the file wrote,
+    -- so imports still stand first.
+    local closingAt = (openingAt as integer) + #opening
+    for _, stat in ipairs(tree.root.blocks[1] and tree.root.blocks[1].stats or {}) do
+        local token = cst.firstToken(stat)
+        if token == nil or token.offset >= closingAt then
+            break
+        end
+        if token.offset >= (openingAt as integer) then
+            stat.insertedOpening = true
+        end
+    end
     local factory = factorySource
         and locatedFactory(tree, factoryName as string, factorySource, (openingAt as integer) + openingBytes)
         or nil
@@ -704,7 +714,7 @@ export function describeModule(
     if pinLibraries ~= nil then
         pinLibraries(tree.root)
     end
-    -- A raw `ffi.cdef(...)` is read by the checker, which leaves its argument
+    -- A raw `ffi.declare(...)` is read by the checker, which leaves its argument
     -- untyped; the call still passes it as a value.
     eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)

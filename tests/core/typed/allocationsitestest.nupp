@@ -163,7 +163,7 @@ function M.aStringOrAClosureThatStaysIsCollected(): nil
     expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "gc", interned)
     expect(
         "closure",
-        "local function run(n: integer): integer local f = function(): integer return n end return f() end",
+        "local function run(n: integer): integer local function f(): integer return n end return f() end",
         "gc",
         closed
     )

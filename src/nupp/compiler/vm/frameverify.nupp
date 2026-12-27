@@ -1,5 +1,3 @@
-module nupp.compiler.vm.frameverify
-
 local function same(a: any, b: any): boolean
     for key, value in pairs(a) do
         if b[key] ~= value then

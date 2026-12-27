@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsteps
-
 -- A scalar record checkpointed before every instruction: the instruction
 -- budget stops before the charged operation, so a restored copy replays
 -- it once and repeats no side effect, and at the yield the checkpoint

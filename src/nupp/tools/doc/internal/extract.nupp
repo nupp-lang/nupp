@@ -5,7 +5,6 @@ Every question this asks is answered by the parse alone: what a declaration is
 called, what it is spelled like, which `---` run belongs to it. That is why
 documentation never invokes the checker.
 ]]
-module nupp.tools.doc.internal.extract
 
 local preludeContracts = require("nupp.compiler.preludecontracts")
 
@@ -16,6 +15,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
 local docblock = require("nupp.compiler.syntax.docblock")
+local outside = require("nupp.tools.doc.internal.outside")
 local stringsMod = require("nupp.tools.doc.strings")
 local filesMod = require("nupp.tools.doc.files")
 local surfaces = require("nupp.compiler.check.surfaces")
@@ -1950,12 +1950,26 @@ export function moduleName(path: string, root: string, includes: {string}?): str
     return best
 end
 
--- A long comment above the module declaration is its documentation. Without a
--- declared module, read the file header instead. Comments below a module belong
--- to its contents; an explicit `@module` docblock still overrides the header.
+-- A `--- @namespace a.b` line in the file's header names the public namespace its
+-- declarations are published under.
+local function headerNamespace(root: any): string?
+    local token = firstToken(root)
+    for index = 1, token and token.triviaCount or 0 do
+        if lexer.triviaKind(token, index) == "comment" then
+            local namespace = lexer.triviaText(token, index):match("^%-%-%-%s*@namespace%s+([%w_.]+)%s*$")
+            if namespace then
+                return namespace
+            end
+        end
+    end
+
+    return nil
+end
+
+-- A long comment that opens the file, after any `@!` directives, is the module's
+-- documentation. An explicit `@module` docblock still overrides it.
 local function headerDoc(root, tokens)
-    local _, moduleNode = cst.declaredModule(root)
-    local token = firstToken(moduleNode or root) or (tokens and tokens[#tokens])
+    local token = firstToken(root) or (tokens and tokens[#tokens])
     for index = 1, token and token.triviaCount or 0 do
         local text = lexer.triviaText(token, index)
         if lexer.triviaKind(token, index) ~= "comment" then
@@ -2247,12 +2261,42 @@ local function publishedLocal(declaration: any, items: {any}): any
     return nil
 end
 
+-- What `export a.b.{X, y}` publishes: an alias of each declaration, which the
+-- declaration's own documentation is then shown under.
+local function publishedItems(stat: any, publisher: string, items: {any}): nil
+    local parts = {}
+    for _, part in ipairs(stat.publishedPath) do
+        parts[#parts + 1] = part.text
+    end
+    local source = table.concat(parts, ".")
+    for _, name in ipairs(stat.publishedNames) do
+        local value = ("require(%q).%s"):format(source, name.text)
+        items[
+            #items + 1
+        ] = {
+            name = name.text,
+            kind = "variable",
+            signature = "const " .. name.text .. " = " .. value,
+            aliasSource = value,
+            doc = parseDoc({}),
+            path = publisher .. "." .. name.text,
+            line = name.line,
+            members = {},
+            params = {},
+            returns = {},
+            raises = {},
+            typeargs = {},
+        }
+    end
+end
+
 export function extract(source: string, path: string?, name: string, opts: Options?): Module?, {LexError}, {Module}?
     opts = opts or {} as Options
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
         return nil, parsed.errors
     end
+    outside.fold(parsed.root.blocks or {}, syntax)
     local result = {
         name = name,
         path = path,
@@ -2313,7 +2357,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
         end
     end
     result.text = headerDoc(parsed.root, parsed.tokens) or ""
-    local contractModule = cst.declaredModule(parsed.root)
+    local contractModule = cst.declaredModule(parsed.root, name)
     local namespaceContract = contractModule ~= nil
         and result.moduleLocal ~= nil
         and preludeContracts.records[contractModule] == result.moduleLocal
@@ -2337,6 +2381,9 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                         hiddenMembers[typePath .. "." .. entry.name.text] = true
                     end
                 end
+            end
+            if stat.kind == "exportStmt" and stat.publishedPath then
+                publishedItems(stat, name, result.items)
             end
             local info = parseDoc(docLines(stat))
             if info.tags.module then
@@ -2515,17 +2562,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     end
     -- A literal metatable on the exported value declares the module's own call.
     -- Do not infer callability from an ordinary field named `__call`.
-    local assignment = cst.exportAssignment(parsed.root)
-    local returned: any = assignment and assignment.value or nil
-    if not returned then
-        for _, block in ipairs(parsed.root.blocks or {}) do
-            for _, statement in ipairs(block.stats or {}) do
-                if statement.kind == "returnStmt" then
-                    returned = #statement.exprs == 1 and statement.exprs[1] or nil
-                end
-            end
-        end
-    end
+    local returned: any = cst.moduleValue(parsed.root)
     local hasModuleCall = false
     for _, item in ipairs(result.items) do
         if item.path == name and item.kind == "function" then
@@ -2618,9 +2655,8 @@ export function extract(source: string, path: string?, name: string, opts: Optio
 
     -- A private implementation can publish its existing declarations under a host
     -- table's public namespace without making its own module a public API.
-    local _, moduleNode = cst.declaredModule(parsed.root)
-    local namespace = moduleNode and parseDoc(docLines(moduleNode)).tags.namespace
-    if type(namespace) == "string" and namespace ~= name then
+    local namespace = headerNamespace(parsed.root)
+    if namespace ~= nil and namespace ~= name then
         local projection = extract(source, path, namespace, {includePrivate = false})
         if projection then
             projection.documentationInternal = nil

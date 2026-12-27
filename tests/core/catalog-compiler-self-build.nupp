@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilerselfbuild
-
 -- Run the repository's real compiler target on the core. The target packages
 -- a core executable: a launcher that names the generation directory holding
 -- the compiler's bundle and the runtime that runs it.

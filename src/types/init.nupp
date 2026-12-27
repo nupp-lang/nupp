@@ -18,7 +18,6 @@ struct's C layout on the running platform from ordinary code.
 See [derives.md](docs/reference/derives.md) for [](Debug),
 [](types.derive) for recipes, and [](types.reflect) for reflection.
 ]]
-module types
 
 local store = require("nupp.util.internal.store")
 local runtime = require("nupp.derive")

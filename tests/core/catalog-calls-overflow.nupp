@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsoverflow
-
 -- A call with no room for another frame raises Lua's "stack overflow",
 -- positioned at the call, and a protected call takes it.
 local function down(n: integer): integer

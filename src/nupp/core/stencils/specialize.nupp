@@ -17,7 +17,6 @@ are continuations: the next instruction, the jump's target, or out of stitched
 code. The blocks that can only fail are apart, each a function of its own in
 the C (nupp.core.stencils.render).
 ]]
-module nupp.core.stencils.specialize
 
 const variants = require("nupp.core.stencils.variants")
 

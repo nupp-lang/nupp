@@ -3,7 +3,6 @@ The entry of a compile service (nupp.compiler.pe.backgroundservice): a
 dedicated worker that compiles what it is sent. It is a module of its own
 because a worker's entry is named by the module that exports it.
 ]]
-module nupp.compiler.pe.backgroundworker
 
 local background = require("nupp.compiler.pe.background")
 local graphstage = require("nupp.compiler.pe.graphstage")

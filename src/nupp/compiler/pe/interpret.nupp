@@ -12,7 +12,6 @@ Interpretation charges what the runtime's budget charges (runtime contracts
 after a loop's step. A state's `charge(kind, node)`, when set, is told of
 each, with `stack` holding the frames running; it may raise to stop.
 ]]
-module nupp.compiler.pe.interpret
 
 const {type Module} = require("nupp.compiler.pe.coreformtypes")
 local numeric = require("nupp.compiler.pe.numeric")

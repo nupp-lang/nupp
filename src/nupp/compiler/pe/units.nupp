@@ -63,7 +63,6 @@ nothing else builds a unit of the runtime. Anything else the evaluator raises is
 a fault of its own, which `graph` raises as it is. `peunitstest` runs the units
 the evaluator builds and holds each to what it answers and writes.
 ]]
-module nupp.compiler.pe.units
 
 const {type Module} = require("nupp.compiler.pe.coreform")
 local builder = require("nupp.compiler.pe.builder")

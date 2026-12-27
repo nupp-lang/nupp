@@ -1,5 +1,3 @@
-module nupp.compiler.comptime.materialize.observe
-
 -- Materialization facts retained by build records and exposed in bounded JSON form.
 
 local cst = require("nupp.compiler.syntax.cst")

@@ -1,5 +1,3 @@
-module nupp.core.guestlayout
-
 local targetLayout = require("nupp.compiler.targetlayout")
 local context = require("nupp.runtime.core.context")
 local WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY

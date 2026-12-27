@@ -1,5 +1,3 @@
-module nupp.core.catalognumericfloat
-
 -- The module calls `count` with the loops' bounds: a call is made as the guest runs,
 -- so the compiler cannot run its loops and leave only their answer.
 local function count(two: number, huge: number): number
@@ -25,4 +23,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = count(2.0, 1e308)
+return count(2.0, 1e308)

@@ -16,7 +16,6 @@ The rules here also say how a comparison between an unknown integer and a
 known float, or an unknown float and a known integer, becomes an exact
 comparison of two values of one kind, which is what the evaluator emits.
 ]]
-module nupp.compiler.pe.numeric
 
 local floatparts = require("nupp.compiler.floatparts")
 

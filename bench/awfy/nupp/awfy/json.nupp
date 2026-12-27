@@ -2,7 +2,6 @@
 A JSON parser over a recorded Eclipse RAP response. Ported from Are We Fast
 Yet's Json, derived from minimal-json (see bench/awfy/notices/).
 ]]
-module awfy.json
 
 local benchmark = require("awfy.benchmark")
 local som = require("awfy.som")

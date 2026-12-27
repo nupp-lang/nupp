@@ -1,5 +1,3 @@
-module nupp.compiler.vm.definitionkeys
-
 -- The definition key of each owner of a checked catalog: the name a module
 -- piece gives a function across builds (nupp.compiler.vm.corepiece), and the
 -- symbol a canonical suspended frame names it by

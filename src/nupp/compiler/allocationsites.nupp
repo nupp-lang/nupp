@@ -13,7 +13,6 @@ Every expression that allocates, for placement to give a storage class
 One expression can allocate twice: a string built for an `any` has a site of each
 kind. What a callee allocates is the callee's own site.
 ]]
-module nupp.compiler.allocationsites
 
 const cst = require("nupp.compiler.syntax.cst")
 const T = require("nupp.compiler.types")

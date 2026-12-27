@@ -11,7 +11,6 @@ A name counts wherever it is spelled, in code or in a string, whatever it means
 there. That is wider than what is read and never narrower. A module used as a
 value, handed on or walked, is read whole.
 ]]
-module nupp.compiler.project.views
 
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local query = require("nupp.compiler.project.query")
@@ -21,7 +20,8 @@ export record Names
     --- Every identifier the text spells, inside strings too.
     spelled: {[string]: boolean}
 
-    --- The modules required to a name that is only ever indexed by member.
+    --- The modules imported, or required to a name, that is only ever indexed by
+    --- member.
     byMember: {[string]: boolean}
 end
 
@@ -44,6 +44,32 @@ local function required(tokens: {any}, at: integer): (string?, integer)
     return nil, at
 end
 
+-- The module `import a.b` names at `at`, the position of the name it binds, and
+-- nil for that position when its braces bind types instead.
+local function imported(tokens: {any}, at: integer): (string?, integer?)
+    local word, first, before = tokens[at], tokens[at + 1], tokens[at - 1]
+    if word.kind ~= "name"
+        or word.text ~= "import"
+        or not first
+        or first.kind ~= "name"
+        or before and (before.kind == "." or before.kind == ":")
+    then
+        return nil, nil
+    end
+    local parts = {first.text}
+    local last = at + 1
+    while tokens[last + 1] and tokens[last + 1].kind == "." do
+        local following = tokens[last + 2]
+        if not following or following.kind ~= "name" then
+            return table.concat(parts, "."), nil
+        end
+        parts[#parts + 1] = following.text
+        last = last + 2
+    end
+
+    return table.concat(parts, "."), last
+end
+
 --- What a parsed text names.
 ---
 --- @param tokens the text's tokens
@@ -61,6 +87,14 @@ export function of(tokens: {any}): Names
             -- A string, of whatever kind, may spell a member too.
             for word in token.text:gmatch("[%a_][%w_]*") do
                 spelled[word] = true
+            end
+        end
+        local path, binding = imported(tokens, at as integer)
+        if path then
+            seen[path] = true
+            if binding and bound[tokens[binding].text] == nil then
+                bound[tokens[binding].text] = path
+                boundAt[binding] = true
             end
         end
         local module, after = required(tokens, at as integer)

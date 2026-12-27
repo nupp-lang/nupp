@@ -1,5 +1,3 @@
-module nupp.compiler.backend.x64.compare
-
 -- Comparisons, selects, and the ends of blocks with the comparisons their
 -- branches fuse with.
 

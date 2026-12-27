@@ -1,5 +1,3 @@
-module nupp.tools.vm.coreroot
-
 -- The compiler CLI's entry on the native core. The VM starts the CLI by naming
 -- `nupp.tools.vm.root` and its `main`; the core runs a program's entry module
 -- instead, so this one hands the C bridge's arguments to that same `main` and

@@ -1,5 +1,3 @@
-module nupp.runtime.provider.coresnapshot
-
 local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
 local hostcalls = require("nupp.runtime.hostcalls")

@@ -1,5 +1,3 @@
-module nupp.core.catalogmoduleinstances
-
 -- Module instances (nupp.runtime.luaload.instance) of a Nupp module compiled
 -- as a chunk beside this program (catalog-instance-module): each starts
 -- afresh, keeps its own state, calls what its environment's require answers

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestsnapshotencode
-
 --[[
 The checkpoint encoder's walk and writer, in native code
 (hostcalls.snapshotencode).

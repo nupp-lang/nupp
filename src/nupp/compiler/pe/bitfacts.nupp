@@ -1,5 +1,4 @@
 -- Propagates known bits in the graph's existing round and block order.
-module nupp.compiler.pe.bitfacts
 
 const graphcommon = require("nupp.compiler.pe.graphcommon")
 const PARAMS = graphcommon.PARAMS

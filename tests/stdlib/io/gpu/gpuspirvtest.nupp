@@ -76,7 +76,7 @@ end
 -- A valid compute module with one word changed: its 32-bit integer type
 -- declares 367 bits, and naga's SPIR-V front end panics laying that out.
 local function nagaPanicModule()
-    local file = assert(io.open(loader("helpers.paths").tests .. "/fixtures/naga-panic.spv", "rb"))
+    local file = assert(io.open(loader("tests.helpers.paths").tests .. "/fixtures/naga-panic.spv", "rb"))
     local bytes = file:read("*a")
     file:close()
     return bytes

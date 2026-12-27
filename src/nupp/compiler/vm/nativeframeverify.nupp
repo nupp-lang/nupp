@@ -1,5 +1,3 @@
-module nupp.compiler.vm.nativeframeverify
-
 -- Final-core facts are separate from legacy VM FrameRecover conventions.
 -- The caller is the private source issuer. This verifier never issues roles.
 

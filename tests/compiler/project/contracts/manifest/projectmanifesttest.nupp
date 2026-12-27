@@ -1,10 +1,10 @@
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local libraries: any = loader("nupp.compiler.project.libraries")
 local fs: any = loader("nupp.compiler.fs")
-local paths: any = loader("helpers.paths")
+local paths: any = loader("tests.helpers.paths")
 local project: any = fixture.project
 local process: any = loader("nupp.compiler.process")
 local write: any = fixture.write
@@ -12,7 +12,7 @@ local read: any = fixture.read
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 
 local M = {}
 
@@ -121,7 +121,6 @@ function M.workspaceChecksReuseDependencyInterfaces(): nil
             writeWorkspaceFile(
                 fs.join(a, "src/a.nupp"),
                 [[
-module a
 local b = require("b")
 export function value(): integer
     return b.value()
@@ -131,7 +130,6 @@ end
             writeWorkspaceFile(
                 fs.join(b, "src/b.nupp"),
                 [[
-module b
 local c = require("c")
 export function value(): integer
     return c.value()
@@ -145,7 +143,6 @@ end
                     source,
                     (
                         [[
-module c
 local function private(): integer
     return %d
 end
@@ -191,23 +188,15 @@ function M.workspaceImportsRequireADirectProjectDependency(): nil
             for _, directory in ipairs({a, b, c}) do
                 assert(os.mkdir(fs.join(directory, "src")))
             end
-            writeWorkspaceFile(
-                fs.join(a, "src/a.nupp"),
-                [[
-module a
+            writeWorkspaceFile(fs.join(a, "src/a.nupp"), [[
 local model = require("c")
 export const value = model.value
-]]
-            )
-            writeWorkspaceFile(
-                fs.join(b, "src/b.nupp"),
-                [[
-module b
+]])
+            writeWorkspaceFile(fs.join(b, "src/b.nupp"), [[
 local model = require("c")
 export const value = model.value
-]]
-            )
-            writeWorkspaceFile(fs.join(c, "src/c.nupp"), "module c\nexport const value = 1\n")
+]])
+            writeWorkspaceFile(fs.join(c, "src/c.nupp"), "export const value = 1\n")
 
             local diagnostics = {}
             testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
@@ -226,7 +215,7 @@ export const value = model.value
             testAssert.eq(project.check(a, {diagnostics = {}}), 0)
 
             writeWorkspaceFile(manifest, before)
-            writeWorkspaceFile(fs.join(a, "src/c.nupp"), "module c\nexport const value = 2\n")
+            writeWorkspaceFile(fs.join(a, "src/c.nupp"), "export const value = 2\n")
             local duplicate = {}
             testAssert.eq(project.check(a, {diagnostics = duplicate}), 1)
             testAssert.eq(duplicate[1].code, "NUPP1002")
@@ -506,7 +495,7 @@ function M.browserHostsCannotSelectNativeDistributionPlatforms(): nil
         "a check rejects the resolved host before applying a native layout"
     )
 
-    local status, _, _, output = loader("helpers.incli").run({"build", "--host", "browser"}, {cwd = dir})
+    local status, _, _, output = loader("tests.helpers.incli").run({"build", "--host", "browser"}, {cwd = dir})
     testAssert.eq(status, 1, "the command-line host override is also rejected\n" .. output)
     assert(output:find("platforms selects native binary hosts", 1, true), output)
     assert(loader("io.internal.files").stat(dir .. "/out") ~= "directory", "rejection writes no build output")
@@ -1038,7 +1027,7 @@ function M.checkedCdefIdentityUsesTheResolvedLibrary(): nil
     })
     local result = parser.parse([[cdef function step(): int32 from "\112hysics"
 return step]], "main.nupp")
-    local diagnostics = loader("helpers.fragment").check(result, "main.nupp", configured)
+    local diagnostics = loader("tests.helpers.fragment").check(result, "main.nupp", configured)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local declaration = result.root[1][1]
     testAssert.eq(declaration.nativeLibraryName, "physics")
@@ -1050,9 +1039,9 @@ return step]], "main.nupp")
     })
     static.targetProfile = {target = "without-loader", dynamicLoader = false}
     local linked = parser.parse([[cdef function step(): int32 from "physics"]], "linked.nupp")
-    testAssert.eq(#loader("helpers.fragment").check(linked, "linked.nupp", static), 0)
+    testAssert.eq(#loader("tests.helpers.fragment").check(linked, "linked.nupp", static), 0)
     local literal = parser.parse([[cdef function step(): int32 from "<default>"]], "literal.nupp")
-    local refused = loader("helpers.fragment").check(literal, "literal.nupp", static)
+    local refused = loader("tests.helpers.fragment").check(literal, "literal.nupp", static)
     testAssert.eq(refused[1] and refused[1].code, "NUPP2904", "a literal loader name is not a static binding")
     fixture.remove(root)
 end
@@ -1104,7 +1093,7 @@ function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
             }
         })
         local parsed = parser.parse("cdef function step(): int32 from \"physics\"\nreturn step()\n", "main.nupp")
-        local diagnostics = loader("helpers.fragment").check(parsed, "main.nupp", env)
+        local diagnostics = loader("tests.helpers.fragment").check(parsed, "main.nupp", env)
         testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local call = parsed.root[1][2].exprs[1]
         local ok, descriptor = pcall(tagged.descriptor, call, call.obj.inferredType)
@@ -1126,7 +1115,7 @@ function M.aLiteralDefaultLibraryNameIsStillALoaderName(): nil
     local path = root .. "/src/main.nupp"
     local parsed = loader("nupp.compiler.syntax.parser").parse(source, path)
     local env = fixture.compilerEnv.new(root, {cache = false})
-    local diagnostics = loader("helpers.fragment").check(parsed, path, env)
+    local diagnostics = loader("tests.helpers.fragment").check(parsed, path, env)
     fixture.remove(root)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local call = parsed.root[1][2].exprs[1]

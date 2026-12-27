@@ -1,5 +1,3 @@
-module nupp.runtime.core.modules
-
 -- `require` on the core from profile v8: a module's chunk runs the first time
 -- something requires it, as a call whose value the caller takes, and the
 -- loaded cache keeps that value for every later `require` (a table from

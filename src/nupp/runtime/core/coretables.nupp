@@ -1,5 +1,3 @@
-module nupp.runtime.core.coretables
-
 -- Lua tables on the guest heap: a KIND_TABLE object whose body holds an array
 -- part for the keys 1..n and an owned hash part for every other key, in the
 -- layout the collector walks. The header's auxPtr and auxLen mirror the array

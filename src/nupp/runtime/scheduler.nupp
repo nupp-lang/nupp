@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.scheduler
-
 --[[
 The native core's scheduler (Decision 18), written in Nupp over the core's
 thread primitives (`nupp.runtime.taskcalls`). A task is a thread like any
@@ -1458,9 +1456,11 @@ local function run(...: any): ...any
     local scope = open(limit, timeoutms)
     -- The body's raw coroutines wait with it, and are cancelled when it leaves.
     local parkOutward = suspensionHost.delegatedPark()
-    local outward = function(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
+
+    local function outward(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
         parkOutward(waiting, cancel)
     end
+
     local handling = suspensionHost.installDriver(frameDriver(rawFrame(), outward, suspensionHost.delegatedCanPark()))
     local installation: any = @unsafe own.release(handling)
     local answer = packed(pcall(body, scope))

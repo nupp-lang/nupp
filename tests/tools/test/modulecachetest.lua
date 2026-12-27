@@ -6,11 +6,11 @@
 local test = require("assert")
 local chunkfiles = require("nupp.runtime.chunkfiles")
 local fs = require("nupp.compiler.fs")
-local withVariables = require("helpers.variables").with
+local withVariables = require("tests.helpers.variables").with
 
 local M = {}
 
-local TEXT = "module nupp.example\nexport function one(): integer return 1 end\n"
+local TEXT = "export function one(): integer return 1 end\n"
 
 local function entry(text, relative)
     return chunkfiles.moduleEntry(
@@ -113,7 +113,7 @@ local function keptFixture(body, facts, fixture)
         end
         assert(ran, problem)
     end)
-    require("helpers.scratchdir").remove(directory)
+    require("tests.helpers.scratchdir").remove(directory)
 end
 
 function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()
@@ -253,8 +253,6 @@ function M.aModuleChunkTracksFactsReplacedAtTheSamePath()
     end
     local codec = require("nupp.compiler.project.nativeplaincodec")
     local fixture = [[
-module nupp.cachefixture
-
 export function choose(key: any, left: any, right: any): any
     local values: {any} = {left, right}
     return values[key]

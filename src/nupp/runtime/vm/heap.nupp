@@ -1,5 +1,3 @@
-module nupp.runtime.vm.heap
-
 --[[
 The guest heap's allocator (contracts 4.1, 4.3, 5.1): objects with the fixed
 32-byte header, allocated in place from size-classed chunks that

@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.field
-
 --[[
 Field loads and stores (specs/todo/compiler/core-interpreter.md#lowering-and-placement).
 An object has one shape in every storage class (nupp.runtime.core.typedstorage):

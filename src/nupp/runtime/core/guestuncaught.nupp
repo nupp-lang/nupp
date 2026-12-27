@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestuncaught
-
 -- An error no protected call takes ends the program, reported as lua.c's
 -- message handler reports one: an error object that is no string or
 -- number and has a __tostring is shown by it, its answer when that is a

@@ -20,7 +20,6 @@ here, under Lua's `os.execute` and `io.popen`.
   folded into one integer. A wait parks the calling task; a task cancelled
   while it waits cancels the wait, and the child goes on.
 ]]
-module nupp.runtime.processes
 
 const processcalls = require("nupp.runtime.processcalls")
 const reactor = require("nupp.runtime.reactor")

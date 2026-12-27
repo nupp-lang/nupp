@@ -1,5 +1,3 @@
-module nupp.compiler.vm.checkedkinds
-
 --[[
 The checked kinds of a graph's values, for the typed interpreter
 (nupp.compiler.vm.coretyping): what the evaluator learned of each value from

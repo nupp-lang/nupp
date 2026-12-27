@@ -1,5 +1,3 @@
-module nupp.core.catalogoutputwrite
-
 -- io.write: strings as they are and numbers as tostring writes them, no
 -- separators and no newline; a call's results spread into it; a value of
 -- another type raises once the values before it are written.

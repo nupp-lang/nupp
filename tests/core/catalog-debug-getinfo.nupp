@@ -1,5 +1,3 @@
-module nupp.core.catalogdebuggetinfo
-
 -- debug.getinfo: a running function's source, lines, name and kind of name
 -- by level, a function value's definition, and a level no function is at.
 -- Its Lua twin keeps every line where this file has it; its checks run in a

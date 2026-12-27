@@ -1,14 +1,14 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 -- Record and struct members, and multi-value return expansion.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any, filename: any, opts: any): ...any
@@ -1479,10 +1479,8 @@ function M.aConstructorClosesTheLiteralForm(): nil
     )
     testAssert.eq(diagsOf(decl .. "\nlocal a = A({n = 1})"), "NUPP2208:7")
     assertClean(decl .. "\nlocal a = A(1)")
-    -- `constructor` is contextual: a field may still be called one
-    assertClean(
-        table.concat({"local record C", "    constructor: string", "end", "local c = C(constructor = \"x\")",}, "\n")
-    )
+    -- The name is the constructor's alone.
+    testAssert.eq(diagsOf(table.concat({"local record C", "    constructor: string", "end"}, "\n")), "NUPP2118:2")
 end
 
 function M.fieldDefaultsSeedDirectConstructionAndConstructors(): nil
@@ -1824,6 +1822,7 @@ function M.aDeclaredMetamethodIsHeldToItsContract(): nil
     )
     testAssert.eq(libraryDiags(v .. "function V:__len(): string\n   return \"x\"\nend"), "NUPP2123:6")
     testAssert.eq(libraryDiags(v .. "function V.__add(a: V, b: integer): V\n   return a\nend"), "NUPP2123:6")
+    testAssert.eq(libraryDiags(v .. "function V.__len(self): string\n   return \"x\"\nend"), "NUPP2123:6")
 end
 
 function M.setContractRefusesIncompatibleMetamethodsAndArguments(): nil
@@ -1919,10 +1918,8 @@ function M.anOuterMethodIsToldToBindTheRecordsParameters(): nil
         ),
         2
     )
-    -- a static one binds them on the function
-    local static = box .. "function Box.make(value: T): T\n   return value\nend\nreturn Box"
-    local made = check.check(parser.parse(static, "test.nupp"), "test.nupp", env)
-    assert(made[1] and made[1].help:find("function Box.make<T>(...)", 1, true), tostring(made[1] and made[1].help))
+    -- A function named with a dot is one of the record's, so it has them already.
+    assertClean(box .. "function Box.make(value: T): T\n   return value\nend\nreturn Box")
 end
 
 -- `function Box:m()` on a generic record receives one of Box's values, which is the

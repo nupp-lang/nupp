@@ -1,5 +1,3 @@
-module nupp.runtime.core.gueststep
-
 --[[
 The bytecode step function the interpreter's handlers are derived from
 (specs/done/compiler/partial-evaluation-compiler.md, "Design"). `step` is a

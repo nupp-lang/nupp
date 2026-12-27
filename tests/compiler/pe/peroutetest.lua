@@ -2,7 +2,7 @@
 -- partial evaluator builds every function and module initializer, each graph
 -- passes the gates before it is answered, and an owner the evaluator does not
 -- build is a compile error that names it, says why and says where.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -10,7 +10,7 @@ local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local corepiece = require("nupp.compiler.vm.corepiece")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local route = require("nupp.compiler.pe.route")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local M = {}
@@ -19,8 +19,6 @@ local NAME = "peroute"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module peroute
-
 local record Pair
     left: integer
     right: integer
@@ -339,16 +337,12 @@ end
 -- A program of two modules whose entry requires the other three times: twice
 -- as it starts and once in a function.
 local LIBRARY = [[
-module peroutelib
-
 export function one(): integer
     return 1
 end
 ]]
 
 local USER = [[
-module perouteuser
-
 local lib = require("peroutelib")
 local other = require("peroutelib")
 
@@ -620,8 +614,6 @@ end
 function M.aLoopOverTheIntegersIsNotRunAtBuildTime()
     local input = checkedSource(
         [[
-module perouteloops
-
 export function brief(): integer
     local n: integer = 0
     for i = 1, 3 do

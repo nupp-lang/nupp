@@ -1,5 +1,3 @@
-module nupp.core.catalogcryptocodec
-
 const crypto = require("nupp.runtime.core.cryptocodec")
 cdef function malloc(size: uint64): voidptr
 cdef function free(takes block: voidptr)

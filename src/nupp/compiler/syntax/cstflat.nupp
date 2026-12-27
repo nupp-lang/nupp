@@ -15,7 +15,6 @@ earlier field, is kept as their roles. Any other field is kept in the tree's
 second field naming the same child. A token error recovery inserted has no
 flat token and reads as absent.
 ]]
-module nupp.compiler.syntax.cstflat
 
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")

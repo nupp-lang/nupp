@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulescounter
-
 -- A module requiring another as it loads, and keeping state its functions
 -- share across calls.
 const shapes = require("nupp.core.catalogmodulesshapes")

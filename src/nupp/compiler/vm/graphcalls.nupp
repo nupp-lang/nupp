@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphcalls
-
 local preludeContracts = require("nupp.compiler.preludecontracts")
 
 --- Calls in the graph: the checked signature and effects contract each

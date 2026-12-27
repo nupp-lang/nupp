@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.provider.corehttp
-
 -- The core's implementation of the checked HTTP transport's private host.
 -- These tables route readiness. The native service scope owns the handles.
 const calls = require("nupp.runtime.httpcalls")

@@ -1,5 +1,3 @@
-module nupp.core.catalogbranchlive
-
 local function choose(flag: boolean): boolean
     local function identity(value: boolean): boolean
         return value
@@ -22,4 +20,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = choose(true)
+return choose(true)

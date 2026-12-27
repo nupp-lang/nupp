@@ -37,9 +37,9 @@ declarations ends without a `return`.
 ## Canonical names
 
 A module's name is its path below the file's configured include root:
-`geom/shapes.nupp` there is `geom.shapes`. A final `/init` is erased. A file may
-open with a `module` line that repeats the name, as `module geom.shapes` does,
-and the line must match the path. A file outside every include root, such as a
+`geom/shapes.nupp` there is `geom.shapes`. A final `/init` is erased. The
+path is the only place the name is written: a `module` line is refused, with a
+fix that deletes it. A file outside every include root, such as a
 script, can export too, but has no name to import it by. See
 [build.md](../projects/build.md) for where a project's include roots are
 configured.
@@ -50,8 +50,7 @@ with the [source that provides it](file-types.md#migrating-a-declaration-file).
 
 One name belongs to one file. When two files derive the same name -- the same
 path under two include roots, or `util.nupp` beside `util/init.nupp` -- neither
-takes precedence: each of them reports `NUPP1002` naming the other, whether or
-not they carry a `module` line.
+takes precedence: each of them reports `NUPP1002` naming the other.
 
 Module segments use luacase: lowercase words run together, such as
 `geom.shapes` and `app.imagecodec`.
@@ -61,8 +60,6 @@ Module segments use luacase: lowercase words run together, such as
 Declarations are private unless marked `export`:
 
 ```nupp
-module data.counter
-
 local function clamp(value: integer): integer
     return math.max(0, value)
 end
@@ -89,6 +86,34 @@ Use `export` for a module's public surface and `local` or `const` for private
 names. Exporting a nominal does not change the visibility of members inside that
 declaration.
 
+### Publishing an internal declaration
+
+`export` followed by a module path and braces publishes declarations another
+module of the package holds, under the names they have there:
+
+```nupp:fragment
+export geom.internal.vectors.{Vec2, Vec3}
+```
+
+In `geom/init.nupp`, this makes `geom.Vec2` and `geom.Vec3` public. It publishes
+functions, constants and types alike, and a record or struct with its
+constructor. It doesn't bind the names in the file: a file that also uses `Vec2`
+imports it.
+
+A declaration has one public name. Giving one a second reports `NUPP2168`, an
+error in edition 2 and a warning in edition 1:
+
+- `export const install = gpu.install`, also when it goes through a local.
+- `export type Buf = gpu.Buffer`. `export type IntPool = Pool<integer>` fixes an
+  argument, so it is a type of its own.
+- `export const gpu = require("foo.gpu")`. A module already has its own name.
+- The export form with a module that is public already, or in two public modules
+  for the same declaration.
+
+A function with its own body is a new declaration, and so is a constant that
+copies a number, a string or a boolean. Modules that are internal can name
+things as they like.
+
 ## Internal modules
 
 A leading `@!internal` restricts checked imports to the package namespace that
@@ -114,18 +139,54 @@ A module with children lives in `name/init.nupp`. Keeping `name.nupp` beside
 `name/child.nupp` is rejected during project registration. A leaf module stays
 in a single named file until it acquires children.
 
-## Explicit imports
+## Imports
 
-Use `require` to import a module by name.
+`import` names what a file depends on. It stands above every other statement of
+the file.
 
 ```nupp:fragment
-module app.main
+import geom.shapes
+import geom.shapes.{Point}
 
-const shapes = require("geom.shapes")
-
-export function makepoint(): shapes.Point
-    return shapes.Point(x = 1, y = 2)
+export function makepoint(): Point
+    return shapes.origin()
 end
+```
+
+`import geom.shapes` binds the module to the last part of its path, `shapes`.
+`import geom.shapes.{Point}` binds the types in the braces under their own names.
+One type still takes braces, so a path without them always names a module. An
+imported record or struct also constructs: `Point(x = 1, y = 2)`.
+
+Only types go in the braces. A function or a constant is read through its
+module, as `shapes.origin()` is, so a search for `shapes.origin` finds every use.
+Listing one reports `NUPP2165`.
+
+An import never renames what it binds. When two imports would bind one name,
+the second reports `NUPP2166` and says which parent to import instead:
+
+```nupp:fragment
+import io.files
+import app
+
+files.read(path)
+app.files.load(path)
+```
+
+A path that goes on from an imported name reaches the modules below it, as
+`app.files` does here. `import app` works when `app` has no file of its own and
+only holds other modules. Nothing is loaded for it then.
+
+A file that uses an imported type only in annotations doesn't load the module
+for it. An import below another statement reports `NUPP2164`, with a fix that
+moves it, and one that names no module reports `NUPP2167`.
+
+### Importing with `require`
+
+`require` with a literal name is the older form of the same dependency:
+
+```nupp:fragment
+const shapes = require("geom.shapes")
 ```
 
 A literal call through the unshadowed builtin is a static dependency and is
@@ -199,8 +260,6 @@ A registered package root lets an unshadowed dotted path name a declared module
 directly:
 
 ```nupp
-module app.read
-
 export function view(borrows text: string): bytes.span.Span<uint8> borrows (text)
     return bytes.span.fromstring(text)
 end
@@ -240,7 +299,6 @@ real types instead of degrading to `any`:
 ::: code-group
 
 ```nupp:fragment [a.nupp]
-module a
 const b = require("b")
 
 export function froma(value: integer): integer
@@ -249,7 +307,6 @@ end
 ```
 
 ```nupp:fragment [b.nupp]
-module b
 const a = require("a")
 
 export function fromb(value: integer): integer
@@ -267,10 +324,19 @@ Runtime initialization is still eager. Each module publishes its stable export
 table and hoisted function closures before loading dependencies. That makes the
 cycle above safe: neither function is called until both modules finish loading.
 
-A cycle is not safe when top-level evaluation immediately reads or calls an
-export that the other module has not initialized. Moving that work behind an
-exported function breaks the temporal dependency. Grouped checking makes names
-available early; it does not invent results for cyclic top-level computation.
+Top-level code can't read or call an export of an imported module in its own
+cycle, because that module may not have initialized yet. It reports `NUPP2169`:
+
+```nupp:fragment
+import b
+
+export const scale = b.base * 2      -- refused: `b` imports this module too
+```
+
+Compute the value inside a function, or move `base` to a module outside the
+cycle. An import of types alone loads nothing, so it never closes a cycle. A
+module bound with `require` isn't checked this way, and such a read fails when
+the program runs.
 
 An initialization failure clears the partial `package.loaded` entry and rethrows
 the original error rather than leaving a half-loaded module cached.
@@ -307,28 +373,9 @@ end
 return shapes
 ```
 
-A file that neither exports nor opens with a `module` line does not gain cycle
+A file that exports nothing does not gain cycle
 behavior or qualified namespace access. Qualified paths resolve only files that
 do, so an arbitrary table is never read as a package tree.
-
-`export = value` says the same thing as a final `return value`:
-
-```nupp
-module geom.shapes
-
-local shapes = {}
-
-record shapes.Point
-    x: number
-    y: number
-end
-
-function shapes.origin(): shapes.Point
-    return shapes.Point(x = 0, y = 0)
-end
-
-export = shapes
-```
 
 The value is evaluated once and becomes the module value itself, preserving
 table identity, mutable fields, and callable metatables. It adds no loader,
@@ -350,7 +397,7 @@ which the migration form does not.
 ## Tooling
 
 Formatting, semantic highlighting, definitions, rename, and completion
-understand `module`, `export`, brace selection, and qualified paths. Completion
+understand `export`, brace selection, and qualified paths. Completion
 on a registered namespace lists child modules and exports. Definition on an
 export reaches its declaration, and an exact module segment reaches the module
 declaration.

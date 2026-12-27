@@ -1,5 +1,3 @@
-module tests.fixtures.derivereflectconsumer
-
 local provider = require("tests.fixtures.ecsderiveprovider")
 local tablemodule = require("tests.fixtures.ecsderivetable")
 

@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.arith
-
 -- Integer and float arithmetic. An integer form traps on overflow, and the
 -- `WADD`, `WSUB` and `WMUL` forms wrap and the `SADD` form saturates
 -- instead. A handler raises where it fails, as nupp.runtime.core.gueststep does: a

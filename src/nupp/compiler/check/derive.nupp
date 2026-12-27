@@ -1,7 +1,6 @@
 --[[
 Declaration derives use one closed provider and recipe pipeline.
 ]]
-module nupp.compiler.check.derive
 
 const assert2 = require("assert")
 

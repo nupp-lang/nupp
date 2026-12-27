@@ -1,5 +1,3 @@
-module nupp.core.catalogthreadscalls
-
 -- Wrapped threads under pcall, errors crossing a chain of resumes, and deep
 -- calls inside a thread.
 local score = 0

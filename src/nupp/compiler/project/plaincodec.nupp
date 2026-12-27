@@ -14,7 +14,6 @@ Tables retain their fields and sharing, with behavior omitted as in the VM's
 plain codec. Structural records decode as tables with the same fields.
 Functions, resources, and encoded behavior are refused.
 ]]
-module nupp.compiler.project.plaincodec
 
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local metatableaccess = require("nupp.internal.metatable")

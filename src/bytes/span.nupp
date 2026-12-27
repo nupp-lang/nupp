@@ -10,7 +10,6 @@ local bytes = span.fromstring(text)
 assert(#bytes == 5 and bytes[1] == 104)
 ```
 ]]
-module bytes.span
 
 local source1 = require("nupp.mem.span")
 local source2 = require("nupp.mem.indexed")

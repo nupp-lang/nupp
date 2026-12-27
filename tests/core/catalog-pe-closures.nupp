@@ -1,5 +1,3 @@
-module nupp.core.catalogpeclosures
-
 -- Closures, captures, errors and metamethods built by the partial evaluator
 -- (peclosurestest): every function here, nested ones included, is evaluated
 -- into its guest graph, and this module's initializer, lowered as any other,

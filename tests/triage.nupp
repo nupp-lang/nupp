@@ -17,10 +17,9 @@ The record is one line a suite, `suite | disposition | target | reason`, with
 passes the 64 KiB a string constant holds. It is text rather than constructors
 so the runner can read a suite's disposition without compiling this module: on
 the reference runner it decides which over-budget suites fail
-(`tests/budgets.lua`).
+(`tests/budgets.nupp`).
 `suitetriagetest` holds it to the suites on disk.
 ]]
-module tests.triage
 
 --- One suite's disposition.
 export record Entry
@@ -232,8 +231,6 @@ graphclosuretest              | retire-with | optimizing-tier       | checks clo
 graphguestbranchtest          | retire-with | optimizing-tier       | checks guest branches in the old route's graph, which optimizing-tier deletes
 graphinvoketest               | retire-with | optimizing-tier       | checks invocation in the old route's graph, which optimizing-tier deletes
 guestartifactcallstest        | retire-with | stencil-tier          | holds the current core's generated library call ids, which stencil-tier deletes
-guestrunnerfilestest          | retire-with | test-suite-reset      | a Lua suite the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
-guestrunnerproviderstest      | retire-with | test-suite-reset      | a Lua suite with a helper chunk the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
 guestshardtest                | keep        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
 hashstreamtest                | keep        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys
@@ -247,6 +244,7 @@ hotreloadwatchtest            | keep        | -                     | integratio
 httpnativetest                | keep        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
 importctest                   | keep        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; keeps the process starts that compile the C it generates
+importtest                    | keep        | -                     | the project model: what imports and publishing exports bind, load, refuse and print; a function bound to a local name is refused
 incrementaltest               | keep        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies
 indexedassignmenttest         | keep        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinefunctiontest            | port        | -                     | the compiler: an `@inline` call runs its body once, in order, with its own names, results and cleanups; an error keeps its line
@@ -278,9 +276,11 @@ materializeobservetest        | keep        | -                     | comptime a
 mathnamespacetest             | keep        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
 memberstest                   | keep        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
 methodprotocoltest            | keep        | -                     | the checker and runtime: equality, hashing, order, indexing, iteration, literals and cleanup by method, on a map and an array built only from the protocol
+methodsoutsidetest            | keep        | -                     | the checker and runtime: functions written outside a record, struct or interface block, their constructors, overloads, defaults and refusals
 methodtest                    | keep        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
+movemethodstest               | keep        | -                     | the tools: `nupp migrate --methods` moves functions out of blocks and reports what it cannot move; a second run changes nothing
 narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing
 nativecatalogbudgettest       | retire-with | optimizing-tier       | budgets the old route's native catalog, which optimizing-tier deletes
@@ -448,6 +448,7 @@ sdlgamepadtest                | keep        | -                     | the standa
 sdlpumptest                   | keep        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler
 sdlruntimetest                | keep        | -                     | the standard library: The SDL runtime module: routing, the lifecycle keeper, and, where NUPP_SDL3_LIBRARY names SDL3, a pump of the events subsystem with no video
 sdlwindowtest                 | keep        | -                     | the standard library: The SDL3 window provider
+searchtest                    | keep        | -                     | the tools: a name finds its declaration and each use by how it reaches it; definitions need no check and uses are kept until an edit reaches them
 selfhostdeclarationstest      | keep        | -                     | integration: the compiler's own declarations hoist, nested and qualified types resolve through their owners, and per-kind nodes form a discriminated union
 selfhostnarrowingtest         | keep        | -                     | integration: the narrowing the compiler's own sources need survives joins, keeps type parameters and follows aliased discriminants
 selfhosttest                  | keep        | -                     | integration: the record features the compiler needed to describe itself: private fields, nominal applications, identity tests, optional fields and maps
@@ -491,7 +492,7 @@ stringhelperstest             | keep        | -                     | the standa
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
-suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.lua` gives it
+suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.nupp` gives it
 suitetriagetest               | keep        | -                     | holds `tests/triage.nupp` to the suites on disk
 susinstallationtest           | keep        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
 sustest                       | keep        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
@@ -518,7 +519,7 @@ templatetest                  | keep        | -                     | the projec
 templatetreetest              | keep        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed
 templatevariabletest          | keep        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase
 testcachetest                 | keep        | -                     | the tools: unchanged passing packages hit and content changes miss; partial failed skipped and recent runs cannot populate the store; keeps the process starts that test exit codes
-testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.lua`
+testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.nupp`
 testrunnertest                | keep        | -                     | the tools: worker command quotes shell metacharacters in the compiler path
 testtimingstest               | keep        | -                     | the tools: Selection and timing persistence, exercised through a real runner in a temporary project rather than against this repository's own suite: what these cases assert is what the file on disk says after a run, and running them here would mean rewriting the timings the rest of this run is packed from; keeps the process starts that test exit codes
 tier2test                     | keep        | -                     | lowering: literal union members assign directly; literal unions remain strings

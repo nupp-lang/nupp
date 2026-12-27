@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corewatchmanifest
-
 const bytecode = require("nupp.compiler.vm.corebytecode")
 const contracts = require("nupp.compiler.vm.coregraphcontracts")
 const piece = require("nupp.compiler.vm.corepiece")

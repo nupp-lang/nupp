@@ -1,5 +1,3 @@
-module nupp.tools.cli.exportc
-
 -- `nupp export-c`: canonical C declarations for ordinary Nupp structs.
 
 local diagnosticMod = require("nupp.compiler.diagnostic")

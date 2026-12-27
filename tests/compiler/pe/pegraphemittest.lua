@@ -244,7 +244,7 @@ block2(v4:i64):
 end
 
 function M.anX64AllocationKeepsValuesLiveThroughNestedLoops()
-    local paths = require("helpers.paths")
+    local paths = require("tests.helpers.paths")
     local reader = require("nupp.compiler.backend.reader")
     local checker = require("nupp.compiler.backend.allocationcheck")
     local selector = require("nupp.compiler.backend.x64.select")
@@ -327,7 +327,7 @@ function M.aCalleeOutOfReachIsCalledThroughOneVeneer()
 end
 
 function M.allocationKeepsValuesLiveThroughNestedLoopsWhileSpilling()
-    local paths = require("helpers.paths")
+    local paths = require("tests.helpers.paths")
     local reader = require("nupp.compiler.backend.reader")
     local allocate = require("nupp.compiler.backend.allocate")
     local checker = require("nupp.compiler.backend.allocationcheck")

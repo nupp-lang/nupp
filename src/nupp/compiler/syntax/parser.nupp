@@ -12,12 +12,12 @@ missing tokens, and parsing continues to the end of the file.
 
 The grammar is `docs/grammar.abnf`, whose level 0 is the untyped LuaJIT 3.0 base.
 ]]
-module nupp.compiler.syntax.parser
 
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 local fileDirectives = require("nupp.compiler.syntax.filedirectives")
 local diagnostic = require("nupp.compiler.diagnostic")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 
 --- A token, as the lexer produced it or the parser inserted it.
 local type Token = lexer.Token
@@ -142,12 +142,17 @@ local TOO_DEEP = {}
 --- @raises string when the parser itself fails, which is a bug in the compiler
 export function parse(source: string, filename: string?): ParseResult
     local tokens, errors = lexer.lex(source, filename)
+    -- The types the block being parsed has declared so far, by the path a function
+    -- written outside a type's block names it with: `File`, or `Outer.Inner`.
+    local blockTypes: {[string]: any} = {}
+    -- The names of the annotations written directly above the statement about to be
+    -- parsed, or nil when there are none.
+    local statementAnnotations: {[string]: boolean}? = nil
     -- A `.nupp` file reserves more words, refuses the customary operators and call
     -- sugar, and needs a call's `(` on its callee's line. A `.lua` file keeps Lua's
     -- grammar.
     local nuppRules = lexer.nuppRules(filename)
     local i: integer = 1
-    local hasDeclaredModule = false
     -- Depth counter for the ternary second arm: while > 0, a ":" method-call suffix is
     -- not consumed (grammar note [CS-2]). Reset inside any parenthesized/bracketed
     -- context.
@@ -1182,6 +1187,18 @@ export function parse(source: string, filename: string?): ParseResult
                             p.name = add(p, advance())
                             annotationColon(p, "in parameter type")
                             p.type = add(p, parseType())
+                        elseif cur().kind == "name"
+                            and PARAM_MODES[cur().text]
+                            and tokens[i + 1]
+                            and tokens[i + 1].kind == "name"
+                            and tokens[i + 1].text == "self"
+                            and tokens[i + 2]
+                            and (tokens[i + 2].kind == "," or tokens[i + 2].kind == ")")
+                        then
+                            -- `exclusive self`: a method's receiver, whose type is the
+                            -- `self` of the block it is listed in.
+                            p.modeTok = add(p, advance())
+                            p.type = add(p, parseType())
                         elseif cur().kind == "name" and tokens[i + 1] and tokens[i + 1].kind == ":" then
                             p.name = add(p, advance())
                             annotationColon(p, "in parameter type")
@@ -1820,12 +1837,18 @@ export function parse(source: string, filename: string?): ParseResult
     -- Expressions
     ---------------------------------------------------------------------
 
+    -- How often the file reads each name as a value, and its imports.
+    local valueNames: {[string]: integer} = {}
+    local importStmts: {cst.LocalStmt} = {}
+
     --- A name or a parenthesized expression.
     local function parsePrimaryexp(): Node
         local kind = cur().kind
         if kind == "name" then
             local n = cst.NameExpr(kind = "name")
             n.token = add(n, advance())
+            local named = (n.token as Token).text
+            valueNames[named] = (valueNames[named] or 0) + 1
             return n
         elseif kind == "(" then
             local n = cst.Paren(kind = "paren")
@@ -3190,7 +3213,7 @@ export function parse(source: string, filename: string?): ParseResult
         end
     end
 
-    -- cdef declarations [CS-10]: "cdef" is contextual; the forms cdef struct Name
+    -- cdef declarations [CS-10], in the forms cdef struct Name
     -- <fields> end   cdef function name(params): ret            declare C ABI
     -- entities: a named C struct, or a C function bound from the default namespace. C
     -- varargs are written "...".
@@ -3267,11 +3290,283 @@ export function parse(source: string, filename: string?): ParseResult
     -- Statements
     ---------------------------------------------------------------------
 
+    --- Refuses a function bound to a name where the declaration of that name means
+    --- the same: one name, no written type, and a body that doesn't read an outer
+    --- value of the name, which the declaration would hide.
+    ---
+    --- @param opening the `local` or `const` the statement starts with
+    --- @param name the name it binds
+    --- @param fn the `function` of its value
+    --- @param exported whether an `export` stands before it
+    local function refuseBoundFunction(opening: Token, name: Token, fn: Token, exported: boolean): nil
+        local written = exported and "export function " or opening.text .. " function "
+        local after = name.offset + #name.text
+        local stop = fn.offset + #fn.text
+        local fixes: {any}? = nil
+        if not source:sub(opening.offset, stop - 1):find("--", 1, true) then
+            fixes = {
+                {
+                    title = "declare the function",
+                    edits = {
+                        {
+                            offset = opening.offset,
+                            length = name.offset - opening.offset,
+                            newText = exported and "function " or opening.text .. " function "
+                        },
+                        {offset = after, length = stop - after, newText = ""}
+                    }
+                }
+            }
+        end
+        errAt(
+            name,
+            ("a local function is written '%s%s('"):format(written, name.text),
+            "NUPP1005",
+            "write the declaration, so a search for the name finds it",
+            fixes
+        )
+    end
+
+    --- A token an `import` stands for and does not write. It prints as nothing and
+    --- is placed at `at`, which a report about it points to.
+    local function implied(kind: string, text: string, at: Token): Token
+        return {
+            kind = kind,
+            text = text,
+            missing = true,
+            trivia = at.trivia,
+            triviaFirst = 1,
+            triviaCount = 0,
+            offset = at.offset,
+            line = at.line,
+            col = at.col
+        }
+    end
+
+    --- The call `require("path")` an import of `path` loads its module with.
+    local function impliedRequire(path: string, at: Token): Node
+        local call = cst.Call(kind = "call")
+        local callee = cst.NameExpr(kind = "name")
+        callee.token = add(callee, implied("name", "require", at))
+        call.obj = add(call, callee)
+        local args = cst.Args(exprs = {}, kind = "args")
+        add(args, implied("(", "(", at))
+        local literal = cst.StringLit(kind = "string")
+        literal.token = add(literal, implied("string", "\"" .. path .. "\"", at))
+        args.exprs = {add(args, literal)}
+        add(args, implied(")", ")", at))
+        call.args = add(call, args)
+
+        return call
+    end
+
+    --- `import a.b`, which binds the module `a.b` to `b`, or `import a.b.{X, Y}`,
+    --- which binds the types `X` and `Y` of that module. Both are read as the
+    --- constant a `require` of the module would initialize, so what follows the
+    --- parser knows one kind of dependency.
+    local function parseImport(): Node
+        local n = cst.LocalStmt(names = {}, types = {}, kind = "localStmt")
+        n.isConst = true
+        local keyword = add(n, advance())
+        keyword.contextualOp = true
+        n.importTok = keyword
+        local path = {add(n, expectName("after 'import'"))}
+        n.importPath = path
+        while cur().kind == "." do
+            add(n, advance())
+            if cur().kind == "{" then
+                add(n, advance())
+                n.pattern = {}
+                if cur().kind == "}" then
+                    errAt(cur(), "an import's braces need at least one type", "NUPP1002")
+                end
+                while cur().kind ~= "}" do
+                    local entry = cst.BindingEntry(kind = "bindingEntry")
+                    entry.sourceName = add(entry, expectName("in an import's braces"))
+                    n.pattern[#n.pattern + 1] = add(n, entry)
+                    n.names[#n.names + 1] = entry.sourceName
+                    if cur().kind ~= "," then
+                        break
+                    end
+                    add(n, advance())
+                end
+                add(n, expect("}", "to close an import"))
+                break
+            end
+            path[#path + 1] = add(n, expectName("after '.' in an import"))
+        end
+        local parts: {string} = {}
+        for index, token in ipairs(path) do
+            parts[index] = token.text
+        end
+        local required = impliedRequire(table.concat(parts, "."), path[1])
+        -- After the keyword, so the statement still ends at a token it wrote.
+        table.insert(n, 2, required)
+        if n.pattern then
+            n.patternSource = required
+        else
+            n.names[1] = path[#path]
+            n.exprs = {required}
+        end
+        importStmts[#importStmts + 1] = n
+
+        return n
+    end
+
+    --- `export a.internal.b.{X, y}`, which publishes declarations of another module
+    --- under their own names. Each is also held as the `export const y =
+    --- require("a.internal.b").y` it runs as; the checker drops the ones that are
+    --- types alone.
+    local function parsePublish(): Node
+        local n = cst.ExportStmt(kind = "exportStmt")
+        n.keyword = add(n, advance())
+        n.keyword.contextualOp = true
+        local first = add(n, expectName("after 'export'"))
+        local parts = {first.text}
+        local segments: {Token} = {first}
+        local names: {Token} = {}
+        local published: {cst.ExportStmt} = {}
+        n.publishedPath = segments
+        n.publishedNames = names
+        n.published = published
+        while cur().kind == "." do
+            add(n, advance())
+            if cur().kind == "{" then
+                break
+            end
+            local segment = add(n, expectName("after '.' in an export"))
+            parts[#parts + 1] = segment.text
+            segments[#segments + 1] = segment
+        end
+        add(n, expect("{", "to open the names an export publishes"))
+        if cur().kind == "}" then
+            errAt(cur(), "an export's braces need at least one name", "NUPP1002")
+        end
+        while cur().kind ~= "}" do
+            names[#names + 1] = add(n, expectName("in an export's braces"))
+            if cur().kind ~= "," then
+                break
+            end
+            add(n, advance())
+        end
+        add(n, expect("}", "to close an export"))
+        local path = table.concat(parts, ".")
+        for index, name in ipairs(names) do
+            local member = cst.DotIndex(kind = "dotIndex")
+            member.obj = add(member, impliedRequire(path, first))
+            add(member, implied(".", ".", name))
+            member.name = add(member, implied("name", name.text, name))
+            local bound = cst.LocalStmt(names = {name}, types = {}, kind = "localStmt")
+            bound.isConst = true
+            add(bound, implied("name", "const", name))
+            add(bound, implied("=", "=", name))
+            bound.exprs = {add(bound, member)}
+            local exported = cst.ExportStmt(kind = "exportStmt")
+            exported.keyword = add(exported, implied("name", "export", name))
+            exported.stat = add(exported, bound)
+            published[index] = exported
+            table.insert(n, 1 + index, exported)
+        end
+
+        return n
+    end
+
+    --- Makes `declaration` a type the rest of its block can give functions to, with
+    --- each type nested in it, under the path a function names it with.
+    local function declareType(declaration: any, prefix: string?): nil
+        if declaration.name == nil or declaration.kind == "typeAlias" then
+            return
+        end
+        local path = prefix or ""
+        for _, qualifier in ipairs(declaration.qualifiers or {}) do
+            path = path .. qualifier.text .. "."
+        end
+        path = path .. declaration.name.text
+        blockTypes[path] = declaration
+        for _, entry in ipairs(declaration.entries or {}) do
+            if entry.kind == "recordDecl" then
+                declareType(entry, path .. ".")
+            end
+        end
+    end
+
+    --- A function statement: `function f()`, `function a.b.f()` or `function a:m()`.
+    ---
+    --- One that names a type its own block declared is that type's method, static
+    --- function or constructor, and takes the node an entry of the type's block has
+    --- (specs/todo/language/methods.md).
+    local function parseFunctionStatement(annotations: {[string]: boolean}): Node
+        local keyword = advance()
+        local path: {Token} = {expectName("after 'function'")}
+        local dots: {Token} = {}
+        while cur().kind == "." do
+            dots[#dots + 1] = advance()
+            path[#path + 1] = expectName("after '.'")
+        end
+        local colon = cur().kind == ":" and advance() or nil
+        local method = colon and expectName("after ':'") or nil
+        local body = parseFuncbody() as cst.Funcbody
+        local declaration = nuppRules and not method and blockTypes[outsidemembers.ownerPath(path)] or nil
+        if declaration ~= nil and declaration.kind == "cdefStruct" then
+            body.explicitReceiver = outsidemembers.bareSelf(body) or nil
+        elseif declaration ~= nil and outsidemembers.belongs(declaration, path[#path], body, annotations) then
+            local n: any = path[#path].text == "constructor" and cst.ConstructorDecl(kind = "constructorDecl")
+                or cst.InlineMethod(kind = "inlineMethod")
+            add(n, keyword)
+            n.qualifiers = {}
+            for index = 1, #path - 1 do
+                n.qualifiers[index] = add(n, path[index])
+                add(n, dots[index])
+            end
+            local name = add(n, path[#path])
+            if n.kind == "inlineMethod" then
+                n.name = name
+            end
+            n.body = add(n, body)
+            n.memberAnnotations = annotations
+            outsidemembers.attach(declaration, n)
+            return n
+        end
+        local n = cst.FuncStmt(kind = "funcStmt")
+        add(n, keyword)
+        local fn = cst.Funcname(kind = "funcname")
+        fn.base = add(fn, path[1])
+        for index = 2, #path do
+            add(fn, dots[index - 1])
+            add(fn, path[index])
+        end
+        if colon and method then
+            add(fn, colon)
+            fn.method = add(fn, method)
+        elseif body.explicitReceiver then
+            fn.method = path[#path]
+        end
+        n.name = add(n, fn)
+        n.body = add(n, body)
+
+        return n
+    end
+
+    --- A type declaration standing as a statement.
+    local function parseDeclaredType(modifierTok: Token?, visibility: string): Node
+        local declaration = parseTypedecl(modifierTok, visibility)
+        declareType(declaration, nil)
+
+        return declaration
+    end
+
     --- A statement of any kind.
     parseStatement = function(): Node
         local kind = cur().kind
+        local annotations = statementAnnotations or {}
+        statementAnnotations = nil
 
-        if kind == "name" and cur().text == "module" and tokens[i + 1] and tokens[i + 1].kind == "name" then
+        if nuppRules
+            and kind == "name"
+            and cur().text == "module"
+            and tokens[i + 1]
+            and tokens[i + 1].kind == "name"
+        then
             local n = cst.ModuleStmt(kind = "moduleStmt", names = {})
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
@@ -3280,17 +3575,72 @@ export function parse(source: string, filename: string?): ParseResult
                 add(n, advance())
                 n.names[#n.names + 1] = add(n, expectName("after '.' in module name"))
             end
-            hasDeclaredModule = true
+            -- The deletion takes the line, and the blank ones under it when it
+            -- opens the file. Under a comment they keep the comment apart from
+            -- the declaration that follows.
+            local keyword = n.keyword as Token
+            local last = n.names[#n.names] as Token
+            local stop = last.offset + #last.text
+            local blank = source:match(keyword.offset == 1 and "^%s*" or "^[ \t\r]*\n?", stop) or ""
+            errAt(
+                keyword,
+                "a file is the module its path names, so it has no 'module' line",
+                "NUPP1005",
+                "delete the line",
+                {
+                    {
+                        title = "delete the 'module' line",
+                        edits = {{offset = keyword.offset, length = stop + #blank - keyword.offset, newText = ""}}
+                    }
+                }
+            )
             return n
         end
 
-        if isWord(cur(), "export") and hasDeclaredModule and tokens[i + 1] and tokens[i + 1].kind == "=" then
+        if nuppRules and isWord(cur(), "export") and tokens[i + 1] and tokens[i + 1].kind == "=" then
             local n = cst.ExportStmt(kind = "exportStmt")
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
             n.equal = add(n, advance())
+            errAt(
+                n.keyword as Token,
+                "a module's value is written 'return value' at the end of the file",
+                "NUPP1005",
+                "write 'return'",
+                {
+                    {
+                        title = "use 'return'",
+                        edits = {
+                            {
+                                offset = (n.keyword as Token).offset,
+                                length = (n.equal as Token).offset + 1 - (n.keyword as Token).offset,
+                                newText = "return"
+                            }
+                        }
+                    }
+                }
+            )
             n.value = add(n, parseExp())
             return n
+        end
+
+        if nuppRules
+            and kind == "name"
+            and cur().text == "import"
+            and tokens[i + 1]
+            and tokens[i + 1].kind == "name"
+        then
+            return parseImport()
+        end
+
+        if nuppRules
+            and isWord(cur(), "export")
+            and tokens[i + 1]
+            and tokens[i + 1].kind == "name"
+            and tokens[i + 2]
+            and tokens[i + 2].kind == "."
+        then
+            return parsePublish()
         end
 
         if isWord(cur(), "export") and startsExport(i) then
@@ -3312,12 +3662,20 @@ export function parse(source: string, filename: string?): ParseResult
                 )
             )
         then
-            return parseCdef()
+            local declared = parseCdef()
+            if declared.kind == "cdefStruct" then
+                declareType(declared, nil)
+            end
+            return declared
         end
 
         if kind == "@" then
             local n = cst.PragmaStmt(kind = "pragmaStmt")
             local application = parseAnnotationApplication(n)
+            if application.name then
+                annotations[application.name.text] = true
+            end
+            statementAnnotations = annotations
             n.stat = add(n, parseStatement())
             if application.name and application.name.text == "comptime" then
                 local target = n.stat
@@ -3458,31 +3816,17 @@ export function parse(source: string, filename: string?): ParseResult
             return n
 
         elseif startsTypedecl(i) then
-            return parseTypedecl(nil, "module")
+            return parseDeclaredType(nil, "module")
 
         elseif kind == "global" and startsTypedecl(i + 1) then
             -- `global` is gone from the language. Reading the declaration as a local
             -- one keeps every token and reports the word once.
             local globalTok = advance()
             errAt(globalTok, "'global' declarations were removed", "NUPP1005", reservedHelp(globalTok))
-            return parseTypedecl(globalTok, "local")
+            return parseDeclaredType(globalTok, "local")
 
         elseif kind == "function" then
-            local n = cst.FuncStmt(kind = "funcStmt")
-            add(n, advance())
-            local fn = cst.Funcname(kind = "funcname")
-            fn.base = add(fn, expectName("after 'function'"))
-            while cur().kind == "." do
-                add(fn, advance())
-                add(fn, expectName("after '.'"))
-            end
-            if cur().kind == ":" then
-                add(fn, advance())
-                fn.method = add(fn, expectName("after ':'"))
-            end
-            n.name = add(n, fn)
-            n.body = add(n, parseFuncbody())
-            return n
+            return parseFunctionStatement(annotations)
 
         elseif kind == "name"
             and cur().text == "const"
@@ -3557,6 +3901,7 @@ export function parse(source: string, filename: string?): ParseResult
             -- lexed as a name so `local const`, `const = value`, and `const(...)`
             -- retain their ordinary identifier meanings.
             local isConst = kind == "name"
+            local opened = i
             local loctok = advance()
             if cur().kind == "function" then
                 local n = cst.LocalFuncStmt(kind = "localFuncStmt")
@@ -3571,7 +3916,7 @@ export function parse(source: string, filename: string?): ParseResult
             -- when the introducer is followed by a name, so that 'local record = 5'
             -- stays a plain local.
             if not isConst and startsTypedecl(i) then
-                return parseTypedecl(loctok, "local")
+                return parseDeclaredType(loctok, "local")
             end
             local n = cst.LocalStmt(names = {}, types = {}, kind = "localStmt")
             n.isConst = isConst
@@ -3640,7 +3985,22 @@ export function parse(source: string, filename: string?): ParseResult
             end
             if cur().kind == "=" then
                 add(n, advance())
+                local name = n.names[1]
+                local reads = valueNames[name.text] or 0
+                local fn = cur()
                 n.exprs = parseExplist(n)
+                if nuppRules
+                    and fn.kind == "function"
+                    and #n.names == 1
+                    and #n.exprs == 1
+                    and n.exprs[1].kind == "funcExpr"
+                    and n.types[1] == nil
+                    and not name.missing
+                    and (valueNames[name.text] or 0) == reads
+                then
+                    local before = tokens[opened - 1]
+                    refuseBoundFunction(loctok, name, fn, before ~= nil and isWord(before, "export"))
+                end
             end
             return n
 
@@ -3791,6 +4151,8 @@ export function parse(source: string, filename: string?): ParseResult
     local function parseBlockNested(): cst.Block
         local n = cst.Block(stats = {}, kind = "block")
         local returned = false
+        local enclosingTypes = blockTypes
+        blockTypes = {}
         while not BLOCK_FOLLOW[cur().kind] do
             -- A return ends its block [grammar: block = *stat [retstat]]. What follows
             -- is reported once and then parsed as usual, so the rest of the block still
@@ -3820,6 +4182,7 @@ export function parse(source: string, filename: string?): ParseResult
                 n.stats[#n.stats + 1] = add(n, e)
             end
         end
+        blockTypes = enclosingTypes
 
         return n
     end
@@ -3838,6 +4201,7 @@ export function parse(source: string, filename: string?): ParseResult
 
     local function parseChunk(): cst.Chunk
         local root = cst.Chunk(blocks = {}, kind = "chunk")
+        root.plainLua = not nuppRules or nil
         while cur().kind == "@"
             and tokens[i + 1]
             and tokens[i + 1].kind == "not"
@@ -3880,6 +4244,16 @@ export function parse(source: string, filename: string?): ParseResult
             add(root, e)
         end
         root.eof = add(root, advance())
+        -- A type an import binds is loaded only where the file constructs it or
+        -- otherwise reads it as a value.
+        for _, imported in ipairs(importStmts) do
+            for _, entry in ipairs(imported.pattern or {}) do
+                local name = entry.sourceName as Token
+                if not valueNames[name.text] then
+                    entry.typeOnly = implied("name", "type", name)
+                end
+            end
+        end
 
         return root
     end

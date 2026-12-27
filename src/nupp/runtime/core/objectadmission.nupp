@@ -1,5 +1,3 @@
-module nupp.runtime.core.objectadmission
-
 --[[
 Which value slots hold a typed object, through every function of a loaded
 chunk (specs/todo/compiler/core-interpreter.md#checking-objects). `LOADF` and

@@ -1,5 +1,3 @@
-module nupp.core.optimize.cleanup
-
 --[[
 The passes that clear up after the builders. Closed blocks carry every value
 they use, so a graph starts with parameters that only pass a function

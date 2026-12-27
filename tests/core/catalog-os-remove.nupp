@@ -1,5 +1,3 @@
-module nupp.core.catalogosremove
-
 local unique = os.tmpname()
 
 -- Main's extensions of os.remove and os.rename on the core, which Lua does

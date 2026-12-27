@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.entropy
 
 local contracts = require("nupp.runtime.contracts")
 local provider: contracts.EntropyProvider = require("nupp.runtime.bindings.entropy")

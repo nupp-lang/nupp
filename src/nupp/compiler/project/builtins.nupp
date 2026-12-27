@@ -25,7 +25,6 @@ module outside an entry that requires one of its modules. `scripts/core-bridge`
 reads the `file = "..."` and notice names written here to refuse staging a
 builtin's library beside the bridge, so a library row stays on one line.
 ]]
-module nupp.compiler.project.builtins
 
 export type Library = {
     name: string,

@@ -12,7 +12,6 @@ assert(fields == 1)
 
 See [reflection.md](docs/learn/language/reflection.md) for descriptor graphs.
 ]]
-module types.reflect
 
 local implementation = require("nupp.compiler.runtime.reflect")
 local api = implementation.install(rawget(_G, "nupp"))

@@ -1,5 +1,3 @@
-module nupp.runtime.core.typedstorage
-
 --[[
 The storage the typed allocation handlers (nupp.runtime.typed.handlers.alloc)
 place objects in, one for each storage class of

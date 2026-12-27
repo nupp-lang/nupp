@@ -1,5 +1,3 @@
-module example.smithyprotocol
-
 local core = require("serde")
 local smithy = require("example.smithy")
 local routing = require("example.routing")

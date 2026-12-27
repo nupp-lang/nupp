@@ -5,7 +5,6 @@ A contract is an interface image of one type, as bytes. `attach` puts one on eac
 call the checker noted (nupp.compiler.check.compilercalls), and `read` turns one
 back into a type of the environment a unit is checked in.
 ]]
-module nupp.compiler.vm.unitcontracts
 
 local cst = require("nupp.compiler.syntax.cst")
 local interfaceimage = require("nupp.compiler.project.interfaceimage")

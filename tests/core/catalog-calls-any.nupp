@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsany
-
 -- Calls through `any` values are checked when they run: a function held as
 -- `any`, called with its arguments, keeping one result or several; functions
 -- that take and return `any`; and a value that is not a function.

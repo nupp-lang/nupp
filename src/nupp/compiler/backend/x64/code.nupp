@@ -1,5 +1,4 @@
 -- Byte offsets and relocations for the x86-64 selector.
-module nupp.compiler.backend.x64.code
 
 local x64 = require("nupp.compiler.backend.x64.encode")
 

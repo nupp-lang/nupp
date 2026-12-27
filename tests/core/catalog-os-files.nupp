@@ -1,5 +1,3 @@
-module nupp.core.catalogosfiles
-
 local unique = os.tmpname()
 
 -- Lua's calls on file names on the core, as reference Lua 5.5 (built with

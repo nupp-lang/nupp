@@ -1,5 +1,3 @@
-module nupp.core.catalogerrorsruntime
-
 -- Errors the core's own runtime code raises (here its pattern matcher's)
 -- carry their texts, after the position of the line that called the
 -- library function, as Lua's do. The patterns are values, past the checker.

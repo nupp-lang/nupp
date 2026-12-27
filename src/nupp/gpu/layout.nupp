@@ -1,5 +1,4 @@
 @!internal
-module nupp.gpu.layout
 
 local function copied(values: {integer}): {integer}
     local out: {integer} = {}

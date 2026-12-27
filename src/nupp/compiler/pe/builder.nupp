@@ -40,7 +40,6 @@ instruction of the graph. It sits after an instruction of a block or, where
 the current point is an untaken edge, on that edge, and `finish` renumbers its
 values with the graph's. A value nothing else keeps alive is dropped from it.
 ]]
-module nupp.compiler.pe.builder
 
 local graph = require("nupp.compiler.vm.graph")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")

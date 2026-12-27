@@ -14,7 +14,6 @@ Nothing here reads the file system, the clock, the environment, or a random
 source, and the library surface is an explicit allowlist rather than a
 description of one.
 ]]
-module nupp.compiler.comptime
 
 local cst = require("nupp.compiler.syntax.cst")
 local apiidentity = require("nupp.compiler.apiidentity")
@@ -807,9 +806,11 @@ local function installComptimeFunctions(state, env, helpers)
         local node = supplied.node or supplied
         if type(name) == "string" and node and node.kind == "localFuncStmt" and node.name and node.body then
             node = closedEvaluatorHelper(node)
-            local token = function()
+
+            local function token()
                 return name
             end
+
             state.comptimeFunctions[
                 token
             ] = {name = name, node = node, origin = supplied.origin, line = supplied.line, column = supplied.column,}

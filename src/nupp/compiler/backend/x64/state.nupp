@@ -1,5 +1,3 @@
-module nupp.compiler.backend.x64.state
-
 --[[
 What selecting one function on x86-64 keeps as it goes, and the operations every
 family of instructions selects through.

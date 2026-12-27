@@ -2,7 +2,7 @@
 -- it. Building and running the binary is the subject, so both are processes.
 local test = require("assert")
 local loader: any = require
-local fixture: any = loader("helpers.bundlefixture")
+local fixture: any = loader("tests.helpers.bundlefixture")
 local M = {}
 
 function M.bufferFreezeSelectsTheEngineAndFeedsReaders(): nil
@@ -40,7 +40,7 @@ print(region:tostring() == "abc\0def")
     local output, ranOk = fixture.run(dir, "./build/app")
     test(ranOk, "the byte I/O binary runs: " .. tostring(output))
     test.eq(output, "true\n", "buffer freezing selects and uses engine storage")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

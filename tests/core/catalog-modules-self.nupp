@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesself
-
 -- A module that requires itself: its forwarder calls the function once the
 -- module has loaded, and its own require answered the table every other
 -- require of it does.

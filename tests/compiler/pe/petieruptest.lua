@@ -20,8 +20,8 @@
 -- and emitted word counts to build/pe-tierup-background.txt. Run it alone
 -- on a quiet machine (bench/jit/results.md records the measurements).
 local test = require("assert")
-local paths = require("helpers.paths")
-local coreBridge = require("helpers.corebridge")
+local paths = require("tests.helpers.paths")
+local coreBridge = require("tests.helpers.corebridge")
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local targetlayout = require("nupp.compiler.targetlayout")
@@ -692,7 +692,6 @@ local function scalarFixture(fixture, module, names, cases, target)
     local original = assert(read(SCALAR_CORPUS .. "scalar.nupp"))
     local definitions = assert(original:match("^(.*)\nreturn {\n"))
     local source = {
-        "module " .. module,
         definitions,
         'local result = switch assert(os.getenv("NUPP_PE_SCALAR_CASE")) do'
     }
@@ -721,7 +720,7 @@ local function scalarFixture(fixture, module, names, cases, target)
     source[#source + 1] = "end"
     -- A boxed int64 such as fibPair(93) cannot cross the raw result word.
     source[#source + 1] = "print(result)"
-    source[#source + 1] = "export = 0"
+    source[#source + 1] = "return 0"
     write(paths.root .. "/" .. fixture .. ".nupp", table.concat(source, "\n") .. "\n")
 
     return inputs
@@ -768,7 +767,7 @@ function M.theScalarCorpusResumesAtEachBoundary()
         end
     end
     os.remove(paths.root .. "/" .. fixture .. ".nupp")
-    os.remove(paths.root .. "/build/core-guest-programs/source/" .. module .. ".nupp")
+    os.remove(paths.root .. "/build/core-guest-programs/source/" .. fixture .. ".nupp")
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 

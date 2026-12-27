@@ -1,5 +1,3 @@
-module nupp.compiler.vm.framecontract
-
 export function read(definition: any, name: string): any
     local found = nil
     for _, annotation in ipairs(definition and definition.annotations or {}) do

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestcatalog
-
 const native = require("nupp.runtime.vm.intrinsics")
 const frames = require("nupp.runtime.core.frames")
 const values = require("nupp.runtime.vm.values")

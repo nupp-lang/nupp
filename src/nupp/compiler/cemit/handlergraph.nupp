@@ -10,7 +10,6 @@ parameter a variable its incoming edges assign, and each value one variable
 of its exact kind. It covers the operations derived handlers use and raises
 on any other, rather than emitting something it cannot vouch for.
 ]]
-module nupp.compiler.cemit.handlergraph
 
 local CTYPE: {
     [string]: string

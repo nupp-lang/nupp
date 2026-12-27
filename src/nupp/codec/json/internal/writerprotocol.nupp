@@ -1,5 +1,3 @@
-module nupp.codec.json.internal.writerprotocol
-
 export type Frame = {
     kind: string,
     first: boolean,

@@ -1,5 +1,3 @@
-module nupp.core.catalogostime
-
 -- Lua's clock and calendar on the core, as reference Lua 5.5 answers them:
 -- os.clock and os.time by their shape and how two readings relate; os.date
 -- of fixed times in UTC, every conversion Lua takes, and "*t"; os.time of a

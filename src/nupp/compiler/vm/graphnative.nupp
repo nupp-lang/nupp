@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphnative
-
 --- Native operations in the graph: the contracts a native leaf's
 --- declaration and its operations must keep, which the verifier checks.
 local physical = require("nupp.compiler.vm.nativephysical")

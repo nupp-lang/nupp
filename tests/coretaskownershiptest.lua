@@ -1,5 +1,5 @@
 local test = require("assert")
-local providerstate = require("helpers.providerstate")
+local providerstate = require("tests.helpers.providerstate")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")

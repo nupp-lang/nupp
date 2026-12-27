@@ -264,7 +264,8 @@ local MODIFIERS = {sealed = true}
 --- `sealed`.
 function M.exportName(line)
     local rest = line:match("^export%s+(.*)$")
-    if not rest then
+    -- `export = value` and `export a.b.{x}` declare nothing on their line.
+    if not rest or rest:match("^=") or rest:match("^[%w_.]+%.{") then
         return nil
     end
     local kind = false

@@ -16,7 +16,6 @@ alternation order and greedy or lazy repetition are just the order of the two
 arms. Group 0 has no `SAVE` states; a search records where its threads start
 and where they match.
 ]]
-module regex.internal.program
 
 export const MATCH = 1
 export const TRANS = 2

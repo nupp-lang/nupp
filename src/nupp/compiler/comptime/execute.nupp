@@ -7,7 +7,6 @@ environment it reads names from, and the host its calls go through. The host
 holds the limits, which count calls and loop iterations and never time, and
 sites every failure on the checked tree.
 ]]
-module nupp.compiler.comptime.execute
 
 local cst = require("nupp.compiler.syntax.cst")
 local materializeProviders = require("nupp.compiler.comptime.materialize.providers")

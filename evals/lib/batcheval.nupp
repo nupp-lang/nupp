@@ -1,5 +1,3 @@
-module batcheval
-
 -- Tier-1 corpus scheduling and scoreboard construction.
 
 local harness = require("harness")
@@ -284,4 +282,4 @@ function batch.run(options: batch.Options, codes: {string}): {any}
     )
 end
 
-export = batch
+return batch

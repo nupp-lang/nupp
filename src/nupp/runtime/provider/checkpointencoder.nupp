@@ -19,7 +19,6 @@ decide one by one; `askMetatables` the metatables whose tables they do; and
 its records reads only its fields. Every other table, closure and cell its
 hooks must save as the codec would without them.
 ]]
-module nupp.runtime.provider.checkpointencoder
 
 local codec = require("nupp.compiler.project.plaincodec")
 local hostcalls = require("nupp.runtime.hostcalls")

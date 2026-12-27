@@ -10,7 +10,6 @@ or strings differ through a function here, by a `require` it writes itself.
 Any module of the standard library may be the one that calls, so this one
 requires nothing.
 ]]
-module nupp.internal.editiontwo
 
 local valueType: function(borrows value: any): string = type as any
 

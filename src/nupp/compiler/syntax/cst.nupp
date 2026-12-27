@@ -16,7 +16,6 @@ There is one record per production and `Node` is their union, discriminated by
 to another kind is not readable at all: a pass that dispatches on `kind` is
 checked against the vocabulary rather than trusted with it.
 ]]
-module nupp.compiler.syntax.cst
 
 local lexer = require("nupp.compiler.syntax.lexer")
 
@@ -182,6 +181,41 @@ export interface Hints
 
     --- Hidden slot selected for an overloaded static declaration function.
     overloadMember: string?
+
+    --- On a type declaration, the functions of the type written outside its block, in
+    --- source order (nupp.compiler.syntax.outsidemembers).
+    outsideMembers: any
+
+    --- On a function written outside its type's block, the declaration of that type.
+    ownerDeclaration: any
+
+    --- On a function written outside its type's block, the names of the annotations
+    --- written above it.
+    memberAnnotations: {[string]: boolean}?
+
+    --- On a function written outside its type's block, the signature it writes, the
+    --- member entry the checker made for it, and the signature an interface lists that
+    --- it supplies.
+    publishedSignature: any
+
+    memberEntry: any
+    listedSignature: any
+
+    --- Whether it declares one of its type's parameters again, which is refused.
+    repeatsParameter: boolean?
+
+    --- On a function written outside its type's block, runs a read of its signature
+    --- with the locals bound between the type and the function in scope.
+    amongBindings: any
+
+    --- On a type declaration, the scope its block was read in, and the names bound
+    --- before it in its own block when functions are written outside.
+    memberScope: any
+
+    bindingsBefore: any
+
+    --- On the body of a function of a `cdef struct`, that it names its receiver.
+    explicitReceiver: boolean?
 
     staticOverloadOwner: any
     staticOverloadName: string?
@@ -539,7 +573,7 @@ export interface Hints
     --- Header declarations a cheader call brought in.
     cheaderCdef: any
 
-    --- A literal ffi.cdef/pcall declaration block. It has no keyed Nupp cdef node,
+    --- A literal ffi.declare/pcall declaration block. It has no keyed Nupp cdef node,
     --- so hot reload retains it through the conservative module-wide C fallback.
     cdefDeclarationBlock: boolean?
 
@@ -753,6 +787,9 @@ export record Chunk is Hints
     --- `init.nupp`, it also hides every module beneath that namespace.
     documentationInternal: boolean?
 
+    --- Set on a `.lua` file, whose `return` never makes it a declared module.
+    plainLua: boolean?
+
     --- The end-of-file token, which carries the trailing trivia.
     eof: lexer.Token?
 end
@@ -785,9 +822,9 @@ export record ModuleStmt is Hints
     names: {lexer.Token}
 end
 
---- `export` applied to a declaration, or `export = value` for an existing module
---- value. The assignment form lets an established Lua-shaped module adopt a declared
---- identity without changing its runtime identity or allocating wrappers per member.
+--- `export` applied to a declaration, or `export a.b.{x}`, which publishes
+--- declarations another module holds. `equal` and `value` are the removed
+--- `export = value`, kept so its diagnostic can write `return value`.
 export record ExportStmt is Hints
     {Node | lexer.Token}
 
@@ -796,6 +833,16 @@ export record ExportStmt is Hints
     equal: lexer.Token?
     value: Node?
     stat: Node?
+
+    --- The module path of `export a.b.{x}`, which publishes that module's
+    --- declarations.
+    publishedPath: {lexer.Token}?
+
+    --- The names such an export publishes.
+    publishedNames: {lexer.Token}?
+
+    --- The single exports those names stand for, in the same order.
+    published: {ExportStmt}?
 end
 
 --- An `if` and everything that belongs to it.
@@ -1040,6 +1087,14 @@ export record LocalStmt is Hints
 
     --- The one value selected by a binding pattern.
     patternSource: Node?
+
+    --- The `import` that opens the statement, when it is one. Its names are then the
+    --- module's last segment or the types in its braces, and its value is a
+    --- `require` the parser stands in for the path.
+    importTok: lexer.Token?
+
+    --- The names of an import's module path.
+    importPath: {lexer.Token}?
 end
 
 --- A field selected by a shallow local or const binding pattern.
@@ -1454,6 +1509,10 @@ export record InlineMethod is Hints
     --- The method's name.
     name: lexer.Token?
 
+    --- The type it belongs to, outermost first, when it is written outside the
+    --- type's block.
+    qualifiers: {lexer.Token}?
+
     --- Its parameters, returns and block.
     body: Node?
 
@@ -1854,6 +1913,10 @@ export record ConstructorDecl is Hints
 
     --- Names the production this node stands for.
     kind: "constructorDecl"
+
+    --- The type it belongs to, outermost first, when it is written outside the
+    --- type's block.
+    qualifiers: {lexer.Token}?
 
     --- The parameter list and body.
     body: Node?
@@ -3029,7 +3092,10 @@ export function textOf(x: Child): string
             for index = 1, y.triviaCount do
                 parts[#parts + 1] = lexer.triviaText(y, index)
             end
-            parts[#parts + 1] = y.text
+            -- A token the source did not write prints as nothing.
+            if not y.missing then
+                parts[#parts + 1] = y.text
+            end
         else
             for _, child in ipairs(y) do
                 walk(child)
@@ -3200,21 +3266,6 @@ export function returnedLocal(root: Chunk): string?
     return namedModuleLocal(root, returned)
 end
 
---- A declared module's `export = value`, if it has one.
-export function exportAssignment(root: Chunk): ExportStmt?
-    for _, block in ipairs(root.blocks) do
-        if block.kind == "block" then
-            for _, stat in ipairs(block.stats) do
-                if stat.kind == "exportStmt" and stat.value then
-                    return stat
-                end
-            end
-        end
-    end
-
-    return nil
-end
-
 --- Whether any top-level statement of a file is an `export`.
 local function exports(root: Chunk): boolean
     for _, block in ipairs(root.blocks) do
@@ -3244,14 +3295,9 @@ export function moduleReturn(root: Chunk): ReturnStmt?
     return last and last.kind == "returnStmt" and #last.exprs == 1 and last or nil
 end
 
---- The value a declared module names as its own, written `return value` at the end of
---- the file or `export = value`. Without one the compiler builds a table from the
---- exports.
+--- The value a module names as its own, written `return value` at the end of the
+--- file. Without one the compiler builds a table from the exports.
 export function moduleValue(root: Chunk): Node?
-    local assignment = exportAssignment(root)
-    if assignment then
-        return assignment.value
-    end
     local returned = moduleReturn(root)
 
     return returned and returned.exprs[1] or nil
@@ -3260,7 +3306,7 @@ end
 --- Names the method table of an explicit array-backed module export.
 ---
 --- Only an annotated array local and a local literal method table connected by
---- `export = setmetatable(argv, {__index = M})` publish M's namespace. Computed
+--- `return setmetatable(argv, {__index = M})` publish M's namespace. Computed
 --- metatables and extra metamethods keep the ordinary export boundary.
 export function arrayExportLocal(root: Chunk): string?
     local value = moduleValue(root)
@@ -3348,10 +3394,12 @@ export function declVisibility(declaration: Declaration, moduleLocal: string?): 
     return written or "local"
 end
 
---- The dotted name of the module this file declares, and its `module` line if it wrote
---- one. A file that exports needs no such line: it is the module its path names.
+--- The dotted name of the module this file declares. A file that exports, or that ends
+--- by returning its value, is the module its path names. A file that does neither is a
+--- script. The second result is a `module` line, which only a refused file still has.
 ---
---- @param pathName the name the file's path gives it, for a file with no `module` line
+--- @param pathName the name the file's path gives it, or `"<anonymous>"` for a file
+---   outside every include root, which only an export makes a module
 export function declaredModule(root: Chunk?, pathName: string?): string?, ModuleStmt?
     for _, block in ipairs(root and root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
@@ -3364,8 +3412,11 @@ export function declaredModule(root: Chunk?, pathName: string?): string?, Module
             end
         end
     end
-    if pathName and root and exports(root) then
-        return pathName, nil
+    if pathName and root then
+        local returns = pathName ~= "<anonymous>" and not root.plainLua and moduleReturn(root) ~= nil
+        if returns or exports(root) then
+            return pathName, nil
+        end
     end
 
     return nil, nil

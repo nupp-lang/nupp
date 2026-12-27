@@ -1,5 +1,3 @@
-module nupp.core.catalogbufferstate
-
 const bytes = require("bytes")
 
 local span = require("bytes.span")

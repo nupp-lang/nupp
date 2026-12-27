@@ -1,5 +1,3 @@
-module nupp.compiler.vm.ownedcallables
-
 local cst = require("nupp.compiler.syntax.cst")
 local stubmodules = require("nupp.compiler.vm.stubmodules")
 export const MODULE = "nupp.runtime.provider.corecallable"

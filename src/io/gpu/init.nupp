@@ -37,7 +37,6 @@ upload/download only where the program asks for them.
 applied with `buffer:view(layout)` without allocating device storage.
 Transfers remain dense; layout-aware kernels consume the explicit metadata.
 ]]
-module io.gpu
 
 local {
     type Buffer as ApiBuffer,

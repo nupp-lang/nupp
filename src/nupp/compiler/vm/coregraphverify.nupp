@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphverify
-
 local graph = require("nupp.compiler.vm.graph")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local schema = require("nupp.compiler.vm.coregraphschema")

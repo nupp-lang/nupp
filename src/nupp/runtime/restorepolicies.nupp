@@ -8,7 +8,6 @@ value can reach a type some other module's policy covers, so that module has
 loaded before the walk begins. The snapshot codec then finds the policy of a
 record by its declaration.
 ]] @!internal
-module nupp.runtime.restorepolicies
 
 local reflection = require("nupp.runtime.provider.corereflection")
 local metatable = require("nupp.internal.metatable")

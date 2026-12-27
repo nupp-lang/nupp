@@ -1,5 +1,3 @@
-module nupp.runtime.core.integerrecipe
-
 -- Encoding shared by checked lowering and the core's two-operation region.
 export const ADD: uint64 = 1ULL
 export const SUB: uint64 = 2ULL

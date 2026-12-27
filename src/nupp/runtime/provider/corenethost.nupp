@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.corenethost
 
 const netcalls = require("nupp.runtime.netcalls")
 const pollcalls = require("nupp.runtime.pollcalls")

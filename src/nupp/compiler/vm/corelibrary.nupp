@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corelibrary
-
 -- The core's library calls (the core-only LibCall instruction), defined once.
 -- The compiler reads this table to emit them, and nupp.core.librarycallsgen
 -- writes the runtime's constants from it

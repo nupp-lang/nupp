@@ -3,14 +3,14 @@ local globals: any = _G
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local fmt: any = loader("nupp.tools.fmt")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local types: any = loader("nupp.compiler.types")
 local generics: any = loader("nupp.compiler.types.generics")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local diagnosticRun = 0

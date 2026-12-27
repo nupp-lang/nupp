@@ -17,7 +17,6 @@ a pass changes the graph without saying it preserves them.
 `run` answers a report: for each pass its runs, changes and seconds, and
 whether the budget ran out.
 ]]
-module nupp.compiler.pe.graphpasses
 
 --- The instructions and blocks of `g`: what one run of a pass over it costs.
 export function size(g: any): integer

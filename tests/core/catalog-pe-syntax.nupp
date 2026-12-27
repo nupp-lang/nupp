@@ -1,5 +1,3 @@
-module nupp.core.catalogpesyntax
-
 -- The statements and expressions the partial evaluator compiles last (pesyntaxtest):
 -- required modules read as values, pragmas, local type aliases, short functions,
 -- unsigned 64-bit literals and `~>>`, what stands among other operands (optional reads

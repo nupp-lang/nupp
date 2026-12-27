@@ -1,5 +1,3 @@
-module nupp.runtime.core.framedsnapshot
-
 --[[
 Tables on a task's data stacks (nupp.runtime.core.framedbacking) in its checkpoint
 (nupp.runtime.core.datasnapshot). A checkpoint keeps every word of a stack, but a

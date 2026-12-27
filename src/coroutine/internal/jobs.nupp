@@ -29,7 +29,6 @@ specs/todo/runtime/parallel-game-storage.md), and publishes the module as
 `coroutine.jobs`. Until then a job runs on the calling thread when it starts, which
 is one order the contract allows.
 ]]
-module coroutine.internal.jobs
 
 local span = require("bytes.span")
 

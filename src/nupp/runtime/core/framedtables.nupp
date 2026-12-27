@@ -1,5 +1,3 @@
-module nupp.runtime.core.framedtables
-
 --[[
 Making a table in frame storage (nupp.runtime.core.framedbacking), and moving one
 that outgrows it to the collected heap.

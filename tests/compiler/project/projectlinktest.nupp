@@ -1,13 +1,13 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local fmt: any = loader("nupp.tools.fmt")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local currentDir = assert((assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")))
 local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. HERE .. "/..")
 
@@ -16,7 +16,7 @@ local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. 
 local function nuppExecute(command: any): any
     local dir, argv, out, err = command:match("^cd '([^']+)' && '[^']+/bin/nupp' (.-) > '?([^' ]+)'? 2> '([^']+)'$")
     assert(dir, "not a nupp command line: " .. command)
-    local incli = loader("helpers.incli")
+    local incli = loader("tests.helpers.incli")
     local status, stdout, stderr = incli.run(incli.words(argv), {cwd = dir, descriptors = true})
     if out ~= "/dev/null" then
         local file = assert(io.open(out, "wb"))
@@ -59,7 +59,7 @@ local function withProject(files: any, callback: any): any
         writeFile(dir .. "/" .. path, text)
     end
     local ok, result = pcall(callback, dir)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(result, 0)
     end
@@ -80,7 +80,7 @@ local function withWorkerProject(files: any, callback: any): ...any
         os.remove(workerRoot)
         assert(loader("nupp.compiler.fs").mkdir(workerRoot))
     else
-        loader("helpers.scratchdir").remove(workerRoot .. "/src")
+        loader("tests.helpers.scratchdir").remove(workerRoot .. "/src")
     end
     for path, text in pairs(files) do
         writeFile(workerRoot .. "/" .. path, text)
@@ -140,7 +140,6 @@ function M.qualifiedAliasLeavesTheDefiningInterfaceUnchanged(): nil
     withProject(
         {
             ["src/model.nupp"] = [[
-module model
 export record Item
     value: integer
 end
@@ -148,12 +147,11 @@ end
             [
                 "src/facade.nupp"
             ] = [[
-module facade
 local model = require("model")
 local api = {}
 type api.Alias = model.Item
 api.Alias = model.Item
-export = api
+return api
 ]],
         },
         function(dir)
@@ -183,7 +181,6 @@ end
     withProject(
         {
             ["src/model.nupp"] = [[
-module model
 export record Item
     length: @nosuspend function(Item): integer
 end
@@ -276,7 +273,7 @@ return setmetatable(model, {})
 ]],
             [
                 "src/nupp/fixtures/use.nupp"
-            ] = "module nupp.fixtures.use\nlocal model = require(\"nupp.fixtures.model\")\n"
+            ] = "local model = require(\"nupp.fixtures.model\")\n"
             .. "local w: model.Wrapped = model.Wrapped(id = 1)\n",
         },
         function(dir)
@@ -816,8 +813,6 @@ local function exportedSignatureDoesNotFreezeAnAliasItNames(): any
             [
                 "src/holder.nupp"
             ] = [[
-module holder
-
 const tasks = require("coroutine")
 
 export type Handle = tasks.Task<function(): integer>
@@ -855,8 +850,6 @@ function M.anExportedComptimeAliasCrossesOnlyIntoComptimeCode(): nil
             [
                 "src/schema.nupp"
             ] = [[
-module schema
-
 @comptime export type Field = {
     @readonly name: string,
     @readonly read: type?,
@@ -866,8 +859,6 @@ module schema
             [
                 "src/use.nupp"
             ] = [[
-module use
-
 const schema = require("schema")
 
 local record User
@@ -898,8 +889,6 @@ end
 -- The function is the worker contract. Submission infers its complete argument and
 -- result packs, while the same declaration remains directly callable.
 local WORKER_JOBS = [[
-module jobs.hash
-
 export type Job = {name: string, bytes: string}
 export type Answer = {name: string, hash: uint64}
 
@@ -919,8 +908,6 @@ local function workerTaskChecksLikeAnOrdinaryFunctionCall(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.hash")
 const tasks = require("coroutine")
 
@@ -950,8 +937,6 @@ local function workerTaskReportsArgumentAndResultMistakes(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.hash")
 const tasks = require("coroutine")
 
@@ -998,8 +983,6 @@ local function workerTaskPreservesCompleteResultPacks(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.hash")
 const tasks = require("coroutine")
 
@@ -1029,8 +1012,6 @@ end
 -- What a copy between isolated states can and cannot reproduce, decided from the
 -- submitted signature rather than from the values one call happens to pass.
 local COPY_JOBS = [[
-module jobs.copy
-
 export record Point
     x: integer
     y: integer
@@ -1089,8 +1070,6 @@ local function workerTaskAcceptsWhatACopyCanReproduce(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.copy")
 const tasks = require("coroutine")
 
@@ -1121,8 +1100,6 @@ local function workerTaskRefusesASignatureNoCopyCanCross(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.copy")
 const tasks = require("coroutine")
 
@@ -1177,8 +1154,6 @@ local function taskScopeCarriesAutomaticCleanup(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const tasks = require("coroutine")
 
 export function opened(): nil
@@ -1233,8 +1208,6 @@ function M.aConsumerNamesAnotherModulesTerminal(): nil
             [
                 "src/gate.nupp"
             ] = [[
-module gate
-
 export record Ticket
     id: integer
 end
@@ -1250,8 +1223,6 @@ end
             [
                 "src/hall.nupp"
             ] = [[
-module hall
-
 const turnstile = require("gate")
 
 export function admit(): nil
@@ -1262,8 +1233,6 @@ end
             [
                 "src/booth.nupp"
             ] = [[
-module booth
-
 local gate = require("gate")
 
 export function admit(): nil
@@ -1412,7 +1381,6 @@ function M.defaultBodiesFollowTypeOnlyImportsAndAliases(): nil
             [
                 "src/greet.nupp"
             ] = [[
-module greet
 export interface Greeter
     name: string
     function hello(self): string
@@ -1421,7 +1389,6 @@ export interface Greeter
 end
 ]],
             ["src/facade.nupp"] = [[
-module facade
 local greet = require("greet")
 export type Renamed = greet.Greeter
 ]],

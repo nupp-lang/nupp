@@ -1,5 +1,3 @@
-module nupp.core.wordlibrarygen
-
 local generator = require("nupp.core.librarycallsgen")
 
 export function source(): string

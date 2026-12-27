@@ -17,7 +17,6 @@ it may still grow a collection the call gives it. A callee whose type says nothi
 allocate.
 Raising an error is not counted: it ends the work the answer is about.
 ]]
-module nupp.compiler.heapfacts
 
 const cst = require("nupp.compiler.syntax.cst")
 const placement = require("nupp.compiler.placement")

@@ -13,7 +13,6 @@ local function checked(source, moduleName)
     local parsed = parser.parse(
         source
         or [[
-module nupp.core.callarguments
 const host = require("nupp.runtime.hostcalls")
 local function failure(self: any, value: any): nil
     host.argerror(2, "?", "invalid format", 2)
@@ -23,7 +22,7 @@ local reader = box.read
 box:read("x")
 reader(box, "x")
 pcall(reader, box, "x")
-export = nil
+return nil
 ]],
         path
     )
@@ -82,12 +81,11 @@ function M.profileEightWithoutPrimitiveHasNoDiagnostics()
     local output = executable.fromChecked(
         checked(
             [[
-module nupp.core.callarguments
 local function plain(value: any): nil
     return nil
 end
 plain(nil)
-export = nil
+return nil
 ]]
         ),
         8
@@ -223,7 +221,7 @@ local function failure(): nil
 end
 readFile("x")
 failure()
-export = nil
+return nil
 ]]
     ):format(name, member)
 end
@@ -297,7 +295,6 @@ end
 function M.checkedStandardOsBindingForwardsOnlyItsIssuedHostCall()
     local input = checked(
         [[
-module nupp.runtime.standardos
 const host = require("nupp.runtime.hostcalls")
 local original: any = rawget(_G, "os")
 local luaRemove = original.remove

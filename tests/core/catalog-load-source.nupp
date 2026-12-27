@@ -1,5 +1,3 @@
-module nupp.core.catalogloadsource
-
 -- Lua's loaders over source text, which the compiler this program carries
 -- compiles on the core (named below, as the test runner names it): the
 -- chunk's locals, loops, closures, tables, string methods, protected

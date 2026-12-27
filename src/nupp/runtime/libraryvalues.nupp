@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.libraryvalues
-
 --[[
 The core's library functions as values. A call of `tostring` is an operation
 the core makes itself; `tostring` passed, stored, or handed to `pcall` is the

@@ -1,5 +1,3 @@
-module nupp.core.catalogtaskstackarrays
-
 -- Arrays a block proves its own, twenty elements long, more than a frame's
 -- private slots hold. They go on the running thread's data stack
 -- (NUPP_TASK_STACKS), a coroutine's or the main thread's, and are popped at

@@ -1,5 +1,3 @@
-module nupp.runtime.core.corepattern
-
 -- Lua 5.5 pattern matching (lstrlib's match), over byte addresses. Lua's
 -- matcher recurses; native leaves have static call-chain extents, so this one
 -- keeps lstrlib's order of attempts with an explicit backtracking stack:
