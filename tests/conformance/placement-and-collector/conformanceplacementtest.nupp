@@ -160,8 +160,8 @@ conformance.case(
     function(): nil
         local counts = conformance.opcodes(
             [[
-local function total(n: i64): i64
-    local sum: i64 = 0
+local function total(n: int64): int64
+    local sum: int64 = 0
     for i = 1, n do
         sum = sum + i
     end
