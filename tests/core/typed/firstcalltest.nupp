@@ -614,11 +614,11 @@ end
 function M.aLoadedChunksNativeCodeIsCheckedAndNeverRun(): nil
     const SOURCE = "local function one(): integer return 1 end\nreturn one()"
     local section = native.encode(native.assemble({machine = system.architecture, runtime = 1}, {}, 0))
-    local before = calls.request(10)
+    local before = calls.request(13)
     local answer, problem = carrying(SOURCE, section)
     test.eq(problem, nil)
     test.eq(answer, 1)
-    test.eq(calls.request(10), before)
+    test.eq(calls.request(13), before)
     _, problem = carrying(SOURCE, "\0" .. section:sub(2))
     assert(problem ~= nil, "a section must start with its magic")
 end

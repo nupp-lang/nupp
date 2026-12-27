@@ -971,9 +971,50 @@ static int mappingdenied (void) {
   return setting && !strcmp(setting, "deny");
 }
 
+/* A copy of an image's code, which every thread that runs the image shares and
+ * which stays until the process ends. */
+struct imagecopy {
+  uint64_t identity;
+  unsigned char *pages;
+};
+
+static _Atomic(struct imagecopy *) sharedcopy;
+
+/* The shared copy of the code `identity` names, or 0. */
+static unsigned char *sharedpages (uint64_t identity) {
+  struct imagecopy *held = atomic_load(&sharedcopy);
+
+  return held && held->identity == identity ? held->pages : 0;
+}
+
+/* Shares the copy at `pages`, unless there is one of some image already. */
+static void sharepages (uint64_t identity, unsigned char *pages) {
+  struct imagecopy *none = 0;
+  struct imagecopy *made = malloc(sizeof(*made));
+
+  if (!made) {
+    return;
+  }
+
+  made->identity = identity;
+  made->pages = pages;
+
+  if (!atomic_compare_exchange_strong(&sharedcopy, &none, made)) {
+    free(made);
+  }
+}
+
+/* Whether the code at `code` outlives the entry that runs it. */
+static int staysmapped (const void *code) {
+  struct imagecopy *held = atomic_load(&sharedcopy);
+
+  return nuppnativeislinked(code) || (held && held->pages == code);
+}
+
 /* CODE_IMAGE: runs the code of the native code section at `section`, which
  * the program's image carries: the program's own where it is linked in, or
- * else a copy. Answers where the code is, or 0. */
+ * else a copy, the one another thread made where there is one. Answers where
+ * the code is, or 0. */
 static uint64_t imagecode (const void *section) {
   size_t page;
   size_t bytes = section ? nuppnativebytes(section) : 0;
@@ -986,6 +1027,13 @@ static uint64_t imagecode (const void *section) {
 
   if (linked) {
     return (uint64_t)(uintptr_t)linked;
+  }
+
+  uint64_t identity = nuppnativeidentity(section);
+  unsigned char *shared = sharedpages(identity);
+
+  if (shared) {
+    return (uint64_t)(uintptr_t)shared;
   }
 
   if (mappingdenied() || bytes > REGION || pagesize(&page)) {
@@ -1015,6 +1063,8 @@ static uint64_t imagecode (const void *section) {
 
     return 0;
   }
+
+  sharepages(identity, pages);
 
   return (uint64_t)(uintptr_t)pages;
 }
@@ -1085,7 +1135,7 @@ uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
     return imagecode(code);
   }
 
-  if (operation == CODE_FREE && nuppnativeislinked(code)) {
+  if (operation == CODE_FREE && staysmapped(code)) {
     return 1;
   }
 

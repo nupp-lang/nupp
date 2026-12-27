@@ -11,6 +11,9 @@ frame ahead of each such call, but a pass may keep a value longer than its slot
 does: this finds the slot of each reference again from the finished graph, and
 refuses a graph that has none for one.
 
+The slots of a function built into its caller's graph are numbered apart from the
+caller's (nupp.core.optimize.builder's SCOPE_SLOTS), as they are in another frame.
+
 A value read from memory, answered by a call or carried by a parameter that may be
 either is a reference where it is boxed. One that is computed or constant is a
 number, which a collection has no need of.

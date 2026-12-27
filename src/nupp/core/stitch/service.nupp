@@ -54,10 +54,10 @@ const INTEGERS: integer = 3
 const STOPPED: integer = 4
 const CLOSURE: integer = 5
 const REGION: integer = 6
-const LINES: integer = 11
+const LINES: integer = 14
 
 -- What is asked at any time.
-const CARRIED: integer = 10
+const CARRIED: integer = 13
 
 --- What stitching has done so far in this program.
 export type Counts = {

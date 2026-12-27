@@ -14,7 +14,8 @@ alone, since what it replaces guessed something that is no longer so.
 
 A second table holds what was asked for: 0 for nothing, REFUSED for a function the
 compiler will not take, or the address of a word that is 0 until the compiler
-leaves its answer there. The compiler is on a thread of its own and writes that word
+leaves its answer there, with the bit STALE when the function has changed since and
+the answer is of no use. The compiler is on a thread of its own and writes that word
 last. The answer is the address of the pages it filled, so what is read of them
 follows the word it was read from.
 
@@ -44,10 +45,12 @@ const NOWHERE: uint64 = 0ULL
 -- What a compiler that will not compile the function answers.
 const REFUSED: uint64 = 1ULL
 
+-- The bit of the address of an answer that is of no use when it comes.
+const STALE: uint64 = 2ULL
+
 -- The bit of its header's first word that tier 2's code has, and what its maker leaves
--- there: that
--- alone for a piece that goes in front of everything, and WHOLE for one that
--- replaces what tier 2 made before.
+-- there: that alone for a piece that goes in front of everything, and WHOLE for one
+-- that replaces what tier 2 made before.
 const TIER_TWO: uint64 = 1ULL
 
 const WHOLE: uint64 = 3ULL
@@ -206,9 +209,32 @@ export function turnsHot(count: uint64): boolean
     return count >= HOT and count & (count - 1ULL) == 0ULL
 end
 
--- Whether a program asks for tier 2 code.
+-- Whether a program asks for tier 2 code. It asks for none while there are
+-- breakpoints, which that code runs past.
 local function asks(services: voidptr): boolean
     return field(services, native.fieldOffset<guestscope.Services>("requester")) ~= 0ULL
+        and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL
+end
+
+--- Drops the code of function `id`, which has changed: it has `state` from now on, and
+--- what was asked for of it is not published. What it had stays mapped, for whoever is
+--- in it.
+export function drop(services: voidptr, id: uint64, state: uint64): nil
+    local at = stateAt(services, id)
+    if at == 0ULL then
+        return
+    end
+    native.store64(native.pointer(at), 0, state)
+    local request = requestAt(services, id)
+    if request ~= 0ULL then
+        local word = native.load64(native.pointer(request), 0)
+        if word > REFUSED then
+            native.store64(native.pointer(request), 0, word | STALE)
+        end
+    end
+    if field(services, native.fieldOffset<guestscope.Services>("hot")) == id + 1ULL then
+        native.store64(services, native.fieldOffset<guestscope.Services>("hot"), 0ULL)
+    end
 end
 
 --- Has the program ask for code of function `id`, which is hot, when it next can,
@@ -261,12 +287,17 @@ export function collect(services: voidptr, id: uint64): nil
     if word <= REFUSED then
         return
     end
-    local answer = native.load64(native.pointer(word), 0)
+    local answer = native.load64(native.pointer(word & ~STALE), 0)
     if answer == 0ULL then
         return
     end
     local left = REFUSED
-    if answer ~= REFUSED and publish(services, stateAt(services, id), answer) then
+    if word & STALE ~= 0ULL then
+        left = 0ULL
+        if answer ~= REFUSED then
+            compiled.freeStitched(answer - native.sizeOf<compiled.StitchedRegion>())
+        end
+    elseif answer ~= REFUSED and publish(services, stateAt(services, id), answer) then
         left = 0ULL
     end
     native.store64(native.pointer(request), 0, left)

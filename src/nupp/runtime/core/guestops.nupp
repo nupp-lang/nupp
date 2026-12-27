@@ -91,11 +91,9 @@ export function allocationSite(ctx: voidptr, frame: voidptr, pc: voidptr): nil
     end
 end
 
--- The address of capture `index` of the closure `frame` runs, or zero when it
--- runs none or one with fewer. The first word of a closure's body is its
--- function.
-export function capture(frame: voidptr, index: uint64): uint64
-    local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+-- The address of capture `index` of `closure`, or zero when that is none or one with
+-- fewer. The first word of a closure's body is its function.
+export function captureOf(closure: uint64, index: uint64): uint64
     if closure & values.TAG_MASK ~= values.TAG_OBJ then
         return 0ULL
     end
@@ -109,6 +107,12 @@ export function capture(frame: voidptr, index: uint64): uint64
     end
 
     return native.load64(header, native.fieldOffset<heap.Header>("auxPtr")) + (index + 1ULL) * 8ULL
+end
+
+-- The address of capture `index` of the closure `frame` runs, or zero when it
+-- runs none or one with fewer.
+export function capture(frame: voidptr, index: uint64): uint64
+    return captureOf(native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")), index)
 end
 
 -- The string entry `index` of the typed pool of the function `frame` runs
@@ -346,6 +350,46 @@ export function heapTarget(callee: uint64): uint64
     local first = native.load64(native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))), 0)
 
     return (first & values.PAYLOAD) + 1ULL
+end
+
+--- Whether compiled code goes on into its own copy of function `body` for a typed call
+--- of `callee`, which names function `target`: 1 when that is what the call runs now,
+--- there is nothing a call would stop for, and `count` more frames of `bytes` in all
+--- have room, since the copy makes them only where something needs one. It then
+--- charges for the call. Otherwise answers 0 with nothing done.
+export function inlines(
+    ctx: voidptr,
+    callee: uint64,
+    target: uint64,
+    body: uint64,
+    count: uint64,
+    bytes: uint64
+): uint64
+    local remaining = native.load64(ctx, context.REMAINING)
+    if native.load64(ctx, context.STATUS) ~= 0ULL
+        or native.load64(ctx, context.CANCELLED) ~= 0ULL
+        or remaining == 0ULL
+        or native.load64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("breakpointcount")
+        ) ~= 0ULL
+    then
+        return 0ULL
+    end
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local called = heapTarget(callee)
+    if called == 0ULL
+        or called ~= target + 1ULL and reload.identity(c, called - 1ULL) ~= reload.identity(c, target)
+        or reload.body(c, target) ~= body
+        or not frames.fits(native.loadPointer(ctx, context.STATE), count, bytes)
+    then
+        return 0ULL
+    end
+    if remaining ~= context.UNLIMITED then
+        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+    end
+
+    return 1ULL
 end
 
 --- A handler's guess about `value`, a fact of the operand its family declares a

@@ -21,7 +21,7 @@ as stitched code is, with the address of its caller's `stitchedexit` for its fir
 argument and the `pc` in that record, and leaves in the record where the function
 goes on. The runtime finds the code or handler for that. A failure leaves no `pc`.
 
-Code made ahead of time (nupp.core.native.function) is entered like published
+Code made ahead of time (nupp.core.native.compile) is entered like published
 code, but its entry leaves the byte of the instruction in place of the `pc`.
 
 A guard that fails leaves the same way: its frame state says what its block
@@ -35,6 +35,7 @@ test of it.
 
 const flat = require("nupp.compiler.vm.graphflat")
 const staged = require("nupp.core.optimize.builder")
+local context = require("nupp.runtime.core.context")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 --- Where a function's code runs.
@@ -42,6 +43,11 @@ export type Place = {
     --- The address of the function's bytecode, or nil for code that is made ahead of
     --- time and holds no address: it reads its bytecode's from its frame.
     code: integer?,
+
+    --- The address of the bytecode of the function a typed call names, for one built
+    --- into the graph, or nil for code that holds no address: it reads that from the
+    --- runtime's table of functions.
+    codeOf: (function(integer): integer)?,
 
     --- The opcode each instruction was compiled with, which its byte in memory
     --- may no longer hold.
@@ -95,6 +101,12 @@ const FRAME = 6
 -- Where a frame has the address of its function's bytecode.
 const FRAME_CODE = "nupp.runtime.core.frames.Frame.code"
 
+-- Where the runtime's table of functions is, the bytes of each one's row, and where
+-- that has the address of its bytecode.
+const CATALOG_FUNCTIONS = "nupp.runtime.core.guestcatalog.Catalog.infos"
+const FUNCTION = "nupp.runtime.core.frames.FunctionInfo"
+const FUNCTION_CODE = "nupp.runtime.core.frames.FunctionInfo.code"
+
 -- The state of one lowering: the graph it reads and the one it makes, and
 -- where each value and block of the first went.
 local type Lowering = {
@@ -142,6 +154,13 @@ local function store(l: Lowering, at: integer, base: integer, offset: integer, i
     flat.append(l.to, at, "NativeStore", nil, 0, base, word(l, at, offset), id, WORD)
 end
 
+-- The address `byte` bytes after the one that the word `start` is.
+local function addTo(l: Lowering, at: integer, start: integer, byte: integer): integer
+    local place = emit(l, at, "NativeConstant", "uint64", byte)
+
+    return emit(l, at, "NativePointer", "voidptr", emit(l, at, "IAdd", "uint64", start, place))
+end
+
 -- The address of the instruction at `byte` of the function's bytecode.
 local function instructionAt(l: Lowering, at: integer, byte: integer): integer
     local code = l.place.code
@@ -149,9 +168,8 @@ local function instructionAt(l: Lowering, at: integer, byte: integer): integer
         return address(l, at, (code as integer) + byte)
     end
     local start = load(l, at, "uint64", FRAME, word(l, at, l.place.layout(FRAME_CODE)), WORD)
-    local place = emit(l, at, "NativeConstant", "uint64", byte)
 
-    return emit(l, at, "NativePointer", "voidptr", emit(l, at, "IAdd", "uint64", start, place))
+    return addTo(l, at, start, byte)
 end
 
 -- The byte of the function's code that value `id` of the read graph is the
@@ -401,6 +419,29 @@ local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: in
     return after
 end
 
+-- The address instruction `id` names of a function built into the read graph.
+local function functionAddress(l: Lowering, at: integer, id: integer): integer
+    local codeOf = l.place.codeOf
+    local target, byte = flat.argument(l.from, id, 1) as integer, flat.argument(l.from, id, 2) as integer
+    if codeOf ~= nil then
+        return address(l, at, codeOf(target) + byte)
+    end
+    local layout = l.place.layout
+
+    local function follow(from: integer, offset: integer): integer
+        return load(l, at, "uint64", from, word(l, at, offset), WORD)
+    end
+
+    local function pointer(value: integer): integer
+        return emit(l, at, "NativePointer", "voidptr", value)
+    end
+
+    local catalog = pointer(follow(CTX, context.CATALOG))
+    local functions = pointer(follow(catalog, layout(CATALOG_FUNCTIONS)))
+
+    return addTo(l, at, follow(functions, target * layout(FUNCTION) + layout(FUNCTION_CODE)), byte)
+end
+
 -- Instruction `id` of the read graph at the end of block `at`. Answers the
 -- block after it.
 local function instruction(l: Lowering, at: integer, id: integer, last: {[integer]: integer}): integer
@@ -419,13 +460,16 @@ local function instruction(l: Lowering, at: integer, id: integer, last: {[intege
     local made: integer = switch g.operations[id] do
         case "ValueOf", "ValueBits" -> operand(1)
         case "CodeAddress" -> instructionAt(l, at, flat.argument(g, id, 1) as integer)
+        case "FunctionAddress" -> functionAddress(l, at, id)
         case "NativeLayout" -> word(l, at, l.place.layout(flat.argument(g, id, 1) as string))
         case "SlotLoad" -> do
-            local offset = word(l, at, (flat.argument(g, id, 2) as integer) * WORD)
+            local slot = (flat.argument(g, id, 2) as integer) % staged.SCOPE_SLOTS
+            local offset = word(l, at, slot * WORD)
             yield load(l, at, loweredKind(g.kinds[result]), operand(1), offset, WORD)
         end
         case "SlotStore" -> do
-            store(l, at, operand(1), (flat.argument(g, id, 3) as integer) * WORD, operand(2))
+            local slot = (flat.argument(g, id, 3) as integer) % staged.SCOPE_SLOTS
+            store(l, at, operand(1), slot * WORD, operand(2))
             yield 0
         end
         else -> copied(l, at, id)

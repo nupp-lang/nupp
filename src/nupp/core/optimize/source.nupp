@@ -84,3 +84,23 @@ export function read(count: integer, word: function(integer): integer): ({Instru
 
     return instructions, opcodes
 end
+
+-- The opcode of a typed call, whose second word is the function it names.
+const CALL = "CALLT"
+
+--- The functions the typed calls in `words`, two for each instruction, name, in the
+--- order they are first called.
+export function calledBy(words: {integer}): {integer}
+    local found: {integer} = {}
+    local seen: {[integer]: boolean} = {}
+    for at = 1, #words, program.INSTRUCTION_BYTES // WORD do
+        local known = byId[words[at] & OPCODE]
+        local target = words[at + 1]
+        if known ~= nil and known.name == CALL and not seen[target] then
+            seen[target] = true
+            found[#found + 1] = target
+        end
+    end
+
+    return found
+end

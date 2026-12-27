@@ -49,6 +49,10 @@ const EFFECTS: {
     ["nupp.runtime.core.guestscope.integer"] = "safepoint",
     ["nupp.runtime.core.guestops.pooledString"] = "safepoint",
     ["nupp.runtime.core.guestindex.direct"] = "write",
+    ["nupp.runtime.core.guestops.capture"] = "read",
+    ["nupp.runtime.core.guestops.cellHeader"] = "read",
+    ["nupp.runtime.core.guestscope.store"] = "write",
+    ["nupp.runtime.core.typedstorage.storeReference"] = "write",
     ["nupp.runtime.core.guestops.checkpoint"] = "write",
     ["nupp.runtime.core.guestops.state"] = "read",
     ["nupp.runtime.core.frameaccess.active"] = "read",
@@ -64,15 +68,22 @@ export const SCOPES = "nupp.runtime.core.servicescope"
 
 const FRAMES = "nupp.runtime.core.frames"
 
--- The fields compiled code reads besides those the handlers name: the error
--- (nupp.core.optimize.lower), and a frame's windows (nupp.core.optimize.entries).
+--- The runtime module with the table of functions, which no handler names either.
+export const CATALOGS = "nupp.runtime.core.guestcatalog"
+
+-- The fields compiled code reads besides those the handlers name: the error, where a
+-- function's bytecode is (nupp.core.optimize.lower), and a frame's windows
+-- (nupp.core.optimize.entries). A struct alone stands for its size.
 const FIELDS: {
     {string}
 } = {
     {SCOPES, "ServiceScope", "error"},
     {FRAMES, "Frame", "code"},
     {FRAMES, "Frame", "integers"},
-    {FRAMES, "Frame", "floats"}
+    {FRAMES, "Frame", "floats"},
+    {FRAMES, "FunctionInfo", "code"},
+    {FRAMES, "FunctionInfo"},
+    {CATALOGS, "Catalog", "infos"}
 }
 
 const SLOTS = "nupp.runtime.vm.slots"

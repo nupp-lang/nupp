@@ -135,8 +135,12 @@ void nuppnativecopy (const void *image, void *code) {
   }
 }
 
+uint64_t nuppnativeidentity (const void *image) {
+  return field(image, HEADER_IDENTITY);
+}
+
 const void *nuppnativelinkedcode (const void *image) {
-  uint64_t identity = field(image, HEADER_IDENTITY);
+  uint64_t identity = nuppnativeidentity(image);
 
   if (!identity || nuppnativelinked[NATIVE_LINKED_IDENTITY] != identity) {
     return 0;

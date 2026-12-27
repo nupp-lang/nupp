@@ -373,8 +373,8 @@ image's section is the one it was written for. The VM-free job entries
 [parallel game storage](../runtime/parallel-game-storage.md#tasks) runs are
 release-built functions entered this way.
 
-A build keeps each function's code by the digest of its bytecode and of what it
-guesses, so the next compiles only what changed. A profile names a function by its
+A build keeps each function's code by the digest of its bytecode, of the functions that
+may be built into it and of what it guesses, so the next compiles only what changed. A profile names a function by its
 symbol and the digest of its opcodes.
 
 ### Static arguments
@@ -652,7 +652,7 @@ graph TD
     - No build writes a section.
   - [ ] `opt-native-section` Store release code in the image's native code section (R6)
     - A release build's tier 2 code has no guard and holds no address, is stored by function id for one runtime and backend version, and runs from the program's start without the JIT, in a test of a built program.
-    - A build that changes one function compiles one, and one this compiler refuses stays bytecode and is named with the reason.
+    - After one function changes, a build compiles it and those it is built into, and one this compiler refuses stays bytecode and is named with the reason.
     - Tests cover a section for another runtime, machine or backend version, and one a loaded chunk carries, and the loader still reads the pinned image's format.
   - [ ] `opt-profile-guided` Build ahead of time from recorded profiles (R6)
     - Door: one-way: `nupp run --write-profile`, `nupp build --profile` and the profile file's layout are new public surfaces.

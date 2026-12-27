@@ -32,6 +32,14 @@ size_t nuppnativebytes (const void *section);
 void nuppnativecopy (const void *section, void *code);
 
 /**
+ * @brief Says which code a section holds.
+ *
+ * @param section A section nuppnativebytes answered the bytes of.
+ * @return The digest of its code and of where its functions are.
+ */
+uint64_t nuppnativeidentity (const void *section);
+
+/**
  * @brief Readies a section's code that is in the program itself.
  *
  * @param section A section nuppnativebytes answered the bytes of.

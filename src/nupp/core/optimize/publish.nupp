@@ -11,6 +11,7 @@ The code names the function's bytecode and profile by address without reading ei
 ]]
 
 const compile = require("nupp.core.optimize.compile")
+const construct = require("nupp.core.optimize.construct")
 const entries = require("nupp.core.optimize.entries")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const guesses = require("nupp.core.optimize.guesses")
@@ -38,7 +39,22 @@ export type Request = {
 
     --- The address of its profile, or 0, and its words.
     profile: integer,
-    recorded: {integer}
+    recorded: {integer},
+
+    --- What its typed calls run, by the function each names.
+    called: {[integer]: Called}
+}
+
+--- A function that one to make code of calls: its body's id, the address of its
+--- bytecode and its words, the classes of its parameters and results as
+--- nupp.runtime.core.frames's FunctionInfo has them, and the bytes of its frame.
+export type Called = {
+    body: integer,
+    code: integer,
+    words: {integer},
+    parameters: integer,
+    results: integer,
+    bytes: integer
 }
 
 --- What a maker of code has: the builders by opcode, where the runtime's structs hold
@@ -133,6 +149,9 @@ local function place(
     local where: lower.Place = {
         code = request.code,
         opcodes = opcodes,
+        codeOf = function(target: integer): integer
+            return (request.called[target] as Called).code
+        end,
         dispatch = context.DISPATCH_TABLE,
         scope = context.SERVICE_SCOPE,
         layout = layoutOf(kit),
@@ -185,9 +204,58 @@ local function place(
     return at + entries.HEADER_AT
 end
 
+-- Where a FunctionInfo has the count of each class of parameter, and its results.
+const COUNT_BITS = 8
+
+const RESULT_COUNT = 15
+const RESULT_FIRST = 4
+const RESULT_BITS = 2
+const RESULT_CLASS = 3
+const VECTOR = 3
+
+--- `called` as a function to build into its caller's graph, or nil when it can't be: it
+--- has no typed entry, or takes or answers a vector.
+export function inlinedOf(called: Called): construct.Inlined?
+    if called.parameters >> COUNT_BITS * VECTOR ~= 0 then
+        return nil
+    end
+    local results: {integer} = {}
+    for index = 1, called.results & RESULT_COUNT do
+        local class = called.results >> RESULT_FIRST + (index - 1) * RESULT_BITS & RESULT_CLASS
+        if class == VECTOR then
+            return nil
+        end
+        results[index] = class
+    end
+    local instructions = source.read(#called.words // WORDS, function(index: integer): integer
+        return called.words[index + 1]
+    end)
+    local entry = construct.entryOf(instructions)
+    if entry == 0 then
+        return nil
+    end
+    local parameters: {integer} = {}
+    for class = 0, VECTOR - 1 do
+        parameters[class + 1] = called.parameters >> class * COUNT_BITS & (1 << COUNT_BITS) - 1
+    end
+
+    return {
+        callee = {
+            body = called.body,
+            operands = construct.columns(instructions),
+            entry = entry // program.INSTRUCTION_BYTES,
+            parameters = parameters,
+            results = results,
+            bytes = called.bytes
+        },
+        instructions = instructions
+    }
+end
+
 --- Makes the code `request` asks for: its address, or REFUSED where `refusals` then
---- says why there is none.
-export function make(refusals: Refusals, kit: Kit, request: Request): integer
+--- says why there is none, and how many calls were built into it.
+export function make(refusals: Refusals, kit: Kit, request: Request): (integer, integer)
+    local inlined: integer = 0
     local instructions, opcodes = source.read(#request.words // WORDS, function(index: integer): integer
         return request.words[index + 1]
     end)
@@ -211,10 +279,17 @@ export function make(refusals: Refusals, kit: Kit, request: Request): integer
 
             return guess
         end,
+        callee = function(target: integer): construct.Inlined?
+            local called = request.called[target]
+
+            return called ~= nil and inlinedOf(called as Called) or nil
+        end,
         emit = function(built: Result, _: any): any
+            inlined = built.inlined
+
             return place(kit, request, opcodes, built, failures)
         end
     })
 
-    return made ~= nil and made as integer or REFUSED
+    return made ~= nil and made as integer or REFUSED, inlined
 end

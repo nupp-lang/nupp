@@ -16,8 +16,8 @@ const source = require("nupp.core.optimize.source")
 local context = require("nupp.runtime.core.context")
 local graphstage = require("nupp.compiler.pe.graphstage")
 const {type Refusals} = require("nupp.core.optimize.compile")
-const {type Result} = require("nupp.core.optimize.construct")
-const {type Kit} = require("nupp.core.optimize.publish")
+const {type Inlined, type Result} = require("nupp.core.optimize.construct")
+const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
 --- A function of the runtime's that code calls, and whether it answers a boolean.
 export type Call = {
@@ -47,6 +47,9 @@ const WORD_BYTES: integer = program.WORD_BYTES
 const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
 const BYTE_BITS: integer = 8
 
+-- The words of an instruction.
+const WORDS: integer = INSTRUCTION_BYTES // WORD_BYTES
+
 -- The bytes of a word where instructions are words.
 const HALF: integer = 4
 
@@ -59,6 +62,22 @@ const INTEGERS = "nupp.runtime.core.frames.Frame.integers"
 
 const FLOATS = "nupp.runtime.core.frames.Frame.floats"
 
+-- What a FunctionInfo's `parameterClass` and `resultClass` are of the ENTER's second
+-- word.
+const CLASS_BITS: integer = 32
+const CLASSES: integer = 0xffffffff
+
+-- Which byte of an ENTER has its integer, float and vector slots.
+const INTEGER_SLOTS: integer = 1
+const FLOAT_SLOTS: integer = 2
+const VECTOR_SLOTS: integer = 3
+
+const VECTOR_BYTES: integer = 16
+
+-- What a frame takes besides its slots, or more: its Frame and what aligns its vectors.
+-- A call built into another only asks whether there is room, so more does no harm.
+const FRAME_BYTES: integer = 256
+
 -- The word at `index`, from zero, of `text`.
 local function wordAt(text: string, index: integer): integer
     local word: integer = 0
@@ -67,6 +86,37 @@ local function wordAt(text: string, index: integer): integer
     end
 
     return word
+end
+
+--- The words of the bytecode `code`.
+export function wordsOf(code: string): {integer}
+    local words: {integer} = {}
+    for index = 1, #code // WORD_BYTES do
+        words[index] = wordAt(code, index - 1)
+    end
+
+    return words
+end
+
+--- Function `id`, from zero, whose bytecode is `words`, for one that calls it, with
+--- `values` value slots. It has a typed entry.
+export function calledOf(id: integer, words: {integer}, values: integer): Called
+    local enter, classes = words[1] as integer, words[2] as integer
+
+    local function slots(byte: integer): integer
+        return enter >> byte * BYTE_BITS & 0xff
+    end
+
+    return {
+        body = id,
+        code = NOWHERE,
+        words = words,
+        parameters = classes & CLASSES,
+        results = classes >> CLASS_BITS & CLASSES,
+        bytes = FRAME_BYTES + (
+            values + slots(INTEGER_SLOTS) + slots(FLOAT_SLOTS)
+        ) * WORD_BYTES + slots(VECTOR_SLOTS) * VECTOR_BYTES
+    }
 end
 
 -- The code of the graph `built`, whose function's opcodes are `opcodes`.
@@ -111,19 +161,21 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
     }
 end
 
---- The code of function `id`, called `name`, whose bytecode is `code`: nil where
---- `refusals` then says why there is none. `expected` has the function, by its id from
---- 1, that a profile expects each of its instructions to call.
+--- The code of function `id`, called `name`, whose bytecode is `words`: nil where
+--- `refusals` then says why there is none. `called` has what its typed calls run, to
+--- build into it, and `expected` the function, by its id from 1, that a profile expects
+--- each of its instructions to call.
 export function run(
     refusals: Refusals,
     kit: Kit,
     id: integer,
     name: string,
-    code: string,
+    words: {integer},
+    called: {[integer]: Called},
     expected: {[integer]: integer}?
 ): Compiled?
-    local ok, instructions, opcodes = pcall(source.read, #code // INSTRUCTION_BYTES, function(index: integer): integer
-        return wordAt(code, index)
+    local ok, instructions, opcodes = pcall(source.read, #words // WORDS, function(index: integer): integer
+        return words[index + 1]
     end)
     if not ok then
         compile.refuse(refusals, id, name, "read", tostring(instructions))
@@ -144,6 +196,11 @@ export function run(
 
             return guess
         end or nil,
+        callee = function(target: integer): Inlined?
+            local found = called[target]
+
+            return found ~= nil and publish.inlinedOf(found) or nil
+        end,
         emit = function(built: Result, _: any): any
             return emit(kit, opcodes, built, guarded)
         end

@@ -14,16 +14,31 @@ larger than the function.
 A function typed calls enter is built from the entry its ENTER names
 (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns). A call that
 enters it at its first instruction runs the interpreter as far as that.
+
+A typed call of a function that `callee` knows is built into the graph
+(nupp.core.optimize.inline), under the same walk: its instructions are points of a
+scope of their own, one for each call.
 ]]
 
+const inline = require("nupp.core.optimize.inline")
 const staged = require("nupp.core.optimize.builder")
 const flat = require("nupp.compiler.vm.graphflat")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const opcodes = require("nupp.core.bytecode.opcodes")
-const {type Builder, type Facts, type Operands} = require("nupp.core.optimize.builder")
+const {type Callee} = require("nupp.core.optimize.inline")
+const {type Builder, type Facts, type Operands, type Scope} = require("nupp.core.optimize.builder")
 
 --- How many sets of facts one instruction is built for.
 export const FACT_SETS = 4
+
+-- How deep calls are built into a graph, and how many instructions they may bring.
+const INLINE_DEPTH = 4
+
+const INLINE_INSTRUCTIONS = 1000
+
+-- Where a typed call's operand `d` has more than its first vector slot: how its result
+-- is stored (nupp.runtime.core.frames's FIELD_DESTINATION).
+const DESTINATION = 256
 
 -- Which of ENTER's operands is the typed entry's instruction, or 0 for a
 -- function without one.
@@ -58,7 +73,17 @@ export type Options = {
 
     --- What the profile site of an instruction answers, which the graph guards
     --- and takes for true, or nil to assume nothing there.
-    assumed: (function(integer): integer?)?
+    assumed: (function(integer): integer?)?,
+
+    --- The function a typed call that names function `target` runs, to be built into
+    --- the graph, or nil to leave the call as it is.
+    callee: (function(integer): Inlined?)?
+}
+
+--- A function to build into its caller's graph, with its instructions.
+export type Inlined = {
+    callee: Callee,
+    instructions: {Instruction}
 }
 
 export type Result = {
@@ -67,8 +92,9 @@ export type Result = {
     --- The byte of the instruction the graph starts at.
     entry: integer,
 
-    --- How many builders ran.
+    --- How many builders ran, and how many calls were built into the graph.
     built: integer,
+    inlined: integer,
 
     --- The blocks each instruction starts, one for each set of facts.
     blocks: {{integer}},
@@ -78,11 +104,24 @@ export type Result = {
     resumes: {[integer]: integer}
 }
 
--- One instruction under one set of facts.
+-- One instruction of one scope under one set of facts.
 local type Point = {
+    scope: Scope,
     index: integer,
     facts: Facts,
     block: integer
+}
+
+-- What the walk has of a scope: its instructions, by instruction the block of each set
+-- of facts it is built for, and by typed call the scope of what it calls.
+local type Body = {
+    instructions: {Instruction},
+    points: {{[string]: integer}},
+    counts: {{[string]: integer}},
+    called: {[integer]: Scope},
+
+    -- The instruction of the function compiled that it is called from, or 0.
+    position: integer
 }
 
 -- The key of `facts`: each variable and its fact, in the variables' order.
@@ -100,8 +139,8 @@ local function keyOf(facts: Facts): string
     return table.concat(parts, ";")
 end
 
--- The operand columns of `instructions`.
-local function columns(instructions: {Instruction}): Operands
+--- The operand columns of `instructions`.
+export function columns(instructions: {Instruction}): Operands
     local out: Operands = {a = {}, b = {}, c = {}, d = {}, w = {}}
     for index, instruction in ipairs(instructions) do
         out.a[index], out.b[index], out.c[index], out.d[index], out.w[index] = 0, 0, 0, 0, 0
@@ -119,9 +158,9 @@ local function columns(instructions: {Instruction}): Operands
     return out
 end
 
--- The byte of the instruction a graph of `instructions` starts at: the typed
--- entry its ENTER names, or its first.
-local function entryOf(instructions: {Instruction}): integer
+--- The byte of the instruction a graph of `instructions` starts at: the typed
+--- entry its ENTER names, or its first.
+export function entryOf(instructions: {Instruction}): integer
     local first = instructions[1]
     if first == nil or first[1] ~= "ENTER" then
         return 0
@@ -130,54 +169,119 @@ local function entryOf(instructions: {Instruction}): integer
     return (first[TYPED_ENTRY + 1] as integer) * staged.INSTRUCTION_BYTES
 end
 
+local function bodyOf(instructions: {Instruction}, position: integer): Body
+    local body: Body = {instructions = instructions, points = {}, counts = {}, called = {}, position = position}
+    for index in ipairs(instructions) do
+        body.points[index], body.counts[index] = {}, {}
+    end
+
+    return body
+end
+
+-- Whether `scope` or what it is called through is function `body`.
+local function isIn(b: Builder, scope: Scope, body: integer): boolean
+    local at = scope
+    while at.depth > 0 do
+        if at.body == body then
+            return true
+        end
+        at = staged.callerOf(b, at)
+    end
+
+    return false
+end
+
+-- The first slot of each class a return answers from, or nil for another instruction.
+local function returned(instruction: Instruction): inline.Slots?
+    local first = (instruction[2] or 0) as integer
+
+    return switch instruction[1] as string do
+        case "RET.V" -> {first, 0, 0}
+        case "RET.I" -> {0, first, 0}
+        case "RET.F" -> {0, 0, first}
+        case "RET.0" -> {0, 0, 0}
+        case "RET.N" -> {first, instruction[3] as integer, instruction[4] as integer}
+        else -> nil
+    end
+end
+
 --- The graph of the function `instructions` is, built by `builders` and
 --- verified.
 --- @raises string when an instruction has no builder and no flow, or a jump
 --- leaves the function
 export function build(instructions: {Instruction}, builders: Builders, options: Options?): Result
-    -- By instruction, the block of each set of facts it is built for.
-    local points: {{[string]: integer}} = {}
+    local bodies: {[integer]: Body} = {[0] = bodyOf(instructions, 0)}
     local blocks: {{integer}} = {}
     for index in ipairs(instructions) do
-        points[index], blocks[index] = {}, {}
+        blocks[index] = {}
     end
     local work: {Point} = {}
     local b: Builder
 
-    local function goTo(pc: integer): nil
-        local index = pc // staged.INSTRUCTION_BYTES + 1
-        local known = points[index]
+    -- By scope, the instruction its walk starts at, from zero.
+    local entries: {[integer]: integer} = {}
+
+    -- Goes to instruction `index` of the current scope, each of whose frames is made or
+    -- is not.
+    local function goOn(index: integer): nil
+        local scope = b.scope
+        local body = bodies[scope.index] as Body
+        local known, counts = body.points[index], body.counts[index]
         if known == nil then
             error(("graph construction: instruction %d is outside the function"):format(index), 0)
         end
+        local frames: {integer} = {}
+        local here: {integer} = b.frames[b.current] or {}
+        for depth = 1, scope.depth do
+            frames[depth] = here[depth]
+        end
+        local made = table.concat(frames, ",") .. ":"
         local facts = b.facts
-        local key = keyOf(facts)
-        if known[key] == nil and #blocks[index] >= FACT_SETS then
-            facts, key = {}, ""
+        local key = made .. keyOf(facts)
+        if known[key] == nil and (counts[made] or 0) >= FACT_SETS then
+            facts, key = {}, made
         end
         local block = known[key]
         if block == nil then
             block = staged.newBlock(b)
+            b.frames[block as integer] = frames
             known[key] = block
-            blocks[index][#blocks[index] + 1] = block as integer
-            work[#work + 1] = {index = index, facts = facts, block = block as integer}
+            counts[made] = (counts[made] or 0) + 1
+            if scope.depth == 0 then
+                blocks[index][#blocks[index] + 1] = block as integer
+            end
+            work[#work + 1] = {scope = scope, index = index, facts = facts, block = block as integer}
         end
         staged.reach(b, block as integer)
+    end
+
+    local function goTo(pc: integer): nil
+        if b.current == 0 then
+            return
+        end
+        local index = pc // staged.INSTRUCTION_BYTES + 1
+        inline.eachFrame(b, function(): nil
+            goOn(index)
+        end)
     end
 
     b = staged.new(columns(instructions), goTo)
     if options ~= nil and options.assumed ~= nil then
         b.assumed = options.assumed
     end
+    inline.install(b)
     local entry = staged.newBlock(b)
+    b.frames[entry] = {}
     staged.begin(b, entry)
     b.closed[entry] = true
     staged.enter(b, entry)
     local starts = options ~= nil and options.start or entryOf(instructions)
     goTo(starts)
 
-    -- Leaves instruction `index`, which has no builder, to the interpreter.
+    -- Leaves instruction `index` of the current scope, which has no builder, to the
+    -- interpreter.
     local function interpret(index: integer): nil
+        local instructions = (bodies[b.scope.index] as Body).instructions
         local name = instructions[index][1] as string
         local described = options ~= nil and options.flowOf ~= nil and options.flowOf(name) or nil
         if described == nil then
@@ -206,35 +310,99 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         )
     end
 
-    local built: integer = 0
+    local built: integer, inlined: integer, brought: integer = 0, 0, 0
+
+    -- The scope typed call `index` of the current scope goes into, or nil for a call
+    -- that is made.
+    local function calledAt(index: integer): Scope?
+        local scope = b.scope
+        local body = bodies[scope.index] as Body
+        local known = body.called[index]
+        if known ~= nil then
+            return known
+        end
+        local pc = (index - 1) * staged.INSTRUCTION_BYTES
+        if options == nil
+            or options.callee == nil
+            or scope.depth >= INLINE_DEPTH
+            or staged.readSigned32(b, pc, 0) >= DESTINATION
+        then
+            return nil
+        end
+        local target = staged.readInteger(b, pc, 0)
+        local found = options.callee(target)
+        if found == nil or isIn(b, scope, found.callee.body) or brought + #found.instructions > INLINE_INSTRUCTIONS then
+            return nil
+        end
+        brought += #found.instructions
+        inlined += 1
+        local called = inline.scopeFor(b, found.callee, index, target)
+        body.called[index] = called
+        bodies[called.index] = bodyOf(found.instructions, scope.depth == 0 and index or body.position)
+        entries[called.index] = found.callee.entry
+
+        return called
+    end
+
+    -- Builds typed call `index` as what it calls, and leaves the block for a call that
+    -- can't be.
+    local function goInto(called: Scope, pc: integer): nil
+        local caller, facts = b.scope, b.facts
+        local otherwise = inline.enter(b, called, pc)
+        b.facts = {}
+        goTo((entries[called.index] as integer) * staged.INSTRUCTION_BYTES)
+        b.scope, b.facts = caller, facts
+        staged.enter(b, otherwise)
+    end
+
+    -- Builds a return of the current scope, which another is built into.
+    local function comeBack(slots: inline.Slots): nil
+        local index = b.scope.position
+        inline.eachFrame(b, function(): nil
+            local scope = b.scope
+            inline.leave(b, slots)
+            b.facts = {}
+            goTo(index * staged.INSTRUCTION_BYTES)
+            b.scope = scope
+        end)
+    end
+
     local at: integer = 1
     while at <= #work do
         local point = work[at]
         at += 1
+        local body = bodies[point.scope.index] as Body
+        local instruction = body.instructions[point.index]
         staged.enter(b, point.block)
-        b.facts, b.position = point.facts, point.index
+        b.scope, b.facts = point.scope, point.facts
+        b.position = point.scope.depth == 0 and point.index or body.position
         local pc = (point.index - 1) * staged.INSTRUCTION_BYTES
-        if options ~= nil and options.observe ~= nil then
+        if options ~= nil and options.observe ~= nil and point.scope.depth == 0 then
             options.observe(b, point.index)
         end
-        local builder = builders[instructions[point.index][1] as string]
-        if builder == nil then
+        local slots = point.scope.depth > 0 and returned(instruction) or nil
+        local called = instruction[1] == "CALLT" and calledAt(point.index) or nil
+        if called ~= nil then
+            goInto(called as Scope, pc)
+        end
+        local builder = builders[instruction[1] as string]
+        if slots ~= nil then
+            comeBack(slots)
+        elseif builder == nil then
             interpret(point.index)
         else
             builder(b, pc)
             built += 1
         end
         if b.current ~= 0 then
-            error("graph construction: the builder of " .. tostring(instructions[point.index][1]) .. " never ends", 0)
+            error("graph construction: the builder of " .. tostring(instruction[1]) .. " never ends", 0)
         end
     end
-    for index in ipairs(instructions) do
-        for _, block in ipairs(blocks[index]) do
-            staged.seal(b, block)
-        end
+    for _, point in ipairs(work) do
+        staged.seal(b, point.block)
     end
     local graph = staged.finish(b)
     flatverify.verify(graph)
 
-    return {graph = graph, entry = starts, built = built, blocks = blocks, resumes = b.resumes}
+    return {graph = graph, entry = starts, built = built, inlined = inlined, blocks = blocks, resumes = b.resumes}
 end

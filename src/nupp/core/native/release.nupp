@@ -8,21 +8,26 @@ each function by its bytecode, so the next compiles only what changed.
 ]]
 module nupp.core.native.release
 
+const called = require("nupp.core.optimize.called")
 const compile = require("nupp.core.native.compile")
 const optimize = require("nupp.core.optimize.compile")
 const opcodes = require("nupp.core.bytecode.opcodes")
 const profiles = require("nupp.core.native.profiles")
+const program = require("nupp.core.stitch.program")
 const publish = require("nupp.core.optimize.publish")
 const section = require("nupp.core.native.section")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 const {type Compiled} = require("nupp.core.native.compile")
 const {type Guesses, type Name, type Profile} = require("nupp.core.native.profiles")
 const {type Piece} = require("nupp.core.native.section")
-const {type Kit} = require("nupp.core.optimize.publish")
+const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
 --- A function of an image: its bytecode, and the names it is known by.
 export type Function = {
     code: string,
+
+    --- How many value slots its frame has.
+    valueCount: integer,
     digest: string?,
     symbol: string?
 }
@@ -40,8 +45,9 @@ export type Report = {
     bytes: integer
 }
 
---- The code kept from one build to the next, by the digest of a function's bytecode and
---- of what is guessed of it: what was compiled, or why nothing was.
+--- The code kept from one build to the next, by the digest of a function's bytecode, of
+--- the functions that may be built into it and of what is guessed of it: what was
+--- compiled, or why nothing was.
 export type Kept = {[string]: Compiled | optimize.Refused}
 
 --- What a build compiles. `chosen` says whether function `id`, from 1, is compiled:
@@ -79,6 +85,8 @@ export function requested(): boolean
     return recorded ~= nil or os.getenv("NUPP_CORE_RELEASE") == "1"
 end
 
+const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
+
 const ENTER: integer = (opcodes.BY_NAME.ENTER as opcodes.Opcode).number
 
 -- Whether typed calls enter `code`, which starts with an ENTER then.
@@ -107,8 +115,30 @@ local function guessesOf(functions: {Function}, recording: {Profile}?): Guesses
     return profiles.guessed(recording, names)
 end
 
--- What `code` is kept by when it is compiled to expect `expected`.
-local function keyOf(code: string, expected: {[integer]: integer}?): string
+-- The functions a build may build into others, by id from zero, each read once.
+local function describing(functions: {Function}): function(integer): Called?
+    local known: {[integer]: Called} = {}
+
+    return function(target: integer): Called?
+        local held = known[target]
+        local fn = functions[target + 1]
+        if held == nil and fn ~= nil and typed(fn.code) and #fn.code <= called.LARGEST * INSTRUCTION_BYTES then
+            held = compile.calledOf(target, compile.wordsOf(fn.code), fn.valueCount)
+            known[target] = held
+        end
+
+        return held
+    end
+end
+
+-- What function `code` is kept by when `inside` may be built into it and it is compiled
+-- to expect `expected`.
+local function keyOf(
+    code: string,
+    functions: {Function},
+    inside: {[integer]: Called},
+    expected: {[integer]: integer}?
+): string
     local sites: {integer} = {}
     for position in pairs(expected or {}) do
         sites[#sites + 1] = position
@@ -117,6 +147,16 @@ local function keyOf(code: string, expected: {[integer]: integer}?): string
     local parts: {string} = {code}
     for index, position in ipairs(sites) do
         parts[index + 1] = ("%d %d"):format(position, (expected as {[integer]: integer})[position] as integer)
+    end
+
+    local targets: {integer} = {}
+    for target in pairs(inside) do
+        targets[#targets + 1] = target
+    end
+    table.sort(targets)
+    for _, target in ipairs(targets) do
+        parts[#parts + 1] = ("%d"):format(target)
+        parts[#parts + 1] = (functions[target + 1] as Function).code
     end
 
     return contentDigest(table.concat(parts, "\0")) as string
@@ -134,14 +174,17 @@ export function build(functions: {Function}, options: Options): (Piece?, Report,
     end
     local known: Kept = options.kept or {}
     local refusals = optimize.none()
+    local describe = describing(functions)
     local expected = guessesOf(functions, options.profile)
     local compiled: {[integer]: Compiled} = {}
     for id, fn in ipairs(functions) do
         if typed(fn.code) and (options.chosen == nil or options.chosen(id, fn)) then
-            local key = keyOf(fn.code, expected[id])
+            local words = compile.wordsOf(fn.code)
+            local inside = called.gather(words, describe)
+            local key = keyOf(fn.code, functions, inside, expected[id])
             local found = keeping[key] or known[key]
             if found == nil then
-                found = compile.run(refusals, kit as Kit, id, named(id, fn), fn.code, expected[id])
+                found = compile.run(refusals, kit as Kit, id, named(id, fn), words, inside, expected[id])
                     or refusals.functions[id]
                 report.made += 1
             end
