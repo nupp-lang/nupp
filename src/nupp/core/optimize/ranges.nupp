@@ -19,63 +19,22 @@ that no compare proves stays, so a bad index still panics where it did.
 const flat = require("nupp.compiler.vm.graphflat")
 const flows = require("nupp.core.optimize.flow")
 const scope = require("nupp.core.optimize.scope")
+const words = require("nupp.core.optimize.words")
 const {type Flow} = require("nupp.core.optimize.flow")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 -- The bytes from a span's address to its count and to its first element, and
 -- those of an element (nupp.runtime.typed.handlers.element).
 const SPAN_COUNT = 32
-const SPAN_ELEMENTS = 40
+export const SPAN_ELEMENTS = 40
 const ELEMENT_BYTES = 8
 
--- The instruction that gives value `id`, where it is operation `name`, or 0.
-local function made(g: Graph, id: integer, name: string): integer
-    local definition = g.definitions[id]
-
-    return definition ~= 0 and g.operations[definition] == name and definition or 0
-end
-
--- `id` without the casts between the two kinds of a 64-bit word.
-local function word(g: Graph, id: integer): integer
-    local cast = made(g, id, "NativeWordCast")
-    while cast ~= 0 do
-        id = flat.argument(g, cast, 1) as integer
-        cast = made(g, id, "NativeWordCast")
-    end
-
-    return id
-end
-
--- The integer `id` always is, or nil.
-local function known(g: Graph, id: integer): integer?
-    local definition = made(g, word(g, id), "NativeConstant")
-    local value = definition ~= 0 and flat.argument(g, definition, 1) or nil
-
-    return math.type(value) == "integer" and value as integer or nil
-end
-
--- What `id` is `amount` more than or times, through operation `name`, or 0.
-local function apart(g: Graph, id: integer, name: string, amount: integer): integer
-    local definition = made(g, word(g, id), name)
-    if definition == 0 then
-        return 0
-    end
-    local left, right = flat.argument(g, definition, 1) as integer, flat.argument(g, definition, 2) as integer
-    if known(g, right) == amount then
-        return word(g, left)
-    elseif known(g, left) == amount then
-        return word(g, right)
-    end
-
-    return 0
-end
-
--- The span whose count `id` is, or 0.
-local function countedSpan(g: Graph, id: integer): integer
-    local load = made(g, word(g, id), "NativeLoad")
+--- The span whose count `id` is, or 0.
+export function countedSpan(g: Graph, id: integer): integer
+    local load = words.made(g, words.bare(g, id), "NativeLoad")
     if load == 0
         or flat.argument(g, load, 3) ~= ELEMENT_BYTES
-        or known(g, flat.argument(g, load, 2) as integer) ~= SPAN_COUNT
+        or words.known(g, flat.argument(g, load, 2) as integer) ~= SPAN_COUNT
     then
         return 0
     end
@@ -83,18 +42,26 @@ local function countedSpan(g: Graph, id: integer): integer
     return flat.argument(g, load, 1) as integer
 end
 
--- What a compare says where it holds or where it does not: `less` is below
--- `more`, as words or as signed integers.
-local type Order = {
+--- The index of the span's element that is `offset` bytes from the span's
+--- address, or 0 where the offset is not an element's.
+export function elementIndex(g: Graph, offset: integer): integer
+    local scaled = words.apart(g, offset, "IAdd", SPAN_ELEMENTS)
+
+    return scaled ~= 0 and words.apart(g, scaled, "NativeIMul", ELEMENT_BYTES) or 0
+end
+
+--- What a compare says where it holds or where it does not: `less` is below
+--- `more`, as words or as signed integers.
+export type Order = {
     less: integer,
     more: integer,
     unsigned: boolean
 }
 
--- What compare `id` orders where it `holds`, or nil when it says no strict
--- order.
-local function orderOf(g: Graph, id: integer, holds: boolean): Order?
-    if g.operations[id] ~= "NativeICmp" then
+--- What compare `id` orders where it `holds`, or nil when it says no strict
+--- order. It is 0 for a value no instruction gives.
+export function orderOf(g: Graph, id: integer, holds: boolean): Order?
+    if id == 0 or g.operations[id] ~= "NativeICmp" then
         return nil
     end
     local left, right = flat.argument(g, id, 1) as integer, flat.argument(g, id, 2) as integer
@@ -109,8 +76,8 @@ local function orderOf(g: Graph, id: integer, holds: boolean): Order?
     end
 
     return {
-        less = word(g, straight and left or right),
-        more = word(g, straight and right or left),
+        less = words.bare(g, straight and left or right),
+        more = words.bare(g, straight and right or left),
         unsigned = kind == "uint64"
     }
 end
@@ -139,7 +106,7 @@ end
 -- at one and goes up by one from where a signed compare put it below something,
 -- so that it doesn't wrap.
 local function neverNegative(g: Graph, flow: Flow, id: integer): boolean
-    local always = known(g, id)
+    local always = words.known(g, id)
     if always ~= nil then
         return (always as integer) >= 0
     end
@@ -154,14 +121,18 @@ local function neverNegative(g: Graph, flow: Flow, id: integer): boolean
         end
     end
     for index, edge in ipairs(flow.edges[home]) do
-        local carried = word(g, flat.carriedOf(g, edge, place))
-        local start = known(g, carried)
-        local steps = apart(g, carried, "IAdd", 1) == id
-            and eachDecided(g, flow, flow.sources[home][index], function(compare: integer, held: boolean): boolean
-            local order = orderOf(g, compare, held)
+        local carried = words.bare(g, flat.carriedOf(g, edge, place))
+        local start = words.known(g, carried)
+        local steps = words.apart(g, carried, "IAdd", 1) == id and eachDecided(
+            g,
+            flow,
+            flow.sources[home][index],
+            function(compare: integer, held: boolean): boolean
+                local order = orderOf(g, compare, held)
 
-            return order ~= nil and order.less == id and not order.unsigned
-        end)
+                return order ~= nil and order.less == id and not order.unsigned
+            end
+        )
         if carried ~= id and not steps and (start == nil or (start as integer) < 0) then
             return false
         end
@@ -217,8 +188,7 @@ local function citeAccesses(g: Graph, flow: Flow, at: integer, check: Check, com
                 and g.facts[id] == 0
                 and flat.argument(g, id, 1) == check.span
             then
-                local scaled = apart(g, flat.argument(g, id, 2) as integer, "IAdd", SPAN_ELEMENTS)
-                if scaled ~= 0 and apart(g, scaled, "NativeIMul", ELEMENT_BYTES) == check.index then
+                if elementIndex(g, flat.argument(g, id, 2) as integer) == check.index then
                     flat.cite(g, id, compare)
                 end
             end

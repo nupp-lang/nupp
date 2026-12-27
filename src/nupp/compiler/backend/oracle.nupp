@@ -10,6 +10,11 @@ export const BOUNDS = 4
 export const FUEL = 5
 export const UNSUPPORTED = 6
 export const INVALID = 7
+const VECTOR_ADD: 1 = ir.VECTOR_ADD as 1
+const VECTOR_SUB: 2 = ir.VECTOR_SUB as 2
+const VECTOR_MUL: 3 = ir.VECTOR_MUL as 3
+const VECTOR_AND: 5 = ir.VECTOR_AND as 5
+const VECTOR_OR: 6 = ir.VECTOR_OR as 6
 local ONE: int64 = 1
 local MIN: int64 = ONE << 63
 local widths = {8, 16, 32, 64, 32, 64}
@@ -120,6 +125,23 @@ export function encode(value: float64, kind: integer): integer
     return sign | (encoded << bits) | (whole - hidden)
 end
 
+-- What an operation on `a` and `b` that comes to `value` gives. One on a value
+-- that is no number gives the first such, quieted, as the processors do.
+local function arithmetic(value: float64, a: integer, b: integer, kind: integer): integer
+    if value == value then
+        return encode(value, kind)
+    end
+    local quiet: int64 = 1 << (kind == ir.F32 and 22 or 51)
+    for _, word in ipairs({a, b}) do
+        local x = decode(word, kind)
+        if x ~= x then
+            return word | quiet
+        end
+    end
+
+    return encode(value, kind)
+end
+
 export function equivalent(a: integer, b: integer, kind: integer): boolean
     local x = ir.isFloat(kind) and decode(a, kind) or 0.0
     local y = ir.isFloat(kind) and decode(b, kind) or 0.0
@@ -160,6 +182,48 @@ local function compare(c: integer, a: integer, b: integer, kind: integer, floati
         or (c == 6 or c == 10) and not less
 end
 
+-- Lanes `a` and `b` of `shape` combined by `operator`.
+local function combined(operator: integer, shape: integer, a: integer, b: integer): integer
+    if shape == ir.SHAPE_F64X2 then
+        local x, y = decode(a, ir.F64), decode(b, ir.F64)
+        local value = switch operator do
+            case VECTOR_ADD -> x + y
+            case VECTOR_SUB -> x - y
+            case VECTOR_MUL -> x * y
+            else -> x / y
+        end
+
+        return arithmetic(value, a, b, ir.F64)
+    end
+
+    return switch operator do
+        case VECTOR_ADD -> a + b
+        case VECTOR_SUB -> a - b
+        case VECTOR_AND -> a & b
+        case VECTOR_OR -> a | b
+        else -> a ~ b
+    end
+end
+
+-- The word at `address` of `memory`, or nil where it is not all in it.
+local function readWord(memory: Memory, address: integer): integer?
+    if address < 0 or address > #memory.bytes - 8 then
+        return nil
+    end
+    local value: integer = 0
+    for at = 8, 1, -1 do
+        value = value << 8 | memory.bytes[address + at]
+    end
+
+    return value
+end
+
+local function writeWord(memory: Memory, address: integer, value: integer): nil
+    for at = 0, 7 do
+        memory.bytes[address + at + 1] = value >> at * 8 & 255
+    end
+end
+
 export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hooks, fuel: integer): Result
     local steps: integer = 0
 
@@ -184,10 +248,8 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
         end
         slots[slot], extent = extent + padding, extent + padding + size
     end
-    -- Vector values are not modelled: a value here is one word.
-    if ir.hasVectors(f) then
-        return finish(UNSUPPORTED, ir.OP_VLOAD)
-    end
+    -- A value is one word, and a vector's other lane is here.
+    local highs: {integer} = {}
     for p, value in ipairs(args) do
         local id = f.params[f.firstParam[1] + p - 1]
         values[id] = value & mask(widths[f.valueKinds[id]])
@@ -318,7 +380,7 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
                 if kind == ir.F32 and op == 38 then
                     value = math.f32.sqrt(math.f32.narrow(x))
                 end
-                result = encode(value, kind)
+                result = op <= 35 and arithmetic(value, a, b, kind) or encode(value, kind)
             end
         elseif op == 42 or op == 43 then
             local value: float64 = signed(a, widths[operandKind]) as float64
@@ -379,14 +441,42 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
             for p = 0, f.edgeNargs[edge] - 1 do
                 parallel[p + 1] = values[f.edgeArgs[f.edgeFirstArg[edge] + p]]
             end
+            local parallelHighs: {integer} = {}
+            for p = 0, f.edgeNargs[edge] - 1 do
+                parallelHighs[p + 1] = highs[f.edgeArgs[f.edgeFirstArg[edge] + p]] or 0
+            end
             for p, value in ipairs(parallel) do
-                values[f.params[f.firstParam[block] + p - 1]] = value
+                local parameter = f.params[f.firstParam[block] + p - 1]
+                values[parameter], highs[parameter] = value, parallelHighs[p]
             end
             pc = f.blockStart[block] - 1
         elseif op == 53 then
             return finish(OK, a, b)
         elseif op == 54 then
             return finish(TRAP, f.imm[pc])
+        elseif op == ir.OP_VLOAD then
+            local address = a + b + f.imm[pc]
+            local low, high = readWord(memory, address), readWord(memory, address + 8)
+            if low == nil or high == nil then
+                return finish(BOUNDS, 0)
+            end
+            result, highs[resultId] = low as integer, high as integer
+        elseif op == ir.OP_VSPLAT then
+            result, highs[resultId] = f.imm[pc], f.imm[pc]
+        elseif op == ir.OP_VBIN then
+            local left, right = highs[f.args[at]], highs[f.args[at + 1]]
+            result, highs[resultId] = combined(f.imm[pc], aux, a, b), combined(f.imm[pc], aux, left, right)
+        elseif op == ir.OP_VREDUCE then
+            result = a + highs[f.args[at]]
+        elseif op == ir.OP_VSTORE then
+            local address = b + f.imm[pc]
+            if readWord(memory, address) == nil or readWord(memory, address + 8) == nil then
+                return finish(BOUNDS, 0)
+            end
+            writeWord(memory, address, a)
+            writeWord(memory, address + 8, highs[f.args[at]])
+        elseif op == ir.OP_VPAIR then
+            result, highs[resultId] = a, b
         else
             return finish(UNSUPPORTED, op)
         end

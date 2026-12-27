@@ -518,8 +518,9 @@ local function shared(
         uses[value] = uses[value] + 1
     end
 
+    -- A vector has no slot to be spilled to.
     local function weight(w: integer): integer
-        return uses[w] + 1
+        return f.valueKinds[w] == ir.V128 and math.maxinteger or uses[w] + 1
     end
 
     for _, v in ipairs(values) do
@@ -619,6 +620,24 @@ local function shared(
     end
 end
 
+-- `values` with the vectors ahead of the rest, in their order: a vector has no
+-- slot to go to, so it is placed while only others can be in its way.
+local function vectorsFirst(f: ir.Function, values: {integer}): {integer}
+    if not ir.hasVectors(f) then
+        return values
+    end
+    local out: {integer} = {}
+    for _, vectors in ipairs({true, false}) do
+        for _, v in ipairs(values) do
+            if (f.valueKinds[v] == ir.V128) == vectors then
+                out[#out + 1] = v
+            end
+        end
+    end
+
+    return out
+end
+
 local function registers(f: ir.Function, a: Allocation, target: Target): nil
     local valid, values = zeros(96), {}
     for class = 1, 2 do
@@ -684,7 +703,7 @@ local function registers(f: ir.Function, a: Allocation, target: Target): nil
         return a.start[x] < a.start[y] or a.start[x] == a.start[y] and x < y
     end)
     if saving then
-        shared(f, a, target, values, hint, passed, heir, fixed)
+        shared(f, a, target, vectorsFirst(f, values), hint, passed, heir, fixed)
     end
     local occupied = zeros(96)
     for _, v in ipairs(saving and {} or values) do
@@ -712,12 +731,12 @@ local function registers(f: ir.Function, a: Allocation, target: Target): nil
                     if score > rank then
                         selected, rank = reg, score
                     end
-                elseif victim == 0 or a.finish[old] > a.finish[victim] then
+                elseif f.valueKinds[old] ~= ir.V128 and (victim == 0 or a.finish[old] > a.finish[victim]) then
                     victim = old
                 end
             end
         end
-        if selected == 0 and victim ~= 0 and a.finish[victim] > a.finish[v] then
+        if selected == 0 and victim ~= 0 and (a.finish[victim] > a.finish[v] or f.valueKinds[v] == ir.V128) then
             selected = a.location[victim]
             spill(f, a, victim)
         end
@@ -2024,7 +2043,7 @@ local OP_IADD = ir.opcode("iadd")
 local OP_ICONST = ir.opcode("iconst")
 local OP_CALL, OP_CALL_INDIRECT = ir.opcode("call"), ir.opcode("call_indirect")
 local OP_LOAD_COMMON, OP_SLOAD_COMMON = ir.opcode("load"), ir.opcode("sload")
-local OP_STORE_COMMON = ir.opcode("store")
+local OP_STORE_COMMON, OP_VSTORE_COMMON = ir.opcode("store"), ir.opcode("vstore")
 
 -- Computes each pure operation once along a run of blocks each entered from
 -- the one before alone (so what the first computed dominates the rest): a
@@ -2087,7 +2106,7 @@ local function common(f: ir.Function): nil
                 local op = f.op[i]
                 if op == OP_CALL or op == OP_CALL_INDIRECT then
                     available = {}
-                elseif op == OP_STORE_COMMON then
+                elseif op == OP_STORE_COMMON or op == OP_VSTORE_COMMON then
                     -- Any store may change what any load read: loads are
                     -- made afresh after one.
                     local kept: {[string]: integer} = {}

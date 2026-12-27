@@ -255,8 +255,9 @@ running one goes on in a lower tier when the call or poll it waits on returns.
 | Loop-invariant hoisting | Moves values that a loop does not change into its preheader | Loop depth |
 | Range-check elimination | Removes a bounds check that refinements and induction variables prove (Bodík et al.) | The checks refinements leave |
 | Partial escape analysis | Keeps an object virtual on the paths where it does not escape and allocates it only where it does (Stadler et al.) | Graph size |
-| Superword vectorization | Packs isomorphic, independent operations on adjacent memory into the graph's vector operations (Larsen and Amarasinghe) | The vector operations the backend selects |
-| Loop vectorization | `pe/vectorize.nupp`'s rewrite of a counted reduction loop | The shapes it recognizes |
+| Block joining | Joins a block with the only one it goes on to, where nothing else does, so the passes that work in one block see all of it | Graph size |
+| Loop vectorization | `pe/vectorize.nupp`'s rewrite of a counted reduction loop, by `loopvectors.nupp` | The shapes it recognizes |
+| Superword vectorization | Packs isomorphic, independent operations on adjacent memory into the graph's vector operations (Larsen and Amarasinghe), by `superwords.nupp` | The vector operations the backend selects, and 12 vectors for each pair of stores |
 
 Partial escape analysis places more objects than the bytecode's static
 placement does, and the fallback report says which sites it moved off the
@@ -264,7 +265,8 @@ collected heap. A materialized object takes the class placement gave its site.
 
 Vectorization never reassociates or contracts a float operation unless a
 named relaxation contract permits it, and no pass fuses a multiply and an add
-that the source did not write as `fma`. Range-check elimination keeps the
+that the source did not write as `fma`. A vector's float lanes keep the order of
+their operands, so each gives the scalar operation's NaN. Range-check elimination keeps the
 check's panic at the same iteration where it cannot prove the access.
 
 ### Checking compiled code
@@ -309,8 +311,7 @@ parameters' SSA form with edge moves and the allocation checker, as
 built it. Code compiled at run time and release builds both use it here. The
 stronger allocator release builds need on both architectures, held to
 `clang -O2` on the same graph, is
-[x64-register-allocation](x64-register-allocation.md#design), rewritten
-against this tier's graph by `opt-retarget-specs`.
+[x64-register-allocation](x64-register-allocation.md#design)'s.
 
 ### Tier-up
 
@@ -393,9 +394,9 @@ tables. Neither is written by default.
 [Vectorization](vectorization.md#design)'s `vector-loop-shapes` and
 `simd-native-route`, and every open phase of
 [x64-register-allocation](x64-register-allocation.md#design), wait on this
-spec. Once tier 2's graph and the `Backend` record exist, `opt-retarget-specs`
-rewrites their tasks against that graph and its selection files, and
-re-scopes register allocation as the release allocator on both architectures.
+spec. `opt-retarget-specs` wrote their tasks against this tier's graph and the
+`Backend` record's selection files, and re-scoped register allocation as the
+release allocator on both architectures.
 This spec carries only loop vectorization of the
 shapes that already exist, superword vectorization, and linear scan.
 
@@ -620,11 +621,11 @@ graph TD
     - A safepoint lists the spill slot of each live reference no frame slot holds, the collector reads those as roots, and the checker refuses one that is missing or altered.
     - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
     - The fallback report for the Are We Fast Yet fixture lists fewer collected-heap sites with tier 2 than with the bytecode's placement alone.
-  - [ ] `opt-slp` Vectorize straight-line code by superwords (R4)
+  - [x] `opt-slp` Vectorize straight-line code by superwords (R4)
     - Isomorphic independent operations on adjacent memory become the graph's vector operations where the backend selects them, and the scalar corpus and generated programs give bit-identical results with the pass on and off, with NaN and signed zero among the cases.
-  - [ ] `opt-loop-vectorize` Run the loop vectorizer on tier 2 graphs (R4)
+  - [x] `opt-loop-vectorize` Run the loop vectorizer on tier 2 graphs (R4)
     - `pe/vectorize.nupp`'s reduction rewrite runs on tier 2's graph from `src/nupp/core/optimize/`, and `pegraphstagetest`'s `wsum` gives the scalar loop's result on both architectures.
-  - [ ] `opt-retarget-specs` Rewrite the vectorization and register allocation specs against tier 2's graph
+  - [x] `opt-retarget-specs` Rewrite the vectorization and register allocation specs against tier 2's graph
     - Vectorization's `vector-loop-shapes` and `simd-native-route` and every open phase of x64-register-allocation name tier 2's graph operations and the `Backend` record's selection files, x64-register-allocation is re-scoped as the release allocator on both architectures, compared with `clang -O2` on the same graph, and the graph lint passes on both specs.
 - [ ] `opt-aot` Build ahead of time (**PHASE**)
   - [ ] `opt-native-section` Store release code in the image's native code section (R6)

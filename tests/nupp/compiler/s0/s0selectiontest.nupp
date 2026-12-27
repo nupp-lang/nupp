@@ -393,6 +393,35 @@ block2(v9: v128):
     )
     assert(count(0xffe0fc00, arm.mov_16b(0, 0)) == 3, "S0 select: a vector swap")
     assert(count(0xfffffc00, arm.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
+    -- Every operator of both shapes, made of loads and of scalars, and stored.
+    for shape, forms in pairs({
+        i64x2 = {add = arm.add_2d, sub = arm.sub_2d, ["and"] = arm.and_16b, ["or"] = arm.orr_16b, xor = arm.eor_16b},
+        f64x2 = {add = arm.fadd_2d, sub = arm.fsub_2d, mul = arm.fmul_2d, div = arm.fdiv_2d}
+    }) do
+        local lane = shape:sub(1, 3)
+        for operator, encode in pairs(forms) do
+            wide = compile(
+                (
+                    [[
+function %%lanes(i64, %s, %s) -> i64 tail {
+block0(v0: i64, v1: %s, v2: %s):
+    v3 = vpair.%s v1, v2
+    v4 = vload.%s v0+16
+    v5 = vbin.%s %s v3, v4
+    vstore.%s v5, v0+32
+    return v0
+}
+]]
+                ):format(lane, lane, lane, lane, shape, shape, shape, operator, shape),
+                false
+            )
+            assert(count(0xffe0fc00, encode(0, 0, 0)) == 1, "S0 select: " .. shape .. " " .. operator)
+            assert(count(0xffc00000, arm.str_q(0, 0, 0)) == 1, "S0 select: a vector store")
+            local joins = lane == "f64" and count(0xffe0fc00, arm.zip1_2d(0, 0, 0))
+                or count(0xfffffc00, arm.ins_high(0, 0))
+            assert(joins == 1, "S0 select: a vector of two scalars")
+        end
+    end
     -- No register for a vector, a vector no vector operation made, and a
     -- splat with no form are refused.
     assert(not pcall(compile, vectors, true))

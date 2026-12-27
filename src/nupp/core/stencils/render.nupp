@@ -21,10 +21,19 @@ const TYPES: {
     int64 = "int64_t",
     boolean = "bool",
     float64 = "double",
-    int64x2 = "nupp_int64x2"
+    int64x2 = "nupp_int64x2",
+    float64x2 = "nupp_float64x2"
 }
 
-const VECTOR_TYPE = "typedef uint64_t nupp_int64x2 __attribute__((vector_size(16), aligned(1), may_alias));"
+const VECTOR_TYPES: {
+    [string]: string
+} = {
+    int64x2 = "typedef uint64_t nupp_int64x2 __attribute__((vector_size(16), aligned(1), may_alias));",
+    float64x2 = "typedef double nupp_float64x2 __attribute__((vector_size(16), aligned(1), may_alias));"
+}
+
+-- The operators of vectors, lane by lane, which wrap for integers.
+const LANE: {[string]: string} = {add = "+", sub = "-", mul = "*", div = "/", ["and"] = "&", ["or"] = "|", xor = "^"}
 
 -- The integer operations that wrap, and the ones C computes as written.
 const WRAPPING: {[string]: string} = {IAdd = "+", ISub = "-", NativeIMul = "*", IAnd = "&", IOr = "|", IXor = "^"}
@@ -193,6 +202,13 @@ local function stencilOperation(op: string, args: {any}, kind: any): string?
     end
 end
 
+-- The vector of C type `named` at the address `args` begins with.
+local function vectorAt(named: string, args: {any}): string
+    local byte = named:sub(1, 6) == "const " and "const uint8_t" or "uint8_t"
+
+    return "*(" .. named .. " *)((" .. byte .. " *)" .. value(args[1]) .. " + " .. value(args[2]) .. ")"
+end
+
 -- One operation as a C expression of the exact kind `kind`.
 local function expression(op: string, args: {any}, kind: any): string
     local wraps = WRAPPING[op]
@@ -237,17 +253,22 @@ local function expression(op: string, args: {any}, kind: any): string
         case "NativeFloatToInt" -> call(kind == "uint64" and "native_unsignedInt" or "native_toInt", {args[1]})
         case "NativeLoad" -> call(memory(args[3], false), {args[1], args[2]})
         case "NativeStore" -> call(memory(args[4], true), {args[1], args[2], args[3]})
-        case "NativeVLoad" -> "*(const nupp_int64x2 *)((const uint8_t *)" .. value(
-            args[1]
-        ) .. " + " .. value(args[2]) .. ")"
+        case "NativeVLoad" -> vectorAt("const " .. ctype(kind), args)
+        case "NativeVStore" -> vectorAt(ctype(args[4].kind), args) .. " = " .. value(args[3])
+        case "NativeVPair" -> do
+            local lanes = kind == "float64x2" and "float64" or "uint64"
+            local pair = cast(lanes, value(args[1])) .. ", " .. cast(lanes, value(args[2]))
+            local literal = "(" .. ctype(kind) .. "){" .. pair .. "}"
+            yield literal
+        end
         case "NativeVSplat" -> do
             local lane = integer(args[1], "uint64")
             local pair = "(nupp_int64x2){" .. lane .. ", " .. lane .. "}"
             yield pair
         end
         case "NativeVBinary" -> do
-            need(args[3] == "add", "vector operation " .. tostring(args[3]))
-            yield binary(value(args[1]), "+", value(args[2]))
+            local operator = need(LANE[args[3]], "vector operation " .. tostring(args[3]))
+            yield binary(value(args[1]), operator, value(args[2]))
         end
         case "NativeVReduceI" -> do
             need(args[2] == "add", "vector reduction " .. tostring(args[2]))
@@ -308,11 +329,14 @@ local function appendPrototypes(out: {string}, graph: any, linked: boolean): nil
     end
 end
 
-local function appendVectorType(out: {string}, graph: any): nil
+local function appendVectorTypes(out: {string}, graph: any): nil
+    local used: {[string]: boolean} = {}
     for _, kind in pairs(graph.exactTypes) do
-        if kind == "int64x2" then
-            out[#out + 1] = VECTOR_TYPE
-            return
+        used[kind as string] = true
+    end
+    for _, kind in ipairs({"int64x2", "float64x2"}) do
+        if used[kind] then
+            out[#out + 1] = VECTOR_TYPES[kind] as string
         end
     end
 end
@@ -377,7 +401,7 @@ export function emit(graph: any, name: string): string
     local abi = graph.native
     need(abi and abi.abi == "handler" and #abi.params == 6, "a handler graph is required")
     local out: {string} = {}
-    appendVectorType(out, graph)
+    appendVectorTypes(out, graph)
     appendPrototypes(out, graph, false)
     local params: {string} = {}
     for id = 1, #abi.params do
@@ -538,7 +562,7 @@ end
 export function stencil(stencil: any, name: string): string
     local graph = stencil.graph
     local out: {string} = {}
-    appendVectorType(out, graph)
+    appendVectorTypes(out, graph)
     appendPrototypes(out, graph, true)
     for _, block in ipairs(graph.blocks) do
         local cold = stencil.cold[block.id]

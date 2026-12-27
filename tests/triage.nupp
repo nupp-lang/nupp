@@ -545,6 +545,7 @@ unsignedtexttest              | keep        | -                     | A checked 
 unusedtest                    | keep        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
 unwindtest                    | keep        | -                     | the typed frame layout table: a panic runs each frame's cleanup records in release order up to its task boundary
 uritest                       | keep        | -                     | the standard library: `io.URI` through the real provider
+vectorpassestest              | keep        | -                     | tier 2's vector passes: adjacent stores and summing loops become vectors with every bit the same, and each lane of a span access is proved
 vmalternativeresulttest       | keep        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
 vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
 vmcolumnarsimdtest            | keep        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
