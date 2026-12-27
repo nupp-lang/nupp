@@ -89,6 +89,7 @@ graph TD
     snapshot_typed_encoding["snapshot-typed-encoding Encode saves by schema and type"]
     snapshot_startup_base["snapshot-startup-base Save only what changed since start-up"]
     snapshot_size_report["snapshot-size-report Report where a save's bytes go"]
+    snapshot_schema_fingerprints["snapshot-schema-fingerprints Require a migration for a changed durable type"]
   end
   spec_snapshot_identity[["spec snapshot-identity"]]
   spec_snapshot_cards[["spec snapshot-cards"]]
@@ -110,6 +111,7 @@ graph TD
   snapshot_restore_modes --> snapshot_typed_encoding
   snapshot_typed_encoding --> snapshot_startup_base
   snapshot_startup_base --> snapshot_size_report
+  snapshot_size_report --> snapshot_schema_fingerprints
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
   spec_snapshot_cards --> snapshot_dirty_tracking
@@ -161,11 +163,14 @@ graph TD
     - Door: one-way: resume and fork expose different identity and clock guarantees.
     - A resume restores `math.Random` streams and identities exactly. A fork reseeds cryptographic randomness, drops TLS session state and regenerates identity generators, and a provider that cannot regenerate refuses it. Both report the wall-clock jump and changed host facts.
 - [ ] `snapshot-compact-saves` Keep durable saves small and accounted for (**PHASE**)
-  - [ ] `snapshot-typed-encoding` Encode saves by schema and type
+  - [x] `snapshot-typed-encoding` Encode saves by schema and type
     - Door: one-way: changes the one current save format.
     - Each durable type's schema appears once. Objects carry a type index and ordered values, integers and references are variable-length, strings share one table, numeric arrays are columns with delta-encoded integers, and the outer framing compresses through `bytes.compress`. A fixture shows the size against the current format.
   - [ ] `snapshot-startup-base` Save only what changed since start-up
     - A save references objects unchanged since start-up instead of storing them, and restores in a fresh process of the same build. A world mostly unchanged since start-up saves only its changed objects.
-  - [ ] `snapshot-size-report` Report where a save's bytes go
+  - [x] `snapshot-size-report` Report where a save's bytes go
     - Door: one-way: expose `nupp.snapshot.SizeReport` and `nupp snapshot inspect FILE`.
-    - Every capture returns sizes by root, type and field path, `nupp snapshot inspect FILE` prints them, and a test holds a fixture save to a byte budget. A durable type whose recorded fingerprint changes without a `serde.Migration` fails the build.
+    - `nupp.snapshot.sizes` gives a save's sizes by root, type and field path, `nupp snapshot inspect FILE` prints them, and a test holds a fixture save to a byte budget.
+  - [ ] `snapshot-schema-fingerprints` Require a migration for a changed durable type
+    - Door: one-way: the project records each durable type's fingerprint in a file it commits.
+    - A durable type whose recorded fingerprint changes without a `serde.Migration` fails the build.

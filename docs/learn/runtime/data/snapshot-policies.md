@@ -194,6 +194,20 @@ not say what it points at, such as a `voidptr`, a `cstring`, a function pointer
 or a handle to an opaque C struct, unless it is null. Keep such a pointer in a
 record with a restore policy.
 
+## Save size
+
+`nupp.snapshot.save` and `nupp.snapshot.durable` name a record type's fields
+once, write each string once, keep a sequence of integers as the differences
+between them, and compress the whole. To see where the bytes of a save go, run
+[`nupp snapshot inspect FILE`](../../../reference/cli.md#snapshot), or call
+`nupp.snapshot.sizes`, which gives the bytes by root, by type and by field path.
+A test keeps a save small by holding it to a number of bytes:
+
+```nupp:fragment
+const bytes = snapshot.save(world)
+assert(#bytes <= 200000, "run `nupp snapshot inspect` to see what grew")
+```
+
 ## Related
 
 - [Serialization](serde.md) keeps codecs off types through bindings, and

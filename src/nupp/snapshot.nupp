@@ -47,11 +47,18 @@ The result is a plain-data envelope naming the application and version, and
 with a `path` it is published by an atomic rename only once everything has
 succeeded. A durable save refuses functions. Loading checks the application
 and version; migrating an older version is not yet supported and is refused.
+
+`save` and `durable` write few bytes. A record type's fields are named once, a
+string is written once, a sequence of integers is their differences, and the
+whole is compressed. `sizes` says where the bytes of either went, by root, by
+type and by field path, and so does `nupp snapshot inspect FILE`.
 ]]
 
 const host = require("nupp.vm.snapshot")
 const files = require("nupp.vm.files")
 const restorepolicies = require("nupp.runtime.restorepolicies")
+const compactsave = require("nupp.runtime.compactsave")
+const savesizes = require("nupp.runtime.savesizes")
 
 --- Per-operation policy for one record shape: `shape` is a record value or its
 --- runtime shape name, `name` its durable name, `transient` the fields saved as
@@ -169,14 +176,15 @@ export function save(value: any, options: Options?): string
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
 
-    return host.save(value, policies, resources)
+    return compactsave.pack(host.save(value, policies, resources))
 end
 
-local function prepareValue(bytes: string, options: Options?, executable: boolean): affine(Prepared)
+-- `graph` is a save's graph: its bytes, unpacked.
+local function prepareValue(graph: string, options: Options?, executable: boolean): affine(Prepared)
     local shape = options ~= nil and options.shape or nil
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value, staged = host.prepare(bytes, shape, policies, resources, executable)
+    local value, staged = host.prepare(graph, shape, policies, resources, executable)
     local validate = options ~= nil and options.validate or nil
     if validate ~= nil then
         local ok, problem = pcall(validate, value)
@@ -193,7 +201,7 @@ end
 --- run and `validate` passed. Nothing is published until `publish`.
 --- @raises string when the snapshot is malformed, or a restore or check fails
 export function prepare(bytes: string, options: Options?): affine(Prepared)
-    return prepareValue(bytes, options, true)
+    return prepareValue(compactsave.unpack(bytes), options, true)
 end
 
 --- Restores a graph and publishes it: `prepare` and `publish` in one step.
@@ -210,7 +218,7 @@ end
 export function loadInto(bytes: string, target: any, options: Options?): any
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value = host.loadInto(bytes, target, policies, resources)
+    local value = host.loadInto(compactsave.unpack(bytes), target, policies, resources)
 
     return value
 end
@@ -261,7 +269,12 @@ end
 --- @raises string when a hook fails, the save holds functions, or the file cannot be
 ---     written
 export function durable(value: any, options: DurableOptions): string
-    local bytes = host.durable(value, options)
+    local found = host.loadData(host.durable(value, options))
+    found.root = compactsave.pack(found.root as string)
+    for name, graph in pairs(found.sections) do
+        found.sections[name] = compactsave.pack(graph as string)
+    end
+    local bytes = compactsave.pack(host.saveData(found))
     local path = options.path
     if path ~= nil then
         local written, problem = files.writeAtomic(path, bytes)
@@ -275,8 +288,10 @@ end
 
 --- @raises string when the bytes are not a durable save
 local function envelope(bytes: string): any
-    local found = host.loadData(bytes)
-    if type(found) ~= "table" or found.format ~= "nupp.snapshot.durable" then
+    local read, found = pcall(function(): any
+        return host.loadData(compactsave.unpack(bytes))
+    end)
+    if not read or type(found) ~= "table" or found.format ~= "nupp.snapshot.durable" then
         error("snapshot: not a durable save", 3)
     end
     if found.formatVersion ~= 1 then
@@ -331,7 +346,7 @@ export function prepareDurable(bytes: string, options: DurableLoad): affine(Prep
     local found = checked(bytes, options)
 
     return prepareValue(
-        found.root as string,
+        compactsave.unpack(found.root as string),
         {
             policies = options.policies,
             resources = options.resources,
@@ -359,9 +374,61 @@ export function section(bytes: string, name: string, options: DurableLoad): any
         error("snapshot: the save has no section " .. name, 2)
     end
 
-    local prepared = prepareValue(saved as string, {policies = options.policies, resources = options.resources}, false)
+    local prepared = prepareValue(
+        compactsave.unpack(saved as string),
+        {policies = options.policies, resources = options.resources},
+        false
+    )
 
     return prepared:publish()
+end
+
+--- What some of a save takes: `count` objects and, before the save is
+--- compressed, `bytes` bytes. `name` is a root's name, a record type's or a kind
+--- of value's, or a field path. A path stands for every entry of a sequence, as
+--- `value.actors[].name` does, and its bytes include those of the paths under it.
+export type Size = savesizes.Size
+
+--- Where a save's bytes go, each list from the most bytes to the least.
+---
+--- @field bytes the save's own length
+--- @field encoded the bytes the lists below account for, before compression
+--- @field roots the values a save holds: `value`, or a durable save's `root`
+---     and its sections, each by name
+--- @field types what the save's objects are
+--- @field paths where they sit under the roots. An object several paths reach
+---     counts at the first.
+export type SizeReport = {
+    bytes: integer,
+    encoded: integer,
+    roots: {Size},
+    types: {Size},
+    paths: {Size}
+}
+
+--- Says where the bytes of a save go, whether `save` or `durable` wrote it,
+--- without restoring it. A test can hold a save to a number of bytes with it.
+--- @raises string when the bytes are not a save
+export function sizes(bytes: string): SizeReport
+    local graph = compactsave.unpack(bytes)
+    local graphs: {[string]: string} = {value = graph}
+    local isDurable, found = pcall(envelope, bytes)
+    if isDurable then
+        graphs = {}
+        graphs.root = compactsave.unpack(found.root as string)
+        for name, saved in pairs(found.sections) do
+            graphs["section " .. tostring(name)] = compactsave.unpack(saved as string)
+        end
+    end
+    local measured = savesizes.measure(graphs)
+
+    return {
+        bytes = #bytes,
+        encoded = measured.encoded,
+        roots = measured.roots,
+        types = measured.types,
+        paths = measured.paths,
+    }
 end
 
 --- What a restore policy's `prepare` is told about the restore it takes part in.

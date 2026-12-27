@@ -533,12 +533,17 @@ nothing derivable:
 4. **Encoding by type.** Integers and references are variable-length, with
    references as local IDs. Strings are deduplicated through one table.
    Numeric arrays, `table.Array` and `cdef` arrays are contiguous columns,
-   and integer columns are delta-encoded. Booleans and small enums pack as
-   bits.
+   and integer columns are delta-encoded. A boolean is a byte, which
+   compression removes.
 5. **Outer compression** through `bytes.compress` in the outer framing.
 
-Every capture returns a size report by root, type and field path. `nupp
-snapshot inspect FILE` prints it, and a test can hold a save to a byte budget.
+The compact form is written from the graph a capture holds
+(`nupp.runtime.compactsave`), so a capture kept in memory for rewind pays for
+none of it, and a restore reads the same graph either way.
+
+`nupp.snapshot.sizes` gives a save's sizes by root, type and field path, on
+request, since `save` returns the bytes alone and `load` takes them. `nupp
+snapshot inspect FILE` prints them, and a test can hold a save to a byte budget.
 A durable type whose fingerprint changes without a migration fails the build:
 the project records each durable type's fingerprint, and a change needs a
 `serde.Migration` from the old one.

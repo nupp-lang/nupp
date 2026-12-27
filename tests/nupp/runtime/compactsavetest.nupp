@@ -1,0 +1,179 @@
+-- The bytes a save is kept as (nupp.runtime.compactsave): the snapshot codec's
+-- graph encoded small, and the same graph again from those bytes.
+local test = require("assert")
+local loader: any = require
+local saves: any = loader("nupp.runtime.compactsave")
+local host: any = loader("nupp.vm.snapshot")
+local storage: any = loader("nupp.runtime.storage")
+
+local M = {}
+
+local record Actor
+    name: string
+    x: number
+    health: integer
+    alive: boolean
+    target: any
+    tags: {string}
+end
+
+local function graphOf(value: any): string
+    return host.save(value, nil, nil)
+end
+
+local function returns(value: any): nil
+    local graph = graphOf(value)
+    test.eq(saves.decode(saves.encode(graph)), graph)
+    test.eq(saves.unpack(saves.pack(graph)), graph)
+end
+
+local function actors(count: integer): {Actor}
+    local list: {Actor} = {}
+    for id = 1, count do
+        list[
+            id
+        ] = Actor(
+            name = "actor" .. tostring(id),
+            x = id * 0.25,
+            health = 100 - id % 7,
+            alive = id % 3 ~= 0,
+            target = list[id - 1],
+            tags = {"actor", id % 2 == 0 and "even" or "odd"}
+        )
+    end
+
+    return list
+end
+
+function M.everyKindOfValueReturns(): nil
+    returns(nil)
+    returns(true)
+    returns(false)
+    returns("text")
+    returns("")
+    returns(("long "):rep(5000))
+    for _, value in ipairs({0, 1, -1, 63, 64, -64, -65, 2 ^ 40, math.maxinteger, math.mininteger}) do
+        returns(value)
+        returns({value, value})
+        returns({key = value})
+    end
+    for _, value in ipairs({0.0, -0.0, 0.1, 1.0, -3.0, 1e300, 2.0 ^ 53, -(2.0 ^ 53), 5e-324, math.huge, -math.huge}) do
+        returns(value)
+        returns({value, 1.0, value})
+        returns({key = value})
+    end
+    returns(0 / 0)
+    returns({0 / 0, 1.5})
+end
+
+function M.tablesRecordsSetsAndSharingReturn(): nil
+    returns({})
+    returns({{}, {{}}, [true] = 1, [2.5] = false, [100] = "x", name = "n"})
+    returns({1, nil, 3, [5] = 4})
+    returns({1, 2, "three", 4.0, true})
+    local loop: any = {name = "loop"}
+    loop.self, loop[1], loop[loop] = loop, loop, loop
+    returns(loop)
+    returns(actors(40))
+    local extra: any = actors(1)[1]
+    extra["note"], extra[1] = "added", 7
+    returns(extra)
+    local set: any = table.createset()
+    set["a"], set[4], set[loop] = true, true, true
+    returns({set, set})
+end
+
+function M.functionsAndWhatTheyCaptureReturn(): nil
+    local count: integer = 0
+    local shared: any = {}
+    returns({
+        step = function(): integer
+            count += 1
+            shared[1] = count
+            return count
+        end,
+        read = function(): integer
+            return count
+        end,
+        print = print
+    })
+end
+
+function M.numericStorageReturnsAndItsIntegersAreAColumn(): nil
+    local bytes = storage.allocateBytes(6)
+    storage.copy(bytes, "abcdef", 6)
+    returns({bytes})
+    for _, kind in ipairs({"uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"}) do
+        local numbers: any = storage.allocateArray(storage.scalar(kind), 300)
+        for index = 0, 299 do
+            numbers[index] = 100000 + index % 200
+        end
+        returns({numbers, numbers})
+        local graph = graphOf(numbers)
+        if kind == "int32" or kind == "uint32" or kind == "int64" or kind == "uint64" then
+            assert(#saves.encode(graph) < 400, kind)
+        end
+    end
+    local mixed: any = storage.allocateArray(storage.scalar("int32"), 4)
+    mixed[0], mixed[1], mixed[2], mixed[3] = -2147483648, 2147483647, -1, 0
+    returns(mixed)
+end
+
+function M.aColumnOfIntegersIsItsDifferences(): nil
+    local ids: {integer} = {}
+    local places: {number} = {}
+    for index = 1, 1000 do
+        ids[index] = 1000000 + index
+        places[index] = index * 2.0
+    end
+    returns(ids)
+    returns(places)
+    assert(#saves.encode(graphOf(ids)) < 1100)
+    assert(#saves.encode(graphOf(places)) < 1100)
+    assert(#graphOf(ids) > 9000)
+end
+
+function M.aSchemaAndAStringAreWrittenOnce(): nil
+    local encoded: string = saves.encode(graphOf(actors(50)))
+    for _, text in ipairs({"health", "actor7", "even"}) do
+        local first = assert(encoded:find(text, 1, true))
+        assert(not encoded:find(text, first + 1, true))
+    end
+end
+
+-- The world of bench/snapshot-baseline, a tenth its size.
+function M.aSaveIsAFractionOfItsGraph(): nil
+    local world: any = {actors = actors(1000), xs = {}, ys = {}, masses = {}}
+    for id = 1, 1000 do
+        world.xs[id], world.ys[id], world.masses[id] = id * 1.5, id * 2.0, 3.0
+    end
+    local graph = graphOf(world)
+    local encoded, packed = #saves.encode(graph), #saves.pack(graph)
+    returns(world)
+    assert(encoded * 5 < #graph * 2, ("%d of %d bytes before compression"):format(encoded, #graph))
+    assert(packed * 10 < #graph, ("%d of %d bytes"):format(packed, #graph))
+end
+
+function M.damagedSavesAreRefused(): nil
+    local graph = graphOf(actors(4))
+    local encoded: string = saves.encode(graph)
+    for length = 0, #encoded - 1 do
+        local ok, problem = pcall(saves.decode, encoded:sub(1, length))
+        assert(not ok)
+        assert(tostring(problem):find("snapshot: the save ", 1, true), tostring(problem))
+    end
+    -- A changed byte is refused here or gives a graph whose checksum is wrong.
+    for index = 1, #encoded do
+        local changed = encoded:sub(1, index - 1) .. string.char(encoded:byte(index) ~ 0x15) .. encoded:sub(index + 1)
+        local ok, answer = pcall(saves.decode, changed)
+        if ok then
+            assert(not pcall(host.prepare, answer, nil, nil, nil, true))
+        else
+            assert(tostring(answer):find("snapshot: the save ", 1, true), tostring(answer))
+        end
+    end
+    local ok, problem = pcall(saves.unpack, graph)
+    assert(not ok and tostring(problem):find("are not a save", 1, true))
+end
+
+return M

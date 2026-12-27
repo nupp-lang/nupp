@@ -40,6 +40,7 @@ The commands, in the order `nupp help` lists them:
 - [`migrate`](#migrate): migrate typed foreign source into Nupp
 - [`export-c`](#export-c): export canonical C declarations for Nupp structs
 - [`lsp`](#lsp): language-server and semantic source operations
+- [`snapshot`](#snapshot): show where the bytes of a save go
 - [`version`](#version): print the compiler version
 - [`help`](#help): show general or command-specific help
 
@@ -92,10 +93,10 @@ nupp check --schema
 
 `init`, `bc`, `check`, `fmt`, `build`, `clean`, `task`, `lints`,
 `ownership-audit`, `explain`, `doc`, `fixpoint`, `import-c`, `export-c` and
-`version` take all three, and so does every `lsp` operation. `reference` names its
-formats `markdown`, `skill` and `json` instead. `bench` and `test` take
-`--json` and `--schema` with no `--format`, because
-the JSON each writes is one particular artifact rather than a rendering of the
+`version` take all three, and so do every `lsp` operation and
+`snapshot inspect`. `reference` names its formats `markdown`, `skill` and
+`json` instead. `bench` and `test` take `--json` and `--schema` with no
+`--format`, because the JSON each writes is one particular artifact rather than a rendering of the
 whole result. [`ast`](#ast) has no `--format` either: a lossless syntax tree has
 only the one form, so it takes `--schema` and prints JSON whatever else is asked.
 `completions` produces no structured result and takes neither.
@@ -2157,6 +2158,91 @@ operation prints its own schema for `--schema`.
 - [diagnostics.md](diagnostics.md) for the codes a quickfix answers
 :::
 
+### `snapshot`
+
+```text [nupp snapshot --help]
+Read a save that `nupp.snapshot` wrote.
+
+Examples:
+
+    nupp snapshot inspect world.save
+
+Usage:
+  nupp snapshot
+
+Commands:
+  inspect  Show where a save's bytes go.
+
+Options:
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+`inspect` reads a save made by `nupp.snapshot.save` or `nupp.snapshot.durable`
+without restoring it, so it needs none of the program that wrote it:
+
+```text [nupp snapshot inspect --help]
+Show where a save's bytes go.
+
+Lists the save's roots, the types of its objects and the field paths they
+sit at, each from the most bytes to the least. The sizes are from before
+compression. A path's bytes include those of the paths under it, and `[]`
+stands for every entry of a sequence.
+
+Examples:
+
+    nupp snapshot inspect world.save
+    nupp snapshot inspect --json world.save
+
+Usage:
+  nupp snapshot inspect [options] FILE
+
+Arguments:
+  FILE  Save to read.
+
+Options:
+  --format FORMAT, --json, --text
+                  Select the report representation.
+  --schema        Print the JSON Schema of JSON output and exit.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+The report starts with the save's length, then lists the bytes and the objects
+of each root, type and path:
+
+```text
+world.save: 178 bytes, 721 before compression
+
+       bytes   objects
+
+Roots
+         721        95  value
+
+Types
+         312        33  string
+         277        32  table
+          97        30  Actor
+
+Paths
+         679        95  value
+         666        93  value.actors
+         632        92  value.actors[]
+         291        30  value.actors[].name
+         251        32  value.actors[].tags
+          13         2  value.actors[].tags[]
+           8         1  value<key>
+```
+
+A string or a table that several paths reach is written once and counts at the
+first of them. A path of more than six steps counts at its sixth. The text
+report shows the first 20 rows of each list, and `--json` has them all.
+
+`nupp.snapshot.sizes` gives a program the same report, so a test can fail when a
+save grows past a number of bytes.
+
 ### `version`
 
 ```text [nupp version --help]
@@ -2273,6 +2359,7 @@ Commands:
                    package's edition.
   export-c         Export canonical C declarations for Nupp structs.
   lsp              Language-server and semantic source operations.
+  snapshot         Read a save that `nupp.snapshot` wrote.
   version          Print the compiler version.
   help             Show general or command-specific help.
 

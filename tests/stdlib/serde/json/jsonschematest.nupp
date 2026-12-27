@@ -382,6 +382,7 @@ function M.everyCommandReportsAMissingFileAsACodedFailure(): nil
             "import-c nosuch.h",
             "migrate nosuch.lua",
             "ownership-audit nosuch.nupp",
+            "snapshot inspect nosuch.save",
             "lsp inspect nosuch.nupp 1 1",
             "lsp definition nosuch.nupp 1 1",
             "lsp references nosuch.nupp 1 1",

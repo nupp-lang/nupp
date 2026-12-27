@@ -1,0 +1,137 @@
+--[[
+Where a save's bytes go: by root, by type and by field path.
+
+The sizes are those of the save's encoding (nupp.runtime.compactsave) before it
+is compressed, since a compressed byte belongs to no one object. An object is
+counted once, at the path the walk first met it by, which is a shortest one. A
+path stands for every entry of a sequence and every key that is no string, so
+`world.actors[].name` is the name of any actor.
+]] @!internal
+module nupp.runtime.savesizes
+
+const compactsave = require("nupp.runtime.compactsave")
+
+--- What some of a save takes.
+---
+--- @field name a root's name, a record type's or a kind of value's, or a path
+--- @field count how many objects it is
+--- @field bytes the bytes they take, before the save is compressed
+export type Size = {
+    name: string,
+    count: integer,
+    bytes: integer
+}
+
+--- Where the bytes of some graphs go, each list from the most bytes to the
+--- least.
+export type Sizes = {
+    encoded: integer,
+    roots: {Size},
+    types: {Size},
+    paths: {Size}
+}
+
+-- A path of more steps counts as the one that long, so a list linked through
+-- its entries is one row and not one for each.
+const DEEPEST = 6
+
+-- One path met, with what is under it.
+local record Place
+    size: Size
+    parent: Place?
+    depth: integer
+    children: {[string]: Place}
+end
+
+local function largestFirst(sizes: {Size}): {Size}
+    table.sort(sizes, function(left: Size, right: Size): boolean
+        if left.bytes ~= right.bytes then
+            return left.bytes > right.bytes
+        end
+
+        return left.name < right.name
+    end)
+
+    return sizes
+end
+
+--- The sizes of the graphs in `graphs`, each named by its root.
+--- @raises string when one is no graph the snapshot codec wrote
+export function measure(graphs: {[string]: string}): Sizes
+    local names: {string} = {}
+    for name in pairs(graphs) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    local encoded: integer = 0
+    local roots: {Size} = {}
+    local types: {Size} = {}
+    local byType: {[string]: Size} = {}
+    local places: {Place} = {}
+
+    local function add(name: string, count: integer, bytes: integer): nil
+        local size = byType[name]
+        if size == nil then
+            size = {name = name, count = 0, bytes = 0}
+            byType[name] = size
+            types[#types + 1] = size
+        end
+        size.count += count
+        size.bytes += bytes
+    end
+
+    local function under(parent: Place, step: string): Place
+        if step == "" or parent.depth == DEEPEST then
+            return parent
+        end
+        local place = parent.children[step]
+        if place == nil then
+            place = Place(
+                size = {name = parent.size.name .. step, count = 0, bytes = 0},
+                parent = parent,
+                depth = parent.depth + 1,
+                children = {}
+            )
+            parent.children[step] = place
+            places[#places + 1] = place
+        end
+
+        return place
+    end
+
+    for _, name in ipairs(names) do
+        local trace: compactsave.Trace = {sizes = {}, parents = {}, steps = {}, types = {}, schemas = {}}
+        local bytes = #compactsave.encode(graphs[name] as string, trace)
+        encoded += bytes
+        roots[#roots + 1] = {name = name, count = #trace.sizes, bytes = bytes}
+
+        local root = Place(size = {name = name, count = 0, bytes = 0}, parent = nil, depth = 0, children = {})
+        places[#places + 1] = root
+        local at: {Place} = {}
+        for index, size in ipairs(trace.sizes) do
+            local parent = trace.parents[index]
+            local place = under(parent == 0 and root or at[parent], trace.steps[index])
+            at[index] = place
+            place.size.count += 1
+            place.size.bytes += size
+            add(trace.types[index], 1, size)
+        end
+        for schema, size in pairs(trace.schemas) do
+            add(schema, 0, size)
+        end
+    end
+
+    -- A path's bytes include those of the paths under it, which come later.
+    local paths: {Size} = {}
+    for index = #places, 1, -1 do
+        local place = places[index]
+        paths[#paths + 1] = place.size
+        if place.parent ~= nil then
+            place.parent.size.count += place.size.count
+            place.parent.size.bytes += place.size.bytes
+        end
+    end
+
+    return {encoded = encoded, roots = largestFirst(roots), types = largestFirst(types), paths = largestFirst(paths)}
+end
