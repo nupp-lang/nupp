@@ -794,7 +794,6 @@ end
 function M.aCallAboveADeclarationReadsTheTypesDefaults(): nil
     clean(
         [[
-module defaults
 export sealed interface List<T, const Layout: string = "packed">
     @readonly count: integer
     @readonly layout: Layout

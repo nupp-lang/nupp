@@ -11,8 +11,6 @@ local FILES = {
     [
         "src/shapes.nupp"
     ] = [[
-module shapes
-
 export type Box = {width: integer, height: integer}
 export type Tag = {name: string}
 
@@ -27,8 +25,6 @@ end
     [
         "src/main.nupp"
     ] = [[
-module main
-
 local shapes = require("shapes")
 
 local function helper(value: number): number
@@ -79,7 +75,7 @@ end
 local function said(result: any): string
     local lines: {string} = {}
     for _, d in ipairs(result.diags) do
-        lines[#lines + 1] = stable({d.code, d.message, d.severity, d.span, d.help, d.notes})
+        lines[#lines + 1] = stable({d.code, d.message, d.severity, d.span, d.help, d.notes, d.fixes})
     end
 
     return table.concat(lines, "\n")
@@ -187,8 +183,6 @@ end
 -- so no body edit can change what another module sees.
 function M.aBodyCannotShapeAnExportedSignature(): nil
     local source = [[
-module shaped
-
 export record Point
     x: integer
     read: function(borrows self: Point): integer
@@ -227,15 +221,13 @@ end
         end
     end
     table.sort(found)
-    testAssert.eq(table.concat(found, " "), "NUPP2106:12 NUPP2106:16 NUPP2106:20")
+    testAssert.eq(table.concat(found, " "), "NUPP2106:10 NUPP2106:14 NUPP2106:18")
 end
 
 -- Whether a function only reopens files is said of it and all it calls, so an edit to
 -- one of those changes what is said of a function whose own check still stands.
 function M.aCalleesEditDecidesWhetherACallerOnlyReopens(): nil
     local source = [[
-module files
-
 local function opened(path: string): any
     return io.open(path, "r")
 end
@@ -256,6 +248,101 @@ end
         testAssert.eq(facts(warm), facts(fresh), "opened with " .. mode)
         testAssert.eq(said(warm), said(fresh))
     end
+end
+
+-- The same edits through an import and through functions written outside their type's
+-- block, which belong to the type and not to the name they are declared under.
+const OUTSIDE: {
+    [string]: string
+} = {
+    [SHAPES] = "export type Box = {width: integer, height: integer}\nexport type Tag = {name: string}\n",
+    [
+        MAIN
+    ] = [[
+import shapes
+
+local record Counter
+    total: integer
+end
+
+function Counter.add(self, by: integer): integer
+    return self.total + by
+end
+
+function Counter.zero(): Counter
+    return Counter(total = 0)
+end
+
+local function counted(counter: Counter): integer
+    return counter:add(1)
+end
+
+local function started(): integer
+    return Counter.zero().total
+end
+
+local function wide(box: shapes.Box): integer
+    return box.width
+end
+
+local function named(tag: shapes.Tag): string
+    return tag.name
+end
+
+export function all(box: shapes.Box, tag: shapes.Tag): string
+    return named(tag) .. tostring(wide(box) + started() + counted(Counter(total = 1)))
+end
+]],
+}
+
+function M.importsAndFunctionsOutsideATypeAreFollowed(): nil
+    for _, edit in ipairs({
+        {MAIN, "return self.total + by", "return self.total - by", 0},
+        {MAIN, "by: integer", "by: string", 3},
+        {MAIN, "Counter.zero(): Counter", "Counter.zero(): integer", 3},
+        {SHAPES, "{width: integer,", "{width: string,", 2},
+        {SHAPES, "{name: string}", "{name: integer}", 2}
+    }) do
+        local path = edit[1] as string
+        local files = copied(OUTSIDE)
+        local inc = session(files, true)
+        testAssert.eq(said(inc.checkFile(MAIN)), "", "the project checks")
+        files[path] = replaced(files[path], edit[2] as string, edit[3] as string)
+        inc.changeDocument(path, files[path])
+        local again = inc.checkFile(MAIN)
+        local fresh = session(files, false).checkFile(MAIN)
+        testAssert.eq(said(again), said(fresh), "diagnostics after " .. (edit[3] as string))
+        testAssert.eq(facts(again), facts(fresh), "facts after " .. (edit[3] as string))
+        local walked = inc.bodies.counts[MAIN].body
+        testAssert.eq(walked, edit[4], "functions walked after " .. (edit[3] as string))
+    end
+end
+
+-- A saved type is compared with a file no function's record covers.
+function M.aFunctionThatRegistersASavedTypeIsAlwaysWalked(): nil
+    local source = [[
+local record Settings
+    level: integer
+end
+
+local function register(key: types.Key<Settings>): nil
+    serde.document.storeregistry():register("settings", key, serde.binding(Settings), 1, nil)
+end
+
+local function other(value: integer): integer
+    return value + 1
+end
+
+export function all(key: types.Key<Settings>): integer
+    register(key)
+    return other(1)
+end
+]]
+    local inc = session({[MAIN] = source}, true)
+    testAssert.eq(said(inc.checkFile(MAIN)), "", "the project checks")
+    inc.changeDocument(MAIN, replaced(source, "value + 1", "value + 2"))
+    inc.checkFile(MAIN)
+    testAssert.eq(inc.bodies.counts[MAIN].body, 2, "the edited function and the one that registers")
 end
 
 -- What one process keeps, the next one is offered as text.

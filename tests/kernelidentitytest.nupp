@@ -95,7 +95,6 @@ function M.interfaceDigestsAreTheSameInEveryFolder(): nil
             write(
                 "src/shapes.nupp",
                 [[
-module shapes
 export record Point
     x: integer
 end
@@ -113,7 +112,6 @@ end
             write(
                 "src/reader.nupp",
                 [[
-module reader
 local shapes = require("shapes")
 export type Held = shapes.Box<shapes.Point>
 export function read(held: Held): shapes.Point

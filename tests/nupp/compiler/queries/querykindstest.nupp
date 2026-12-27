@@ -38,8 +38,6 @@ const CASES: {[string]: function()} = {
 }
 
 const KIND = [[
-module nupp.compiler.queries.kinds.width
-
 const engine = require("nupp.compiler.queries.engine")
 const numbers = require("nupp.compiler.queries.kindnumbers")
 const {type Engine} = require("nupp.compiler.queries.engine")
@@ -62,8 +60,6 @@ end
 ]]
 
 const INPUT = [[
-module nupp.compiler.queries.kinds.source
-
 export const INPUT: boolean = true
 
 export const UNWRITTEN: string = "it is an input"
