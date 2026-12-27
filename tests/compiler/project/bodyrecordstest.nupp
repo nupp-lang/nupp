@@ -318,6 +318,50 @@ function M.importsAndFunctionsOutsideATypeAreFollowed(): nil
     end
 end
 
+-- A parameter written without a mode takes one from what the body passes it to, so a
+-- caller two calls away is checked against a mode that no signature spells.
+function M.aModeFoundInABodyReachesEveryCaller(): nil
+    local source = [[
+local function above(borrows v: uint32*, n: integer): integer
+    return push(v, n)
+end
+
+local function grow(v: uint32*?, n: integer): integer
+    return n + 1
+end
+
+export function push(v: uint32*?, n: integer): integer
+    return grow(v, n)
+end
+
+export function below(borrows v: uint32*): integer
+    return push(v, 1)
+end
+
+export function use(borrows v: uint32*): integer
+    return above(v, 2)
+end
+]]
+    local direct = replaced(source, "return grow(v, n)", "return grow(nil, n)")
+    local keeps = replaced(source, "return n + 1", "local held = {v} return n + #held")
+    for _, step in ipairs({
+        {"the callee keeps it", source, keeps},
+        {"the callee no longer keeps it", keeps, source},
+        {"it is passed on", direct, source},
+        {"it is no longer passed on", source, direct}
+    }) do
+        local what, from, to = step[1] as string, step[2] as string, step[3] as string
+        local inc = session({[MAIN] = from}, true)
+        inc.checkFile(MAIN)
+        inc.changeDocument(MAIN, to)
+        local again = said(inc.checkFile(MAIN))
+        testAssert.eq(again, said(session({[MAIN] = to}, false).checkFile(MAIN)), what)
+        if to == keeps then
+            assert(again:find("NUPP2603", 1, true) ~= nil, "a borrow handed to a function that keeps it is reported")
+        end
+    end
+end
+
 -- What one function declares to C is what another's `ffi.C` holds. Left out, a declarer
 -- would take the names with it, and a reader would keep one that is gone.
 function M.aCDeclarationReachesTheFunctionsThatReadIt(): nil

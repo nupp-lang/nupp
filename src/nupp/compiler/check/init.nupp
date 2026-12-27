@@ -3534,6 +3534,26 @@ export function check(
         return name, body
     end
 
+    --- Gives callers of exported function `name` its signature as its statement has it,
+    --- where the functions above are bound. The modes its body gives a parameter come
+    --- from what they take, which the first pass could not ask.
+    local function publishWritten(name: any, body: any): Type
+        local reported = #c.diags
+        local signature = c.signatureOf(body, nil)
+        -- The check of the statement reports these itself.
+        for index = #c.diags, reported + 1, -1 do
+            c.diags[index] = nil
+        end
+        c.moduleFields[name.text] = signature
+        c.moduleExports.values[name.text] = signature
+        local definition = c.moduleFieldDefs[name.text]
+        if definition then
+            definition.type = signature
+        end
+
+        return signature
+    end
+
     --- Checks a statement set aside until the ones after it were checked. It sees the
     --- names bound where it is written, and none that a later statement bound.
     ---
@@ -3656,8 +3676,7 @@ export function check(
                     name, body = writtenExport(stat)
                 end
                 if name and body then
-                    local signature = c.moduleFields[name.text] or T.any
-                    local bound = c.bindVar(name.text, signature, true, name, "function")
+                    local bound = c.bindVar(name.text, publishWritten(name, body), true, name, "function")
                     bound.constant = true
                     local visible: {[string]: state.Binding} = {}
                     for each, binding in pairs(c.scope.vars) do

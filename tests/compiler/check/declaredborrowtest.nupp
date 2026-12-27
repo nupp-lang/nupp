@@ -26,6 +26,29 @@ local function checked(source: any): (any, any, any)
     return table.concat(codes, " "), exports, name
 end
 
+-- The body of an exported function is checked after the statements below it, which
+-- still see what it does with a parameter.
+function M.callersBelowAnExportedFunctionSeeWhatItBorrows(): nil
+    local codes = checked(
+        [[
+local function grow(v: uint32*, n: integer): nil
+    @unsafe v[0] = n as uint32
+end
+export function push(v: uint32*, n: integer): nil
+    grow(v, n)
+end
+local function use(borrows v: uint32*): nil
+    push(v, 1)
+end
+export const held: function(borrows v: uint32*, n: integer): nil = push
+export function run(v: uint32*): nil
+    use(v)
+end
+]]
+    )
+    testAssert.eq(codes, "")
+end
+
 function M.aDefinitionKeepsItsDeclaredSelfBorrow(): nil
     local codes, exports = checked(
         [[
