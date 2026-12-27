@@ -35,6 +35,7 @@ const HELD = {
     "LT.I64X2",
     "JMP",
     "MOV.V",
+    "CALLC",
     "CALLF",
     "CALLT",
     "PANIC",
@@ -293,6 +294,20 @@ function M.aTypedCallKeepsItsCalleeInItsSlot(): nil
         end
     end
     test.eq(held, "0")
+end
+
+-- A C function's arguments start in the slot after its own, eight bytes to a slot.
+function M.aForeignCallPacksTheSlotsAfterItsOwn(): nil
+    local g = build({{"ENTER", 4, 0, 0, 0, 0}, {"CALLC", 2, 1}, {"PANIC", 2}}).graph
+    local offsets: {any} = {}
+    for id = 1, #g.operations do
+        if g.operations[id] == "PointerOffset" then
+            local distance = g.definitions[flat.argument(g, id, 2) as integer]
+            offsets[#offsets + 1] = flat.argument(g, distance, 1)
+        end
+    end
+    test.eq(#offsets, 1)
+    test.eq(offsets[1], 24)
 end
 
 -- What an instruction does before its guard would be done twice.
