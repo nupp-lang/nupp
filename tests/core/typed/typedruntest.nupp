@@ -1749,6 +1749,38 @@ return run(nil) * 1000 + run(function(a: integer, b: integer): boolean return a 
     )
 end
 
+-- A function whose type isn't known is called back as one that is.
+function M.anyFunctionIsCalledBack(): nil
+    same(
+        [[
+local function sorted(less: any): integer
+    local items: {integer} = {3, 1, 2}
+    table.sort(items, less)
+    return items[1] * 100 + items[2] * 10 + items[3]
+end
+local function tried(f: any): string
+    local ok, value = pcall(f, 1)
+    return tostring(ok) .. tostring(value)
+end
+local function handled(f: any, handler: any): string
+    local ok, value = xpcall(f, handler, 2)
+    return tostring(ok) .. tostring(value)
+end
+
+return table.concat(
+    {
+        tostring(sorted(function(a: integer, b: integer): boolean return a > b end)),
+        tostring(pcall(sorted, function(): boolean error("no order", 0) end)),
+        tried(function(x: integer): integer return x + 1 end),
+        handled(function(x: integer): integer error("e" .. x, 0) end, function(e: any): any return "h" .. tostring(e) end)
+    },
+    " "
+)
+]],
+        "321 false true2 falsehe2"
+    )
+end
+
 function M.debugHandsOutNoClosureInAFrame(): nil
     conformance.lowersTo(
         "NEWCLOSURE.FRAME",
