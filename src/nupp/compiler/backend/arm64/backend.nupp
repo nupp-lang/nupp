@@ -38,8 +38,8 @@ local function allocatorTarget(_: Options): allocate.Target
     return target.allocator()
 end
 
-local function allocateRegisters(f: ir.Function, options: Options): allocate.Allocation
-    return allocate.run(f, allocatorTarget(options))
+local function allocateRegisters(f: ir.Function, options: Options, registers: allocate.Target?): allocate.Allocation
+    return allocate.run(f, registers or allocatorTarget(options))
 end
 
 local function stackRules(options: Options): target.StackRules

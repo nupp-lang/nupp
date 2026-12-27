@@ -15,6 +15,7 @@ const code = require("nupp.compiler.backend.x64.code")
 const ir = require("nupp.compiler.backend.ir")
 const runtimelink = require("nupp.compiler.backend.x64.runtimelink")
 const select = require("nupp.compiler.backend.x64.select")
+const state = require("nupp.compiler.backend.x64.state")
 const target = require("nupp.compiler.backend.x64.target")
 
 const NAME = "x86_64"
@@ -37,8 +38,8 @@ local function allocatorTarget(options: Options): allocate.Target
     return target.allocator(options.windows ~= true)
 end
 
-local function allocateRegisters(f: ir.Function, options: Options): allocate.Allocation
-    return allocate.run(f, allocatorTarget(options))
+local function allocateRegisters(f: ir.Function, options: Options, registers: allocate.Target?): allocate.Allocation
+    return state.allocateRegisters(f, options.windows ~= true, registers)
 end
 
 local function encode(f: ir.Function, allocation: allocate.Allocation, options: Options): Code

@@ -127,7 +127,7 @@ SYMBOL(nuppownedsite\number):
 
 #elif defined(__x86_64__)
 
-// r12 to r15 are pinned: r14 holds the imports and r15 the arena. A call is a
+// r14 and r15 are pinned: r14 holds the imports and r15 the arena. A call is a
 // jump, with where it returns in the arena's first word and the arguments the
 // registers don't hold after its second.
 #define ARENA_ARGUMENTS 16

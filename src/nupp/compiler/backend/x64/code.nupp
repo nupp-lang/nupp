@@ -86,8 +86,8 @@ local function shortForm(opcode: string): string?
     local first, second = string.byte(opcode, 1, 2)
     if first == JUMP and #opcode == 1 then
         return string.char(SHORT_JUMP)
-    elseif first == ESCAPE and #opcode == 2 and second as integer & 0xf0 == CONDITIONAL then
-        return string.char(SHORT_CONDITIONAL | second as integer & 0xf)
+    elseif first == ESCAPE and #opcode == 2 and second ~= nil and second & 0xf0 == CONDITIONAL then
+        return string.char(SHORT_CONDITIONAL | second & 0xf)
     end
 
     return nil

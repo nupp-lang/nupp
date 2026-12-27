@@ -5,7 +5,6 @@ module nupp.core.unitrunner
 -- backend, behind a small entry that dispatches on input word 0. The core's
 -- own code is tested, not proven (runtime plan, "Direction"), so nothing here
 -- authenticates graphs, code or links.
-local allocate = require("nupp.compiler.backend.allocate")
 local records = require("nupp.compiler.backend.backend")
 local backends = require("nupp.compiler.backend.list")
 local graphstage = require("nupp.compiler.pe.graphstage")
@@ -159,7 +158,7 @@ local function selectCode(result: any, mode: string, place: Place): any
     if mode == "spill" then
         target.integerRegisters, target.floatRegisters = {}, {}
     end
-    local allocation = allocate.run(result.machine, target)
+    local allocation = place.backend.allocate.run(result.machine, place.options, target)
 
     local code: any = place.backend.runtime.select(result.machine, allocation, place.options)
     -- What the register file held, for checks that spill mode spills everything.

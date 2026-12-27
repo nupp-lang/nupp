@@ -134,7 +134,7 @@ block2:
         local emitted = selector.run(f, true)
         local hasCompare = false
         for reg = 0, 15 do
-            hasCompare = hasCompare or emitted.bytes:find(x64.integerImmediate(reg, 7, 0), 1, true) ~= nil
+            hasCompare = hasCompare or emitted.bytes:find(x64.registers(64, "\x85", reg, reg), 1, true) ~= nil
         end
         test.eq(hasCompare, predicate == "slt", "signed comparison needs more than ZF")
     end

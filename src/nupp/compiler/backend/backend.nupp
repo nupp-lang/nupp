@@ -70,10 +70,12 @@ export type Registers = {
 --- the backend's own state of the selection and the instruction.
 export type Family = function(state: any, instruction: any): nil
 
---- Which allocator runs, and what it is told of the processor.
+--- Which allocator runs, and what it is told of the processor. `run` readies
+--- `f` for the backend's own selection first, and takes a `target` other than
+--- the one the options name, such as one with fewer registers.
 export type Allocate = {
     target: function(options: Options): allocate.Target,
-    run: function(f: ir.Function, options: Options): allocate.Allocation
+    run: function(f: ir.Function, options: Options, registers: allocate.Target?): allocate.Allocation
 }
 
 --- A call left for `Write.place` to bind: where, in the backend's own units,

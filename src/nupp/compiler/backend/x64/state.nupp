@@ -130,11 +130,12 @@ export function resultRegister(kind: integer, index: integer): integer
     return ir.isFloat(kind) and 65 or (index == 1 and RAX + 1 or RDX + 1)
 end
 
---- Allocates the registers of `f`, whose C calls follow System V or Win64.
-export function allocateRegisters(f: ir.Function, systemV: boolean): allocate.Allocation
+--- Allocates the registers of `f`, whose C calls follow System V or Win64:
+--- `registers`, or every one the convention has.
+export function allocateRegisters(f: ir.Function, systemV: boolean, registers: allocate.Target?): allocate.Allocation
     plan.displace(f)
 
-    return allocate.run(f, target.allocator(systemV))
+    return allocate.run(f, registers or target.allocator(systemV))
 end
 
 --- The state selection of `f` starts from: its arena frame laid out, its
