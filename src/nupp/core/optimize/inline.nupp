@@ -68,13 +68,14 @@ const FIRST_PARAMETER: Slots = {1, 0, 0}
 const SLOT_BYTES = 8
 
 -- Where operand `d` of a typed call has how its result is stored, past its first vector
--- slot, and those codes: on the heap, or where the caller's own result goes
--- (nupp.runtime.core.frames's RESULT_ codes).
+-- slot, and those codes: on the heap, where the caller's own result goes, or in a
+-- region the program holds (nupp.runtime.core.datamarks's RESULT_ codes).
 const DESTINATION_SHIFT = 8
 
-const DESTINATIONS = 3
+const DESTINATIONS = 7
 const ON_HEAP = 0
 const PASSED_ON = 3
+const HELD = 4
 
 const GUESTOPS = "nupp.runtime.core.guestops"
 const FRAMES = "nupp.runtime.core.frames"
@@ -472,14 +473,15 @@ export function answer(b: Builder, first: integer, count: integer): nil
 end
 
 -- The RESULT_ code by which the nearest frame's call would store what the current scope
--- returns, or nil when there is none: it goes on the heap, or in a function that has no
--- frame to hold it.
+-- returns, or nil when there is none: it goes on the heap, in a region the program
+-- holds, which a slot of that frame names, or in a function that has no frame to hold
+-- it.
 local function destinationOf(b: Builder): integer?
     local scope = b.scope
     while scope.boxed == nil do
         local caller = staged.callerOf(b, scope)
         local code = caller.operands.d[scope.position] >> DESTINATION_SHIFT & DESTINATIONS
-        if code == ON_HEAP then
+        if code == ON_HEAP or code == HELD then
             return nil
         elseif staged.frameState(b, caller) == staged.MADE then
             return code
