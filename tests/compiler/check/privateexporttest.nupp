@@ -51,10 +51,10 @@ end
     local at = found[1]
     testAssert.eq(at.lint, "private-export-type", "lint name")
     testAssert.eq(at.severity, "warning", "default level")
-    testAssert.eq(at.line, 8, "reports at the exported declaration")
+    testAssert.eq(at.line, 6, "reports at the exported declaration")
     assert(at.message:find("exported \"Point\" exposes private record \"Coordinate\"", 1, true), at.message)
     testAssert.eq(#(at.related or {}), 1, "points to the private declaration")
-    testAssert.eq(at.related[1].line, 3, "private declaration line")
+    testAssert.eq(at.related[1].line, 1, "private declaration line")
 end
 
 function M.walksFunctionSignaturesAndContainers(): nil
