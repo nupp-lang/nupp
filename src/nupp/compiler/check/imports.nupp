@@ -285,7 +285,9 @@ export function sweep(c: state.Checker, root: any): nil
             return
         end
         local holder = node.obj
-        local module = holder and holder.qualifiedModule
+        -- An imported name holds its module as a `require` binding does; a longer
+        -- path names one.
+        local module = holder and (holder.qualifiedModule or holder.kind == "name" and holder.requiredModule)
         if module
             and cyclic[module]
             and #(holder.qualifiedMembers or {}) == 0

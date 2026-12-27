@@ -219,9 +219,15 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         previous = token
     end
 
+    -- The binding the first name of a type such as `sh.Point` stands for.
+    local qualifiers: {[any]: any} = {}
+
     local function globals(node: any): nil
         if type(node) ~= "table" or cst.isToken(node) then
             return
+        end
+        if node.kind == "tname" and node.qualifierDefinition ~= nil then
+            qualifiers[cst.firstToken(node)] = node.qualifierDefinition
         end
         if node.kind == "name" and node.token and not node.token.missing and not ours[node.token.definition] then
             taken[node.token.text] = taken[node.token.text] or node.token.text ~= "require"
@@ -368,7 +374,8 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         end
     end
     for _, token in ipairs(result.tokens) do
-        local text = token.definition and written[token.definition]
+        local definition = qualifiers[token] or token.definition
+        local text = definition and written[definition]
         local old: string = token.text
         if text and not gone[token] and old ~= text then
             local first: integer = token.offset
