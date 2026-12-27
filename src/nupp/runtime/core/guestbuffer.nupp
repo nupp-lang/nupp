@@ -50,10 +50,16 @@ local function checkstatus(status: uint64): nil
     end
 end
 
+-- Marks the `count` bytes at `offset` as written, or with none the descriptor alone.
+-- A capture reads up to the length, so a commit that raises it marks its bytes again.
+local function wrote(h: heap.Heap*, owner: uint64, offset: uint64, count: uint64): nil
+    @unsafe corestorage.written(h, owner, corestorage.descriptor(owner).base + offset, count)
+end
+
 -- Refresh even on partial publication/refusal. None of these steps collect;
 -- the caller's guest argument (or held constructor result) roots the owner.
 local function changed(h: heap.Heap*, owner: uint64, status: uint64): nil
-    corestorage.written(h, owner)
+    wrote(h, owner, 0ULL, 0ULL)
     local charged = corestorage.buffercharge(h, owner)
     if status == storage.CLEANUP_FAILED then
         storage.bufferack(corestorage.descriptor(owner))
@@ -98,6 +104,7 @@ local function create(ctx: voidptr, bytes: uint64, capacity: uint64): uint64
                 corestorage.bufferlimit(h, owner)
             )
             changed(h, owner, status)
+            wrote(h, owner, 0ULL, size)
             corestorage.copybytes(d.base, strings.bytes(source), size)
             changed(h, owner, storage.buffercommit(d, d.writer, 0ULL, size, size))
         end
@@ -162,7 +169,7 @@ local function admit(ctx: voidptr, owner: uint64, tokenvalue: uint64, prepared: 
         )
         if status == storage.OK then
             corestorage.consumepreparation(view)
-            corestorage.written(h, owner)
+            wrote(h, owner, corestorage.viewoffset(view), corestorage.bytelength(view))
             local charged = corestorage.buffercharge(h, owner)
             if charged ~= storage.OK then
                 storage.bufferdrop(corestorage.descriptor(owner), token)
@@ -192,13 +199,12 @@ local function commit(ctx: voidptr, owner: uint64, tokenvalue: uint64, prepared:
         local reserved = corestorage.bytelength(view)
         local used = countargument(usedvalue, reserved)
         local h = guestvalues.guestheap(ctx)
-        local status = storage.buffercommit(
-            corestorage.descriptor(owner),
-            token,
-            corestorage.viewoffset(view),
-            reserved,
-            used
-        )
+        local d = corestorage.descriptor(owner)
+        local offset = corestorage.viewoffset(view)
+        -- A lease past the length brings the zeros between into the buffer.
+        local first = native.chooseWord(d.len < offset, d.len, offset)
+        local status = storage.buffercommit(d, token, offset, reserved, used)
+        wrote(h, owner, first, offset + used - first)
         changed(h, owner, status)
         return values.NIL
     end
@@ -251,6 +257,7 @@ local function resize(ctx: voidptr, owner: uint64, wanted: uint64): uint64
                     corestorage.bufferlimit(h, owner)
                 )
             )
+            wrote(h, owner, old, count)
             corestorage.fillbytes(d.base + old, count, 0ULL)
             changed(h, owner, storage.buffercommit(d, d.writer, old, count, count))
         end

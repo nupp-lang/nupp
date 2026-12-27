@@ -582,6 +582,59 @@ function M.storesOfNumbersMarkSnapshotCards(): nil
     end
 end
 
+-- A program that writes byte 5,000 of a buffer of 100,000, or its last ten, or only
+-- reads it.
+const BUFFER = [[
+return function(bytes: uint8[?], step: integer): integer
+    @unsafe do
+        if step == 1 then
+            bytes[5000] = 1
+        elseif step == 2 then
+            for at = 99990, 99999 do
+                bytes[at] = 2
+            end
+        end
+        return bytes[5000] + bytes[99999]
+    end
+end
+]]
+
+function M.aCaptureNamesTheChangedPagesOfALargeBuffer(): nil
+    local ok, problem = pcall(writes.mark, true)
+    if not ok then
+        test.suite.skip(tostring(problem))
+        return
+    end
+    local done, failure = pcall(function(): nil
+        local work = run(BUFFER)
+        local bytes = loader("nupp.runtime.storage").allocateBytes(100000)
+
+        -- The offsets and byte counts of the ranges `work(step)` changed.
+        local function changed(step: integer): string
+            writes.take()
+            work(bytes, step)
+            local ranges = writes.ranges(writes.take())
+            local out: {string} = {}
+            for at = 1, #ranges, 4 do
+                out[#out + 1] = tostring(ranges[at + 2]) .. "+" .. tostring(ranges[at + 3])
+            end
+
+            return table.concat(out, " ")
+        end
+
+        local first = writes.ranges(writes.take())
+        test.eq(first[3], 0)
+        test.eq(first[4], 100000)
+        test.eq(changed(1), "4096+4096")
+        test.eq(changed(2), "98304+1696")
+        test.eq(changed(0), "")
+    end)
+    writes.mark(false)
+    if not done then
+        error(failure, 0)
+    end
+end
+
 function M.failuresAreTheInterpretersOwn(): nil
     local source = [[
 local function grow(n: integer): integer

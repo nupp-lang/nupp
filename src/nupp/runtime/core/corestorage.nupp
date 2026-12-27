@@ -20,6 +20,7 @@ const values = require("nupp.runtime.vm.values")
 const ints = require("nupp.runtime.core.coreintegers")
 const storage = require("nupp.runtime.core.storage")
 const shared = require("nupp.runtime.core.sharedbacking")
+const storagepages = require("nupp.runtime.core.storagepages")
 
 const WORD_BYTES: uint64 = 8ULL
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
@@ -274,10 +275,27 @@ export function ownerof(object: uint64): uint64
     end
 end
 
---- Before or after a write to the elements of `object`, whose words no barrier sees:
---- marks its owner's snapshot card while a program marks its stores.
-export function written(h: heap.Heap*, object: uint64): nil
-    @unsafe collector.written(h, native.pointer(ownerof(object)) as heap.Header*)
+--- Before or after a write of `bytes` bytes at `address`, in the elements of `object`,
+--- whose words no barrier sees: marks its owner's snapshot card and the pages the bytes
+--- lie on, while a program marks its stores.
+export function written(h: heap.Heap*, object: uint64, address: uint64, bytes: uint64): nil
+    @unsafe do
+        if (h.marking as uint64) & heap.MARKING_CARDS == 0ULL then
+            return
+        end
+        local owner = ownerof(object)
+        heap.markCard(native.pointer(owner) as heap.Header*)
+        local d = descriptor(owner)
+        storagepages.mark(d, address - d.base, bytes)
+    end
+end
+
+--- The address of storage or a view `object`, for C, which may write through it from
+--- now on.
+export function lentbase(h: heap.Heap*, object: uint64): uint64
+    @unsafe storagepages.expose(h, native.pointer(ownerof(object)) as heap.Header*)
+
+    return storagebase(object)
 end
 
 export function viewoffset(object: uint64): uint64
@@ -615,6 +633,7 @@ export function releasestorage(o: heap.Header*): uint64
             return storage.OK
         end
         local d = native.pointer(address) as storage.Storage*
+        storagepages.drop(d)
         if d.mode == storage.SHARED and d.role == storage.BUFFER then
             if o.kind as uint64 ~= heap.KIND_FREED or o.aux as uint64 ~= heap.KIND_CORE_STORAGE then
                 return storage.INVALID

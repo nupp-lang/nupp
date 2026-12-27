@@ -6,8 +6,12 @@ cards (`nupp.runtime.vm.snapshotcards`).
 
 An answer is a string of 64-bit words lowest byte first, so it stays readable
 whatever the heap does next. An object is two of them, its snapshot identity: its
-address, then its reuse count or serial. `TAKE` puts one word before the objects,
-1 when marking was turned on since the last take and the capture has to be a full one.
+address, then its reuse count or serial.
+
+`TAKE` puts one word before the objects: twice how many there are, plus 1 when marking
+was turned on since the last take and the capture has to be a full one. After them come
+the changed ranges of the large buffers among them (nupp.runtime.core.storagepages),
+four words each: the buffer's identity, an offset and a byte count.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -20,9 +24,11 @@ const strings = require("nupp.runtime.core.corestrings")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const stitching = require("nupp.runtime.core.stitching")
+const storagepages = require("nupp.runtime.core.storagepages")
 
 const WORD_BYTES: uint64 = 8ULL
 const PAIR_BYTES: uint64 = 16ULL
+const RANGE_WORDS: uint64 = 4ULL
 
 -- The operations. `RESTORE` and `ACCEPT` are given a text `TAKE` or `FREED` answered.
 const OFF: uint64 = 0ULL
@@ -42,6 +48,9 @@ local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
             heap.enableIdentity(h, storage, native.address(h as voidptr))
         end
         heap.trackStores(h, storage, on)
+        if on then
+            storagepages.listExposed(h)
+        end
         if not stitching.remark(ctx) and on then
             heap.trackStores(h, storage, false)
             error("snapshot: this runtime has no stores that mark")
@@ -60,17 +69,54 @@ local function textOf(h: heap.Heap*, words: heap.Words*): uint64
     return text
 end
 
--- The objects taken stay in `Tracking.taken` until their text is made, and go back
--- on their cards here if an earlier one never was.
+-- Marks again what the `words` words at `base` name, `objects` objects and then the
+-- ranges, and `full` as it was.
+local function giveBack(h: heap.Heap*, base: uint64, words: uint64, objects: uint64, full: boolean): nil
+    cards.restore(h, base, objects * 2ULL, full)
+    @unsafe do
+        local at = native.pointer(base)
+        local i = objects * 2ULL
+        while i + RANGE_WORDS <= words do
+            local place = native.index(i * WORD_BYTES)
+            storagepages.restore(
+                h,
+                native.load64(at, place),
+                native.load64(at, place + 8),
+                native.load64(at, place + 16),
+                native.load64(at, place + 24)
+            )
+            i = i + RANGE_WORDS
+        end
+    end
+end
+
+-- What is taken stays in `Tracking.taken` until its text is made, and is given back
+-- here if an earlier one never was. Its first word is 0 until every object is in it.
 local function take(h: heap.Heap*): uint64
     @unsafe do
         local out = (h.tracking as heap.Tracking*).taken
         if out.count > 0ULL then
-            cards.restore(h, out.base + WORD_BYTES, out.count - 1ULL, heap.wordAt(out, 0ULL) ~= 0ULL)
+            local first = heap.wordAt(out, 0ULL)
+            local words = out.count - 1ULL
+            giveBack(
+                h,
+                out.base + WORD_BYTES,
+                words,
+                native.chooseWord(first == 0ULL, words // 2ULL, first >> 1ULL),
+                first & 1ULL ~= 0ULL
+            )
             out.count = 0ULL
         end
+        storagepages.markExposed(h)
         heap.wordsPush(out, 0ULL)
-        heap.setWordAt(out, 0ULL, native.chooseWord(cards.take(h, out), 1ULL, 0ULL))
+        local full = native.chooseWord(cards.take(h, out), 1ULL, 0ULL)
+        local objects = (out.count - 1ULL) // 2ULL
+        heap.setWordAt(out, 0ULL, objects << 1ULL | full)
+        local i: uint64 = 0ULL
+        while i < objects do
+            storagepages.take(h, heap.wordAt(out, 1ULL + i * 2ULL), out)
+            i = i + 1ULL
+        end
         local text = textOf(h, out)
         out.count = 0ULL
 
@@ -103,10 +149,13 @@ export function call(ctx: voidptr, operation: uint64, text: uint64): uint64
     elseif operation == (values.TAG_INTEGER | FREED) then
         return textOf(h, cards.freed(h))
     elseif operation == (values.TAG_INTEGER | RESTORE) then
-        local bytes = lengthOf(text, WORD_BYTES)
+        local words = lengthOf(text, WORD_BYTES) // WORD_BYTES - 1ULL
         local at = strings.bytes(strings.header(text))
-        local full = @unsafe native.load64(native.pointer(at), 0) ~= 0ULL
-        cards.restore(h, at + WORD_BYTES, bytes // WORD_BYTES - 1ULL, full)
+        local first = @unsafe native.load64(native.pointer(at), 0)
+        if first >> 1ULL > words // 2ULL then
+            error("snapshot: not a text of written objects")
+        end
+        giveBack(h, at + WORD_BYTES, words, first >> 1ULL, first & 1ULL ~= 0ULL)
 
         return values.NIL
     elseif operation == (values.TAG_INTEGER | ACCEPT) then
