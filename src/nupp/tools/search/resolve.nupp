@@ -214,11 +214,11 @@ export function interfacesOf(project: index.Index, owner: Thing): {Thing}
     local function visit(from: Thing): nil
         for _, super in ipairs(supersOf(from)) do
             local written = named(project, super)[1]
-            local interface = written and behind(project, written) or nil
-            if interface and not seen[id(interface)] then
-                seen[id(interface)] = true
-                found[#found + 1] = interface
-                visit(interface)
+            local reached = written and behind(project, written) or nil
+            if reached and not seen[id(reached)] then
+                seen[id(reached)] = true
+                found[#found + 1] = reached
+                visit(reached)
             end
         end
     end
@@ -233,8 +233,8 @@ end
 export function interfaceMethods(project: index.Index, thing: Thing): {Thing}
     local found: {Thing} = {}
     local owner = ownerOf(project, thing)
-    for _, interface in ipairs(owner and interfacesOf(project, owner) or {}) do
-        for _, method in ipairs(named(project, interface.name .. "." .. names.lastPart(thing.name))) do
+    for _, declaring in ipairs(owner and interfacesOf(project, owner) or {}) do
+        for _, method in ipairs(named(project, declaring.name .. "." .. names.lastPart(thing.name))) do
             if id(method) ~= id(thing) then
                 found[#found + 1] = method
             end

@@ -119,7 +119,7 @@ local type Site = {
     distinct: boolean?
 }
 
-const TYPE_KINDS: {[string]: Kind} = {record = "record", interface = "interface", struct = "struct"}
+const TYPE_KINDS: {[string]: Kind} = {record = "record", ["interface"] = "interface", ["struct"] = "struct"}
 
 const LITERALS: {
     [string]: boolean

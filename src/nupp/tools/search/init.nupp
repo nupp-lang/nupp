@@ -67,7 +67,7 @@ export type Caller = {
     calls: integer,
 
     --- The interface's method, when it calls through one.
-    interface: string?
+    via: string?
 }
 
 --- One place a thing is declared.
@@ -471,7 +471,7 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
         definition: Definition,
 
         --- The interface method it is, for a use that only may reach the definition.
-        interface: resolve.Thing?,
+        declaring: resolve.Thing?,
 
         --- Set for a local name, whose uses are the ones that go through it.
         through: string?
@@ -513,7 +513,7 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
                 goals.called[names.lastPart(thing.name)] = true
             end
             for _, method in ipairs(resolve.interfaceMethods(project, thing)) do
-                add(method, {thing = method, definition = definition, interface = method})
+                add(method, {thing = method, definition = definition, declaring = method})
             end
         end
 
@@ -577,8 +577,8 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
                 return declaration.name == name and declaration.owner ~= nil
             end) or {}) do
                 local holder = resolve.ownerOf(project, method)
-                for _, interface in ipairs(holder and resolve.interfacesOf(project, holder) or {}) do
-                    if resolve.id(interface) == resolve.id(owner) then
+                for _, declaring in ipairs(holder and resolve.interfacesOf(project, holder) or {}) do
+                    if resolve.id(declaring) == resolve.id(owner) then
                         local described = describe(method, {})
                         found[
                             #found + 1
@@ -604,8 +604,8 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
         for _, use in ipairs(uses) do
             local callerKey = called[use]
             if callerKey then
-                local interface = use.relation == "interface" and use.name or nil
-                local key = use.file .. "\0" .. callerKey .. "\0" .. (interface or "")
+                local via = use.relation == "interface" and use.name or nil
+                local key = use.file .. "\0" .. callerKey .. "\0" .. (via or "")
                 local caller = byKey[key]
                 if caller == nil then
                     local file = project.declared(callerKey:match("^[^%z]*") as string)
@@ -621,7 +621,7 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
                         range = described and described.range or use.range,
                         text = described and described.text or "module " .. use.module,
                         calls = 0,
-                        interface = interface,
+                        via = via,
                     }
                     byKey[key] = caller
                     found[#found + 1] = caller
@@ -687,7 +687,7 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
                     if goal.through and (goal.through ~= use.through or path ~= things[1].path) then
                         continue
                     end
-                    if goal.interface then
+                    if goal.declaring then
                         relation = "interface"
                     else
                         relation = use.relation

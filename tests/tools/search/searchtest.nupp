@@ -281,8 +281,10 @@ function M.callersAreListedOnceWithTheirCalls(): nil
         lines[#lines + 1] = caller.name .. " " .. caller.calls
     end
     test.deepeq(lines, {"foo.gpu.boot 1", "app.direct 2", "app.bound 3"})
-    local through = (only("File.close", {callers = true})).callers
+    local result = find("File.close", {callers = true})
+    local through = (report.document(result) as any).definitions[1].callers
     test.eq(through[1]["interface"], "shapes.Closeable.close")
+    test.isnil(through[1].via)
     test.isnil(through[2]["interface"])
 end
 
@@ -413,8 +415,8 @@ function M.usesAreKeptUntilAnEditReachesThem(): nil
     test.eq(body, 1, "one function body")
     test.eq(#third.definitions[1].uses, #first.definitions[1].uses + 1)
     assert(fs.writeFile(dir .. "/foo/gpu.nupp", (edited:gsub("install%(%): nil", "install(): integer"))))
-    local _, interface = ask()
-    assert(interface >= 2, "a changed interface reaches its readers")
+    local _, readers = ask()
+    assert(readers >= 2, "a changed interface reaches its readers")
 end
 
 function M.jsonLinesSayTheSameAsTheDocument(): nil

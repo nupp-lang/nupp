@@ -52,7 +52,7 @@ const USE = entry("One use. module, file, range and text say where it is, and na
 
 const CALLER = entry("A function that calls the definition, or a module whose top level does.", {
     calls = {type = "integer"},
-    interface = {type = "string", description = "The interface's method, for calls through one."},
+    ["interface"] = {type = "string", description = "The interface's method, for calls through one."},
 })
 
 const DEFINITION = entry("One declaration that has the name.", {
@@ -133,6 +133,17 @@ export function missing(result: search.Result): string
     return said .. "; did you mean " .. table.concat(suggestions, ", ") .. "?"
 end
 
+-- A caller as the reports write it: what it calls through is its `interface`, a word
+-- a field of a type can't be named.
+local function callerValue(caller: search.Caller): {[string]: any}
+    local value: {[string]: any} = {}
+    for name, field in pairs(caller as any) do
+        value[name == "via" and "interface" or name] = field
+    end
+
+    return value
+end
+
 --- `result` with every empty list marked as one, so that it is written as `[]`.
 export function document(result: search.Result): any
     local definitions: {any} = {}
@@ -140,6 +151,13 @@ export function document(result: search.Result): any
         local value: {[string]: any} = {}
         for name, field in pairs(definition as any) do
             value[name] = field
+        end
+        if definition.callers then
+            local callers: {any} = {}
+            for _, caller in ipairs(definition.callers) do
+                callers[#callers + 1] = callerValue(caller)
+            end
+            value.callers = callers
         end
         for _, name in ipairs({"uses", "callers", "implementations", "members"}) do
             if value[name] then
@@ -202,7 +220,7 @@ end
 export function finishLines(result: search.Result, write: function(string): nil): nil
     for _, definition in ipairs(result.definitions) do
         for _, caller in ipairs(definition.callers or {}) do
-            write(line("caller", caller, definition.name))
+            write(line("caller", callerValue(caller), definition.name))
         end
     end
     local rest = document(result)
@@ -285,11 +303,11 @@ export function textWriter(write: function(string): nil, options: search.Options
             into[#into + 1] = useLine(use)
         end
         for _, caller in ipairs(definition.callers or {}) do
-            local into = caller.interface and through or direct
+            local into = caller.via and through or direct
             local counted = plural(caller.calls, "call")
             into[
                 #into + 1
-            ] = placed(caller, caller.interface and counted .. " to " .. member(caller.interface as string) or counted)
+            ] = placed(caller, caller.via and counted .. " to " .. member(caller.via as string) or counted)
         end
         if #direct > 0 and not streamed[definition] then
             write("\n" .. table.concat(direct))

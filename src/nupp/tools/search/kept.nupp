@@ -34,7 +34,7 @@ export type Entry = {
     broken: boolean,
 
     --- The digest of its own interface, and of each interface its check read, by file.
-    interface: string,
+    surface: string,
     read: {[string]: string},
 
     --- What its check read besides, or nil when that can't be recorded.
@@ -205,7 +205,7 @@ export function new(project: index.Index): Kept
             path = path,
             uses = result.result and uses.of(path, result.result, project.declared) or {},
             broken = broken,
-            interface = surfaceOf(path).hash,
+            surface = surfaceOf(path).hash,
             read = record and interfacesRead(record) or {},
             record = whole and record or nil,
         }
@@ -242,7 +242,7 @@ export function new(project: index.Index): Kept
             for reader, entry in pairs(holding) do
                 for dependency, hash in pairs(entry.read) do
                     local answer = current[dependency] or holding[dependency]
-                    if answer and answer.interface ~= hash then
+                    if answer and answer.surface ~= hash then
                         undone[#undone + 1] = reader
                         break
                     end

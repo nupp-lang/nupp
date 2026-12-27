@@ -751,8 +751,8 @@ local function runReferences(client, opts)
         jsonOutput({declarationIncluded = opts.includeDeclaration or false, references = values})
     else
         for _, value in ipairs(values) do
-            local interface = (value as any)["interface"]
-            io.write(locationText(value) .. (interface and "    through " .. interface or "") .. "\n")
+            local via = (value as any)["interface"]
+            io.write(locationText(value) .. (via and "    through " .. via or "") .. "\n")
         end
     end
 
