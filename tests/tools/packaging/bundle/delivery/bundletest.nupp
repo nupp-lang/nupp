@@ -1783,7 +1783,7 @@ return {
         table = "print(\"table\")\nreturn {}\n",
         text = "print(\"text\")\nreturn \"kept\"\n",
         several = "local function pair(): (integer, string) return 1, \"b\" end\nprint(\"several\")\nreturn pair()\n",
-        early = "print(\"early\")\nif #arg == 0 then return {1} end\nprint(\"late\")\n"
+        early = "print(\"early\")\nif os.time() > 0 then return {1} end\nprint(\"late\")\n"
     }) do
         fs.writeFile(fs.join(dir, "src/main.nupp"), source)
         local out, ok = run(dir, "'" .. NUPP .. "' build")
