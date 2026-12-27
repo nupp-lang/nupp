@@ -202,6 +202,7 @@ function M.divisionThatWouldTrapStaysUntyped(): nil
     local made = typed(g)
     test.eq(made.of[8], "i")
     test.eq(made.of[9], nil)
+    test.eq(made.wraps[9], true, "so it stays untyped where its result is unboxed after")
     test.eq(made.of[10], "f")
 end
 

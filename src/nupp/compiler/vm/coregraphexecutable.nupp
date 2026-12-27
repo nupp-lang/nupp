@@ -699,6 +699,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             return false
         end
         if dst ~= nil and wrapping[dst as integer] then
+            if coretyping.TRAPPING[name as string] then
+                return false
+            end
             name = coretyping.WRAPPING[name as string] or name
         end
         local negated = typedbranches.negates(name as string, args, minus)

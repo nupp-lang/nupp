@@ -194,6 +194,10 @@ export const WRAPPING: {
     [string]: string
 } = {["ADD.I64"] = "WADD.I64", ["SUB.I64"] = "WSUB.I64", ["MUL.I64"] = "WMUL.I64"}
 
+--- The typed instructions that trap on overflow and have no form that wraps: where the
+--- result must wrap, the operation runs untyped.
+export const TRAPPING: {[string]: boolean} = {["IDIV.I64"] = true, ["NEG.I64"] = true}
+
 --- The integer results of `g` that wrap rather than trap: those of `words`, which the
 --- checked type says are uint64 words (nupp.compiler.vm.checkedkinds.wrapsOf), and an
 --- `Add` whose sum is compared with one of its own operands is a wrap check, as a
@@ -303,7 +307,8 @@ export type Classes = {
 
     --- The integers made from a proved number, whose arithmetic wraps rather than
     --- traps. The program's own test can come from anywhere, plain Lua included, and
-    --- today's operation on what it proves wraps.
+    --- today's operation on what it proves wraps. What `//` and negation make of one is
+    --- here too, which they do untyped (`TRAPPING`), also where it is unboxed after.
     wraps: {[integer]: boolean}
 }
 
@@ -539,8 +544,14 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
                             operandClasses[index] = held
                         end
                         -- `//` and negation have no form that wraps.
-                        if wrapped and op == "LibCall" and corelibrary.split(args[1]) ~= DIVIDE then
-                            operandClasses = {}
+                        if wrapped and op == "LibCall" then
+                            local id = corelibrary.split(args[1])
+                            if id ~= DIVIDE then
+                                operandClasses = {}
+                            end
+                            if id == FLOOR_DIVIDE or id == UNM then
+                                loosen(dst as integer)
+                            end
                         end
                         if not pending then
                             local _, made = rule(op, args, operandClasses)
