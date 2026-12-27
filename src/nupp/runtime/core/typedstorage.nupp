@@ -363,3 +363,20 @@ export function resultObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
 
     return collectedObject(ctx, refs, raws)
 end
+
+--- An object where a call from the running frame that stores its result as the RESULT_
+--- code `destination` says would have it built, for a callee that has no frame. 0 when
+--- that is on the heap or a stack has no room, which `resultObject` then settles in the
+--- callee's frame.
+export function objectFor(ctx: voidptr, destination: uint64, refs: uint64, raws: uint64): uint64
+    local state = stateOf(ctx)
+    local mark = frames.callMark(state, destination)
+    local storage = frames.markedStorage(mark)
+    if storage == frames.RESULT_FRAME then
+        return stacked(state, frames.markedStorageStack(mark), storagelayout.CLASS_FRAME, refs, raws)
+    elseif storage == frames.RESULT_REGION then
+        return stacked(state, frames.markedStorageStack(mark), storagelayout.CLASS_REGION, refs, raws)
+    end
+
+    return 0ULL
+end

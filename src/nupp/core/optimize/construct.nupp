@@ -36,10 +36,6 @@ const INLINE_DEPTH = 4
 
 const INLINE_INSTRUCTIONS = 1000
 
--- Where a typed call's operand `d` has more than its first vector slot: how its result
--- is stored (nupp.runtime.core.frames's FIELD_DESTINATION).
-const DESTINATION = 256
-
 -- Which of ENTER's operands is the typed entry's instruction, or 0 for a
 -- function without one.
 const TYPED_ENTRY = 4
@@ -226,7 +222,7 @@ local function targetOf(b: Builder, body: Body, index: integer): integer?
     if name == "CALLT" then
         local pc = (index - 1) * staged.INSTRUCTION_BYTES
 
-        return staged.readSigned32(b, pc, 0) < DESTINATION and staged.readInteger(b, pc, 0) or nil
+        return staged.readInteger(b, pc, 0)
     elseif name == "CALLF" or name == "CALLI" then
         -- What the site saw is one more than the function's id.
         local seen = body.assumed ~= nil and body.assumed(index) or nil
@@ -455,6 +451,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         elseif builder == nil then
             interpret(point.index)
         else
+            if point.scope.depth > 0 and instruction[1] == "NEW.RESULT" then
+                inline.buildResult(b, pc)
+            end
             builder(b, pc)
             built += 1
         end

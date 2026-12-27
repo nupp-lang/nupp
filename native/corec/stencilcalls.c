@@ -155,6 +155,9 @@
         CALL(uint64_t, framedtables_frameTable, "nupp.runtime.core.framedtables.frameTable", \
              (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
              (ctx, form, sequence, entries, scope)) \
+        CALL(uint64_t, typedstorage_objectFor, "nupp.runtime.core.typedstorage.objectFor", \
+             (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, destination, refs, raws, scope)) \
         CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
              (void *ctx), \
              (ctx)) \

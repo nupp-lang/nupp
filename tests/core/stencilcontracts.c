@@ -226,6 +226,9 @@ ABSENT(uint64_t, typedstorage_frameObject,
 ABSENT(uint64_t, framedtables_frameTable,
        (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries,
         void *scope))
+ABSENT(uint64_t, typedstorage_objectFor,
+       (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws,
+        void *scope))
 ABSENT(uint64_t, typedstorage_openRegion, (void *ctx))
 ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
 ABSENT(uint64_t, typedstorage_regionObject,
