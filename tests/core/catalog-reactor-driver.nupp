@@ -54,7 +54,7 @@ local function suspend(): any
     return got
 end
 
-local function park(): reactor.Completion
+local function park(_: function(): nil): reactor.Completion
     return suspend() as reactor.Completion
 end
 
