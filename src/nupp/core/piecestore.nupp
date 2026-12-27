@@ -29,6 +29,7 @@ local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
+local plaincodec = require("nupp.compiler.project.plaincodec")
 local piececontracts = require("nupp.compiler.vm.piececontracts")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -55,6 +56,14 @@ const FORMAT = "guest-piece/2"
 const KIND = "pieces"
 -- Variables that make a build report as it goes; a reused piece would skip it.
 const REPORTING = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUPP_CORE_SYMBOLS", "NUPP_MIR_OUT"}
+
+-- The digest of what a function is lowered from covers its whole encoding.
+const INPUT_ENCODING = {
+    strict = false,
+    checksum = function(_: string): integer
+        return 0
+    end
+}
 
 -- NUPP_GUEST_PIECE_TRACE=1 says what each piece key is made of.
 local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
@@ -362,6 +371,11 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
     -- The entries this build reused, marked used together when it closes.
     local used: {string} = {}
 
+    -- The key of what the module `name`'s last piece in this checkout was made from.
+    local function lastKey(name: string): string
+        return contentDigest(made .. "\0last-piece/1\0" .. fs.absolute(root) .. "\0" .. name) .. ".last"
+    end
+
     -- A project piece is keyed by all the prepared inputs to emission.
     function store.emissionKey(digest: string): string
         return contentDigest(made .. "\0project/1\0" .. digest) .. ".bin"
@@ -457,6 +471,34 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
         sharedcache.touch(sharedcache.directory(kind), used)
         used = {}
         sharedcache.sweep(root)
+    end
+
+    -- What finishing the module `name` keeps of its last piece (`corepiece.Reuse`): the
+    -- code of the functions whose inputs an edit left alone.
+    function store.reuse(name: string): any
+        local key = lastKey(name)
+        local last = unsealed(key, sharedcache.get(sharedcache.directory(kind), key))
+        local piece = type(last) == "table" and type(last.piece) == "string" and store.lookup(last.piece) or nil
+        if piece ~= nil and piece.module.name ~= name then
+            piece = nil
+        end
+
+        return {
+            encode = function(value: any): string
+                return plaincodec.encode(value, true, INPUT_ENCODING)
+            end,
+            digest = contentDigest,
+            piece = piece,
+            before = piece ~= nil and last.inputs or nil
+        }
+    end
+
+    -- Keeps the inputs `reuse` holds of the module `name`'s piece, kept under `key`,
+    -- for the next build to start from.
+    function store.follow(name: string, key: string, reuse: any): nil
+        if reuse.inputs ~= nil then
+            store.keep(lastKey(name), {piece = key, inputs = reuse.inputs})
+        end
     end
 
     -- Keeps `piece` under `key`, sealed by its digest.

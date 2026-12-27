@@ -67,9 +67,10 @@ export function compile(catalog: any, store: any): ({any}, integer)
             state.started[index] = nil
             reused += 1
         else
-            piece = corepiece.finish(state, index)
-            if key ~= nil then
-                store.keep(key, piece)
+            local reuse: corepiece.Reuse? = key ~= nil and store.reuse(module.name) or nil
+            piece = corepiece.finish(state, index, nil, reuse)
+            if key ~= nil and store.keep(key, piece) and reuse ~= nil then
+                store.follow(module.name, key, reuse)
             end
         end
         piece.module.path = module.path

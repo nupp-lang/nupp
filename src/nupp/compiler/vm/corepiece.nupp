@@ -39,6 +39,8 @@ const genericversions = require("nupp.compiler.vm.genericversions")
 const typedentries = require("nupp.compiler.vm.typedentries")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 const checkedkinds = require("nupp.compiler.vm.checkedkinds")
+const functionqueries = require("nupp.compiler.queries.functions")
+const {type Before, type Inputs, type Run, type Wanted} = require("nupp.compiler.queries.functions")
 
 -- Bumped when a piece's shape or meaning changes. From 4 each owner records how many
 -- values its closures capture, which loading a kept piece checks
@@ -715,11 +717,94 @@ export function contentKey(
     return ok and digest(bytes as string) or nil
 end
 
+--- How `finish` keeps the code of the functions an edit left alone: `encode` and
+--- `digest` as `contentKey` takes them, and the module's piece before the edit with the
+--- digests it was made from. `finish` sets `inputs` to the new piece's, or to nil when
+--- they can't be encoded, and `run` to what it lowered.
+export type Reuse = {
+    encode: function(any): string,
+    digest: function(string): string,
+    piece: any,
+    before: Inputs?,
+    inputs: Inputs?,
+    run: Run?
+}
+
+-- The name of the `at`th function of a module whose owners are `definitions`,
+-- followed by its `versions`.
+local function nameOf(definitions: {any}, versions: {Version}, at: integer): string
+    return at <= #definitions and "/" .. tostring(definitions[at].key) or "=" .. versions[at - #definitions].key
+end
+
+-- What each function of prepared module `started` is lowered from, and what they all
+-- read: everything `executable.derive` takes but the target, which the store's
+-- producer names. Nil when some of it can't be encoded.
+local function inputsOf(
+    reuse: Reuse,
+    started: any,
+    checked: any,
+    typings: {functiontyping.Typing},
+    versions: {Version}
+): Inputs?
+    local ok, answer = pcall(function(): Inputs
+        local entries: any, captures: any = {}, {}
+        for _, typing in ipairs(typings) do
+            entries = typing.entries
+            for id, held in pairs(typing.captures) do
+                captures[id] = held
+            end
+        end
+        local own: {[string]: string} = {}
+        for at = 1, #checked.graphs + #versions do
+            local generic = at > #checked.graphs and versions[at - #checked.graphs].generic or at
+            local typing = typings[at]
+            own[nameOf(started.definitions, versions, at)] = reuse.digest(
+                reuse.encode({
+                    checked.graphs[generic],
+                    started.typed ~= nil and started.typed.facts[at] or false,
+                    typing ~= nil and typing.versions or false,
+                    typing ~= nil and typing.id or false
+                })
+            )
+        end
+
+        return {
+            shared = reuse.digest(
+                reuse.encode({
+                    FORMAT,
+                    checked.schema,
+                    checked.modules,
+                    checked.catalog,
+                    checked.signatures,
+                    checked.contracts,
+                    entries,
+                    captures
+                })
+            ),
+            own = own
+        }
+    end)
+
+    return ok and answer as Inputs or nil
+end
+
+-- The code of each function of kept piece `piece`, by name, as `finish` lowers it.
+local function codeOf(piece: any): {[string]: any}
+    local code: {[string]: any} = {}
+    for at, fn in ipairs(piece.functions) do
+        local name = at <= #piece.owners and "/" .. tostring(piece.owners[at].key)
+            or "=" .. piece.versions[at - #piece.owners].key
+        code[name] = {fn = fn, placed = piece.relocations[at], runs = piece.runs[at]}
+    end
+
+    return code
+end
+
 -- The `index`th module's piece, once every module has started: its functions'
 -- results and every graph verified with every initializer's result known, as
 -- a whole program verifies them, and its code derived.
 -- A runtime catalog only needs encoded instructions and runtime line tables.
-export function finish(state: any, index: integer, retainInstructionDetails: boolean?): any
+export function finish(state: any, index: integer, retainInstructionDetails: boolean?, reuse: Reuse?): any
     local started = need(state.started[index], "module piece has not started")
     state.started[index] = nil
     local unit, symbols, definitions = started.unit, started.symbols, started.definitions
@@ -741,13 +826,42 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
     local functions: {any}, placed: {{{integer}}}, run: {{integer}} = {}, {}, {}
     local output = unit.output
     local versions: {Version} = started.typed ~= nil and started.typed.versions or {}
-    for at = 1, #output.graphs + #versions do
+
+    local function lower(at: integer): any
         local generic = at > #output.graphs and versions[at - #output.graphs].generic or at
         local fn = executable.derive(output.graphs[generic], checked, state.runtimeTarget, typings[at])
+
+        return {fn = fn, placed = relocations(fn), runs = runs(typings[at])}
+    end
+
+    local inputs = reuse ~= nil and inputsOf(reuse, started, checked, typings, versions) or nil
+    local code: {[string]: any}? = nil
+    if reuse ~= nil then
+        reuse.inputs, reuse.run = inputs, nil
+    end
+    if reuse ~= nil and inputs ~= nil then
+        local wanted: {Wanted}, places: {[string]: integer} = {}, {}
+        for at = 1, #output.graphs + #versions do
+            local name = nameOf(definitions, versions, at)
+            wanted[at], places[name] = {name = name, version = at > #output.graphs}, at
+        end
+        local before: Before? = nil
+        if reuse.piece ~= nil and reuse.before ~= nil then
+            before = {inputs = reuse.before, code = codeOf(reuse.piece)}
+        end
+        reuse.run = functionqueries.run(started.module.name, wanted, inputs, before, function(name: string): any
+            return lower(assert(places[name]))
+        end)
+        code = reuse.run.code
+    end
+    for at = 1, #output.graphs + #versions do
+        local generic = at > #output.graphs and versions[at - #output.graphs].generic or at
+        local made: any = code ~= nil and code[nameOf(definitions, versions, at)] or lower(at)
+        local fn = made.fn
         if fn.chunk ~= nil then
             fn.defined, fn.source = definitions[generic].lines, definitions[generic].source
         end
-        functions[at], placed[at], run[at] = fn, relocations(fn), runs(typings[at])
+        functions[at], placed[at], run[at] = fn, made.placed, made.runs
         if retainInstructionDetails == false then
             fn.instructions, fn.positions, fn.blockPCs = nil, nil, nil
         end
@@ -823,17 +937,20 @@ export function ready(state: any, index: integer): boolean
 end
 
 -- Finishes each started module in `waiting` that is `ready`, in order, telling
--- `finished` its index and piece; answers the ones still waiting.
+-- `finished` its index and piece, and what `reuseOf` gave for its module when there is
+-- one; answers the ones still waiting.
 export function finishReady(
     state: any,
     waiting: {integer},
-    finished: function(integer, any): nil,
-    retainInstructionDetails: boolean?
+    finished: function(integer, any, Reuse?): nil,
+    retainInstructionDetails: boolean?,
+    reuseOf: (function(integer): Reuse?)?
 ): {integer}
     local still: {integer} = {}
     for _, index in ipairs(waiting) do
         if ready(state, index) then
-            finished(index, finish(state, index, retainInstructionDetails))
+            local reuse = reuseOf ~= nil and reuseOf(index) or nil
+            finished(index, finish(state, index, retainInstructionDetails, reuse), reuse)
         else
             still[#still + 1] = index
         end
