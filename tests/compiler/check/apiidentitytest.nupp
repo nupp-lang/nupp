@@ -1246,7 +1246,7 @@ end
     surfaces.generalfirstspawn, surfaces.namedfirstspawn = routing, routing
     local ok, failure = pcall(function()
         for _, case in ipairs({{"generalfirstspawn", false}, {"namedfirstspawn", true}}) do
-            local moduleName = case[1]
+            local moduleName = case[1] as string
             local routed: any
             withProject(moduleName, spawnFixture(case[2]), function(env)
                 local _, problems, tree = compile(
