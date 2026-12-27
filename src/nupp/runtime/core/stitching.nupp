@@ -547,6 +547,15 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return STARTED
 end
 
+--- Whether the function `frame` runs has code. Every return asks this of the frame it
+--- goes back to, so that one to interpreted code costs little more than without a
+--- stitcher.
+export function stitched(ctx: voidptr, frame: voidptr): boolean
+    local state = stateOf(native.loadPointer(ctx, context.SERVICE_SCOPE), frame)
+
+    return state ~= 0ULL and usable(native.load64(native.pointer(state), 0))
+end
+
 --- Whether the code `frame` runs is still its function's, with no breakpoint
 --- anywhere: an instruction interpreted for it can have the runtime forget it.
 export function current(ctx: voidptr, frame: voidptr): boolean
@@ -887,6 +896,7 @@ local function reached(ctx: voidptr): uint64
     ) + stitchindex.setidx(ctx, nowhere, nowhere, nowhere) + stitchindex.eq(ctx, nowhere, nowhere, nowhere)
     if shared + stitchindex.constant(ctx, nowhere, nowhere, nowhere) == stitchindex.DONE
         or current(ctx, nowhere)
+        or stitched(ctx, nowhere)
         or returns(0ULL)
     then
         return within(ctx, nowhere, nowhere)

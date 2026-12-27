@@ -12,7 +12,6 @@
 #include "context.h"
 #include "frameaccess.h"
 #include "frames.h"
-#include "guestscope.h"
 #include "servicescope.h"
 #include "stitching.h"
 #include "stitchindex.h"
@@ -449,16 +448,13 @@ static NUPP_HANDLER uint64_t calltyped (void *pc, void *regs, void *ints,
  * on. */
 static NUPP_HANDLER uint64_t returned (void *pc, void *regs, void *ints,
                                        void *floats, void *ctx, void *frame) {
-  const guestscope_Services *services =
-      native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+  uint64_t caller = ((const frames_Frame *)frame)->previous;
 
-  /* Nothing is stitched yet. */
-  if (!services->stitchregion) {
+  if (!caller || !stitching_stitched(ctx, (void *)(uintptr_t)caller)) {
     NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
         pc, regs, ints, floats, ctx, frame);
   }
 
-  uint64_t caller = ((const frames_Frame *)frame)->previous;
   struct stitchedexit next = {pc, frame, regs, ints, floats};
   uint64_t result = step(ctx, &next);
 
