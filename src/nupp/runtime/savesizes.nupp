@@ -9,6 +9,7 @@ path stands for every entry of a sequence and every key that is no string, so
 ]] @!internal
 
 const compactsave = require("nupp.runtime.compactsave")
+const reflection = require("nupp.runtime.provider.corereflection")
 
 --- What some of a save takes.
 ---
@@ -52,6 +53,27 @@ local function largestFirst(sizes: {Size}): {Size}
     end)
 
     return sizes
+end
+
+-- Gives each type its own name in place of what the save calls it, with its module
+-- where two types have that name.
+local function nameTypes(types: {Size}): nil
+    local named: {string} = {}
+    local having: {[string]: integer} = {}
+    for index, size in ipairs(types) do
+        local declared = reflection.declaredBy(size.name)
+        local name = declared == nil and size.name or declared.name or "record"
+        named[index] = name
+        having[name] = (having[name] or 0) + 1
+    end
+    for index, size in ipairs(types) do
+        local declared = reflection.declaredBy(size.name)
+        local name = named[index]
+        if declared ~= nil and (declared.name == nil or having[name] > 1) then
+            name = name .. " (" .. declared.key:gsub("%z.*", "") .. ")"
+        end
+        size.name = name
+    end
 end
 
 --- A graph's trace, and the bytes of its encoding.
@@ -145,6 +167,8 @@ export function measure(traces: {[string]: Traced}): Sizes
             place.parent.size.bytes += place.size.bytes
         end
     end
+
+    nameTypes(types)
 
     return {encoded = encoded, roots = largestFirst(roots), types = largestFirst(types), paths = largestFirst(paths)}
 end
