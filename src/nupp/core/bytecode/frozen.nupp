@@ -5,7 +5,8 @@ The frozen region of an image
 (specs/design/planning/rewrite-core/typed-bytecode.md#image-format): a graph of
 plain values, comptime results among them, written once and read back with its
 identity. A table reached by two paths is one object, and a cycle is written
-once. Saves use the same encoding.
+once. Saves write their integers the same way
+(`nupp.core.bytecode.varint`).
 
 The region is a string of bytes. A count, an id or a length is a varint, seven
 bits to a byte and the lowest first. In order:
@@ -33,6 +34,7 @@ small negative is short. A float is its eight bytes, low byte first, so a zero
 keeps its sign. A NaN's payload is not kept.
 ]]
 
+const varints = require("nupp.core.bytecode.varint")
 const storage = require("nupp.runtime.storage")
 const metatable = require("nupp.internal.metatable")
 const protocol = require("nupp.runtime.tableprotocol")
@@ -58,11 +60,6 @@ const INTEGERS = 1
 const FLOATS = 2
 
 const FLOAT_BYTES = 8
-const GROUP_BITS = 7ULL
-const GROUP_MASK = 0x7fULL
-const MORE = 0x80ULL
--- The shift of a varint's tenth byte, which holds the 64th bit alone.
-const LAST_SHIFT = 63ULL
 -- The largest count or id. No region is as long.
 const MOST = 0xffffffffULL
 
@@ -71,30 +68,6 @@ const KEY_RANKS: {[string]: integer} = {number = 1, boolean = 2, string = 3}
 
 local function fail(message: string): never
     error("frozen region: " .. message, 0)
-end
-
--- `value` with its sign in the lowest bit.
-local function zigzag(value: uint64): uint64
-    local doubled = value << 1ULL
-
-    return (value >> LAST_SHIFT) == 1ULL and ~doubled or doubled
-end
-
-local function unzigzag(value: uint64): uint64
-    local half = value >> 1ULL
-
-    return value & 1ULL == 1ULL and ~half or half
-end
-
-local function varint(value: uint64): string
-    local bytes: {string} = {}
-    while value > GROUP_MASK do
-        bytes[#bytes + 1] = string.char(((value & GROUP_MASK) | MORE) as integer)
-        value = value >> GROUP_BITS
-    end
-    bytes[#bytes + 1] = string.char(value as integer)
-
-    return table.concat(bytes)
 end
 
 -- One table met: the table, and the object and key it was first reached by,
@@ -218,7 +191,7 @@ export function encode(root: any): string
     local parts: {string} = {}
 
     local function count(value: integer): nil
-        parts[#parts + 1] = varint(value as uint64)
+        parts[#parts + 1] = varints.encode(value as uint64)
     end
 
     local function stringId(value: string): integer
@@ -227,7 +200,7 @@ export function encode(root: any): string
             id = stringCount
             strings[value] = id
             stringCount += 1
-            stringParts[#stringParts + 1] = varint(#value as uint64)
+            stringParts[#stringParts + 1] = varints.encode(#value as uint64)
             stringParts[#stringParts + 1] = value
         end
 
@@ -235,9 +208,9 @@ export function encode(root: any): string
     end
 
     local function shapeId(fields: {string}): integer
-        local written: {string} = {varint(#fields as uint64)}
+        local written: {string} = {varints.encode(#fields as uint64)}
         for index, field in ipairs(fields) do
-            written[index + 1] = varint(stringId(field) as uint64)
+            written[index + 1] = varints.encode(stringId(field) as uint64)
         end
         local shape = table.concat(written)
         local id = shapes[shape]
@@ -274,7 +247,7 @@ export function encode(root: any): string
             count(value and TRUE or FALSE)
         elseif math.type(value) == "integer" then
             count(INTEGER)
-            parts[#parts + 1] = varint(zigzag(value as uint64))
+            parts[#parts + 1] = varints.encode(varints.zigzag(value as uint64))
         elseif kind == "number" then
             count(FLOAT)
             parts[#parts + 1] = storage.encodeFloat64(value as number)
@@ -300,7 +273,7 @@ export function encode(root: any): string
         local before = 0ULL
         for key, value in ipairs(sequence) do
             if column == INTEGERS then
-                parts[#parts + 1] = varint(zigzag((value as uint64) - before))
+                parts[#parts + 1] = varints.encode(varints.zigzag((value as uint64) - before))
                 before = value as uint64
             elseif column == FLOATS then
                 parts[#parts + 1] = storage.encodeFloat64(value as number)
@@ -323,7 +296,7 @@ export function encode(root: any): string
             local members = keysOf(value, at, function(_: any): boolean
                 return true
             end)
-            headings[index] = varint(SET)
+            headings[index] = varints.encode(SET)
             count(#members)
             for _, member in ipairs(members) do
                 put(member, index, member)
@@ -332,7 +305,7 @@ export function encode(root: any): string
         end
 
         local entries = split(value, at)
-        headings[index] = varint(shapeId(entries.fields) as uint64 + 1ULL)
+        headings[index] = varints.encode(shapeId(entries.fields) as uint64 + 1ULL)
         for _, field in ipairs(entries.fields) do
             put(rawget(value, field), index, field)
         end
@@ -352,12 +325,12 @@ export function encode(root: any): string
     end
 
     return table.concat({
-        varint(VERSION),
-        varint(stringCount as uint64),
+        varints.encode(VERSION),
+        varints.encode(stringCount as uint64),
         table.concat(stringParts),
-        varint(shapeCount as uint64),
+        varints.encode(shapeCount as uint64),
         table.concat(shapeParts),
-        varint(#objects as uint64),
+        varints.encode(#objects as uint64),
         table.concat(headings),
         table.concat(parts),
         rootBytes
@@ -375,24 +348,10 @@ export function decode(bytes: string): any
     local at: integer = 1
 
     local function wide(what: string): uint64
-        local value = 0ULL
-        local shift = 0ULL
-        while true do
-            local byte = bytes:byte(at)
-            if byte == nil then
-                fail(what .. " is cut short")
-            end
-            at += 1
-            local group = byte as uint64
-            if shift == LAST_SHIFT and group > 1ULL then
-                fail(what .. " is past 64 bits")
-            end
-            value = value | ((group & GROUP_MASK) << shift)
-            if group & MORE == 0ULL then
-                return value
-            end
-            shift = shift + GROUP_BITS
-        end
+        local value: uint64
+        value, at = varints.decode(bytes, at, what, fail)
+
+        return value
     end
 
     -- A count of things that each take at least `size` of the bytes left.
@@ -465,7 +424,7 @@ export function decode(bytes: string): any
         elseif tag == TRUE then
             return true
         elseif tag == INTEGER then
-            return unzigzag(wide("an integer")) as integer
+            return varints.unzigzag(wide("an integer")) as integer
         elseif tag == FLOAT then
             return float()
         elseif tag == STRING then
@@ -502,7 +461,7 @@ export function decode(bytes: string): any
         local before = 0ULL
         for index = 1, length do
             if column == INTEGERS then
-                before = before + unzigzag(wide("an integer"))
+                before = before + varints.unzigzag(wide("an integer"))
                 store(object, index, before as integer)
             elseif column == FLOATS then
                 store(object, index, float())
