@@ -19,6 +19,10 @@ them: in the registers of an ordinary call, or in the ones newer compilers give
 them from wherever the guest context and a compiled instruction's address both
 are, and leaves them there for the next handler.
 
+Every other opcode gets the interpreter's own handler back. `NUPP_CORE_JIT=1` turns
+the first tier on too, which would run stitched code here, and whose handlers read
+their opcode from the bytecode, where a marked instruction has another.
+
 Nothing here asks the runtime for help: its functions are found in its
 executable's symbol table, and its context by the layout the entry point lays
 its scratch out in (native/corec/entry.c). `NUPP_CORE_JIT=1` has to be set, or
@@ -505,6 +509,9 @@ export type Live = {
     --- By address in the dispatch table, what `install` replaced there.
     jumps: {[integer]: string},
 
+    --- By opcode, from 1, the handler the table had when this process started.
+    firstTier: {string},
+
     --- By function name, what its calls are bound to.
     bound: {[string]: integer}
 }
@@ -521,9 +528,38 @@ local function installed(bytes: string): integer
     return at
 end
 
---- Lays out the entry, which each `install` puts in this process's dispatch table.
+-- Where the dispatch table has the handler of the opcode at `index`, from 1.
+local function handlerPlace(runtime: Runtime, index: integer): integer
+    return runtime.dispatch + (index - 1) * WORD
+end
+
+-- The interpreter's own handler of the opcode at `index`, from 1.
+local function ownHandler(runtime: Runtime, index: integer): string
+    local own = assert(runtime.symbols["nupp_dispatch"], "the interpreter's own handlers are not in a table")
+
+    return bytesAt(own + (index - 1) * WORD, WORD)
+end
+
+-- Has the interpreter run every opcode of this process, with none of the first
+-- tier's handlers in its place. Answers what it replaced, by opcode from 1.
+local function interpretAll(runtime: Runtime): {string}
+    local replaced: {string} = {}
+    for index in ipairs(runtime.handlers) do
+        local place = handlerPlace(runtime, index)
+        replaced[index] = bytesAt(place, WORD)
+        if index - 1 ~= runtime.spare then
+            poke(place, ownHandler(runtime, index))
+        end
+    end
+
+    return replaced
+end
+
+--- Lays out the entry, which each `install` puts in this process's dispatch table, and
+--- puts the interpreter's own handlers everywhere else.
 export function open(): Live
     local runtime = findRuntime()
+    local firstTier = interpretAll(runtime)
     local machine = (targetlayout.hostKey() as string):match("^[^-]+") as string
     local entries, arena = map(ENTRIES * 2 * WORD), map(ARENA_BYTES)
     local exits = arena + ARENA_BYTES - 128
@@ -540,6 +576,7 @@ export function open(): Live
         marked = {},
         places = {},
         jumps = {},
+        firstTier = firstTier,
         bound = {}
     }
 end
@@ -674,14 +711,15 @@ export function install(live: Live, made: Function): integer
     assert(#bytes <= size, "the code outgrew its pages")
     poke(at, bytes)
     seal(at, size)
-    -- A program that starts or stops profiling has the runtime write the whole table.
+    -- A program that starts or stops profiling has the runtime write the whole table,
+    -- the first tier's handlers with it.
     poke(live.runtime.dispatch + live.runtime.spare * WORD, wordBytes(live.handler))
-    local own = assert(live.runtime.symbols["nupp_dispatch"], "the interpreter's own handlers are not in a table")
     for index, name in ipairs(live.runtime.handlers) do
-        if JUMPS[name] then
-            local place = live.runtime.dispatch + (index - 1) * WORD
-            live.jumps[place] = live.jumps[place] or bytesAt(place, WORD)
-            poke(place, bytesAt(own + (index - 1) * WORD, WORD))
+        local place = handlerPlace(live.runtime, index)
+        local current = bytesAt(place, WORD)
+        if index - 1 ~= live.runtime.spare and (JUMPS[name] or current == live.firstTier[index]) then
+            live.jumps[place] = live.jumps[place] or current
+            poke(place, ownHandler(live.runtime, index))
         end
     end
     local spare = string.char(live.runtime.spare)
@@ -722,7 +760,8 @@ export function collectAlways(live: Live, always: boolean): nil
     poke(heap + at, always and "\1" or "\0")
 end
 
---- Gives every marked instruction its opcode back, and the jumps their handlers.
+--- Gives every marked instruction its opcode back, and the dispatch table the handlers
+--- `install` replaced.
 export function clear(live: Live): nil
     for pc, opcode in pairs(live.marked) do
         poke(pc, string.char(opcode))
