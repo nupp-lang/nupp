@@ -766,6 +766,22 @@ local RESOURCES = {
     {source = "src/nupp/runtime/stringhelpers.nupp", output = "nupp/compiler/nupp/runtime/stringhelpers.nupp"},
     {source = "src/nupp/workers/inspection.nupp", output = "nupp/compiler/nupp/workers/inspection.nupp"},
     {source = "src/nupp/workers/progress.nupp", output = "nupp/compiler/nupp/workers/progress.nupp"},
+    {source = "src/coroutine/internal/jobs.nupp", output = "nupp/compiler/coroutine/internal/jobs.nupp"},
+    {source = "src/io/internal/process/restored.nupp", output = "nupp/compiler/io/internal/process/restored.nupp"},
+    {
+        source = "src/nupp/compiler/project/coveredgraph.nupp",
+        output = "nupp/compiler/nupp/compiler/project/coveredgraph.nupp"
+    },
+    {source = "src/nupp/io/net/restored.nupp", output = "nupp/compiler/nupp/io/net/restored.nupp"},
+    {
+        source = "src/nupp/runtime/provider/corecovered.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corecovered.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/corelayouts.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corelayouts.nupp"
+    },
+    {source = "src/nupp/runtime/restorepolicies.nupp", output = "nupp/compiler/nupp/runtime/restorepolicies.nupp"},
     {
         source = "src/nupp/runtime/vendor/lunajson/decoder.lua",
         output = "nupp/compiler/nupp/runtime/vendor/lunajson/decoder.lua"

@@ -580,6 +580,13 @@ export function publishReopening(c: state.Checker, queries: any, functions: {any
         end
     end
     if c.bodies then
+        -- A function no answer here needed is asked about by a later check, whose
+        -- record of it is what this one keeps.
+        for _, info in ipairs(functions) do
+            if info.body and not info.body.restored then
+                reachOf(info.body)
+            end
+        end
         c.bodies.reached(reaches)
     end
 end

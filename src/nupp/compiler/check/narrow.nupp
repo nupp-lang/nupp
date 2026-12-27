@@ -412,6 +412,30 @@ export function install(c: state.Checker): Ops
         end
     end
 
+    -- The entry a name resolves to, without recording a read of it. It is asked on the
+    -- way into a function literal, where a read would count as one the literal made,
+    -- and of names a call or a block may have changed, which nothing need have read.
+    local function visibleEntry(name: string): state.Binding?
+        local sc = c.scope
+        while sc do
+            local entry = sc.vars[name]
+            if entry then
+                return entry
+            end
+            sc = sc.parent
+        end
+
+        return nil
+    end
+
+    -- Whether the path `key` starts with a name visible here.
+    local function rooted(key: string): boolean
+        local root = key:match("^[^.]+") or key
+        local globals = c.env and c.env.globals
+
+        return visibleEntry(root) ~= nil or globals ~= nil and globals[root] ~= nil
+    end
+
     -- A copy of a copy speaks for the original too, so the path is followed as
     -- far as it goes.
     function facts.clearAliasesBelow(key: string)
@@ -550,7 +574,7 @@ export function install(c: state.Checker): Ops
         for _, set in ipairs(S.items(view, sets)) do
             local root, index = set.root, set.index
             local hasWhole, hasBelow = next(index.whole) ~= nil, next(index.below) ~= nil
-            local visible = (hasWhole or hasBelow and not forCall) and c.lookupEntry(root) ~= nil
+            local visible = (hasWhole or hasBelow and not forCall) and rooted(root)
             local whole = hasWhole and visible
             local below = hasBelow and (forCall or visible)
             local spellings: {Spelling} = {}
@@ -663,7 +687,7 @@ export function install(c: state.Checker): Ops
         end
 
         for key in pairs(whole) do
-            if c.lookupEntry(key:match("^[^.]+") or key) then
+            if rooted(key) then
                 for _, copy in ipairs(S.items(view, copies)) do
                     if S.field(view, copy, "name") == key or copy.from == key or beneath(copy.from, key) then
                         return false
@@ -681,7 +705,7 @@ export function install(c: state.Checker): Ops
                         return false
                     end
                 end
-            elseif not whole[key] and c.lookupEntry(key:match("^[^.]+") or key) and copiedBelow(key) then
+            elseif not whole[key] and rooted(key) and copiedBelow(key) then
                 return false
             end
         end
@@ -777,13 +801,13 @@ export function install(c: state.Checker): Ops
             end
         end
         for key in pairs(whole) do
-            if c.lookupEntry(key:match("^[^.]+") or key) then
+            if rooted(key) then
                 facts.clearWrite(key)
                 facts.clearAliases(key)
             end
         end
         for key in pairs(below) do
-            if not whole[key] and c.lookupEntry(key:match("^[^.]+") or key) then
+            if not whole[key] and rooted(key) then
                 facts.clearWrite(key, true)
                 facts.clearAliasesBelow(key)
             end
@@ -791,22 +815,6 @@ export function install(c: state.Checker): Ops
         if plans then
             forgetPlanned(plans as {Plan})
         end
-    end
-
-    -- The entry a name resolves to, without recording a read of it: this is asked
-    -- on the way into a function literal, and a read here would count as one the
-    -- literal made.
-    local function visibleEntry(name: string): state.Binding?
-        local sc = c.scope
-        while sc do
-            local entry = sc.vars[name]
-            if entry then
-                return entry
-            end
-            sc = sc.parent
-        end
-
-        return nil
     end
 
     function facts.hideCapturedNarrowing(body)
@@ -908,7 +916,7 @@ export function install(c: state.Checker): Ops
         end
         c.callMutationRoots = nil
         for key in pairs(c.callMutatedNames or {}) do
-            if c.lookupEntry(key:match("^[^.]+") or key) then
+            if rooted(key) then
                 cleared.whole[key] = true
                 facts.clearWrite(key)
                 facts.clearAliases(key)

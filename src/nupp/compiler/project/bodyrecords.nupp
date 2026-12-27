@@ -187,8 +187,13 @@ export function new(
 
             -- In this order: a module of the project's own is never looked for in the
             -- compiler's library, and looking would load what is there.
+            -- Asking is no read of the function's: the check doesn't depend on it.
+            local _, found = q:observe(function(): boolean
+                return fingerprint("projectModulePath", key) == unknown
+                    and fingerprint("bundledModule", key) == "bundled"
+            end)
 
-            return fingerprint("projectModulePath", key) == unknown and fingerprint("bundledModule", key) == "bundled"
+            return found
         end
 
         -- What a module looks like to a reader of all of it, by module.

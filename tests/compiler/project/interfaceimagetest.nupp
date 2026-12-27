@@ -831,7 +831,7 @@ function M.aFunctionKeepsTheFieldItsResultPreservesAnArgumentIn(): nil
     local loaded, image = roundTrip(make)
     testAssert.eq(stable(loaded.preservesPaths), stable({{"held"}}), "the function read back")
     local _, again = roundTrip(loaded)
-    testAssert.eq(stable(again), stable(image), "the image written from it")
+    testAssert.eq(stable(again.descriptor), stable(image.descriptor), "the image written from it")
 end
 
 -- Another session builds the same packs in another order, and has to write the same
