@@ -298,10 +298,11 @@ export function madeBefore(): uint64
             collector.scopePush(h, values.TAG_OBJ | narrow)
             local large = corestorage.newstorage(h, corestorage.UINT8, 100000ULL)
             collector.scopePush(h, values.TAG_OBJ | large)
-            -- The third lies two cards on, so that the others' never covers it.
+            -- The third lies two cards on, past other storage, which shares their
+            -- chunk, so that the others' cards never cover it.
             local i: uint64 = 0ULL
             while i < 64ULL do
-                local _filler = small(h)
+                local _filler = corestorage.newstorage(h, corestorage.UINT8, 16ULL)
                 i = i + 1ULL
             end
             local still = corestorage.newstorage(h, corestorage.UINT8, 100000ULL)
