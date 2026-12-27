@@ -53,7 +53,9 @@ const QUIET_CALLS: {
 }
 
 --- Library namespaces whose every call computes.
-const QUIET_NAMESPACES: {[string]: boolean} = {bit = true, math = true, string = true, table = true, utf8 = true,}
+const QUIET_NAMESPACES: {
+    [string]: boolean
+} = {bit = true, math = true, string = true, table = true, utf8 = true, ["nupp.internal.editiontwo"] = true}
 
 --- Library calls a discarded candidate cannot take back, and what each does.
 const LASTING_CALLS: {
@@ -177,7 +179,9 @@ local function lastingEffect(c: state.Checker, queries: any, node: any): string?
         -- Walked where it is called, by `check`.
         return nil
     elseif summary then
-        if summary.top then
+        if summaryRecord.reopens then
+            return nil
+        elseif summary.top then
             return "makes a call whose effects nothing proves"
         elseif summary.external then
             return "makes a call with external effects"
@@ -263,28 +267,24 @@ local function prepareBody(queries: any, call: any): (any?, string?)
     return nil, "has no prepare"
 end
 
---- Refuses each call in the policy's `prepare` that a discarded candidate could not
---- take back, following calls into the functions of this module it reaches.
+--- Walks function bodies of this module for lasting effects, following calls into
+--- the module's other functions.
 ---
 --- @param c the run's state
 --- @param queries the run's effect queries
---- @param call the `nupp.snapshot.policy` call
---- @param label the covered type, as diagnostics print it
-export function check(c: state.Checker, queries: any, call: any, label: string): nil
-    local body, unseen = prepareBody(queries, call)
-    local help = "prepare may reopen without creating or truncating, read and allocate; "
-        .. "do the rest once the restore is published"
-    if not body then
-        c.diag(
-            "NUPP2836",
-            call,
-            ("the restore policy of %s %s, so nothing proves preparing it can be undone"):format(label, unseen),
-            nil,
-            {help = "write prepare in the policy's table, or name a function of this module"}
-        )
-        return
-    end
+--- @param found told each node with a lasting effect and the effect; answering true
+---     ends the walk
+--- @param entered told each function of this module a body reaches, before it is
+---     walked; answering false leaves it out
+--- @return walks one body, adding each it reaches to the set it is given
+local function walker(
+    c: state.Checker,
+    queries: any,
+    found: function(node: any, effect: string): boolean,
+    entered: function(funcBody: any): boolean
+): function(funcBody: any, walked: {[any]: boolean}): nil
     local walked: {[any]: boolean} = {}
+    local ended = false
     local own: {[any]: boolean}? = nil
 
     --- Whether a body is written in this module.
@@ -309,13 +309,7 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
     end
 
     local function report(node: any, effect: string)
-        c.diag(
-            "NUPP2836",
-            node,
-            ("preparing %s %s, which an abandoned restore cannot undo"):format(label, effect),
-            nil,
-            {help = help}
-        )
+        ended = found(node, effect) or ended
     end
 
     local visitBody: function(any): nil
@@ -366,7 +360,7 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
     end
 
     local function visit(node: any, callee: boolean)
-        if not node or cst.isToken(node) then
+        if ended or not node or cst.isToken(node) then
             return
         end
         local kind = node.kind
@@ -386,7 +380,9 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
                 -- Another module's function is judged by its summary, since its
                 -- body resolves names against that module.
                 local summary = record.summary
-                if summary.top then
+                if not summary.top and not summary.external or record.reopens then
+                    -- Nothing it does outlasts a discarded candidate.
+                elseif summary.top then
                     report(node, "makes a call whose effects nothing proves")
                 elseif summary.external then
                     report(node, "makes a call with external effects")
@@ -431,8 +427,159 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
             return
         end
         walked[funcBody] = true
-        visit(funcBody, false)
+        if entered(funcBody) then
+            visit(funcBody, false)
+        end
     end
 
-    visitBody(body)
+    return function(funcBody: any, into: {[any]: boolean}): nil
+        walked, ended = into, false
+        visitBody(funcBody)
+    end
+end
+
+--- Refuses each call in the policy's `prepare` that a discarded candidate could not
+--- take back, following calls into the functions of this module it reaches.
+---
+--- @param c the run's state
+--- @param queries the run's effect queries
+--- @param call the `nupp.snapshot.policy` call
+--- @param label the covered type, as diagnostics print it
+export function check(c: state.Checker, queries: any, call: any, label: string): nil
+    local body, unseen = prepareBody(queries, call)
+    local help = "prepare may reopen without creating or truncating, read and allocate; "
+        .. "do the rest once the restore is published"
+    if not body then
+        c.diag(
+            "NUPP2836",
+            call,
+            ("the restore policy of %s %s, so nothing proves preparing it can be undone"):format(label, unseen),
+            nil,
+            {help = "write prepare in the policy's table, or name a function of this module"}
+        )
+        return
+    end
+    local walk = walker(
+        c,
+        queries,
+        function(node: any, effect: string): boolean
+            c.diag(
+                "NUPP2836",
+                node,
+                ("preparing %s %s, which an abandoned restore cannot undo"):format(label, effect),
+                nil,
+                {help = help}
+            )
+
+            return false
+        end,
+        function(funcBody: any): boolean
+            if funcBody.restored then
+                -- What it does is said where it is written, which a restored body is
+                -- not.
+                c.bodies.again(funcBody)
+            end
+
+            return true
+        end
+    )
+    walk(body, {})
+end
+
+--- What one function does itself: whether that has a lasting effect, and which
+--- functions of this module it calls.
+export type Reach = {
+    lasting: boolean,
+    calls: {any}
+}
+
+--- Notes which functions of this module only read, compute and open files for
+--- reading, as `reopens` on what another module sees of them: a summary has one
+--- flag for every external effect and cannot say it. Only the module that wrote a
+--- function can follow the calls in it.
+---
+--- @param c the run's state
+--- @param queries the run's effect queries
+--- @param functions the functions the run's analysis found
+export function publishReopening(c: state.Checker, queries: any, functions: {any}): nil
+    local reaches: {[any]: Reach} = {}
+    local root: any = nil
+    local found: Reach = {lasting = false, calls = {}}
+    local walk = walker(
+        c,
+        queries,
+        function(_: any, _: string): boolean
+            found.lasting = true
+
+            return true
+        end,
+        function(funcBody: any): boolean
+            if funcBody ~= root then
+                found.calls[#found.calls + 1] = funcBody
+            end
+
+            return funcBody == root
+        end
+    )
+
+    -- What one function does itself, and the functions of this module it calls.
+    local function reachOf(body: any): Reach
+        local known = reaches[body]
+        if known == nil then
+            if body.restored then
+                known = c.bodies.reach(body) as Reach
+            else
+                found, root = {lasting = false, calls = {}}, body
+                walk(body, {})
+                known = found
+            end
+            reaches[body] = known
+        end
+
+        return known
+    end
+
+    local judged: {[any]: boolean} = {}
+
+    local function lasting(body: any, seen: {[any]: boolean}): boolean
+        local known = judged[body]
+        if known ~= nil then
+            return known
+        end
+        seen[body] = true
+        local reach = reachOf(body)
+        if reach.lasting then
+            judged[body] = true
+            return true
+        end
+        for _, called in ipairs(reach.calls) do
+            if not seen[called] and lasting(called, seen) then
+                judged[body] = true
+                return true
+            end
+        end
+
+        return false
+    end
+
+    for _, info in ipairs(functions) do
+        local body, summary = info.body, info.summary
+        if body and summary and (summary.top or summary.external) then
+            local seen: {[any]: boolean} = {}
+            if lasting(body, seen) then
+                judged[body] = true
+            else
+                for each in pairs(seen) do
+                    judged[each] = false
+                end
+                info.reopens = true
+                if body.callableEffects then
+                    body.callableEffects.reopens = true
+                end
+            end
+        end
+    end
+    if c.bodies then
+        c.bodies.reached(reaches)
+    end
 end

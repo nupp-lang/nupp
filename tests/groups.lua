@@ -81,7 +81,7 @@ local groups = {
         "templatevariabletest",
     },
 
-    ["gpu"] = {"gputest", "gpudevicetest", "gpuspirvtest"},
+    ["gpu"] = {"gputest", "gpudevicetest", "gpusnapshottest", "gpuspirvtest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
     ["device"] = {"gamepadtest", "sdlbindingstest", "sdlgamepadtest", "sdlpumptest", "sdlruntimetest", "sdlwindowtest"},
@@ -168,18 +168,19 @@ allocatorcontracttest aotinstructionstest aotrelationstest aotsimdindicestest ao
 aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
-bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest editiontest
+bindingpatterntest callableconstructiontest checktest declarationwitnessestest diagnosticrecordtest discardtest editiontest
 editionmigratetest
-doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest storeeffectstest
+doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest nogclibrarytest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
 methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
+paralleljobstest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
 materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
 gentest loopclosuretest loweringinvarianttest neutralpolicytest optimizetest
 passpermutationtest runtimereflectiontest spanloweringtest switchplantest tableintrinsictest
-tier2test zoneintrinsictest analysisquerytest bundleddeclstest interfacehashtest interfaceimagetest libraryimagestest plaincodectest
+tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest unitsbarenametest interfacehashtest interfaceimagetest libraryimagestest plaincodectest
 parallelcheckprotocoltest annotationtest elseiftest lexertest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
@@ -190,8 +191,8 @@ stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelisting
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
 cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest builderstest scalarpassestest stencilstest stitchtest firstcalltest typedruntest bytecodeformattest bytecodeverifytest
-framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
+toollayeringtest testrunnertest declarationstest builderstest scalarpassestest stencilstest stitchtest firstcalltest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
+framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -240,7 +241,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gpusnapshottest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -332,7 +333,8 @@ scopes.nativecodecabittest = "integration"
 
 -- The owned native backend's own cases (nupp.compiler.backend).
 for name in (
-    "backendtest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"
+    "backendtest foreigncallstest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest "
+    .. "s0selectiontest"
 ):gmatch("%S+") do
     scopes[name] = "component"
 end
@@ -654,6 +656,7 @@ compiler/project/contracts/process
 compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
+compiler/runtime
 compiler/types
 core/guests
 core/typed
@@ -879,6 +882,7 @@ projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 )
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
+gpusnapshottest
 gpuspirvtest
 ]])
 requires(
@@ -993,6 +997,7 @@ local processes = {
         cichangeclassifiertest = "stdout and stderr",
         clibrarypathstest = "stdout and stderr",
         fixedwidthtest = "stdout and stderr",
+        foreigncallstest = "stdout and stderr",
         importctest = "stdout and stderr",
         libcurlpintest = "stdout and stderr",
         pedifferentialtest = "stdout and stderr",
@@ -1002,7 +1007,6 @@ local processes = {
         uritest = "stdout and stderr",
         windowtest = "stdout and stderr",
         -- A child is killed or times out.
-        comptimetest = "signals",
         parallelchecktest = "signals",
         projectprocesstest = "signals",
     },

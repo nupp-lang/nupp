@@ -138,7 +138,7 @@ export function new(
             local surface = {}
             for _, diagnostic in ipairs(q:get(name, key)) do
                 local token = diagnostic.token or {}
-                surface[#surface + 1] = {diagnostic.msg, token.line, token.col}
+                surface[#surface + 1] = {diagnostic.message, token.line, token.col}
             end
 
             return digest(stable(surface))

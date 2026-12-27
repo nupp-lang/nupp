@@ -79,7 +79,7 @@ end
 local function said(result: any): string
     local lines: {string} = {}
     for _, d in ipairs(result.diags) do
-        lines[#lines + 1] = stable({d.code, d.msg, d.severity, d.line, d.col, d.length, d.help, d.notes})
+        lines[#lines + 1] = stable({d.code, d.message, d.severity, d.span, d.help, d.notes})
     end
 
     return table.concat(lines, "\n")
@@ -222,11 +222,40 @@ end
     local found: {string} = {}
     for _, d in ipairs(inc.checkFile("src/shaped.nupp").diags) do
         if d.severity == "error" then
-            found[#found + 1] = d.code .. ":" .. d.line
+            local _, above = source:sub(1, d.span.offset - 1):gsub("\n", "")
+            found[#found + 1] = d.code .. ":" .. above + 1
         end
     end
     table.sort(found)
     testAssert.eq(table.concat(found, " "), "NUPP2106:12 NUPP2106:16 NUPP2106:20")
+end
+
+-- Whether a function only reopens files is said of it and all it calls, so an edit to
+-- one of those changes what is said of a function whose own check still stands.
+function M.aCalleesEditDecidesWhetherACallerOnlyReopens(): nil
+    local source = [[
+module files
+
+local function opened(path: string): any
+    return io.open(path, "r")
+end
+
+export function reopen(path: string): any
+    return opened(path)
+end
+]]
+    local path = "src/files.nupp"
+    local inc = session({[path] = source}, true)
+    local first = inc.checkFile(path)
+    testAssert.eq(first.exports.callGuarantees.reopen.callableEffects.reopens, true, "it opens to read")
+    for _, mode in ipairs({"w", "r"}) do
+        local edited = source:gsub("\"r\"", "\"" .. mode .. "\"")
+        inc.changeDocument(path, edited)
+        local warm = inc.checkFile(path)
+        local fresh = session({[path] = edited}, false).checkFile(path)
+        testAssert.eq(facts(warm), facts(fresh), "opened with " .. mode)
+        testAssert.eq(said(warm), said(fresh))
+    end
 end
 
 -- What one process keeps, the next one is offered as text.

@@ -87,7 +87,14 @@ export type Record = {
     effects: {string},
 
     --- What says where it reaches the collected heap, whatever its callees do now.
-    heap: {heapfacts.Kept}
+    heap: {heapfacts.Kept},
+
+    --- Whether it does something an abandoned restore cannot undo itself, and the
+    --- functions of the file it calls: nil when nothing asked.
+    lasting: {
+        does: boolean,
+        calls: {string}
+    }?
 }
 
 --- What a run is given to restore from, and where it leaves its records.
@@ -149,6 +156,16 @@ export type Ops = {
 
     --- The effect queries, noting what each function asks.
     noting: function(queries: any): any,
+
+    --- What a restored function does itself, and the functions of the file it calls
+    --- (nupp.compiler.check.snapshotprepare).
+    reach: function(body: any): any,
+
+    --- Told the same of every function asked about.
+    reached: function(reaches: {[any]: any}): nil,
+
+    --- Has a restored function walked after all, in the next run.
+    again: function(body: any): nil,
 
     --- Called once every judgement is in: compares what restored functions were told,
     --- records the walked ones and drops what was said of an emptied body.
@@ -245,6 +262,12 @@ export function install(c: state.Checker, store: Store): Ops
     local importedOf: {[string]: any} = {}
     local importsOf: {[Unit]: {[string]: boolean}} = {}
     local askedOf: {[Unit]: {[string]: boolean}} = {}
+    local lastingOf: {[Unit]: {
+        does: boolean,
+        calls: {string}
+    }} = {}
+    -- The functions to walk after all, by name.
+    local stale: {[string]: boolean} = {}
     local ops: any = {}
 
     local function rootNames(): {[any]: string}
@@ -274,6 +297,7 @@ export function install(c: state.Checker, store: Store): Ops
         local moduleWrites = c.moduleWrites
         c.reads, result.effects = {}, {}
         local external = #(result.externalInputs or {})
+        local compilerCalls = #(result.compilerCalls or {})
         local checked, outside = store.reading(
             function(): any
                 return walk(body, selfType)
@@ -295,6 +319,7 @@ export function install(c: state.Checker, store: Store): Ops
         if unit.digest == nil
             or outside == nil
             or #(result.externalInputs or {}) > external
+            or #(result.compilerCalls or {}) > compilerCalls
             or next(body.mutatesCapturedEntries or {}) ~= nil
             or signature ~= checked
             or #c.diags > diagnostics
@@ -474,7 +499,14 @@ export function install(c: state.Checker, store: Store): Ops
         end
         if effects then
             importedKeys[effects] = name
-            importedOf[name] = {summary = effects.summary, paramNames = effects.paramNames, relations = relations}
+            importedOf[
+                name
+            ] = {
+                summary = effects.summary,
+                paramNames = effects.paramNames,
+                reopens = effects.reopens,
+                relations = relations
+            }
         else
             importedOf[name] = false
         end
@@ -525,7 +557,13 @@ export function install(c: state.Checker, store: Store): Ops
             local module, member = key:match("^@([^%z]+)%z(.+)$")
             local effects = c.env.resolveCallableFact(c.env, module, member, "callableEffects")
             local relations = c.env.resolveCallableFact(c.env, module, member, "callableRelations")
-            known = effects and {summary = effects.summary, paramNames = effects.paramNames, relations = relations}
+            known = effects
+                and {
+                    summary = effects.summary,
+                    paramNames = effects.paramNames,
+                    reopens = effects.reopens,
+                    relations = relations
+                }
                 or false
             importedOf[key] = known
         end
@@ -590,7 +628,13 @@ export function install(c: state.Checker, store: Store): Ops
             local reach = heap.reach
             rest.heap = {grows = heap.grows, reason = imported and reach and reach.reason or nil}
         end
-        local copy, ok = plain({rest, info.relations or false, info.paramNames or {}})
+        -- Whether a function of the file only reopens is worked out for each caller.
+        local copy, ok = plain({
+            rest,
+            info.relations or false,
+            info.paramNames or {},
+            imported and info.reopens == true
+        })
 
         return ok and store.digest(stable(copy)) or "?"
     end
@@ -637,6 +681,67 @@ export function install(c: state.Checker, store: Store): Ops
         found.own, found.joined = own, joined
 
         return ok
+    end
+
+    function ops.again(body: any): nil
+        local unit = outlined().byBody[body]
+        if unit then
+            stale[unit.name] = true
+        end
+    end
+
+    function ops.reach(body: any): any
+        local kept = (body.restored as Record).lasting
+        local calls: {any} = {}
+        for _, name in ipairs(kept and kept.calls or {}) do
+            local called = infoOf[name]
+            if called == nil then
+                kept = nil
+                break
+            end
+            calls[#calls + 1] = called.body
+        end
+        if kept == nil then
+            ops.again(body)
+            return {lasting = true, calls = {}}
+        end
+
+        return {lasting = kept.does, calls = calls}
+    end
+
+    function ops.reached(reaches: {[any]: any}): nil
+        local byBody = outlined().byBody
+        for body, reach in pairs(reaches) do
+            local unit = byBody[body]
+            if unit and not body.restored then
+                local calls: {string} = {}
+                local does, whole = reach.lasting, true
+                local seen: {[any]: boolean} = {[body] = true}
+
+                -- A function written inside this one is part of what it does.
+                local function join(each: any): nil
+                    for _, called in ipairs(each.calls) do
+                        if not seen[called] then
+                            seen[called] = true
+                            local inside, other = reaches[called], byBody[called]
+                            if other ~= nil then
+                                calls[#calls + 1] = other.name
+                            elseif inside == nil then
+                                -- Nothing went on to ask, having found an effect first.
+                                whole = false
+                            else
+                                does = does or inside.lasting
+                                join(inside)
+                            end
+                        end
+                    end
+                end
+
+                join(reach)
+                table.sort(calls)
+                lastingOf[unit] = (does or whole) and {does = does, calls = calls} or nil
+            end
+        end
     end
 
     function ops.settle(functions: {any}): nil
@@ -721,7 +826,6 @@ export function install(c: state.Checker, store: Store): Ops
             end
         end
         local records: {[string]: Record} = {}
-        local stale: {[string]: boolean} = {}
         local walkedNames: {string}, restoredNames: {string} = {}, {}
         local signatures: integer, moved: integer = 0, 0
         for _, unit in ipairs(outlined().units) do
@@ -793,6 +897,7 @@ export function install(c: state.Checker, store: Store): Ops
                     )
                     found.told = told
                     found.replaces = replaces[unit] or {}
+                    found.lasting = lastingOf[unit]
                     found.facts = factsOf(unit, importsOf[unit] or {})
                     found.asked = askedOf[unit] or {}
                     for question in pairs(found.asked) do
@@ -811,12 +916,12 @@ export function install(c: state.Checker, store: Store): Ops
         local function aboutDeclaration(unit: Unit, diagnostic: any): boolean
             local head = unit.nameToken
 
-            return head ~= nil and diagnostic.offset == head.offset and DECLARATION_CODE[diagnostic.code] == true
+            return head ~= nil and c.placeOf(diagnostic) == head.offset and DECLARATION_CODE[diagnostic.code] == true
         end
 
         local kept: {any} = {}
         for _, diagnostic in ipairs(c.diags) do
-            local unit = unitAt(diagnostic.offset)
+            local unit = unitAt(c.placeOf(diagnostic))
             if unit == nil or aboutDeclaration(unit, diagnostic) then
                 kept[#kept + 1] = diagnostic
             elseif not restored[unit] then

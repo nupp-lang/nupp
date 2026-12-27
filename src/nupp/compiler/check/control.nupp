@@ -1637,7 +1637,7 @@ export function install(c: state.Checker): state.StatHandlers
                     end
                     if bound.tag == "literal" then
                         bound = S.field(view, bound, "base") or T.string
-                        if bound == T.integer then
+                        if bound == T.integer and c.edition ~= 2 then
                             bound = T.number
                         end
                     end
@@ -1970,7 +1970,12 @@ export function install(c: state.Checker): state.StatHandlers
         c.facts.forgetWritten(S.field(view, stat, "body"))
         c.pushScope()
         c.scope.completionScope = S.field(view, stat, "body")
-        c.bindVar(var.text, wide or (integerLoop and T.integer) or T.number, false, var)
+        local counter: T.Type = wide or (integerLoop and T.integer) or T.number
+        if counter == T.number and c.edition == 2 and (st == T.any or stepT == T.any) then
+            -- Edition 2 has no `number`, and either value may count in a float.
+            counter = T.any
+        end
+        c.bindVar(var.text, counter, false, var)
 
         -- A range witness dominates this loop only when both bounds name the same
         -- const range and the loop uses the ordinary ascending unit step.

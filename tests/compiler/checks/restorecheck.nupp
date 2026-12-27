@@ -40,12 +40,9 @@ local function answers(result: any, path: string): {[string]: string}
     for _, each in ipairs(result.diags) do
         said[#said + 1] = stable({
             each.code,
-            each.msg,
+            each.message,
             each.severity,
-            each.line,
-            each.col,
-            each.offset,
-            each.length,
+            each.span,
             each.help,
             each.notes,
             each.related,

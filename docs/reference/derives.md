@@ -214,7 +214,7 @@ A generic owner is planned once, not per instantiation. A type parameter exposes
 its bound, or `unknown`, so providers cannot specialize for future concrete
 arguments.
 
-Providers run through the bounded comptime worker. Their sealed source and
+Providers run in the compiler under the comptime limits. Their sealed source and
 reachable comptime helper closure travel in the module interface; they do not
 remain runtime functions. A provider failure may return
 `types.derive.error(message, reference, code)` to point at the owner or
@@ -290,7 +290,7 @@ end
 ```
 
 The path must be a string literal and remain within the consumer project root.
-The compiler reads it before the isolated worker starts, fingerprints its bytes
+The compiler reads it before the provider runs, fingerprints its bytes
 with the provider input, and records it in the incremental dependency graph.
 Changing the file invalidates only provider consumers, and watch mode observes
 the canonical path and refuses to patch over changed generated state without a

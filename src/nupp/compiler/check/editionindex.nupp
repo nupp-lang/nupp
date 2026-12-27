@@ -12,8 +12,8 @@ reads one shape and agrees on the offset by construction:
   constant index is folded, so `t[0]` names a tuple's first element;
 - `for i, v in ipairs(a)` binds `i` one less than the position the loop walks,
   leaving the loop itself the `ipairs` loop the lowerings specialize, and an
-  `ipairs(a)` outside a loop header calls `utf8.positions`, whose
-  iterator counts from 0;
+  `ipairs(a)` outside a loop header calls `positions` in
+  `nupp.internal.editiontwo`, whose iterator counts from 0;
 - the positions passed to `table.insert`, `table.remove`, `table.move`,
   `table.concat`, `table.unpack`, `select`, `string.sub`, `string.byte`,
   `string.find`, `string.match`, `string.index`, `string.rindex`,
@@ -22,7 +22,7 @@ reads one shape and agrees on the offset by construction:
   the end, is kept;
 - the positions `string.find`, `string.index`, `string.rindex`,
   `string.codes`, `utf8.decodeat`, `utf8.decodebefore` and `utf8.offset`
-  report are each one less: the call is passed through the `utf8` function
+  report are each one less: the call is passed through the function there
   that subtracts it, and a constant pattern with a position capture, whose
   answer would be 1-based, is refused.
 
@@ -83,10 +83,10 @@ local SHIFTED: {
 }
 
 --- The module whose functions move the positions a library function reports.
-const POSITIONS = "\"utf8\""
+const POSITIONS = "\"nupp.internal.editiontwo\""
 
 --- The functions whose results are positions, by library and name: the
---- `utf8` function their call is passed through.
+--- function their call is passed through.
 const REPORTED: {
     [string]: {[string]: string}
 } = {
@@ -94,7 +94,7 @@ const REPORTED: {
     utf8 = {decodeat = "decoded", decodebefore = "decoded", offset = "position"}
 }
 
---- The `utf8` iterator an `ipairs` outside a loop header calls.
+--- The iterator an `ipairs` outside a loop header calls.
 const ITERATE = "positions"
 
 local isToken = cst.isToken

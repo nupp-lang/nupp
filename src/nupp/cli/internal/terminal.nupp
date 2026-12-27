@@ -193,6 +193,11 @@ export function columns(stream: io.File): integer?
     return declared ~= nil and declared > 0 and math.tointeger(math.floor(declared)) or nil
 end
 
+--- The styles of a report kept as text, whatever any stream would show.
+export function unstyled(): Style
+    return PLAIN
+end
+
 --- Returns a stable style table for a stream.
 export function style(stream: io.File): Style
     return colorEnabled(stream) and COLORED or PLAIN

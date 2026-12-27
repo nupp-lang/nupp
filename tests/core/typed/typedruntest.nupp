@@ -4,6 +4,7 @@
 -- opcodes beside today's.
 local loader: any = require
 local test = require("assert")
+local conformance = require("tests.helpers.conformance")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
@@ -1189,6 +1190,182 @@ return largest(3, 4)
         end
     end
     assert(jumps > 0, "no typed jump to alter")
+end
+
+-- Both interpreters answer `expected` for `source`, and the typed one makes a table in
+-- frame storage with `opcode`.
+local function framesTable(opcode: string, source: string, expected: any): nil
+    test((conformance.opcodes(source, true)[opcode] or 0) > 0, source .. " lowers to " .. opcode)
+    if not runtimeRunsTyped() then
+        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+    end
+    same(source, expected)
+end
+
+function M.aTableOnlyItsFunctionUsesIsInItsFrame(): nil
+    const sums = [[
+local function run(n: integer): integer
+    local items: {integer} = {}
+    for i = 1, n do
+        items[i] = i * 2
+    end
+    local total: integer = 0
+    for i = 1, #items do
+        total += items[i]
+    end
+    return total
+end
+
+return run(]]
+    framesTable("NEWTABLE.FRAME", sums .. "10)", 110)
+    -- One that outgrows frame storage goes on as a collected table.
+    framesTable("NEWTABLE.FRAME", sums .. "300000)", 90000300000)
+end
+
+function M.aTableInAFrameHoldsReferences(): nil
+    framesTable(
+        "NEWTABLE.FRAME",
+        [[
+local function run(n: integer): integer
+    local names: {[string]: string} = {}
+    for i = 1, n do
+        names["key" .. i] = "value" .. i
+        if i % 100 == 0 then
+            collectgarbage()
+        end
+    end
+    local total: integer = 0
+    for key, value in pairs(names) do
+        total += #key + #value
+    end
+    names["key1"] = nil
+    return total * 10 + (names["key1"] == nil and 1 or 0)
+end
+
+return run(1000)
+]],
+        137861
+    )
+end
+
+function M.aTableMadeInALoopNeedsOnePassOfStorage(): nil
+    framesTable(
+        "NEWTABLE.REGION",
+        [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local seen: {[integer]: integer} = {}
+        for j = 1, 3 do
+            seen[j * i] = j
+        end
+        for _, value in pairs(seen) do
+            total += value
+        end
+    end
+    return total
+end
+
+return run(400000)
+]],
+        2400000
+    )
+end
+
+function M.aCoroutineKeepsTheTablesInItsFrames(): nil
+    framesTable(
+        "NEWTABLE.FRAME",
+        [[
+local function slow(n: integer): integer
+    local items: {string} = {}
+    for i = 1, n do
+        items[i] = "item" .. i
+        coroutine.yield(i)
+        collectgarbage()
+    end
+    local total: integer = 0
+    for _, item in ipairs(items) do
+        total += #item
+    end
+    return total
+end
+
+local first = coroutine.create(function(): integer
+    return slow(20)
+end)
+local second = coroutine.create(function(): integer
+    return slow(9)
+end)
+local answers = ""
+while coroutine.status(first) ~= "dead" or coroutine.status(second) ~= "dead" do
+    for _, thread in ipairs({first, second}) do
+        if coroutine.status(thread) ~= "dead" then
+            local ok, value = coroutine.resume(thread)
+            if coroutine.status(thread) == "dead" then
+                answers = answers .. tostring(ok) .. tostring(value) .. " "
+            end
+        end
+    end
+end
+return answers
+]],
+        "true45 true111 "
+    )
+end
+
+function M.anErrorLeavesNoTableBehind(): nil
+    framesTable(
+        "NEWTABLE.FRAME",
+        [[
+local function broken(n: integer): integer
+    local items: {integer} = {}
+    for i = 1, 200 do
+        items[i] = i
+        if i == n then
+            error("stop", 0)
+        end
+    end
+    return #items
+end
+
+local caught: integer = 0
+for _ = 1, 50000 do
+    if not pcall(broken, 150) then
+        caught += 1
+    end
+end
+return caught + broken(0)
+]],
+        50200
+    )
+end
+
+-- A pass over a table may write and clear the entries it is at.
+function M.aPassOverPairsMayChangeWhatItIsAt(): nil
+    same(
+        [[
+local function run(names: {[string]: integer}): string
+    local total: integer = 0
+    for name, count in pairs(names) do
+        names[name] = nil
+        for other in pairs(names) do
+            if other == name then
+                total += 1000
+            end
+        end
+        name = "changed"
+        total += count
+    end
+    return tostring(total) .. tostring(next(names) == nil)
+end
+
+return run({a = 1, b = 2, c = 3, d = 4})
+]],
+        "10true"
+    )
+    local ok, problem = run("local t: any = 3\nfor _ in pairs(t) do\nend\nreturn 1\n", true)
+    test(not ok, "a number has no pairs")
+    test(tostring(problem):find("table expected", 1, true) ~= nil, tostring(problem))
 end
 
 return M

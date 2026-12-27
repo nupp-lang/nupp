@@ -15,7 +15,7 @@ local {type Sender, type Receiver} = require("coroutine")
 local function diagnostics(source: any): any
     local filename = root .. "/src/nupp/tests/channelcontract.nupp"
     local ast = parser.parse(PREFIX .. source, filename)
-    test.eq(#ast.errors, 0, ast.errors[1] and ast.errors[1].msg or "syntax")
+    test.eq(#ast.errors, 0, ast.errors[1] and ast.errors[1].message or "syntax")
     local errors = {}
     for _, diagnostic in ipairs(check.check(ast, filename, env)) do
         if diagnostic.severity ~= "warning" then
@@ -28,7 +28,7 @@ end
 
 local function clean(source: any): any
     local errors = diagnostics(source)
-    test.eq(#errors, 0, errors[1] and errors[1].msg or "contract")
+    test.eq(#errors, 0, errors[1] and errors[1].message or "contract")
 end
 
 local function refuses(source: any, code: any): any
@@ -38,7 +38,11 @@ local function refuses(source: any, code: any): any
             return
         end
     end
-    error("expected " .. code .. ", got " .. (errors[1] and errors[1].code .. ": " .. errors[1].msg or "no diagnostic"))
+    error(
+        "expected " .. code .. ", got " .. (
+            errors[1] and errors[1].code .. ": " .. errors[1].message or "no diagnostic"
+        )
+    )
 end
 
 local M = {}

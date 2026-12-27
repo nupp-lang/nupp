@@ -526,6 +526,58 @@ local function withInstructionBudget(chunk: function(): any, limit: integer): an
     return result
 end
 
+-- What `start` answers, a module instance. A module publishes its exports in the
+-- program's package.loaded as it starts, so a require cycle re-entering it finds
+-- them. An instance is not the program's module: whatever that name held before is
+-- put back.
+local function unpublished(start: function(): (any, string?)): (any, string?)
+    local registry: {[any]: any} = package.loaded
+    local before: {[any]: any} = {}
+    for name, held in pairs(registry) do
+        before[name] = held
+    end
+    local value, problem = start()
+    local published: {any} = {}
+    for name, held in pairs(registry) do
+        if held == value and before[name] ~= value then
+            published[#published + 1] = name
+        end
+    end
+    for _, name in ipairs(published) do
+        registry[name] = before[name]
+    end
+
+    return value, problem
+end
+
+--- Installs the chunk of a compiled unit (nupp.compiler.vm.unit) and returns what
+--- starts a fresh instance of it with a table of imports. The instance sees those,
+--- the globals `builtins` names as the program holds them, and `require`.
+--- @raises string when the core refuses the chunk
+export function unitStarter(chunk: string, name: string, builtins: {string}): function(any): any
+    local entry = hostcalls.install(chunk)
+    if entry == nil then
+        error(name .. ": bad binary format (not a chunk this core loads)", 2)
+    end
+    const installed = entry as integer
+
+    return function(imports: any): any
+        local program: any = libraryvalues.functions._G
+        local globals: {[string]: any} = {}
+        for _, builtin in ipairs(builtins) do
+            globals[builtin] = program[builtin]
+        end
+        globals._G = globals
+        for key, value in pairs(imports or {}) do
+            globals[key] = value
+        end
+
+        return (unpublished(function(): (any, string?)
+            return startInstalled(installed, globals), nil
+        end))
+    end
+end
+
 --- Reads and compiles the module at `path` once and returns a function that
 --- runs a fresh instance each time. Each call takes the instance's environment
 --- and returns the module's value.
@@ -542,24 +594,9 @@ export function instanceLoader(path: string): function(table): any
     const chunk = bytes as string
 
     return function(env: table): any
-        -- A module publishes its exports in the program's package.loaded as it
-        -- starts, so a require cycle re-entering it finds them. An instance is
-        -- not the program's module: whatever that name held before is put back.
-        local registry: {[any]: any} = package.loaded
-        local before: {[any]: any} = {}
-        for name, held in pairs(registry) do
-            before[name] = held
-        end
-        local value, problem = started(chunk, chunkname, env)
-        local published: {any} = {}
-        for name, held in pairs(registry) do
-            if held == value and before[name] ~= value then
-                published[#published + 1] = name
-            end
-        end
-        for _, name in ipairs(published) do
-            registry[name] = before[name]
-        end
+        local value, problem = unpublished(function(): (any, string?)
+            return started(chunk, chunkname, env)
+        end)
         if problem ~= nil then
             error(problem, 2)
         end

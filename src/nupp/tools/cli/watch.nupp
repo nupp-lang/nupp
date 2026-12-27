@@ -8,6 +8,8 @@ of that which does not depend on how a patch reaches the running program:
 ]]
 module nupp.tools.cli.watch
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
+
 --- Watching a session's inputs, staging what changed, and publishing it.
 ---
 --- The half of a watch that does not depend on how the running modules got there:
@@ -124,11 +126,9 @@ export function driver(watchSession: any, settle: (function(): nil)?, stage: Sta
                 result = {
                     kind = "restart-required",
                     diagnostics = {
-                        {
-                            code = "NUPP5001",
-                            msg = tostring(reason),
-                            help = "restart the program to apply this structural change",
-                        }
+                        diagnosticMod.about(nil, "NUPP5001", tostring(reason), {
+                            help = "restart the program to apply this structural change"
+                        })
                     },
                 }
             end
@@ -154,7 +154,7 @@ export function driver(watchSession: any, settle: (function(): nil)?, stage: Sta
         commit = nil
         local committed, reason = publish()
         if not committed then
-            return {kind = "diagnostics", diagnostics = {{msg = tostring(reason)}}}
+            return {kind = "diagnostics", diagnostics = {diagnosticMod.about(nil, "", tostring(reason))}}
         end
         local generation = staged.generation
         reportNotices(watchSession:committed(generation))

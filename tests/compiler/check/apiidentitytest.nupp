@@ -26,12 +26,12 @@ end
 local function compile(source: any, env: any, filename: any): (any, any, any)
     filename = filename or "api-identity.nupp"
     local parsed = parser.parse(source, filename)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = checker.check(parsed, filename, env or finalEnv())
     local errors = {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
-            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.msg
+            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.message
         end
     end
 
@@ -63,6 +63,49 @@ function M.canonicalizesOnlyRegisteredPublicIdentities(): nil
     test.eq(identities.legacy("io.gpu.internal.Image"), "io.gpu.internal.Image")
     test.eq(identities.canonical("types.array"), "types.array")
     test.eq(identities.canonical("types.derive.array"), "types.derive.array")
+end
+
+-- The library roots whose bare calls the checker has no need to know by name. A root
+-- the checker gives calls a meaning of its own belongs in `PUBLIC_ROOTS` instead.
+const ORDINARY_ROOTS: {
+    [string]: boolean
+} = {
+    assert = true,
+    bytes = true,
+    coroutine = true,
+    os = true,
+    regex = true,
+    serde = true,
+    sqlite = true,
+    utf8 = true,
+    warn = true,
+}
+
+function M.everyLibraryRootIsKnownByNameOrListedAsOrdinary(): nil
+    local roots: {[string]: boolean} = {}
+    for name in pairs(loader("nupp.compiler.project.carried").implementations) do
+        local root = name:match("^[^.]+")
+        if root ~= "nupp" then
+            roots[root] = true
+        end
+    end
+    assert(roots.compiler and roots.regex, "the carried modules were read")
+    for root in pairs(roots) do
+        local checkerState = {
+            env = {globals = {}, bundled = {[root] = {declared = true}}},
+            lookupEntry = function(): any
+                return nil
+            end
+        }
+        local known = identities.path(checkerState, root .. ".member") ~= nil
+        assert(
+            known ~= (ORDINARY_ROOTS[root] == true),
+            root .. ": add it to PUBLIC_ROOTS in apiidentity, or list it here as ordinary, not both"
+        )
+    end
+    for root in pairs(ORDINARY_ROOTS) do
+        assert(roots[root], root .. " is no longer a library root")
+    end
 end
 
 function M.preservesOneNominalAndOneEvaluatorLibrary(): nil
@@ -418,7 +461,7 @@ return #names
             test.eq(persisted.identity, program.identity)
             local envelope, failure = loader(
                 "nupp.compiler.comptime"
-            ).evaluateTypeFunctionDirect(persisted, {{kind = "type", value = T.string}}, {})
+            ).evaluateTypeFunction(persisted, {{kind = "type", value = T.string}}, {})
             assert(envelope, failure and failure.message)
             test.eq(envelope.payload.nodes[envelope.payload.root].kind, "array")
         end
@@ -546,7 +589,7 @@ return #names
     test.eq(errors, "", errors)
 end
 
-function M.workerRequestsCarryTheSameClosedLocalHelperSource(): nil
+function M.aBlockCallsAHelperClosedOverItsNamespaces(): nil
     withProject("module types\nexport const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
@@ -576,40 +619,11 @@ return names
 
         find(parsed.root)
         assert(helper)
-        -- Named in pieces: its isolated capture is replaced below and starts
-        -- nothing, and the process start lint reads a spelled-out name as a start.
-        local process = loader("nupp.compiler." .. "process")
-        local worker = loader("nupp.compiler.comptime." .. "worker")
-        local json = loader("testjson")
-        local original = process.captureIsolated
-        process.captureIsolated = function(argv)
-            local file = assert(io.open(argv[3], "rb"))
-            local request = json.decode(file:read("*a"))
-            file:close()
-            assert(request.helpers.List.source:find("types.array", 1, true))
-            assert(not request.helpers.List.source:find("builders.array", 1, true))
-            local pieces, write = {}, io.write
-            io.write = function(...)
-                for _, text in ipairs({...}) do
-                    pieces[#pieces + 1] = text
-                end
-            end
-            local ok, status = pcall(worker.main, {argv[3]})
-            io.write = write
-            assert(ok, status)
-
-            return status, table.concat(pieces)
-        end
-        local ok, quoted, failure = pcall(
-            worker.evaluate,
-            "comptime do return types.kind(List(types.string)) end",
-            "fixture-worker",
-            {},
-            {},
-            {List = helper}
-        )
-        process.captureIsolated = original
-        assert(ok, quoted)
+        local block = parser.parse("return comptime do return types.kind(List(types.string)) end", "closed-helper.nupp")
+        local evaluated = block.root.blocks[1].stats[1].exprs[1]
+        local quoted, _, failure = loader("nupp.compiler.comptime").evaluate(evaluated, evaluated.body, {}, {}, {
+            List = helper
+        })
         test.eq(failure, nil, failure and failure.message)
         test.eq(assert(loadstring("return " .. quoted))(), "array")
     end)
@@ -681,11 +695,11 @@ function M.reusesSealedProgramsUntilTheirHelperDependenciesChange(): nil
     end
     local ok, failure = pcall(function()
         local arguments = {{kind = "type", value = T.string}}
-        local firstResult, firstFailure = comptime.evaluateTypeFunctionDirect(first, arguments, {})
+        local firstResult, firstFailure = comptime.evaluateTypeFunction(first, arguments, {})
         assert(firstResult, firstFailure and firstFailure.message)
         local afterFirst = parses
         assert(afterFirst > 0)
-        local secondResult, secondFailure = comptime.evaluateTypeFunctionDirect(first, arguments, {})
+        local secondResult, secondFailure = comptime.evaluateTypeFunction(first, arguments, {})
         assert(secondResult, secondFailure and secondFailure.message)
         test.eq(parses, afterFirst, "an immutable sealed program must be parsed once")
         test.eq(secondResult.fingerprint, firstResult.fingerprint)
@@ -769,6 +783,34 @@ return value, kept
 ]]
     )
     test.eq(errors, "", errors)
+end
+
+-- A pass that runs after a check asks about names whose scopes have closed.
+function M.aBindingOutOfScopeNamesNoPublicRoot(): nil
+    local loaded: {string} = {}
+    local c: any = {
+        lookupEntry = function(_: string): any
+            return nil
+        end,
+        env = {
+            bundled = legacy.set({}, {
+                __index = function(_: any, name: string): any
+                    loaded[#loaded + 1] = name
+                    return {declared = true}
+                end
+            })
+        },
+    }
+
+    local function identity(definition: any): any
+        return identities.expression(c, {kind = "name", token = {text = "compiler", definition = definition}})
+    end
+
+    test.eq(identity({lexical = true}), nil)
+    test.eq(#loaded, 0, "a local named compiler loaded the module")
+    test.eq(identity({lexical = true, requiredModule = "game.log"}), "game.log")
+    test.eq(identity(nil), "compiler")
+    test.eq(#loaded, 1)
 end
 
 function M.recognizesDeclaredRootsWithoutAnAmbientBinding(): nil

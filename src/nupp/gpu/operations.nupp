@@ -69,7 +69,7 @@ export function denseShape(shape: {integer}): (integer, {integer}, {integer})
     return count, strides, copied(shape)
 end
 
-local function liveBuffer(state: {released: boolean}): nil
+local function liveBuffer(state: types.Allocation): nil
     if state.released then
         error("nupp: GPU buffer was released", 3)
     end
@@ -271,7 +271,6 @@ function Buffer.view<T>(borrows buffer: Buffer<T>, layout: TensorLayout): affine
         _elementType = nil,
         _anchor = buffer,
         _context = buffer._context,
-        _handle = buffer._handle,
         _width = buffer._width,
         _offset = offset,
         _capacity = buffer._capacity,
@@ -315,7 +314,6 @@ function Buffer.subview<T>(
         _elementType = nil,
         _anchor = self,
         _context = self._context,
-        _handle = self._handle,
         _width = self._width,
         _offset = offset,
         _capacity = self._capacity,

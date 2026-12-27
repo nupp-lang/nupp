@@ -27,10 +27,8 @@ const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.
 local execute = require("nupp.compiler.comptime.execute")
 local metatable = require("nupp.internal.metatable")
 local stringhelpers = require("nupp.runtime.stringhelpers")
-local hostOs: any = rawget(_G, "os")
-local getenv = hostOs and hostOs.getenv or function(): nil
-    return nil
-end
+local editiontwo = require("nupp.internal.editiontwo")
+local renderer = require("nupp.compiler.comptime.render")
 
 ----------------------------------------------------------------------------
 -- Limits
@@ -50,6 +48,10 @@ local function canonicalNode(node): string
         if cst.isToken(value) then
             parts[#parts + 1] = value.kind .. ":" .. tostring(#value.text) .. ":" .. value.text
         elseif type(value) == "table" then
+            if value.kind == "binop" and value.inserted then
+                -- Its operands are grouped by the node, not by the tokens.
+                parts[#parts + 1] = "inserted"
+            end
             for _, child in ipairs(value) do
                 visit(child)
             end
@@ -116,20 +118,51 @@ export function typeFunctionProgram(helper: any, helpers: any): any
 end
 
 -- A helper closes over compiler namespaces by their checked identities. Keep that
--- closure in the source already carried by worker requests and interface images.
+-- closure in the source an interface image carries.
 local function closedHelperSource(node: any, filename: string?): (string, string, boolean)
     local first, last = cst.firstToken(node), cst.lastToken(node)
     local source, canonical = {}, {}
     local changed = false
 
+    -- A token the checker wrote has no space before it to part two words.
+    local function appendText(text: string): nil
+        local before = source[#source]
+        if before and before:find("[%w_]$") and text:find("^[%w_]") then
+            source[#source + 1] = " "
+        end
+        source[#source + 1] = text
+    end
+
     local function appendToken(token)
-        source[#source + 1] = cst.textOf(token)
+        appendText(cst.textOf(token))
         canonical[#canonical + 1] = token.kind .. ":" .. tostring(#token.text) .. ":" .. token.text
     end
 
     local function walk(value)
         if cst.isToken(value) then
             appendToken(value)
+            return
+        elseif value.kind == "binop" and value.inserted then
+            canonical[#canonical + 1] = "inserted"
+            appendText("((")
+            walk(value.lhs)
+            appendText(") ")
+            appendToken(value.op)
+            appendText(" ")
+            walk(value.rhs)
+            appendText(")")
+            return
+        elseif value.kind == "localStmt" and value.editionPosition then
+            -- The checker's own binding has no `local` or `=` among its tokens.
+            canonical[#canonical + 1] = "position"
+            appendText(" local ")
+            appendToken(value.names[1])
+            appendText(" = ")
+            walk(value.exprs[1])
+            return
+        elseif renderer.isEditionTwo(value) then
+            canonical[#canonical + 1] = renderer.EDITION_TWO
+            appendText(renderer.EDITION_TWO)
             return
         end
         if value.kind == "name" and value.token then
@@ -156,7 +189,7 @@ local function closedHelperSource(node: any, filename: string?): (string, string
             path = path and apiidentity.canonical(path) or nil
             if path and (path == "types" or path:sub(1, 6) == "types.") and path ~= token.text then
                 local text = cst.textOf(token)
-                source[#source + 1] = text:sub(1, #text - #token.text) .. path
+                appendText(text:sub(1, #text - #token.text) .. path)
                 local initial = true
                 for part in path:gmatch("[^.]+") do
                     if not initial then
@@ -509,6 +542,16 @@ local function buildEnvironment(state)
         end
     end
 
+    -- The rest of that module checks what a program makes at run time.
+    local counting: any = {
+        found = editiontwo.found,
+        position = editiontwo.position,
+        counted = editiontwo.counted,
+        positions = editiontwo.positions,
+        checked = editiontwo.checked,
+    }
+    env[renderer.EDITION_TWO] = counting
+
     env.math = {
         abs = math.abs,
         ceil = math.ceil,
@@ -851,7 +894,7 @@ export type Failure = {
 --- @param block its body
 --- @return the result as canonical Lua source, its type, then the failure if there was
 ---   one
-export function evaluateDirect(
+export function evaluate(
     node: cst.Node,
     block: cst.Node?,
     reflections: any,
@@ -862,8 +905,8 @@ export function evaluateDirect(
     state.reflections = reflections or {}
     state.layouts = layouts or {}
     local env, libraries = buildEnvironment(state)
-    state.env, state.libraries = env, libraries
     installComptimeFunctions(state, env, helpers)
+    execute.enclose(state, env, libraries)
     local ok, err = pcall(execute.block, state, block)
     if not ok then
         if execute.isFailure(err) then
@@ -964,7 +1007,7 @@ local function prepareSealedCall(
     end
     local state = execute.start()
     local env, libraries = buildEnvironment(state)
-    state.env, state.libraries = env, libraries
+    execute.enclose(state, env, libraries)
     local available = {}
     for helperName, supplied in pairs(helpers or {}) do
         available[helperName] = supplied
@@ -1021,7 +1064,7 @@ local function finishEnvelope(
     return envelope, nil
 end
 
-export function evaluateTypeFunctionDirect(helper: any, arguments: {any}, helpers: any): any, Failure?
+export function evaluateTypeFunction(helper: any, arguments: {any}, helpers: any): any, Failure?
     local call, prepareFailure = prepareSealedCall(
         helper,
         helpers,
@@ -1096,7 +1139,7 @@ end
 --- Executes a checked derive provider and returns its closed recipe envelope.
 --- The immutable Info projection is transported as plain semantic data; every type
 --- edge is imported as an opaque `types` handle before provider code sees it.
-export function evaluateDeriveProviderDirect(
+export function evaluateDeriveProvider(
     helper: any,
     input: any,
     helpers: any,
@@ -1203,67 +1246,4 @@ export function evaluateDeriveProviderDirect(
         "derive provider returned a foreign blueprint",
         "derive provider returned a foreign blueprint"
     )
-end
-
---- Evaluates through the isolated worker when the compiler was launched from its
---- checkout. Unit embedders without a compiler root retain the same bounded direct
---- evaluator; the private worker command itself sets the child marker to prevent a
---- recursive spawn.
-export function evaluate(
-    node: cst.Node,
-    block: cst.Node?,
-    reflections: any,
-    layouts: any,
-    helpers: any,
-    host: any?,
-    compilerServices: any?
-): string?, T.Type?, Failure?, any
-    local root = getenv("NUPP_COMPILER_ROOT")
-    local arguments: any = rawget(_G, "arg")
-    local executable = root and root .. "/bin/nupp"
-        or type(arguments) == "table" and type(arguments[0]) == "string" and arguments[0]
-        or nil
-    local worker = compilerServices and compilerServices.comptimeworker or nil
-    if worker and executable and not getenv("NUPP_COMPTIME_WORKER_CHILD") then
-        worker = worker as {evaluate: function(string, string, any, any, any, any?): (string?, any, any)}
-        local quoted, failure, envelope = worker.evaluate(
-            cst.textOf(node),
-            executable,
-            reflections,
-            layouts,
-            helpers,
-            host
-        )
-        if failure then
-            return nil, nil, {
-                code = failure.code,
-                node = node,
-                message = failure.message,
-                help = failure.help,
-            } as Failure
-        end
-        if envelope then
-            return nil, nil, nil, envelope
-        end
-        local chunk, loadErr = loadstring("return " .. tostring(quoted), "=comptime-result")
-        if not chunk then
-            return nil, nil, {
-                code = "NUPP2412",
-                node = node,
-                message = "the comptime worker returned an invalid literal: " .. tostring(loadErr),
-            } as Failure
-        end
-        local ok, value = pcall(chunk)
-        if not ok then
-            return nil, nil, {
-                code = "NUPP2412",
-                node = node,
-                message = "the comptime worker result did not load: " .. tostring(value),
-            } as Failure
-        end
-
-        return quoted, typeOf(value), nil
-    end
-
-    return evaluateDirect(node, block, reflections, layouts, helpers)
 end
