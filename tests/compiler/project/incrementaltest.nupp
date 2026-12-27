@@ -1202,15 +1202,12 @@ function M.stagingAGeneratedModuleRechecksNothingElse(): nil
     )
 
     -- The narrowed answers still say what they always said. A second file
-    -- declaring `dep` is a registration conflict, and both files have to report it.
-    local rivalPath = dir .. "/rival.nupp"
+    -- that is module `dep` is a registration conflict, and both files have to
+    -- report it.
+    local rivalPath = dir .. "/dep/init.nupp"
     inc.openDocument(rivalPath, "export const other = 1\n")
     local rival = inc.checkFile(rivalPath)
-    testAssert.eq(
-        rival.diags[1] and rival.diags[1].code,
-        "NUPP1002",
-        "a duplicate module declaration is still reported"
-    )
+    testAssert.eq(rival.diags[1] and rival.diags[1].code, "NUPP1002", "a second file for one module is still reported")
     inc.closeDocument(rivalPath)
     testAssert.eq(#inc.checkFile(depPath).diags, 0, "and stops being reported once the rival is gone")
 
