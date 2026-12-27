@@ -728,6 +728,56 @@ function M.whatMustWrapAndCannotIsUntypedInAVersion(): nil
     end
 end
 
+-- A value of the parameter's type that may be nil stays boxed in both bodies, and what
+-- is computed from it wraps in both.
+const SPARED = [[
+local function spared<T is number>(value: T?, by: T, times: integer): T
+    local reached = by
+    for _ = 1, times do
+        reached = reached + by
+    end
+    if value == nil then
+        return -reached
+    end
+    return -value + (value // by) * reached
+end
+local least = -9223372036854775807 - 1
+local none: integer? = nil
+]]
+
+function M.aNumberThatMayBeNilInAVersionWraps(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(SPARED .. "return tostring(spared(none, least, 0))", "-9223372036854775808")
+    same(SPARED .. "return tostring(spared(least, 1, 0))", "0")
+    same(SPARED .. "return tostring(spared(least, -1, 0))", "0")
+    same(SPARED .. "return tostring(spared(7, 2, 1))", "5")
+end
+
+-- An integer of the generic's own that may be nil traps in the ordinary body, and so
+-- does the version.
+function M.anIntegerThatMayBeNilInAVersionTraps(): nil
+    local code = derived({"main"}, {
+        main = [[
+local function scaled<T is number>(value: T, by: T, room: integer?): integer
+    local reached = value
+    for _ = 1, 3 do
+        reached = reached + by
+    end
+    return reached > by and (room or 9) * 2 or 0
+end
+return tostring(scaled(1, 5, nil))
+]]
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 1)
+    for name, version in pairs(found) do
+        test(holds(version, "MUL.I64"), name .. " traps where the ordinary body does")
+        test(not holds(version, "WMUL.I64"), name .. " wraps where the ordinary body traps")
+    end
+end
+
 function M.anErrorInAVersionNamesItsLine(): nil
     if not runtimeRunsTyped() then
         return

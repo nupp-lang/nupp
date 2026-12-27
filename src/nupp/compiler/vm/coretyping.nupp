@@ -525,8 +525,9 @@ export function classes(
 
     local changed = true
 
-    -- Whether the ordinary body of a generic holds `value` as no integer it computes with:
-    -- neither unboxed nor, as one that may be nil, unboxed where its arithmetic reads it.
+    -- Whether the ordinary body of a generic holds `value` as no integer it computes
+    -- with: neither unboxed nor, as one that may be nil, unboxed where its arithmetic
+    -- reads it.
     local function boxed(value: integer): boolean
         return ordinary ~= nil and ordinary.of[value] ~= "i" and ordinary.expected[value] ~= "i"
     end
