@@ -130,6 +130,15 @@ export function install(c: state.Checker): state.ExprHandlers
         return exports ~= nil and not (exports.values and exports.values[member])
     end
 
+    -- Whether the module `name` exports neither a value nor a type named `member`.
+    local function lacksMember(name: string, member: string): boolean
+        local moduleType = c.env.resolveModule and c.env.resolveModule(c.env, name) or nil
+
+        return moduleType ~= nil
+            and c.fieldType(moduleType, member) == nil
+            and not (c.env.exportedNominal and c.env.exportedNominal(c.env, name, member))
+    end
+
     local function qualifiedModule(node): Type?
         if not F.DotIndex.is(c.view, node) or node.writeContext or not c.env or not c.env.ensureProjectIndex then
             return nil
@@ -171,6 +180,16 @@ export function install(c: state.Checker): state.ExprHandlers
             if declared or workspace ~= nil then
                 if candidate == root and not imported and preludeHolds(builtin, candidate, suffix[1]) then
                     return nil
+                end
+                -- A path that reaches a package's own file only because it names
+                -- nothing is a mistake about the name, private file or not.
+                if candidate == root and suffix[1] and lacksMember(candidate, suffix[1]) then
+                    c.diag(
+                        "NUPP2004",
+                        syntaxview.read(c.view, node, "name") or node,
+                        ("module %q has no exported member %q"):format(candidate, suffix[1])
+                    )
+                    return T.any
                 end
                 if moduleaccess.refuse(c, candidate, syntaxview.read(c.view, node, "name") or node) then
                     return T.any
