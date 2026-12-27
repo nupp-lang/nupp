@@ -1,6 +1,5 @@
 -- The owned backend's ARM64 assembler: golden encodings, refused operands and
 -- the register sets (nupp.compiler.backend.arm64.encode, arm64target).
-module nupp.compiler.s0.s0arm64test
 
 local arm64 = require("nupp.compiler.backend.arm64.encode")
 local target = require("nupp.compiler.backend.arm64.target")
@@ -777,6 +776,25 @@ export function vectorGolden(): string
     assert(arm64.fmov_to_int(64, 3, 31) == 0x9e6603e3, "fmov x3, d31")
     assert(arm64.mov_16b(1, 2) == 0x4ea21c41, "mov v1.16b, v2.16b")
     assert(arm64.mov_16b(31, 0) == 0x4ea01c1f, "mov v31.16b, v0.16b")
+    assert(arm64.str_q(3, 5, 32) == 0x3d8008a3, "str q3, [x5, #32]")
+    assert(arm64.str_q(31, 0, 0) == 0x3d80001f, "str q31, [x0]")
+    assert(arm64.str_q_reg(3, 5, 7) == 0x3ca768a3, "str q3, [x5, x7]")
+    assert(arm64.str_q_reg(31, 30, 0) == 0x3ca06bdf, "str q31, [x30, x0]")
+    assert(arm64.sub_2d(1, 2, 3) == 0x6ee38441, "sub v1.2d, v2.2d, v3.2d")
+    assert(arm64.and_16b(1, 2, 3) == 0x4e231c41, "and v1.16b, v2.16b, v3.16b")
+    assert(arm64.orr_16b(1, 2, 3) == 0x4ea31c41, "orr v1.16b, v2.16b, v3.16b")
+    assert(arm64.eor_16b(31, 0, 30) == 0x6e3e1c1f, "eor v31.16b, v0.16b, v30.16b")
+    assert(arm64.fadd_2d(1, 2, 3) == 0x4e63d441, "fadd v1.2d, v2.2d, v3.2d")
+    assert(arm64.fsub_2d(1, 2, 3) == 0x4ee3d441, "fsub v1.2d, v2.2d, v3.2d")
+    assert(arm64.fmul_2d(1, 2, 3) == 0x6e63dc41, "fmul v1.2d, v2.2d, v3.2d")
+    assert(arm64.fdiv_2d(31, 0, 30) == 0x6e7efc1f, "fdiv v31.2d, v0.2d, v30.2d")
+    assert(arm64.zip1_2d(1, 2, 3) == 0x4ec33841, "zip1 v1.2d, v2.2d, v3.2d")
+    assert(arm64.dup_2d(1, 3) == 0x4e080c61, "dup v1.2d, x3")
+    assert(arm64.dup_2d(31, 31) == 0x4e080fff, "dup v31.2d, xzr")
+    assert(arm64.ins_high(1, 3) == 0x4e181c61, "mov v1.d[1], x3")
+    assert(arm64.ins_high(31, 30) == 0x4e181fdf, "mov v31.d[1], x30")
+    assert(not pcall(arm64.str_q, 0, 0, 8))
+    assert(not pcall(arm64.str_q, 0, 0, 65536))
     assert(not pcall(arm64.ldr_q, 0, 0, 8))
     assert(not pcall(arm64.ldr_q, 0, 0, 65536))
     assert(not pcall(arm64.ldr_q, 32, 0, 0))
@@ -786,7 +804,7 @@ export function vectorGolden(): string
     assert(not pcall(arm64.addp_d, -1, 0))
     assert(not pcall(arm64.mov_16b, 0, 32))
 
-    return "14 assembler golden cases across 6 vector forms, 8 refused"
+    return "31 assembler golden cases across 18 vector forms, 10 refused"
 end
 
 export function refusals(): string

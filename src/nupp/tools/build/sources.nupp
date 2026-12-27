@@ -1,5 +1,4 @@
 -- Resolve a build target's explicit source selection before checking modules.
-module nupp.tools.build.sources
 
 const {type Target} = require("nupp.tools.build.manifest")
 local fs = require("nupp.compiler.fs")

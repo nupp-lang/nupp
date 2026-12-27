@@ -6,7 +6,6 @@ Marks go to a saved descriptor, because a case being run owns the usual streams.
 A worker is told one its parent shares: its own standard error is a file kept to
 ask why it died, and a mark written there is a mark nobody sees.
 ]]
-module nupp.tools.test.console
 
 const host = require("nupp.tools.test.host")
 const shell = require("nupp.tools.test.shell")

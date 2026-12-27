@@ -6,7 +6,6 @@ paragraph is refilled to the doc width, and fenced or indented code, tags and
 markdown structure are kept as written. Plain `--` comment blocks are written the
 same way under their own marker.
 ]]
-module nupp.tools.fmt.comments
 
 local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
 local docSyntax = require("nupp.compiler.syntax.docsyntax")

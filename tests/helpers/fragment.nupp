@@ -18,7 +18,6 @@ table -- `opts.lints` replaces this wholesale, the same as it replaces a
 project's. Everything else about `nupp.compiler.check` is passed straight
 through.
 ]]
-module tests.helpers.fragment
 
 local loader: any = require
 local checker: any = loader("nupp.compiler.check")
@@ -73,4 +72,4 @@ function fragment.library(name: string): any
     return {moduleName = "nupp.fixtures." .. name}
 end
 
-export = fragment
+return fragment

@@ -9,7 +9,6 @@ once with each counted `LOOP` times for every loop around it, and marks those wi
 no typed form. A tier that compiles typed bytecode leaves its code at each of
 those, so the list says which typed form to write next.
 ]]
-module nupp.internal.gateopcodes
 
 -- The compiler's own modules, which a project of its own sees without their types.
 local bytecode: any = require("nupp.compiler.vm.corebytecode")

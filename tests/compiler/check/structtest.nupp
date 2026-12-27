@@ -434,7 +434,6 @@ end
 function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local sized = table.concat(
         {
-            "module structsized",
             "export interface Sized",
             "   w: float64",
             "   h: float64",
@@ -456,7 +455,9 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local file = assert(io.open(root .. "/structsized.nupp", "wb"))
     file:write(sized)
     file:close()
-    loader("nupp.compiler.vm.corechunk").checkingRoot(root)
+    local corechunk = loader("nupp.compiler.vm.corechunk")
+    local previous = corechunk.environmentInUse()
+    corechunk.checkingRoot(root)
     local iface = compile(sized, "structsized.nupp", "structsized")
     local preloaded = package.preload.structsized
     package.preload.structsized = function()
@@ -485,6 +486,7 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
     legacy.rawset(package.preload, "structsized", preloaded)
     package.loaded.structsized = nil
+    corechunk.useEnvironment(previous)
     loader("tests.helpers.scratchdir").remove(root)
     assert(ok, before)
     testAssert.eq(before, 12, "the default reads each field the struct has")

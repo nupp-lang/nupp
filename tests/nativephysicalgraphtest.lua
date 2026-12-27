@@ -17,7 +17,7 @@ local M = {}
 local function checked(text)
     trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
     local path = ROOT .. "/src/nupp/test/physicalgraph.nupp"
-    local parsed = parser.parse("module nupp.test.physicalgraph\n" .. text, path)
+    local parsed = parser.parse("" .. text, path)
     assert(#parsed.errors == 0, "physical graph fixture parse")
     local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do

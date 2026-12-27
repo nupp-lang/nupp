@@ -5,7 +5,6 @@ The file is the deliverable on its own -- the VM runtime with the program's
 image appended, which runs with nothing beside it -- so what is asserted here
 is what docs/reference/distribution.md promises about stamped programs.
 ]]
-module tests.helpers.bundlefixture
 
 local loader: any = require
 export const HERE: any = loader("tests.helpers.paths").absoluteTests

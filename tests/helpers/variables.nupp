@@ -1,5 +1,3 @@
-module tests.helpers.variables
-
 local globals: any = _G
 
 local test = require("assert")

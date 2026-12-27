@@ -8,7 +8,6 @@ names them and kept for the life of the process, so a property costs its
 decoding once. Names match loosely, as UAX #44 asks: case, spaces,
 underscores and hyphens are ignored, and a leading `is` may be dropped.
 ]]
-module regex.internal.unicode
 
 const data = require("regex.internal.unicodedata")
 const sets = require("regex.internal.sets")

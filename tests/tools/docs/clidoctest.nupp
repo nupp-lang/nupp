@@ -106,6 +106,7 @@ local REPLAYED = {
     ["nupp init --list"] = {},
     ["nupp fmt src/messy.nupp"] = {adds = {"src/messy.nupp"}},
     ["nupp fmt --check"] = {adds = {"src/messy.nupp"}},
+    ["nupp grep greet.greet"] = {},
     ["nupp clean --dry-run"] = {},
     ["nupp clean"] = {},
     ["nupp lints"] = {},

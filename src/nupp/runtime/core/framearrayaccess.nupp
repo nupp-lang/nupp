@@ -1,5 +1,3 @@
-module nupp.runtime.core.framearrayaccess
-
 const values = require("nupp.runtime.vm.values")
 const integers = require("nupp.runtime.core.coreintegers")
 const opcodes = require("nupp.runtime.core.chunkopcodes")

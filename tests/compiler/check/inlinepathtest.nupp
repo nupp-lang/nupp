@@ -104,7 +104,6 @@ local function withUserModules(run: any): any
         [
             "files.nupp"
         ] = [[
-module app.files
 export function read(path: string): (string?, string?) return path, nil end
 export function exists(path: string): boolean return true end
 export interface Reader
@@ -112,7 +111,6 @@ export interface Reader
 end
 ]],
         ["span.nupp"] = [[
-module app.span
 export type Span<T> = bytes.span.Span<T>
 ]],
     }
@@ -243,22 +241,19 @@ function M.preservesCommentsAndStrings(): nil
     end)
 end
 
-function M.importsFollowModuleHeaderAndPreserveDocblocks(): nil
+function M.importsFollowTheFilesCommentAndPreserveDocblocks(): nil
     local output = userOrganized(
-        "module app.reader -- module comment\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read(\"a\")\nend\n"
+        "-- What this file is for.\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read(\"a\")\nend\n"
     )
-    assert(
-        output:find("module app.reader -- module comment\n\nconst files = require(\"app.files\")\n\n--- Read", 1, true),
-        output
-    )
+    assert(output:find("-- What this file is for.\nconst files = require(\"app.files\")\n\n", 1, true), output)
     assert(output:find("--- Read a file.\nexport function read", 1, true), output)
 end
 
 function M.keepsModuleDocumentationAheadOfImports(): nil
     local output = userOrganized(
-        "--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read(\"a\")\nend\n"
+        "--[[A documented module.]]\nexport function read(): (string?, string?)\nreturn app.files.read(\"a\")\nend\n"
     )
-    assert(output:find("--[[A documented module.]]\nmodule format\n\nconst files", 1, true), output)
+    assert(output:find("--[[A documented module.]]\nconst files", 1, true), output)
     local documented = loader("nupp.tools.doc.internal.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
@@ -268,9 +263,9 @@ end
 function M.theFixWritesFormattedSource(): nil
     withUserModules(function(env)
         for _, source in ipairs({
-            "module app.reader\n\nexport function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
-            "module app.reader\nexport function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
-            "module app.reader\n\nconst other = require(\"app.span\")\n\nexport function read(): (string?, string?)\n"
+            "export function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
+            "export function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
+            "const other = require(\"app.span\")\n\nexport function read(): (string?, string?)\n"
             .. "    return app.files.read(\"a\")\nend\n",
             "return app.files.read(\"a\")\n",
             "@!internal\nreturn app.files.read(\"a\")\n",
@@ -353,9 +348,9 @@ function M.constructsTheSameRecordThroughItsBuiltinNamespace(): nil
     assert(legacy.get(original) == legacy.get(qualified))
 end
 
-function M.preservesCodeOnTheModuleHeadersLine(): nil
+function M.preservesCodeOnTheInnerAnnotationsLine(): nil
     local output = userOrganized(
-        "module app; export function read(): (string?, string?) return app.files.read(\"a\") end\n"
+        "@!internal export function read(): (string?, string?) return app.files.read(\"a\") end\n"
     )
     assert(output:find("const files = require(\"app.files\")", 1, true), output)
     assert(output:find("return files.read(\"a\")", 1, true), output)
@@ -427,7 +422,6 @@ end
 
 function M.keepsBuiltinScopeBorrowingAndCallableLastSubmission(): nil
     local source = [[
-module format
 export function start(borrows scope: coroutine.Scope): integer
     local child = scope:work(function(): integer return 1 end)
     return child:await()

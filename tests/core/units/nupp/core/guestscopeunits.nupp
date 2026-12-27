@@ -1,5 +1,3 @@
-module nupp.core.guestscopeunits
-
 -- A real guest scope for a unit to close: its Services in arena scratch, one
 -- zeroed guest slot and a zeroed world. The long string and ticket close
 -- units open one the same way and differ in what they retain before closing.

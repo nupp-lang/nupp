@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.workersprovider
 
 local contracts = require("nupp.workers.contracts")
 local implementation = require("nupp.runtime.bindings.workers")

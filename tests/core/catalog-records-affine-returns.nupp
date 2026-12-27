@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsaffinereturns
-
 -- A function that owns affine values returns all of its values, a call's
 -- results last and `...` included, its owners destroyed after they are
 -- staged.

@@ -1,5 +1,3 @@
-module nupp.compiler.bundledlist
-
 -- Directory traversal for carried resources. Kept outside `bundled` so the
 -- in-memory compiler can read embedded declarations without importing host I/O.
 

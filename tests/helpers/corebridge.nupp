@@ -1,7 +1,6 @@
 --[[
 Builds the C bridge once per test worker when no runner is supplied.
 ]]
-module tests.helpers.corebridge
 
 local loader: any = require
 local paths: any = loader("tests.helpers.paths")
@@ -40,4 +39,4 @@ local function bridge(): string
     return built
 end
 
-export = bridge
+return bridge

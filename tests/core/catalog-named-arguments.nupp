@@ -1,5 +1,3 @@
-module nupp.core.catalognamedarguments
-
 -- Named arguments bind to their parameters, in calls and method calls; an
 -- optional parameter the call skips is nil.
 local record Table

@@ -1,7 +1,6 @@
 @!internal
 
 --[[Behavioral contract vectors for the `numeric.bitops` contract.]]
-module nupp.tests.providers.bitops
 
 local bitopsSuite = {}
 
@@ -43,4 +42,4 @@ function bitopsSuite.test(provider: any): (boolean, string?)
     return true
 end
 
-export = bitopsSuite
+return bitopsSuite

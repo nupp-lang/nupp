@@ -368,7 +368,7 @@ local rules = {
     {"^native/corebridge/main%.c$", {"tier-up"}},
     {"^src/nupp/compiler/backend/arm64/guestentry%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/backend/arm64/runtimelink%.nupp$", {"tier-up"}},
-    {"^src/nupp/core/x64runtime%.nupp$", {"tier-up"}},
+    {"^src/nupp/core/ownedruntime%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/guestscope%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/tiering%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/compiledcode%.nupp$", {"tier-up"}},

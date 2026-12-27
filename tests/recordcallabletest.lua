@@ -130,7 +130,6 @@ local function catalog()
     local chunk = require("nupp.compiler.vm.corechunk")
     local p, reason = chunk.describeModule(
         [[
-module recordcallablefixture
 local record Pick
     answer: integer
     constructor(self, value: Later) self.answer = 1 end
@@ -177,7 +176,7 @@ end
 
 function suite.ordinaryCatalogVerifiesItsExactFactoryLoader()
     local p = ordinaryCatalog(
-        "module recordcallableordinary\nlocal record R value: integer end\nexport const Make = R\n",
+        "local record R value: integer end\nexport const Make = R\n",
         "recordcallableordinary"
     )
     local program = require("nupp.compiler.vm.programgraph")
@@ -205,7 +204,6 @@ function suite.piecesPlanFactoriesOnlyForMaterializedRecordDeclarations()
     local name = "recordcallablenested"
     local p = ordinaryCatalog(
         [[
-module recordcallablenested
 export record Parent
     value: integer
     record Components
@@ -259,7 +257,6 @@ end
 function suite.constructorsKeepTaggedTransportAndOrdinaryScalarContracts()
     local p = ordinaryCatalog(
         [[
-module recordcallabletransport
 export record Single
     first: any
     constructor(self, first: integer, ...: any)
@@ -298,14 +295,13 @@ end
 
 function suite.aliasedNominalsCaptureTheirCheckedImportBinding()
     local dependency = ordinaryInput(
-        "module recordcallablealiasdep\nexport record Box value: integer end\n",
+        "export record Box value: integer end\n",
         "recordcallablealiasdep"
     )
     local env = require("nupp.compiler.project.env").new(".", {memoryOnly = true, cache = false})
     env.loaded[dependency.name] = {type = dependency.type, exports = dependency.parsed.moduleExports}
     local consumer = ordinaryInput(
         [[
-module recordcallablealias
 const facade = require("recordcallablealiasdep")
 local type Alias = facade.Box
 export record Pick

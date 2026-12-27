@@ -1,5 +1,3 @@
-module nupp.serde.internal.publication
-
 local core = require("nupp.serde.internal.value")
 local errors = require("nupp.serde.internal.errors")
 

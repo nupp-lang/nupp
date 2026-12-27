@@ -1,5 +1,3 @@
-module nupp.core.catalogloadhelper
-
 -- The program module catalog-load-source's text chunk requires by name: the
 -- running program's own copy, with its state.
 local calls: integer = 0

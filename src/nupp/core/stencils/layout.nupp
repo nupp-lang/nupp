@@ -14,7 +14,6 @@ the code that continues, so:
 This is done to the text rather than to the object, where a branch's length
 depends on its distance. Nothing but branches and the order of blocks changes.
 ]]
-module nupp.core.stencils.layout
 
 --- The symbol of the next stencil.
 export const NEXT = "NUPP_HOLE_NEXT"

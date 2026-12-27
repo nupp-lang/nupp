@@ -36,7 +36,6 @@ summary that widened to `top`. Storing the value into an object is such a
 use, which is how placement keeps the pointer direction: a frame value stored
 into a collected object is collected itself.
 ]]
-module nupp.compiler.placement
 
 const allocationsites = require("nupp.compiler.allocationsites")
 const cst = require("nupp.compiler.syntax.cst")
@@ -385,7 +384,10 @@ export const RULES: {[string]: Unboxing} = {
         return nil, "its bytes are built at run time"
     end,
     closure = |site| -> do
-        return nil, site.captures and "it captures a local" or "each use makes a new one"
+        if site.captures == nil then
+            return "it captures nothing, so it is made once", ""
+        end
+        return nil, site.captures == "local" and "it captures a local" or "each use makes a new one"
     end,
     any = |site| -> do
         if site.constant then

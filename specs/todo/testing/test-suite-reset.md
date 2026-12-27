@@ -200,16 +200,16 @@ check files and makes a leg of each one a change selects, so adding a
 check is adding its file.
 
 The one kept check is the formatter fuzz, `fmtfuzz`, which moved out of
-the ordinary lanes. The `Differential` job, `pecappeddifferentialtest` and
-`pedifferentialtest` check `pe/interpret.nupp`, `pegraphpassestest` the
-untyped bytecode's graphs, and `loadhostile` the untyped chunk format,
-all of which member specs delete.
+the ordinary lanes. The `Differential` job and `pecappeddifferentialtest`
+check the graph stage's option sets, `pedifferentialtest` the core-form
+route, `pegraphpassestest` the untyped bytecode's graphs, and `loadhostile`
+the untyped chunk format, all of which member specs delete.
 
 The deleted `compiler-checks` spec's open tasks go as follows:
 
 | Task | Goes to |
 | --- | --- |
-| `compiler-checks-limit` | Built here: the runner, the budget and the legs. The `Differential` job goes with `pe/interpret.nupp`, in core-interpreter's `interp-random-programs`. |
+| `compiler-checks-limit` | Built here: the runner, the budget and the legs. The `Differential` job goes in core-interpreter's `interp-random-programs`. |
 | `compiler-checks-seeds`, `compiler-checks-programs` | core-interpreter, `interp-random-programs`: generated programs, owners, unsigned words and native widths on the new interpreter, against independent results, seeded by the head commit. |
 | `compiler-checks-hostile` | core-interpreter, `interp-hostile-images`: altered images holding every opcode the verifier admits. Chunk admission goes with the untyped bytecode. |
 | `compiler-checks-passes` | optimizing-tier, `opt-pass-check`: random tier 2 graphs before and after each pass, and through each backend's lowering. |

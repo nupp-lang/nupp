@@ -6,7 +6,6 @@ for each function, and refuses anything else: a relocation outside `KINDS`, a
 section that holds data a stencil could not carry, or an object of another
 machine.
 ]]
-module nupp.core.stencils.elf
 
 --- Something in the code to be written when a stencil is copied, `kind` how
 --- its value is encoded at byte `offset`: `to` with `addend` more.

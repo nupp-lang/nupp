@@ -31,7 +31,6 @@ assert(buffer:freeze():tostring() == "ABCDE!")
 `bytes.SharedBytes` is transitional. Shared long strings replace it when workers can
 share string storage; use strings for immutable bytes that stay in one lane.
 ]]
-module bytes.internal.bytestypes
 
 local span = require("bytes.span")
 

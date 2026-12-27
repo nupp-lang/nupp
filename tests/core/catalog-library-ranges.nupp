@@ -1,5 +1,3 @@
-module nupp.core.cataloglibraryranges
-
 -- string.reverse, string.rep with a separator, table.concat over a range
 -- and with floats, and table.move within one table (both overlaps) and
 -- into another.

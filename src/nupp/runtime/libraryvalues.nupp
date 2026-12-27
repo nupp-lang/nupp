@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.libraryvalues
-
 --[[
 The core's library functions as values. A call of `tostring` is an operation
 the core makes itself; `tostring` passed, stored, or handed to `pcall` is the
@@ -38,6 +36,13 @@ export function settle(name: string, value: any): any
     ambient.loaded[name] = settled
 
     return settled
+end
+
+--- Module `name` of the program's own image, loaded now if it hasn't been. Unlike the
+--- program's `require`, it never looks for a file.
+--- @raises string when the image has no such module, or the module raises
+export function imageModule(name: string): any
+    return require(name)
 end
 
 -- The options debug.getinfo answers when it is given none: every field
@@ -543,6 +548,20 @@ export const functions: {[string]: any} = {
             t[#t + 1] = position
         else
             table.insert(t, position as integer, value)
+        end
+    end,
+    ["table.remove"] = function(t: {any}, position: integer?): any
+        if position == nil then
+            return table.remove(t)
+        end
+
+        return table.remove(t, position)
+    end,
+    ["table.sort"] = function(t: {any}, before: (function(left: any, right: any): boolean)?): nil
+        if before == nil then
+            table.sort(t)
+        else
+            table.sort(t, before)
         end
     end,
     -- The standard table extension fills a missing move with the legacy

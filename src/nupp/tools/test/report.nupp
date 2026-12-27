@@ -1,7 +1,6 @@
 --[[
 Writes what a run came to: the JSON document, or the text a person reads.
 ]]
-module nupp.tools.test.report
 
 const console = require("nupp.tools.test.console")
 const json = require("nupp.tools.test.json")

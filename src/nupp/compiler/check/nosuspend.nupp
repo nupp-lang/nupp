@@ -25,7 +25,6 @@ a foreign one has no summary here.
 
 See `docs/learn/runtime/concurrency/suspension.md`.
 ]]
-module nupp.compiler.check.nosuspend
 
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
@@ -251,6 +250,8 @@ export function install(c: state.Checker): Ops
             or F.Shortfn.is(view, node)
             or F.LocalFuncStmt.is(view, node)
             or F.FuncStmt.is(view, node)
+            or F.InlineMethod.is(view, node)
+            or F.ConstructorDecl.is(view, node)
     end
 
     local function firstSuspendingCall(queries, body, flag)

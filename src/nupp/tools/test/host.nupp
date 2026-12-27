@@ -6,7 +6,6 @@ variables; and processes.
 `nupp.tools.cli.testhost` binds them under each platform's C names. This is the
 one place that knows both sets of names.
 ]]
-module nupp.tools.test.host
 
 const shell = require("nupp.tools.test.shell")
 const tempnames = require("nupp.tools.test.tempnames")

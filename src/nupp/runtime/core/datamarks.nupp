@@ -1,0 +1,99 @@
+--[[
+A frame's data mark (`frames.Frame.dataMark`), one word: how much its task's data
+stacks held when it was called, and where its result goes. A return pops the stacks
+back to it (`frames.restoreData`). Nothing here reads memory, so a checkpoint's marks
+are checked with the same functions.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+
+-- The depths of the frame's own values stack and of the raw stack when it was
+-- called, in 16-byte units of 23 bits each, which values stack is its own, the
+-- storage its result goes in (a RESULT_ code), and the values stack that storage is
+-- on.
+const DEPTH_UNIT: uint64 = 4ULL
+const DEPTH_MASK: uint64 = 0x7fffffULL
+const RAW_SHIFT: uint64 = 23ULL
+const OWN_SHIFT: uint64 = 46ULL
+const STORAGE_SHIFT: uint64 = 47ULL
+const STORAGE_MASK: uint64 = 3ULL
+const STORAGE_STACK_SHIFT: uint64 = 49ULL
+-- The bits of a mark that name where the frame's result goes.
+const STORAGE_BITS: uint64 = 0x3800000000000ULL
+const MARK_BITS: uint64 = 50ULL
+
+-- Where a call says its result goes (`CALLT`): the collected heap, the caller's
+-- frame or its open region, where the caller's own result goes, or a region the
+-- program holds, which the call's instruction names by a value slot. A mark says the
+-- same of its frame's, but that MARKED_HELD stands for RESULT_HELD, and no mark
+-- says RESULT_FORWARD, as the caller's own is known.
+export const RESULT_HEAP: uint64 = 0ULL
+export const RESULT_FRAME: uint64 = 1ULL
+export const RESULT_REGION: uint64 = 2ULL
+export const RESULT_FORWARD: uint64 = 3ULL
+export const RESULT_HELD: uint64 = 4ULL
+const MARKED_HELD: uint64 = 3ULL
+
+-- A mark of `tagged` bytes on values stack `own` and `raw` on the raw stack, its
+-- result going where the bits `storage` say (`placed`, `passed`, or 0 for the heap).
+export function pack(tagged: uint64, raw: uint64, own: uint64, storage: uint64): uint64
+    return (tagged >> DEPTH_UNIT) | ((raw >> DEPTH_UNIT) << RAW_SHIFT) | (own << OWN_SHIFT) | storage
+end
+
+-- The bits that put a result where the frame `mark` marks puts its own.
+export function passed(mark: uint64): uint64
+    return mark & STORAGE_BITS
+end
+
+-- The bits that put a result where `destination`, RESULT_FRAME, RESULT_REGION or
+-- RESULT_HELD, says, for a caller whose own values stack is `own`. One in a region the
+-- program holds is on neither stack.
+export function placed(destination: uint64, own: uint64): uint64
+    if destination == RESULT_HELD then
+        return MARKED_HELD << STORAGE_SHIFT
+    end
+
+    return (destination << STORAGE_SHIFT) | (own << STORAGE_STACK_SHIFT)
+end
+
+-- The bytes `mark` has its frame's own values stack, and the raw stack, hold.
+export function markedValues(mark: uint64): uint64
+    return (mark & DEPTH_MASK) << DEPTH_UNIT
+end
+
+export function markedRaw(mark: uint64): uint64
+    return ((mark >> RAW_SHIFT) & DEPTH_MASK) << DEPTH_UNIT
+end
+
+-- The values stack (0 or 1) `mark` gives its frame for its own.
+export function markedOwn(mark: uint64): uint64
+    return (mark >> OWN_SHIFT) & 1ULL
+end
+
+-- The storage `mark`'s frame puts its result in: any RESULT_ code but RESULT_FORWARD.
+export function markedStorage(mark: uint64): uint64
+    local storage = (mark >> STORAGE_SHIFT) & STORAGE_MASK
+
+    return native.chooseWord(storage == MARKED_HELD, RESULT_HELD, storage)
+end
+
+-- The values stack `mark`'s frame puts its result on, when that is not the heap.
+export function markedStorageStack(mark: uint64): uint64
+    return (mark >> STORAGE_STACK_SHIFT) & 1ULL
+end
+
+-- Whether `mark` is one the frame `caller` marks could give a frame it calls: its
+-- result on the heap or where the caller's goes, on the caller's stack, or in the
+-- caller's storage, on the other one. One whose result goes in a region the program
+-- holds is refused, as no checkpoint saves such a region.
+export function follows(caller: uint64, mark: uint64): boolean
+    if mark >> MARK_BITS ~= 0ULL or markedStorage(mark) > RESULT_REGION then
+        return false
+    end
+    local storage = passed(mark)
+    if markedOwn(mark) == markedOwn(caller) then
+        return storage == 0ULL or storage == passed(caller)
+    end
+
+    return markedStorage(mark) ~= RESULT_HEAP and markedStorageStack(mark) == markedOwn(caller)
+end

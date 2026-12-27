@@ -1,5 +1,3 @@
-module nupp.compiler.cinterop.cdecl
-
 local cdecl = require("nupp.compiler.cinterop.model")
 local json = require("nupp.serde.internal.json.values")
 local native = require("nupp.compiler.nativecdecl")
@@ -71,4 +69,4 @@ function cdecl.inspect(text: string | {string}, prelude: (string | {string})?): 
     return request("inspect", json.encode({text = text, prelude = prelude}))
 end
 
-export = cdecl
+return cdecl

@@ -1,5 +1,3 @@
-module chains
-
 -- Control: scalar dot and cross chains written the way game code writes them
 -- today, with no vector type. A dot product adds left to right, and every
 -- chain keeps that order. The binary32 forms round after each operation with

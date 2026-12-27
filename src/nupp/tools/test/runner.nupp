@@ -5,7 +5,6 @@ processes, and reports what they came to.
 `nupp test` starts one in the project. A parallel run starts more of the same
 program, each given a queue to take suites from or a list to run.
 ]]
-module nupp.tools.test.runner
 
 const audit = require("nupp.tools.test.audit")
 const budgets = require("nupp.tools.test.budgets")

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.functiontyping
-
 --[[
 What the typed interpreter's lowering knows of a function before it emits it
 (specs/todo/compiler/core-interpreter.md): the class of each of its values, the records

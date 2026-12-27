@@ -1,0 +1,14 @@
+local cache = require("cache")
+
+const PAGES = "home news home sport about news home blog sport home login news blog blog home about jobs news"
+    .. " home sport login jobs home news terms blog home sport news about home login blog terms jobs home"
+
+local pages = cache.create(5)
+local loaded = 0
+for page in PAGES:gmatch("%a+") do
+    if pages:get(page) == nil then
+        loaded = loaded + 1
+        pages:put(page, "<h1>" .. page .. "</h1>")
+    end
+end
+print("loaded " .. tostring(loaded) .. " pages")

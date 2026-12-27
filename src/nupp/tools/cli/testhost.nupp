@@ -2,7 +2,6 @@
 Provides the native host calls that `nupp test` uses to capture output,
 report progress, and schedule workers.
 ]]
-module nupp.tools.cli.testhost
 
 const tasks = require("nupp.runtime.taskcalls")
 

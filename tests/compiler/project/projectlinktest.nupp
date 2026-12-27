@@ -140,7 +140,6 @@ function M.qualifiedAliasLeavesTheDefiningInterfaceUnchanged(): nil
     withProject(
         {
             ["src/model.nupp"] = [[
-module model
 export record Item
     value: integer
 end
@@ -148,12 +147,11 @@ end
             [
                 "src/facade.nupp"
             ] = [[
-module facade
 local model = require("model")
 local api = {}
 type api.Alias = model.Item
 api.Alias = model.Item
-export = api
+return api
 ]],
         },
         function(dir)
@@ -170,7 +168,6 @@ end
 
 function M.foreignMethodsKeepTheirDeclaredContract(): nil
     local provider = [[
-module %s
 local model = require("model")
 export type Item = model.Item
 export const Item = model.Item
@@ -183,13 +180,12 @@ end
     withProject(
         {
             ["src/model.nupp"] = [[
-module model
 export record Item
     length: @nosuspend function(Item): integer
 end
 ]],
-            ["src/provider.nupp"] = provider:format("provider", ""),
-            ["src/unsafeprovider.nupp"] = provider:format("unsafeprovider", "coroutine.yield()"),
+            ["src/provider.nupp"] = provider:format(""),
+            ["src/unsafeprovider.nupp"] = provider:format("coroutine.yield()"),
         },
         function(dir)
             local env = projectEnv(dir)
@@ -276,7 +272,7 @@ return setmetatable(model, {})
 ]],
             [
                 "src/nupp/fixtures/use.nupp"
-            ] = "module nupp.fixtures.use\nlocal model = require(\"nupp.fixtures.model\")\n"
+            ] = "local model = require(\"nupp.fixtures.model\")\n"
             .. "local w: model.Wrapped = model.Wrapped(id = 1)\n",
         },
         function(dir)
@@ -363,7 +359,7 @@ local right: b.shared.Item = 1
 end
 
 -- A module is reached by requiring it. Its basename is not a name in scope, so
--- adding src/mathutil.nupp cannot give a bare `mathutil` a meaning somewhere
+-- adding src/lib/mathutil.nupp cannot give a bare `mathutil` a meaning somewhere
 -- else in the project. Using one without requiring it is a program that does
 -- not work, so a build refuses it rather than leaving it to run time; it is
 -- still reported once per name.
@@ -371,7 +367,7 @@ function M.refusesAModuleUsedWithoutRequiringIt(): nil
     withProject(
         {
             [
-                "src/mathutil.nupp"
+                "src/lib/mathutil.nupp"
             ] = "local mathutil = {}\n"
             .. "function mathutil.double(v: number): number return v * 2 end\n"
             .. "return mathutil\n",
@@ -387,7 +383,7 @@ function M.refusesAModuleUsedWithoutRequiringIt(): nil
                 "a build refuses it rather than deferring the failure to run time"
             )
             assert(
-                diags[1].message:find("require(\"mathutil\")", 1, true),
+                diags[1].message:find("require(\"lib.mathutil\")", 1, true),
                 "the message names the require to write: " .. diags[1].message
             )
         end
@@ -401,13 +397,13 @@ function M.givesNoRequireAdviceWhenThereIsNothingToFix(): nil
     withProject(
         {
             [
-                "src/mathutil.nupp"
+                "src/lib/mathutil.nupp"
             ] = "local mathutil = {}\n"
             .. "function mathutil.double(v: number): number return v * 2 end\n"
             .. "return mathutil\n",
             [
                 "src/fixed.nupp"
-            ] = "local mathutil = require(\"mathutil\")\n" .. "local a: number = mathutil.double(21)\n",
+            ] = "local mathutil = require(\"lib.mathutil\")\n" .. "local a: number = mathutil.double(21)\n",
             ["src/selfref.nupp"] = "local m = {}\nlocal x = selfref\nreturn m\n",
         },
         function(dir)
@@ -420,12 +416,46 @@ function M.givesNoRequireAdviceWhenThereIsNothingToFix(): nil
     )
 end
 
+-- A file that returns its value is no namespace: neither its name, its package's
+-- nor its own members are in scope anywhere until something requires it.
+function M.aReturningFilePutsNoNameInScope(): nil
+    local lib = "local lib = {}\nfunction lib.double(v: number): number return v * 2 end\nreturn lib\n"
+    withProject(
+        {
+            ["src/sibling.nupp"] = lib,
+            ["src/pack/init.nupp"] = lib,
+            ["src/pack/part.nupp"] = lib,
+            ["src/bare.nupp"] = "local x = sibling\n",
+            ["src/member.nupp"] = "local x = sibling.double(1)\n",
+            ["src/root.nupp"] = "local x = pack.double(1)\n",
+            ["src/child.nupp"] = "local x = pack.part.double(1)\n",
+            ["src/ownpath.nupp"] = "local m = {}\nfunction m.a(): number return ownpath.a() end\nreturn m\n",
+            ["src/ownmember.nupp"] = "local m = {}\nfunction m.a(): number return 1 end\nlocal x = a()\nreturn m\n",
+        },
+        function(dir)
+            local env = projectEnv(dir)
+            for file, code in pairs({
+                bare = "NUPP2120",
+                member = "NUPP2120",
+                root = "NUPP2120",
+                child = "NUPP2120",
+                ownpath = "NUPP2105",
+                ownmember = "NUPP2105",
+            }) do
+                local found = checkFile(env, dir .. "/src/" .. file .. ".nupp")
+                testAssert.eq(#found, 1, file)
+                testAssert.eq(found[1].code, code, file)
+            end
+        end
+    )
+end
+
 -- The advice replaces the vaguer report rather than joining it, and says
 -- nothing about names no project file answers to.
 function M.reportsUnknownNamesThatAreNotModules(): nil
     withProject(
         {
-            ["src/mathutil.nupp"] = "local mathutil = {}\nreturn mathutil\n",
+            ["src/lib/mathutil.nupp"] = "local mathutil = {}\nreturn mathutil\n",
             [
                 "src/use.nupp"
             ] = "local a = mathutil.double(21)\n" .. "local b = mathutil.double(1)\n" .. "local c = neverHeardOf\n",
@@ -816,8 +846,6 @@ local function exportedSignatureDoesNotFreezeAnAliasItNames(): any
             [
                 "src/holder.nupp"
             ] = [[
-module holder
-
 const tasks = require("coroutine")
 
 export type Handle = tasks.Task<function(): integer>
@@ -855,8 +883,6 @@ function M.anExportedComptimeAliasCrossesOnlyIntoComptimeCode(): nil
             [
                 "src/schema.nupp"
             ] = [[
-module schema
-
 @comptime export type Field = {
     @readonly name: string,
     @readonly read: type?,
@@ -866,8 +892,6 @@ module schema
             [
                 "src/use.nupp"
             ] = [[
-module use
-
 const schema = require("schema")
 
 local record User
@@ -898,8 +922,6 @@ end
 -- The function is the worker contract. Submission infers its complete argument and
 -- result packs, while the same declaration remains directly callable.
 local WORKER_JOBS = [[
-module jobs.hash
-
 export type Job = {name: string, bytes: string}
 export type Answer = {name: string, hash: uint64}
 
@@ -919,8 +941,6 @@ local function workerTaskChecksLikeAnOrdinaryFunctionCall(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.hash")
 const tasks = require("coroutine")
 
@@ -950,8 +970,6 @@ local function workerTaskReportsArgumentAndResultMistakes(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.hash")
 const tasks = require("coroutine")
 
@@ -998,8 +1016,6 @@ local function workerTaskPreservesCompleteResultPacks(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.hash")
 const tasks = require("coroutine")
 
@@ -1029,8 +1045,6 @@ end
 -- What a copy between isolated states can and cannot reproduce, decided from the
 -- submitted signature rather than from the values one call happens to pass.
 local COPY_JOBS = [[
-module jobs.copy
-
 export record Point
     x: integer
     y: integer
@@ -1089,8 +1103,6 @@ local function workerTaskAcceptsWhatACopyCanReproduce(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.copy")
 const tasks = require("coroutine")
 
@@ -1121,8 +1133,6 @@ local function workerTaskRefusesASignatureNoCopyCanCross(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const jobs = require("jobs.copy")
 const tasks = require("coroutine")
 
@@ -1177,8 +1187,6 @@ local function taskScopeCarriesAutomaticCleanup(): any
             [
                 "src/main.nupp"
             ] = [[
-module main
-
 const tasks = require("coroutine")
 
 export function opened(): nil
@@ -1233,8 +1241,6 @@ function M.aConsumerNamesAnotherModulesTerminal(): nil
             [
                 "src/gate.nupp"
             ] = [[
-module gate
-
 export record Ticket
     id: integer
 end
@@ -1250,8 +1256,6 @@ end
             [
                 "src/hall.nupp"
             ] = [[
-module hall
-
 const turnstile = require("gate")
 
 export function admit(): nil
@@ -1262,8 +1266,6 @@ end
             [
                 "src/booth.nupp"
             ] = [[
-module booth
-
 local gate = require("gate")
 
 export function admit(): nil
@@ -1412,7 +1414,6 @@ function M.defaultBodiesFollowTypeOnlyImportsAndAliases(): nil
             [
                 "src/greet.nupp"
             ] = [[
-module greet
 export interface Greeter
     name: string
     function hello(self): string
@@ -1421,7 +1422,6 @@ export interface Greeter
 end
 ]],
             ["src/facade.nupp"] = [[
-module facade
 local greet = require("greet")
 export type Renamed = greet.Greeter
 ]],

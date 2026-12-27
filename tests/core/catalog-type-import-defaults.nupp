@@ -1,5 +1,3 @@
-module nupp.core.catalogtypeimportdefaults
-
 -- A record that takes a default method from an interface it imports by
 -- type alone: the import names no value, yet the default is read from the
 -- interface's module, so the program still loads it.

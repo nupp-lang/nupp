@@ -5,7 +5,6 @@ gives before anything is written. Nothing here starts a process, so a suite
 about plans alone needs no process boundary; the scaffolding acceptance
 helpers in helpers.templatefixture build on it.
 ]]
-module tests.helpers.templateplan
 
 local loader: any = require
 export const testAssert: any = require("assert")

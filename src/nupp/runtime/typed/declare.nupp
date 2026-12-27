@@ -1,5 +1,3 @@
-module nupp.runtime.typed.declare
-
 --[[
 What a family file under `nupp/runtime/typed/handlers/` declares about its
 instructions. The generator (nupp.build.declarations) reads each

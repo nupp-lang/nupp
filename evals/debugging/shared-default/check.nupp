@@ -1,0 +1,14 @@
+local orders = require("orders")
+
+local first = orders.place("first", {100.0})
+first:discount("loyal", 0.5)
+first:discount("loyal", 0.5)
+local second = orders.place("second", {100.0})
+assert(first:total() == 50.0, "a reason counts once")
+assert(second:total() == 100.0, "an order's discount is its own")
+assert(#second.options.notes == 0, "and so are its notes")
+second:discount("staff", 0.25)
+assert(first:total() == 50.0 and second:total() == 75.0)
+local own: orders.Options = {currency = "EUR", notes = {}, discounts = {tax = 0.5}}
+local third = orders.place("third", {10.0}, own)
+assert(third.options.currency == "EUR" and third:total() == 5.0, "options given are used")

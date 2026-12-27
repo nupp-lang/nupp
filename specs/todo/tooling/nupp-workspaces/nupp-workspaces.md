@@ -170,8 +170,6 @@ transitive dependency is loaded at run time, but its modules can't be
 imported unless the project declares it. In `packages/client`:
 
 ```nupp
-module smithy.client
-
 local schema = require("smithy.schema")    -- direct dependency: allowed
 local request = require("smithy.http.request")
 local shape = require("smithy.model.shape")  -- model comes only through schema

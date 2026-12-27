@@ -1,5 +1,3 @@
-module nupp.build.declarations.numbering
-
 --[[
 `opcodes.list`: the number of every typed opcode. One opcode a line, the
 primary space first, then `EXT`, then the extended space, numbered from zero

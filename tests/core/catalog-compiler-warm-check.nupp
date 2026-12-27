@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilerwarmcheck
-
 const project = require("nupp.tools.build.project")
 
 @allow("unused-binding")

@@ -1,5 +1,3 @@
-module nupp.tools.internal.sortedjson
-
 local json = require("serde.json")
 
 -- Stable tool serialization preserves the JSON provider's sentinel identities.

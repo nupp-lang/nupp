@@ -162,7 +162,6 @@ end
 function M.hoistedExportCalledAboveItsDeclarationCapturesItsCell()
     local fixture = checked(
         [[
-module hoistfixture
 local function early(): integer
     return later()
 end
@@ -194,7 +193,7 @@ local function open(value: integer): affine(Resource, close)
 end
 local taken = open(7)
 local borrowed = open(5)
-local callback = function(): integer takes (taken) borrows (borrowed)
+local function callback(): integer takes (taken) borrows (borrowed)
     return taken.value + borrowed.value
 end
 print(callback() + os.time())
@@ -1137,7 +1136,7 @@ function M.taggedModuleCompletionReturnsZeroOrOneValue()
         test.eq(term.kind, "return")
         assert(term.value == nil or defining(complete.graphs[1], term.value).op == "Nil", source)
     end
-    local named = checked("module programgraphfixture\nlocal value = 4", "programgraphfixture")
+    local named = checked("local value = 4", "programgraphfixture")
     local initialized = program.compile(program.describe({named}, "programgraphfixture"), route.profile())
     test.eq(initialized.graphs[1].blocks[1].term.kind, "return")
     local completed = initialized.graphs[1].blocks[1].term.value
@@ -1741,7 +1740,7 @@ end
 
 function M.taggedRecordTestsRequireTheirCheckedDeclaringModule()
     local T = require("nupp.compiler.types")
-    local dependency = checked("module nominaltypes\nexport record Item value: integer end", "nominaltypes")
+    local dependency = checked("export record Item value: integer end", "nominaltypes")
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     env.loaded.nominaltypes = {type = T.any, exports = dependency.parsed.moduleExports}
     local consumer = checked(
@@ -1771,7 +1770,7 @@ function M.projectedRecordTestsDemandAndResolveTheirDeclaringModule()
     local interfaceimage = require("nupp.compiler.project.interfaceimage")
     local keptcatalog = require("nupp.core.keptcatalog")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
-    local dependency = checked("module nominaltypes\nexport record Item value: integer end", "nominaltypes")
+    local dependency = checked("export record Item value: integer end", "nominaltypes")
     local semantic = {exports = dependency.parsed.moduleExports, type = dependency.type, path = dependency.path}
     local image = assert(interfaceimage.encode({nominaltypes = semantic}, {projectPaths = {dependency.path}}))
     local projected = assert(interfaceimage.decode(image, {nominals = {}})).nominaltypes
@@ -1815,15 +1814,11 @@ return matches
 end
 
 function M.importedMethodSignaturesResolveToTheirCheckedBodies()
-    local dependency = checked(
-        [[
-module methodsource
+    local dependency = checked([[
 export record Box
     function value(self): integer return 42 end
 end
-]],
-        "methodsource"
-    )
+]], "methodsource")
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     env.loaded.methodsource = {type = dependency.type, exports = dependency.parsed.moduleExports}
     local consumer = checked(
@@ -1870,7 +1865,6 @@ end
 local function builtinProjectionFixture(source, withOs, withSharedBase, internalAccess)
     local dependency = checked(
         [[
-module nupp.runtime.standardio
 export interface Reader end
 export interface Writer end
 export const Reader = {of = function(value: string): integer return #value end}
@@ -1882,36 +1876,24 @@ export const value: table = {Reader = Reader}
     local declared = env.ensureProjectIndex(env).declaredModules
     declared[dependency.name] = true
     env.loaded[dependency.name] = {type = dependency.type, exports = dependency.parsed.moduleExports}
-    local base = checked('module nupp.runtime.luaio\nexport const functions = {io = {}}', 'nupp.runtime.luaio')
+    local base = checked('export const functions = {io = {}}', 'nupp.runtime.luaio')
     local inputs = {base, dependency}
     if withOs then
         local standardos = checked(
-            'module nupp.runtime.standardos\nexport const stat = function(path: string): string return "file" end\nexport const value: table = {stat = stat}',
+            'export const stat: function(string): string = function(path: string): string return "file" end\nexport const value: table = {stat = stat}',
             'nupp.runtime.standardos'
         )
         declared[standardos.name] = true
         env.loaded[standardos.name] = {type = standardos.type, exports = standardos.parsed.moduleExports}
-        inputs[
-            #inputs + 1
-        ] = checked('module nupp.runtime.luaos\nexport const functions = {os = {}}', 'nupp.runtime.luaos')
+        inputs[#inputs + 1] = checked('export const functions = {os = {}}', 'nupp.runtime.luaos')
         inputs[#inputs + 1] = standardos
     end
     if withSharedBase then
-        inputs[
-            #inputs + 1
-        ] = checked('module nupp.runtime.libraryvalues\nexport const functions = {}', 'nupp.runtime.libraryvalues')
+        inputs[#inputs + 1] = checked('export const functions = {}', 'nupp.runtime.libraryvalues')
         for _, name in ipairs({"math", "table"}) do
             local member = name == "math" and "Random" or "Array"
             local extension = checked(
-                'module nupp.runtime.standard'
-                .. name
-                .. '\nexport const '
-                .. member
-                .. ' = {}\nexport const value: table = {'
-                .. member
-                .. ' = '
-                .. member
-                .. '}',
+                'export const ' .. member .. ' = {}\nexport const value: table = {' .. member .. ' = ' .. member .. '}',
                 'nupp.runtime.standard' .. name
             )
             declared[extension.name] = true
@@ -2002,11 +1984,8 @@ end
 
 function M.checkedBuiltinAliasesRetainTheirSourceAndMappedTarget()
     local name = "nupp.runtime.luacoroutine"
-    local extension = checked("module " .. name .. "\nexport const value: table = {}", name)
-    local base = checked(
-        "module nupp.runtime.libraryvalues\nexport const functions = {coroutine = {}}",
-        "nupp.runtime.libraryvalues"
-    )
+    local extension = checked("export const value: table = {}", name)
+    local base = checked("export const functions = {coroutine = {}}", "nupp.runtime.libraryvalues")
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local original = "nupp.runtime.standardcoroutine"
     env.ensureProjectIndex(env).declaredModules[original] = true
@@ -2211,8 +2190,8 @@ function M.legacyBuiltinValuesAndCoreCallsKeepTheirOriginalRoutes()
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     env.bootstrapping = true
     local consumer = checked("return io, os", "legacybuiltinconsumer", env)
-    local ioModule = checked("module nupp.runtime.luaio\nexport const functions = {io = {}}", "nupp.runtime.luaio")
-    local osModule = checked("module nupp.runtime.luaos\nexport const functions = {os = {}}", "nupp.runtime.luaos")
+    local ioModule = checked("export const functions = {io = {}}", "nupp.runtime.luaio")
+    local osModule = checked("export const functions = {os = {}}", "nupp.runtime.luaos")
     local p = program.describe({ioModule, osModule, consumer}, consumer.name)
     test.eq(#p.requires, 2)
     test.eq(p.requires[1].library, "io")
@@ -2230,7 +2209,6 @@ function M.foreignDefaultsIssueOneAnchoredRequirePerCheckedMember()
     local T = require("nupp.compiler.types")
     local dependency = checked(
         [[
-module defaultsource
 export interface Defaults
     function first(self): integer return 1 end
     function second(self): integer return 2 end
@@ -2322,10 +2300,7 @@ return Child()
 end
 
 local function stringmetagraph(source)
-    local base = checked(
-        "module nupp.runtime.libraryvalues\nexport const functions: {[string]: any} = {}",
-        graph.libraryModule("string")
-    )
+    local base = checked("export const functions: {[string]: any} = {}", graph.libraryModule("string"))
     local entry = checked(source, "nupp.core.stringmetainit")
     local p = program.describe({base, entry}, entry.name)
     local owner = p.owners[p.modules[2].chunk + 1]
@@ -2480,7 +2455,7 @@ end
 
 function M.checkedBuiltinRequireDoesNotAuthorizeShadowedAliasedOrUnprojectedLoaders()
     for _, source in ipairs({
-        'local require = function(name: string): table return {} end\nreturn require("io")',
+        'local require: function(string): table = function(name: string): table return {} end\nreturn require("io")',
         'local loader = require\nreturn loader("io")',
         'return _G.require("io")',
     }) do
@@ -2500,7 +2475,9 @@ function M.checkedBuiltinRequireDoesNotAuthorizeShadowedAliasedOrUnprojectedLoad
 
         walk(input.parsed.root)
     end
-    local input = checked('local require = function(name: string): table return {} end\nreturn require("io")')
+    local input = checked(
+        'local require: function(string): table = function(name: string): table return {} end\nreturn require("io")'
+    )
     local call = input.parsed.root.blocks[1].stats[2].exprs[1]
     call.standardRoot, call.namespacePath = 'io', 'io'
     call.runtimeLoader, call.requiredModule = 'require', 'io'

@@ -5,7 +5,6 @@ Only a package that tests/groups.nupp gives an input contract is eligible, and
 only when every suite of it is selected. Whatever cannot be read costs a fresh run
 rather than failing one.
 ]]
-module nupp.tools.test.cache
 
 const cacheinputs = require("nupp.tools.test.cacheinputs")
 const files = require("io.internal.files")

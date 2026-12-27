@@ -247,9 +247,11 @@ end
 function M.jumpsLandOnInstructionsOfTheFunction(): nil
     -- JLT.I64 takes two words, so a jump to its second lands inside it.
     local branching = {{"ENTER", 1, 1, 0, 0, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
-    local safe = function(made: any): nil
+
+    local function safe(made: any): nil
         made.layout.safepoints = {{position = 6, live = {}}}
     end
+
     test.eq(refusal(fn(branching, nil, safe)), "")
     refused(
         fn({{"ENTER", 1, 1, 0, 0, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -3}}, nil, safe),
@@ -262,9 +264,10 @@ end
 
 -- A jump back is where a budget is charged, which a test of a value does not do.
 function M.aTestOfAValueJumpsForward(): nil
-    local bare = function(made: any): nil
+    local function bare(made: any): nil
         made.layout.safepoints = {}
     end
+
     for _, name in ipairs({"JT.V", "JF.V"}) do
         test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, {name, 0, 0}, {"JMP", -1}}, nil, bare)), "", name)
         refused(fn({{"ENTER", 1, 1, 0, 0, 0}, {name, 0, -1}, {"JMP", -1}}, nil, bare), 4, name .. " jumps back")
@@ -272,9 +275,10 @@ function M.aTestOfAValueJumpsForward(): nil
 end
 
 function M.aPlainValueIsNilFalseOrTrue(): nil
-    local bare = function(made: any): nil
+    local function bare(made: any): nil
         made.layout.safepoints = {}
     end
+
     for choice = 0, 2 do
         test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, {"KV", 0, choice}, {"JMP", -1}}, nil, bare)), "")
     end
@@ -345,9 +349,10 @@ function M.allocationsAndSuspensionsHaveSafepoints(): nil
         6,
         "names slot 1, which is not traced"
     )
+
     -- The first box is read after the second is made, so the second's
     -- safepoint must hold it; the box each defines is not yet live.
-    local boxing = function(live: {integer}): any
+    local function boxing(live: {integer}): any
         return fn(
             {
                 {"ENTER", 1, 1, 0, 0, 0},
@@ -364,18 +369,21 @@ function M.allocationsAndSuspensionsHaveSafepoints(): nil
             end
         )
     end
+
     test.eq(refusal(boxing({0})), "")
     refused(boxing({}), 6, "the safepoint leaves out live value slot 0")
 end
 
 function M.onlyASuspendingFunctionSuspends(): nil
     local yielding = {{"ENTER", 1, 1, 0, 0, 0}, {"YIELD"}, {"BOX.I", 0, 0}, {"JMP", -3}}
-    local points = function(suspends: boolean): function(any): nil
+
+    local function points(suspends: boolean): function(any): nil
         return function(made: any): nil
             made.layout.suspends = suspends
             made.layout.safepoints = {{position = 4, live = {0}}, {position = 5, live = {}}}
         end
     end
+
     test.eq(refusal(fn(yielding, FIXTURES, points(true)), FIXTURES), "")
     refused(fn(yielding, FIXTURES, points(false)), 4, "YIELD suspends in a function that may not", FIXTURES)
     refused(
@@ -521,11 +529,13 @@ function M.callsMatchTheSignaturesTheyCall(): nil
         4,
         "calls function 1, which has no signature"
     )
+
     -- Ids past the image's functions are its imports, which CALLIMPORT calls
     -- and CALL does not.
-    local imported = function(image: any): nil
+    local function imported(image: any): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = false}}
     end
+
     test.eq(refusalIn(calling("CALLIMPORT", {kind = "function", value = 2}, imported)), "")
     refusedIn(calling("CALLIMPORT", {kind = "function", value = 3}, imported), 4, "calls function 3 of 2 and 1 imports")
     refusedIn(calling("CALL", {kind = "function", value = 2}, imported), 4, "calls function 2 of 2")
@@ -608,9 +618,10 @@ function M.callsKeepTheirArgumentsAndResultsInTheValueWindow(): nil
 end
 
 function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
-    local suspending = function(image: any): nil
+    local function suspending(image: any): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = true}}
     end
+
     local entry = {kind = "function", value = 2}
     refusedIn(
         calling("CALLIMPORT", entry, suspending),
@@ -636,9 +647,11 @@ end
 
 function M.storesKeepThePointerDirection(): nil
     local kinds = {"ref.gc", "ref.frame", "box", "ref.region"}
-    local storing = function(instruction: {any}): any
+
+    local function storing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
+
     test.eq(refusalIn(storing({"STOREF.V.GC", 0, 2, 0})), "")
     test.eq(refusalIn(storing({"STOREF.V.GC", 0, 0, 1})), "")
     test.eq(refusalIn(storing({"STOREF.V.FRAME", 1, 3, 0})), "")
@@ -646,9 +659,11 @@ function M.storesKeepThePointerDirection(): nil
     refusedIn(storing({"STOREF.V.GC", 0, 3, 0}), 4, "stores value slot 3, a ref.region slot, into a collected object")
     refusedIn(storing({"STOREF.V.GC", 1, 2, 0}), 4, "stores into value slot 1, a ref.frame slot, as a gc object")
     refusedIn(storing({"STOREF.V.FRAME", 0, 2, 0}), 4, "stores into value slot 0, a ref.gc slot, as a frame object")
-    local owning = function(instruction: {any}): any
+
+    local function owning(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, {"ref.gc", "ref.owned"})}}
     end
+
     refusedIn(owning({"STOREF.V.GC", 0, 1, 0}), 4, "stores value slot 1, a ref.owned slot, into a collected object")
 end
 
@@ -656,9 +671,11 @@ end
 -- function's caller learns which.
 function M.aResultLeavesOnlyByBeingReturned(): nil
     local kinds = {"ref.result", "ref.gc", "ref.frame", "ref.region", "box"}
-    local doing = function(instruction: {any}): any
+
+    local function doing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
+
     for _, fine in ipairs({
         {"STOREF.V.GC", 0, 1, 0},
         {"STOREF.V.GC", 0, 4, 0},
@@ -679,9 +696,11 @@ end
 -- What a caller lent is somewhere in its storage, and is still the caller's.
 function M.aLentObjectIsKeptNowhere(): nil
     local kinds = {"ref.param", "ref.gc", "ref.frame", "ref.result", "box"}
-    local doing = function(instruction: {any}): any
+
+    local function doing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
+
     for _, fine in ipairs({{"STOREF.V.GC", 0, 1, 0}, {"STOREF.V.GC", 0, 4, 0}, {"MOV.V", 0, 0}} as {any}) do
         test.eq(refusalIn(doing(fine)), "", fine[1])
     end
@@ -696,9 +715,11 @@ end
 
 function M.copiesKeepAReferenceInItsClass(): nil
     local kinds = {"ref.gc", "ref.frame", "ref.frame", "box", "ref.owned"}
-    local copying = function(instruction: {any}): any
+
+    local function copying(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
+
     test.eq(refusalIn(copying({"MOV.V", 2, 1})), "")
     test.eq(refusalIn(copying({"MOV.V", 3, 0})), "")
     refusedIn(copying({"MOV.V", 0, 1}), 4, "copies value slot 1, a ref.frame slot, into value slot 0, a ref.gc slot")
@@ -707,9 +728,11 @@ end
 
 function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
     local kinds = {"ref.gc", "ref.frame", "box", "ref.region", "raw"}
-    local storing = function(instruction: {any}): any
+
+    local function storing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 0}, instruction, {"JMP", "@4"}}, kinds)}}
     end
+
     test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 1, 0, 3})), "")
     test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 0, 0, 2})), "")
     refusedIn(
@@ -736,7 +759,8 @@ end
 
 function M.allocationsDefineASlotOfTheirClass(): nil
     local kinds = {"ref.frame", "ref.region", "ref.owned", "ref.gc", "ref.result"}
-    local allocating = function(instruction: {any}): any
+
+    local function allocating(instruction: {any}): any
         return {
             functions = {
                 framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds, function(made: any): nil
@@ -746,6 +770,7 @@ function M.allocationsDefineASlotOfTheirClass(): nil
             }
         }
     end
+
     test.eq(refusalIn(allocating({"NEW.FRAME", 0, 0, 1, 0})), "")
     test.eq(refusalIn(allocating({"NEW.REGION", 1, 0, 1, 0})), "")
     test.eq(refusalIn(allocating({"NEW.OWNED", 2, 1, 0})), "")
@@ -760,11 +785,129 @@ function M.allocationsDefineASlotOfTheirClass(): nil
     refusedIn(allocating({"NEW.OWNED", 1, 1, 0}), 4, "places an owned object in value slot 1, a ref.region slot")
 end
 
+-- An image whose one function runs `instructions` after `ENTER` over value slots
+-- `kinds`, with a safepoint at each instruction `points` names.
+local function holding(instructions: {any}, kinds: {string}, points: {integer}?): any
+    local code: {any} = {{"ENTER", 0, 0, 0, 0, 0}}
+    for _, instruction in ipairs(instructions) do
+        code[#code + 1] = instruction
+    end
+    code[#code + 1] = {"JMP", "@" .. #code + 1}
+
+    return {
+        functions = {
+            framed(code, kinds, function(made: any): nil
+                made.pool = {{kind = "type", name = "sample"}}
+                for _, point in ipairs(points or {}) do
+                    made.layout.safepoints[#made.layout.safepoints + 1] = {position = point, live = {}}
+                end
+            end)
+        }
+    }
+end
+
+-- An object goes in the region a slot names, by its handle or by an object in it.
+function M.anAllocationNamesTheRegionItGoesIn(): nil
+    local kinds = {"ref.owned", "ref.held", "ref.held", "ref.gc", "ref.region", "box"}
+    test.eq(refusalIn(holding({{"NEW.HELD", 1, 0, 1, 0, 2}, {"NEW.HELD", 2, 1, 1, 0, 0}}, kinds)), "")
+    refusedIn(holding({{"NEW.HELD", 3, 0, 1, 0, 0}}, kinds), 4, "places a held object in value slot 3, a ref.gc slot")
+    refusedIn(holding({{"NEW.HELD", 1, 3, 1, 0, 0}}, kinds), 4, "names a region by value slot 3, a ref.gc slot")
+    refusedIn(holding({{"NEW.HELD", 1, 4, 1, 0, 0}}, kinds), 4, "names a region by value slot 4, a ref.region slot")
+    refusedIn(
+        holding({{"NEW.REGION", 1, 0, 1, 0}}, kinds),
+        4,
+        "places a region object in value slot 1, a ref.held slot"
+    )
+end
+
+-- What an object in a region the program holds may hold, and what may hold it.
+function M.aHeldObjectKeepsThePointerDirection(): nil
+    local kinds = {"ref.held", "ref.gc", "ref.frame", "ref.region", "ref.owned", "ref.result", "ref.param", "box"}
+    for _, value in ipairs({0, 1, 4, 7} as {integer}) do
+        test.eq(refusalIn(holding({{"STOREF.V.REGION", 0, value, 0}}, kinds)), "", kinds[value + 1])
+    end
+    for _, value in ipairs({2, 3, 5, 6} as {integer}) do
+        refusedIn(
+            holding({{"STOREF.V.REGION", 0, value, 0}}, kinds),
+            4,
+            ("stores value slot %d, a %s slot, into a held object"):format(value, kinds[value + 1])
+        )
+    end
+    refusedIn(
+        holding({{"STOREF.V.GC", 1, 0, 0}}, kinds),
+        4,
+        "stores value slot 0, a ref.held slot, into a collected object"
+    )
+    refusedIn(
+        holding({{"STOREF.V.GC", 5, 0, 0}}, kinds),
+        4,
+        "stores value slot 0, a ref.held slot, into a result object"
+    )
+    refusedIn(holding({{"MOV.V", 1, 0}}, kinds), 4, "copies value slot 0, a ref.held slot, into value slot 1")
+    refusedIn(holding({{"RET.V", 0}}, kinds), 4, "returns value slot 0, a ref.held slot, whose region")
+end
+
+-- One region points into another only by the handle of one it owns.
+function M.aStoreStaysInOneRegion(): nil
+    -- Two handles, and objects made with them.
+    local kinds = {"ref.owned", "ref.owned", "ref.held", "ref.held", "ref.held", "box"}
+    const APART = "which may be in another region"
+    local first = {"NEW.HELD", 2, 0, 1, 0, 0}
+    test.eq(refusalIn(holding({first, {"NEW.HELD", 3, 0, 1, 0, 0}, {"STOREF.V.REGION", 2, 3, 0}}, kinds)), "")
+    test.eq(refusalIn(holding({first, {"NEW.HELD", 3, 2, 1, 0, 0}, {"STOREF.V.REGION", 3, 2, 0}}, kinds)), "")
+    test.eq(refusalIn(holding({first, {"STOREF.V.REGION", 2, 1, 0}}, kinds)), "")
+    refusedIn(holding({first, {"NEW.HELD", 3, 1, 1, 0, 0}, {"STOREF.V.REGION", 2, 3, 0}}, kinds), 12, APART)
+    -- What was read from an object is in its region, and what a caller passed is in
+    -- none known.
+    test.eq(refusalIn(holding({{"LOADF.V", 3, 2, 0}, {"MOV.V", 4, 3}, {"STOREF.V.REGION", 2, 4, 0}}, kinds)), "")
+    refusedIn(holding({{"STOREF.V.REGION", 2, 3, 0}}, kinds), 4, APART)
+    -- A handle read from an object names a region of its own.
+    refusedIn(
+        holding({{"LOADF.V", 1, 2, 0}, {"NEW.HELD", 3, 1, 1, 0, 0}, {"STOREF.V.REGION", 2, 3, 0}}, kinds),
+        9,
+        APART
+    )
+
+    -- Two paths bring slot 3 an object of one region or of either.
+    local function joining(second: integer): any
+        return holding(
+            {
+                first,
+                {"NEW.HELD", 3, 0, 1, 0, 0},
+                {"JT.V", 5, "@6"},
+                {"NEW.HELD", 3, second, 1, 0, 0},
+                {"STOREF.V.REGION", 2, 3, 0}
+            },
+            kinds
+        )
+    end
+
+    test.eq(refusalIn(joining(0)), "")
+    local problem = refusalIn(joining(1))
+    test(problem:find(APART, 1, true) ~= nil, problem)
+    -- A loop that gets hold of a region each time round keeps an object of the last.
+    local looping = holding(
+        {
+            {"LOADF.V", 1, 2, 0},
+            {"NEW.HELD", 3, 1, 1, 0, 0},
+            {"JF.V", 5, "@6"},
+            {"STOREF.V.REGION", 3, 4, 0},
+            {"MOV.V", 4, 3},
+            {"JMP", "@2"}
+        },
+        kinds
+    )
+    problem = refusalIn(looping)
+    test(problem:find(APART, 1, true) ~= nil, problem)
+end
+
 function M.rawStoresNameTheirClassToo(): nil
     local kinds = {"ref.gc", "ref.owned", "ref.region", "raw"}
-    local storing = function(instruction: {any}): any
+
+    local function storing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 7}, instruction, {"JMP", "@4"}}, kinds)}}
     end
+
     test.eq(refusalIn(storing({"STOREF.I64.GC", 0, 0, 1})), "")
     test.eq(refusalIn(storing({"STOREF.I64.OWNED", 1, 0, 0})), "")
     test.eq(refusalIn(storing({"STOREF.I64.REGION", 2, 0, 0})), "")

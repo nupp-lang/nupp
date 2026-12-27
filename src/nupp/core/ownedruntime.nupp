@@ -1,0 +1,322 @@
+--[[
+The native core's runtime as Nupp's own backends build it: every function the
+interpreter reaches, selected for one platform and written as assembler text,
+with the constants and layouts the bridge's C reads it by.
+]]
+
+const {type RuntimeCode} = require("nupp.compiler.backend.backend")
+const context = require("nupp.runtime.core.context")
+const guestbuild = require("nupp.core.guestbuild")
+const guestlayout = require("nupp.core.guestlayout")
+const nativeos = require("nupp.compiler.vm.nativeos")
+const runner = require("nupp.core.unitrunner")
+const service = require("nupp.compiler.vm.nativeservice")
+const sharedcache = require("nupp.core.sharedcache")
+const stepHandlers = require("nupp.compiler.pe.handlers")
+const targetlayout = require("nupp.compiler.targetlayout")
+
+--- The platforms the runtime is built for.
+export const TARGETS: {
+    string
+} = {
+    "aarch64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc"
+}
+
+-- How the assembler of each kind of platform spells what is not an instruction:
+-- what C puts before a name, the section of constants that hold addresses, and
+-- what ends the file.
+local type Spelling = {
+    prefix: string,
+    addresses: string,
+    footer: string
+}
+
+const MACHO: Spelling = {prefix = "_", addresses = ".section __DATA_CONST,__const\n", footer = ""}
+const ELF: Spelling = {
+    prefix = "",
+    addresses = ".section .data.rel.ro,\"aw\",@progbits\n",
+    footer = ".section .note.GNU-stack,\"\",@progbits\n"
+}
+const COFF: Spelling = {prefix = "", addresses = ".section .rdata,\"dr\"\n", footer = ""}
+
+const SYMBOL_PREFIX = "nupp_owned_"
+const DISPATCH_SYMBOL = "nupp_owned_dispatch"
+const CORE_MODULES = "nupp.runtime.core."
+const STITCHING_MODULE = CORE_MODULES .. "stitching"
+
+-- What the bridge's C reads of the context, by its name there.
+const CONTEXT_FIELDS: {
+    string
+} = {
+    "SIZE",
+    "DISPATCH_TABLE",
+    "CANCELLED",
+    "STATUS",
+    "ERROR_PC",
+    "REMAINING",
+    "UNLIMITED",
+    "SERVICE_SCOPE",
+    "ROOT_SERIAL",
+    "CODE_START",
+    "STATE",
+    "ROOT_CONTROL"
+}
+
+-- The answers and sites the handlers that enter stitched code tell apart.
+const STITCHING_CONSTANTS: {
+    string
+} = {"INTERPRET", "STARTED", "FAILED", "FIRST_INSTRUCTION", "JUMP", "ANY", "CALL", "INTERPRETER"}
+
+-- What the bridge's C reads of each record: a module, a type of it and fields
+-- that are words.
+const RECORDS: {
+    {string}
+} = {
+    {"frames", "Frame", "code", "values", "integers", "floats"},
+    {"frames", "State", "active"},
+    {"frames", "RootControl", "value"},
+    {"guestcatalog", "Descriptor", "version", "records", "ownerCount", "moduleCount", "frameDepth", "instanceBound"},
+    {"guestcatalog", "Function", "valueCount"},
+    {
+        "guestentry",
+        "Binding",
+        "data",
+        "dataBytes",
+        "code",
+        "codeBytes",
+        "context",
+        "contextBytes",
+        "world",
+        "worldBytes",
+        "storage",
+        "storageBytes",
+        "pool",
+        "poolBytes",
+        "helper",
+        "helperBytes"
+    },
+    {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites"},
+    {"servicescope", "ServiceScope", "error"},
+    {"instances", "World"}
+}
+
+--- The runtime's functions, selected for one platform.
+export type Selected = {
+    names: {string},
+    functions: {any},
+    artifact: any
+}
+
+local function spellingOf(target: string): Spelling
+    if target:find("darwin", 1, true) then
+        return MACHO
+    end
+
+    return target:find("windows", 1, true) and COFF or ELF
+end
+
+local function supported(target: string): nil
+    for _, name in ipairs(TARGETS) do
+        if name == target then
+            return
+        end
+    end
+    error("no owned runtime for " .. target, 0)
+end
+
+-- The value of the number constant `name` of a module's source.
+local function constantIn(source: string, name: string): string
+    return (
+        assert(source:match("\nconst " .. name .. ": uint64 = (%d+ULL)\n"), "runtime constant is missing: " .. name)
+    )
+end
+
+-- What the C around the runtime reads it by.
+local function layoutHeader(session: any, target: string, spillBytes: integer): string
+    local lines = {
+        "/* The owned runtime's layouts and constants, from its checked source. */",
+        "#define NUPP_RUNTIME_OWNED_SPILL_BYTES " .. spillBytes,
+        "#define RUNTIME_IMPORT_COUNT " .. nativeos.importCount()
+    }
+    for _, name in ipairs(CONTEXT_FIELDS) do
+        lines[#lines + 1] = ("#define CONTEXT_%s 0x%x"):format(name, assert((context as any)[name]))
+    end
+    local stitching = session.checkedSource(STITCHING_MODULE)
+    for _, name in ipairs(STITCHING_CONSTANTS) do
+        lines[#lines + 1] = "#define STITCHING_" .. name .. " " .. constantIn(stitching, name)
+    end
+    for _, request in ipairs(RECORDS) do
+        local name = request[1] .. "_" .. request[2]
+        local scope = session.module(CORE_MODULES .. request[1])
+        local layout = assert(targetlayout.of(assert(scope.checkedExports.types[request[2]], name), target))
+        lines[#lines + 1] = "#define SIZE_" .. name .. " " .. layout.size
+        local words: {[string]: boolean} = {}
+        for _, field in ipairs(layout.fields) do
+            words[field.name] = field.size == 8 and field.bitWidth == nil
+        end
+        for index = 3, #request do
+            local field = request[index]
+            assert(words[field], "the runtime's entry requires a word: " .. name .. "." .. field)
+            lines[#lines + 1] = "#define FIELD_" .. name .. "_" .. field .. " " .. assert(layout.offsets[field])
+        end
+    end
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+-- The checked runtime and its functions for `target`, through the shared cache,
+-- with the typed handlers' opcodes by name.
+local function build(root: string, target: string): (any, any, {string}, {[string]: integer})
+    supported(target)
+    local fixtures, roots, handlers = guestbuild.runtimeUnits(root, false)
+    local place = runner.placeOf(target)
+    place.inlines = true
+    local built = service.buildUnits(fixtures, roots, handlers, place.checked)
+    local dispatched = guestbuild.dispatchedHandlers()
+    local typed = stepHandlers.typedDispatch({catalog = built.catalog, session = built.session})
+    local typedNames: {string} = {}
+    for name in pairs(typed) do
+        typedNames[#typedNames + 1] = name
+    end
+    table.sort(typedNames)
+    for _, name in ipairs(typedNames) do
+        dispatched[#dispatched + 1] = name
+    end
+    local chosen = runner.select(
+        built,
+        "normal",
+        sharedcache.directory("kernels"),
+        handlers,
+        function(_: string): nil
+        end,
+        built.session.module(CORE_MODULES .. "context"),
+        dispatched,
+        nil,
+        place
+    )
+
+    return built, chosen, dispatched, typed
+end
+
+local function sortedNames(codes: {[string]: any}): {string}
+    local names: {string} = {}
+    for name in pairs(codes) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+--- Selects the runtime of the checkout at `root`, for a caller that links it.
+export function select(root: string, target: string): Selected
+    local built, chosen = build(root, target)
+    local names = sortedNames(chosen.codes)
+    local functions: {any} = {}
+    for index, name in ipairs(names) do
+        functions[index] = chosen.codes[name]
+    end
+
+    return {names = names, functions = functions, artifact = guestbuild.catalogInputs(built)}
+end
+
+-- Each function's symbol, and which the bridge's C may call: a handler of the
+-- dispatch table, and what its module exports.
+local function symbolsOf(
+    names: {string},
+    built: any,
+    dispatched: {string},
+    prefix: string
+): ({[string]: string}, {[string]: boolean})
+    local exported: {[string]: boolean} = {}
+    for _, handler in ipairs(dispatched) do
+        exported[stepHandlers.qualified(handler)] = true
+    end
+    for _, owner in ipairs(service.owners(built.catalog)) do
+        if owner.scope.exports[owner.name] ~= nil then
+            exported[owner.scope.name .. "." .. owner.name] = true
+        end
+    end
+    local symbols: {[string]: string} = {}
+    local used: {[string]: string} = {}
+    for _, name in ipairs(names) do
+        local short = exported[name] and assert(name:match("([^.]+%.[^.]+)$"))
+            or "unit_" .. name:gsub("^nupp%.runtime%.", "")
+        local symbol = prefix .. SYMBOL_PREFIX .. short:gsub("%.", "_")
+        assert(used[symbol] == nil, "duplicate runtime symbol: " .. symbol)
+        used[symbol] = name
+        symbols[name] = symbol
+    end
+
+    return symbols, exported
+end
+
+-- How many words each function its module exports takes, for the C that calls
+-- it: its parameters, and then the service scope when it can fail.
+local function parameterCounts(built: any): string
+    local lines: {string} = {}
+    for _, owner in ipairs(service.owners(built.catalog)) do
+        if owner.scope.exports[owner.name] ~= nil then
+            local options = service.options(built.catalog, owner)
+            local count: integer = #owner.body.params
+            if service.needsCleanup(service.signature(owner, options)) then
+                count = count + 1
+            end
+            local short = assert(owner.scope.name:match("([^.]+)$")) .. "_" .. owner.name
+            lines[#lines + 1] = "#define PARAMETERS_" .. short .. " " .. count
+        end
+    end
+    table.sort(lines)
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+--- Writes the runtime of the checkout at `root` as assembler text for `target`.
+--- Answers how many functions it holds and the header its C callers read.
+---
+--- @param publishFacts takes what a catalog build reads of the runtime
+export function emit(
+    root: string,
+    target: string,
+    write: function(text: string): nil,
+    publishFacts: (function(facts: any): nil)?
+): (integer, string)
+    local built, chosen, dispatched, typed = build(root, target)
+    local handlerNames: {[string]: boolean} = {}
+    for _, name in ipairs(dispatched) do
+        handlerNames[name] = typed[name] == nil
+    end
+    local dispatch = guestlayout.dispatchNames(handlerNames, typed)
+    if publishFacts ~= nil then
+        local facts = guestbuild.catalogRuntimeFacts(built)
+        facts.dispatch = dispatch
+        publishFacts(facts)
+    end
+
+    local place = runner.placeOf(target)
+    local spelling = spellingOf(target)
+    local names = sortedNames(chosen.codes)
+    local symbols, exported = symbolsOf(names, built, dispatched, spelling.prefix)
+    local code: RuntimeCode = {
+        functions = chosen.codes,
+        symbols = symbols,
+        exported = exported,
+        c = function(name: string): string
+            return spelling.prefix .. name
+        end
+    }
+    local spillBytes = place.backend.runtime.assembly(code, place.options, write)
+
+    local dispatchSymbol = spelling.prefix .. DISPATCH_SYMBOL
+    write(spelling.addresses .. ".p2align 3\n.globl " .. dispatchSymbol .. "\n" .. dispatchSymbol .. ":\n")
+    for _, name in ipairs(dispatch) do
+        write("  .quad " .. assert(symbols[stepHandlers.qualified(name)]) .. "\n")
+    end
+    write(spelling.footer)
+
+    return #names, layoutHeader(built.session, target, spillBytes) .. parameterCounts(built)
+end

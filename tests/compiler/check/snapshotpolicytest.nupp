@@ -10,8 +10,6 @@ local tempproject: any = loader("tests.helpers.tempproject")
 local scratchdir: any = loader("tests.helpers.scratchdir")
 
 local WORLD = [[
-module game.world
-
 export record Handle
     id: integer
 end
@@ -23,8 +21,6 @@ end
 ]]
 
 local RESTORE = [[
-module game.restore
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -192,8 +188,6 @@ end
 
 function M.findsThePolicyAnotherModuleOfThePackageDeclares(): nil
     local scene = [[
-module game.scene
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -230,8 +224,6 @@ end
 
 function M.refusesASecondPolicyForOneType(): ...any
     local again = [[
-module game.again
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -274,8 +266,6 @@ end
 
 function M.refusesAPolicyOutsideTheTypesPackage(): ...any
     local foreign = [[
-module mods.fix
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -298,8 +288,6 @@ end
 
 function M.refusesAPolicyThatIsNotAnExportedConstant(): nil
     local inner = [[
-module game.inner
-
 local snapshot = require("nupp.snapshot")
 
 export record Thing
@@ -327,8 +315,6 @@ end
 
 function M.refusesDescriptorsThatReachEachOther(): nil
     local cycle = [[
-module game.cycle
-
 local snapshot = require("nupp.snapshot")
 
 export record Left
@@ -374,8 +360,6 @@ end
 function M.resolvesAStandardTypesPolicyInsideTheStandardLibrary(): ...any
     local env = envMod.new(".", {config = {include = {"."}}})
     local source = [[
-module math.randomrestore
-
 local snapshot = require("nupp.snapshot")
 
 export const random = snapshot.policy<math.Random, integer>({
@@ -400,8 +384,6 @@ export const random = snapshot.policy<math.Random, integer>({
 end
 
 local GAME = [[
-module game.net
-
 local snapshot = require("nupp.snapshot")
 
 export record Socket
@@ -475,8 +457,6 @@ end
 -- base-passes: it holds the capture check to no false refusals of what needs no policy.
 function M.capturesPlainRecordsClosuresCoroutinesAndKnownLayoutsWithNoCode(): nil
     local plain = [[
-module game.net
-
 local snapshot = require("nupp.snapshot")
 
 local struct Vec2
@@ -501,8 +481,6 @@ end
 
 function M.aStructPointerIsCapturedWhenItsTypeSaysWhatItPointsAt(): nil
     local source = [[
-module game.net
-
 local snapshot = require("nupp.snapshot")
 
 cdef struct Opaque
@@ -531,8 +509,6 @@ end
 
 function M.reportsAFieldOverrideInASavePolicy(): nil
     local override = [[
-module game.net
-
 local snapshot = require("nupp.snapshot")
 
 export record Cache
@@ -555,8 +531,6 @@ end
 local function prepareWith(body: any, helpers: any): ...any
     return (
         [[
-module game.log
-
 local snapshot = require("nupp.snapshot")
 
 export record Log
@@ -749,8 +723,6 @@ function M.aReopenHelperInAnotherModuleIsAdmittedOnlyWhenItReopens(): nil
                     "game/reopen.nupp"
                 ] = (
                     [[
-module game.reopen
-
 local function open(path: string): any
     return assert(io.open(path, "%s"))
 end
@@ -872,9 +844,7 @@ local helpers = require("game.helpers")
     project(
         {
             ["game/log.nupp"] = source,
-            [
-                "game/helpers.nupp"
-            ] = "module game.helpers\n\nexport function rebuild(state: any, _: any): any\n    return state\nend\n",
+            ["game/helpers.nupp"] = "export function rebuild(state: any, _: any): any\n    return state\nend\n",
         },
         function(dir: any): any
             local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
@@ -899,8 +869,6 @@ end
 -- its package would depend on every module declaring one.
 function M.checksOnlyThePolicyModulesThatNameTheType(): nil
     local door = [[
-module game.door
-
 local snapshot = require("nupp.snapshot")
 
 export record Door

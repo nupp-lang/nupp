@@ -1,5 +1,4 @@
 -- The owned backend's textual IR reader (nupp.compiler.backend.reader).
-module nupp.compiler.s0.s0readertest
 
 local reader = require("nupp.compiler.backend.reader")
 local ir = require("nupp.compiler.backend.ir")
@@ -110,6 +109,21 @@ block2(v11: v128):
         assert(vectors.aux[at] == ir.SHAPE_I64X2)
     end
     assert(ir.isVector(ir.V128) and ir.floatBank(ir.V128) and not ir.isFloat(ir.V128))
+    local stored = reader.read(
+        [[
+function %stored(i64, f64) -> i64 tail {
+block0(v0: i64, v1: f64):
+    v2 = vpair.f64x2 v1, v1
+    v3 = vload.f64x2 v0
+    v4 = vbin.f64x2 div v2, v3
+    vstore.f64x2 v4, v0+16
+    return v0
+}
+]]
+    )[1]
+    assert(stored.op[1] == ir.OP_VPAIR and stored.nargs[1] == 2 and stored.kind[1] == ir.V128)
+    assert(stored.op[3] == ir.OP_VBIN and stored.imm[3] == ir.VECTOR_DIV and stored.aux[3] == ir.SHAPE_F64X2)
+    assert(stored.op[4] == ir.OP_VSTORE and stored.result[4] == 0 and stored.imm[4] == 16)
     -- A vector reaches only the vector operations, and a lane shape, a
     -- literal or an operator the backend has no form for is refused.
     local refused = {
@@ -118,6 +132,9 @@ block2(v11: v128):
         "v2 = vsplat.i64x2 0\n    v3 = vreduce.i64x2 mul v2\n    return v3",
         "v2 = vsplat.i64x2 0\n    v3 = iadd v2, v2\n    return v0",
         "v2 = vsplat.i64x2 0\n    store v2, v0\n    return v0",
+        "v2 = vpair.f64x2 v0, v1\n    return v0",
+        "v2 = vsplat.i64x2 0\n    v3 = vbin.i64x2 mul v2, v2\n    return v0",
+        "vstore.i64x2 v0, v1\n    return v0",
         "v2 = vsplat.i64x2 0\n    v3 = vbin.i64x2 add v2, v0\n    return v0"
     }
     for _, lines in ipairs(refused) do

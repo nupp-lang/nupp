@@ -2,7 +2,6 @@
 What a queue worker does: takes pieces until there is none left, and runs each in
 this process or, for an isolated suite, in a fresh one.
 ]]
-module nupp.tools.test.queuework
 
 const console = require("nupp.tools.test.console")
 const lanestate = require("nupp.tools.test.lanestate")

@@ -1,5 +1,3 @@
-module nupp.serde.internal.accessors
-
 const assert2 = require("assert")
 
 const reflect = require("types.reflect")
@@ -328,7 +326,7 @@ export record Access<T is own.Copyable>
     @private @readonly owner: table
     @private @readonly target: Type<T>
     @private @readonly defaults: {[string]: unknown}
-    @private @readonly constructor: integer?
+    @private @readonly constructorIndex: integer?
     @private @readonly constructionProblem: string?
     @private @readonly accessible: {[integer]: boolean}
     @private @readonly nestedCache: {[integer]: Access<unknown>}
@@ -417,7 +415,7 @@ export record Access<T is own.Copyable>
                 error("missing construction parameter: " .. parameter.name, 2)
             end
             local value: any = state.values[parameter.index]
-            if not state.present[parameter.index] and self.constructor == nil then
+            if not state.present[parameter.index] and self.constructorIndex == nil then
                 value = copyDefault(self.defaults[parameter.name])
             end
             if not checkValue(self.info, parameter.typeindex, value, parameter.name, {}) then
@@ -427,8 +425,8 @@ export record Access<T is own.Copyable>
         end
         local target: any = self.target
         local value: any
-        if self.constructor ~= nil then
-            local construct = target["__nuppCtor" .. tostring(self.constructor)]
+        if self.constructorIndex ~= nil then
+            local construct = target["__nuppCtor" .. tostring(self.constructorIndex)]
             value = construct(table.unpack(arguments, 1, #self.parameters))
         else
             value = self.info.types[self.typeindex].kind == "struct" and target() or metatable.set({}, target)
@@ -534,7 +532,7 @@ create = function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, 
         owner = owner,
         target = target,
         defaults = defaults,
-        constructor = construction and construction.declared and construction.index or nil,
+        constructorIndex = construction and construction.declared and construction.index or nil,
         constructionProblem = problem,
         accessible = accessible,
         nestedCache = {}

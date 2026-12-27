@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.core.cryptocodec
 
 -- Opaque upstream contexts; Nupp owns their lifetime and every borrowed range.
 cdef struct OutputLength

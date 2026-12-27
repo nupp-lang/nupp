@@ -1,5 +1,3 @@
-module nupp.runtime.core.guesttime
-
 -- The clocks and calendar a program reaches through the file calls' LibCall
 -- (HOST_FILES), from TIME_FIRST to TIME_LAST (librarylayouts): timecalls.nupp's,
 -- each answering what its C library call did (hostclock). Broken-down

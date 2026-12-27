@@ -588,7 +588,7 @@ end
 -- The uncaught error's report names its chunk as the core does: a long
 -- path, shortened as Lua shortens one.
 OUTPUT.errorsuncaught = function(printed)
-    return printed:find("^before error\nprinted\t1\nnupp: [^\n]*catalogerrorsuncaught%.nupp:12: boom\n$") ~= nil
+    return printed:find("^before error\nprinted\t1\nnupp: [^\n]*catalogerrorsuncaught%.nupp:10: boom\n$") ~= nil
 end
 
 -- The finalizers' failures, warned of as Lua's luaE_warnerror words them,
@@ -596,14 +596,14 @@ end
 -- no function.
 OUTPUT.gcfinalizers = function(printed)
     return printed:find(
-        "^warn warn: error in __gc %([^\n]*catalog%-?gc%-?finalizers%.nupp:109: boom%)\n"
+        "^warn warn: error in __gc %([^\n]*catalog%-?gc%-?finalizers%.nupp:107: boom%)\n"
         .. "warn warn: error in __gc %(attempt to call a boolean value %(metamethod '__gc'%)%)\n$"
     ) ~= nil
 end
 
 -- The report comes first, then the finalizers, newest first.
 OUTPUT.gcraise = function(printed)
-    return printed:find("^raising\nnupp: [^\n]*catalog%-?gc%-?raise%.nupp:20: boom\nclosed\t2\nclosed\t1\n$") ~= nil
+    return printed:find("^raising\nnupp: [^\n]*catalog%-?gc%-?raise%.nupp:18: boom\nclosed\t2\nclosed\t1\n$") ~= nil
 end
 
 -- Whether `printed` is what case `name` prints.
@@ -900,7 +900,7 @@ local SOURCES = {
     loadsource = {
         "tests/core/catalog-load-source.lua",
         stress ~= "loadsource" and "tests/core/catalog-load-file.lua" or nil,
-        stress ~= "loadsource" and "tests/core/catalog-load-instance.nupp" or nil,
+        stress ~= "loadsource" and "tests/core/src/nupp/core/loadinstance.nupp" or nil,
         stress ~= "loadsource" and "src/nupp/gpu/limits.nupp" or nil
     },
     runnerchunks = {
@@ -908,11 +908,7 @@ local SOURCES = {
         "tests/core/runner-chunk-script.nupp",
         "src/nupp/gpu/limits.nupp"
     },
-    testrunner = {
-        "tests/groups.nupp",
-        "tests/corewarnlogtest.lua",
-        "tests/helpers/providerstate.nupp"
-    }
+    testrunner = {"tests/groups.nupp", "tests/corewarnlogtest.lua", "tests/helpers/providerstate.nupp"}
 }
 -- The program arguments a case is run with, after the bridge's own.
 -- The bench entry measures one case, writes its record as JSON on standard
@@ -1098,7 +1094,7 @@ local RAISES = {
     errorsuncaught = {
         {"tostring", reported("nupp: custom text")},
         {"nonstring", reported("nupp: %(error object is a table value%)")},
-        {"raising", reported("nupp: [^\n]*catalogerrorsuncaught%.nupp:42: inner")},
+        {"raising", reported("nupp: [^\n]*catalogerrorsuncaught%.nupp:40: inner")},
         {"named", reported("nupp: already named")},
         {"table", reported("nupp: table: 0x%x+")},
         {"nil", reported("nupp: nil")},
@@ -1639,7 +1635,7 @@ end
 -- calling the one before it and adding its own number, so the program has
 -- six hundred functions and the sum of 1 to 600 (180300) for its result.
 local function functionsmany()
-    local lines = {"module nupp.core.catalogfunctionsmany", "", "local total = 0"}
+    local lines = {"local total = 0"}
     for block = 0, 5 do
         lines[#lines + 1] = "do"
         for k = 1, 100 do
@@ -1673,12 +1669,10 @@ local MANY_DEPTH = 18
 local function modulesmany()
     local staged = ROOT .. "/build/core-guest-programs/source/nupp/core"
     os.execute("mkdir -p " .. quote(OUT .. "/generated") .. " " .. quote(staged))
-    local main = {"module nupp.core.catalogmodulesmany", "", "-- Every generated module, required as main starts."}
+    local main = {"-- Every generated module, required as main starts."}
     local names = guestbuild.modules("modulesmany")
     for index, name in ipairs(names) do
         local lines = {
-            "module nupp.core.catalog" .. name,
-            "",
             ("-- Generated module %d of %d, a chain of sixteen calls."):format(index, #names),
             "-- Each passes its argument on: a call of known answer is no call at all.",
             "local function f1(answer: boolean): boolean",
@@ -1690,7 +1684,7 @@ local function modulesmany()
                 #lines + 1
             ] = ("local function f%d(answer: boolean): boolean\n    return f%d(answer)\nend"):format(k, k - 1)
         end
-        lines[#lines + 1] = "export = f16(true)"
+        lines[#lines + 1] = "return f16(true)"
         local text = table.concat(lines, "\n") .. "\n"
         write(OUT .. "/generated/" .. name .. ".nupp", text)
         write(staged .. "/catalog" .. name .. ".nupp", text)
@@ -1700,7 +1694,7 @@ local function modulesmany()
     for _, name in ipairs(names) do
         main[#main + 1] = ("if not require(\"nupp.core.catalog%s\") then\n    all = false\nend"):format(name)
     end
-    main[#main + 1] = "export = all"
+    main[#main + 1] = "return all"
     local text = table.concat(main, "\n") .. "\n"
     write(OUT .. "/generated/modulesmany.nupp", text)
     write(staged .. "/catalogmodulesmany.nupp", text)
@@ -1774,7 +1768,7 @@ local function prepareSourceLoads()
     write(modules .. "/catalogloadhelper.nupp", assert(read(TESTS .. "/catalog-load-helper.nupp")))
     write(
         modules .. "/loadsourcecheck.nupp",
-        [[module nupp.core.loadsourcecheck
+        [[
 const fixture = require("nupp.core.catalogloadsource")
 assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
 ]]

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.markdownlibrary
 
 const provider = require("nupp.runtime.provider.coremarkdown")
 

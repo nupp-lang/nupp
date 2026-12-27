@@ -1,5 +1,3 @@
-module nupp.core.catalogbindingconditions
-
 local evaluations = 0
 
 local function optional(value: any): any

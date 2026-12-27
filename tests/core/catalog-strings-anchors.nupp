@@ -1,5 +1,3 @@
-module nupp.core.catalogstringsanchors
-
 -- Lua pattern anchors: `^` first anchors find, match and gsub at the start
 -- (gmatch reads it literally), `$` last anchors at the end, and either
 -- anywhere else, or inside a set, is an ordinary character. Each result is

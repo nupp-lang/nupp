@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestprocess
-
 -- The process layer's calls a program reaches through the file calls' LibCall
 -- (HOST_FILES), from PROCESS_FIRST to PROCESS_LAST (librarylayouts):
 -- processcalls.nupp's, each answering what the process host did.

@@ -109,7 +109,7 @@ end
 
 function M.anOrdinaryScopeClosesAnAffineOwner(): nil
     local ordinary = parser.parse(
-        "local with = function(value) return value end\nreturn with(1)",
+        "local function with(value) return value end\nreturn with(1)",
         "automatic-destruction-test.nupp"
     )
     testAssert.eq(#ordinary.errors, 0)

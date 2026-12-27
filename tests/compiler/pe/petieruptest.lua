@@ -692,7 +692,6 @@ local function scalarFixture(fixture, module, names, cases, target)
     local original = assert(read(SCALAR_CORPUS .. "scalar.nupp"))
     local definitions = assert(original:match("^(.*)\nreturn {\n"))
     local source = {
-        "module " .. module,
         definitions,
         'local result = switch assert(os.getenv("NUPP_PE_SCALAR_CASE")) do'
     }
@@ -721,7 +720,7 @@ local function scalarFixture(fixture, module, names, cases, target)
     source[#source + 1] = "end"
     -- A boxed int64 such as fibPair(93) cannot cross the raw result word.
     source[#source + 1] = "print(result)"
-    source[#source + 1] = "export = 0"
+    source[#source + 1] = "return 0"
     write(paths.root .. "/" .. fixture .. ".nupp", table.concat(source, "\n") .. "\n")
 
     return inputs
@@ -768,7 +767,7 @@ function M.theScalarCorpusResumesAtEachBoundary()
         end
     end
     os.remove(paths.root .. "/" .. fixture .. ".nupp")
-    os.remove(paths.root .. "/build/core-guest-programs/source/" .. module .. ".nupp")
+    os.remove(paths.root .. "/build/core-guest-programs/source/nupp/core/" .. module .. ".nupp")
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 

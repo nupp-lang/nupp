@@ -6,7 +6,6 @@ group of its own and ends the whole group once it is done. A case that starts a
 process which outlives it (a server left running, one spinning in a native loop)
 otherwise outlived the run as well, for days, on a core nobody knew was taken.
 ]]
-module nupp.tools.test.workers
 
 const console = require("nupp.tools.test.console")
 const files = require("io.internal.files")

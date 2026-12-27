@@ -2,7 +2,6 @@
 Puts a queue worker's Lua state back between the pieces it takes, so a suite
 starts from the state the runner began with and not from what the last one left.
 ]]
-module nupp.tools.test.lanestate
 
 local type Values = {[any]: any}
 

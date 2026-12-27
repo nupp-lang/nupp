@@ -8,7 +8,6 @@ restored process keeps its pid, what was read from it and how it ended if it
 had, and otherwise fails on first use with an error that says why. Killing it
 settles it as killed, which is what lets its owner drop it.
 ]]
-module io.internal.process.restored
 
 local contract = require("io.internal.process.contracts")
 local taskcalls = require("nupp.runtime.taskcalls")

@@ -1,6 +1,5 @@
 --[[General-purpose noncryptographic hashing. For message digests use
 bytes.Digest; for error-detection checksums use bytes.Checksum.]]
-module nupp.util.internal.hash
 
 local valueType: function(borrows value: any): string = type as any
 

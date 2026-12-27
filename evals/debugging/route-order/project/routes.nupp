@@ -1,0 +1,36 @@
+-- The cheapest way between two places.
+
+const queues = require("queue")
+
+export type Roads = {[string]: {[string]: number}}
+
+--- What it costs to get from `from` to `to`, or nil when there is no way.
+export function cheapest(roads: Roads, from: string, to: string): number?
+    local waiting = queues.create()
+    local settled: {[string]: number} = {}
+    waiting:push(from, 0.0)
+    while true do
+        local next = waiting:pop()
+        if next == nil then
+            return nil
+        end
+        local place, cost = next.place, next.cost
+        if settled[place] == nil then
+            settled[place] = cost
+            if place == to then
+                return cost
+            end
+            local leaving = roads[place] or {}
+            local names: {string} = {}
+            for name in pairs(leaving) do
+                names[#names + 1] = name
+            end
+            table.sort(names)
+            for _, name in ipairs(names) do
+                if settled[name] == nil then
+                    waiting:push(name, cost + (leaving[name] or 0.0))
+                end
+            end
+        end
+    end
+end

@@ -1,5 +1,3 @@
-module nupp.core.catalogerrorsmethods
-
 -- A library error in a method call counts arguments from the one after self,
 -- as Lua does; string arguments take numbers as their text.
 local function says(ok: boolean, message: string, line: integer, text: string): boolean
@@ -13,13 +11,13 @@ local score: integer = 0
 local ok1, e1 = pcall(function(): string
     return ("x"):rep(half as integer)
 end)
-if says(ok1, tostring(e1), 14, "bad argument #1 to 'rep' (number has no integer representation)") then
+if says(ok1, tostring(e1), 12, "bad argument #1 to 'rep' (number has no integer representation)") then
     score = score + 1
 end
 local ok2, e2 = pcall(function(): string
     return ("%d"):format(half)
 end)
-if says(ok2, tostring(e2), 20, "bad argument #1 to 'format' (number has no integer representation)") then
+if says(ok2, tostring(e2), 18, "bad argument #1 to 'format' (number has no integer representation)") then
     score = score + 2
 end
 if string.rep(five as string, 3) == "555" and string.len(five as string) == 1 then
@@ -36,7 +34,7 @@ local ok16, e16 = pcall(function(): string
     return r("x", half as integer)
 end)
 if not ok16
-    and string.find(tostring(e16), ":36: bad argument #2 to '", 1, true) ~= nil
+    and string.find(tostring(e16), ":34: bad argument #2 to '", 1, true) ~= nil
     and string.sub(tostring(e16), -38) == "(number has no integer representation)"
 then
     score = score + 16
@@ -48,7 +46,7 @@ end
 local ok64, e64 = pcall(function(): string
     return string.rep("x", half as integer)
 end)
-if says(ok64, tostring(e64), 49, "bad argument #2 to 'rep' (number has no integer representation)") then
+if says(ok64, tostring(e64), 47, "bad argument #2 to 'rep' (number has no integer representation)") then
     score = score + 64
 end
 -- A replaced string method is the one a method call reaches.

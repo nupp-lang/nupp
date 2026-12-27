@@ -1,5 +1,3 @@
-module tests.helpers.assertions
-
 local test = require("assert")
 
 export function clean(result: any, label: any): nil

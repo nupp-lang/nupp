@@ -1,5 +1,3 @@
-module nupp.compiler.escapeeffects
-
 local cst = require("nupp.compiler.syntax.cst")
 
 -- Parameter masks fit both bootstrap backends. Larger signatures, spreads

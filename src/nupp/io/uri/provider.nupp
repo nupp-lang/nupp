@@ -1,5 +1,4 @@
 @!internal
-module nupp.io.uri.provider
 
 local target = require("nupp.runtime.target")
 local contracts = require("io.internal.contracts")
@@ -11,4 +10,4 @@ local provider: contracts.UriProvider = do
     yield _G.require("nupp.runtime.browser.uri") as contracts.UriProvider
 end
 
-export = provider
+return provider

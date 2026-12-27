@@ -2,7 +2,6 @@
 The open-binding prerequisite is a separate project. None of its models can
 reach the compiler's reflection/derive tables or the existing serde schema.
 ]]
-module tests.helpers.serdecontract
 
 local loader: any = require
 local json: any = loader("testjson")

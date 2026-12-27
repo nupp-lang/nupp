@@ -7,7 +7,6 @@ holds its own provider state. The module's Nupp source is compiled as a module
 instance chunk (nupp.runtime.luaload.instance), whose requires call that
 `require`.
 ]]
-module tests.helpers.providerstate
 
 local loader: any = require
 local legacy: any = loader("tests.helpers.legacymetatables")

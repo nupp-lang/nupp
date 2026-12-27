@@ -1,5 +1,3 @@
-module nupp.runtime.core.storage
-
 -- Core-only byte storage. The caller owns this descriptor and its heap outlives
 -- the backing. Initialize requires an all-zero fresh descriptor; release clears
 -- every field and is idempotent. Counts and cursors are bytes: read <= len <= cap.

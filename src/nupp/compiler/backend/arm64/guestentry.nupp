@@ -1,6 +1,5 @@
 -- The C entry of a guest program: the words that prepare its context and storage,
 -- run its modules and publish the result, linked to the runtime.
-module nupp.compiler.backend.arm64.guestentry
 
 local arm = require("nupp.compiler.backend.arm64.encode")
 local selector = require("nupp.compiler.backend.arm64.select")

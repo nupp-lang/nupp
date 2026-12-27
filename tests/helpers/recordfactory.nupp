@@ -1,5 +1,3 @@
-module tests.helpers.recordfactory
-
 local loader: any = require
 local legacy: any = loader("tests.helpers.legacymetatables")
 local program: any = loader("nupp.compiler.vm.programgraph")
@@ -108,4 +106,4 @@ function M.describe(inputs: any, entry: any, options: any): ...any
     return program.describe(M.inputs(inputs, entry), entry, options)
 end
 
-export = M
+return M

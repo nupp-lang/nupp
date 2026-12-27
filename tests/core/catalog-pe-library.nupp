@@ -1,5 +1,3 @@
-module nupp.core.catalogpelibrary
-
 -- A library held as a value, built by the partial evaluator: a guest graph
 -- reads the library by its name, where its members still fold. No in-process
 -- catalog carries the library projections, so the core alone runs this.

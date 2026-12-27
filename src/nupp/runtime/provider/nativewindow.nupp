@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.nativewindow
 
 --[[
 The native window provider: one SDL3 window on macOS, Windows, X11 or Wayland.

@@ -1,5 +1,3 @@
-module tests.helpers.buildprogressfixture
-
 local loader: any = require
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io

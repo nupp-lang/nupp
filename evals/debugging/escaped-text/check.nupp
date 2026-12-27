@@ -1,0 +1,18 @@
+local settings = require("settings")
+
+local values = settings.read([==[
+a = "\\"
+b = "x\\\"y"
+c = "\\\\"
+d = "\"" e = 7
+f = ""
+g = "tab\there"
+]==])
+assert(values.a == "\\")
+assert(values.b == "x\\\"y")
+assert(values.c == "\\\\")
+assert(values.d == "\"" and values.e == "7")
+assert(values.f == "")
+assert(values.g == "tab\there")
+assert(not pcall(settings.read, "a = \"open"), "a text must close")
+assert(not pcall(settings.read, "a 7"))

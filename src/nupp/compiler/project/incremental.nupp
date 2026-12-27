@@ -14,7 +14,6 @@ interface, and then the dependents do recheck.
 Exported nominal declarations use project-index skeletons keyed by their
 declaration site, so a recheck preserves their identity.
 ]]
-module nupp.compiler.project.incremental
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local query = require("nupp.compiler.project.query")
@@ -61,6 +60,7 @@ export type Header = {
     path: string,
     moduleName: string?,
     declaredModuleName: string?,
+    exports: boolean?,
     moduleToken: any?,
 
     --- The local the file returns, which qualified declarations attach to. Part of the
@@ -68,7 +68,10 @@ export type Header = {
     moduleLocal: string?,
 
     declarations: {Decl},
-    dependencies: {string}
+    dependencies: {string},
+
+    --- The dependencies the module loads as it initializes.
+    loads: {string}
 }
 
 --- The result of checking a module.
@@ -450,10 +453,12 @@ export function new(rootDir: string, opts: table?): Inc
         if a.path ~= b.path
             or a.moduleName ~= b.moduleName
             or a.declaredModuleName ~= b.declaredModuleName
+            or a.exports ~= b.exports
             or (a.moduleToken and a.moduleToken.offset) ~= (b.moduleToken and b.moduleToken.offset)
             or a.moduleLocal ~= b.moduleLocal
             or #a.declarations ~= #b.declarations
             or #(a.dependencies or {}) ~= #(b.dependencies or {})
+            or table.concat(a.loads or {}, " ") ~= table.concat(b.loads or {}, " ")
         then
             return false
         end
@@ -597,21 +602,19 @@ export function new(rootDir: string, opts: table?): Inc
         sameStable
     )
 
-    q:define(
-        "projectModuleBasenames",
-        function(self, short)
-            return self:get("projectIndex", "root").moduleBasenames[short]
-        end,
-        sameStable
-    )
-
-    q:define(
-        "projectRestorePolicies",
-        function(self, package)
-            return (self:get("projectIndex", "root").restorePolicies or {})[package]
-        end,
-        sameStable
-    )
+    for name, field in pairs({
+        projectModuleBasenames = "moduleBasenames",
+        projectRestorePolicies = "restorePolicies",
+        projectCycle = "cycles"
+    }) do
+        q:define(
+            name,
+            function(self, key)
+                return (self:get("projectIndex", "root")[field] or {})[key]
+            end,
+            sameStable
+        )
+    end
 
     q:define(
         "projectAnnotations",
@@ -659,6 +662,7 @@ export function new(rootDir: string, opts: table?): Inc
             return {
                 definition = index.moduleDefinitions[name] or false,
                 declared = index.declaredModules[name] == true,
+                value = index.valueModules[name] == true,
                 internal = index.internalModules[name] == true,
                 internalTree = index.internalTrees[name] == true,
             }
@@ -695,6 +699,7 @@ export function new(rootDir: string, opts: table?): Inc
 
     local indexView: any = {
         declaredModules = keyedIndexView("declared"),
+        valueModules = keyedIndexView("value"),
         moduleDefinitions = keyedIndexView("definition"),
         internalModules = keyedIndexView("internal"),
         internalTrees = keyedIndexView("internalTree"),
@@ -715,24 +720,19 @@ export function new(rootDir: string, opts: table?): Inc
     -- project: staging one carried source mid-build re-checked every bundled module,
     -- each fresh copy of their types failed the exports cutoff, and every module
     -- that requires one was checked again -- once per staging.
-    env.projectEntries = function(_: any, name: string): any
-        return q:get("projectEntries", name)
+    local function keyed(name: string): function(any, string): any
+        return function(_: any, key: string): any
+            return q:get(name, key)
+        end
     end
-    env.projectPathEntries = function(_: any, path: string): any
-        return q:get("projectPathEntries", path)
-    end
-    env.projectModulePath = function(_: any, name: string): any
-        return q:get("projectModulePath", name)
-    end
-    env.projectModuleBasenames = function(_: any, short: string): any
-        return q:get("projectModuleBasenames", short)
-    end
-    env.projectAnnotations = function(_: any, name: string): any
-        return q:get("projectAnnotations", name)
-    end
-    env.projectRestorePolicies = function(_: any, package: string): any
-        return q:get("projectRestorePolicies", package)
-    end
+
+    env.projectEntries = keyed("projectEntries")
+    env.projectPathEntries = keyed("projectPathEntries")
+    env.projectModulePath = keyed("projectModulePath")
+    env.projectModuleBasenames = keyed("projectModuleBasenames")
+    env.projectAnnotations = keyed("projectAnnotations")
+    env.projectRestorePolicies = keyed("projectRestorePolicies")
+    env.projectCycle = keyed("projectCycle")
 
     --- Where a module name resolves to, preferring project files.
     local function modulePath(self: any, name: string): string?
@@ -940,6 +940,9 @@ export function new(rootDir: string, opts: table?): Inc
                 projectRestorePolicies = function(_, package)
                     return self:get("projectRestorePolicies", package)
                 end,
+                projectCycle = function(_, module)
+                    return self:get("projectCycle", module)
+                end,
                 externalFile = function(_, externalPath)
                     return self:get("externalFile", externalPath)
                 end,
@@ -1003,8 +1006,7 @@ export function new(rootDir: string, opts: table?): Inc
             if not finished then
                 error(diags, 0)
             end
-            -- Not only for a file with a `module` line: two files providing one module
-            -- are refused whether or not either spells the name, and the refusal has to
+            -- Two files providing one module are refused, and the refusal has to
             -- surface from whichever of them is checked.
             for _, diagnostic in ipairs(self:get("projectRegistrations", path)) do
                 local token = diagnostic.token or {}
@@ -1038,7 +1040,7 @@ export function new(rootDir: string, opts: table?): Inc
         return walkParsedModule(self, path, self:get("parse", path), nil)
     end)
 
-    local checkModule = function(self: any, path: any): CheckResult
+    local function checkModule(self: any, path: any): CheckResult
         checkpoint()
         local result = self:get("parse", path)
         if not result then
@@ -1273,6 +1275,17 @@ export function new(rootDir: string, opts: table?): Inc
             return q:get("bundledModule", name)
         end
     })
+    -- Asked through the graph so that a check records having asked.
+    local internal = env.bundledInternal
+    q:define("bundledInternal", function(_, name)
+        return internal ~= nil and internal(name)
+    end)
+    env.bundledInternal = function(name: string): boolean
+        return q:get("bundledInternal", name)
+    end
+    q:define("carriedLibrary", function()
+        return require("nupp.compiler.project.fingerprint").declarationFingerprint(contentDigest)
+    end)
     env.resolveModule = function(_, name)
         local resolved = q:get("moduleInterface", name)
         local path = modulePath(q, name)
@@ -1383,6 +1396,7 @@ export function new(rootDir: string, opts: table?): Inc
             q:clearInput("fileText", path)
         end
         q:clearInput("externalFile", path)
+        q:clearInput("carriedLibrary", "root")
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
         end
@@ -1714,19 +1728,6 @@ export function new(rootDir: string, opts: table?): Inc
         end
     end
 
-    local PROJECT_QUERY = {
-        projectEntries = true,
-        projectPathEntries = true,
-        projectModulePath = true,
-        workspaceImport = true,
-        projectModuleBasenames = true,
-        projectAnnotations = true,
-        projectRestorePolicies = true,
-        moduleCallGuarantees = true,
-        moduleCallGuarantee = true,
-        moduleCallableFact = true,
-    }
-
     ---------------------------------------------------------------------
     -- Dependency fingerprints
     ---------------------------------------------------------------------
@@ -1790,7 +1791,7 @@ export function new(rootDir: string, opts: table?): Inc
             for _, site in ipairs(value or {}) do
                 add(q:get("projectModulePath", site.moduleName))
             end
-        elseif name == "projectModuleBasenames" then
+        elseif name == "projectModuleBasenames" or name == "projectCycle" then
             for _, module in ipairs(value or {}) do
                 add(q:get("projectModulePath", module))
             end
@@ -1804,7 +1805,7 @@ export function new(rootDir: string, opts: table?): Inc
         local checked = q:get("checkModule", path)
         local dependencies, seen = {}, {}
         for _, dep in ipairs(views.checkDeps(q, path)) do
-            if PROJECT_QUERY[dep.name] then
+            if views.PROJECT_QUERY[dep.name] then
                 local identity = dep.name .. "\0" .. tostring(dep.key)
                 if not seen[identity] then
                     seen[identity] = true
@@ -1823,6 +1824,11 @@ export function new(rootDir: string, opts: table?): Inc
                 dependencies[#dependencies + 1] = {name = name, key = key, fingerprint = projectFingerprint(name, key)}
             end
         end
+        for _, dep in ipairs(views.carriedReads(q, path)) do
+            dependencies[
+                #dependencies + 1
+            ] = {name = dep.name, key = dep.key, fingerprint = tostring(q:get(dep.name, dep.key))}
+        end
         table.sort(dependencies, function(a, b)
             return a.name < b.name or (a.name == b.name and tostring(a.key) < tostring(b.key))
         end)
@@ -1831,17 +1837,14 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiProjectDependencyFingerprint(name: string, key: string): string?
-        if not PROJECT_QUERY[name] then
-            return nil
+        if views.CARRIED_QUERY[name] then
+            return tostring(q:get(name, key))
         end
-        return projectFingerprint(name, key)
+        return views.PROJECT_QUERY[name] and projectFingerprint(name, key) or nil
     end
 
     local function apiProjectDependencyPaths(name: string, key: string): {string}
-        if not PROJECT_QUERY[name] then
-            return {}
-        end
-        return projectDependencyPaths(name, key)
+        return views.PROJECT_QUERY[name] and projectDependencyPaths(name, key) or {}
     end
 
     local function externalFingerprint(path: string): string
@@ -1895,8 +1898,8 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiDependencyFingerprint(name: string, key: any, digest: function(string): string): string?
-        if PROJECT_QUERY[name] then
-            return projectFingerprint(name, key)
+        if views.PROJECT_QUERY[name] or views.CARRIED_QUERY[name] then
+            return apiProjectDependencyFingerprint(name, key)
         elseif name == "externalFile" then
             return externalFingerprint(key)
         elseif name == "fileText" or name == "parse" then

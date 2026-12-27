@@ -54,7 +54,6 @@ function M.cliRunChecksCycleModulesAgainInEitherRequireOrder(): nil
             [
                 "src/m.nupp"
             ] = [[
-module m
 const d = require("d")
 export const K: integer = 7
 export function f(): integer
@@ -64,7 +63,6 @@ end
             [
                 "src/d.nupp"
             ] = [[
-module d
 export function one(): integer
     return 1
 end
@@ -74,7 +72,6 @@ export function late(): integer
 end
 ]],
             ["src/u.nupp"] = [[
-module u
 const m = require("m")
 export function g(): integer
     return m.K + m.f()
@@ -186,8 +183,6 @@ print(claims.make():label())
             [
                 "src/runtimeclaims.nupp"
             ] = [[
-module runtimeclaims
-
 export interface Labeled
     label: function(self: any): string
 end

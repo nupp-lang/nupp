@@ -9,7 +9,6 @@ it from under a live mapping. So each name carries the shard and process, then a
 count within the process, and a nested runner cannot restart its parent's
 sequence.
 ]]
-module nupp.tools.test.tempnames
 
 const files = require("io.internal.files")
 const fs = require("nupp.compiler.fs")

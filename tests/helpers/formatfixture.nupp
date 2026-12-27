@@ -1,5 +1,3 @@
-module tests.helpers.formatfixture
-
 local loader: any = require
 export const testAssert: any = require("assert")
 export const fmt: any = loader("nupp.tools.fmt")

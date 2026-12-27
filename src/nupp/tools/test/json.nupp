@@ -6,7 +6,6 @@ prove something loads lazily, and one that fails part way through such a proof
 leaves it cleared. Taking the codec after the run would lose every other suite's
 result to one misbehaving suite.
 ]]
-module nupp.tools.test.json
 
 const native = require("serde.json")
 

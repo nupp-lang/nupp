@@ -22,7 +22,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/servicejobs.nupp"
         ] = [[
-module nupp.internal.servicejobs
 local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 const heap = table.Array
 
@@ -76,7 +75,6 @@ end
         [
             "src/nupp/internal/serviceapp.nupp"
         ] = [[
-module nupp.internal.serviceapp
 local jobs = require("nupp.internal.servicejobs")
 local channels = require("nupp.runtime.provider.channels") as any
 local provider = require("nupp.runtime.workersprovider").provider as any
@@ -309,7 +307,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/checkpointjobs.nupp"
         ] = [[
-module nupp.internal.checkpointjobs
 local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 local clock = require("nupp.vm.clock")
 
@@ -413,7 +410,6 @@ end
         [
             "src/nupp/internal/checkpointapp.nupp"
         ] = [[
-module nupp.internal.checkpointapp
 local jobs = require("nupp.internal.checkpointjobs")
 local snapshot = require("nupp.vm.snapshot")
 local lanes = require("nupp.runtime.workerlanes")

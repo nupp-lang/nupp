@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.poolcalls
 
 --- The libuv file completion service under the native core's reactor: native
 --- threadpool work for open, read and write on regular files, running no
@@ -38,4 +37,4 @@ local record poolcalls
     cancel: function(ticket: integer): integer
 end
 
-export = poolcalls
+return poolcalls

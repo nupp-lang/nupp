@@ -576,7 +576,6 @@ function M.everyPathCallRunsFromAModule(): nil
     local module = run(
         table.concat(
             {
-                "module amb",
                 "export function exercise(takes sink: own.SelfContained<debug.log.Sink>): {any}",
                 "    local answers: {any} = {}",
                 "    answers[#answers + 1] = debug.log.setlevel(\"debug\")",

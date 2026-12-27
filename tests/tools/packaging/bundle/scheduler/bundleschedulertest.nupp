@@ -21,7 +21,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
 ]],
         [
             "src/counter/provider.nupp"
-        ] = [[module counter.provider
+        ] = [[
 local count: integer = 0
 export function next(): integer
     count = count + 1
@@ -29,13 +29,12 @@ export function next(): integer
 end]],
         [
             "src/counter/init.nupp"
-        ] = [[module counter
+        ] = [[
 const implementation = require("counter.provider")
 export const next = implementation.next]],
         [
             "src/jobs.nupp"
         ] = [[
-module jobs
 local counter = require("counter")
 export function nextCounter(): integer
     return counter.next()
@@ -172,8 +171,6 @@ end
         [
             "src/nupp/internal/progressjobs.nupp"
         ] = [[
-module nupp.internal.progressjobs
-
 const {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 
 export function collect(takes incoming: Receiver<boolean>, takes outgoing: Sender<boolean>): integer
@@ -198,8 +195,6 @@ end
         [
             "src/nupp/internal/workerapp.nupp"
         ] = [[
-module nupp.internal.workerapp
-
 const capture = require("capture")
 const jobs = require("jobs")
 const progressJobs = require("nupp.internal.progressjobs")
@@ -468,8 +463,6 @@ print(builder:freeze():tostring())
         [
             "src/capture.nupp"
         ] = [[
-module capture
-
 const jobs = require("jobs")
 const tasks = require("coroutine")
 
@@ -498,8 +491,8 @@ end
 -- A game stepped as the supervised core steps one, with tasks parked at
 -- checkpoints inside its scope. Every pause is captured with the scheduler
 -- and restored, here and in the next process, and each copy finishes with
--- the uninterrupted result, a sleeping task with its timer. A task parked
--- inside a wrapped coroutine cannot be rebuilt, and each capture says so.
+-- the uninterrupted result, a sleeping task with its timer and a task parked
+-- inside a wrapped coroutine among them.
 function M.parkedTasksResumeFromCoreCheckpoints(): nil
     local dir = tempProject({
         [
@@ -512,7 +505,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/taskcheckpoints.nupp"
         ] = [[
-module nupp.internal.taskcheckpoints
 local snapshot = require("nupp.vm.snapshot")
 
 local progress = {count = 0}
@@ -585,6 +577,30 @@ local function sleeper(): integer
     return answer
 end
 
+-- Sleeps inside calls whose callers take every result.
+local function spreading(): integer
+    local answer: integer = 0
+    do
+        local scope = coroutine.scope()
+        const task = scope:spawn(function(): integer
+            local function slow(): (integer, integer, integer)
+                coroutine.sleep(1)
+
+                return 1, 2, 3
+            end
+            local function joined(a: integer, b: integer, c: integer): integer
+                return a * 100 + b * 10 + c
+            end
+            local all = {slow()}
+
+            return joined(slow()) + #all
+        end)
+        answer = task:await()
+    end
+
+    return answer
+end
+
 -- Its scope's deadline passes while the task sleeps.
 local function limited(): integer
     local ok = pcall(function(): nil
@@ -600,29 +616,6 @@ local function limited(): integer
     return ok and 1 or 2
 end
 
-local function refusals(body: function(): integer, expected: integer, reasons: {string}): integer
-    local thread = coroutine.create(body)
-    local refused: integer = 0
-    while true do
-        local status = snapshot.stepThread(thread, 50)
-        if status[1] == 1 then
-            assert(status[2] == expected)
-            break
-        end
-        local saved, problem = pcall(snapshot.saveThread, thread)
-        if not saved then
-            local known = false
-            for _, reason in ipairs(reasons) do
-                known = known or tostring(problem):find(reason, 1, true) ~= nil
-            end
-            assert(known, tostring(problem))
-            refused += 1
-        end
-    end
-
-    return refused
-end
-
 local function drive(thread: thread): integer
     for _ = 1, 100000 do
         local status = snapshot.stepThread(thread, 50)
@@ -636,12 +629,26 @@ end
 
 local input = io.open("tasks.bin", "rb")
 if input == nil then
-    assert(refusals(wrapped, 9, {
-        "a paused chain must use coroutine.resume",
-        "a coroutine frame waits on a call a checkpoint cannot resume",
-    }) > 0)
+    -- A task parked inside a wrapped coroutine travels whole.
+    do
+        local thread = coroutine.create(wrapped)
+        local parked: {string} = {}
+        while true do
+            local status = snapshot.stepThread(thread, 50)
+            if status[1] == 1 then
+                assert(status[2] == 9)
+                break
+            end
+            parked[#parked + 1] = snapshot.saveThread(thread)
+        end
+        assert(#parked > 0)
+        for _, bytes in ipairs(parked) do
+            assert(drive(snapshot.loadThread(bytes)) == 9)
+        end
+    end
     -- A sleeping task's timer travels with it, and so does a scope's deadline.
-    for _, body in ipairs({sleeper, limited}) do
+    -- So does one inside a call whose caller takes every result.
+    for _, body in ipairs({sleeper, limited, spreading}) do
         local thread = coroutine.create(body)
         local sleeping: {string} = {}
         local answer: integer = 0
@@ -729,7 +736,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/meters.nupp"
         ] = [[
-module nupp.internal.meters
 local snapshot = require("nupp.snapshot")
 
 export record Meter
@@ -753,7 +759,6 @@ export const policy = snapshot.policy<Meter, MeterState>({
         [
             "src/nupp/internal/heldresources.nupp"
         ] = [[
-module nupp.internal.heldresources
 local snapshot = require("nupp.vm.snapshot")
 local meters = require("nupp.internal.meters")
 local net: any = require("nupp.io.net")
@@ -857,7 +862,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/librarycheckpoints.nupp"
         ] = [[
-module nupp.internal.librarycheckpoints
 local snapshot = require("nupp.vm.snapshot")
 
 local function game(): integer
@@ -935,7 +939,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/datastackcheckpoints.nupp"
         ] = [[
-module nupp.internal.datastackcheckpoints
 local snapshot = require("nupp.vm.snapshot")
 const hostcalls = require("nupp.runtime.hostcalls")
 

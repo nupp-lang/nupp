@@ -2,7 +2,6 @@
 The suites under a project's test directory, the groups and scopes its
 configuration gives them, and the ones a command line selects.
 ]]
-module nupp.tools.test.suites
 
 const fs = require("nupp.compiler.fs")
 const options = require("nupp.tools.test.options")

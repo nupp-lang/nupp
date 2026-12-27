@@ -1,5 +1,3 @@
-module tests.helpers.benchprocess
-
 local loader: any = require
 local globals: any = _G
 -- Files as Lua handles them, which this module opens and swaps freely.

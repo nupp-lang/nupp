@@ -1,5 +1,3 @@
-module nupp.compiler.comptime.generatorworker
-
 -- The small process boundary around third-party generator code. The parent owns
 -- discovery, inputs, caching, and publication. This child gives the provider a
 -- request API that restricts declared reads and stages supported writes. Process

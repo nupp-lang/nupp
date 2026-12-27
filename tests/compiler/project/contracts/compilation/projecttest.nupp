@@ -355,17 +355,15 @@ function M.checkingKeepsARecursiveEntryInItsPendingModule(): nil
         [
             "src/example/api.nupp"
         ] = [[
-module example.api
 local api = {}
 interface api.Runnable
     run: function(self): integer
 end
-export = api
+return api
 ]],
         [
             "src/example/entry.nupp"
         ] = [[
-module example.entry
 local api = require("example.api")
 local record Entry is api.Runnable
     function run(self): integer
@@ -373,14 +371,13 @@ local record Entry is api.Runnable
         return root.ready and 0 or 1
     end
 end
-export = {commandType = Entry}
+return {commandType = Entry}
 ]],
         [
             "src/example/root.nupp"
         ] = [[
-module example.root
 local entry = require("example.entry")
-export = {commandType = entry.commandType, ready = true}
+return {commandType = entry.commandType, ready = true}
 ]],
     })
     local env = compilerEnv.new(dir, {cache = false})

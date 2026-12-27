@@ -2,7 +2,6 @@
 Overloads can contribute several declarations to one public path.
 Globals and ambient types live on the builtin index.
 ]]
-module tests.helpers.libraryinventory
 
 local function collect(paths: any, items: any): nil
     for _, item in ipairs(items) do
@@ -70,4 +69,4 @@ local function check(text: any, modules: any, builtin: any): nil
     end
 end
 
-export = check
+return check

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.nativecellcontract
-
 local metatable = require("nupp.internal.metatable")
 
 -- Rooted construction consumes the closed service catalog's exact checked

@@ -1,5 +1,4 @@
 -- Differential cases over the checked compiler and the pinned WebGPU adapter.
-module tests.stdlib.io.gpu.gpumapcases
 
 local loader: any = require
 local places: any = loader("tests.helpers.places")
@@ -36,7 +35,6 @@ end
 
 local function maxDepth(depth: any): ...any
     local lines: any = {
-        "module gputestdepth",
         "local span = require(\"bytes.span\")",
         "@gpu",
         "local function runKernel(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, last: int32): nil",
@@ -84,7 +82,7 @@ end
 
 export function refusals(): nil
     local kernels: any = loader("nupp.compiler.gpu.kernels")
-    local template = [[module gputestrefusal
+    local template = [[
 local span = require("bytes.span")
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<uint32>%s): nil
@@ -96,19 +94,19 @@ end
 export const run = runKernel
 ]]
     local cases: any = {
-        {", wide: int64", "", 4, "int64"},
-        {", wide: float64", "", 4, "float64"},
-        {", tagged: int32 | string", "", 4, "union"},
-        {", value: float32", "if value + 1 > value then output[index] = 7 end", 6, "arithmetic requires binary64"},
-        {", value: float32", "if value == 16777217 then output[index] = 7 end", 6, "requires a binary64 literal"},
-        {", value: int32", "local _ = math.abs(value)", 6, "call"},
-        {", value: int32", "if value == 0 then error(\"authored raise\") end", 6, "raise"},
-        {"", "local _ = {1, 2, 3}", 6, "allocation"},
-        {", last: uint32", "for inner = 1, last do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1.5, 6 do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1, #output do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1, 2147483648 do local _ = inner end", 6, "signed int32 bounds"},
-        {"", "for inner = 1, 4, 1 do local _ = inner end", 6, "implicit step"},
+        {", wide: int64", "", 3, "int64"},
+        {", wide: float64", "", 3, "float64"},
+        {", tagged: int32 | string", "", 3, "union"},
+        {", value: float32", "if value + 1 > value then output[index] = 7 end", 5, "arithmetic requires binary64"},
+        {", value: float32", "if value == 16777217 then output[index] = 7 end", 5, "requires a binary64 literal"},
+        {", value: int32", "local _ = math.abs(value)", 5, "call"},
+        {", value: int32", "if value == 0 then error(\"authored raise\") end", 5, "raise"},
+        {"", "local _ = {1, 2, 3}", 5, "allocation"},
+        {", last: uint32", "for inner = 1, last do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1.5, 6 do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1, #output do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1, 2147483648 do local _ = inner end", 5, "signed int32 bounds"},
+        {"", "for inner = 1, 4, 1 do local _ = inner end", 5, "implicit step"},
     }
     local path = "gputestrefusal.nupp"
     for _, case in ipairs(cases) do
@@ -138,7 +136,7 @@ export function counted(open: any, check: any, upload: any, readdownload: any, d
     local tooDeep = checked(maxDepth(maps.MAX_LOOP_DEPTH + 1), depthPath, "gputestdepth")
     local admitted, refusal = pcall(lower.compile, tooDeep, "runKernel")
     assert(
-        not admitted and type(refusal) == "table" and refusal.line == 8 + maps.MAX_LOOP_DEPTH and refusal.column == 9
+        not admitted and type(refusal) == "table" and refusal.line == 7 + maps.MAX_LOOP_DEPTH and refusal.column == 9
     )
     assert(refusal.message:find("loops may nest at most", 1, true), refusal.message)
 
@@ -193,7 +191,7 @@ end
 
 export function elements(open: any, check: any, upload: any, readdownload: any, dispatch: any): nil
     local storage: any = loader("nupp.runtime.storage")
-    local template = [[module gputestelements
+    local template = [[
 local simd = require("simd")
 local span = require("bytes.span")
 local type Element = %s
@@ -263,7 +261,7 @@ export function geometryProjection(open: any, check: any, upload: any, readdownl
     -- One affine transform row over signed coordinates in separate, packed spans.
     -- The GPU profile supports i32 arithmetic. These values fit in i32 and are
     -- also exact in the scalar binary32 reference.
-    local source = [[module gpugeometry
+    local source = [[
 local span = require("bytes.span")
 @gpu
 local function projectKernel(exclusive output: span.WriteSpan<int32>, borrows x: span.Span<int32>,
@@ -340,7 +338,7 @@ export const project = projectKernel
     check(readdownload(ctx, result, 0, bytes, values))
 
     local reference = cpuModule(
-        [[module gpugeometryreference
+        [[
 const Vec3 = require("math.geometry.f32").Vec3
 export function project(x: number, y: number, z: number): number
     return Vec3.dot(Vec3(x, y, z), Vec3(2, -3, 5)) + 7
@@ -365,7 +363,7 @@ end
 
 local function publicSpec(element: any, extra: any, value: any, uniforms: any): ...any
     local internal: any = loader("nupp.gpu.internal")
-    local template = [[module gputestspec
+    local template = [[
 local span = require("bytes.span")
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
@@ -395,7 +393,7 @@ end
 local function packedBooleans(context: any, count: any): ...any
     local storage: any = loader("nupp.runtime.storage")
     local witness = cpuModule(
-        [[module gpubooleanwitness
+        [[
 export const element = ffi.typeof<boolean>()
 ]],
         "gpubooleanwitness.nupp",

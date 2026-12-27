@@ -3,7 +3,6 @@ The self-hosting suites' fragment checker: one environment rooted at the
 checkout, shared by every suite that loads it, and the parse, check and run
 steps over it.
 ]]
-module tests.helpers.selfhostcheck
 
 local loader: any = require
 local testAssert: any = loader("assert")

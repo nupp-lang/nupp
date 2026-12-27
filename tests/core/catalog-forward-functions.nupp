@@ -1,5 +1,3 @@
-module nupp.core.catalogforwardfunctions
-
 -- A local declared before the function statement that assigns it, as mutually
 -- recursive helpers are written: closures made in between see the function.
 local odd: function(integer): boolean

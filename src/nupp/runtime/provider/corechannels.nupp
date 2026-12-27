@@ -39,7 +39,6 @@ each queued message with its cost. A restore makes the channel again under
 a new identity and gives the restored scope its anchor, so the copy's
 channel is its own and never the bridge's old one.
 ]]
-module nupp.runtime.provider.corechannels
 
 local valuecodec = require("nupp.workers.internal.valuecodec")
 local hostcalls = require("nupp.runtime.hostcalls")
@@ -47,6 +46,7 @@ local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local contract = require("nupp.workers.internal.channeltypes")
 local wakes = require("nupp.runtime.provider.corewakes")
 local scheduler = require("nupp.runtime.scheduler")
+local taskcalls = require("nupp.runtime.taskcalls")
 local blockStorage = require("bytes.internal.allocatorstorage")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
@@ -489,6 +489,45 @@ local function receive(endpoint: any): (string, any)
             return status, message
         end
         wait(owner, 0)
+    end
+end
+
+-- How long a driver sleeps between two looks at a channel, and how many looks find
+-- nothing before it takes longer ones.
+-- shortcut: polls, since a wake would reach the scheduler too.
+const APART_POLL_MS = 1
+const APART_IDLE_MS = 5
+const APART_BUSY_LOOKS = 100
+
+local function restApart(looks: integer): nil
+    taskcalls.sleep(looks < APART_BUSY_LOOKS and APART_POLL_MS or APART_IDLE_MS)
+end
+
+--- The next message, or nil once the channel has closed, for the driver of a program
+--- it steps in slices. It waits on the host clock and never enters the scheduler, which
+--- is the stepped program's: a slice may have stopped inside a change to its state, and
+--- a turn of it would run the program's tasks.
+export function receiveApart(receiver: any): any
+    local looks: integer = 0
+    while true do
+        local status, message = tryReceive(receiver)
+        if status == "value" then
+            return message
+        elseif status == "closed" then
+            return nil
+        end
+        restApart(looks)
+        looks += 1
+    end
+end
+
+--- Sends `message` as `receiveApart` waits for one. Nothing is sent once the channel
+--- has closed.
+export function sendApart(sender: any, message: any): nil
+    local looks: integer = 0
+    while trySend(sender, message) == "full" do
+        restApart(looks)
+        looks += 1
     end
 end
 

@@ -1,5 +1,3 @@
-module nupp.runtime.vm.heap
-
 --[[
 The guest heap's allocator (contracts 4.1, 4.3, 5.1): objects with the fixed
 32-byte header, allocated in place from size-classed chunks that
@@ -30,6 +28,7 @@ const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
 const values = require("nupp.runtime.vm.values")
 const objecthash = require("nupp.runtime.vm.objecthash")
+const regionpages = require("nupp.runtime.vm.regionpages")
 
 -- Object kinds, as the header byte compiled code reads.
 export const KIND_FREED: uint64 = 0
@@ -231,7 +230,10 @@ export function releaseChunks(chunk: uint64): nil
 end
 
 --- A coroutine's inline payload begins with these words; the runtime that
---- runs it (`nupp.runtime.core.threads`) keeps its control after them. The
+--- runs it (`nupp.runtime.core.threads`) keeps its control after them, the
+--- first of it here for what reads another thread's calls (`failurereport`):
+--- whether it runs, how its resumer takes what it yields or raises, and the
+--- state and frame the resumer waits in. The
 --- first five are traced values, and `segment` addresses the first chunk
 --- of its frame stack (see STACK_CHUNK), each chunk's first and third words
 --- the base and cursor bounding the frame words the walk reads as root
@@ -248,6 +250,10 @@ export struct ThreadBody
     pages: uint64
     pagebytes: uint64
     datastacks: uint64
+    status: uint64
+    mode: uint64
+    resumerstate: uint64
+    resumerframe: uint64
 end
 
 --- A thread's data stacks (the core's `frames.DataStacks`): DATA_STACKS
@@ -718,6 +724,10 @@ export struct Heap
 
     --- Snapshot identity, while history or a start-up base needs it.
     identity: Identity*?
+
+    --- The regions the program holds (`regionpages.Pool`), whose traced blocks
+    --- are roots, or 0 until it makes one.
+    programRegions: uint64
 end
 
 -- ---- words over mappings ---------------------------------------------------
@@ -1184,6 +1194,7 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
         h.coreTables = 0ULL
         h.incremental = 0ULL
         h.storageviews = 0ULL
+        h.programRegions = 0ULL
         h.generational = 0ULL
         h.minor = 0ULL
         h.genbase = 1048576
@@ -1255,6 +1266,8 @@ export function destroy(h: Heap*): nil
         h.stringIndex.base = 0ULL
         h.integerIndex.base = 0ULL
         releaseLarge(h)
+        regionpages.close(h.programRegions)
+        h.programRegions = 0ULL
         -- Counts a failed `enableIdentity` mapped are released here too.
         local i: uint64 = 0
         while i < h.chunks.count do

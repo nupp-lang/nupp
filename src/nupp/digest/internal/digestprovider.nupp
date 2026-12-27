@@ -18,7 +18,6 @@ The facade closes state on successful or failed finalization. Standard digest
 names retain their standard output sizes. MD5 and SHA-1 support interoperability;
 applications requiring collision resistance must choose an appropriate digest.
 ]]
-module nupp.digest.internal.digestprovider
 
 local {type Span, type ByteWriteSpan} = require("bytes.span")
 

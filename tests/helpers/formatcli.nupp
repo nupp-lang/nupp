@@ -5,7 +5,6 @@ Naming files formats those files; naming none asks about the project. The
 second is the one with teeth: it decides which files a `-w` is allowed to
 rewrite, and a tree holds plenty that nobody writes by hand.
 ]]
-module tests.helpers.formatcli
 
 local loader: any = require
 export const HERE: any = loader("tests.helpers.paths").absoluteTests

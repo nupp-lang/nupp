@@ -6,7 +6,6 @@ the modules its suites load. Looking at a suite's source as well as a short list
 makes the safe choice the default when a new suite reaches a process-wide
 facility.
 ]]
-module nupp.tools.test.lanes
 
 const fs = require("nupp.compiler.fs")
 const {type Lane as LaneName} = require("nupp.tools.test.options")
@@ -20,6 +19,7 @@ const PROCESS_ISOLATED: {[string]: boolean} = {
     firstcalltest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
+    evaldebuggingtest = true,
     evalsemanticstest = true,
     evalstest = true,
     templatemanifesttest = true,

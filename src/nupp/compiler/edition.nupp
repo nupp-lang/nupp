@@ -6,7 +6,6 @@ the package is checked and lowered by it; a module never chooses one of its own.
 A manifest without the key is edition 1, the language as it was before editions
 existed. See specs/todo/language/editions-and-migration.md.
 ]]
-module nupp.compiler.edition
 
 --- The edition before the key existed, and what a manifest without it means.
 export const FIRST: integer = 1

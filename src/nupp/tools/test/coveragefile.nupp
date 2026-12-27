@@ -2,7 +2,6 @@
 Hands a covered run's counters to `nupp test --coverage`, which merges them once
 the process has ended.
 ]]
-module nupp.tools.test.coveragefile
 
 const fs = require("nupp.compiler.fs")
 const json = require("nupp.tools.test.json")

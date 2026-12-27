@@ -1,5 +1,3 @@
-module tests.helpers.plaincodec
-
 local loader: any = require
 local globals: any = _G
 
@@ -13,4 +11,4 @@ local function find(): any
     return loaded and legacy or loader("nupp.compiler.project.plaincodec")
 end
 
-export = find()
+return find()

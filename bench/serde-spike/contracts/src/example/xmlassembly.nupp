@@ -1,5 +1,3 @@
-module example.xmlassembly
-
 const assert2 = require("assert")
 
 local core = require("serde")

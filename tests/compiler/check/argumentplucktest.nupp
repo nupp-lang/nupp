@@ -115,7 +115,7 @@ function M.onlyOneFinalFunctionLiteralMayFollowNamedArguments(): nil
 local function invoke(name: string, callback: function(): string): string
     return callback()
 end
-local callback = function(): string return "done" end
+local function callback(): string return "done" end
 ]]
     for _, arguments in ipairs({
         "name = \"load\", callback",

@@ -21,7 +21,6 @@ at: `.kind` for `s.kind = v`, `.items*` for `s.items[i] = v`, where the star say
 anything beneath may have changed, and `*` alone for `s[k] = v`. The empty path
 is the binding itself, which only a captured name can be rebound by.
 ]]
-module nupp.compiler.check.mutation
 
 local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
@@ -896,13 +895,19 @@ export function prescan(view: View, root: any): Summaries
             scanFunction(ctx, S.field(view, node, "body"), key, method, hasSelf)
             return
         elseif kind == "inlineMethod" then
-            scanFunction(
-                ctx,
-                S.field(view, node, "body"),
-                nil,
-                S.field(view, node, "name") and S.field(view, node, "name").text or nil,
-                true
-            )
+            local name = S.field(view, node, "name") and S.field(view, node, "name").text or nil
+            local outside = node.ownerDeclaration ~= nil
+            local key: string? = nil
+            if outside and name then
+                -- `R.f` written outside its block may be called by that path.
+                local parts: {string} = {}
+                for index, qualifier in ipairs(node.qualifiers) do
+                    parts[index] = qualifier.text
+                end
+                parts[#parts + 1] = name
+                key = table.concat(parts, ".")
+            end
+            scanFunction(ctx, S.field(view, node, "body"), key, name, not outside)
             return
         elseif kind == "funcExpr" then
             scanFunction(ctx, S.field(view, node, "body"), nil, nil, false)
@@ -1389,7 +1394,7 @@ export function writtenRoots(
             return
         end
         local kind = S.kind(view, node)
-        if kind == "funcExpr" or kind == "shortfn" or kind == "localFuncStmt" or kind == "funcStmt" then
+        if kind == "funcExpr" or kind == "shortfn" or cst.FUNCTION_DECLARATIONS[kind] then
             return
         elseif kind == "fornumStmt" and S.field(view, node, "var") and cst.isToken(S.field(view, node, "var")) then
             integers[S.field(view, node, "var").text] = true

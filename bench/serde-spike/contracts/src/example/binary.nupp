@@ -1,5 +1,3 @@
-module example.binary
-
 local core = require("serde")
 
 -- A deliberately small, versioned fixture format. Every field is framed,

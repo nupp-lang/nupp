@@ -21,10 +21,6 @@ end
 
 local function run(name: string, body: string): integer
     local source = [[
-module ]]
-        .. name
-        .. [[
-
 local resources = {closed = 0}
 local interface Token end
 local record Value<T> is Token
@@ -51,7 +47,7 @@ end
 function resources.run(): nil
     Factory(value = 7):use()
 end
-export = resources
+return resources
 ]]
     local resources: any = program.run(checked(source, name), name, name .. ".nupp")
     resources.run()
@@ -79,8 +75,6 @@ function M.loadedCheckedModuleDoesNotNeedItsSource(): nil
     local name = "checkedfixture"
     local result = checked(
         [[
-module checkedfixture
-
 local calls: integer = 0
 export function next(): integer
     calls += 1

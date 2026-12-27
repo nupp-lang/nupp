@@ -408,7 +408,7 @@ function M.anExpectedLiteralInfersItsResults(): nil
     clean(
         body .. table.concat(
             {
-                "local plain = function(x: integer) return tostring(x) end",
+                "local function plain(x: integer) return tostring(x) end",
                 "local loose: {integer} = map({1, 2}, plain)",
                 "return loose",
             },

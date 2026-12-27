@@ -43,7 +43,6 @@ reaches through it: each method it calls, field it reads and operator it
 applies, its type for every other use, and the dictionary of each generic it
 passes the binder on to.
 ]]
-module nupp.compiler.instantiations
 
 const analysis = require("nupp.compiler.analysis")
 const cst = require("nupp.compiler.syntax.cst")

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.coderecipe
 
 -- Code admitted after the program started. A fresh instance of the same
 -- image replays the chunks in admission order to get the same function IDs.

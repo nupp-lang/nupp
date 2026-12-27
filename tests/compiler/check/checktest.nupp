@@ -305,7 +305,6 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
         diagsOf(
             table.concat(
                 {
-                    "module shadowed",
                     "local fired: integer = 0",
                     "export function bump(): nil",
                     "    fired = fired + 1",
@@ -317,41 +316,30 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
                 "\n"
             )
         ),
-        "NUPP2008:6"
-    )
-    testAssert.eq(
-        diagsOf(
-            table.concat(
-                {
-                    "module shadowed",
-                    "local record fired",
-                    "    n: integer",
-                    "end",
-                    "export function fired(): integer return 1 end",
-                },
-                "\n"
-            )
-        ),
         "NUPP2008:5"
     )
     testAssert.eq(
         diagsOf(
             table.concat(
-                {
-                    "module shadowed",
-                    "export function fired(): integer return 1 end",
-                    "export function fired(): integer return 2 end",
-                },
+                {"local record fired", "    n: integer", "end", "export function fired(): integer return 1 end",},
                 "\n"
             )
         ),
-        "NUPP2008:3",
+        "NUPP2008:4"
+    )
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {"export function fired(): integer return 1 end", "export function fired(): integer return 2 end",},
+                "\n"
+            )
+        ),
+        "NUPP2008:2",
         "two exports are reported once"
     )
     assertClean(
         table.concat(
             {
-                "module shadowed",
                 "local count: integer = 0",
                 "export function fired(): integer",
                 "    count = count + 1",
@@ -995,7 +983,7 @@ function M.callsInvalidateNarrowingThroughMutationAndCapture(): nil
             table.concat(
                 {
                     "local value: string? = \"ready\"",
-                    "local clear = function(): nil value = nil end",
+                    "local function clear(): nil value = nil end",
                     "if value then",
                     "   clear()",
                     "   local text: string = value",
@@ -1367,7 +1355,7 @@ function M.cleanPrograms(): nil
     assertClean("local b: boolean = 1 < 2")
     assertClean("local o: number? = nil")
     assertClean("local u: number | string = \"hi\"")
-    assertClean("local f = function(x: number): number return x * 2 end\nlocal y: number = f(3)")
+    assertClean("local function f(x: number): number return x * 2 end\nlocal y: number = f(3)")
     assertClean("local t: {number} = {1, 2, 3}")
     assertClean("local m: {[string]: number} = {}")
     assertClean("local p: {x: number, y: number} = {x = 1, y = 2}")
@@ -1924,14 +1912,14 @@ function M.returnChecking(): nil
 end
 
 function M.callChecking(): nil
-    local callSource = "local f = function(n: number) end\nf(\"x\")"
+    local callSource = "local function f(n: number) end\nf(\"x\")"
     local code, callDiags = diagsOf(callSource)
     testAssert.eq(code, "NUPP2006:2")
     testAssert.eq(#(callDiags[1].related or {}), 1, "bad argument points back to the callable declaration")
     assert(callDiags[1].help:find("parameter list", 1, true), "bad call says what to compare")
-    testAssert.eq((diagsOf("local f = function(n: number) end\nf(1, 2)")), "NUPP2007:2")
+    testAssert.eq((diagsOf("local function f(n: number) end\nf(1, 2)")), "NUPP2007:2")
     testAssert.eq((diagsOf("local n: number = 1\nn(2)")), "NUPP2005:2")
-    assertClean("local f = function(...: number): number return 0 end\nf(1, 2, 3)")
+    assertClean("local function f(...: number): number return 0 end\nf(1, 2, 3)")
 end
 
 function M.omittedArgumentMustAcceptNil(): nil
@@ -2878,14 +2866,14 @@ end
 -- Exports of a declared module must be typed, so a `.nupp` file leaving a
 -- parameter and a result unannotated reports both.
 function M.untypedExportsAreReported(): nil
-    local source = table.concat({"module models", "", "export function double(n)", "    return n * 2", "end",}, "\n")
+    local source = table.concat({"export function double(n)", "    return n * 2", "end",}, "\n")
     local result = parser.parse(source, "models.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local codes = {}
     for j, d in ipairs(places.seen(check.check(result, "models.nupp"), source)) do
         codes[j] = d.code .. ":" .. d.line
     end
-    testAssert.eq(table.concat(codes, " "), "NUPP2106:3 NUPP2106:3", "a .nupp file reports both")
+    testAssert.eq(table.concat(codes, " "), "NUPP2106:1 NUPP2106:1", "a .nupp file reports both")
 end
 
 function M.constructionWidensAnInferredLiteral(): nil

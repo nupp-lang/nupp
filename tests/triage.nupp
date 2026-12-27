@@ -20,7 +20,6 @@ the reference runner it decides which over-budget suites fail
 (`tests/budgets.nupp`).
 `suitetriagetest` holds it to the suites on disk.
 ]]
-module tests.triage
 
 --- One suite's disposition.
 export record Entry
@@ -113,6 +112,7 @@ cliargtest                    | keep        | -                     | the standa
 clibrarypathstest             | keep        | -                     | the tools: `scripts/c-library-paths` and the standard bindings that ask it (`nupp.compiler.project.libraries`) build only the library a program binds; keeps the process starts that test stdout and stderr
 clidoctest                    | keep        | -                     | the tools: The CLI page, held to what the binary prints; keeps the process starts that test stdout and stderr
 clitest                       | keep        | -                     | the tools: The derived command registry and shared terminal policy; keeps the process starts that test argument parsing
+compactsavetest               | keep        | -                     | a save's encoding gives the graph back byte for byte, is a fraction of its size, and a damaged one is refused
 compilerbackendtest           | keep        | -                     | the compiler: compression facade requires its catalog backend; backend prerequisite does not change import effects
 compilercheckstest            | keep        | -                     | the compiler checks: the budget, the runner's verdict and how a check file becomes a CI leg
 compressiondifferentialtest   | keep        | -                     | the standard library: Differential compression coverage
@@ -149,6 +149,12 @@ coretaskownershiptest         | retire-with | optimizing-tier       | checks tas
 corewarnlogtest               | retire-with | collector-and-barrier | routes the current core's `__gc` finalizer warnings, which collector-and-barrier deletes
 coveragereporttest            | keep        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves
 coveragetest                  | keep        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; keeps the process starts that test exit codes
+debugchangestest              | keep        | -                     | the search for what last changed a value, against random programs checked after every store, with planted missing marks
+debugprogramtest              | keep        | -                     | nupp debug: programs that fail, exit, hang and overflow, each run as an agent runs it, and what is saved of them
+debugreporttest               | keep        | -                     | the reader of failure reports: frames, values, paths and pages from written ones, and a refusal of damaged ones
+debugrowstest                 | keep        | -                     | debug rows: the same code with and without them, none unless asked for, and a refusal of rows that don't hold
+debugrunstest                 | keep        | -                     | saved runs: names, expiry, sizes, permissions, hidden secrets and the disclosure level
+debugservertest               | keep        | -                     | the debugger's answers and the MCP server, in process: schemas, size limits, both protocols and cancellation
 declarationstest              | keep        | -                     | the typed core's generator: numbering, refusals, binding times and the checked-in opcode table
 declarationwitnessestest      | keep        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | keep        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument
@@ -180,6 +186,7 @@ doctest                       | keep        | -                     | the tools:
 doexpressiontest              | keep        | -                     | the checker: early yield and nested expressions; lazy operands and falsy results
 duplicateclitest              | keep        | -                     | the tools: project audit uses include roots and produces navigable json; explicit files restrict the comparison corpus; keeps the process starts that test stdout and stderr
 duplicatestest                | keep        | -                     | the tools: matches whole functions across files and ignores trivia; renames locals consistently but exact mode keeps names
+durabletypestest              | keep        | -                     | the checker: a registered saved type matches its nupp.schemas line, and a change needs a new version, a migration and a line
 edgestest                     | keep        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged
 editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
 editiontest                   | keep        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2
@@ -187,6 +194,7 @@ effectregiontest              | keep        | -                     | the checke
 effecttransporttest           | keep        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding
 elseiftest                    | keep        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
 evalcatalogtest               | keep        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
+evaldebuggingtest             | keep        | -                     | integration: each debugging task fails as planted and passes repaired
 evalfilesystemtest            | keep        | -                     | integration: copies diffs and writes readable records
 evalsemanticstest             | keep        | -                     | integration: grades and summarizes evaluation results
 evalstest                     | keep        | -                     | integration: the evaluation harness is implemented and tested in nupp
@@ -213,6 +221,7 @@ fmttest                       | keep        | -                     | the tools:
 fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
+foldtest                      | keep        | -                     | comptime and derive: calls run while a program is built answer as they do when it runs
 foreigncallstest              | keep        | -                     | The arm64 backend's calls to C, by each platform's convention, against a C function of each signature class; keeps the process starts that compile them
 framerootstest                | keep        | -                     | the typed frame layout table: a collection at a safepoint keeps what each live reference kind reaches, by its storage class
 frozenregiontest              | keep        | -                     | the image format: a frozen graph reads back with its sharing, cycles, numbers and sets, and a damaged region is refused
@@ -246,12 +255,14 @@ hotreloadwatchtest            | keep        | -                     | integratio
 httpnativetest                | keep        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
 importctest                   | keep        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; keeps the process starts that compile the C it generates
+importtest                    | keep        | -                     | the project model: what imports and publishing exports bind, load, refuse and print; a function bound to a local name is refused
 incrementaltest               | keep        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies
 indexedassignmenttest         | keep        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinefunctiontest            | port        | -                     | the compiler: an `@inline` call runs its body once, in order, with its own names, results and cleanups; an error keeps its line
 inlinemethodtest              | keep        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
+inlinetest                    | keep        | -                     | Small functions put in place of calls: random programs answer the same and leave the same bytes (nupp.compiler.backend.inline)
 instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
 interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
@@ -268,6 +279,7 @@ layouttest                    | keep        | -                     | C interop:
 lexertest                     | keep        | -                     | the parser: trivia arena providers share one contract; packed fields and plain copies
 libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
 librarytextstest              | retire-with | stencil-tier          | holds the current core's generated library texts, which stencil-tier deletes
+libraryimagestest             | keep        | -                     | the project model: a saved library module reads back as its check left it, and one from another compiler or a changed source is not used
 logtest                       | keep        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | keep        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | keep        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
@@ -277,9 +289,11 @@ materializeobservetest        | keep        | -                     | comptime a
 mathnamespacetest             | keep        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
 memberstest                   | keep        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
 methodprotocoltest            | keep        | -                     | the checker and runtime: equality, hashing, order, indexing, iteration, literals and cleanup by method, on a map and an array built only from the protocol
+methodsoutsidetest            | keep        | -                     | the checker and runtime: functions written outside a record, struct or interface block, their constructors, overloads, defaults and refusals
 methodtest                    | keep        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
+movemethodstest               | keep        | -                     | the tools: `nupp migrate --methods` moves functions out of blocks and reports what it cannot move; a second run changes nothing
 narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing
 nativecatalogbudgettest       | retire-with | optimizing-tier       | budgets the old route's native catalog, which optimizing-tier deletes
@@ -330,39 +344,39 @@ partitionworkloadtest         | port        | -                     | integratio
 pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider
 pebackgroundtest              | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The data a compile off the running task is sent and answers as (`nupp.compiler.pe.background`): what `encode` writes, `decode` reads back as it was
 pebuildertest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The partial evaluator's graph builder: on-demand SSA, closed blocks, known values across joins, structured region identities and linear build time
-pecappeddifferentialtest      | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-pecaststest                   | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+pecappeddifferentialtest      | retire-with | core-interpreter      | the `Differential` job, which `interp-random-programs` replaces
+pecaststest                   | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: casts, conditional expressions, parameter modes and generic functions through the evaluator
 pechunktest                   | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: Runtime `load` chunks through the partial evaluator: a chunk is plain Lua, the body of a function of `...` whose free names are fields of its environment, or a checked Nupp module compiled as a module instance (`nupp.compiler.vm.corechunk`)
 pecleanupregistrationstest    | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: Cleanup registrations through the partial evaluator: a function a type names as its cleanup is set in the core's registry, under its checked key, by the statement that declares it, and a drop anywhere in the program finds it there
 pecleanupstest                | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: Owners released by the partial evaluator: a function whose locals bind affine values, or whose statements make owning temporaries, is built by the evaluator with the tagged profile's cleanup variant, which releases each owner as the function returns, ends or fails, as its scope ends or a break or continue leaves it, and each temporary as its statement ends; an owner dropped releases at the drop, a
-peclosurestest                | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-pecoreformtest                | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-pedifferentialtest            | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+peclosurestest                | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: closures, captures and errors through the evaluator
+pecoreformtest                | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: what the core form is made of
+pedifferentialtest            | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: random programs folded, compiled and run answer alike
 peentertest                   | retire-with | stencil-tier          | enters graph-stage code from the untyped bytecode's handlers, which stencil-tier deletes
 pegraphemittest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's route to machine code (nupp.compiler.pe.graphstage): `emit` lowers a handler-ABI graph through the owned backend straight to ARM64 words, and `place` binds the calls of that code where it is put
 pegraphpassestest             | retire-with | stencil-tier          | runs graph-stage passes over the untyped bytecode's graphs, which stencil-tier deletes
 pegraphstagetest              | retire-with | stencil-tier          | compiles runs of the untyped bytecode through the graph stage, which stencil-tier deletes
 pehandlertest                 | retire-with | stencil-tier          | derives handlers from `gueststep`, which stencil-tier deletes
-peloopstest                   | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-pemodulestatetest             | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-peorexitstest                 | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+peloopstest                   | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: numeric and generic loops through the evaluator
+pemodulestatetest             | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: module state through its cells
+peorexitstest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: or-exits through the evaluator
 peownercallstest              | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: An owner handed to a call closes exactly once: where the function called returns, where it raises before or after it takes the owner into its own hands, and where it closes the owner itself
 peownerstest                  | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: Every function owner of a module the core form reads has a core function: the evaluator finds one for anonymous closures, for closures a module's initializer makes, for a record's static functions and for functions inside a loop, not only for declared functions: an owner without one fails the compile
 pepartitiontest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: `own.partition` through the partial evaluator: the call's type does not say it gives two values, so a `local` that binds two names from it asks the profile for both parts
-pepolicytest                  | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+pepolicytest                  | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: the evaluator's budgets and specialization cache
 pepublishtest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: Publishing compiled code at run time (partial-evaluation compiler, Decision 12): a running program, built as a runtime unit (publish/nupp/core/publishunits.nupp), installs compiled code through the bridge's code-publication export, runs it, and frees it, while the collector traces the code's owner
-perecordstest                 | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+perecordstest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: records through the evaluator, and the ones it removes
 perfbudgettest                | keep        | -                     | lowering: Performance and capacity budgets, held by quantities that do not move with load; keeps the process starts that read a cold cache
 peroutetest                   | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The profile a program is lowered through (`nupp.compiler.pe.route`): the partial evaluator builds every function and module initializer, each graph passes the gates before it is answered, and an owner the evaluator does not build is a compile error that names it, says why and says where
 pesafepointtest               | retire-with | stencil-tier          | holds graph-stage safepoints to the untyped bytecode's handlers, which stencil-tier deletes
-pescalartest                  | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-pesuspensiontest              | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+pescalartest                  | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: scalar functions through the evaluator answer as the program does
+pesuspensiontest              | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: coroutines through the evaluator
 pesyntaxsweeptest             | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: Every kind of operand where every construct takes one, and every kind of statement in every kind of block (`syntaxsweep.lua`): each pair the checker takes compiles, and an operand that is its class's plain value answers as a name of that value does there
-pesyntaxtest                  | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-petaggedhookstest             | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+pesyntaxtest                  | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: the constructs the core form desugars
+petaggedhookstest             | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: library functions the tagged profile lowers
 petieruptest                  | retire-with | stencil-tier          | tiers up a running program from the untyped bytecode, which stencil-tier deletes
 peunitstest                   | retire-with | stencil-tier          | builds the runtime's `gueststep` service units, which stencil-tier deletes
-pevarargstest                 | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
+pevarargstest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: variadic functions through the evaluator
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
 placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | keep        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps
@@ -428,10 +442,12 @@ regexenginetest               | port        | -                     | the standa
 regexparsertest               | port        | -                     | the standard library: the IR the regex parser builds, its character sets and the span of each refusal
 regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
 reifiablerecordtest           | keep        | -                     | the checker: its cases
+rendertest                    | keep        | -                     | comptime and derive: a body rendered to run while a program is compiled keeps every kind and part of what it says, or is refused
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | keep        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors
 runtimetest                   | keep        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order
+runtimelinktest               | keep        | -                     | The x86-64 runtime as assembler text: calls bound by label, the arena its deepest chain takes, imports and foreign symbols (nupp.compiler.backend.x64.runtimelink)
 s0allocationtest              | keep        | -                     | The owned backend's register allocator and the checker that proves its allocations (nupp.compiler.backend.allocate, allocationcheck)
 s0arm64test                   | keep        | -                     | The owned backend's ARM64 assembler: golden encodings, refused operands and the register sets (nupp.compiler.backend.arm64.encode, target)
 s0framepairtest               | keep        | -                     | The owned backend's sequencing of independent frame copies on block edges
@@ -447,6 +463,7 @@ sdlgamepadtest                | keep        | -                     | the standa
 sdlpumptest                   | keep        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler
 sdlruntimetest                | keep        | -                     | the standard library: The SDL runtime module: routing, the lifecycle keeper, and, where NUPP_SDL3_LIBRARY names SDL3, a pump of the events subsystem with no video
 sdlwindowtest                 | keep        | -                     | the standard library: The SDL3 window provider
+searchtest                    | keep        | -                     | the tools: a name finds its declaration and each use by how it reaches it; definitions need no check and uses are kept until an edit reaches them
 selfhostdeclarationstest      | keep        | -                     | integration: the compiler's own declarations hoist, nested and qualified types resolve through their owners, and per-kind nodes form a discriminated union
 selfhostnarrowingtest         | keep        | -                     | integration: the narrowing the compiler's own sources need survives joins, keeps type parameters and follows aliased discriminants
 selfhosttest                  | keep        | -                     | integration: the record features the compiler needed to describe itself: private fields, nominal applications, identity tests, optional fields and maps
@@ -460,9 +477,13 @@ shellsyntaxtest               | keep        | -                     | the compil
 simdapiidentitytest           | keep        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
 simdfixedlanestest            | keep        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
 simdreducertest               | keep        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
+snapshotclitest               | keep        | -                     | nupp snapshot inspect prints where a save's bytes go
 snapshotpolicytest            | port        | -                     | the checker: captures are held to restore policies, and `prepare` to reversible effects
+snapshotbasetest              | keep        | -                     | a save against a start-up base holds only what changed and gives the whole graph back byte for byte
+snapshotdraintest             | keep        | -                     | a drain holds new operations, lets an atomic step finish and reports what is left
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
 snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
+snapshotsizetest              | keep        | -                     | a save's sizes by root, type and field path, and a save held to a number of bytes
 snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore; structs copy by layout and typed pointers follow what they point at
 soatest                       | keep        | -                     | the standard library: allocator follows the layout and buffer growth; direct fields and whole rows keep value semantics
 spanloweringtest              | keep        | -                     | lowering: removed span members are unknown members; a lookalike indexed type cannot enter the trusted range
@@ -541,6 +562,7 @@ unsignedtexttest              | keep        | -                     | A checked 
 unusedtest                    | keep        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
 unwindtest                    | keep        | -                     | the typed frame layout table: a panic runs each frame's cleanup records in release order up to its task boundary
 uritest                       | keep        | -                     | the standard library: `io.URI` through the real provider
+vectorpassestest              | keep        | -                     | tier 2's vector passes: adjacent stores and summing loops become vectors with every bit the same, and each lane of a span access is proved
 vmalternativeresulttest       | keep        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
 vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
 vmcolumnarsimdtest            | keep        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
@@ -556,6 +578,7 @@ windowtest                    | keep        | -                     | the standa
 workerreporttest              | keep        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
 workersupporttest             | keep        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases
 worktreetest                  | keep        | -                     | the tools: helper seeds only reusable worktree state; keeps the process starts that test exit codes
+x64selecttest                 | keep        | -                     | What the x86-64 selector writes: folded addresses, fused comparisons, registers put aside, values saved around calls, short branches (nupp.compiler.backend.x64.select)
 xmlcodecdecodetest            | keep        | -                     | The typed XML codec's decoding: member matching in and out of order, skipping, attributes, scalars from their lexical forms, the Smithy XML binding defaults, serde's options, and the binding path
 xmlcodecencodetest            | keep        | -                     | The typed XML codec's encoding: escaping, attributes, namespaces, the Smithy binding defaults, and round trips over seeded random values
 xmlconformancetest            | keep        | -                     | The W3C XML Conformance Test Suite (xmlts20130923) in the strict mode

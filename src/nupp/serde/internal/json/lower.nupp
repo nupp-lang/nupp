@@ -1,5 +1,4 @@
 @!internal
-module nupp.serde.internal.json.lower
 
 local core = require("nupp.serde.internal.value")
 local plans = require("nupp.serde.internal.json.plan")

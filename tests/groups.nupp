@@ -176,7 +176,7 @@ associatedgradualtest associatedlookuptest associatedmetadatatest associatedproj
 bindingpatterntest callableconstructiontest checktest declarationwitnessestest diagnosticrecordtest discardtest editiontest
 editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest nogclibrarytest storeeffectstest
-sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
+sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest methodsoutsidetest
 methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
 paralleljobstest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
@@ -185,7 +185,7 @@ materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
 gentest loopclosuretest loweringinvarianttest neutralpolicytest optimizetest
 passpermutationtest runtimereflectiontest spanloweringtest switchplantest tableintrinsictest
-tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest unitsbarenametest interfacehashtest interfaceimagetest plaincodectest
+tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest unitsbarenametest interfacehashtest interfaceimagetest libraryimagestest plaincodectest
 parallelcheckprotocoltest annotationtest elseiftest lexertest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
@@ -193,11 +193,11 @@ substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
-docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
+docheadingstest doclinkstest overloaddoctest duplicatestest searchtest movemethodstest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
 cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest builderstest scalarpassestest stencilstest stitchtest firstcalltest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
-framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
+toollayeringtest testrunnertest declarationstest builderstest scalarpassestest vectorpassestest stencilstest stitchtest firstcalltest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
+framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest debugrowstest debugreporttest debugchangestest debugrunstest debugservertest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -207,9 +207,9 @@ for name in (
 aotblockguardtest aotbudgettest aotbuildtest aotchecktest aotclitest
 aotdifferentialtest aotexpressiontest aotincrementaltest aotmixedwidthtest aotnativeonlytest
 aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest 
-effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest
+effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest foldtest rendertest
 deriveprovidertest materializeirtest cdeftest cheadertest importctest
-perfbudgettest cachestamptest declaredmoduletest incrementaltest edgestest parallelchecktest
+perfbudgettest cachestamptest declaredmoduletest importtest incrementaltest edgestest parallelchecktest
 preludecachetest projectlinktest projecttest targetprofiletest
 fixedwidthtest browserhosttest browserprovidertest browserworkerstest lua51compattest
 evalstest selfhosttest timerstest fleettest
@@ -229,7 +229,7 @@ serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
 clitest duplicateclitest coveragereporttest coveragetest clidoctest
 diagnosticgoldentest doctest examplestest explaintest
 referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
-associatedtoolingtest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
+debugprogramtest associatedtoolingtest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
 ):gmatch("%S+") do
@@ -279,6 +279,12 @@ scopes.handlerordertest = "integration"
 scopes.partitionworkloadtest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
+scopes.durabletypestest = "integration"
+scopes.snapshotdraintest = "integration"
+scopes.snapshotsizetest = "integration"
+scopes.snapshotbasetest = "integration"
+scopes.snapshotclitest = "integration"
+scopes.compactsavetest = "integration"
 scopes.snapshotstoragetest = "integration"
 scopes.checkpointencodertest = "integration"
 scopes.unsignedtexttest = "integration"
@@ -338,7 +344,7 @@ scopes.nativecodecabittest = "integration"
 -- The owned native backend's own cases (nupp.compiler.backend).
 for name in (
     "backendtest foreigncallstest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest "
-    .. "s0selectiontest"
+    .. "s0selectiontest runtimelinktest x64selecttest inlinetest"
 ):gmatch("%S+") do
     scopes[name] = "component"
 end
@@ -444,6 +450,8 @@ scopes.evalsemanticstest = "component"
 scopes.evalstest = "integration"
 
 scopes.evalcatalogtest = "integration"
+
+scopes.evaldebuggingtest = "integration"
 
 scopes.evalfilesystemtest = "integration"
 
@@ -698,6 +706,7 @@ stdlib/warn
 tools
 tools/coverage
 tools/lsp
+tools/search
 tools/toolchain/progress/cli
 tools/toolchain/progress/reporter
 ]]
@@ -743,6 +752,7 @@ enable(
     [[
 integration/compiler/evals/catalog
 integration/compiler/evals/compiler
+integration/compiler/evals/debugging
 integration/compiler/evals/filesystem
 integration/compiler/evals/semantics
 ]]
@@ -781,6 +791,7 @@ packages["stdlib/io/window"] = {cache = false, reason = "Compiles a C header lay
 packages["stdlib/io/device"] = {cache = false, reason = "Live SDL3 library and device conformance."}
 packages["stdlib/io/net"] = {cache = false, reason = "Live network, TLS and socket-provider conformance."}
 packages["tools/bench"] = {cache = false, reason = "Builds benchmark projects against external pkg-config libraries."}
+packages["tools/debug"] = {cache = false, reason = "Debugged programs run live, so host load and signals reach them."}
 packages["tools/packaging"] = {cache = false, reason = "Release and external packaging/toolchain state."}
 packages[
     "tools/packaging/bundle/buffers"
@@ -939,6 +950,7 @@ local processes = {
         serdecontracttest = "exit codes",
         worktreetest = "exit codes",
         clidoctest = "stdout and stderr",
+        debugprogramtest = "stdout and stderr",
         duplicateclitest = "stdout and stderr",
         jsonschematest = "stdout and stderr",
         lsptest = "stdout and stderr",

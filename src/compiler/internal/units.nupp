@@ -7,7 +7,6 @@ The checker sends each call here with one more argument, the types written at th
 call (nupp.compiler.check.compilercalls), because the public functions cannot show
 an argument no caller writes.
 ]]
-module compiler.internal.units
 
 const diagnosticMod = require("nupp.compiler.diagnostic")
 const diagnosticsMod = require("nupp.compiler.diagnostics")

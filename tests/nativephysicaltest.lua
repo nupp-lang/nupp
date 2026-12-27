@@ -140,7 +140,6 @@ function M.rawAbiDependentLocalsRetainExactFieldOwner()
     local file = assert(io.open(path, "wb"))
     file:write(
         [[
-module nupp.test.fieldowner
 const native = require("nupp.runtime.vm.intrinsics")
 local struct Box
     value: uint64
@@ -166,6 +165,8 @@ local function write(address: uint64, seed: uint64): uint64
         return borrowed.value
     end
 end
+-- A file is a module, which a native unit holds, once it exports something.
+export const REVISION: uint64 = 1ULL
 ]]
     )
     file:close()
@@ -395,7 +396,6 @@ end
 local function headerFixture()
     return checked(
         [[
-module nupp.test.nativephysicalfixture
 local heap = require("nupp.runtime.vm.heap")
 local native = require("nupp.runtime.vm.intrinsics")
 local function read(address: uint64): uint64

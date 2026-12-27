@@ -77,7 +77,9 @@ find_library(
 add_executable(c-library-probe probe.c)
 target_compile_definitions(
   c-library-probe
-  PRIVATE NUPP_EXPECT_TARGET="${NUPP_TARGET}"
+  PRIVATE
+    NUPP_EXPECT_TARGET="${NUPP_TARGET}"
+    NUPP_PROBE_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/openssl.cnf"
 )
 target_include_directories(
   c-library-probe

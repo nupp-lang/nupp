@@ -1,5 +1,3 @@
-module nupp.util.internal.bitset
-
 const BITS_PER_WORD = 32
 const WORD_SHIFT = 5
 const BIT_MASK = 31

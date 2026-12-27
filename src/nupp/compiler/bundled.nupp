@@ -17,7 +17,6 @@ the compiler. The checker loads the prelude through it, and documentation render
 the same declarations through it; a shared leaf is what keeps the second from
 importing the first.
 ]]
-module nupp.compiler.bundled
 
 -- The directory depends only on the source name. A host can replace its
 -- debug hook between calls, so check the name before reusing the last path.

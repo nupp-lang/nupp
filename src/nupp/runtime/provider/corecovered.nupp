@@ -13,7 +13,6 @@ making a second file or device buffer would be wrong. A covered value crosses
 as a stand-in: a table of the same type with none of its fields, which saves as
 the descriptor taken from the live value.
 ]] @!internal
-module nupp.runtime.provider.corecovered
 
 local codec = require("nupp.compiler.project.plaincodec")
 local metatable = require("nupp.internal.metatable")
@@ -71,14 +70,15 @@ export function capturer(run: RunHook, crossing: boolean): function(any): (codec
         local subject = restorepolicies.subject(value)
         local owner = metatable.get(subject)
         local shape = owner ~= nil and shapes[owner] or nil
-        if shape == nil then
+        local key = shape ~= nil and shape.key or reflection.declarationKey(owner)
+        if shape == nil and key == nil then
             return nil, nil
         end
         local standin = standins[value]
         if standin ~= nil then
             return saved(standin.name, standin.descriptor, standin.choice)
         end
-        local policy = shape.key ~= nil and restorepolicies.covering(shape.key) or nil
+        local policy = key ~= nil and restorepolicies.covering(key) or nil
         if policy == nil then
             return nil, nil
         end
@@ -98,7 +98,8 @@ end
 export function binding(
     saved: codec.RecordSchema,
     run: RunHook,
-    stage: (function(any, any): nil)?
+    stage: (function(any, any): nil)?,
+    mode: restorepolicies.Mode?
 ): codec.RecordBinding?
     local crossing = saved.name:sub(1, #STANDIN) == STANDIN
     if not crossing and saved.name:sub(1, #SAVED) ~= SAVED then
@@ -137,7 +138,7 @@ export function binding(
             local made = run(
                 "prepare",
                 function(given: any): any
-                    return prepare(given, {mode = "resume", path = path})
+                    return prepare(given, {mode = mode or "resume", path = path})
                 end,
                 descriptor
             )

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corepiece
-
 -- A module piece: one module of a checked v8 program, lowered, normalized,
 -- verified and derived to executable code on its own, numbered locally. Its
 -- owners are its initializer and then its functions in discovery order. What

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.recordkinds
-
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local numeric = {int64 = true, uint64 = true, num = true, number = true, integer = true}
 local arithmetic = {Add = true, Sub = true, Mul = true, Mod = true}

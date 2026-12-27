@@ -1,5 +1,3 @@
-module nupp.core.x64publicationloop
-
 local function checkedLoop(value: boolean): boolean
     repeat
         value = not value
@@ -8,4 +6,4 @@ local function checkedLoop(value: boolean): boolean
     return value
 end
 
-export = checkedLoop(os.getenv("NUPP_X64_LOOP") == "1")
+return checkedLoop(os.getenv("NUPP_X64_LOOP") == "1")

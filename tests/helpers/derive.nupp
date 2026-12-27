@@ -1,5 +1,3 @@
-module tests.helpers.derive
-
 local loader: any = require
 export const testAssert: any = require("assert")
 -- Compiler-owned declaration derives: semantic members, factory projection, and

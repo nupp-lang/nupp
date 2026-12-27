@@ -1,5 +1,3 @@
-module contract.luaallocator
-
 local contract = require("contract.allocator")
 local storage = require("contract.luastorage")
 

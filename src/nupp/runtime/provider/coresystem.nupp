@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coresystem
 
 const calls = require("nupp.runtime.hostcalls")
 const PLATFORM = 0

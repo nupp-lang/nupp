@@ -21,8 +21,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/jobs.nupp"
         ] = [[
-module jobs
-
 const tasks = require("coroutine")
 
 export function cancellable(limit: integer): integer
