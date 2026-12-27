@@ -1,0 +1,145 @@
+--[[
+Which answers of the compiler's query graph count as the same.
+
+`nupp.compiler.project.incremental` computes a query again when something it read
+changed, and stops there when these say that the new answer is the old one, so
+what read it isn't computed again.
+]]
+
+@!internal
+
+const env = require("nupp.compiler.project.env")
+const stable = require("nupp.compiler.stable")
+
+local function sameDeprecation(left: any?, right: any?): boolean
+    if left == nil or right == nil then
+        return left == right
+    end
+
+    return left.reason == right.reason and left.replacement == right.replacement
+end
+
+--- Whether two headers say the same thing, which is what decides that a reparse
+--- changed nothing a dependent could see.
+export function sameHeader(a: env.Header?, b: env.Header?): boolean
+    if not a or not b then
+        return false
+    end
+    if a.path ~= b.path
+        or a.moduleName ~= b.moduleName
+        or a.declaredModuleName ~= b.declaredModuleName
+        or (a.moduleToken and a.moduleToken.offset) ~= (b.moduleToken and b.moduleToken.offset)
+        or a.moduleLocal ~= b.moduleLocal
+        or #a.declarations ~= #b.declarations
+        or #(a.dependencies or {}) ~= #(b.dependencies or {})
+        or table.concat(a.loads or {}, " ") ~= table.concat(b.loads or {}, " ")
+    then
+        return false
+    end
+    for index, name in ipairs(a.dependencies or {}) do
+        if name ~= b.dependencies[index] then
+            return false
+        end
+    end
+    for index, left in ipairs(a.declarations) do
+        local right = b.declarations[index]
+        if left.name ~= right.name
+            or left.kind ~= right.kind
+            or left.statKind ~= right.statKind
+            or left.visibility ~= right.visibility
+            or left.isAnnotation ~= right.isAnnotation
+            or not sameDeprecation(left.deprecated, right.deprecated)
+            or left.signature ~= right.signature
+            or left.token.offset ~= right.token.offset
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function entrySurface(entry: any): any
+    return {
+        name = entry.name,
+        path = entry.path,
+        moduleName = entry.moduleName,
+        visibility = entry.visibility,
+        kind = entry.kind,
+        signature = entry.signature,
+        isAnnotation = entry.isAnnotation,
+        deprecated = entry.deprecated,
+        offset = entry.definition and entry.definition.token and entry.definition.token.offset or nil,
+    }
+end
+
+--- What readers can see of index entries, without the parse each came from.
+export function entryListSurface(entries: {any}?): {any}
+    local out: {any} = {}
+    for _, entry in ipairs(entries or {}) do
+        out[#out + 1] = entrySurface(entry)
+    end
+
+    return out
+end
+
+--- Whether two plain values are written the same.
+export function sameStable(a: any, b: any): boolean
+    return stable(a) == stable(b)
+end
+
+--- Whether two lists of index entries look the same to their readers.
+export function sameEntryLists(a: any, b: any): boolean
+    return sameStable(entryListSurface(a), entryListSurface(b))
+end
+
+local function sameTypeMap(left: any, right: any): boolean
+    left, right = left or {}, right or {}
+    for name, value in pairs(left) do
+        if right[name] ~= value then
+            return false
+        end
+    end
+    for name, value in pairs(right) do
+        if left[name] ~= value then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function sameDefinitionMap(left: any, right: any): boolean
+    left, right = left or {}, right or {}
+    for name, definition in pairs(left) do
+        local other = right[name]
+        if not other
+            or definition.comptimeOnly ~= other.comptimeOnly
+            or definition.inlineBody ~= other.inlineBody
+            or not sameDeprecation(definition.deprecated, other.deprecated)
+        then
+            return false
+        end
+    end
+    for name in pairs(right) do
+        if not left[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- Whether two modules' exports are the same to what imports them.
+export function sameExports(left: any, right: any): boolean
+    if left == nil or right == nil then
+        return left == right
+    end
+    return left.nominalEffectFingerprint == right.nominalEffectFingerprint
+        and left.deriveInterfaceFingerprint == right.deriveInterfaceFingerprint
+        and left.comptimeFunctionFingerprint == right.comptimeFunctionFingerprint
+        and sameTypeMap(left.types, right.types)
+        and sameTypeMap(left.values, right.values)
+        and sameDefinitionMap(left.typeDefs, right.typeDefs)
+        and sameDefinitionMap(left.valueDefs, right.valueDefs)
+end

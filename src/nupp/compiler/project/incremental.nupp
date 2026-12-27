@@ -17,6 +17,7 @@ declaration site, so a recheck preserves their identity.
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local query = require("nupp.compiler.project.query")
+local cutoffs = require("nupp.compiler.project.cutoffs")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local check = require("nupp.compiler.check")
@@ -39,39 +40,8 @@ end
 -- What the index holds
 ----------------------------------------------------------------------------
 
---- An exported declaration, as a project header records it. Headers are compared field
---- by field to decide whether a reparse changed anything a dependent could see.
-export type Decl = {
-    name: string,
-    kind: string,
-    statKind: string,
-    visibility: string,
-    signature: string,
-    isAnnotation: boolean?,
-    deprecated: any?,
-
-    --- The token it was declared at; its offset keys the declaration site, which is
-    --- what keeps a nominal type's identity across rechecks.
-    token: any
-}
-
---- What a
-export type Header = {
-    path: string,
-    moduleName: string?,
-    declaredModuleName: string?,
-    moduleToken: any?,
-
-    --- The local the file returns, which qualified declarations attach to. Part of the
-    --- interface: changing it changes what the module exports.
-    moduleLocal: string?,
-
-    declarations: {Decl},
-    dependencies: {string},
-
-    --- The dependencies the module loads as it initializes.
-    loads: {string}
-}
+--- What a file declares, which `nupp.compiler.project.header` reads from it.
+export type Header = envMod.Header
 
 --- The result of checking a module.
 ---
@@ -430,59 +400,6 @@ export function new(rootDir: string, opts: table?): Inc
         return parser.parse(text, path)
     end)
 
-    --- Whether two headers say the same thing, which is what decides that a reparse
-    --- changed nothing a dependent could see.
-
-    ---------------------------------------------------------------------
-    -- Deciding what changed
-    ---------------------------------------------------------------------
-
-    local function sameDeprecation(left: any?, right: any?): boolean
-        if left == nil or right == nil then
-            return left == right
-        end
-
-        return left.reason == right.reason and left.replacement == right.replacement
-    end
-
-    local function sameHeader(a: Header?, b: Header?): boolean
-        if not a or not b then
-            return false
-        end
-        if a.path ~= b.path
-            or a.moduleName ~= b.moduleName
-            or a.declaredModuleName ~= b.declaredModuleName
-            or (a.moduleToken and a.moduleToken.offset) ~= (b.moduleToken and b.moduleToken.offset)
-            or a.moduleLocal ~= b.moduleLocal
-            or #a.declarations ~= #b.declarations
-            or #(a.dependencies or {}) ~= #(b.dependencies or {})
-            or table.concat(a.loads or {}, " ") ~= table.concat(b.loads or {}, " ")
-        then
-            return false
-        end
-        for index, name in ipairs(a.dependencies or {}) do
-            if name ~= b.dependencies[index] then
-                return false
-            end
-        end
-        for index, left in ipairs(a.declarations) do
-            local right = b.declarations[index]
-            if left.name ~= right.name
-                or left.kind ~= right.kind
-                or left.statKind ~= right.statKind
-                or left.visibility ~= right.visibility
-                or left.isAnnotation ~= right.isAnnotation
-                or not sameDeprecation(left.deprecated, right.deprecated)
-                or left.signature ~= right.signature
-                or left.token.offset ~= right.token.offset
-            then
-                return false
-            end
-        end
-
-        return true
-    end
-
     -- Building the project index means having a header for every file in the project,
     -- and a header comes from a parse. Almost every command needs the index and almost
     -- no command needs most of those parses for anything else, so a command that
@@ -516,7 +433,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return header
         end,
-        sameHeader
+        cutoffs.sameHeader
     )
 
     local projectNominals = env.projectNominals or {}
@@ -541,43 +458,12 @@ export function new(rootDir: string, opts: table?): Inc
     local contentDigest = env.compilerServices and env.compilerServices.hash and env.compilerServices.hash.digest
         or hash.digest
 
-    local function entrySurface(entry)
-        return {
-            name = entry.name,
-            path = entry.path,
-            moduleName = entry.moduleName,
-            visibility = entry.visibility,
-            kind = entry.kind,
-            signature = entry.signature,
-            isAnnotation = entry.isAnnotation,
-            deprecated = entry.deprecated,
-            offset = entry.definition and entry.definition.token and entry.definition.token.offset or nil,
-        }
-    end
-
-    local function entryListSurface(entries)
-        local out = {}
-        for _, entry in ipairs(entries or {}) do
-            out[#out + 1] = entrySurface(entry)
-        end
-
-        return out
-    end
-
-    local function sameStable(a, b)
-        return stable(a) == stable(b)
-    end
-
-    local function sameEntryLists(a, b)
-        return sameStable(entryListSurface(a), entryListSurface(b))
-    end
-
     q:define(
         "projectEntries",
         function(self, name)
             return self:get("projectIndex", "root").byName[name] or {}
         end,
-        sameEntryLists
+        cutoffs.sameEntryLists
     )
 
     q:define(
@@ -585,7 +471,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, path)
             return self:get("projectIndex", "root").byPath[path] or {}
         end,
-        sameEntryLists
+        cutoffs.sameEntryLists
     )
 
     q:define("projectModulePath", function(self, name)
@@ -597,7 +483,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, name)
             return self:get("workspaceImports", "root")[name]
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     for name, field in pairs({
@@ -612,7 +498,7 @@ export function new(rootDir: string, opts: table?): Inc
 
                 return field == "restorePolicies" and envMod.policySitesIn(env, index, key) or (index[field] or {})[key]
             end,
-            sameStable
+            cutoffs.sameStable
         )
     end
 
@@ -621,7 +507,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, name)
             return self:get("projectIndex", "root").annotationsByName[name]
         end,
-        sameEntryLists
+        cutoffs.sameEntryLists
     )
 
     -- Registration diagnostics, narrowed to the file that has to report them.
@@ -644,7 +530,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return mine
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     -- What one module name is, asked one name at a time.
@@ -666,7 +552,7 @@ export function new(rootDir: string, opts: table?): Inc
                 internalTree = index.internalTrees[name] == true,
             }
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     -- Environment lookup helpers reach the index from inside a check query, and
@@ -1128,60 +1014,6 @@ export function new(rootDir: string, opts: table?): Inc
         end
     )
 
-    ---------------------------------------------------------------------
-    -- Comparing exports
-    ---------------------------------------------------------------------
-
-    local function sameTypeMap(left, right)
-        left, right = left or {}, right or {}
-        for name, value in pairs(left) do
-            if right[name] ~= value then
-                return false
-            end
-        end
-        for name, value in pairs(right) do
-            if left[name] ~= value then
-                return false
-            end
-        end
-
-        return true
-    end
-
-    local function sameDefinitionMap(left, right)
-        left, right = left or {}, right or {}
-        for name, definition in pairs(left) do
-            local other = right[name]
-            if not other
-                or definition.comptimeOnly ~= other.comptimeOnly
-                or definition.inlineBody ~= other.inlineBody
-                or not sameDeprecation(definition.deprecated, other.deprecated)
-            then
-                return false
-            end
-        end
-        for name in pairs(right) do
-            if not left[name] then
-                return false
-            end
-        end
-
-        return true
-    end
-
-    local function sameExports(left, right)
-        if left == nil or right == nil then
-            return left == right
-        end
-        return left.nominalEffectFingerprint == right.nominalEffectFingerprint
-            and left.deriveInterfaceFingerprint == right.deriveInterfaceFingerprint
-            and left.comptimeFunctionFingerprint == right.comptimeFunctionFingerprint
-            and sameTypeMap(left.types, right.types)
-            and sameTypeMap(left.values, right.values)
-            and sameDefinitionMap(left.typeDefs, right.typeDefs)
-            and sameDefinitionMap(left.valueDefs, right.valueDefs)
-    end
-
     q:define(
         "moduleExports",
         function(self, name)
@@ -1212,7 +1044,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return r and r.exports or nil
         end,
-        sameExports
+        cutoffs.sameExports
     )
 
     views.define(q)
@@ -1241,7 +1073,7 @@ export function new(rootDir: string, opts: table?): Inc
 
             return exports and exports.callGuarantees and exports.callGuarantees[member] or nil
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     q:define(
@@ -1251,7 +1083,7 @@ export function new(rootDir: string, opts: table?): Inc
             local entry = module and self:get("moduleCallGuarantees", module .. "\0" .. member) or nil
             return entry and entry[fact] or nil
         end,
-        sameStable
+        cutoffs.sameStable
     )
 
     q:define("moduleCallGuarantee", function(self, key)
@@ -1746,7 +1578,7 @@ export function new(rootDir: string, opts: table?): Inc
                     kept[#kept + 1] = entry
                 end
             end
-            value = entryListSurface(kept)
+            value = cutoffs.entryListSurface(kept)
         elseif name == "projectModulePath"
             and type(value) == "string"
             and envMod.isStagedBundledSource(env, key, value)
