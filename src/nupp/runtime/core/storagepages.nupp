@@ -1,0 +1,254 @@
+module nupp.runtime.core.storagepages
+
+--[[
+Which 4 KiB pages of a large buffer changed since a capture last took them, for the
+snapshot cards (nupp.runtime.vm.snapshotcards), which only say that a buffer did.
+
+A buffer of `LARGE_BYTES` or more has a page table, which its descriptor names: a word
+that counts its pages, then a byte for each, set by the runtime's own writes while a
+program marks its stores. A capture makes the table once it has the whole buffer. One
+without a table changed as a whole if its card is marked, so a refused or outgrown
+table costs a copy and never loses a write.
+
+C may keep an address it was given and write there whenever it likes, and no store of
+the runtime sees that. So a buffer whose address C has been given counts as changed,
+all of it, at every capture until it is freed.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const backing = require("nupp.runtime.vm.backing")
+const heap = require("nupp.runtime.vm.heap")
+const cards = require("nupp.runtime.vm.snapshotcards")
+const storage = require("nupp.runtime.core.storage")
+
+const WORD_BYTES: uint64 = 8ULL
+const PAGE_SHIFT: uint64 = 12ULL
+const PAGE_BYTES: uint64 = 4096ULL
+
+-- The bytes from which a capture is told a buffer's changed pages.
+const LARGE_BYTES: uint64 = 65536ULL
+
+-- The descriptor of the storage object `o` owns, or 0.
+local function descriptorOf(o: heap.Header*): uint64
+    @unsafe do
+        if o.kind as uint64 ~= heap.KIND_CORE_STORAGE then
+            return 0ULL
+        end
+
+        return o.auxPtr
+    end
+end
+
+--- Releases the page table of `d`, if it has one, before the descriptor goes or once
+--- the table no longer covers it.
+export function drop(d: storage.Storage*): nil
+    @unsafe do
+        local table = d.pages
+        if table ~= 0ULL then
+            d.pages = 0ULL
+            backing.wordBackingRelease(table)
+        end
+    end
+end
+
+--- Marks the pages that `bytes` bytes at offset `at` of `d` lie on, where it has a
+--- page table.
+export function mark(d: storage.Storage*, at: uint64, bytes: uint64): nil
+    @unsafe do
+        if d.pages == 0ULL or bytes == 0ULL then
+            return
+        end
+        local table = native.pointer(d.pages)
+        local page = at >> PAGE_SHIFT
+        local last = (at + bytes - 1ULL) >> PAGE_SHIFT
+        if last < page or last >= native.load64(table, 0) then
+            drop(d)
+            return
+        end
+        while page <= last do
+            native.store8(table, native.index(WORD_BYTES + page), 1ULL)
+            page = page + 1ULL
+        end
+    end
+end
+
+-- Gives `d` a page table with none of them marked. A refusal leaves it without one.
+local function track(h: heap.Heap*, d: storage.Storage*): nil
+    @unsafe do
+        local count = (d.cap + PAGE_BYTES - 1ULL) >> PAGE_SHIFT
+        local words = 1ULL + (count + WORD_BYTES - 1ULL) // WORD_BYTES
+        local address = backing.wordBackingTake(h, words)
+        if address == 0ULL then
+            return
+        end
+        local table = native.pointer(address)
+        native.store64(table, 0, count)
+        local i: uint64 = 1ULL
+        while i < words do
+            native.store64(table, native.index(i * WORD_BYTES), 0ULL)
+            i = i + 1ULL
+        end
+        d.pages = address
+    end
+end
+
+local function push(h: heap.Heap*, out: heap.Words*, o: heap.Header*, at: uint64, bytes: uint64): nil
+    heap.wordsPush(out, @unsafe native.address(o as voidptr))
+    heap.wordsPush(out, heap.identityOf(h, o))
+    heap.wordsPush(out, at)
+    heap.wordsPush(out, bytes)
+end
+
+-- Adds each run of marked pages of `d`, which `o` owns, up to its length.
+local function runs(h: heap.Heap*, out: heap.Words*, o: heap.Header*, d: storage.Storage*): nil
+    @unsafe do
+        local table = native.pointer(d.pages)
+        local count = (d.len + PAGE_BYTES - 1ULL) >> PAGE_SHIFT
+        local first: uint64 = 0ULL
+        while first < count do
+            local past = first
+            while past < count and native.load8(table, native.index(WORD_BYTES + past)) ~= 0 do
+                past = past + 1ULL
+            end
+            if past > first then
+                local stop = past * PAGE_BYTES
+                if stop > d.len then
+                    stop = d.len
+                end
+                push(h, out, o, first * PAGE_BYTES, stop - first * PAGE_BYTES)
+            end
+            first = past + 1ULL
+        end
+        -- Those past the length too: what is there is no part of the buffer until a
+        -- write, which marks it again.
+        local at: uint64 = 0ULL
+        while at < native.load64(table, 0) do
+            native.store8(table, native.index(WORD_BYTES + at), 0ULL)
+            at = at + 1ULL
+        end
+    end
+end
+
+--- Adds to `out` what changed in the live object at `address`, one a capture took: for
+--- storage of `LARGE_BYTES` or more, its address, its reuse count or serial, and the
+--- offset and byte count of each changed range, and nothing for another object, which
+--- the capture takes whole. Clears the marks it read.
+export function take(h: heap.Heap*, address: uint64, out: heap.Words*): nil
+    @unsafe do
+        local o = native.pointer(address) as heap.Header*
+        local at = descriptorOf(o)
+        if at == 0ULL then
+            return
+        end
+        local d = native.pointer(at) as storage.Storage*
+        if d.mode == storage.FOREIGN then
+            return
+        end
+        if d.len < LARGE_BYTES then
+            drop(d)
+        elseif d.exposed == 0ULL
+            and d.pages ~= 0ULL
+            and native.load64(native.pointer(d.pages), 0) << PAGE_SHIFT >= d.len
+        then
+            runs(h, out, o, d)
+        else
+            push(h, out, o, 0ULL, d.len)
+            drop(d)
+            if d.exposed == 0ULL then
+                track(h, d)
+            end
+        end
+    end
+end
+
+-- Whether the object at `address` is live and still the one `identity` named.
+local function same(h: heap.Heap*, address: uint64, identity: uint64): boolean
+    return heap.isLiveSlot(h, address)
+        and heap.identityOf(h, @unsafe native.pointer(address) as heap.Header*) == identity
+end
+
+--- Marks a range `take` answered again, for a capture that failed. The buffer's card
+--- is marked again already, so one without a page table needs nothing more.
+export function restore(h: heap.Heap*, address: uint64, identity: uint64, at: uint64, bytes: uint64): nil
+    if same(h, address, identity) then
+        @unsafe do
+            local d = descriptorOf(native.pointer(address) as heap.Header*)
+            if d ~= 0ULL then
+                mark(native.pointer(d) as storage.Storage*, at, bytes)
+            end
+        end
+    end
+end
+
+--- Records that C is given an address in the storage `o`, which it may write through
+--- from now on.
+export function expose(h: heap.Heap*, o: heap.Header*): nil
+    @unsafe do
+        local at = descriptorOf(o)
+        if at == 0ULL then
+            return
+        end
+        local d = native.pointer(at) as storage.Storage*
+        if d.exposed ~= 0ULL or d.mode == storage.FOREIGN then
+            return
+        end
+        if cards.on(h) then
+            local seen = (h.tracking as heap.Tracking*).exposed
+            heap.wordsPush(seen, native.address(o as voidptr))
+            heap.wordsPush(seen, heap.identityOf(h, o))
+        end
+        d.exposed = 1ULL
+    end
+end
+
+local function relist(h: heap.Heap*, seen: heap.Words*, o: heap.Header*): nil
+    @unsafe do
+        local at = descriptorOf(o)
+        if at ~= 0ULL and (native.pointer(at) as storage.Storage*).exposed ~= 0ULL then
+            heap.wordsPush(seen, native.address(o as voidptr))
+            heap.wordsPush(seen, heap.identityOf(h, o))
+        end
+    end
+end
+
+--- Lists every storage C was given an address in before marking was on.
+export function listExposed(h: heap.Heap*): nil
+    @unsafe do
+        local seen = (h.tracking as heap.Tracking*).exposed
+        seen.count = 0ULL
+        local i: uint64 = 0ULL
+        while i < h.chunks.count do
+            local base = heap.wordAt(h.chunks, i)
+            local slotBytes = (native.pointer(base) as heap.ChunkHeader*).slotSize as uint64
+            local at = base + heap.CHUNK_HEADER_BYTES
+            local stop = at + heap.chunkUsed(h, base) * slotBytes
+            while at < stop do
+                relist(h, seen, native.pointer(at) as heap.Header*)
+                at = at + slotBytes
+            end
+            i = i + 1ULL
+        end
+    end
+end
+
+--- Marks the card of each live storage C was given an address in, so that the capture
+--- about to take the cards has it, and forgets the freed ones.
+export function markExposed(h: heap.Heap*): nil
+    @unsafe do
+        local seen = (h.tracking as heap.Tracking*).exposed
+        local kept: uint64 = 0ULL
+        local i: uint64 = 0ULL
+        while i < seen.count do
+            local address = heap.wordAt(seen, i)
+            local identity = heap.wordAt(seen, i + 1ULL)
+            if same(h, address, identity) then
+                heap.markCard(native.pointer(address) as heap.Header*)
+                heap.setWordAt(seen, kept, address)
+                heap.setWordAt(seen, kept + 1ULL, identity)
+                kept = kept + 2ULL
+            end
+            i = i + 2ULL
+        end
+        seen.count = kept
+    end
+end

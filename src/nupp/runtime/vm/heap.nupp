@@ -613,6 +613,10 @@ export struct Tracking
     --- (nupp.runtime.core.guestsnapshotwrites).
     taken: Words*
 
+    --- The identity of each storage C was given an address in, so that it may write
+    --- there (nupp.runtime.core.storagepages).
+    exposed: Words*
+
     --- Whether the marks don't yet cover every change since the last capture, so
     --- the next has to be a full one.
     full: uint64
@@ -1511,6 +1515,7 @@ export function trackStores(h: Heap*, borrows a: arena.Arena*, on: boolean): nil
             made.blocks = zeroWords(a)
             made.freed = zeroWords(a)
             made.taken = zeroWords(a)
+            made.exposed = zeroWords(a)
             made.cursor = 0ULL
             made.limit = 0ULL
             h.tracking = made

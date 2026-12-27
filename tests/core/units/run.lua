@@ -343,10 +343,11 @@ local UNITS = {
         entries = {
             {"cardunits", "stores", 0},
             {"cardunits", "givenBack", 0},
-            {"cardunits", "collected", 0}
+            {"cardunits", "collected", 0},
+            {"cardunits", "ranges", 0}
         },
         cases = function()
-            return {{"stores", {}, 63}, {"givenBack", {}, 15}, {"collected", {}, 7}}
+            return {{"stores", {}, 63}, {"givenBack", {}, 15}, {"collected", {}, 7}, {"ranges", {}, 255}}
         end
     },
     {

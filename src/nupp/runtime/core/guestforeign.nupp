@@ -366,7 +366,7 @@ local function word(ctx: voidptr, from: Arguments*, position: uint64, kind: uint
             return text(ctx, from, position, value)
         elseif corestorage.isstorage(value) then
             -- A struct or storage passed where C takes a pointer: its bytes.
-            return corestorage.storagebase(value & values.PAYLOAD)
+            return corestorage.lentbase(guestvalues.guestheap(ctx), value & values.PAYLOAD)
         end
     end
     local bits = native.word(guestvalues.intarg(ctx, value, 0, position))
