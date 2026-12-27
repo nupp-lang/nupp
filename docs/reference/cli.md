@@ -2072,7 +2072,7 @@ List the project's saved runs, newest first.
 A run goes after 7 days, or when the project's runs pass 2 GiB, unless `keep`
 marks it.
 
-Example:
+Examples:
 
     nupp debug list
 
@@ -2114,7 +2114,7 @@ Options:
 ```text [nupp debug delete --help]
 Delete a saved run, with its reports and output.
 
-Example:
+Examples:
 
     nupp debug delete k7f2
 
@@ -2331,7 +2331,8 @@ Options:
   --dry-run          Print the migration plan without changing files.
   --dialect DIALECT  Select the source migration dialect.
   --edition EDITION  Migrate a package to this edition.
-  --methods          Move the functions in each type's block to after the block.
+  --methods          Move the functions in each type's block to after the
+                     block.
   --format FORMAT, --json, --text
                      Select the report representation.
   --schema           Print the JSON Schema of JSON output and exit.

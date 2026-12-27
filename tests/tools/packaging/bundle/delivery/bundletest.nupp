@@ -717,6 +717,13 @@ local clock = require("nupp.vm.clock")
 local identity = require("nupp.internal.identity")
 
 local function player(name: string): string
+    -- The library's functions, and a coroutine one made, live across the capture.
+    local wrap: any, create: any = coroutine.wrap, coroutine.create
+    local running: any = wrap(function(): integer
+        coroutine.yield(1)
+        return 2
+    end)
+    assert(running() == 1)
     local mine = identity.Identity(name = name, made = "first")
     math.randomseed(7)
     local before = math.random(1000000)
@@ -725,6 +732,16 @@ local function player(name: string): string
         n = n + ((i % 5) as integer)
     end
     assert(n == 32000)
+    assert(running() == 2)
+    assert(wrap == coroutine.wrap and create == coroutine.create, "the game's functions are the library's")
+    local after: any = wrap(function(): integer
+        return 3
+    end)
+    assert(after() == 3)
+    local ok, made = coroutine.resume(create(function(): integer
+        return 4
+    end))
+    assert(ok and made == 4)
     return mine.made .. " " .. before .. " " .. math.random(1000000) .. " " .. math.random(1000000)
 end
 
@@ -1132,9 +1149,9 @@ local clock = require("nupp.vm.clock")
 local net = require("io.net")
 local http = require("io.http")
 
--- A server that answers once the game's clock reaches 500, and the client that
--- asks it.
-local function exchange(): string
+-- A server that answers once the clock reaches `answered`, and the client that asks
+-- it.
+local function exchange(answered: number): string
     local scope = coroutine.scope()
     local port: integer = 0
     local server = scope:spawn(function(): nil
@@ -1145,7 +1162,7 @@ local function exchange(): string
         while not head:find("\r\n\r\n", 1, true) do
             head = head .. assert(connection:read(4096))
         end
-        coroutine.sleepuntil(500)
+        coroutine.sleepuntil(answered)
         -- In a restored game the connection is closed, and this writes nothing.
         local _ = connection:write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nanswer")
         connection:close()
@@ -1212,8 +1229,11 @@ local function finish(borrows game: any, now: number): string
     error("the game did not finish")
 end
 
+-- The program does what its game will do first, which must not change what the game's
+-- first checkpoint names.
+assert(exchange(0) == "answer")
 do
-    local game = vm.spawn(exchange)
+    local game = vm.spawn(exchange, 500)
     local report: snapshot.DrainReport? = nil
     for _ = 1, 2000 do
         assert(advance(game, 0) == "active")

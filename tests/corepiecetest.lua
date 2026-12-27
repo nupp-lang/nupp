@@ -623,10 +623,7 @@ end
 
 function M.unchangedPiecesRelinkAfterAnEarlyModuleGainsAFunction()
     local before = pieces()
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "export function zero(): integer return 0 end\n"
-    )
+    local edited = "export function zero(): integer return 0 end\n" .. ALPHA
     local after = pieces(edited)
     -- The new function precedes every function of the later modules, so each
     -- of their owners moves; their pieces do not change.
@@ -641,10 +638,7 @@ function M.aotProfilesFindTheSameDefinitionAfterOwnerNumbersMove()
     local text = "nupp-aot-profile/1\npieces.beta\tsixfold\npieces.main\tremoved\n"
     local names = guestaot.readProfile(text)
     local before = corelink.link(pieces(), "pieces.main", nil, true)
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "export function zero(): integer return 0 end\n"
-    )
+    local edited = "export function zero(): integer return 0 end\n" .. ALPHA
     local after = corelink.link(pieces(edited), "pieces.main", nil, true)
     local first, absent = guestaot.resolveProfile(names, corelink.profileOwners(before))
     local shifted, stillAbsent = guestaot.resolveProfile(names, corelink.profileOwners(after))
@@ -949,10 +943,7 @@ function M.keptPiecesLinkAsTheyWereBuilt()
         before[index] = kept(piece)
     end
     same(corelink.link(before, "pieces.main"), whole())
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "export function zero(): integer return 0 end\n"
-    )
+    local edited = "export function zero(): integer return 0 end\n" .. ALPHA
     local after = pieces(edited)
     same(corelink.link(copyPieces(before, after[1]), "pieces.main"), whole(edited))
 end

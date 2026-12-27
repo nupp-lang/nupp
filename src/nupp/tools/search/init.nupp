@@ -304,16 +304,31 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
         }
     end
 
+    local function inBlock(block: declarations.Declaration?, member: declarations.Declaration): boolean
+        return block ~= nil and member.from < block.to
+    end
+
     -- A type's members, or a module's exports with the members of none of them.
     local function outline(thing: resolve.Thing): {Member}
         local found: {Member} = {}
         local file = project.declared(thing.path)
         local holder = thing.key ~= "" and names.lastPart(thing.name) or nil
-        local owner = holder and (thing.sites[1] as declarations.Declaration).path or nil
+        local block = holder and thing.sites[1] or nil
+        local owner = block and (block as declarations.Declaration).path or nil
+        -- How many more bodies a member has outside the type's block than signatures
+        -- in it. Below zero, some of its signatures have no body.
+        local spare: {[string]: integer} = {}
+        for _, declaration in ipairs(block and file and file.declarations or {}) do
+            if declaration.owner == owner then
+                spare[declaration.key] = (spare[declaration.key] or 0) + (inBlock(block, declaration) and -1 or 1)
+            end
+        end
         for _, declaration in ipairs(file and file.declarations or {}) do
             local listed = declaration.owner == owner
                 and (owner ~= nil or declaration.exported and not declaration.path:find(".", 1, true))
-            if listed then
+            -- A function written outside the block stands for its signature there.
+            local repeated = inBlock(block, declaration) and (spare[declaration.key] or -1) >= 0
+            if listed and not repeated then
                 found[
                     #found + 1
                 ] = {
