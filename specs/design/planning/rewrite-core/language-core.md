@@ -179,23 +179,27 @@ show the callee neither writes nor retains it, so the copy is a semantic rule
 rather than a cost. Reading a nested struct field or an array element in place
 remains a borrow of its owner, as today.
 
-#### Declarations hold their bodies
+#### Methods follow their declaration
 
-A record or interface declares every field, method and associated type inside
-its declaration. Nothing outside the declaration adds a method, implements an
-interface or attaches behavior; there are no extension methods. An interface
-may give a default implementation in its own body, which applies when the
-method is called through the interface value or a bounded generic. A record
-never gains a method by satisfying an interface.
+A record, struct or interface declares its fields and associated types inside
+its declaration, and every function that belongs to it outside, with the type
+in its name: `function Vec.length(self)`. A function body inside a declaration
+is refused. The function stands in the same file and scope as the type, and a
+type from another module can't be given one, so there are no extension
+methods. An interface's declaration lists the signature of every method it
+has. It may give one a default implementation, written outside and marked
+`@default`, which applies when the method is called through the interface
+value or a bounded generic. A record never gains a method by satisfying an
+interface. The [methods spec](../../../todo/language/methods.md) builds this.
 
 ```nupp
 local record Vec
     x: f64
     y: f64
+end
 
-    function length(self): f64
-        return math.sqrt(self.x * self.x + self.y * self.y)
-    end
+function Vec.length(self): f64
+    return math.sqrt(self.x * self.x + self.y * self.y)
 end
 ```
 
@@ -266,10 +270,10 @@ the same name shadows a root one.
 local struct Vec2
     x: f32
     y: f32
+end
 
-    function __add(self, other: Vec2): Vec2
-        return Vec2(x = self.x + other.x, y = self.y + other.y)
-    end
+function Vec2.__add(self, other: Vec2): Vec2
+    return Vec2(x = self.x + other.x, y = self.y + other.y)
 end
 
 local function sum<T is Add<T, T>>(items: Span<T>, zero: T): T
@@ -400,7 +404,7 @@ it is stored and freed.
 ### Regions
 
 `Region<T>` owns a value and what it reaches in storage freed all at once.
-`Region.create(arguments..., build)` builds the value, `region.root` borrows
+`region.create(build, arguments...)` builds the value, its `root` borrows
 it, and dropping the region frees it. The checker refuses a store that would
 let part of a region outlive it, from facts it infers, so no signature states a
 lifetime. [Regions](placement-and-collector.md#regions) says how they are

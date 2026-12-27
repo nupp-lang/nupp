@@ -90,7 +90,15 @@ const QUIET: {[string]: boolean} = {
     ["GETCELL.V"] = true,
     ["SETCELL.V"] = true,
     ["JT.V"] = true,
-    ["JF.V"] = true
+    ["JF.V"] = true,
+    -- What they don't do, the instructions after them do and may raise for.
+    LISTLEN = true,
+    ["LISTGET.I64"] = true,
+    ["LISTGET.F64"] = true,
+    ["LISTGET.V"] = true,
+    ["LISTSET.I64"] = true,
+    ["LISTSET.F64"] = true,
+    ["LISTSET.V"] = true
 }
 
 const WINDOWS: {[string]: string} = {v = "value", i = "integer", f = "float"}

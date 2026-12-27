@@ -222,7 +222,14 @@ local function walkOne(walk: Walk, values: Values, statement: Statement): (strin
         local at = kind == "grow" and #held + 1 or (value(2) as integer) % #held + 1
         held[at] = value(1)
     elseif kind == "wrong" then
-        local answer = wrongly(assert(statement.other), value(1))
+        -- The program evaluates the argument where it catches what the call raises.
+        local depth = walk.depth
+        local ok, given = pcall(value, 1)
+        if not ok and not (given is Boom) then
+            error(given, 0)
+        end
+        walk.depth = depth
+        local answer = ok and wrongly(assert(statement.other), given) or nil
         say(walk, answer == nil and "refused" or "answered " .. tostring(answer))
     elseif kind == "pair" then
         local given: {any} = {}

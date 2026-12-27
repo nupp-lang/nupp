@@ -272,6 +272,20 @@ function M.aTestOfAValueJumpsForward(): nil
         test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, {name, 0, 0}, {"JMP", -1}}, nil, bare)), "", name)
         refused(fn({{"ENTER", 1, 1, 0, 0, 0}, {name, 0, -1}, {"JMP", -1}}, nil, bare), 4, name .. " jumps back")
     end
+    for name, slots in pairs({
+        LISTLEN = {0, 0},
+        ["LISTGET.I64"] = {0, 0, 0},
+        ["LISTSET.I64"] = {0, 0, 0}
+    } as {[string]: {integer}}) do
+        -- Each is two words, so this jump back is to itself.
+        local ahead: {any}, back: {any} = {name}, {name}
+        for index, slot in ipairs(slots) do
+            ahead[index + 1], back[index + 1] = slot, slot
+        end
+        ahead[#ahead + 1], back[#back + 1] = 0, -2
+        test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, ahead, {"JMP", -1}}, nil, bare)), "", name)
+        refused(fn({{"ENTER", 1, 1, 0, 0, 0}, back, {"JMP", -1}}, nil, bare), 4, name .. " jumps back")
+    end
 end
 
 function M.aPlainValueIsNilFalseOrTrue(): nil

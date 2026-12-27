@@ -3,3 +3,4 @@
 const provider = require("nupp.runtime.provider.coregames")
 
 export const spawn = provider.spawn
+export const Recording = provider.Recording

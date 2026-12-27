@@ -213,19 +213,19 @@ return work
     test.eq(made, 0)
 end
 
--- The interpreter runs an instruction with no stencil, here a table's length, and
--- the code goes on after it.
+-- The interpreter runs an instruction with no stencil, here a string's length, and
+-- the code goes on after it. A plain list's length has one.
 function M.codeGoesOnAfterAnInstructionWithoutAStencil(): nil
     local before = service.traffic()
     same(
         [[
-local function measure(list: {integer}): integer
-    local first = #list
-    local second = #list
+local function measure(text: string): integer
+    local first = #text
+    local second = #text
     return first * 10 + second
 end
 
-return measure({1, 2, 3})
+return measure("abc")
 ]],
         33,
         2
@@ -519,6 +519,53 @@ out[#out + 1] = tostring(floats(1.0, nan))
 return table.concat(out, " ")
 ]]
     same(source, "78 75 58 86 61 120 56 56", 3)
+end
+
+-- An element read into the slot its index or its list was in. A list whose elements are
+-- kept another way than its type says is read by the instructions after, which still
+-- need what was there, so the answer is in a register on one way out and the old one on
+-- the other.
+function M.aListIsReadIntoTheSlotOfItsIndexOrItself(): nil
+    local source = [==[
+local function follow(links: {integer}, at: integer, steps: integer): integer
+    for _ = 1, steps do
+        at = links[at]
+    end
+    return at
+end
+
+local function descend(row: {any}, path: {integer}): string
+    for i = 1, #path do
+        row = row[path[i]] as {any}
+    end
+    return tostring(row)
+end
+
+local function swept(values: {float64}): float64
+    local x: float64 = 1.0
+    for i = 1, #values do
+        local y = values[i]
+        x = x * 0.5 + y
+        values[i] = x
+    end
+    return x + values[1]
+end
+
+local loose = {4, 1, 2, 3, "end"} as any as {integer}
+local mixed = {1.5, 2.5, 4.0, "end"} as any as {float64}
+local tree: {any} = {{"a", {"b", "c"}}, {[7] = "far"}, "d"}
+local out: {string} = {}
+out[#out + 1] = tostring(follow({2, 3, 4, 1}, 1, 1003))
+out[#out + 1] = tostring(follow(loose, 1, 1003))
+out[#out + 1] = descend(tree, {1, 2, 2})
+out[#out + 1] = descend(tree, {2, 7})
+out[#out + 1] = descend(tree, {3})
+out[#out + 1] = tostring(swept({1.5, 2.5, 4.0}))
+out[#out + 1] = tostring((pcall(swept, mixed)))
+out[#out + 1] = tostring((pcall(follow, {2, 9}, 1, 5)))
+return table.concat(out, " ")
+]==]
+    same(source, "4 2 c far d 7.75 false false", 3)
 end
 
 -- The function was entered before the stitcher was installed, so only its back

@@ -31,16 +31,18 @@ const SAME: {
 -- Today's jumps, and what each is forward.
 const FORWARD: {[string]: string} = {Jmp = "JMP", JmpIf = "JT.V", JmpIfNot = "JF.V"}
 
---- The constants of a graph that only its instructions' typed forms read: the
---- string each value that names a field holds, and the values that are nil.
+--- The constants of a graph that only its instructions' typed forms read: the string
+--- each value that names a field holds, and the values that are nil. `numbers` are the
+--- values that are integer constants, folded or not.
 export record Folded
     keys: {[integer]: string}
     nils: {[integer]: boolean}
+    numbers: {[integer]: boolean}
 end
 
 --- A graph with no constant folded.
 export function none(): Folded
-    return Folded(keys = {}, nils = {})
+    return Folded(keys = {}, nils = {}, numbers = {})
 end
 
 -- Whether operation `at` of block `block` reads or writes `array`.
@@ -67,6 +69,8 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
                 local constant = g.constants[(block.args[at][1] as integer) + 1]
                 if constant ~= nil and constant.kind == "str" then
                     found.keys[value as integer] = constant.value as string
+                elseif constant ~= nil and constant.kind == "int64" then
+                    found.numbers[value as integer] = true
                 end
             end
         end
@@ -110,6 +114,44 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
     end
 
     return found
+end
+
+--- The list instruction (nupp.runtime.typed.handlers.list) that does operation `op` in
+--- its typed registers where the list is a plain one, with a jump of zero. Nil when
+--- `op` has none: only a typed index and a typed length spare anything. `plain` says an
+--- element read as a value may come from a list of values. `register` and `physical`
+--- give the slot of a value with a class in `classes` and of one without.
+export function listAccess(
+    op: string,
+    args: {integer},
+    dst: integer?,
+    plain: boolean,
+    classes: {[integer]: string},
+    register: function(integer): integer,
+    physical: function(integer): integer
+): {any}?
+    if op == "Len" and dst ~= nil and classes[dst as integer] == "i" then
+        return {"LISTLEN", register(dst as integer), physical(args[1]), 0}
+    elseif op == "GetIdx" and dst ~= nil and classes[args[2]] == "i" then
+        local class = classes[dst as integer]
+        if class ~= nil then
+            local name = class == "i" and "LISTGET.I64" or "LISTGET.F64"
+
+            return {name, register(dst as integer), physical(args[1]), register(args[2]), 0}
+        elseif plain then
+            return {"LISTGET.V", physical(dst as integer), physical(args[1]), register(args[2]), 0}
+        end
+    elseif op == "SetIdx" and classes[args[2]] == "i" then
+        local class = classes[args[3]]
+        if class == nil then
+            return {"LISTSET.V", physical(args[1]), register(args[2]), physical(args[3]), 0}
+        end
+        local name = class == "i" and "LISTSET.I64" or "LISTSET.F64"
+
+        return {name, physical(args[1]), register(args[2]), register(args[3]), 0}
+    end
+
+    return nil
 end
 
 -- The typed form of `instruction`, one of today's with its jump, if any, known:

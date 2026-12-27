@@ -18,6 +18,27 @@ const WORD_BYTES: int64 = 8
 --- The bytes from a span's address to its count, past its header.
 export const SPAN_COUNT: int64 = 32
 
+--- The bytes from a table's address to its array part's address and length, which its
+--- header mirrors, and to where its packed elements' descriptor is named, past its
+--- body.
+export const LIST_ELEMENTS: int64 = 16
+
+export const LIST_LENGTH: int64 = 24
+
+export const LIST_PACKED: int64 = 136
+
+--- The bytes from a packed descriptor's address to its elements' address and their
+--- size.
+export const PACKED_ELEMENTS: int64 = 0
+
+export const PACKED_BYTES: int64 = 8
+
+-- The bytes to the header word whose upper half says what a table's elements are, and
+-- its bits that do (nupp.runtime.core.coretables).
+const LIST_FORM: int64 = 8
+const LIST_FORM_BITS: uint64 = 0x3c00000000ULL
+const LIST_FORM_SHIFT: uint64 = 34ULL
+
 -- What one of nil, false and true is past the one before it.
 const PLAIN_STEP: uint64 = 0x0001000000000000ULL
 
@@ -65,4 +86,25 @@ end
 --- Whether value bits `value` are a float's: no NaN tag, or the one NaN.
 export function floatBits(value: uint64): boolean
     return value & values.QNAN ~= values.QNAN or value == values.QNAN
+end
+
+--- Whether the object at `object` is a table.
+export function isTable(object: voidptr): boolean
+    return native.load8(object, 0) == native.index(heap.KIND_TABLE)
+end
+
+--- What the table at `object` packs its elements as: zero for one that holds values.
+export function listForm(object: voidptr): uint64
+    return (native.load64(object, LIST_FORM) & LIST_FORM_BITS) >> LIST_FORM_SHIFT
+end
+
+--- How many elements come before element `index` of a list, which counts from one: a
+--- word above every length for an index below that.
+export function listBefore(index: int64): uint64
+    return native.word(index) - 1ULL
+end
+
+--- The bytes from a list's first element to the one `before` elements come before.
+export function listOffset(before: uint64): int64
+    return native.index(before * native.word(WORD_BYTES))
 end

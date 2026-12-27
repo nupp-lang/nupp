@@ -1228,7 +1228,7 @@ return wrapper
     local diags = check.check(result, "test.nupp", env, {})
     testAssert.eq(#diags, 0, "safe-call fixture checks")
     local queries = analysis.queries(result.analysis)
-    local wrapper = result.root.blocks[1].stats[2].effectInfo
+    local wrapper = result.analysis.byDefinition[result.root.blocks[1].stats[2]]
     assert(queries and wrapper, "the wrapper was analyzed")
     testAssert.eq(wrapper.summary.writes["xs[*]"], true, "a known safe call carries its callee's writes")
 

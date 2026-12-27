@@ -10,6 +10,17 @@ asks `waitKind` what each one waits for.
 While a capture drains, `hold` parks the task that would start another
 operation. The scheduler installs what parks it, and wakes it once the drain
 is over or in a game restored from the capture.
+
+A capture can stop a game between any two instructions, also in library code. A
+checkpoint names the runtime's own variables rather than copies them, so the restored
+game reads the new instance's lists while its frames still hold positions in, and
+even the tables of, the old one's. So code that changes one of the runtime's lists in
+more than one step, or uses a position in one, does it between `change` and
+`changed`, and no capture falls there. What runs there must be short, must not
+raise and must not park, except as the start of a wait, which ends its change once
+the wait is parked. Code that only reads a list needs neither: it keeps the list in
+a local, which travels with its frame, and walks that. Nor does `remove`, since the
+new instance's list never holds what the old one's did.
 ]] @!internal
 
 --- What an operation in flight is: a file's or a child process's, a network
@@ -42,12 +53,17 @@ local record Entry
 
     --- Whether it is still in flight, for one that nothing reports finished.
     live: (function(): boolean)?
+
+    finished: boolean = false
 end
 
 local tracked = false
 local drained = false
 local interruptible = false
 local entries: {Entry} = {}
+
+-- How many changes to the runtime's own lists are under way.
+local changes: integer = 0
 local holder: (function(): nil)? = nil
 
 -- Each instance loads this module, so each has a table of its own.
@@ -59,6 +75,31 @@ const here: any = {}
 --- it kept beside a native token, which means nothing in another instance.
 export function instance(): any
     return here
+end
+
+--- Begins a change to the runtime's own lists, which no capture falls inside.
+export function change(): nil
+    changes = changes + 1
+end
+
+--- Ends what `change` began.
+export function changed(): nil
+    changes = changes - 1
+end
+
+--- Whether a change is under way.
+export function changing(): boolean
+    return changes > 0
+end
+
+--- Takes `item` out of `list`, and does nothing when it isn't there.
+export function remove(list: {any}, item: any): nil
+    for index = #list, 1, -1 do
+        if list[index] == item then
+            table.remove(list, index)
+            return
+        end
+    end
 end
 
 --- Starts keeping the list, or stops.
@@ -199,12 +240,9 @@ export function finish(entry: any): nil
     if entry == nil then
         return
     end
-    for index = 1, #entries do
-        if entries[index] == entry then
-            table.remove(entries, index)
-            return
-        end
-    end
+    -- For `list`, which a drain calls while the game may be stopped here.
+    entry.finished = true
+    remove(entries, entry)
 end
 
 --- The operations begun and not finished, oldest first.
@@ -213,7 +251,7 @@ export function list(): {PendingOperation}
     local kept: {Entry} = {}
     for _, entry in ipairs(entries) do
         local live = entry.live
-        if live == nil or live() then
+        if not entry.finished and (live == nil or live()) then
             kept[#kept + 1] = entry
             pending[#pending + 1] = entry.pending
         end

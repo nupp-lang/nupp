@@ -14,6 +14,7 @@ const TAKE = 2
 const RESTORE = 3
 const FREED = 4
 const ACCEPT = 5
+const IDENTITY = 6
 
 const WORD_BYTES: integer = 8
 
@@ -95,4 +96,11 @@ end
 --- anywhere.
 export function ranges(written: string): {integer}
     return words(written, objectsEnd(written) + 1, #written)
+end
+
+--- The identity of the live `object`: the 16 bytes a recording names it by
+--- (nupp.runtime.snapshotchain), and the two numbers `objects` answers.
+--- @raises string for a value that is not an object, or while marking is off
+export function identityOf(object: any): string
+    return hostcalls.snapshotwrites(IDENTITY, object) as string
 end
