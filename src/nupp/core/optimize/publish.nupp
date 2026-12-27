@@ -42,7 +42,7 @@ export type Request = {
     recorded: {integer},
 
     --- What its calls run, by function: each a typed call names, and each a call of a
-    --- value is guessed to run.
+    --- value usually runs.
     called: {[integer]: Called},
 
     --- Whether the program's stores of raw words mark snapshot cards.
@@ -211,14 +211,15 @@ const VECTOR = 3
 -- (nupp.runtime.core.stitching).
 const VARIADIC = 1 << 32
 
--- What the profile whose words are `recorded` says to guess at each of its sites.
-local function guessedIn(recorded: {integer}): function(integer): integer?
+-- The functions that the profile whose words are `recorded` says each call usually
+-- runs.
+local function targetsIn(recorded: {integer}): function(integer): {integer}
     local sites = guesses.sitesOf(function(index: integer): integer?
         return recorded[index + 1]
     end)
 
-    return function(position: integer): integer?
-        return guesses.guessAt(sites[position])
+    return function(position: integer): {integer}
+        return guesses.targetsAt(sites[position])
     end
 end
 
@@ -256,7 +257,7 @@ local function inlinedOf(called: Called): construct.Inlined?
             bytes = called.bytes
         },
         instructions = instructions,
-        assumed = guessedIn(called.recorded)
+        targets = targetsIn(called.recorded)
     }
 end
 
@@ -285,6 +286,9 @@ local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: 
             end
 
             return guess
+        end,
+        targets = function(position: integer): {integer}
+            return guesses.targetsAt(sites[position])
         end,
         callee = inlines and function(target: integer): construct.Inlined?
             local called = request.called[target]

@@ -352,13 +352,23 @@ function M.aGuardAfterAStoreIsRefused(): nil
 end
 
 -- A profile's words: `loops` loops, then a site at instruction 3 that holds the rest.
-local function profileOf(loops: integer, seen: integer, repeats: integer, changes: integer, failures: integer): any
+local function profileOf(
+    loops: integer,
+    seen: integer,
+    repeats: integer,
+    changes: integer,
+    failures: integer,
+    saw: {integer}?
+): any
     local words: {integer} = {9, loops, 1}
     for index = 1, loops * 2 do
         words[#words + 1] = index
     end
     for _, word in ipairs({3, seen, repeats, changes, failures}) do
         words[#words + 1] = word
+    end
+    for index = 1, 9 do
+        words[#words + 1] = saw ~= nil and saw[index] or 0
     end
 
     return guesses.sitesOf(function(index: integer): integer?
@@ -381,6 +391,18 @@ function M.aSiteIsGuessedAtFromItsProfile(): nil
     test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 2), {[4] = true}), false)
     test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {[4] = true}), true)
     test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {}), false, "code that guesses at nothing stays")
+end
+
+-- A call goes into each function its site saw at least once in sixteen times.
+function M.aCallsTargetsAreWhatItUsuallyRuns(): nil
+    local function targets(saw: {integer}): string
+        return table.concat(guesses.targetsAt(profileOf(1, 7, 1, 50, 0, saw)[4]) as {integer}, " ")
+    end
+
+    test.eq(targets({0, 7, 10, 5, 30, 9, 1}), "4 6", "the most usual first, without what it saw once")
+    test.eq(targets({0, 7, 10, 5, 10, 9, 10, 2, 10}), "1 4 6 8")
+    test.eq(targets({200, 7, 10, 5, 10}), "", "others are more usual")
+    test.eq(targets({}), "")
 end
 
 -- What `verify` says of `g`, "" when it holds.

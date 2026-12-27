@@ -88,7 +88,7 @@ end
 
 --- The functions the calls in `words`, two for each instruction, run, in the order they
 --- are first called: those the typed calls name, and those `recorded`, the words of the
---- function's profile, guesses the calls of values run.
+--- function's profile, says the calls of values usually run.
 export function calledBy(words: {integer}, recorded: {integer}): {integer}
     local found: {integer} = {}
     local seen: {[integer]: boolean} = {}
@@ -98,16 +98,17 @@ export function calledBy(words: {integer}, recorded: {integer}): {integer}
     for at = 1, #words, program.INSTRUCTION_BYTES // WORD do
         local known = byId[words[at] & OPCODE]
         local name = known ~= nil and known.name or ""
-        local target: integer? = nil
+        local targets: {integer} = {}
         if name == "CALLT" then
-            target = words[at + 1]
+            targets[1] = words[at + 1]
         elseif name == "CALLF" or name == "CALLI" then
-            local guess = guesses.guessAt(sites[at // (program.INSTRUCTION_BYTES // WORD) + 1])
-            target = guess ~= nil and guess - 1 or nil
+            targets = guesses.targetsAt(sites[at // (program.INSTRUCTION_BYTES // WORD) + 1])
         end
-        if target ~= nil and not seen[target] then
-            seen[target] = true
-            found[#found + 1] = target
+        for _, target in ipairs(targets) do
+            if not seen[target] then
+                seen[target] = true
+                found[#found + 1] = target
+            end
         end
     end
 

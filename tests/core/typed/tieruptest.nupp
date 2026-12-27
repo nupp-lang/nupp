@@ -249,6 +249,34 @@ return total
     end
 end
 
+-- A call that runs three functions in turn never has one long enough to guess, and goes
+-- into each of them all the same. The one it runs once is called.
+function M.aCallOfAFewFunctionsGoesIntoEach(): nil
+    local source = [[
+local function one(n: integer): integer return n + 1 end
+local function two(n: integer): integer return n * 2 end
+local function three(n: integer): integer return n ~ 3 end
+local function rare(n: integer): integer return -n end
+local function apply(what: function(integer): integer, n: integer): integer
+    return what(n)
+end
+local all = {one, two, three}
+local total: integer = 0
+for i = 1, 6000 do
+    total = total + apply(all[i % 3 + 1], i)
+end
+return total + apply(rare, 7)
+]]
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, run(source))
+    assert(counts.inlined >= 3, ("%d calls were built in"):format(counts.inlined as integer))
+end
+
 function M.failuresAreTheInterpretersOwn(): nil
     same(
         [[
@@ -905,6 +933,46 @@ function M.storesMarkSnapshotCardsOnceAProgramAsks(): nil
     assert(ok, problem)
     test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
     assert(counts.made >= 2, "compiled again to mark, not " .. tostring(counts.made))
+end
+
+-- An interface's method goes into each record's own. One that is replaced after that,
+-- and one of a receiver made after it, are what the call runs from then on.
+function M.anInterfaceCallRunsWhatItsReceiverHasNow(): nil
+    local source = [[
+local interface Shape
+    area: function(self): integer
+end
+local record Square is Shape
+    side: integer
+    function area(self): integer return self.side * self.side end
+end
+local record Strip is Shape
+    long: integer
+    function area(self): integer return self.long * 2 end
+end
+local function sum(shape: Shape, n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + shape:area() + i
+    end
+    return total
+end
+local shapes: {Shape} = {Square(side = 3), Strip(long = 5)}
+local all: integer = 0
+for i = 1, 3000 do
+    all = all + sum(shapes[i % 2 + 1], 4)
+end
+local late: any = {area = function(self: any): integer return 1000 end}
+return ("%d %d"):format(all, sum(late, 4))
+]]
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, "144000 4010")
+    assert(counts.inlined >= 2, ("%d calls were built in"):format(counts.inlined as integer))
 end
 
 -- The program goes on while a worker compiles, so what it answers can't depend on when

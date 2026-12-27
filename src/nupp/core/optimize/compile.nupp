@@ -47,6 +47,9 @@ export type Request = {
     --- What to guess at an instruction (nupp.core.optimize.guesses).
     assumed: (function(integer): integer?)?,
 
+    --- The functions the call of a value usually runs.
+    targets: (function(integer): {integer})?,
+
     --- What a typed call of a function runs, to build into the graph
     --- (nupp.core.optimize.construct).
     callee: (function(integer): Inlined?)?,
@@ -84,6 +87,7 @@ export function run(refusals: Refusals, request: Request): any
             flowOf = request.flowOf,
             start = request.start,
             assumed = request.assumed,
+            targets = request.targets,
             callee = request.callee,
             marks = request.marks
         })
