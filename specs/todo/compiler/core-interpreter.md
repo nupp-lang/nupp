@@ -505,6 +505,11 @@ object:
   always has both to compare. A signature with a flag past its value parameters is
   refused too.
 
+A table `NEWTABLE.FRAME` or `NEWTABLE.REGION` makes is followed the same way, though
+its words are not known. The instructions that read, write or measure a table take
+one as their table, and a library call marked `borrows` in `vm/corelibrary.nupp` takes
+one as its first argument. Nothing else does.
+
 A function that owns affine values goes on after an instruction that raised, to
 destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they
 were, so there:

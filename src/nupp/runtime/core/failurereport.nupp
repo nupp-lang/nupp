@@ -27,6 +27,8 @@ const tables = require("nupp.runtime.core.coretables")
 const ints = require("nupp.runtime.core.coreintegers")
 const corestorage = require("nupp.runtime.core.corestorage")
 const debugrows = require("nupp.runtime.core.debugrows")
+const framedbacking = require("nupp.runtime.core.framedbacking")
+const storagelayout = require("nupp.runtime.core.storagelayout")
 const hostreports = require("nupp.runtime.core.hostreports")
 
 -- "NUPPFAIL" as a little-endian byte word, and the format's version.
@@ -96,9 +98,11 @@ const SEEN_BYTES: uint64 = 16ULL
 const QUEUE_AT: uint64 = 540672ULL
 const OBJECTS_KEPT: uint64 = 16384ULL
 
--- Where a seen object's record is, for one still queued and for one withheld.
+-- Where a seen object's record is, for one still queued, one withheld, and a queued
+-- table in frame storage, which the heap doesn't know.
 const QUEUED: uint64 = 0ULL
 const HIDDEN: uint64 = 1ULL
+const FRAMED: uint64 = 2ULL
 
 -- How a resumer takes what a thread raises (`threads`' MODE_ words).
 const MODE_CALL: uint64 = 2ULL
@@ -137,8 +141,10 @@ local struct Writer
     taken: uint64
     left: uint64
     cut: uint64
-    -- The walk: its thread (0 for the main one), frame and ordinal of the thread.
+    -- The walk: its thread (0 for the main one), the thread's data stacks (0 for
+    -- none), frame and ordinal of the thread.
     thread: uint64
+    data: uint64
     frame: uint64
     ordinal: uint64
 end
@@ -365,7 +371,7 @@ local function hide(w: Writer*, value: uint64): nil
             return
         end
         local start = load(slot + 8ULL)
-        if start == QUEUED then
+        if start == QUEUED or start == FRAMED then
             store(slot + 8ULL, HIDDEN)
         elseif start ~= HIDDEN then
             -- Written already: its record keeps its size and says nothing.
@@ -397,6 +403,33 @@ end
 local function live(w: Writer*, value: uint64): boolean
     @unsafe do
         return heap.isLiveSlot(native.pointer(w.heap) as heap.Heap*, value & values.PAYLOAD)
+    end
+end
+
+-- Whether `value` is a table in frame storage (framedtables) of the walk's thread.
+-- Only the slots of the frame that made one hold it.
+local function onstack(w: Writer*, value: uint64): boolean
+    @unsafe do
+        if w.data == 0ULL then
+            return false
+        end
+        local address = value & values.PAYLOAD
+        local which: uint64 = 0ULL
+        while which < heap.VALUE_STACKS do
+            local stack = native.pointer(w.data + which * native.sizeOf<frames.DataStack>())
+            local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+            local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+            if base ~= 0ULL
+                and address & 7ULL == 0ULL
+                and address >= base + framedbacking.PREFIX_BYTES
+                and address + tables.bytesAt() <= cursor
+            then
+                local class = storagelayout.classOf(load(address - framedbacking.PREFIX_BYTES))
+                return class == storagelayout.CLASS_TABLE or class == storagelayout.CLASS_REGION_TABLE
+            end
+            which = which + 1ULL
+        end
+        return false
     end
 end
 
@@ -715,8 +748,8 @@ local function cellValue(address: uint64): uint64
     return load(slots)
 end
 
--- The record of one object the frames reach.
-local function write(w: Writer*, value: uint64): nil
+-- The record of one object the frames reach; `framed` for one in frame storage.
+local function write(w: Writer*, value: uint64, framed: boolean): nil
     @unsafe do
         if value & values.TAG_MASK == values.TAG_FUNC then
             functionObject(w, value, value & values.LOW_WORD)
@@ -726,7 +759,7 @@ local function write(w: Writer*, value: uint64): nil
         if not room(w, 48ULL) then
             return
         end
-        if not live(w, value) then
+        if not framed and not live(w, value) then
             close(w, object(w, value, OBJECT_OTHER))
             return
         end
@@ -768,7 +801,7 @@ local function objects(w: Writer*): nil
                     close(w, object(w, value, OBJECT_WITHHELD))
                 end
             else
-                write(w, value)
+                write(w, value, load(slot + 8ULL) == FRAMED)
             end
             if w.at == start then
                 w.left = w.left + 1ULL
@@ -816,6 +849,11 @@ local function beneath(w: Writer*): boolean
         if w.thread & values.TAG_MASK ~= values.TAG_OBJ then
             w.thread = 0ULL
         end
+        local state = word(body, native.fieldOffset<heap.ThreadBody>("resumerstate"))
+        w.data = 0ULL
+        if state ~= 0ULL then
+            w.data = word(state, native.fieldOffset<frames.State>("data"))
+        end
         w.frame = waiting
         w.ordinal = w.ordinal + 1ULL
         return true
@@ -829,7 +867,9 @@ local function restart(w: Writer*, ctx: voidptr): boolean
             native.loadPointer(ctx, context.SERVICE_SCOPE),
             native.fieldOffset<guestscope.Services>("running")
         )
-        w.frame = native.load64(native.loadPointer(ctx, context.STATE), native.fieldOffset<frames.State>("active"))
+        local state = native.loadPointer(ctx, context.STATE)
+        w.data = native.load64(state, native.fieldOffset<frames.State>("data"))
+        w.frame = native.load64(state, native.fieldOffset<frames.State>("active"))
         w.ordinal = 0ULL
         return w.frame ~= 0ULL
     end
@@ -922,8 +962,18 @@ local function putSlot(w: Writer*, base: uint64, count: uint64, slot: uint64, in
     end
     local value = load(base + slot * 8ULL)
     if value & values.TAG_MASK == values.TAG_OBJ and not live(w, value) then
-        put(w, STATE_UNAVAILABLE)
-        put(w, 0ULL)
+        if incell or not onstack(w, value) then
+            put(w, STATE_UNAVAILABLE)
+            put(w, 0ULL)
+            return
+        end
+        putValue(w, value)
+        @unsafe do
+            local seen = seenSlot(w, value)
+            if load(seen) == value and load(seen + 8ULL) == QUEUED then
+                store(seen + 8ULL, FRAMED)
+            end
+        end
         return
     end
     if incell then
@@ -1191,7 +1241,25 @@ export function record(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, l
     if not hostreports.active() then
         return
     end
-    local state = Writer(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local state = Writer(
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL
+    )
     @unsafe do
         local w = state as Writer*
         w.heap = guestscope.guestHeap(ctx)

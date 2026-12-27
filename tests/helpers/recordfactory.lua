@@ -6,6 +6,7 @@ local providers = {
     "nupp.internal.metatable",
     "nupp.compiler.floatparts",
     "nupp.compiler.vm.imagebytes",
+    "nupp.compiler.project.coveredgraph",
     "nupp.compiler.project.plaincodec",
     factoryName,
 }

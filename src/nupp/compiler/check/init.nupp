@@ -44,6 +44,7 @@ local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
 local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
+local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
 local editions = require("nupp.compiler.check.editions")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
@@ -770,7 +771,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
         elseif S.kind(view, value) == "name" and S.field(view, value, "token") and queries then
             local known = queries.known(S.field(view, value, "token"))
             return known and known.summary
-                or nil, known and {summary = known.summary, paramNames = known.paramNames}
+                or nil, known and {summary = known.summary, paramNames = known.paramNames, reopens = known.reopens}
                 or nil, known and known.relations
                 or nil
         end
@@ -1466,8 +1467,12 @@ export function check(
         return declared
     end
 
+    -- A fix that several reports carry stays one fix.
+    local madeFixes: {[any]: diagnosticMod.Fix} = {}
+    local storedFixes: {[diagnosticMod.Fix]: diagnosticMod.StoredFix} = {}
+
     c.keep = function(value: diagnosticMod.Diagnostic): nil
-        c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf)
+        c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf, storedFixes)
     end
 
     c.placeOf = function(value: diagnosticMod.Stored): integer
@@ -1494,6 +1499,7 @@ export function check(
                 lint = lint and S.field(view, lint, "name") or nil,
                 severity = severity,
                 fixes = fixes,
+                made = madeFixes,
                 help = details and details.help or nil,
                 notes = details and details.notes or nil,
                 related = details and details.related or nil,
@@ -3787,6 +3793,7 @@ export function check(
         -- that guarantee only after effect analysis, so close deferred terminal bounds
         -- here.
         own.finalizeCleanupBounds()
+        snapshotprepare.publishReopening(c, effectQueries, analysisFacts.functions or {})
         finalizeCallGuarantees(c, effectQueries, constantCallables)
         finalizeBoundary(c)
         c.privateExport.sweep()
@@ -3851,11 +3858,12 @@ export function check(
             ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
         end
         c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
-        editions.report(c)
+        editions.report(c, result.root)
         protocolrefusals.report(c)
         result.moduleExports = c.moduleExports
         result.cNamespaceType = c.cNamespaceType()
         reflection.bindRuntimeDeclarations(result.root, result.moduleName or result.declaredModuleName or "<chunk>")
+        c.snapshotPolicy.settle()
 
         -- Copies, so an answer kept from an earlier run is not rewritten by this one
         -- and can be compared with it.

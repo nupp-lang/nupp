@@ -17,11 +17,11 @@ local env = envMod.new(loader("helpers.paths").tests .. "/..")
 
 local M = {}
 
-local function checked(source: string): (any, any)
+local function checked(source: string, project: any?): (any, any)
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax")
 
-    return check.check(parsed, "test.nupp", env), parsed
+    return check.check(parsed, "test.nupp", project or env), parsed
 end
 
 local function coded(found: any, code: string): any
@@ -35,12 +35,12 @@ local function coded(found: any, code: string): any
 end
 
 function M.positionsComeFromOffsetsAcrossMultibyteText(): nil
-    local source = "local name = \"h\u{e9}\u{4e16}\"\nlocal \u{3c0}: integer = name\nreturn \u{3c0}\n"
+    local source = "local name = \"h\u{e9}\u{4e16}\"\nlocal n: integer = --[[\u{3c0}]] name\nreturn n\n"
     local found = coded(checked(source), "NUPP2001")
     local list = diagnostics.list({found}, {["test.nupp"] = source})
     local line, column = list:position(found.span)
     testAssert.eq(line, 2)
-    testAssert.eq(column, #"local \u{3c0}: integer = " + 1, "a column counts bytes")
+    testAssert.eq(column, #"local n: integer = --[[\u{3c0}]] " + 1, "a column counts bytes")
     testAssert.eq(list:text(found.span), "name")
     testAssert.eq(found.line, nil, "the record holds no line")
 end
@@ -69,7 +69,11 @@ function M.aRelatedPlaceInAnotherFileUsesThatFilesText(): nil
 end
 
 function M.aPlaceInALibraryModuleHasItsLine(): nil
-    local found = coded(checked("return os.randombytes(1, 2, 3)\n"), "NUPP2007")
+    -- Another project does not have the module's file. In the compiler's own checkout
+    -- it is a source like the others, and is named by its path.
+    local dir = fixture.tempProject({["nupp.lua"] = "return {include = {\"src\"}}\n"})
+    local found = coded(checked("return os.randombytes(1, 2, 3)\n", envMod.new(dir)), "NUPP2007")
+    fixture.remove(dir)
     local span = found.related[1].span
     testAssert.eq(span.file, "nupp.runtime.standardos")
     local line, column = diagnostics.list({found}):position(span)
@@ -79,7 +83,7 @@ function M.aPlaceInALibraryModuleHasItsLine(): nil
 end
 
 function M.aFixAppliesAsByteSplices(): nil
-    local source = "local \u{e9}: {horizontal: number} = {horizontal = 1}\nreturn \u{e9}.horizonal\n"
+    local source = "-- \u{e9}\nlocal p: {horizontal: number} = {horizontal = 1}\nreturn --[[\u{3c0}]] p.horizonal\n"
     local found = coded(checked(source), "NUPP2004")
     local edit = found.fixes[1].edits[1]
     testAssert.eq(edit.span.file, "test.nupp")
@@ -90,7 +94,8 @@ end
 function M.aListIsAnArrayThatPrintsTheReport(): nil
     local source = "local a: integer = \"x\"\nlocal b: integer = \"y\"\nreturn a, b\n"
     local found = checked(source)
-    local list = diagnostics.list(found, {["test.nupp"] = source})
+    -- A loop asks for its steps by the list's type.
+    local list: lists.Diagnostics = lists.list(found, {["test.nupp"] = source})
     testAssert.eq(#list, 2)
     testAssert.eq(list[2], found[2])
     local count = 0
