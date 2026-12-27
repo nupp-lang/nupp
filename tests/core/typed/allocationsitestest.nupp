@@ -166,7 +166,7 @@ end
 -- library function call it.
 function M.aClosureOnlyItsMakerCallsTakesTheFrame(): nil
     local function using(use: string): string
-        return "local function run(n: integer, items: {integer}): any local f = function(): integer return n end "
+        return "local function run(n: integer, items: {integer}): any local function f(): integer return n end "
             .. use
             .. " end"
     end

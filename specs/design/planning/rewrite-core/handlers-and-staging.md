@@ -284,9 +284,9 @@ default to typed classes instead of the boxed `v` class.
 To reach the [throughput targets](../../../todo/planning/rewrite-core.md#gates), tier
 2 carries:
 
-- devirtualization from types first and from profiles second, as
-  [Devirtualization](#devirtualization) says, with inlining through every
-  resolved call;
+- devirtualization from the function a call names first and from profiles
+  second, as [Devirtualization](#devirtualization) says, with inlining through
+  every resolved call;
 - global value numbering and code motion ([Click](#sources));
 - hoisting of loop-invariant code;
 - range-check elimination where refinements leave a check
@@ -307,19 +307,19 @@ Speculation follows Graal's model of guards with frame states
 
 Most calls in a typed program have one target the compiler can prove. A
 generic function is compiled per instantiation, so a call on a type
-parameter's method is direct. A call through a structural interface is
-resolved by the set of types that reach it: in a closed program, rapid type
-analysis ([Bacon and Sweeney](#sources)) over the types the program
-constructs, refined by class hierarchy analysis ([Dean et al.](#sources)),
-turns a call with one possible receiver into a direct call and one with a few
-into a type switch, with no guard and no profile. Release AOT relies on this
-alone.
+parameter's method is direct. A typed call names its function. Every other call
+takes one from a value or a method table.
 
-Speculation covers what the proof leaves: code loaded at run time, hot
-reload, plugins, and a call that several types reach. There a profile picks
-the receivers to inline behind a type-id guard, and a remaining call goes
-through the interface method table, dispatched as Java dispatches interface
-calls ([Alpern et al.](#sources)).
+The types a program constructs don't settle those calls. A cast through `any`, a
+replaced method and code loaded at run time can each bring a receiver that no
+analysis of the program's types saw. So neither rapid type analysis
+([Bacon and Sweeney](#sources)) nor class hierarchy analysis
+([Dean et al.](#sources)) resolves a call without a test.
+
+A profile covers them instead. Tier 2 builds in the few functions a call usually
+runs. Ahead of each copy, one test holds which closure the call has and which
+body that function has now, so hot reload and plugins need no invalidation.
+Where every test fails, the ordinary call is made.
 
 #### Ahead-of-time code
 
@@ -465,8 +465,6 @@ The rewrite deletes, as `core-interpreter`, `stencil-tier` and
   OOPSLA 1996.
 - Dean, Grove and Chambers, "Optimization of Object-Oriented Programs Using
   Static Class Hierarchy Analysis", ECOOP 1995.
-- Alpern, Cocchi, Fink and Grove, "Efficient Implementation of Java
-  Interfaces: Invokeinterface Considered Harmless", OOPSLA 2001.
 - Hölzle, Chambers and Ungar, "Debugging Optimized Code with Dynamic
   Deoptimization", PLDI 1992.
 - Fink and Qian, "Design, Implementation and Evaluation of Adaptive
