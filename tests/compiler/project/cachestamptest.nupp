@@ -220,6 +220,89 @@ function M.aDamagedEntryCostsNoOther(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- Whatever a cache file holds, a check says what one without a cache says.
+function M.aCheckWithADamagedCacheSaysWhatAColdOneSays(): nil
+    local fs = loader("nupp.compiler.fs")
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        [
+            "src/base.nupp"
+        ] = table.concat(
+            {
+                "export type Named = {name: string}",
+                "",
+                "export function make(name: string): Named",
+                "    return {name = name}",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+        [
+            "src/user.nupp"
+        ] = table.concat(
+            {
+                "import base",
+                "",
+                "export function first(): string",
+                "    return base.make(\"a\").name",
+                "end",
+                "",
+                "export function second(): integer",
+                "    return base.make(\"b\").name",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+    })
+    local kept = dir .. "/build/cache"
+
+    local function check(): string
+        local incli = loader("tests.helpers.incli")
+        local status, _, _, output = incli.run({"check"}, {cwd = dir})
+
+        return tostring(status) .. "\n" .. output
+    end
+
+    local cold = check()
+    assert(cold:find("src/user.nupp:8", 1, true), "the project's one error is reported: " .. cold)
+    local whole: {[string]: string} = {}
+    local paths: {string} = {}
+    for _, path in ipairs(fs.listFiles(kept)) do
+        whole[path] = assert(fs.readFile(path))
+        paths[#paths + 1] = path
+    end
+    assert(#paths > 1, "the check kept its caches")
+
+    -- Every file is as the first check left it but for the one under test.
+    local function with(path: string, text: string?, what: string): nil
+        for other, held in pairs(whole) do
+            assert(fs.writeFile(other, held))
+        end
+        if text ~= nil then
+            assert(fs.writeFile(path, text))
+        else
+            assert(os.remove(path))
+        end
+        assert(check() == cold, path .. " " .. what .. " changed what the check says")
+    end
+
+    for _, path in ipairs(paths) do
+        local text = whole[path] as string
+        for _, part in ipairs({0, 1, 2, 3, 4, 5}) do
+            local at = 1 + (#text - 1) * part // 5
+            local byte = text:byte(at) as integer
+            local other = string.char(byte % 2 == 0 and byte + 1 or byte - 1)
+            with(path, text:sub(1, at - 1) .. other .. text:sub(at + 1), "with byte " .. at .. " flipped")
+        end
+        with(path, text:sub(1, #text // 2), "cut short")
+        with(path, "", "emptied")
+        with(path, nil, "deleted")
+    end
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 -- Two compilers used on one project -- `bin/nupp` and the binary it builds -- stamp
 -- their caches differently. Each used to find the other's stamp, discard the file and
 -- write its own, so alternating them rechecked the whole project every time. A file
@@ -922,10 +1005,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     -- The stamp carries the module compiler that wrote the record, so it is read out
     -- of the file rather than spelled here: the newest body is this compiler's.
     local function stamp(): any
-        local file = assert(io.open(path, "rb"))
-        local envelope = codec.decode(file:read("*a"))
-        file:close()
-        return envelope.slots[1].stamp
+        return loader("tests.helpers.cachefile").stamp(path)
     end
 
     local function stored(): any

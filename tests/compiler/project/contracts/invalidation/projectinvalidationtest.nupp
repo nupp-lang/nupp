@@ -149,20 +149,14 @@ return {
     }
 
     -- The stamp carries the module compiler, so it is read from the state the last
-    -- check wrote rather than spelled here, with the codec the store writes it in.
+    -- check wrote rather than spelled here.
     local function checkStamp(): any
-        local file = assert(io.open(dir .. "/out/cache/checks.buf", "rb"))
-        local codec = loader("tests.helpers.plaincodec")
-        local envelope = codec.decode(file:read("*a"))
-        file:close()
-
-        return envelope.slots[1].stamp
+        return loader("tests.helpers.cachefile").stamp(dir .. "/out/cache/checks.buf")
     end
 
     for index, shape in ipairs(shapes) do
-        local doctored = store.openValue(dir .. "/out/cache/checks.buf", checkStamp())
-        doctored.set(shape)
-        doctored.save()
+        local doctored = store.openTable(dir .. "/out/cache/checks.buf", checkStamp())
+        assert(doctored.save(shape, {}, {}), "the doctored state was not written")
         local ok, answer = pcall(answerOf)
         assert(ok, "wrongly shaped check state " .. index .. " crashed the check: " .. tostring(answer))
         testAssert.eq(answer, cold, "wrongly shaped check state " .. index .. " gives the cold answer")

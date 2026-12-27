@@ -7,7 +7,7 @@ that say where the index is and seal it. The entries follow, one after another,
 and the index is last:
 
 ```text
-NUPPIDX1 <16 hex: index offset> <16 hex: index length> <64: index seal>
+NUPPIDX1 <16 hex: index offset> <16 hex: index length> <32: index seal>
 <entry> <entry> ...
 <index>
 ```
@@ -20,7 +20,7 @@ and the rest still answer. A file that does not read as this is empty.
 const mappedfile = require("nupp.compiler.project.mappedfile")
 
 const MAGIC = "NUPPIDX1"
-const SEAL = 64
+const SEAL = 32
 const HEAD = 8 + 16 + 16 + SEAL
 const ENTRY_SEAL = 16
 
@@ -65,6 +65,11 @@ export type Entries = {
     read: function(key: string): string?
 }
 
+-- The seal of an index, as long as `HEAD` leaves room for whatever the digest's length.
+local function indexSeal(text: string, digest: Digest?): string
+    return ((digest and digest(text) or "") .. ("0"):rep(SEAL)):sub(1, SEAL)
+end
+
 local function indexOf(file: File, codec: Codec, digest: Digest?): {Slot}
     local head = file:read(0, HEAD)
     if head == nil or head:sub(1, #MAGIC) ~= MAGIC then
@@ -76,7 +81,7 @@ local function indexOf(file: File, codec: Codec, digest: Digest?): {Slot}
         return {}
     end
     local text = file:read(offset, length)
-    if text == nil or digest ~= nil and digest(text) ~= head:sub(41) then
+    if text == nil or digest ~= nil and indexSeal(text, digest) ~= head:sub(41) then
         return {}
     end
     local ok, slots = pcall(codec.decode, text)
@@ -202,7 +207,7 @@ export function compose(
         file:close()
     end
     local text = codec.encode(index)
-    parts[1] = MAGIC .. ("%016x%016x"):format(offset, #text) .. (digest and digest(text) or ("0"):rep(SEAL))
+    parts[1] = MAGIC .. ("%016x%016x"):format(offset, #text) .. indexSeal(text, digest)
     parts[#parts + 1] = text
 
     return table.concat(parts)
