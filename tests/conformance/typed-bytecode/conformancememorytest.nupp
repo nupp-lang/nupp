@@ -7,6 +7,7 @@
 -- opcode for and the answer it gives. Those marked pending wait
 -- for the lowering to write their opcode (`interp-conformance-run`).
 local conformance = require("tests.helpers.conformance")
+local test = require("assert")
 
 local INTERPRETER = {pending = "core-interpreter"}
 
@@ -43,25 +44,6 @@ local function run(): float64
     return scale.factor
 end
 return run()
-]]
-
--- A record kept past its function: collected, with a reference field.
-local KEPT = [[
-local record Node
-    value: int64
-    next: Node?
-end
-local kept: {Node} = {}
-local function push(value: int64): int64
-    local node = Node(value = value, next = nil)
-    if #kept > 0 then
-        node.next = kept[#kept]
-    end
-    kept[#kept + 1] = node
-    return #kept
-end
-push(1)
-return push(2)
 ]]
 
 -- A sum over an array whose loop proves every index inside it.
@@ -188,33 +170,72 @@ conformance.case(
     end
 )
 
-conformance.case(
-    "placement-and-collector#storage-classes",
-    "NEW.GC a record kept past its function is collected",
-    function(): nil
-        conformance.lowersTo("NEW.GC", KEPT, 2)
-    end,
-    INTERPRETER
-)
+-- Makes a collected object of one reference and one raw word, gives it the argument
+-- and 41, and forgets the argument, so that the object alone holds it. Then yields.
+local HOLDING: {
+    {any}
+} = {
+    {"ENTER", 1, 0, 0, 0, 0},
+    {"NEW.GC", 2, 1, 1, 0},
+    {"KINT", 0, 41},
+    {"STOREF.I64.GC", 2, 0, 1},
+    {"STOREF.V.GC", 2, 1, 0},
+    {"Nil", 1},
+    {"KINT", 0, 0},
+    {"YIELD.V", 3, 1}
+}
+
+-- What `body` answers for a table nothing else holds, collecting while it waits.
+local COLLECTED = [[
+local waiting = coroutine.create(body)
+coroutine.resume(waiting, {"held"})
+collectgarbage("collect")
+local filler: {{string}} = {}
+for i = 1, 100 do
+    filler[i] = {"other"}
+end
+local _, answer = coroutine.resume(waiting)
+]]
+
+-- `HOLDING`, then `rest`.
+local function holding(rest: {{any}}): {{any}}
+    local code: {{any}} = {}
+    for _, part in ipairs({HOLDING, rest}) do
+        for _, instruction in ipairs(part) do
+            code[#code + 1] = instruction
+        end
+    end
+
+    return code
+end
+
+-- The lowering makes a record that outlives its function a table, which every reader
+-- knows, so these three write the opcodes themselves.
+conformance.case("placement-and-collector#storage-classes", "NEW.GC a collected object outlives a collection", function(): nil
+    local code = holding({{"LOADF.I64", 0, 2, 1}, {"BOX.I", 1, 0}, {"Ret", 1}})
+    test.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 41)
+end)
 
 conformance.case(
     "placement-and-collector#pointer-direction",
-    "STOREF.V.GC a reference field of a collected record",
+    "STOREF.V.GC a reference field of a collected object keeps what it holds",
     function(): nil
-        conformance.lowersTo("STOREF.V.GC", KEPT, 2)
-        conformance.lowersTo("LOADF.V", KEPT, 2)
-    end,
-    INTERPRETER
+        local code = holding({{"LOADF.V", 1, 2, 0}, {"Ret", 1}})
+        test.eq(conformance.runCode(code, COLLECTED .. "return (answer as {string})[1]\n"), "held")
+    end
 )
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "STOREF.I64.GC an integer field of a collected record",
-    function(): nil
-        conformance.lowersTo("STOREF.I64.GC", KEPT, 2)
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#typed-opcodes", "STOREF.I64.GC an integer field of a collected object", function(): nil
+    local code = holding({
+        {"KINT", 0, 7},
+        {"STOREF.I64.GC", 2, 0, 1},
+        {"KINT", 0, 0},
+        {"LOADF.I64", 0, 2, 1},
+        {"BOX.I", 1, 0},
+        {"Ret", 1}
+    })
+    test.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 7)
+end)
 
 conformance.case(
     "placement-and-collector#storage-classes",

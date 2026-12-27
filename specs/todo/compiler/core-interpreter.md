@@ -545,13 +545,22 @@ Spans are refused until they have such rules, and so is owned storage, which the
 lowering never uses. Typed code does not become the default before
 `interp-hostile-images` is done.
 
+### Records that outlive their function
+
+A record a table, a field, an `any` or an unknown call may hold stays a table on
+today's heap, since whatever reads it there reads a table. `NEW.GC` makes a typed
+object only where nothing but field accesses and typed calls see it and neither a
+frame nor a region can hold it. Giving the others a typed layout is the record part of
+`interp-typed-references`, which waits for tier 2 and a measurement.
+
 ### Owned records
 
 An owned record needs no storage class of its own. One that stays in its function
 lives in its frame or a loop's region, one its function returns is built where the
 caller asks, and its cleanup is called with the object once. One that outlives its
-function, as a field of another object or an argument that is `takes`, is a
-collected object (`NEW.GC`), which its cleanup still runs on once.
+function, as a field of another object does, is a table on the collected heap like any
+other record that does, and its cleanup still runs once. The fallback report gives the
+reason, so `@nogc` refuses it.
 
 `NEW.OWNED`, `STOREF.*.OWNED` and `DROP` keep their numbers, and `load` refuses them.
 A block of its own would spare the collector such a record and let `@nogc` accept it,
