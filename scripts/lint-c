@@ -215,6 +215,17 @@ flags() {
         native/corec/nuppstencil.h | tests/core/typed/stencils/*)
             echo "-I$ROOT/native/corec"
             ;;
+        # The C beside the runtime Nupp's own backends build includes that
+        # runtime's layout, which scripts/core-c --emit-only writes too.
+        native/corec/owned*)
+            if [ -f "$ROOT/build/core-c/owned/runtime-layout.h" ]; then
+                echo "-DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME" \
+                    "-I$ROOT/build/core-c/owned -I$ROOT/native/corec"
+            else
+                printf 'lint-c: %s needs scripts/core-c --emit-only first\n' "$1" >&2
+                echo skip
+            fi
+            ;;
         # The C beside the emitted runtime includes its headers, which
         # scripts/core-c writes to build/core-c/src.
         native/corec/*)
@@ -331,6 +342,7 @@ checked=""
     printf '\n]\n'
 } > "$database.pending"
 mv "$database.pending" "$database"
+[ -n "$checked" ] || exit 0
 
 jobs=${NUPP_LINT_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 clangtidy --version >/dev/null
