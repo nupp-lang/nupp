@@ -3615,6 +3615,10 @@ local function iteratedLoop(ev: any, s: any, plan: any): nil
         return
     end
     local named = carried(ev, results)
+    -- The last call gives none of them, which the loop finds by the first alone.
+    for index = 2, #results do
+        ev.unproved[#ev.unproved + 1] = results[index]
+    end
     builder.write(b, controls[3], results[1])
     leaveWhen(ev, lp, plan.ended(ev.ctx, stat, results[1]), true)
     bindNames(ev, s, s.names, readAll(ev, named))
@@ -4819,7 +4823,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
-    ev.constructions, ev.words, ev.cleaners = {}, {}, {}
+    ev.constructions, ev.words, ev.cleaners, ev.unproved = {}, {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     ev.noted = variablerows.requested() and variablerows.log() or nil
     local b = builder.new(g, {
@@ -4922,6 +4926,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     -- forwarded, carried and renumbered; a value two of them make kinds
     -- disagree about keeps none.
     local types = ev.types
+    local unproved = ev.unproved
     local finalIds = builder.finalIds(b)
     checkedkinds.record(g, function(bound: {[string]: string}?): {[integer]: string}
         local kinds: {[integer]: string} = {}
@@ -4941,6 +4946,15 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         end
         for id in pairs(disputed) do
             kinds[id] = nil
+        end
+        -- As an iterator's call lands them, before the loop's test. The parameters
+        -- that carry them into its body keep the checked kind.
+        for _, value in ipairs(unproved) do
+            local id = finalIds(value as integer)[1]
+            local kind = id ~= nil and kinds[id] or nil
+            if kind == "int64" or kind == "float64" then
+                kinds[id] = kind .. "?"
+            end
         end
 
         return kinds

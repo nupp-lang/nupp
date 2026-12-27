@@ -723,6 +723,36 @@ return rotate(5)
     )
 end
 
+-- An iterator's last call gives no value after its nil, whatever the later ones are
+-- typed as, so they are unboxed only on the way into the body.
+function M.aLoopUnboxesItsIteratorsNumbersAfterItsTest(): nil
+    same(
+        [[
+local function counting(limit: integer): function(): (integer?, integer)
+    local at: integer = 0
+    return function(): (integer?, integer)
+        if at == limit then
+            return nil, (nil as any) as integer
+        end
+        at = at + 1
+        return at, at * 10
+    end
+end
+
+local function total(limit: integer): integer
+    local sum: integer = 0
+    for at, tens in counting(limit) do
+        sum = sum + tens * 2 % 7 + at
+    end
+    return sum
+end
+
+return total(5) * 100 + total(0)
+]],
+        3500
+    )
+end
+
 function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises(): nil
     if not runtimeRunsTyped() then
         return
