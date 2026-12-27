@@ -13,6 +13,7 @@ local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
+local fs: any = loader("nupp.compiler.fs")
 local guards: any = loader("nupp.core.optimize.guards")
 local guesses: any = loader("nupp.core.optimize.guesses")
 local flat: any = loader("nupp.compiler.vm.graphflat")
@@ -40,7 +41,10 @@ const HELD = {
     "CALLT",
     "PANIC",
     "LOADF.F64",
-    "STOREF.F64.FRAME"
+    "STOREF.F64.FRAME",
+    "STOREF.F64.GC",
+    "STOREF.I64.GC",
+    "STOREF.V.GC"
 }
 
 local sources: any = declarations.sourcesAt(".")
@@ -296,18 +300,69 @@ function M.aTypedCallKeepsItsCalleeInItsSlot(): nil
     test.eq(held, "0")
 end
 
--- A C function's arguments start in the slot after its own, eight bytes to a slot.
-function M.aForeignCallPacksTheSlotsAfterItsOwn(): nil
-    local g = build({{"ENTER", 4, 0, 0, 0, 0}, {"CALLC", 2, 1}, {"PANIC", 2}}).graph
-    local offsets: {any} = {}
-    for id = 1, #g.operations do
-        if g.operations[id] == "PointerOffset" then
-            local distance = g.definitions[flat.argument(g, id, 2) as integer]
-            offsets[#offsets + 1] = flat.argument(g, distance, 1)
+-- What the inliner calls of the runtime is passed as many arguments as its C takes, but
+-- for the scope, which the backend adds.
+function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
+    local text = (assert(fs.readFile("native/corec/stencilcalls.c")) as string):gsub("[\\\r\n]", " ")
+    local takes: {[string]: integer} = {}
+    for name, parameters in text:gmatch("CALL%([^\"()]*\"(nupp%.[%w_.]+)\",%s*(%b())") do
+        local _, commas = parameters:gsub(",", "")
+        takes[name] = commas + (parameters:find("void *scope)", 1, true) == nil and 1 or 0)
+    end
+    local caller = {{"ENTER", 3, 1, 0, 0, 0}, {"MOV.V", 1, 0}, {"CALLF", 1, 1, 1}, {"PANIC", 1}}
+    -- It allocates, so it needs its frame.
+    local called = {{"ENTER", 2, 1, 0, 0, 0}, {"KINT", 0, 1}, {"BOX.I", 1, 0}, {"CALLF", 1, 0, 1}, {"Ret", 1}}
+    local result = construct.build(caller, built(), {
+        flowOf = flowOf,
+        targets = function(_: integer): {integer}
+            return {7}
+        end,
+        callee = function(_: integer): any
+            return {
+                callee = {
+                    body = 7,
+                    operands = construct.columns(called),
+                    entry = 0,
+                    accepts = 1,
+                    parameters = {1, 0, 0},
+                    results = {},
+                    bytes = 512
+                },
+                instructions = called
+            }
+        end
+    })
+    test.eq(result.inlined, 1)
+    test.eq(takes["nupp.runtime.core.guestops.callValue"], 7)
+    local g = result.graph
+    local seen: {[string]: boolean} = {}
+    for id, name in ipairs(g.operations) do
+        if name == "RuntimeCall" then
+            local callee = flat.argument(g, id, 1)
+            local full = callee.module .. "." .. callee.name
+            seen[full] = true
+            if takes[full] ~= nil then
+                test.eq(#callee.params, takes[full], full)
+            end
         end
     end
-    test.eq(#offsets, 1)
-    test.eq(offsets[1], 24)
+    test(seen["nupp.runtime.core.guestops.inlines"] and seen["nupp.runtime.core.guestops.callValue"], "both are called")
+end
+
+-- A C function is called with its signature's place in the pool, the slot of its own
+-- value and how many arguments follow it.
+function M.aForeignCallNamesItsSlots(): nil
+    local g = build({{"ENTER", 4, 0, 0, 0, 0}, {"CALLC", 2, 1, 0, 9}, {"PANIC", 2}}).graph
+    local passed: {string} = {}
+    for id, name in ipairs(g.operations) do
+        if name == "RuntimeCall" and flat.argument(g, id, 1).name == "staged" then
+            for index = 5, 7 do
+                local known = g.definitions[flat.argument(g, id, index) as integer]
+                passed[#passed + 1] = tostring(flat.argument(g, known, 1))
+            end
+        end
+    end
+    test.eq(table.concat(passed, " "), "9 2 1")
 end
 
 -- Each store of a raw word marks the card of what it writes, ahead of the store, while

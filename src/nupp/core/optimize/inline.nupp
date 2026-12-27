@@ -82,11 +82,11 @@ const GUESTOPS = "nupp.runtime.core.guestops"
 const FRAMES = "nupp.runtime.core.frames"
 const ACCESS = "nupp.runtime.core.frameaccess"
 
+-- What a call says of a callee the compiler knows nothing of (guestops.ANY_CALLEE).
+const ANY_CALLEE = 0xffffffff
+
 -- What a call that could not be made records (guestops.INVALID).
 const INVALID = 4
-
--- What a call of a value that names no function passes for it (guestops.ANY_CALLEE).
-const ANY_CALLEE = 0xffffffff
 
 -- None of these reads a slot but `prepareTyped`, which the caller's are written ahead
 -- of, and `returnTyped`, which writes some.

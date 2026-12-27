@@ -63,9 +63,6 @@
         CALL(uint64_t, guestarith_equal, "nupp.runtime.core.guestarith.equal", \
              (uint64_t left, uint64_t right), \
              (left, right)) \
-        CALL(uint64_t, guestforeign_call, "nupp.runtime.core.guestforeign.call", \
-             (void *ctx, uint64_t descriptor, uint64_t pack, void *scope), \
-             (ctx, descriptor, pack, scope)) \
         CALL(uint64_t, guestindex_direct, "nupp.runtime.core.guestindex.direct", \
              (void *ctx, void *pc, uint64_t subject, uint64_t key, void *scope), \
              (ctx, pc, subject, key, scope)) \
@@ -81,9 +78,6 @@
         CALL(uint64_t, guestops_assume, "nupp.runtime.core.guestops.assume", \
              (void *ctx, void *frame, void *pc, uint64_t value, void *scope), \
              (ctx, frame, pc, value, scope)) \
-        CALL(uint64_t, guestops_callTable, "nupp.runtime.core.guestops.callTable", \
-             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
-             (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
         CALL(uint64_t, guestops_callValue, "nupp.runtime.core.guestops.callValue", \
              (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t hint, \
               void *scope), \
