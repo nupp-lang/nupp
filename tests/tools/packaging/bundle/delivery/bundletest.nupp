@@ -254,6 +254,71 @@ print(value)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- The bundle of the program `dir` built, without the runtime beside it.
+local function bundleBytes(dir: any): string
+    local found: string? = nil
+    for _, path in ipairs(fs.listFiles(dir .. BUILT .. ".core")) do
+        if path:match("%.bundle$") then
+            assert(found == nil, "one build writes one bundle")
+            found = assert(readFile(path), "cannot read " .. path)
+        end
+    end
+
+    assert(found ~= nil, "the build writes a bundle under " .. dir)
+
+    return found as string
+end
+
+-- An ordinary build pays nothing for `nupp run --debug`: its bundle has no module of
+-- the debugger and names no variable, and debugging the same source first changes no
+-- byte of it. `debugrowstest` holds each function's code to the same bytes with and
+-- without the rows that name variables.
+function M.anOrdinaryBuildCarriesNothingOfTheDebugger(): nil
+    local dir = tempProject({
+        ["nupp.lua"] = MANIFEST:gsub("app%.main", "main"):gsub("resources = [^\n]*\n", ""),
+        [
+            "src/main.nupp"
+        ] = [[
+local record Entry
+    amount: integer
+end
+
+local function total(ledgerentries: {Entry}): integer
+    local runningbalance: integer = 0
+    for place = 1, #ledgerentries do
+        local currententry = ledgerentries[place]
+        runningbalance = runningbalance + currententry.amount
+    end
+
+    return runningbalance
+end
+
+print("the balance", total({Entry(amount = 40), Entry(amount = 2)}))
+]],
+    })
+
+    local function built(): string
+        loader("tests.helpers.scratchdir").remove(dir .. "/build")
+        local out, ok = run(dir, "'" .. NUPP .. "' build")
+        assert(ok, "the program builds: " .. out)
+
+        return bundleBytes(dir)
+    end
+
+    local before = built()
+    assert(before:find("the balance", 1, true), "what the bundle holds can be searched")
+    for _, name in ipairs({"ledgerentries", "runningbalance", "currententry"}) do
+        assert(not before:find(name, 1, true), "the bundle names the variable " .. name)
+    end
+    for _, name in ipairs({"nupp.tools.", "variablerows", "debugsections", "reportcalls"}) do
+        assert(not before:find(name, 1, true), "the bundle carries " .. name)
+    end
+    local out, ok = run(dir, "'" .. NUPP .. "' run --debug src/main.nupp")
+    assert(ok and out:find("the balance\t42", 1, true), "the program runs with --debug: " .. out)
+    assert(before == built(), "debugging a program changes nothing in its ordinary build")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 local SNAPSHOT_PATH = "src/nupp/internal/snapshotapp.nupp"
 local SNAPSHOT_PROGRAM = [[
 local snapshot = require("nupp.snapshot")
