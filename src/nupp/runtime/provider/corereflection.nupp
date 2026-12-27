@@ -2,6 +2,7 @@
 module nupp.runtime.provider.corereflection
 
 local metatable = require("nupp.internal.metatable")
+const storage = require("nupp.runtime.storagecalls")
 
 -- Reflection on a declaration the core builds a table for, a record's
 -- (corerecord) or a struct's (corestructs), from what its factory spec
@@ -55,6 +56,95 @@ export function snapshotShapes(): {[any]: any}
     end
 
     return shapes
+end
+
+-- What nupp.runtime.restorepolicies keeps for this program.
+export function policySpace(): {[any]: any}
+    local space = namespace()
+    local policies = rawget(space, "__restorePolicies")
+    if policies == nil then
+        policies = {}
+        rawset(space, "__restorePolicies", policies)
+    end
+
+    return policies
+end
+
+const STRUCT_KEY = "\0nupp:structKey"
+
+-- The struct declarations of this program, by key and by the metatable their
+-- instances' type ids find.
+local function structSpace(): {
+    named: {[string]: any},
+    owners: {[any]: any}
+}
+    local space = namespace()
+    local structs = rawget(space, "__structDeclarations")
+    if structs == nil then
+        structs = {named = {}, owners = metatable.weak("k")}
+        rawset(space, "__structDeclarations", structs)
+    end
+
+    return structs
+end
+
+-- Records that declaration table `class` is the struct `key` names, whose
+-- instances have the metatable `instances`.
+export function declareStruct(class: any, key: string, instances: any): nil
+    local structs = structSpace()
+    structs.named[key] = class
+    structs.owners[instances] = class
+end
+
+const STRUCT_LAYOUT = "\0nupp:structLayout"
+
+-- Records how the `cdef struct` that `key` names is laid out, which a snapshot
+-- saves its instances by. They stay without fields to read by name and without
+-- an equality of their own. C names a struct by its tag alone, so two modules
+-- may declare one key: with one layout they are one struct, and with two,
+-- nothing says which an instance is.
+export function declareLayout(key: string, layout: any): nil
+    local known = structSpace().named[key]
+    local kept = layout
+    if known ~= nil then
+        local earlier = rawget(known, STRUCT_LAYOUT)
+        if earlier.fingerprint == layout.fingerprint then
+            return
+        end
+        kept = {
+            supported = false,
+            name = layout.name,
+            error = "this program lays out the C struct " .. tostring(layout.name) .. " in two ways"
+        }
+    end
+    local class: any = {[STRUCT_KEY] = key, [STRUCT_LAYOUT] = kept}
+    local instances = {
+        __index = function(_: any, name: any): any
+            error("nupp: field " .. tostring(name) .. " of a C struct is read only through its type", 2)
+        end
+    }
+    storage.declare(key, instances)
+    declareStruct(class, key, instances)
+end
+
+-- The key that names struct `class`'s declaration.
+export function structKey(class: any): string
+    return rawget(class, STRUCT_KEY) as string
+end
+
+-- The declaration table of the struct `key` names, or nil.
+export function structNamed(key: string): any
+    return structSpace().named[key]
+end
+
+-- The declaration table of the struct whose instances have the metatable
+-- `instances`, or nil.
+export function structOf(instances: any): any
+    if instances == nil then
+        return nil
+    end
+
+    return structSpace().owners[instances]
 end
 
 -- Gives declaration table `owner` the blueprint `spec` carries, whole or in

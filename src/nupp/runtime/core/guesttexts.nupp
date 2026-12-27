@@ -260,6 +260,17 @@ export function argumentError(ctx: voidptr, position: uint64, expected: uint64, 
     end
 end
 
+-- What an error says a value of the signature kind `kind` should be.
+export function kindText(kind: uint64): uint64
+    if kind == catalog.BOOLEAN then
+        return librarytexts.TEXT_BOOLEAN
+    elseif kind == catalog.NIL then
+        return librarytexts.TEXT_NIL
+    end
+
+    return librarytexts.TEXT_NUMBER
+end
+
 -- A checked call refused a value before its callee's frame existed. Its
 -- caller roots `value`; the returned message is rooted by the result or raise.
 export function checkedArgument(ctx: voidptr, position: uint64, expected: uint64, detail: uint64, value: uint64): uint64

@@ -632,9 +632,13 @@ export function install(c: state.Checker): state.ExprHandlers
         if F.NameExpr.is(c.view, target)
             and F.NameExpr.token(c.view, target)
             and builtinExtensions.has(F.NameExpr.token(c.view, target).text)
-            and not builtinExtensions.member(F.NameExpr.token(c.view, target).text, memberName)
         then
-            (target as any).skipBuiltinExtension = true
+            local root = F.NameExpr.token(c.view, target).text
+            if not builtinExtensions.member(root, memberName) then
+                (target as any).skipBuiltinExtension = true
+            elseif builtinExtensions.ambient(root, memberName) then
+                (target as any).ambientBuiltinMember = true
+            end
         end
         local trackedObject = c.infer(target)
         local intrinsicPath = c.pathKey(node)

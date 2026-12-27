@@ -248,6 +248,31 @@ hostcalls.setcleanup("nupp:globals#__nuppCloseFile", closefile)
 -- Bundles built by the pinned seed use the previous cleanup key.
 hostcalls.setcleanup("nupp:lua.d.nupp#__nuppCloseFile", closefile)
 
+--- The standard files by name. They are the process's own: a checkpoint names
+--- them, and a restored game writes to the ones of the process it runs in.
+export const standard: {[string]: any} = {stdin = stdin, stdout = stdout, stderr = stderr}
+
+--- The files `io.read` and `io.write` use.
+local type Defaults = {
+    input: any,
+    output: any
+}
+
+--- The default files where the program chose others than the standard ones, or
+--- nil.
+export function captureDefaults(): Defaults?
+    if input == stdin and output == stdout then
+        return nil
+    end
+
+    return {input = input, output = output}
+end
+
+--- Sets the default files `captureDefaults` answered.
+export function restoreDefaults(chosen: Defaults): nil
+    input, output = chosen.input, chosen.output
+end
+
 --- The library values this module carries by name: `io` itself.
 export const functions: {[string]: any} = {io = library}
 
