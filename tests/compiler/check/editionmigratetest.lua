@@ -108,9 +108,9 @@ function M.anExpressionOfAPositionThatMovesIsFlaggedRatherThanShifted()
             "\n"
         )
     )
-    contains(plan.text, "    print(u[i + 1], v)", "an index into another array is left")
+    contains(plan.text, "    print(u[i + 1], v)", "a position keys another array alike")
     contains(plan.text, "return at and s:sub(0, at - 1)", "and so is a reported position's arithmetic")
-    testAssert.eq(rules(plan.flagged), "loop@3 position@4 position@7 position@8", "each is flagged")
+    testAssert.eq(rules(plan.flagged), "position@7 position@8", "the reported one is flagged")
 end
 
 function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
@@ -123,6 +123,31 @@ function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
     contains(plan.text, "t[#t] = \"a\"", "the append")
     testAssert.eq(rules(plan.rewrites), "append@2", "is the append rule")
     testAssert.eq(rules(plan.flagged), "position@4", "a counter the tool cannot follow is flagged")
+end
+
+function M.aTableFilledAtALoopsPositionsIsAList()
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {string} = {\"a\"}",
+                "local out, seen = {}, {}",
+                "for i, v in ipairs(t) do",
+                "    out[i] = v",
+                "end",
+                "for i = 1, #t do",
+                "    seen[i] = out[i]",
+                "end",
+                "return out[1], seen",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "local out: {string}, seen: {any} = {}, {}", "both are lists")
+    contains(plan.text, "    out[i] = v", "the index counts from 0 on both sides")
+    contains(plan.text, "for i = 0, #t - 1 do", "and so does the counter once it moves")
+    contains(plan.text, "return out[0], seen", "a constant position into one moves")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.anEmptyTableAppendedToTakesTheArrayAnnotation()
@@ -175,6 +200,28 @@ function M.thePositionsFindReportsAreFollowedToTheLibraryPositionsTheyFeed()
     )
     contains(plan.text, "    print(s:sub(a, b))", "followed positions are left as they are")
     testAssert.eq(rules(plan.flagged), "position@6", "a reported position used as a number is flagged")
+end
+
+function M.aTableMeasuredByItsOwnLengthIsAList()
+    local plan = planned(
+        table.concat(
+            {
+                "local seen, stack = {}, {}",
+                "for _, name in ipairs({\"a\", \"b\"}) do",
+                "    seen[name], stack[#stack + 1] = true, name",
+                "end",
+                "local top = stack[#stack]",
+                "stack[#stack] = nil",
+                "return seen, top",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "seen: {[string]: boolean}, stack: {string} = {}, {}", "each table by its own use")
+    contains(plan.text, "seen[name], stack[#stack] = true, name", "an append beside another assignment")
+    contains(plan.text, "local top = stack[#stack - 1]\nstack[#stack - 1] = nil", "the last value read and taken away")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.numberAndSizedNamesTakeTheTypesEditionTwoNames()
@@ -322,6 +369,53 @@ function M.thePackageMigratedAgainChangesNothing()
     testAssert.eq(fs.readFile(dir .. "/src/main.nupp"), written, "the module is as it was")
     testAssert.eq(fs.readFile(dir .. "/nupp.lua"), manifest, "and so is the manifest")
     remove(dir)
+end
+
+-- A package whose `tests/groups.lua` is `groups`, planned and written.
+local function groupsMigrated(groups, manifest)
+    local dir = tempProject({
+        ["nupp.lua"] = manifest or "return {\n    include = {\"src\"},\n}\n",
+        ["src/main.nupp"] = "return 1\n",
+        ["tests/groups.lua"] = groups,
+    })
+    local plan, why = migrate.planPackage(dir)
+    testAssert.eq(why, nil, "the package plans")
+    testAssert.eq(migrate.write(plan), nil, "it is written")
+    local moved, kept = fs.readFile(dir .. "/tests/groups.nupp"), fs.readFile(dir .. "/tests/groups.lua")
+    remove(dir)
+
+    return plan, moved, kept
+end
+
+function M.testGroupsThatCheckAsNuppAreRenamed()
+    local groups = "-- What runs together.\nlocal groups = {fast = {\"onetest\", \"two*test\"}}\nreturn groups\n"
+    local plan, moved, kept = groupsMigrated(groups)
+    testAssert.eq(moved, groups, "the text is the same under the new name")
+    testAssert.eq(kept, nil, "and the old name is gone")
+    testAssert.eq(rules(plan.flagged), "", "nothing is flagged")
+    local _, late = groupsMigrated(groups, "return {\n    edition = 2,\n    include = {\"src\"},\n}\n")
+    testAssert.eq(late, groups, "in a package that is edition 2 already too")
+end
+
+function M.testGroupsThatAreNotNuppStayAndAreFlagged()
+    local groups = "local groups = {}\ngroups.fast = names()\nreturn groups\n"
+    local plan, moved, kept = groupsMigrated(groups)
+    testAssert.eq(moved, nil, "the file is not renamed")
+    testAssert.eq(kept, groups, "and is left as it was")
+    testAssert.eq(plan.flagged[1].rule, "groups", "what is in the way is flagged")
+    testAssert.eq(plan.flagged[1].line, 2, "where the unknown name is")
+    contains(plan.flagged[1].diagnostic.span.file, "groups.lua", "in the file that is there")
+    local notes = ""
+    for _, flag in ipairs(plan.flagged) do
+        notes = notes .. table.concat(flag.diagnostic.notes, "\n") .. "\n"
+    end
+    contains(notes, "reported as NUPP2105", "with the check's code")
+    local broken = groupsMigrated("return {fast = {\"onetest\"\n")
+    testAssert.eq(#flaggedOnly(broken, "groups") > 0, true, "and so is a file that does not parse")
+    local counted = "local names: {string} = {\"onetest\"}\nreturn {fast = {names[1]}}\n"
+    local plan2, other = groupsMigrated(counted)
+    testAssert.eq(other, nil, "groups edition 2 would read differently stay")
+    testAssert.eq(rules(plan2.flagged), "groups@2", "with the position that changes")
 end
 
 function M.theManifestTakesTheEditionKeyWhereverItCan()
