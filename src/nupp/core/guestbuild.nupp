@@ -811,8 +811,9 @@ local function runtimeScopes(units: any, audited: boolean): any
         scopes["nupp.runtime.core." .. name] = units.session.module("nupp.runtime.core." .. name)
     end
     scopes["nupp.runtime.vm.values"] = units.session.module("nupp.runtime.vm.values")
-    -- The modules the artifact producer holds to corelibrary's table.
-    for _, name in ipairs({"librarycalls", "corestorage"}) do
+    -- The modules the artifact producer holds to corelibrary's table and to
+    -- debugsections.
+    for _, name in ipairs({"librarycalls", "corestorage", "debugrows"}) do
         scopes["nupp.runtime.core." .. name] = units.session.module("nupp.runtime.core." .. name)
     end
     for _, subject in ipairs(corelibrary.subjects()) do
