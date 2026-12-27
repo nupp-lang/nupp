@@ -9,7 +9,7 @@ export const TEXT: {
 format 1
 machine arm64
 clang 23.1.1
-source 6ff050f48a9597215db9bb801f9c40175465a4ad72e02870abbbd7615dde6f07
+source ae9b9a0d6bad27da63f8063151132146513e773823748efbc5990cecc2a026b7
 register frame x20
 register regs x21
 register ctx x22
@@ -5852,64 +5852,64 @@ hole 20 slot NUPP_HOLE_SLOT_V_A 0
 hole 24 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
-stencil GETKEY.V generic clobbers
-code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b5f7031faafe0741f800000014
-code f70300aafe0741f800000014
+stencil GETKEY.V generic falls clobbers
+code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b4f70300aafe0741f800000014
+code f7031faafe0741f800000014
 hole 12 mov0 NUPP_HOLE_PC 0
 hole 16 mov1 NUPP_HOLE_PC 0
 hole 20 mov2 NUPP_HOLE_PC 0
 hole 24 mov3 NUPP_HOLE_PC 0
 hole 28 branch26 nupp.stitch.getkey 0
-hole 44 branch26 NUPP_HOLE_NEXT 0
-hole 56 branch26 nupp.stitch.go 0
+hole 44 branch26 nupp.stitch.go 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
-stencil SETKEY.V generic clobbers
-code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b5f7031faafe0741f800000014
-code f70300aafe0741f800000014
+stencil SETKEY.V generic falls clobbers
+code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b4f70300aafe0741f800000014
+code f7031faafe0741f800000014
 hole 12 mov0 NUPP_HOLE_PC 0
 hole 16 mov1 NUPP_HOLE_PC 0
 hole 20 mov2 NUPP_HOLE_PC 0
 hole 24 mov3 NUPP_HOLE_PC 0
 hole 28 branch26 nupp.stitch.setkey 0
-hole 44 branch26 NUPP_HOLE_NEXT 0
-hole 56 branch26 nupp.stitch.go 0
+hole 44 branch26 nupp.stitch.go 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
-stencil GETIDX.V generic clobbers
-code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b5f7031faafe0741f800000014
-code f70300aafe0741f800000014
+stencil GETIDX.V generic falls clobbers
+code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b4f70300aafe0741f800000014
+code f7031faafe0741f800000014
 hole 12 mov0 NUPP_HOLE_PC 0
 hole 16 mov1 NUPP_HOLE_PC 0
 hole 20 mov2 NUPP_HOLE_PC 0
 hole 24 mov3 NUPP_HOLE_PC 0
 hole 28 branch26 nupp.stitch.getidx 0
-hole 44 branch26 NUPP_HOLE_NEXT 0
-hole 56 branch26 nupp.stitch.go 0
+hole 44 branch26 nupp.stitch.go 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
-stencil SETIDX.V generic clobbers
-code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b5f7031faafe0741f800000014
-code f70300aafe0741f800000014
+stencil SETIDX.V generic falls clobbers
+code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b4f70300aafe0741f800000014
+code f7031faafe0741f800000014
 hole 12 mov0 NUPP_HOLE_PC 0
 hole 16 mov1 NUPP_HOLE_PC 0
 hole 20 mov2 NUPP_HOLE_PC 0
 hole 24 mov3 NUPP_HOLE_PC 0
 hole 28 branch26 nupp.stitch.setidx 0
-hole 44 branch26 NUPP_HOLE_NEXT 0
-hole 56 branch26 nupp.stitch.go 0
+hole 44 branch26 nupp.stitch.go 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
-stencil EQ.V generic clobbers
-code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b5f7031faafe0741f800000014
-code f70300aafe0741f800000014
+stencil EQ.V generic falls clobbers
+code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b4f70300aafe0741f800000014
+code f7031faafe0741f800000014
 hole 12 mov0 NUPP_HOLE_PC 0
 hole 16 mov1 NUPP_HOLE_PC 0
 hole 20 mov2 NUPP_HOLE_PC 0
 hole 24 mov3 NUPP_HOLE_PC 0
 hole 28 branch26 nupp.stitch.eq 0
-hole 44 branch26 NUPP_HOLE_NEXT 0
-hole 56 branch26 nupp.stitch.go 0
+hole 44 branch26 nupp.stitch.go 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
 stencil NEWTABLE.FRAME generic clobbers
@@ -5963,16 +5963,16 @@ hole 36 mov3 NUPP_HOLE_PC 0
 hole 40 branch26 NUPP_HOLE_EXIT 0
 ]],
     [[
-stencil STEP generic clobbers
-code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b5f7031faafe0741f800000014
-code f70300aafe0741f800000014
+stencil STEP generic falls clobbers
+code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b4f70300aafe0741f800000014
+code f7031faafe0741f800000014
 hole 12 mov0 NUPP_HOLE_PC 0
 hole 16 mov1 NUPP_HOLE_PC 0
 hole 20 mov2 NUPP_HOLE_PC 0
 hole 24 mov3 NUPP_HOLE_PC 0
 hole 28 branch26 nupp.stitch.step 0
-hole 44 branch26 NUPP_HOLE_NEXT 0
-hole 56 branch26 nupp.stitch.go 0
+hole 44 branch26 nupp.stitch.go 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
 stencil MARK generic falls
@@ -5982,5 +5982,17 @@ hole 0 slot NUPP_HOLE_SLOT_V_A 0
 hole 16 branch19 NUPP_HOLE_NEXT 0
 hole 28 branch19 NUPP_HOLE_NEXT 0
 hole 72 branch26 NUPP_HOLE_NEXT 0
+]],
+    [[
+stencil K generic falls clobbers
+code fe0f1ff8e00316aae10314aa020080d20200a0f20200c0f20200e0f200000094800000b4f70300aafe0741f800000014
+code f7031faafe0741f800000014
+hole 12 mov0 NUPP_HOLE_PC 0
+hole 16 mov1 NUPP_HOLE_PC 0
+hole 20 mov2 NUPP_HOLE_PC 0
+hole 24 mov3 NUPP_HOLE_PC 0
+hole 28 branch26 nupp.stitch.constant 0
+hole 44 branch26 nupp.stitch.go 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
 ]]
 }
