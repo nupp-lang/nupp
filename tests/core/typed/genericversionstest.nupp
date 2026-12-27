@@ -691,7 +691,10 @@ local function divided<T is number>(value: T, by: T, times: integer): T
     for _ = 1, times do
         reached = reached * by
     end
-    return reached // by
+    for _ = 1, 1 do
+        reached = reached // by
+    end
+    return reached
 end
 local least = -9223372036854775807 - 1
 ]]
