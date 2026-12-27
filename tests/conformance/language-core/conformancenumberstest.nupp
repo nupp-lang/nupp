@@ -131,9 +131,9 @@ const FLOAT_SAMPLES: {
 
 --- The 64 bits a sample's integer has.
 local function bitsOf(negative: boolean, magnitude: uint64): integer
-    local bits = magnitude as integer
+    local bits = negative and 0ULL - magnitude or magnitude
 
-    return negative and ~bits + 1 or bits
+    return bits as integer
 end
 
 --- Whether `sample` is in the range of `width`.
