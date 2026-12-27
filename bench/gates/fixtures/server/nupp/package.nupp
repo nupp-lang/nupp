@@ -1,0 +1,18 @@
+-- The server fixture's Nupp side (bench/gates/fixtures/server/run builds it).
+return Manifest(
+    edition = 1,
+    include = {"src"},
+    build = {
+        default = "server",
+        targets = {
+            server = {
+                kind = "binary",
+                stub = "nupp",
+                entries = {"server"},
+                nativeFeatures = {net = true},
+                outDir = "build",
+                output = "build/server"
+            }
+        }
+    }
+)

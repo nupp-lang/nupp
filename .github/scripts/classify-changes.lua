@@ -463,6 +463,7 @@ local rules = {
         }
     },
     {"^nupp%.lua$", {"everything"}},
+    {"^package%.nupp$", {"everything"}},
 }
 
 -- Every job `required-ci` can wait on. Adding one here without adding it to the

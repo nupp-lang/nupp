@@ -139,7 +139,7 @@ runtime sources the compiler uses to build programs.
 ./bin/nupp test
 ```
 
-`check` type-checks the project configured in `nupp.lua`. `test` runs the
+`check` type-checks the project configured in `package.nupp`. `test` runs the
 configured test suites on the native core.
 
 Run the suites that cover what changed rather than all of them. Named groups
