@@ -157,6 +157,45 @@ function M.aTableIsWrittenOnlyWhenSomethingChanged(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- Each entry is sealed by itself: a damaged one is a miss and the rest still answer.
+-- The index is sealed too, and a file whose index is damaged holds nothing.
+function M.aDamagedEntryCostsNoOther(): nil
+    local store = loader("nupp.compiler.project.store")
+    local dir = tempProject({})
+    local path = dir .. "/keyed.buf"
+    local keyed = store.open(path, "stamp")
+    for index = 1, 20 do
+        keyed.put("key " .. index, "value number " .. index .. ".")
+    end
+    keyed.save()
+    local whole = assert(loader("nupp.compiler.fs").readFile(path))
+
+    -- The entries that still answer when the byte at `at` is another.
+    local function answering(at: integer): integer
+        local byte = whole:byte(at) as integer
+        local other = string.char(byte % 2 == 0 and byte + 1 or byte - 1)
+        assert(loader("nupp.compiler.fs").writeFile(path, whole:sub(1, at - 1) .. other .. whole:sub(at + 1)))
+        local damaged = store.open(path, "stamp")
+        local count: integer = 0
+        for index = 1, 20 do
+            local value = damaged.get("key " .. index)
+            assert(value == nil or value == "value number " .. index .. ".", "a damaged entry was believed")
+            count = count + (value ~= nil and 1 or 0)
+        end
+
+        return count
+    end
+
+    local entry = assert(whole:find("value number 7.", 1, true)) as integer
+    assert(answering(entry + 6) == 19, "one entry is lost")
+    assert(answering(1) == 0 and answering(20) == 0 and answering(#whole) == 0, "the index holds nothing")
+    assert(loader("nupp.compiler.fs").writeFile(path, whole:sub(1, #whole // 2)))
+    assert(store.open(path, "stamp").get("key 1") == nil, "a file cut short holds nothing")
+    os.remove(path)
+    assert(store.open(path, "stamp").get("key 1") == nil)
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 -- Two compilers used on one project -- `bin/nupp` and the binary it builds -- stamp
 -- their caches differently. Each used to find the other's stamp, discard the file and
 -- write its own, so alternating them rechecked the whole project every time. A file
