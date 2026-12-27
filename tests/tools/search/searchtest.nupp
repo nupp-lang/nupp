@@ -294,6 +294,10 @@ function M.methodsOutsideTheBlockBelongToTheirType(): nil
         "interface shape.nupp:20 self:close()",
         "call shape.nupp:23 Door.open(\"front\"):close()",
     })
+    -- The type's name before a function's own is where it belongs, and no use.
+    for _, use in ipairs(assert(search.find("shape.Door", {})).definitions[1].uses) do
+        test.isnil(use.text:match("^function Door%.c"), use.text)
+    end
     local callers = assert(search.find("Door.open", {callers = true})).definitions[1].callers
     test.eq(callers[1].name, "shape.use")
     local members: {string} = {}
@@ -301,6 +305,32 @@ function M.methodsOutsideTheBlockBelongToTheirType(): nil
         members[#members + 1] = member.name
     end
     test.deepeq(members, {"name", "constructor", "close", "open"})
+    -- An interface lists every signature, and a default's body stands for its own.
+    members = {}
+    for _, member in ipairs(assert(search.find("shape.Shut", {outline = true})).definitions[1].members) do
+        members[
+            #members + 1
+        ] = member.name .. " " .. tostring(member.range.start.line) .. " " .. tostring(member.default)
+    end
+    test.deepeq(members, {"close 2 nil", "both 19 true"})
+end
+
+-- `function Other:close()` and `function File.open()` below their types.
+function M.bothFormsOutsideTheBlockAreShownAndOutlined(): nil
+    for name, source in pairs({
+        ["Other.close"] = "function Other:close()\n    self.n = 0\nend",
+        ["Other:close"] = "function Other:close()\n    self.n = 0\nend",
+        [
+            "File.open"
+        ] = "function File.open(name: string): File\n" .. "    return File(name = name, limits = {low = 1})\nend",
+    }) do
+        test.eq((only(name, {show = true})).source, source, name)
+    end
+    local lines: {string} = {}
+    for _, member in ipairs((only("shapes.Other", {outline = true})).members) do
+        lines[#lines + 1] = member.kind .. " " .. member.name
+    end
+    test.deepeq(lines, {"field n", "method close"})
 end
 
 function M.anInterfaceMethodListsWhatImplementsIt(): nil
