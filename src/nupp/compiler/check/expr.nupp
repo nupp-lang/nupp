@@ -1845,7 +1845,8 @@ export function install(c: state.Checker): nil
                 local savedUnsafe = c.unsafeDepth
                 c.unsafeDepth = 0
                 -- What it captures is held to the rules a full function's captures are.
-                node.borrowCaptures = {}
+                local short: any = node
+                short.borrowCaptures = {}
                 c.functionDepth = c.functionDepth + 1
                 c.closureCaptureStack[#c.closureCaptureStack + 1] = {body = node, allowed = {}}
                 c.pushScope()
