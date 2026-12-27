@@ -930,7 +930,7 @@ end
 
 -- Records what functions do from now on, or stops: whether this runtime can.
 local function profile(ctx: voidptr, on: boolean): boolean
-    if on and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE)) then
+    if on and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE), FIRST_INSTRUCTION) then
         return false
     end
     profiles.begin(ctx, on)
