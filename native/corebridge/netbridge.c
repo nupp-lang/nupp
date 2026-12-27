@@ -62,6 +62,12 @@ static Endpoint *find (void *scope, uint64_t key) {
 }
 
 static int allocate (void *scope, int kind, Endpoint **out) {
+  /* A closed endpoint keeps its place until the loop has closed its handle, and
+   * a program that only opens and closes them gives the loop no other turn. */
+  if (count == MAX_ENDPOINTS) {
+    nupp_uv_nowait();
+  }
+
   if (count == MAX_ENDPOINTS || issued == INT64_MAX) {
     return UV_ENOBUFS;
   }
