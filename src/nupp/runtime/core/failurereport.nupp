@@ -571,7 +571,7 @@ local function putElement(w: Writer*, kind: uint64, base: uint64, index: uint64)
         return
     elseif kind == corestorage.FLOAT32 then
         put(w, STATE_FLOAT)
-        put(w, native.floatBits(native.loadFloat(at, native.index(index * 4ULL))))
+        put(w, corestorage.widen(native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL))
         return
     end
     put(w, STATE_INTEGER)

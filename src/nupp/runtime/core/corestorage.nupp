@@ -697,8 +697,8 @@ export function narrow(bits: uint64): uint64
     return sign | native.bits(native.fromBits(ints.toFloatBits(units)) * native.fromBits(0x36a0000000000000ULL))
 end
 
--- A binary32's bits as the binary64 bits of the same value.
-local function widen(bits: uint64): uint64
+--- A binary32's bits as the binary64 bits of the same value.
+export function widen(bits: uint64): uint64
     local sign = (bits & 0x80000000ULL) << 32ULL
     local exponent = (bits >> 23ULL) & 0xffULL
     local fraction = bits & 0x7fffffULL
