@@ -46,22 +46,12 @@ const ITERATOR = "__protocolIterator"
 local firstToken = syntax.firstToken
 local tokenAt = syntax.tokenAt
 local nameNode = syntax.nameNode
+local become = syntax.become
+local libraryCall = syntax.libraryCall
 
 --- The method `name` that a value of type `t` has, or nil.
 local function methodOf(t: T.Type?, name: string): T.Type?
     return t ~= nil and protocolmethods.method(t as T.Type, name) or nil
-end
-
---- Makes `node` the tree `made` is.
-local function become(view: syntaxview.View?, node: any, made: any): nil
-    syntaxview.detach(view, node)
-    -- The node is a record of the production it was, and changes kind.
-    for key in pairs(node) do
-        rawset(node, key, nil)
-    end
-    for key, value in pairs(made) do
-        rawset(node, key, value)
-    end
 end
 
 --- The call `receiver:name(args)`, placed at `at`.
@@ -78,13 +68,6 @@ local function methodCall(at: any, receiver: any, name: string, args: {any}): an
         name = member,
         args = list
     }
-end
-
---- The call `require(module).name(args)`, placed at `at`.
-local function libraryCall(at: any, module: string, name: string, args: {any}): any
-    local callee, list = syntax.libraryMember(at, module, name), syntax.argsNode(at, args)
-
-    return {callee, list, kind = "call", obj = callee, args = list}
 end
 
 local function callStatement(call: any): any
@@ -136,7 +119,7 @@ local function hold(c: state.Checker, node: any, name: string, stats: {any}, ass
 end
 
 --- The children a held expression's nodes name.
-const PARTS = {token = true, obj = true, name = true}
+const PARTS = {token = true, obj = true, name = true, expr = true}
 
 --- A second copy of a held expression, for a place that evaluates it again: a
 --- node stands at one place in the tree.
@@ -277,6 +260,40 @@ export function compound(c: state.Checker, stat: any): boolean
     becomeBlock(c.view, stat, at, stats)
 
     return true
+end
+
+--- Rewrites `t op= v` into the assignment `t = t op v`, with what `t` is stored in
+--- evaluated once, for an operation that is a call.
+export function expanded(c: state.Checker, stat: any): nil
+    local target = stat.target
+    local at = firstToken(c.view, target)
+    local stats: {any} = {}
+    local place = target
+    if target.kind == "dotIndex" then
+        local receiver = hold(c, target.obj, RECEIVER, stats, {})
+        local name = target.name
+        place = {receiver, tokenAt(at, ".", "."), name, kind = "dotIndex", obj = receiver, name = name}
+    elseif target.kind == "bracketIndex" then
+        local receiver = hold(c, target.obj, RECEIVER, stats, {})
+        local key = hold(c, target.expr, KEY, stats, {})
+        place = {
+            receiver,
+            tokenAt(at, "[", "["),
+            key,
+            tokenAt(at, "]", "]"),
+            kind = "bracketIndex",
+            obj = receiver,
+            expr = key,
+            -- An edition 2 key already checked counts from 1.
+            editionShifted = target.editionShifted
+        }
+    end
+    local operation: any = syntax.binop(again(place), stat.op.kind:sub(1, -2), stat.value, stat.op)
+    operation.written = true
+    stats[
+        #stats + 1
+    ] = {place, tokenAt(at, "=", "="), operation, kind = "assignStmt", targets = {place}, exprs = {operation}}
+    becomeBlock(c.view, stat, at, stats)
 end
 
 --- Rewrites a loop over one value that iterates by method, and answers whether

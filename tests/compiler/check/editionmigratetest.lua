@@ -444,4 +444,47 @@ function M.theManifestTakesTheEditionKeyWhereverItCan()
     testAssert.eq(migrate.manifestWithEdition("return config\n"), nil, "no table, no edit")
 end
 
+function M.anIntegerDivisionKeepsItsFraction()
+    local plan = planned(
+        table.concat(
+            {
+                "local function mean(sum: integer, count: integer): number",
+                "    return sum / count",
+                "end",
+                "local function part(a: integer, b: integer, c: integer): number",
+                "    return a * 2 / b / c",
+                "end",
+                "return mean, part",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "return f64(sum) / f64(count)", "both operands are converted")
+    contains(plan.text, "return f64(a * 2) / f64(b) / f64(c)", "and the quotient's divisor")
+    testAssert.eq(#flaggedOnly(plan, "slash"), 0, "nothing is left to a person")
+    testAssert.eq(rules(plan.rewrites):find("slash@2", 1, true) ~= nil, true, "the rule is named")
+end
+
+function M.mixedNumberTypesAreConverted()
+    local plan = planned(
+        table.concat(
+            {
+                "local function scale(count: integer, by: float): float",
+                "    return count * by",
+                "end",
+                "local function nested(count: integer, by: float, over: integer): float",
+                "    return count * by / over",
+                "end",
+                "return scale, nested",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "return f64(count) * by\n", "the integer is converted")
+    contains(plan.text, "return f64(count) * by / f64(over)", "and each operand once")
+    testAssert.eq(#flaggedOnly(plan, "width"), 0, "nothing is left to a person")
+end
+
 return M

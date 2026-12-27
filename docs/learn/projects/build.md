@@ -117,6 +117,32 @@ local mask: u32 = 4294967295
 local wide: u64 = 18446744073709551615
 ```
 
+Every number type is an ordinary value in edition 2: a local, a parameter, a
+result or a field may be a `u8` or an `f32`. `+`, `-`, `*` and unary `-` stop the
+program with an error where the result leaves the type, and `f32` arithmetic
+rounds to `f32`. `<<` drops the bits that leave the type.
+
+Nothing converts by itself. An operator takes two operands of one type, and
+mixing two is refused with a fix that writes the conversion (`NUPP2171`). Call
+the type to convert:
+
+```text
+local count: i32 = 3
+local scale: f32 = 0.5
+local half = f32(count) * scale
+local low = math.u8.wrap(300)       -- 44, the low eight bits
+local most = math.u8.saturate(300)  -- 255, the nearest u8
+local bad = u8(300)                 -- refused; for a variable, an error when it runs
+```
+
+`i32(x)` stops the program when `x` does not fit. Converting a float to an
+integer drops its fraction, and `i32` of a NaN or an infinity stops the program,
+where `math.i32.wrap` gives 0 and `math.i32.saturate` the nearest end of the
+range, or 0 for a NaN. Converting to `f32` or `f64` rounds to the nearest value.
+
+`/` divides floats. Between integers it is refused (`NUPP2172`), with fixes that
+write `//`, which rounds down, or a conversion to `f64`.
+
 A `{}` takes the type its destination expects. An empty one bound to a local
 with no annotation has none, and is refused with a fix that writes the
 annotation its first use implies, such as `{string}` for a local appended
@@ -164,6 +190,9 @@ rewrites, from the checked types:
 - `number` to the type of the values that reach it, the long sized names to the
   short ones, and an empty `{}` to the annotation its use implies, as edition
   2's fixes for `NUPP2152`, `NUPP2153` and `NUPP2154` write them;
+- an operand or value of another number type to the conversion `NUPP2171`'s fix
+  writes, and `a / b` over integers to `f64(a) / f64(b)`, the number edition 1
+  computes;
 - a local made with `string.char` or `string.rep(string.char(b), n)` whose every
   use reads a byte, its length or a byte slice to a `bytes.Buffer` holding the
   same bytes, with `s:byte(i)` read as `s:readu8(i - 1)` and `s:sub(i, j)` as
@@ -173,7 +202,7 @@ The positions `string.find`, `utf8.decodeat` and `utf8.decodebefore` report
 are left alone where every use of them is a library position or a test of
 whether there was one, since both sides move together. Every other site that
 edition 2 reads differently is reported as a `NUPP2157` warning with its rule
-(`loop`, `position`, `bytes`, `sized`, `constant`, `groups` or `manifest`) and its reason, and is
+(`loop`, `position`, `bytes`, `sized`, `constant`, `width`, `groups` or `manifest`) and its reason, and is
 left as it was: a position held in a name the tool cannot follow, a numeric key
 into a table with no declared type, a string made from bytes, a file read or C
 that is used as more than bytes, a literal that is not UTF-8, a long sized name
