@@ -326,9 +326,10 @@ export const STITCH_OLD: uint64 = 3ULL
 --- Stitched code: this header, an offset from the header for each of the
 --- function's instructions, 32 bits each, 0 where the code cannot be entered,
 --- then the code. `bytes` is what was mapped for all of it, and `older` the
---- code the function had before this, or 0. `below` is the code that runs an
---- instruction this has no entry for, or 0: whoever makes the code asks for that by
---- leaving 1 there.
+--- code the function had before this, or 0. `below` is 0 for stitched code. Tier 2's
+--- maker leaves 1 there for code in front of all the function has, or 3 for code that
+--- replaces what tier 2 made before, and the runtime puts what runs the
+--- instructions it has no entry for (`tiercode`).
 export struct Stitched
     bytes: uint64
     instructions: uint64

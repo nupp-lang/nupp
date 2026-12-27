@@ -13,7 +13,9 @@ local record stitchcalls
     --- first instruction, 1 for how many it has, 2 for its frame's value
     --- slots and 3 for its integer slots. 4 asks for the address of the
     --- instruction the running call was made from, and 5 for a closure of the
-    --- function.
+    --- function. For a function that turned hot, 6 asks for the index of the loop
+    --- header it is wanted from, or 0 for its typed entry, 7 for the address of
+    --- its profile, or 0, and 8 for its id.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an
@@ -34,8 +36,16 @@ local record stitchcalls
     --- Word `index`, from zero, of what was recorded of the function `fn`: how
     --- often it was entered, how many loops and how many sites it has, then two
     --- words for each loop and five for each site. Nil past the last, or when
-    --- nothing was.
+    --- nothing was. With nil for `fn`, of the function the running call is for.
     profiled: function(fn: any, index: integer): integer?
+
+    --- Makes `ask` the function the runtime calls for each function that turns hot
+    --- while profiles are recorded, or none for nil. It answers the address of a
+    --- word that a compiler will leave the address of the function's code in, or 1
+    --- there when it will not compile it; 0 to be asked again later, or anything
+    --- else to never be. Answers false, and changes nothing, where nothing is
+    --- stitched.
+    requester: function(ask: (function(): any)?): boolean
 end
 
 export = stitchcalls

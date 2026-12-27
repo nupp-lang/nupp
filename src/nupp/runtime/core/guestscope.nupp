@@ -266,13 +266,14 @@ export struct Services
     snapshots: uint64
     -- The first compiled tier (`stitching`): the function that stitches one,
     -- once a program installs it, or 0, what the slot its call is staged in
-    -- held, and the function called at a breakpoint, or 0. The collector
-    -- roots all three.
+    -- held, the function called at a breakpoint, or 0, and the one called for a
+    -- function that turned hot (`tiercode`), or 0. The collector roots all four.
     stitcher: uint64
     stitchsaved: uint64
     stopper: uint64
-    -- The frame and pc the running call of either returns to, 0 while none runs; the id
-    -- of the function being stitched; each function's state by its id in a mapping
+    requester: uint64
+    -- The frame and pc the running call of any returns to, 0 while none runs; the id
+    -- of the function the call is for; each function's state by its id in a mapping
     -- close unmaps, with its mapped bytes; and how many ids have one.
     stitchframe: uint64
     stitchpc: uint64
@@ -287,6 +288,14 @@ export struct Services
     breakpointbytes: uint64
     breakpointcount: uint64
     stopping: uint64
+    -- The function that turned hot last, plus one, or 0, and the header of its hot
+    -- loop, or 0; 1 while the running call is `requester`'s; and what was asked for
+    -- by function id, in a mapping of so many bytes close unmaps.
+    hot: uint64
+    hotloop: uint64
+    asking: uint64
+    requests: uint64
+    requestbytes: uint64
     -- 1 while what functions do is recorded (`profiles`), and the newest of the
     -- mappings that holds what was, which close unmaps, or 0.
     profiling: uint64
@@ -298,6 +307,10 @@ end
 export const JIT_UNASKED: uint64 = 0ULL
 
 export const JIT_OFF: uint64 = 1ULL
+
+--- How many times tier 2 may guess wrong at one place, which is
+--- nupp.core.optimize.guesses.LIMIT.
+export const WRONG_GUESSES: uint64 = 3ULL
 
 --- The pieces of code tier-up may publish at once.
 export const CODE_SLOTS: uint64 = 256ULL
@@ -412,6 +425,11 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("breakpointbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpointcount"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("stopping"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("hot"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("hotloop"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("asking"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("requests"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("requestbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("profiling"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
 
@@ -544,7 +562,8 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("stitcher"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("stitchsaved"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("stopper"), 0ULL)
-        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("stitcher"))), 3ULL)
+        native.store64(services, native.fieldOffset<Services>("requester"), 0ULL)
+        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("stitcher"))), 4ULL)
         native.store64(services, native.fieldOffset<Services>("codes"), compiled.open(h, a, CODE_SLOTS))
         -- Collect-at-every-allocation (1): a whole cycle at every safepoint;
         -- interleaved (2): a small incremental step at every safepoint, the
@@ -770,6 +789,7 @@ export function close(services: voidptr): nil
         unmapEntry(services, native.fieldOffset<Services>("stitched"))
     end
     unmapEntry(services, native.fieldOffset<Services>("breakpoints"))
+    unmapEntry(services, native.fieldOffset<Services>("requests"))
     releaseProfiles(services)
     unmapEntry(services, native.fieldOffset<Services>("calls"))
     unmapEntry(services, native.fieldOffset<Services>("fields"))

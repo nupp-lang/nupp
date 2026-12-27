@@ -265,25 +265,30 @@ export function begin(ctx: voidptr, on: boolean): nil
     native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling"), held)
 end
 
---- Counts an entry of function `id`.
-export function entered(ctx: voidptr, id: uint64): nil
+--- Counts an entry of function `id`: how many there were, or 0 when none is
+--- recorded.
+export function entered(ctx: voidptr, id: uint64): uint64
     if not recording(ctx) then
-        return
+        return 0ULL
     end
     local profile = profileOf(ctx, id)
-    if profile ~= 0ULL then
-        add(native.pointer(profile), native.fieldOffset<Profile>("entries"))
+    if profile == 0ULL then
+        return 0ULL
     end
+    add(native.pointer(profile), native.fieldOffset<Profile>("entries"))
+
+    return native.load64(native.pointer(profile), native.fieldOffset<Profile>("entries"))
 end
 
---- Counts a back edge of `frame` to the loop header at `header`.
-export function looped(ctx: voidptr, frame: voidptr, header: voidptr): nil
+--- Counts a back edge of `frame` to the loop header at `header`: how many there
+--- were, or 0 when none is recorded.
+export function looped(ctx: voidptr, frame: voidptr, header: voidptr): uint64
     if not recording(ctx) then
-        return
+        return 0ULL
     end
     local profile = profileOf(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
     if profile == 0ULL then
-        return
+        return 0ULL
     end
     local loop = find(
         profile + native.sizeOf<Profile>(),
@@ -291,9 +296,23 @@ export function looped(ctx: voidptr, frame: voidptr, header: voidptr): nil
         native.sizeOf<Loop>(),
         indexOf(frame, header)
     )
-    if loop ~= 0ULL then
-        add(native.pointer(loop), native.fieldOffset<Loop>("count"))
+    if loop == 0ULL then
+        return 0ULL
     end
+    add(native.pointer(loop), native.fieldOffset<Loop>("count"))
+
+    return native.load64(native.pointer(loop), native.fieldOffset<Loop>("count"))
+end
+
+-- The site of instruction `index` in `profile`: its address, or 0.
+local function siteOf(profile: uint64, index: uint64): uint64
+    local head = native.pointer(profile)
+    local rows = profile + native.sizeOf<Profile>() + native.load64(
+        head,
+        native.fieldOffset<Profile>("loops")
+    ) * native.sizeOf<Loop>()
+
+    return find(rows, native.load64(head, native.fieldOffset<Profile>("sites")), native.sizeOf<Site>(), index)
 end
 
 --- The interpreter's and the stencils' `assume`: notes that the site of the
@@ -307,16 +326,7 @@ export function assume(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64)
     if profile == 0ULL then
         return value
     end
-    local head = native.pointer(profile)
-    local found = find(
-        profile + native.sizeOf<Profile>() + native.load64(
-            head,
-            native.fieldOffset<Profile>("loops")
-        ) * native.sizeOf<Loop>(),
-        native.load64(head, native.fieldOffset<Profile>("sites")),
-        native.sizeOf<Site>(),
-        indexOf(frame, pc)
-    )
+    local found = siteOf(profile, indexOf(frame, pc))
     if found == 0ULL then
         return value
     end
@@ -332,11 +342,35 @@ export function assume(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64)
     return value
 end
 
+--- Where the profile of function `id` is, or 0 when nothing was recorded of it.
+export function addressOf(ctx: voidptr, id: uint64): uint64
+    local held = native.load64(layoutOf(ctx, id), native.fieldOffset<frames.WindowPlan>("profile"))
+    if held <= NONE then
+        return 0ULL
+    end
+
+    return held
+end
+
+--- How many times tier 2's guess at instruction `index` of function `id` was wrong.
+export function failures(ctx: voidptr, id: uint64, index: uint64): uint64
+    local profile = addressOf(ctx, id)
+    if profile == 0ULL then
+        return 0ULL
+    end
+    local site = siteOf(profile, index)
+    if site == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(site), native.fieldOffset<Site>("failures"))
+end
+
 --- Whether function `id` has a word `index` in its profile, whose first is its
 --- entries.
 export function holds(ctx: voidptr, id: uint64, index: uint64): boolean
-    local held = native.load64(layoutOf(ctx, id), native.fieldOffset<frames.WindowPlan>("profile"))
-    if held <= NONE then
+    local held = addressOf(ctx, id)
+    if held == 0ULL then
         return false
     end
     local head = native.pointer(held)
@@ -350,7 +384,5 @@ end
 
 --- Word `index` of the profile of function `id`, which `holds` it.
 export function word(ctx: voidptr, id: uint64, index: uint64): uint64
-    local held = native.load64(layoutOf(ctx, id), native.fieldOffset<frames.WindowPlan>("profile"))
-
-    return native.load64(native.pointer(held), native.index(index * WORD))
+    return native.load64(native.pointer(addressOf(ctx, id)), native.index(index * WORD))
 end
