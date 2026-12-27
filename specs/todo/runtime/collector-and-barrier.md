@@ -398,8 +398,8 @@ graph TD
 
 ## Tasks
 
-- [ ] `collector-layouts` Split out untraced space (**PHASE**)
-  - [ ] `collector-untraced-space` Allocate reference-free objects in untraced chunks (R2, R3)
+- [x] `collector-layouts` Split out untraced space (**PHASE**)
+  - [x] `collector-untraced-space` Allocate reference-free objects in untraced chunks (R2, R3)
     - Depends on spec: `snapshot-cards`
     - Strings, boxed integers and raw storage land in untraced chunks, and an in-process test shows a full collection over them reads almost none of their headers and none of their bytes, counted by `gcstats`, and frees them once unreachable. `values-array-collected` and `values-map-hash` of [edition 2 types](../language/edition-two-types.md) put arrays, maps and sets there.
 - [ ] `collector-barrier` Find old-to-young references by card (**PHASE**)
