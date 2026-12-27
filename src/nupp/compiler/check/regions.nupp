@@ -45,6 +45,9 @@ export type Ops = {
     --- Carries the mark of one of the results of `source` onto a binding.
     @readonly bind: function(entry: any, source: any, slot: integer?): nil,
 
+    --- Carries the mark of what iterating `source` answers onto a loop's variable.
+    @readonly bindElement: function(entry: any, source: any): nil,
+
     --- Judges the store of `value` through `target`. Answers whether it settled the
     --- question, so the caller has nothing left to refuse.
     @readonly store: function(target: any, value: any, t: Type?): boolean,
@@ -223,12 +226,33 @@ export function install(c: state.Checker): Ops
         return place ~= nil and marked(node, nil, parent, place, t) or t
     end
 
+    -- The region that the values `source` iterates over live in: its own, or that of an
+    -- argument, since an iterator such as `ipairs` borrows what it walks.
+    local function iterated(source: any): Place?
+        local place = ops.placeOf(source)
+        local call = unwrapped(view, source)
+        if place == nil and call ~= nil and (call.kind == "call" or call.kind == "methodCall") then
+            for _, argument in ipairs(storeeffects.arguments(call) or {}) do
+                place = place or ops.placeOf(argument)
+            end
+        end
+
+        return place
+    end
+
     function ops.element(source: any, t: Type): Type
-        if c.ownershipKind(t) ~= nil or copied(t) or ops.placeOf(source) == nil then
+        if c.ownershipKind(t) ~= nil or copied(t) or iterated(source) == nil then
             return t
         end
 
         return T.borrowed(t)
+    end
+
+    function ops.bindElement(entry: any, source: any): nil
+        local place = iterated(source)
+        if place ~= nil then
+            c.own.capabilityFacts(entry).region = place
+        end
     end
 
     function ops.bind(entry: any, source: any, slot: integer?): nil

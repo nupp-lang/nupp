@@ -2415,7 +2415,7 @@ export function install(c: state.Checker): state.StatHandlers
                 local bindingFacts = own.capabilityFacts(entry)
                 bindingFacts.roots = iteratorRoots
                 bindingFacts.exclusive = mode == "exclusive" or nil
-                c.regions.bind(entry, S.field(view, stat, "exprs")[1])
+                c.regions.bindElement(entry, S.field(view, stat, "exprs")[1])
                 for _, root in ipairs(S.items(view, iteratorRoots)) do
                     root.activeBorrows = (root.activeBorrows or 0) + 1
                     root.activeBorrowSites = root.activeBorrowSites or {}
