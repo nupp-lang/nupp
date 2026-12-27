@@ -47,9 +47,15 @@ export type Request = {
     --- What to guess at an instruction (nupp.core.optimize.guesses).
     assumed: (function(integer): integer?)?,
 
+    --- The functions the call of a value usually runs.
+    targets: (function(integer): {integer})?,
+
     --- What a typed call of a function runs, to build into the graph
     --- (nupp.core.optimize.construct).
     callee: (function(integer): Inlined?)?,
+
+    --- Whether its stores of raw words mark snapshot cards.
+    marks: boolean?,
 
     --- Leaves out the passes, for a test.
     plain: boolean?,
@@ -88,7 +94,9 @@ export function run(refusals: Refusals, request: Request): any
             flowOf = request.flowOf,
             start = request.start,
             assumed = request.assumed,
-            callee = request.callee
+            targets = request.targets,
+            callee = request.callee,
+            marks = request.marks
         })
         rule = "guards"
         guards.check(built)

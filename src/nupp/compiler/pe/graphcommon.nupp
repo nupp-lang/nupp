@@ -50,7 +50,8 @@ export const PURE: {
     NativeVLoad = true,
     NativeVSplat = true,
     NativeVBinary = true,
-    NativeVReduceI = true
+    NativeVReduceI = true,
+    NativeVPair = true
 }
 
 --- Pure operations whose result depends on memory, so that two of them

@@ -13,12 +13,20 @@ export const V128 = 7
 export const INTERNAL = 1
 export const C = 2
 export const kindNames = {"i8", "i16", "i32", "i64", "f32", "f64", "v128"}
--- The lanes of a vector operation (its `aux`): two 64-bit integers.
+-- The lanes of a vector operation (its `aux`): two 64-bit integers, or two
+-- doubles.
 export const SHAPE_I64X2 = 1
-export const shapeNames = {"i64x2"}
--- What `vbin` and `vreduce` do lane by lane (their `imm`).
+export const SHAPE_F64X2 = 2
+export const shapeNames = {"i64x2", "f64x2"}
+-- What `vbin` and `vreduce` do lane by lane (their `imm`). `vreduce` only adds.
 export const VECTOR_ADD = 1
-export const vectorOperatorNames = {"add"}
+export const VECTOR_SUB = 2
+export const VECTOR_MUL = 3
+export const VECTOR_DIV = 4
+export const VECTOR_AND = 5
+export const VECTOR_OR = 6
+export const VECTOR_XOR = 7
+export const vectorOperatorNames = {"add", "sub", "mul", "div", "and", "or", "xor"}
 export const OP_ICONST = 1 as 1
 export const OP_FCONST = 2 as 2
 export const OP_IADD = 3 as 3
@@ -76,11 +84,15 @@ export const OP_TRAP = 54 as 54
 -- The vector operations. `vload` reads a vector at its first argument plus
 -- `imm`, or plus its second argument, a byte offset. `vsplat` makes one
 -- whose lanes all hold `imm`. `vbin` combines two vectors lane by lane, and
--- `vreduce` combines the lanes of one into a scalar.
+-- `vreduce` combines the lanes of one into a scalar. `vstore` writes its first
+-- argument at its second plus `imm`. `vpair` makes a vector of two scalars, the
+-- low lane first.
 export const OP_VLOAD = 55 as 55
 export const OP_VSPLAT = 56 as 56
 export const OP_VBIN = 57 as 57
 export const OP_VREDUCE = 58 as 58
+export const OP_VSTORE = 59 as 59
+export const OP_VPAIR = 60 as 60
 export const opNames = {
     [OP_ICONST] = "iconst",
     [OP_FCONST] = "fconst",
@@ -139,7 +151,9 @@ export const opNames = {
     [OP_VLOAD] = "vload",
     [OP_VSPLAT] = "vsplat",
     [OP_VBIN] = "vbin",
-    [OP_VREDUCE] = "vreduce"
+    [OP_VREDUCE] = "vreduce",
+    [OP_VSTORE] = "vstore",
+    [OP_VPAIR] = "vpair"
 }
 export const conditionNames = {
     "eq",
@@ -421,32 +435,63 @@ export function hasVectors(f: Function): boolean
     return false
 end
 
+-- The operators each shape has a form of.
+const LANE_OPERATORS: {
+    [integer]: {[integer]: boolean}
+} = {
+    [
+        SHAPE_I64X2
+    ] = {[VECTOR_ADD] = true, [VECTOR_SUB] = true, [VECTOR_AND] = true, [VECTOR_OR] = true, [VECTOR_XOR] = true},
+    [SHAPE_F64X2] = {[VECTOR_ADD] = true, [VECTOR_SUB] = true, [VECTOR_MUL] = true, [VECTOR_DIV] = true}
+}
+
+-- The arguments of each vector operation. `vload` may have a second.
+const VECTOR_ARGUMENTS: {
+    [integer]: integer
+} = {[OP_VLOAD] = 1, [OP_VSPLAT] = 0, [OP_VBIN] = 2, [OP_VREDUCE] = 1, [OP_VSTORE] = 2, [OP_VPAIR] = 2}
+
+-- Holds vector operation `at` of `f` to a form the backends select.
+local function checkVectorForm(f: Function, at: integer): nil
+    local op, lanes, count = f.op[at], f.aux[at], f.nargs[at]
+    local operators = assert(LANE_OPERATORS[lanes], "S0: vector shape of " .. opNames[op])
+    local summing = op == OP_VREDUCE and lanes == SHAPE_I64X2 and f.imm[at] == VECTOR_ADD
+    assert(
+        op ~= OP_VBIN and op ~= OP_VREDUCE or summing or op == OP_VBIN and operators[f.imm[at]] == true,
+        "S0: vector operator of " .. opNames[op]
+    )
+    assert(op ~= OP_VSPLAT or f.imm[at] == 0, "S0: vsplat of a nonzero literal")
+    assert(
+        count == VECTOR_ARGUMENTS[op] or op == OP_VLOAD and count == 2 and f.imm[at] == 0,
+        "S0: operands of " .. opNames[op]
+    )
+    assert(op ~= OP_VREDUCE or f.kind[at] == I64, "S0: vreduce result kind")
+    assert(op ~= OP_VSTORE or f.result[at] == 0, "S0: vstore gives nothing")
+    if op == OP_VPAIR then
+        local lane: integer = lanes == SHAPE_F64X2 and F64 or I64
+        for p = f.firstArg[at], f.firstArg[at] + 1 do
+            assert(f.valueKinds[f.args[p]] == lane, "S0: lane kind of vpair")
+        end
+    end
+end
+
 -- Holds the vector values of `f` to the operations that take and make
--- them, in the forms the backend selects: no other operation, call, return
--- or store sees one, and the only literal a vector is made of is zero.
+-- them, in the forms the backend selects: no other operation, call or return
+-- sees one, and the only literal a vector is made of is zero.
 export function checkVectors(f: Function): nil
     for at, op in ipairs(f.op) do
-        local makes = op == OP_VLOAD or op == OP_VSPLAT or op == OP_VBIN
+        local makes = op == OP_VLOAD or op == OP_VSPLAT or op == OP_VBIN or op == OP_VPAIR
         local takes = op == OP_VBIN or op == OP_VREDUCE
-        local result = f.result[at]
+        local result, first = f.result[at], f.firstArg[at]
         assert(
             (result ~= 0 and f.kind[at] == V128) == makes and f.kind2[at] ~= V128,
             "S0: vector result of " .. opNames[op]
         )
-        for p = f.firstArg[at], f.firstArg[at] + f.nargs[at] - 1 do
-            assert((f.valueKinds[f.args[p]] == V128) == takes, "S0: vector operand of " .. opNames[op])
+        for p = first, first + f.nargs[at] - 1 do
+            local wanted = takes or op == OP_VSTORE and p == first
+            assert((f.valueKinds[f.args[p]] == V128) == wanted, "S0: vector operand of " .. opNames[op])
         end
         if op >= OP_VLOAD then
-            assert(f.aux[at] == SHAPE_I64X2, "S0: vector shape of " .. opNames[op])
-            assert(not takes or f.imm[at] == VECTOR_ADD, "S0: vector operator of " .. opNames[op])
-            assert(op ~= OP_VSPLAT or f.imm[at] == 0, "S0: vsplat of a nonzero literal")
-            local count = f.nargs[at]
-            local expected: integer = op == OP_VBIN and 2 or op == OP_VSPLAT and 0 or 1
-            assert(
-                count == expected or op == OP_VLOAD and count == 2 and f.imm[at] == 0,
-                "S0: operands of " .. opNames[op]
-            )
-            assert(op ~= OP_VREDUCE or f.kind[at] == I64, "S0: vreduce result kind")
+            checkVectorForm(f, at)
         end
     end
 end

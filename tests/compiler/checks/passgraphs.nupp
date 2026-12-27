@@ -35,6 +35,9 @@ export type Outcome = {
 const SMALLEST = -9223372036854775807 - 1
 const LOW16 = 0xffff
 
+-- The bit that makes a float that is no number a quiet one.
+const QUIET = 0x0008000000000000
+
 -- How often a run may go back.
 const ROUNDS = 6
 
@@ -229,6 +232,88 @@ local function floating(f: Filling): nil
     end
 end
 
+const WORD = 8
+
+-- The numbers a random pair of floats is taken with. None is a zero, an infinity
+-- or no number, so an operation on one gives no number only from what it is
+-- taken with, and which bits that has is the same on every processor.
+const FACTORS = {0x3ff0000000000000, 0xbff8000000000000, 0x3fb999999999999a, 0x7fe0000000000000, 0x0000000000000003}
+const PAIRED_INTEGERS = {"IAdd", "ISub", "IAnd", "IOr", "IXor", "NativeIMul"}
+const PAIRED_FLOATS = {"FAdd", "FSub", "FMul", "FDiv"}
+
+-- Two stores next to each other, whose values are made the same way but for one
+-- time in six: copies, sums, or operations on floats that may be any bits at all,
+-- which no other operation is given.
+local function besideEachOther(f: Filling): nil
+    local next_ = f.next_
+    local words = MEMORY // WORD
+    local from = (next_(words - 1) - 1) * WORD
+    local to = (next_(words - 1) - 1) * WORD
+    local floats = next_(2) == 1
+    local kind = floats and "float64" or integerKind(f)
+    local names = floats and PAIRED_FLOATS or PAIRED_INTEGERS
+    local operations: {string} = {}
+    for index = 1, next_(3) - 1 do
+        operations[index] = names[next_(#names)]
+    end
+    local shared = next_(2) == 1
+    local swapped = not floats and next_(3) == 1
+    local broken = next_(6) == 1
+
+    -- What each lane's value is taken with.
+    local others: {{integer}} = {}
+    for lane = 1, 2 do
+        others[lane] = {}
+        for index in ipairs(operations) do
+            local other: integer
+            if lane == 2 and shared then
+                other = others[1][index]
+            elseif floats then
+                local bits = constant(f, "uint64", FACTORS[next_(#FACTORS)])
+                other = f.graph.results[flat.append(f.graph, f.at, "NativeFloatFromBits", kind, 0, bits)]
+            else
+                other = pick(f, kind)
+            end
+            others[lane][index] = other
+        end
+    end
+
+    local function emitQuietly(name: string, given: string, first: any, second: any?, third: any?): integer
+        return f.graph.results[flat.append(f.graph, f.at, name, given, 0, first, second, third)]
+    end
+
+    local function valueOf(lane: integer): integer
+        local place = constant(f, "int64", from + (lane - 1) * WORD)
+        local value = emitQuietly("NativeLoad", floats and "uint64" or kind, 1, place, WORD)
+        if floats then
+            value = emitQuietly("NativeFloatFromBits", kind, value)
+        end
+        for index, name in ipairs(operations) do
+            if broken and lane == 2 then
+                name = names[next_(#names)]
+            end
+            local other = others[lane][index]
+            if swapped and lane == 2 and name ~= "ISub" then
+                value, other = other, value
+            end
+            value = emitQuietly(name, kind, value, other)
+        end
+
+        return floats and emitQuietly("NativeFloatBits", "uint64", value) or value
+    end
+
+    local late = next_(2) == 1
+    local values: {integer} = {}
+    if late then
+        values = {valueOf(1), valueOf(2)}
+    end
+    local first = next_(2)
+    for _, lane in ipairs({first, 3 - first}) do
+        local place = constant(f, "int64", to + (lane - 1) * WORD)
+        flat.append(f.graph, f.at, "NativeStore", nil, 0, 1, place, late and values[lane] or valueOf(lane), WORD)
+    end
+end
+
 -- A word masked to its low bits and sign extended from the top one kept, as
 -- the interpreter's handlers write it. One time in three the word chosen has
 -- bits above the mask, which the extension must keep.
@@ -326,7 +411,8 @@ const COMMON = {
     signExtension,
     load,
     store,
-    loadThenStore
+    loadThenStore,
+    besideEachOther
 }
 const TIER = {slot, slot, runtimeCall, boxing}
 
@@ -532,6 +618,77 @@ local function rounded(value: float64, up: boolean): float64
     return whole == 0.0 and (value < 0.0 or 1.0 / value < 0.0) and -0.0 or whole
 end
 
+-- What float operation `name` gives. One on a value that is no number gives that
+-- value, quieted.
+local function floated(name: string, a: integer, b: integer): integer
+    local x, y = decode(a), decode(b)
+    for _, given in ipairs({a, b}) do
+        if decode(given) ~= decode(given) then
+            return given | QUIET
+        end
+    end
+    local value = switch name do
+        case "FAdd", "add" -> x + y
+        case "FSub", "sub" -> x - y
+        case "FMul", "mul" -> x * y
+        else -> x / y
+    end
+
+    return encode(value)
+end
+
+-- What one lane of a vector operation of `kind` gives.
+local function lane(name: string, kind: string, a: integer, b: integer): integer
+    if kind == "float64x2" then
+        return floated(name, a, b)
+    end
+
+    return switch name do
+        case "add" -> a + b
+        case "sub" -> a - b
+        case "and" -> a & b
+        case "or" -> a | b
+        case "xor" -> a ~ b
+        else -> error("no meaning for a vector's " .. name, 0)
+    end
+end
+
+-- What vector operation `id` gives: its low lane, or the word it reduces to, and
+-- its high lane. `highs` are the high lanes of the values that have one.
+local function stepVector(
+    g: Graph,
+    id: integer,
+    values: {integer},
+    highs: {integer},
+    memory: {integer}
+): (integer, integer)
+    local first, second = flat.argument(g, id, 1) as integer, flat.argument(g, id, 2)
+    local name = g.operations[id]
+    if name == "NativeVSplat" then
+        return first, first
+    elseif name == "NativeVPair" then
+        return values[first], values[second as integer]
+    elseif name == "NativeVReduceI" then
+        return values[first] + highs[first], 0
+    elseif name == "NativeVBinary" then
+        local operator = flat.argument(g, id, 3) as string
+        local kind = g.kinds[g.results[id]]
+        local other = second as integer
+
+        return lane(operator, kind, values[first], values[other]), lane(operator, kind, highs[first], highs[other])
+    end
+    local at = values[first] + values[second as integer]
+    if name == "NativeVLoad" then
+        return readMemory(memory, at, WORD), readMemory(memory, at + WORD, WORD)
+    end
+    assert(name == "NativeVStore", "no meaning for " .. name)
+    local stored = flat.argument(g, id, 3) as integer
+    writeMemory(memory, at, WORD, values[stored])
+    writeMemory(memory, at + WORD, WORD, highs[stored])
+
+    return 0, 0
+end
+
 -- What instruction `id` gives, 0 for nothing. Every value is a word, a
 -- float's its bits.
 local function step(g: Graph, id: integer, values: {integer}, memory: {integer}): integer
@@ -552,7 +709,7 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
     end
     local result: integer = switch name do
         case "NativeConstant" -> flat.argument(g, id, 1) as integer
-        case "IAdd" -> a + b
+        case "IAdd", "PointerOffset" -> a + b
         case "ISub" -> a - b
         case "NativeIMul" -> a * b
         case "IAnd" -> a & b
@@ -574,9 +731,7 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
         case "NativeSelect" -> a ~= 0 and b or operand(3)
         case "NativeWordCast", "NativeAsWord", "NativeFloatBits", "NativeFloatFromBits", "ValueOf", "ValueBits" -> a
         case "NativeIntToFloat" -> encode(a as float64)
-        case "FAdd" -> encode(decode(a) + decode(b))
-        case "FSub" -> encode(decode(a) - decode(b))
-        case "FMul" -> encode(decode(a) * decode(b))
+        case "FAdd", "FSub", "FMul", "FDiv" -> floated(name, a, b)
         case "FNeg" -> a ~ SMALLEST
         case "NativeFloor" -> encode(rounded(decode(a), false))
         case "NativeCeil" -> encode(rounded(decode(a), true))
@@ -614,9 +769,10 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
 end
 
 --- Runs `g` on `arguments`, its memory at address 0 and holding `memory`,
---- which is left as it was.
+--- which is left as it was. No block of it is to run more than `rounds` times,
+--- where that is not what this module's own graphs stay within.
 --- @raises string when the graph does not end
-export function run(g: Graph, arguments: {integer}, memory: {integer}): Outcome
+export function run(g: Graph, arguments: {integer}, memory: {integer}, rounds: integer?): Outcome
     local held: {integer} = {}
     for index, byte in ipairs(memory) do
         held[index] = byte
@@ -625,13 +781,20 @@ export function run(g: Graph, arguments: {integer}, memory: {integer}): Outcome
     for index, value in ipairs(arguments) do
         values[index] = value
     end
+    local highs: {integer} = {}
     local at: integer = 1
-    for _ = 1, (ROUNDS + 1) * (#g.heads + 1) do
+    for _ = 1, (rounds or ROUNDS + 1) * (#g.heads + 1) do
         local id = g.heads[at]
         while id ~= 0 do
-            local given = step(g, id, values, held)
+            local given: integer
+            local high: integer = 0
+            if g.operations[id]:sub(1, 7) == "NativeV" then
+                given, high = stepVector(g, id, values, highs, held)
+            else
+                given = step(g, id, values, held)
+            end
             if g.results[id] ~= 0 then
-                values[g.results[id]] = given
+                values[g.results[id]], highs[g.results[id]] = given, high
             end
             id = g.nexts[id]
         end
@@ -652,12 +815,16 @@ export function run(g: Graph, arguments: {integer}, memory: {integer}): Outcome
         local edge = flat.edgeOf(g, at, taken)
         -- What a `leave` resumes with is what the dispatch was given.
         local passed: {integer} = name == "leave" and operands or {}
+        local above: {integer} = {}
         for index = 1, g.carriedCounts[edge] do
-            passed[#passed + 1] = values[flat.carriedOf(g, edge, index)]
+            local id = flat.carriedOf(g, edge, index)
+            passed[#passed + 1] = values[id]
+            above[#passed] = highs[id] or 0
         end
         at = g.targets[edge]
         for index, value in ipairs(passed) do
-            values[flat.parameterOf(g, at, index)] = value
+            local id = flat.parameterOf(g, at, index)
+            values[id], highs[id] = value, above[index] or 0
         end
     end
     error("a random graph did not end", 0)

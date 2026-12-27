@@ -201,16 +201,7 @@ export function run(
 
     local guarded = false
 
-    -- What `guess` says, noting that the code guesses.
-    local function noting(guess: function(integer): integer?): function(integer): integer?
-        return function(position: integer): integer?
-            local expected = guess(position)
-            guarded = guarded or expected ~= nil
-
-            return expected
-        end
-    end
-
+    local guess = publish.guessedIn(recorded)
     local made: Compiled? = nil
     publish.fitting(refusals, id, next(called) ~= nil, function(into: Refusals, inlines: boolean): nil
         guarded = false
@@ -220,15 +211,17 @@ export function run(
             instructions = instructions,
             builders = kit.builders,
             flowOf = source.flowOf,
-            assumed = noting(publish.guessedIn(recorded)),
+            assumed = function(position: integer): integer?
+                local expected = guess(position)
+                guarded = guarded or expected ~= nil
+
+                return expected
+            end,
+            targets = publish.targetsIn(recorded),
             callee = inlines and function(target: integer): Inlined?
                 local found = called[target]
-                local inlined = found ~= nil and publish.inlinedOf(found) or nil
-                if inlined ~= nil and inlined.assumed ~= nil then
-                    inlined.assumed = noting(inlined.assumed as function(integer): integer?)
-                end
 
-                return inlined
+                return found ~= nil and publish.inlinedOf(found) or nil
             end or nil,
             emit = function(built: Result, _: any): any
                 return emit(kit, opcodes, built, guarded)

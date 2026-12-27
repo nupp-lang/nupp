@@ -245,8 +245,9 @@ function M.aProfileSaysWhatToGuess(): nil
     end
     local callers: integer = 0
     for id, expected in pairs(profiles.guessed(found, names)) do
-        for _, callee in pairs(expected) do
-            assert(callee ~= id, "the function called is another")
+        for _, site in pairs(expected) do
+            assert(site.seen > 0 and site.seen ~= id, "the function called is another")
+            test.deepeq(site.targets, {site.seen}, "it is the only one called")
             callers += 1
         end
     end

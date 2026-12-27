@@ -91,6 +91,9 @@ function M.theShippedTablesHaveEveryVariant(): nil
         end
     end
     wanted[#wanted + 1] = "LEAVE generic"
+    wanted[#wanted + 1] = "STEP generic"
+    wanted[#wanted + 1] = "MARK generic"
+    wanted[#wanted + 1] = "K generic"
     for _, machine in ipairs(stencils.MACHINES) do
         local contents = stencils.shipped(machine)
         test.eq(contents.machine, machine)

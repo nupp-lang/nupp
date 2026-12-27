@@ -49,7 +49,20 @@ export struct Site
     repeats: uint64
     changes: uint64
     failures: uint64
+
+    --- How many times it saw something that none of its TARGETS has.
+    others: uint64
 end
+
+--- One of the first TARGETS things a site saw, each of which follow it, and how many
+--- times; 0 for none yet. A call that goes to a few functions in turn never repeats
+--- one for long, and these still say which.
+export struct Target
+    value: uint64
+    count: uint64
+end
+
+const TARGETS: uint64 = 4ULL
 
 const WORD: uint64 = 8ULL
 const INSTRUCTION_SHIFT: uint64 = 4ULL
@@ -62,6 +75,11 @@ const DISPLACEMENT: int64 = 4
 
 -- The bytes of a mapping blocks are carved from, unless one needs more.
 const MAPPING_BYTES: uint64 = 262144ULL
+
+-- The bytes of a site and its targets.
+local function siteBytes(): uint64
+    return native.sizeOf<Site>() + TARGETS * native.sizeOf<Target>()
+end
 
 local function servicesOf(ctx: voidptr): voidptr
     return native.loadPointer(ctx, context.SERVICE_SCOPE)
@@ -189,10 +207,7 @@ local function make(services: voidptr, info: voidptr): uint64
         end
         index = index + 1ULL
     end
-    local made = take(
-        services,
-        native.sizeOf<Profile>() + jumps * native.sizeOf<Loop>() + sites * native.sizeOf<Site>()
-    )
+    local made = take(services, native.sizeOf<Profile>() + jumps * native.sizeOf<Loop>() + sites * siteBytes())
     if made == 0ULL then
         return 0ULL
     end
@@ -213,7 +228,7 @@ local function make(services: voidptr, info: voidptr): uint64
     while index < count do
         if hasSite(native.pointer(code + (index << INSTRUCTION_SHIFT))) then
             native.store64(native.pointer(site), native.fieldOffset<Site>("instruction"), index)
-            site = site + native.sizeOf<Site>()
+            site = site + siteBytes()
         end
         index = index + 1ULL
     end
@@ -312,7 +327,23 @@ local function siteOf(profile: uint64, index: uint64): uint64
         native.fieldOffset<Profile>("loops")
     ) * native.sizeOf<Loop>()
 
-    return find(rows, native.load64(head, native.fieldOffset<Profile>("sites")), native.sizeOf<Site>(), index)
+    return find(rows, native.load64(head, native.fieldOffset<Profile>("sites")), siteBytes(), index)
+end
+
+-- Counts that the site at `site` saw `value`, among its targets if it has room.
+local function count(site: voidptr, value: uint64): nil
+    local at: uint64 = 0ULL
+    while at < TARGETS and value ~= 0ULL do
+        local target = native.offset(site, native.index(native.sizeOf<Site>() + at * native.sizeOf<Target>()))
+        local held = native.load64(target, native.fieldOffset<Target>("value"))
+        if held == 0ULL or held == value then
+            native.store64(target, native.fieldOffset<Target>("value"), value)
+            add(target, native.fieldOffset<Target>("count"))
+            return
+        end
+        at = at + 1ULL
+    end
+    add(site, native.fieldOffset<Site>("others"))
 end
 
 --- The interpreter's and the stencils' `assume`: notes that the site of the
@@ -331,6 +362,7 @@ export function assume(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64)
         return value
     end
     local site = native.pointer(found)
+    count(site, value)
     if native.load64(site, native.fieldOffset<Site>("seen")) == value then
         add(site, native.fieldOffset<Site>("repeats"))
     else
@@ -377,7 +409,7 @@ export function holds(ctx: voidptr, id: uint64, index: uint64): boolean
     local bytes = native.sizeOf<Profile>() + native.load64(
         head,
         native.fieldOffset<Profile>("loops")
-    ) * native.sizeOf<Loop>() + native.load64(head, native.fieldOffset<Profile>("sites")) * native.sizeOf<Site>()
+    ) * native.sizeOf<Loop>() + native.load64(head, native.fieldOffset<Profile>("sites")) * siteBytes()
 
     return index < bytes >> 3ULL
 end

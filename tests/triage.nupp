@@ -486,6 +486,8 @@ stencilstest                  | keep        | -                     | the first 
 firstcalltest                 | keep        | -                     | the first compiled tier in a running program: the first call, the hot loop and the no-JIT gate
 tieruptest                    | keep        | -                     | tier 2 in a running program: hot functions, hot loops, wrong guesses and the worker that compiles
 nativesectiontest             | keep        | -                     | code compiled ahead of time: each typed function's, its section in an image, what the next build keeps, what a profile guesses, and a built program running it
+provednumberstest             | keep        | -                     | which numbers a type test proves, on the edges it takes, and what arithmetic on them wraps to
+typedforeigntest              | keep        | -                     | calls of the C library from typed code, by what they pass and answer
 stitchtest                    | keep        | -                     | the first compiled tier's stitcher: registers, write-backs, the position map and the holes
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
@@ -546,6 +548,7 @@ unsignedtexttest              | keep        | -                     | A checked 
 unusedtest                    | keep        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
 unwindtest                    | keep        | -                     | the typed frame layout table: a panic runs each frame's cleanup records in release order up to its task boundary
 uritest                       | keep        | -                     | the standard library: `io.URI` through the real provider
+vectorpassestest              | keep        | -                     | tier 2's vector passes: adjacent stores and summing loops become vectors with every bit the same, and each lane of a span access is proved
 vmalternativeresulttest       | keep        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
 vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
 vmcolumnarsimdtest            | keep        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field

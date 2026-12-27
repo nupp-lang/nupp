@@ -42,8 +42,11 @@ export type Request = {
     recorded: {integer},
 
     --- What its calls run, by function: each a typed call names, and each a call of a
-    --- value is guessed to run.
-    called: {[integer]: Called}
+    --- value usually runs.
+    called: {[integer]: Called},
+
+    --- Whether the program's stores of raw words mark snapshot cards.
+    marks: boolean
 }
 
 --- A function that one to make code of calls: its body's id, the address of its
@@ -232,6 +235,18 @@ export function guessedIn(recorded: {integer}): function(integer): integer?
     end
 end
 
+--- The functions that the profile whose words are `recorded` says each call usually
+--- runs.
+export function targetsIn(recorded: {integer}): function(integer): {integer}
+    local sites = guesses.sitesOf(function(index: integer): integer?
+        return recorded[index + 1]
+    end)
+
+    return function(position: integer): {integer}
+        return guesses.targetsAt(sites[position])
+    end
+end
+
 --- `called` as a function to build into its caller's graph, or nil when it can't be. No
 --- typed call can be of one without a typed entry, or that takes or answers a vector.
 export function inlinedOf(called: Called): construct.Inlined?
@@ -266,7 +281,7 @@ export function inlinedOf(called: Called): construct.Inlined?
             bytes = called.bytes
         },
         instructions = instructions,
-        assumed = guessedIn(called.recorded)
+        targets = targetsIn(called.recorded)
     }
 end
 
@@ -296,11 +311,15 @@ local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: 
 
             return guess
         end,
+        targets = function(position: integer): {integer}
+            return guesses.targetsAt(sites[position])
+        end,
         callee = inlines and function(target: integer): construct.Inlined?
             local called = request.called[target]
 
             return called ~= nil and inlinedOf(called as Called) or nil
         end or nil,
+        marks = request.marks,
         emit = function(built: Result, _: any): any
             inlined = built.inlined
 

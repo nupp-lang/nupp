@@ -20,6 +20,7 @@ module nupp.core.stitch
 const cache = require("nupp.core.stitch.cache")
 const patch = require("nupp.core.stitch.patch")
 const ready = require("nupp.core.stitch.ready")
+const variants = require("nupp.core.stencils.variants")
 const {type Cache} = require("nupp.core.stitch.cache")
 const {type Table} = require("nupp.core.stencils.format")
 const {type Choice} = require("nupp.core.stitch.ready")
@@ -55,7 +56,11 @@ export type Code = {
 
     --- Whether the frame must hold every slot when an instruction fails,
     --- because the function goes on after its own failures.
-    lands: boolean
+    lands: boolean,
+
+    --- Whether stores mark snapshot cards, so that one of a raw word marks its
+    --- object first.
+    marks: boolean?
 }
 
 --- Where one instruction is in the code. At a `flushed` position the frame
@@ -382,6 +387,18 @@ local function constantsOf(state: State, instruction: Instruction, choice: Choic
     return out
 end
 
+-- Marks the snapshot card of the object the raw store `instruction` writes.
+local function markStore(state: State, instruction: Instruction): nil
+    local object = instruction.operands.a as integer
+    local register = state.cache.where[cache.key("v", object)]
+    if register ~= nil and (state.cache.held[register as string] as cache.Held).dirty then
+        spill(state, register as string, instruction)
+    end
+    state.line[
+        #state.line + 1
+    ] = chunk(state, variants.MARK.name .. " " .. variants.GENERIC, {a = object}, instruction.address)
+end
+
 local function instructionAt(state: State, index: integer): nil
     local instruction = state.source.instructions[index]
     local shape = state.shapes[index]
@@ -395,6 +412,9 @@ local function instructionAt(state: State, index: integer): nil
         end
     end
     local before = #state.line
+    if state.source.marks and variants.storesRaw(instruction.opcode) then
+        markStore(state, instruction)
+    end
     local names: {string} = {}
     for number, operand in ipairs(shape.operands) do
         names[number] = cache.key(operand.class, instruction.operands[operand.place] as integer)

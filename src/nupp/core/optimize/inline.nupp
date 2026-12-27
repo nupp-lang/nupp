@@ -21,6 +21,10 @@ A call of a value passes boxed values and runs the function's untyped entry, whi
 checks them, and its results are boxed. A value that turns out to be another function
 fails that test, so this needs no guard and never leaves tier 2 over it.
 
+A function that returns a record it built has it built where the call says the result
+goes, which is in a frame or a region of a function that called it, so this needs no
+frame either.
+
 From there the frame is real, and what the function calls or leaves for goes on in the
 function's own code. Its return comes back to the caller at the instruction after the
 call, as any typed call's does.
@@ -65,6 +69,15 @@ const FIRST_PARAMETER: Slots = {1, 0, 0}
 
 const SLOT_BYTES = 8
 
+-- Where operand `d` of a typed call has how its result is stored, past its first vector
+-- slot, and those codes: on the heap, or where the caller's own result goes
+-- (nupp.runtime.core.frames's RESULT_ codes).
+const DESTINATION_SHIFT = 8
+
+const DESTINATIONS = 3
+const ON_HEAP = 0
+const PASSED_ON = 3
+
 const GUESTOPS = "nupp.runtime.core.guestops"
 const FRAMES = "nupp.runtime.core.frames"
 const ACCESS = "nupp.runtime.core.frameaccess"
@@ -100,6 +113,14 @@ const CALL_VALUE = runtime(
     "uint64",
     "write"
 )
+const OBJECT_FOR = runtime(
+    "nupp.runtime.core.typedstorage",
+    "objectFor",
+    {"voidptr", "uint64", "uint64", "uint64"},
+    "uint64",
+    "write"
+)
+const MARK_STORED = runtime("nupp.runtime.core.typedstorage", "markStored", {"uint64"}, "nil", "write")
 const ACTIVE = runtime(ACCESS, "active", {"voidptr"}, "uint64", "read")
 const REFUSED = runtime(GUESTOPS, "typedRefused", {"voidptr", "voidptr", "voidptr", "uint64"}, "nil", "write")
 const FAILURE = runtime(GUESTOPS, "failure", {"voidptr", "uint64"}, "nil", "write")
@@ -446,4 +467,50 @@ export function answer(b: Builder, first: integer, count: integer): nil
     for index = 1, wantedBy(b, pc) do
         staged.writeValue(b, base + index, values[index] or word(b, staged.NIL_BITS))
     end
+end
+
+-- The RESULT_ code by which the nearest frame's call would store what the current scope
+-- returns, or nil when there is none: it goes on the heap, or in a function that has no
+-- frame to hold it.
+local function destinationOf(b: Builder): integer?
+    local scope = b.scope
+    while scope.boxed == nil do
+        local caller = staged.callerOf(b, scope)
+        local code = caller.operands.d[scope.position] >> DESTINATION_SHIFT & DESTINATIONS
+        if code == ON_HEAP then
+            return nil
+        elseif staged.frameState(b, caller) == staged.MADE then
+            return code
+        elseif code ~= PASSED_ON then
+            return nil
+        end
+        scope = caller
+    end
+
+    return nil
+end
+
+--- Marks the snapshot card of the object or span that the store of a raw word at byte
+--- `pc` is about to write, whose value slot is its first operand.
+export function markStored(b: Builder, pc: integer): nil
+    staged.call(b, MARK_STORED, {staged.readValue(b, staged.readByte(b, pc, 1))})
+end
+
+--- Builds the record the `NEW.RESULT` at byte `pc` makes for the current scope, which
+--- has no frame, and goes on after it. What follows is for where there is no room, and
+--- all of it where the record goes somewhere that needs a frame.
+export function buildResult(b: Builder, pc: integer): nil
+    if staged.frameState(b, b.scope) == staged.MADE then
+        return
+    end
+    local destination = destinationOf(b)
+    if destination == nil then
+        return
+    end
+    local refs, raws = word(b, staged.readByte(b, pc, 2)), word(b, staged.readByte(b, pc, 3))
+    local object = staged.call(b, OBJECT_FOR, {staged.ctx(b), word(b, destination), refs, raws})
+    local otherwise = staged.branch(b, staged.binaryKnown(b, "~=", object, 0, false))
+    staged.writeValue(b, staged.readByte(b, pc, 1), object)
+    b.goTo(pc + staged.INSTRUCTION_BYTES)
+    staged.enter(b, otherwise)
 end

@@ -56,15 +56,14 @@ export const PLACES: {[string]: {integer}} = {a = {1, 1}, b = {2, 1}, c = {3, 1}
 --- Where execution may go after an instruction.
 export const FLOWS: {[string]: boolean} = {next = true, jump = true, branch = true, stop = true}
 
---- What the verifier (nupp.core.bytecode.verify) checks an instruction for
---- beyond its operands: `plain` (the default); `call`, `callimport` and
---- `callc`, which call the function of the image, the imported function or
---- the C signature their `k` operand names; `callf`, which calls a function
---- value whose type the checker holds it to; `store.gc`,
---- `store.frame`, `store.region` and `store.owned`, which store into an
---- object of that storage class; `element`, an element access that checks its
---- own bounds, and `element.cited`, one that cites a bounds fact; and
---- `span.count`, which loads a span's count.
+--- What the verifier (nupp.core.bytecode.verify) checks an instruction for beyond its
+--- operands: `plain` (the default); `call` and `callimport`, which call the function of
+--- the image or the imported function their target names; `callc`, which calls C by the
+--- signature its `k` operand names; `callf`, which calls a function value whose type
+--- the checker holds it to; `store.gc`, `store.frame`, `store.region` and
+--- `store.owned`, which store into an object of that storage class; `element`, an
+--- element access that checks its own bounds, and `element.cited`, one that cites a
+--- bounds fact; and `span.count`, which loads a span's count.
 export const ROLES: {
     [string]: boolean
 } = {
@@ -84,7 +83,7 @@ export const ROLES: {
 
 --- The kind of constant pool entry a role's `k` operand names, where the
 --- role fixes it.
-export const ROLE_POOLS: {[string]: string} = {call = "function", callimport = "function", callc = "csig"}
+export const ROLE_POOLS: {[string]: string} = {callc = "csig"}
 
 --- The kinds of constant pool entry (nupp.core.bytecode.pool.KINDS).
 export const POOLS: {

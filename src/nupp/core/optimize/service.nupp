@@ -34,6 +34,7 @@ const PARAMETERS: integer = 10
 const RESULTS: integer = 11
 const FRAME: integer = 12
 const ACCEPTS: integer = 16
+const MARKING: integer = 7
 
 -- What it is asked of another function by: this for each id, from one.
 const OF_FUNCTION: integer = 64
@@ -154,7 +155,8 @@ local function readTask(): Task
             loop = calls.request(LOOP) as integer,
             profile = calls.request(PROFILE) as integer,
             recorded = recorded,
-            called = called.gather(words, recorded, describe)
+            called = called.gather(words, recorded, describe),
+            marks = calls.request(MARKING) == 1
         },
         answer = takeAnswer()
     }

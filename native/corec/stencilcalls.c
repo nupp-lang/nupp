@@ -10,8 +10,9 @@
 /* clang-format off */
 
 /* Every runtime function a stencil or tier 2's code calls: its result, its C
- * name, its Nupp name, its parameters and its arguments. The last is the service
- * scope for a function the runtime's C declares with one. stitchtest holds the list to the
+ * name, its Nupp name (`nupp.stitch` for one written in C), its parameters and
+ * its arguments. The last is the service scope for a function the runtime's C
+ * declares with one. stitchtest holds the list to the
  * stencil tables. */
 #define STENCIL_CALLS(CALL) \
         CALL(uint64_t, coreintegers_bitsOf, "nupp.runtime.core.coreintegers.bitsOf", \
@@ -84,8 +85,9 @@
              (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
              (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
         CALL(uint64_t, guestops_callValue, "nupp.runtime.core.guestops.callValue", \
-             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, void *scope), \
-             (ctx, frame, pc, base, nargs, wanted, scope)) \
+             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t hint, \
+              void *scope), \
+             (ctx, frame, pc, base, nargs, wanted, hint, scope)) \
         CALL(uint64_t, guestops_capture, "nupp.runtime.core.guestops.capture", \
              (void *frame, uint64_t index), \
              (frame, index)) \
@@ -155,6 +157,12 @@
         CALL(uint64_t, framedtables_frameTable, "nupp.runtime.core.framedtables.frameTable", \
              (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
              (ctx, form, sequence, entries, scope)) \
+        CALL(void, typedstorage_markStored, "nupp.runtime.core.typedstorage.markStored", \
+             (uint64_t object), \
+             (object)) \
+        CALL(uint64_t, typedstorage_objectFor, "nupp.runtime.core.typedstorage.objectFor", \
+             (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, destination, refs, raws, scope)) \
         CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
              (void *ctx), \
              (ctx)) \
@@ -176,12 +184,36 @@
         CALL(void, typedstorage_storeReference, "nupp.runtime.core.typedstorage.storeReference", \
              (void *ctx, uint64_t object, uint64_t word, uint64_t value, void *scope), \
              (ctx, object, word, value, scope)) \
+        CALL(const struct stitchedmove *, nuppstitchstep, "nupp.stitch.step", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchgetkey, "nupp.stitch.getkey", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchsetkey, "nupp.stitch.setkey", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchgetidx, "nupp.stitch.getidx", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchsetidx, "nupp.stitch.setidx", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitcheq, "nupp.stitch.eq", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchconstant, "nupp.stitch.constant", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchonward, "nupp.stitch.onward", \
+             (void *ctx, void *at, void *pc, const void *from), \
+             (ctx, at, pc, from)) \
         CALL(uint64_t, step_boxedType, "nupp.runtime.typed.step.boxedType", \
              (uint64_t value), \
              (value)) \
-        CALL(uint64_t, step_foreignCall, "nupp.runtime.typed.step.foreignCall", \
-             (void *ctx, uint64_t descriptor, uint64_t pack, void *scope), \
-             (ctx, descriptor, pack, scope))
+        CALL(uint64_t, guestforeign_staged, "nupp.runtime.core.guestforeign.staged", \
+             (void *ctx, void *frame, void *pc, uint64_t index, uint64_t base, uint64_t count, void *scope), \
+             (ctx, frame, pc, index, base, count, scope))
 
 /* clang-format on */
 
@@ -206,13 +238,15 @@ STENCIL_CALLS(PASS)
 #define FROM_STENCIL(name) name
 #endif
 
-/* The offsets that leaving stitched code stores at. */
+/* The offsets that leaving stitched code stores at, and going on loads from. */
 _Static_assert(offsetof(struct stitchedexit, pc) == 0, "pc");
 _Static_assert(offsetof(struct stitchedexit, frame) == 8, "frame");
 _Static_assert(offsetof(struct stitchedexit, regs) == 16, "regs");
 _Static_assert(offsetof(struct stitchedexit, ints) == 24, "ints");
 _Static_assert(offsetof(struct stitchedexit, floats) == 32, "floats");
 _Static_assert(offsetof(struct stitchedexit, failed) == 40, "failed");
+_Static_assert(offsetof(struct stitchedmove, to) == 0, "to");
+_Static_assert(offsetof(struct stitchedmove, code) == 48, "code");
 
 /* Entering and leaving are written with the registers of the stencils'
  * convention (nupp.core.stencils.convention) and not in C, whose compilers do
@@ -226,7 +260,9 @@ _Static_assert(offsetof(struct stitchedexit, failed) == 40, "failed");
 #define ENTRY(name)                                                            \
   ".text\n\t.p2align 4\n\t.globl " LABEL(name) "\n" LABEL(name) ":\n\t"
 
-extern void nuppstitchedleave (void);
+/* Goes on where a `struct stitchedmove` says, which a stencil has in its first
+ * cache register. */
+extern void nuppstitchedgo (void);
 
 #if defined(__x86_64__)
 
@@ -314,6 +350,14 @@ __asm__(ENTRY(nuppstitchedleave) "movq 8(%rsp), %rax\n\t"
                                  "movq %rsi, 32(%rax)\n\t"
                                  "retq\n\t");
 
+__asm__(ENTRY(nuppstitchedgo) "movq 8(%r15), %r12\n\t"
+                              "movq 16(%r15), %r13\n\t"
+                              "movq 24(%r15), %rdi\n\t"
+                              "movq 32(%r15), %rsi\n\t"
+                              "movq 48(%r15), %rax\n\t"
+                              "movq (%r15), %r15\n\t"
+                              "jmpq *%rax\n\t");
+
 #elif defined(__aarch64__)
 
 __asm__(ENTRY(nuppstitchedenter) "stp x29, x30, [sp, #-176]!\n\t"
@@ -351,6 +395,12 @@ __asm__(ENTRY(nuppstitchedleave) "ldr x16, [sp, #160]\n\t"
                                  "stp x24, x25, [x16, #24]\n\t"
                                  "ret\n\t");
 
+__asm__(ENTRY(nuppstitchedgo) "ldp x20, x21, [x23, #8]\n\t"
+                              "ldp x24, x25, [x23, #24]\n\t"
+                              "ldr x16, [x23, #48]\n\t"
+                              "ldr x23, [x23]\n\t"
+                              "br x16\n\t");
+
 #else
 #error "stencils are built for x86-64 and arm64"
 #endif
@@ -364,6 +414,7 @@ uint64_t nuppstencilcall (const char *name, size_t bytes) {
 #define ADDRESS(result, name, symbol, parameters, arguments)                   \
   {symbol, (void (*)(void))FROM_STENCIL(name)},
       STENCIL_CALLS(ADDRESS){"NUPP_HOLE_EXIT", nuppstitchedleave},
+      {"nupp.stitch.go", nuppstitchedgo},
   };
 
   for (size_t at = 0; at < sizeof(calls) / sizeof(calls[0]); at++) {

@@ -15,15 +15,17 @@ spaces:
     function DIGEST ENTRIES SYMBOL
     loop INSTRUCTION COUNT
     site INSTRUCTION REPEATS CHANGES FAILURES DIGEST SYMBOL
+    target DIGEST SYMBOL
 
-The loops and sites after a function are its own, and a site ends with the function it
-saw called last. Instructions count from 1.
+The loops and sites after a function are its own. A site ends with the function it saw
+called last, 0 and nothing for one that has no name, and the targets after it are the
+functions it usually called, the most usual first. Instructions count from 1.
 ]]
 module nupp.core.native.profiles
 
 const calls = require("nupp.runtime.stitchcalls")
 const guesses = require("nupp.core.optimize.guesses")
-const {type Site} = require("nupp.core.optimize.guesses")
+const {type Expected, type Site} = require("nupp.core.optimize.guesses")
 
 --- What names a function in every build that has it.
 export type Name = {
@@ -38,13 +40,15 @@ export type Loop = {
 }
 
 --- What a call saw: how many times in a row it called `callee`, how often it called
---- another than before, and how often a guess at it was wrong.
+--- another than before, and how often a guess at it was wrong. `targets` are the
+--- functions it usually called, the most usual first.
 export type Call = {
     instruction: integer,
     callee: Name,
     repeats: integer,
     changes: integer,
-    failures: integer
+    failures: integer,
+    targets: {Name}
 }
 
 --- What was recorded of one function.
@@ -56,6 +60,9 @@ export type Profile = {
 }
 
 const HEADER = "nupp-profile 1"
+
+-- What a call of something that has no name is of.
+const NAMELESS: Name = {digest = 0, symbol = ""}
 
 const INSTRUCTION_BYTES: integer = 16
 
@@ -116,17 +123,25 @@ local function recorded(id: integer, name: Name): Profile?
     table.sort(positions)
     for _, position in ipairs(positions) do
         local site = sites[position] as Site
+        local targets: {Name} = {}
+        for _, id in ipairs(guesses.targetsAt(site)) do
+            local target = nameOf(id)
+            if target ~= nil then
+                targets[#targets + 1] = target
+            end
+        end
         -- It holds the callee's id plus one, or 0 for nothing to guess.
         local callee = site.seen > 0 and nameOf(site.seen - 1) or nil
-        if callee ~= nil then
+        if callee ~= nil or #targets > 0 then
             profile.calls[
                 #profile.calls + 1
             ] = {
                 instruction = position,
-                callee = callee,
+                callee = callee or NAMELESS,
                 repeats = site.repeats,
                 changes = site.changes,
-                failures = site.failures
+                failures = site.failures,
+                targets = targets
             }
         end
     end
@@ -177,6 +192,9 @@ export function encode(found: {Profile}): string
                 call.callee.digest,
                 call.callee.symbol
             )
+            for _, target in ipairs(call.targets) do
+                lines[#lines + 1] = ("target %x %s"):format(target.digest, target.symbol)
+            end
         end
     end
 
@@ -239,8 +257,13 @@ export function decode(text: string): {Profile}
                 callee = {digest = hexadecimal(digits), symbol = symbol or ""},
                 repeats = number(repeats),
                 changes = number(changes),
-                failures = number(failures)
+                failures = number(failures),
+                targets = {}
             }
+        elseif kind == "target" and current ~= nil and #current.calls > 0 then
+            local digits, symbol = (rest as string):match("^(%x+) (.*)$")
+            local targets = current.calls[#current.calls].targets
+            targets[#targets + 1] = {digest = hexadecimal(digits), symbol = symbol or ""}
         else
             error(("line %d of the profile is not one of its own"):format(at), 0)
         end
@@ -252,9 +275,9 @@ export function decode(text: string): {Profile}
     return found
 end
 
---- What to guess at each function of a build: by its id from 1, the id, from 1, of the
---- function to expect at each instruction that calls one.
-export type Guesses = {[integer]: {[integer]: integer}}
+--- What to expect of each function of a build: by its id from 1, what each instruction
+--- that calls a value does, each function it names by its id from 1.
+export type Guesses = {[integer]: {[integer]: Expected}}
 
 local function key(name: Name): string
     return ("%x %s"):format(name.digest, name.symbol)
@@ -273,18 +296,25 @@ export function guessed(found: {Profile}, names: {Name}): Guesses
     for _, profile in ipairs(found) do
         local id = ids[key(profile.name)] or 0
         if id > 0 then
-            local expected: {[integer]: integer} = {}
+            local expected: {[integer]: Expected} = {}
             for _, call in ipairs(profile.calls) do
-                local callee = ids[key(call.callee)] or 0
-                local guess = guesses.guessAt({
-                    seen = callee,
+                local targets: {integer} = {}
+                for _, target in ipairs(call.targets) do
+                    local callee = ids[key(target)] or 0
+                    if callee > 0 then
+                        targets[#targets + 1] = callee
+                    end
+                end
+                local seen = guesses.guessAt({
+                    seen = ids[key(call.callee)] or 0,
                     repeats = call.repeats,
                     changes = call.changes,
                     failures = call.failures,
-                    counted = 0
+                    counted = 0,
+                    targets = targets
                 })
-                if guess ~= nil then
-                    expected[call.instruction] = guess
+                if seen ~= nil or #targets > 0 then
+                    expected[call.instruction] = {seen = seen or 0, targets = targets}
                 end
             end
             out[id] = expected

@@ -1,0 +1,106 @@
+module nupp.compiler.backend.nativevectors
+
+--- The graph's vector operations as the machine IR's.
+const ir = require("nupp.compiler.backend.ir")
+
+const literal = require("nupp.compiler.backend.literal")
+
+-- The shape of each kind of vector.
+const SHAPES: {[string]: integer} = {int64x2 = ir.SHAPE_I64X2, float64x2 = ir.SHAPE_F64X2}
+
+-- The farthest an x86-64 displacement reaches either way.
+const REACH = 1 << 31
+
+local function machine(value: any): integer
+    return (value as integer) + 1
+end
+
+-- The literal value `id` is, where `block` makes it ahead of its instruction
+-- `before` and an access can take it as its displacement.
+local function displacement(block: any, before: integer, id: any): integer?
+    for at = 1, before - 1 do
+        if block.dst[at] == id and block.op[at] == "NativeConstant" then
+            local offset = literal.integer(block.args[at][1])
+
+            return offset >= -REACH and offset < REACH and offset or nil
+        end
+    end
+
+    return nil
+end
+
+--- Appends instruction `index` of `block` of graph `g` to `f`, as machine value
+--- `result`, and answers the instruction. `sum` appends the sum of two machine
+--- values.
+export function emit(
+    f: ir.Function,
+    g: any,
+    block: any,
+    index: integer,
+    result: any,
+    sum: function(integer, integer): integer
+): integer
+    local name, args = block.op[index], block.args[index]
+    local destination: integer = result or 0
+    local kind = switch name do
+        case "NativeVStore" -> g.exactTypes[args[3]]
+        case "NativeVReduceI" -> g.exactTypes[args[1]]
+        else -> g.exactTypes[block.dst[index]]
+    end
+    local shape = assert(SHAPES[kind], "S0 graph: unsupported vector " .. tostring(kind))
+
+    return switch name do
+        case "NativeVLoad" -> do
+            local offset = displacement(block, index, args[2])
+            local from = {machine(args[1])}
+            if offset == nil then
+                from[2] = machine(args[2])
+            end
+            yield ir.instruction(f, ir.OP_VLOAD, destination, ir.V128, from, offset or 0, shape)
+        end
+        case "NativeVStore" -> do
+            local offset = displacement(block, index, args[2])
+            local base = machine(args[1])
+            if offset == nil then
+                base = sum(base, machine(args[2]))
+            end
+            yield ir.instruction(f, ir.OP_VSTORE, 0, 0, {machine(args[3]), base}, offset or 0, shape)
+        end
+        case "NativeVSplat" -> ir.instruction(
+            f,
+            ir.OP_VSPLAT,
+            destination,
+            ir.V128,
+            {},
+            literal.integer(args[1]),
+            shape
+        )
+        case "NativeVBinary" -> ir.instruction(
+            f,
+            ir.OP_VBIN,
+            destination,
+            ir.V128,
+            {machine(args[1]), machine(args[2])},
+            ir.vectorOperator(args[3]),
+            shape
+        )
+        case "NativeVPair" -> ir.instruction(
+            f,
+            ir.OP_VPAIR,
+            destination,
+            ir.V128,
+            {machine(args[1]), machine(args[2])},
+            0,
+            shape
+        )
+        else -> ir.instruction(
+            f,
+            ir.OP_VREDUCE,
+            destination,
+            ir.I64,
+            {machine(args[1])},
+            ir.vectorOperator(args[2]),
+            shape
+        )
+    end
+end

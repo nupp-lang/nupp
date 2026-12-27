@@ -26,6 +26,12 @@ const {type Table} = require("nupp.core.stencils.format")
 const {type Code} = require("nupp.core.stitch")
 const {type Stitched} = require("nupp.core.stitch")
 
+-- The bridge's code-publication export (native/corebridge/main.c), whose operation
+-- COUNT answers what stitched code has done.
+cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
+
+const COUNT = 13
+
 const MACHINES: {[string]: string} = {aarch64 = "arm64", x86_64 = "x64"}
 
 const WORD_BYTES: integer = program.WORD_BYTES
@@ -55,6 +61,7 @@ const INTEGERS: integer = 3
 const STOPPED: integer = 4
 const CLOSURE: integer = 5
 const REGION: integer = 6
+const MARKING: integer = 7
 const LINES: integer = 14
 
 -- What is asked at any time.
@@ -177,6 +184,7 @@ local function stitchFunction(): any
             calls.request(INTEGERS) as integer,
             pages.load
         )
+        code.marks = calls.request(MARKING) == 1
         local chosen = leaves
         program.leave(code, function(index: integer, count: integer): boolean
             return stops[code.instructions[index].address as integer] ~= nil or chosen ~= nil and chosen(index, count)
@@ -230,6 +238,42 @@ end
 --- (nupp.core.native.section), which runs without the stitcher.
 export function carried(): integer
     return calls.request(CARRIED) as integer
+end
+
+--- What this thread's program has done in stitched code: how often it went in from
+--- the interpreter and how often that went on from there, how many instructions it
+--- passed there, those a branch skipped too, and how often the runtime did one for it
+--- or changed frames for one, by the number of its opcode.
+export type Traffic = {
+    entries: integer,
+    exits: integer,
+    instructions: integer,
+    done: {[integer]: integer}
+}
+
+-- What the bridge counts besides each of these many opcodes.
+const OPCODES: integer = 256
+
+const ENTRIES: integer = OPCODES
+const PASSED: integer = OPCODES + 1
+const LEFT: integer = OPCODES + 2
+
+--- How much this thread's program has used what was stitched.
+export function traffic(): Traffic
+    local done: {[integer]: integer} = {}
+    for opcode = 0, OPCODES - 1 do
+        local times = nupp_core_code(COUNT, 0, opcode) as integer
+        if times > 0 then
+            done[opcode] = times
+        end
+    end
+
+    return {
+        entries = nupp_core_code(COUNT, 0, ENTRIES) as integer,
+        exits = nupp_core_code(COUNT, 0, LEFT) as integer,
+        instructions = nupp_core_code(COUNT, 0, PASSED) as integer,
+        done = done
+    }
 end
 
 --- How many functions were stitched, and why each other one was refused.

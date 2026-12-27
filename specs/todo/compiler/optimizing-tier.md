@@ -41,9 +41,9 @@ typed bytecode, profiles
   [recovery contract](#leaving-compiled-code). A guard that fails three
   times is recompiled without its assumption, and no function recompiles in a
   loop.
-- R3. Calls are resolved from types first and profiles second, and inlined
-  through every resolved call. Code loaded at run time, hot reload and plugins
-  invalidate exactly the compiled code whose assumptions they break.
+- R3. Calls are resolved from the function they name first and profiles second,
+  and inlined through every resolved call. Code loaded at run time, hot reload
+  and plugins never have compiled code run a function they replaced.
 - R4. Tier 2 runs global value numbering and code motion, loop-invariant
   hoisting, range-check elimination, partial escape analysis with scalar
   replacement, and superword vectorization. With each pass on or off, tier 2
@@ -229,23 +229,26 @@ those cost the path beside them is the registers that hold its values until then
 ### Devirtualization and inlining
 
 A generic function is compiled per instantiation, so a call on a type
-parameter's method is direct. In a closed program rapid type analysis over the
-types the program constructs, refined by class hierarchy analysis, turns a call
-through a structural interface with one possible receiver into a direct call
-and one with up to four into a type switch, with no guard and no profile.
-Release builds rely on this alone.
+parameter's method is direct, and a typed call names its function. Every other
+call takes a function from a value or a method table.
 
-A profile covers what the proof leaves: code loaded at run time, hot reload,
-plugins and a call more than four types reach. It picks the receivers to
-inline behind a type-id guard, and the rest go through the interface method
-table. Tier 2 inlines through every resolved call, and termination comes from
-the fact-set cap, not a budget.
+What types a program constructs does not settle those. A cast through `any`, a
+method that is replaced and code that is loaded each bring a receiver no
+analysis of the program's types saw, so a call resolved that way without a test
+is unsound. A call's profile site counts the first four functions it runs, and
+tier 2 builds in each that it runs at least once in sixteen times, the most
+usual first. Ahead of each copy, one test holds the closure's identity, the body
+that function has now, the breakpoints, the budget and the room for its frames.
+Where it fails, the next copy's test runs, and then the ordinary call. So the
+test is not a guard: another receiver costs a call and never leaves tier 2.
+Tier 2 inlines through every resolved call, and termination comes from the
+fact-set cap, not a budget.
 
-Each compiled function records the assumptions it was built on: the receiver
-sets its resolutions used and the functions it inlined. Loading a module that
-adds a receiver type, replacing a function by hot reload, or loading a plugin
-invalidates exactly the functions whose records name what changed, and a frame
-running one goes on in a lower tier when the call or poll it waits on returns.
+Since each call tests what it goes into, nothing records what a function was
+built on, and a replaced function needs no search for the code that has a copy
+of it. A frame inside a copy goes on in the body it entered, as a frame in the
+interpreter does. A release build has the typed calls, and the counts of a
+recorded profile (`opt-profile-guided`).
 
 ### Passes
 
@@ -255,8 +258,9 @@ running one goes on in a lower tier when the call or poll it waits on returns.
 | Loop-invariant hoisting | Moves values that a loop does not change into its preheader | Loop depth |
 | Range-check elimination | Removes a bounds check that refinements and induction variables prove (Bodík et al.) | The checks refinements leave |
 | Partial escape analysis | Keeps an object virtual on the paths where it does not escape and allocates it only where it does (Stadler et al.) | Graph size |
-| Superword vectorization | Packs isomorphic, independent operations on adjacent memory into the graph's vector operations (Larsen and Amarasinghe) | The vector operations the backend selects |
-| Loop vectorization | `pe/vectorize.nupp`'s rewrite of a counted reduction loop | The shapes it recognizes |
+| Block joining | Joins a block with the only one it goes on to, where nothing else does, so the passes that work in one block see all of it | Graph size |
+| Loop vectorization | `pe/vectorize.nupp`'s rewrite of a counted reduction loop, by `loopvectors.nupp` | The shapes it recognizes |
+| Superword vectorization | Packs isomorphic, independent operations on adjacent memory into the graph's vector operations (Larsen and Amarasinghe), by `superwords.nupp` | The vector operations the backend selects, and 12 vectors for each pair of stores |
 
 Partial escape analysis places more objects than the bytecode's static
 placement does, and the fallback report says which sites it moved off the
@@ -264,7 +268,8 @@ collected heap. A materialized object takes the class placement gave its site.
 
 Vectorization never reassociates or contracts a float operation unless a
 named relaxation contract permits it, and no pass fuses a multiply and an add
-that the source did not write as `fma`. Range-check elimination keeps the
+that the source did not write as `fma`. A vector's float lanes keep the order of
+their operands, so each gives the scalar operation's NaN. Range-check elimination keeps the
 check's panic at the same iteration where it cannot prove the access.
 
 ### Checking compiled code
@@ -309,8 +314,7 @@ parameters' SSA form with edge moves and the allocation checker, as
 built it. Code compiled at run time and release builds both use it here. The
 stronger allocator release builds need on both architectures, held to
 `clang -O2` on the same graph, is
-[x64-register-allocation](x64-register-allocation.md#design), rewritten
-against this tier's graph by `opt-retarget-specs`.
+[x64-register-allocation](x64-register-allocation.md#design)'s.
 
 ### Tier-up
 
@@ -408,9 +412,9 @@ tables. Neither is written by default.
 [Vectorization](vectorization.md#design)'s `vector-loop-shapes` and
 `simd-native-route`, and every open phase of
 [x64-register-allocation](x64-register-allocation.md#design), wait on this
-spec. Once tier 2's graph and the `Backend` record exist, `opt-retarget-specs`
-rewrites their tasks against that graph and its selection files, and
-re-scopes register allocation as the release allocator on both architectures.
+spec. `opt-retarget-specs` wrote their tasks against this tier's graph and the
+`Backend` record's selection files, and re-scoped register allocation as the
+release allocator on both architectures.
 This spec carries only loop vectorization of the
 shapes that already exist, superword vectorization, and linear scan.
 
@@ -477,9 +481,9 @@ graph TD
     opt_allocation_check["opt-allocation-check Check every allocation before publishing it (R12)"]
   end
   subgraph phase_opt_calls["opt-calls Devirtualize and inline"]
-    opt_type_analysis["opt-type-analysis Resolve interface calls by rapid type analysis (R3)"]
+    opt_type_analysis["opt-type-analysis Build in the few functions a call usually runs (R3)"]
     opt_profile_inlining["opt-profile-inlining Inline the receivers a profile names (R3)"]
-    opt_invalidation["opt-invalidation Invalidate code that loaded code breaks (R3)"]
+    opt_invalidation["opt-invalidation Never run a function that loaded code replaced (R3)"]
     opt_hot_reload["opt-hot-reload Extend safe-point hot reload to tier 2 (R3)"]
     opt_result_destinations["opt-result-destinations Write returned records into the caller's destination"]
   end
@@ -596,14 +600,14 @@ graph TD
     - The allocation checker covers save slots and the values an exit writes, runs on every tier 2 compile in one pass over the function, and accepts every conformance function on both backends.
     - In-process tests alter one location, save slot and edge move of a valid allocation in turn, and the checker refuses each. A refused function runs in tier 1 or the interpreter to the interpreter's result, is not requested again, and is counted with its name and rule.
 - [ ] `opt-calls` Devirtualize and inline (**PHASE**)
-  - [ ] `opt-type-analysis` Resolve interface calls by rapid type analysis (R3)
-    - In a closed program a structural interface call with one constructed receiver type compiles to a direct call and one with up to four to a type switch, with no guard, each read from the graph by an in-process test.
+  - [ ] `opt-type-analysis` Build in the few functions a call usually runs (R3)
+    - A call that runs one function, and one that runs up to four in turn, goes into a copy of each behind a test of the closure's identity, and one of a function it rarely runs is made as any call is without leaving tier 2, each in an in-process test.
   - [ ] `opt-profile-inlining` Inline the receivers a profile names (R3)
-    - A call more than four types reach inlines its profiled receivers behind a type-id guard and dispatches the rest through the interface method table, and an exit inside an inlined body recovers every logical frame.
-  - [ ] `opt-invalidation` Invalidate code that loaded code breaks (R3)
-    - Loading a module that adds a receiver type of a devirtualized interface invalidates exactly the tier 2 functions whose resolution it changes, and a frame running one deoptimizes at its next safepoint, each in an in-process test.
+    - A call more functions reach goes into those its profile saw most and makes the rest, and an exit inside an inlined body recovers every logical frame.
+  - [ ] `opt-invalidation` Never run a function that loaded code replaced (R3)
+    - A receiver a module brings after a caller was compiled gets its own method, and after a function is replaced the next call from compiled code runs the new one, each in an in-process test.
   - [ ] `opt-hot-reload` Extend safe-point hot reload to tier 2 (R3)
-    - Replacing a function invalidates every tier 2 body that inlined it, a layout change is refused or migrated as safe-point replacement does today, and a pending task and a schema keep their behavior across the replacement, each in an in-process test.
+    - After a function is replaced no tier 2 body that inlined it runs its copy, a layout change is refused or migrated as safe-point replacement does today, and a pending task and a schema keep their behavior across the replacement, each in an in-process test.
   - [ ] `opt-result-destinations` Write returned records into the caller's destination
     - The bytecode names a storage class for the result, not an address: a `CALLT` says whether the caller keeps it collected, in its own frame, in its region or wherever its own result goes, as [caller-chosen storage](nogc.md#caller-chosen-storage) defines. `NEW.RESULT` is an allocation, a call and a safepoint, and its result aliases nothing.
     - A function that returns a record it built has two bodies in one code array, one per calling convention, and a graph is built from its typed entry alone.
@@ -638,11 +642,11 @@ graph TD
     - A safepoint lists the spill slot of each live reference no frame slot holds, the collector reads those as roots, and the checker refuses one that is missing or altered.
     - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
     - The fallback report for the Are We Fast Yet fixture lists fewer collected-heap sites with tier 2 than with the bytecode's placement alone.
-  - [ ] `opt-slp` Vectorize straight-line code by superwords (R4)
+  - [x] `opt-slp` Vectorize straight-line code by superwords (R4)
     - Isomorphic independent operations on adjacent memory become the graph's vector operations where the backend selects them, and the scalar corpus and generated programs give bit-identical results with the pass on and off, with NaN and signed zero among the cases.
-  - [ ] `opt-loop-vectorize` Run the loop vectorizer on tier 2 graphs (R4)
+  - [x] `opt-loop-vectorize` Run the loop vectorizer on tier 2 graphs (R4)
     - `pe/vectorize.nupp`'s reduction rewrite runs on tier 2's graph from `src/nupp/core/optimize/`, and `pegraphstagetest`'s `wsum` gives the scalar loop's result on both architectures.
-  - [ ] `opt-retarget-specs` Rewrite the vectorization and register allocation specs against tier 2's graph
+  - [x] `opt-retarget-specs` Rewrite the vectorization and register allocation specs against tier 2's graph
     - Vectorization's `vector-loop-shapes` and `simd-native-route` and every open phase of x64-register-allocation name tier 2's graph operations and the `Backend` record's selection files, x64-register-allocation is re-scoped as the release allocator on both architectures, compared with `clang -O2` on the same graph, and the graph lint passes on both specs.
 - [ ] `opt-aot` Build ahead of time (**PHASE**)
   - [x] `opt-native-format` Define and load the native code section (R6)

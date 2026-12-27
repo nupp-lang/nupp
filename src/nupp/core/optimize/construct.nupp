@@ -25,6 +25,7 @@ const staged = require("nupp.core.optimize.builder")
 const flat = require("nupp.compiler.vm.graphflat")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const opcodes = require("nupp.core.bytecode.opcodes")
+const variants = require("nupp.core.stencils.variants")
 const {type Callee} = require("nupp.core.optimize.inline")
 const {type Builder, type Facts, type Operands, type Scope} = require("nupp.core.optimize.builder")
 
@@ -35,10 +36,6 @@ export const FACT_SETS = 4
 const INLINE_DEPTH = 4
 
 const INLINE_INSTRUCTIONS = 1000
-
--- Where a typed call's operand `d` has more than its first vector slot: how its result
--- is stored (nupp.runtime.core.frames's FIELD_DESTINATION).
-const DESTINATION = 256
 
 -- Which of ENTER's operands is the typed entry's instruction, or 0 for a
 -- function without one.
@@ -75,9 +72,16 @@ export type Options = {
     --- and takes for true, or nil to assume nothing there.
     assumed: (function(integer): integer?)?,
 
+    --- The functions the call of a value usually runs, the most usual first.
+    targets: (function(integer): {integer})?,
+
     --- The function a call of function `target` runs, to be built into the graph, or
     --- nil to leave the call as it is.
-    callee: (function(integer): Inlined?)?
+    callee: (function(integer): Inlined?)?,
+
+    --- Whether each store of a raw word marks the snapshot card of what it writes
+    --- (nupp.runtime.vm.snapshotcards).
+    marks: boolean?
 }
 
 --- A function to build into its caller's graph, with its instructions.
@@ -86,7 +90,7 @@ export type Inlined = {
     instructions: {Instruction},
 
     --- As `Options` has it, for the calls of values in it.
-    assumed: (function(integer): integer?)?
+    targets: (function(integer): {integer})?
 }
 
 export type Result = {
@@ -116,14 +120,14 @@ local type Point = {
 }
 
 -- What the walk has of a scope: its instructions, by instruction the block of each set
--- of facts it is built for, by call the scope of what it calls, and what its profile
--- sites answer.
+-- of facts it is built for, by call the scope of each function it goes into, and what
+-- its calls of values usually run.
 local type Body = {
     instructions: {Instruction},
     points: {{[string]: integer}},
     counts: {{[string]: integer}},
-    called: {[integer]: Scope},
-    assumed: (function(integer): integer?)?,
+    called: {[integer]: {Scope}},
+    targets: (function(integer): {integer})?,
 
     -- The instruction of the function compiled that it is called from, or 0.
     position: integer
@@ -219,22 +223,19 @@ local function answered(instruction: Instruction): (integer?, integer)
     return nil, 0
 end
 
--- The function call `index` of `body` is taken to run, or nil for another instruction,
+-- The functions call `index` of `body` is taken to run: none for another instruction,
 -- and for a call nothing is known of.
-local function targetOf(b: Builder, body: Body, index: integer): integer?
+local function targetsOf(b: Builder, body: Body, index: integer): {integer}
     local name = body.instructions[index][1]
     if name == "CALLT" then
         local pc = (index - 1) * staged.INSTRUCTION_BYTES
 
-        return staged.readSigned32(b, pc, 0) < DESTINATION and staged.readInteger(b, pc, 0) or nil
-    elseif name == "CALLF" or name == "CALLI" then
-        -- What the site saw is one more than the function's id.
-        local seen = body.assumed ~= nil and body.assumed(index) or nil
-
-        return seen ~= nil and (seen as integer) > 0 and seen - 1 or nil
+        return {staged.readInteger(b, pc, 0)}
+    elseif (name == "CALLF" or name == "CALLI") and body.targets ~= nil then
+        return body.targets(index)
     end
 
-    return nil
+    return {}
 end
 
 -- The first slot of each class a return answers from, or nil for another instruction.
@@ -314,7 +315,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     b = staged.new(columns(instructions), goTo)
     if options ~= nil and options.assumed ~= nil then
         b.assumed = options.assumed
-        (bodies[0] as Body).assumed = options.assumed
+    end
+    if options ~= nil then
+        (bodies[0] as Body).targets = options.targets
     end
     inline.install(b)
     local entry = staged.newBlock(b)
@@ -357,26 +360,16 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         )
     end
 
+    local marks = options ~= nil and options.marks == true
     local built: integer, inlined: integer, brought: integer = 0, 0, 0
 
-    -- The scope call `index` of the current scope goes into, or nil for a call that is
-    -- made, and for another instruction.
-    local function calledAt(index: integer): Scope?
+    -- The scope call `index` of the current scope goes into where it runs function
+    -- `target`, or nil for one that is left as a call.
+    local function scopeOf(index: integer, target: integer): Scope?
         local scope = b.scope
         local body = bodies[scope.index] as Body
-        local known = body.called[index]
-        if known ~= nil then
-            return known
-        end
-        if options == nil or options.callee == nil or scope.depth >= INLINE_DEPTH then
-            return nil
-        end
-        local target = targetOf(b, body, index)
-        if target == nil then
-            return nil
-        end
         local typed = body.instructions[index][1] == "CALLT"
-        local found = options.callee(target)
+        local found = ((options as Options).callee as function(integer): Inlined?)(target)
         if found == nil or typed and found.callee.entry == 0 or not typed and found.callee.accepts == nil then
             return nil
         elseif isIn(b, scope, found.callee.body) or brought + #found.instructions > INLINE_INSTRUCTIONS then
@@ -385,16 +378,41 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         brought += #found.instructions
         inlined += 1
         local called = inline.scopeFor(b, found.callee, index, target, not typed)
-        body.called[index] = called
         bodies[called.index] = bodyOf(found.instructions, scope.depth == 0 and index or body.position)
-        (bodies[called.index] as Body).assumed = found.assumed
+        (bodies[called.index] as Body).targets = found.targets
         entries[called.index] = typed and found.callee.entry or found.instructions[1][1] == "ENTER" and 1 or 0
 
         return called
     end
 
-    -- Builds the call at byte `pc` as what it calls, and leaves the block for a call
-    -- that can't be.
+    -- The scopes call `index` of the current scope may go into: none for a call that is
+    -- made, and for another instruction.
+    local function calledAt(index: integer): {Scope}
+        local scope = b.scope
+        local body = bodies[scope.index] as Body
+        local known = body.called[index]
+        if known ~= nil then
+            return known
+        end
+        local scopes: {Scope} = {}
+        if options == nil or options.callee == nil or scope.depth >= INLINE_DEPTH then
+            return scopes
+        end
+        for _, target in ipairs(targetsOf(b, body, index)) do
+            local called = scopeOf(index, target)
+            if called ~= nil then
+                scopes[#scopes + 1] = called as Scope
+            end
+        end
+        if #scopes > 0 then
+            body.called[index] = scopes
+        end
+
+        return scopes
+    end
+
+    -- Builds the call at byte `pc` as what `called` is the scope of, and leaves the
+    -- block for where it runs something else.
     local function goInto(called: Scope, pc: integer): nil
         local caller, facts = b.scope, b.facts
         local otherwise = inline.enter(b, called, pc)
@@ -433,12 +451,12 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         local slots = point.scope.depth > 0 and not boxed and returned(instruction) or nil
         local first, count = answered(instruction)
         local called = calledAt(point.index)
-        if called ~= nil then
-            goInto(called as Scope, pc)
+        for _, scope in ipairs(called) do
+            goInto(scope, pc)
         end
         -- What was built in tested the guess, and another function is called as any is.
         local assumed = b.assumed
-        if called ~= nil then
+        if #called > 0 then
             b.assumed = nothing
         end
         local builder = builders[instruction[1] as string]
@@ -455,6 +473,13 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         elseif builder == nil then
             interpret(point.index)
         else
+            if point.scope.depth > 0 and instruction[1] == "NEW.RESULT" then
+                inline.buildResult(b, pc)
+            end
+            local opcode = opcodes.BY_NAME[instruction[1] as string]
+            if marks and opcode ~= nil and variants.storesRaw(opcode) then
+                inline.markStored(b, pc)
+            end
             builder(b, pc)
             built += 1
         end

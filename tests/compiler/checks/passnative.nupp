@@ -27,9 +27,7 @@ export type Call = {
 }
 
 const WORD = 8
-const MEMORY_WORDS = graphs.MEMORY // WORD
-const INPUT_WORDS = #graphs.PARAMETERS - 1 + MEMORY_WORDS
-const OUTPUT_WORDS = 1 + MEMORY_WORDS
+const ARGUMENTS = #graphs.PARAMETERS - 1
 
 -- The scratch: the memory, the entry's own words below the arena, then the
 -- arena the code spills in.
@@ -39,6 +37,9 @@ const MEMORY_BELOW = 4096
 const INPUT_BELOW = 8
 const OUTPUT_BELOW = 16
 const RETURN_BELOW = 24
+
+-- How far from a register arm64 loads a word.
+const REACH = 32760
 
 -- The packet's fields the entry reads.
 const PACKET_SCRATCH = 40
@@ -56,9 +57,15 @@ const R11 = 11
 const R15 = 15
 const X64_ARGUMENTS = {RSI, RDX, RCX, R8, R9}
 
+-- The words of memory each of `calls` has, which is the same for all.
+local function memoryWords(calls: {Call}): integer
+    return #calls[1].memory // WORD
+end
+
 -- The entry for x86-64, then each piece.
 local function x64Image(pieces: {{integer}}, calls: {Call}, systemV: boolean): string
     local b = code.new()
+    local memory = memoryWords(calls)
 
     local function load(register: integer, base: integer, offset: integer): nil
         code.write(b, x64.memory(64, "\x8b", register, base, offset))
@@ -74,10 +81,10 @@ local function x64Image(pieces: {{integer}}, calls: {Call}, systemV: boolean): s
     load(R10, R15, 0)
     store(R10, R15, -RETURN_BELOW)
     for index, call in ipairs(calls) do
-        local input = (index - 1) * INPUT_WORDS * WORD
-        local output = (index - 1) * OUTPUT_WORDS * WORD
+        local input = (index - 1) * (ARGUMENTS + memory) * WORD
+        local output = (index - 1) * (1 + memory) * WORD
         load(R10, R15, -INPUT_BELOW)
-        for word = 0, MEMORY_WORDS - 1 do
+        for word = 0, memory - 1 do
             load(R11, R10, input + (#X64_ARGUMENTS + word) * WORD)
             store(R11, R15, -MEMORY_BELOW + word * WORD)
         end
@@ -92,7 +99,7 @@ local function x64Image(pieces: {{integer}}, calls: {Call}, systemV: boolean): s
         code.label(b, returned)
         load(R10, R15, -OUTPUT_BELOW)
         store(RAX, R10, output)
-        for word = 0, MEMORY_WORDS - 1 do
+        for word = 0, memory - 1 do
             load(R11, R15, -MEMORY_BELOW + word * WORD)
             store(R11, R10, output + (1 + word) * WORD)
         end
@@ -115,6 +122,7 @@ const SP = 31
 
 -- The entry for arm64, then each piece.
 local function arm64Image(pieces: {{integer}}, calls: {Call}): string
+    local memory = memoryWords(calls)
     local words: {integer} = {}
 
     local function emit(instruction: integer): integer
@@ -140,12 +148,12 @@ local function arm64Image(pieces: {{integer}}, calls: {Call}): string
     emit(arm.str(8, 1, 9, WORD))
     local fixups: {integer} = {}
     for index, call in ipairs(calls) do
-        local input = (index - 1) * INPUT_WORDS * WORD
-        local output = (index - 1) * OUTPUT_WORDS * WORD
+        local input = (index - 1) * (ARGUMENTS + memory) * WORD
+        local output = (index - 1) * (1 + memory) * WORD
         emit(arm.sub_imm(64, 9, X23, ARENA >> 12, 1))
         emit(arm.ldr(8, 10, 9, 0))
         emit(arm.sub_imm(64, 0, X23, MEMORY_BELOW >> 12, 1))
-        for word = 0, MEMORY_WORDS - 1 do
+        for word = 0, memory - 1 do
             emit(arm.ldr(8, 11, 10, input + (#X64_ARGUMENTS + word) * WORD))
             emit(arm.str(8, 11, 0, word * WORD))
         end
@@ -157,7 +165,7 @@ local function arm64Image(pieces: {{integer}}, calls: {Call}): string
         emit(arm.ldr(8, 10, 9, WORD))
         emit(arm.str(8, 0, 10, output))
         emit(arm.sub_imm(64, 9, X23, MEMORY_BELOW >> 12, 1))
-        for word = 0, MEMORY_WORDS - 1 do
+        for word = 0, memory - 1 do
             emit(arm.ldr(8, 11, 9, word * WORD))
             emit(arm.str(8, 11, 10, output + (1 + word) * WORD))
         end
@@ -210,13 +218,21 @@ local function memoryWord(memory: {integer}, word: integer): string
     return table.concat(bytes)
 end
 
+--- How many calls with `bytes` of memory one run takes: the entry reaches all of
+--- their input and output from one register.
+export function most(bytes: integer): integer
+    return REACH // (ARGUMENTS * WORD + bytes)
+end
+
 --- Runs `calls` of `pieces`, code for triple `host`, through the bridge at
---- `bridge`, with files named after `path`, and answers what each left.
+--- `bridge`, with files named after `path`, and answers what each left. Every
+--- call has as much memory as the first.
 --- @raises string when the run dies
 export function run(bridge: string, path: string, host: string, pieces: {{integer}}, calls: {Call}): {Outcome}
     local arm64 = host:sub(1, 8) == "aarch64-"
     local image = arm64 and arm64Image(pieces, calls) or x64Image(pieces, calls, host:find("windows", 1, true) == nil)
-    local outputs = #calls * OUTPUT_WORDS
+    local words = memoryWords(calls)
+    local outputs = #calls * (1 + words)
     write(
         path .. ".bundle",
         transport.encode(arm64 and "aarch64" or host, 0, image, "\0\0\0\0\0\0\0\0", SCRATCH, outputs)
@@ -226,7 +242,7 @@ export function run(bridge: string, path: string, host: string, pieces: {{intege
         for _, value in ipairs(call.arguments) do
             input[#input + 1] = x64.littleEndian(value, WORD)
         end
-        for word = 0, MEMORY_WORDS - 1 do
+        for word = 0, words - 1 do
             input[#input + 1] = memoryWord(call.memory, word)
         end
     end
@@ -240,9 +256,9 @@ export function run(bridge: string, path: string, host: string, pieces: {{intege
     assert(#bytes == outputs * WORD, "the bridge wrote " .. #bytes .. " bytes")
     local outcomes: {Outcome} = {}
     for index in ipairs(calls) do
-        local first = (index - 1) * OUTPUT_WORDS
+        local first = (index - 1) * (1 + words)
         local memory: {integer} = {}
-        for at = 1, graphs.MEMORY do
+        for at = 1, words * WORD do
             memory[at] = string.byte(bytes, (first + 1) * WORD + at) as integer
         end
         outcomes[index] = {answer = wordAt(bytes, first + 1), memory = memory}
