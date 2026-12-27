@@ -43,8 +43,8 @@ program or forks another one from it, and where the value was captured.
 ## Capturability
 
 Whether a value can be captured follows from its type. Records, tables,
-closures, coroutines and `cdef` values with a known layout are captured with no
-code. A value that reaches outside the heap, such as a raw pointer or a
+closures, coroutines and [structs](#structs-and-pointers) are captured with no
+code. A value that reaches outside the heap, such as an untyped pointer or a
 userdata, is captured when a restore policy covers the declared type holding
 it. A capture that can reach one no policy covers is `NUPP2835`, reported at
 the field path:
@@ -62,14 +62,18 @@ What a field saves follows from its type's policy, so a per-shape save policy's
 [`snapshot-field-override`](../../../reference/lints.md#snapshot-field-override)
 lint.
 
+A save runs each policy it meets, so the module that declares the policy has to
+be loaded. The checker loads it for a type the saved value names. For a type
+reached only through `any`, the program has to have required that module first.
+
 ## Where a policy lives
 
 The checker finds a type's policy by the type's identity. No registry exists at
 run time. That is why a policy has a fixed form:
 
 - It is the initializer of an exported module constant. A call anywhere else
-  is `NUPP2830`, and so is one that leaves out the type or the descriptor, or
-  calls `policy` through another name.
+  is `NUPP2830`, and so is one that leaves out the type or the descriptor,
+  names the type through an alias, or calls `policy` through another name.
 - It covers a declared type: a record, struct, interface or `cdef` type
   (`NUPP2831`).
 - It is declared in the package that declares the type. For a `cdef` handle,
@@ -130,9 +134,59 @@ external effect. A `prepare` the checker cannot see, one neither written in the
 policy's table nor named as a function of the module, is refused too. Writes
 belong after the restore is published.
 
+`prepare` runs before the rest of the graph is filled, so a descriptor's plain
+tables are ready for it and coroutines are not: a descriptor cannot hold one.
+
 A host that supervises a game never holds an object inside it. It holds the
 game's handle and the generation it is routing to, and publishing a restore
 retires the previous generation: stepping or polling it fails.
+
+## Standard types
+
+The types of the standard library that stand for something outside the heap have
+policies:
+
+| Value | After a restore |
+| --- | --- |
+| A file open for reading | Reopened where it was. The restore is refused when the contents changed. |
+| A file open for writing | The capture is refused unless `nupp.snapshot.fileStrategy` or `writableFileStrategy` chose `"reopen"` or `"verify"`. Reopening never truncates. |
+| A sleep, a timeout or a scope's deadline | Due after the time it had left. |
+| A socket or a listener | Fails on first use, saying that it did not survive the restore. It never reconnects. |
+| A child process | Fails on first use in the same way. It is never started again. |
+| A GPU context, kernel or binding | Made again on the restoring device. |
+| A GPU buffer | Allocated again, with its contents [as the program chose](#gpu-buffers). |
+| A SQLite connection or statement | [Opened or prepared again](sqlite.md#snapshots). |
+
+HTTP transfers, TLS sessions and compression streams in progress have no policy
+yet, and a capture that meets one is refused.
+
+## GPU buffers
+
+A capture reads a buffer's contents back and saves them. A program that can make
+them again chooses for one buffer, in one call:
+
+- `nupp.snapshot.recompute(buffer, recipe)` saves the recipe, a function of the
+  buffer, instead of the contents. A restore runs it after every value is
+  prepared. Recipes run in the order they were chosen, so one may read a buffer
+  an earlier one filled.
+- `nupp.snapshot.lose(buffer)` saves neither. The buffer comes back as zeros.
+- `nupp.snapshot.readback(buffer)` goes back to the default.
+
+A choice travels with the buffer, so a restored one is saved the same way.
+
+## Structs and pointers
+
+A struct is saved as its bytes, with every view of it and every alias kept. A
+program whose declaration has another layout refuses the save. A `cdef struct`
+isn't saved by itself yet, only as a field of a `struct`.
+
+A pointer field of a type such as `Node*` or `int32*` is saved as the place it
+points at, and points at the restored copy of it. Whatever it points at has to be
+in the save by another way, since a pointer keeps nothing alive: a pointer into
+memory the save does not hold is refused, naming the field. So is one that does
+not say what it points at, such as a `voidptr`, a `cstring`, a function pointer
+or a handle to an opaque C struct, unless it is null. Keep such a pointer in a
+record with a restore policy.
 
 ## Related
 

@@ -42,7 +42,7 @@ function M.browserHttpProviderHasAPortableDependencyClosure(): nil
     local env = envMod.new(root)
     local diags = check.check(result, path, env, {host = "browser"})
     testAssert.eq(
-        diags[1] and diags[1].msg or "",
+        diags[1] and diags[1].message or "",
         "",
         "the browser HTTP provider must not reach a native implementation"
     )

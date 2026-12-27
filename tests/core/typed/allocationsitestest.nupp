@@ -43,7 +43,7 @@ local function analyzed(source: string): (any, any)
     local result = parser.parse(PRELUDE .. source, "test.nupp")
     test.eq(#result.errors, 0, "the source parses")
     for _, diagnostic in ipairs(check.check(result, "test.nupp", shared, {})) do
-        test(diagnostic.severity ~= "error", tostring(diagnostic.msg))
+        test(diagnostic.severity ~= "error", tostring(diagnostic.message))
     end
 
     return result.root, analysis.queries(result.analysis)

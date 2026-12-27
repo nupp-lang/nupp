@@ -14,10 +14,10 @@ local function applied(src, fix)
         edits[#edits + 1] = edit
     end
     table.sort(edits, function(a, b)
-        return a.offset > b.offset
+        return a.span.offset > b.span.offset
     end)
     for _, edit in ipairs(edits) do
-        src = src:sub(1, edit.offset - 1) .. edit.newText .. src:sub(edit.offset + edit.length)
+        src = src:sub(1, edit.span.offset - 1) .. edit.newText .. src:sub(edit.span.offset + edit.span.length)
     end
 
     return src

@@ -3,6 +3,34 @@ local storage = require("nupp.runtime.storage")
 local bytes = require("bytes")
 local M = {}
 
+local struct Point
+    x: float64
+    y: float32
+    tag: uint8
+end
+
+local struct Node
+    value: int64
+    next: Node*?
+    nearest: Point*?
+end
+
+cdef struct Holder
+    opaque: voidptr
+end
+
+-- Only a C struct may hold an untyped pointer, and a struct may hold one of those.
+local struct Handles
+    count: int64
+    held: Holder
+end
+
+local record Chain
+    first: Node
+    second: Node
+    points: any
+end
+
 function M.numericStorageRestoresValuesAndKeepsViewsOnOneOwner(): nil
     local owner: any = storage.allocateBytes(6)
     storage.copy(owner, "abcdef", 6)
@@ -39,6 +67,82 @@ function M.stringBackedStorageStaysReadOnlyAfterRestore(): nil
         value.view[0] = 90
     end)
     assert(not ok and tostring(problem):find("writable storage", 1, true) ~= nil)
+end
+
+function M.aStructCopiesByLayout(): nil
+    local point = Point(1.5, 2.25, 7)
+    local saved = {point = point, alias = point}
+    local value: any = snapshot.load(snapshot.save(saved))
+    local copy = value.point as Point
+    assert(value.alias == value.point and copy.x == 1.5 and copy.y == 2.25 and copy.tag == 7)
+    copy.x = 9.0
+    assert(point.x == 1.5)
+end
+
+function M.anArrayOfStructsKeepsItsElementsViews(): nil
+    local points: any = storage.allocateArray(ffi.typeof<Point>(), 3)
+    points[1].x = 4.0
+    local value: any = snapshot.load(snapshot.save({points = points, middle = points[1]}))
+    value.points[1].x = 6.0
+    assert(value.middle.x == 6.0 and points[1].x == 4.0)
+end
+
+-- Two structs that point at each other, and one that points into an array.
+local function chain(): Chain
+    local points: any = storage.allocateArray(ffi.typeof<Point>(), 3)
+    points[1].x = 42.0
+    local first, second = Node(1), Node(2)
+    @unsafe do
+        first.next = second
+        second.next = first
+        first.nearest = points[1]
+    end
+
+    return Chain(first = first, second = second, points = points)
+end
+
+function M.typedPointersFollowTheStorageTheyPointAt(): nil
+    local original = chain()
+    local value: any = snapshot.load(snapshot.save(original))
+    local copy = value as Chain
+    copy.second.value = 20
+    copy.points[1].x = 43.0
+    @unsafe do
+        local ahead = copy.first.next as Node*
+        local back = copy.second.next as Node*
+        local nearest = copy.first.nearest as Point*
+        assert(ahead.value == 20 and back.value == 1 and nearest.x == 43.0)
+    end
+    assert(original.second.value == 2 and original.points[1].x == 42.0)
+end
+
+function M.aPointerOutsideTheSnapshotIsRefused(): nil
+    local original = chain()
+    local ok, problem = pcall(snapshot.save, {original.first})
+    assert(not ok and tostring(problem):find("Node.next points at memory this snapshot does not save", 1, true) ~= nil)
+end
+
+function M.anUntypedPointerIsRefusedUnlessNull(): nil
+    local held: any = storage.allocateBytes(4)
+    local handles = Handles(3)
+    -- The checker refuses a capture that names the type.
+    local unnamed: any = {handles = handles, held = held}
+    local value: any = snapshot.load(snapshot.save(unnamed))
+    -- Structs with equal fields are equal, so a change tells the copy apart.
+    assert(value.handles == handles)
+    value.handles.count = 5
+    assert(value.handles ~= handles and handles.count == 3)
+    @unsafe do
+        handles.held.opaque = held
+    end
+    local ok, problem = pcall(snapshot.save, unnamed)
+    assert(not ok and tostring(problem):find("Handles.held.opaque holds a pointer that does not say", 1, true) ~= nil)
+end
+
+function M.aCStructSaysHowToMakeItSaveable(): nil
+    local unnamed: any = {holder = Holder()}
+    local ok, problem = pcall(snapshot.save, unnamed)
+    assert(not ok and tostring(problem):find("declare it with `struct`", 1, true) ~= nil)
 end
 
 return M

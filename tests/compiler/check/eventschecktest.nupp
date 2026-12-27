@@ -29,7 +29,7 @@ local function diagnostics(source: any): any
     env.loaded = {}
     local filename = ("eventscheck-%d.nupp"):format(run)
     local parsed = parser.parse(source, filename)
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
 
     return check.check(parsed, filename, env)
 end
@@ -48,7 +48,7 @@ local function clean(source: any): any
     testAssert.eq(
         #found,
         0,
-        "expected a clean check, got " .. (found[1] and (found[1].code .. ": " .. found[1].msg) or "")
+        "expected a clean check, got " .. (found[1] and (found[1].code .. ": " .. found[1].message) or "")
     )
 end
 
@@ -528,7 +528,7 @@ print(count(Overloaded, 1))
 ]]
     )
     assert(#found > 0, "several constructors were accepted as one contract")
-    contains(found[1].msg, "several")
+    contains(found[1].message, "several")
 end
 
 ---------------------------------------------------------------------------

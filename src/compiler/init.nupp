@@ -1,0 +1,91 @@
+--[[Compile and run checked Nupp while a program runs.
+
+`compiler.compile` takes source text and `compiler.load` a file. Both check it with
+the rules a build uses and return a unit, or `nil` and an error holding every
+diagnostic. Nothing in the source runs until `unit:run`, and each run starts afresh.
+
+The source sees the imports it is given, the language's own globals and the standard
+library. It never sees the program's globals or its modules.
+
+```nupp
+const compiler = require("compiler")
+
+const interfaces = compiler.imports<{i: integer}>()
+local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
+if not unit then
+    print(err)
+    return
+end
+assert(unit:run({i = 32}) == 42)
+```
+]]
+module compiler
+
+const diagnosticMod = require("nupp.compiler.diagnostic")
+const diagnosticsMod = require("nupp.compiler.diagnostics")
+const units = require("compiler.internal.units")
+
+--- Bytes of a source.
+export type Span = diagnosticMod.Span
+
+--- Another place that explains a diagnostic.
+export type Related = diagnosticMod.Related
+
+--- One replacement a fix makes.
+export type Edit = diagnosticMod.Edit
+
+--- A repair for a diagnostic.
+export type Fix = diagnosticMod.Fix
+
+--- One error, warning or note.
+export type Diagnostic = diagnosticMod.Diagnostic
+
+--- What a compile said, which prints as the text report.
+export type Diagnostics = diagnosticsMod.Diagnostics
+
+--- The checked type of the imports a unit takes. Made by `compiler.imports`.
+export type Interfaces<I> = units.Interfaces<I>
+
+--- Why no unit was made.
+export type CompileError = units.CompileError
+
+--- Source that compiled: something to run, any number of times.
+export type Unit<T, I> = units.Unit<T, I>
+
+-- The checker sends each call written as one to `compiler.internal.units`. Only a
+-- call through a value gets here, and it has lost the types it was written with.
+local function indirect(name: string): never
+    error(("call compiler.%s by its name: its types are read where the call is written"):format(name), 3)
+end
+
+--- Names the types of a unit's imports.
+---
+--- `compiler.imports<{i: integer}>()` declares one import, `i`, which the source
+--- reads as a constant.
+export function imports<I>(): Interfaces<I>
+    return indirect("imports")
+end
+
+--- Compiles source text.
+---
+--- The source is an expression, statements that end in a `return`, or a module.
+--- Its value must be a `T`. Without a type the unit gives `unknown`.
+---
+--- @param source the text
+--- @param name what diagnostics and stack traces call it
+--- @param interfaces the types of its imports, or nil for none
+export function compile<T = unknown, I = table>(
+    source: string,
+    name: string,
+    interfaces: Interfaces<I>?
+): (Unit<T, I>?, CompileError?)
+    return indirect("compile")
+end
+
+--- Compiles a file, as `compile` does its text. Each place names the file's path.
+---
+--- @param path the file
+--- @param interfaces the types of its imports, or nil for none
+export function load<T = unknown, I = table>(path: string, interfaces: Interfaces<I>?): (Unit<T, I>?, CompileError?)
+    return indirect("load")
+end

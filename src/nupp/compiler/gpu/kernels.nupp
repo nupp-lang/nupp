@@ -1,6 +1,8 @@
 -- Compiles authored GPU declarations as checked WGSL artifacts.
 module nupp.compiler.gpu.kernels
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local diagnosticsource = require("nupp.compiler.diagnosticsource")
 local cst = require("nupp.compiler.syntax.cst")
 local coreform = require("nupp.compiler.pe.coreform")
 local limits = require("nupp.gpu.limits")
@@ -26,7 +28,7 @@ local function declarations(root: any): {any}
     return found
 end
 
-local function refusal(filename: string, token: any, problem: any): any
+local function refusal(filename: string, token: any, problem: any): diagnosticMod.Diagnostic
     local line, col, message = token.line, token.col, tostring(problem)
     if type(problem) == "table" and type(problem.message) == "string" then
         line, col, message = problem.line, problem.column, problem.message
@@ -39,7 +41,13 @@ local function refusal(filename: string, token: any, problem: any): any
         error(problem, 0)
     end
 
-    return {filename = filename, line = line, col = col, severity = "error", code = "NUPP2904", msg = message}
+    -- Lowering names a line and column of the source it was given.
+    local offset = token.offset
+    if line ~= token.line or col ~= token.col then
+        offset = diagnosticsource.offsetAt(diagnosticsource.sourceReader()(filename), line as integer, col as integer)
+    end
+
+    return diagnosticMod.at(filename, offset, 0, "NUPP2904", message)
 end
 
 local function compile(core: any, name: string): any

@@ -3367,6 +3367,25 @@ export function declaredModule(root: Chunk?, pathName: string?): string?, Module
     return nil, nil
 end
 
+--- The last part of the name a type is written with, `Atlas` for `world.Atlas`
+--- and `Box` for `Box<T>`, or nil for a type written any other way.
+export function writtenTypeName(node: any): string?
+    if not node or node.kind ~= "tname" then
+        return nil
+    end
+    local last: string? = nil
+    for _, child in ipairs(node) do
+        if not isToken(child) or child.generic then
+            break
+        end
+        if child.kind == "name" then
+            last = child.text
+        end
+    end
+
+    return last
+end
+
 --- Renders a node as a compact s-expression for tests and debugging: tokens print as
 --- their text, missing tokens as «kind», nodes as (kind child...).
 ---
