@@ -1,0 +1,85 @@
+local loader: any = require
+local testAssert = require("assert")
+local envMod: any = loader("nupp.compiler.project.env")
+local fixture: any = loader("helpers.projectfixture")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local interfacehash: any = loader("nupp.compiler.project.interfacehash")
+local libraryimages: any = loader("nupp.compiler.project.libraryimages")
+local libraryinterfaces: any = loader("nupp.tools.build.libraryinterfaces")
+local stable: any = loader("nupp.compiler.stable")
+
+local M = {}
+
+-- Small enough to check here, and enough to have modules that share types without
+-- requiring one another. The nightly check covers the whole library.
+local ROOTS = {"nupp.runtime.standardio", "nupp.suspension"}
+
+local function saved(dir: string): string
+    local bytes, problem = libraryinterfaces.bytes(dir, ROOTS)
+    assert(bytes, problem)
+    local path = dir .. "/library.interfaces"
+    fixture.write(path, bytes)
+
+    return path
+end
+
+local function always(): boolean
+    return true
+end
+
+-- A module that cannot be read back is checked from source and nothing says so, which
+-- is right for a program and would hide a writer that saves what no one can load.
+function M.everySavedModuleReadsBackAsItsCheckLeftIt(): nil
+    local dir = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local path = saved(dir)
+    local inc = incremental.new(dir, {cache = false})
+    local library = libraryimages.open(path, envMod.libraryIdentity(inc.env), envMod.preludeNominals(inc.env))
+    assert(library, "the file opens")
+    local source = incremental.new(dir, {cache = false})
+    local count = 0
+    for name in pairs(library.groupOf) do
+        local kept = libraryimages.load(library, name, always)
+        assert(kept, name .. " does not read back")
+        local fresh = source.env.bundled[name]
+        testAssert.eq(interfacehash.typeText(kept.type), interfacehash.typeText(fresh.type), name)
+        testAssert.eq(stable(kept.exports.callGuarantees or {}), stable(fresh.exports.callGuarantees or {}), name)
+        testAssert.eq(kept.declared, fresh.declared, name)
+        testAssert.eq(kept.resource, fresh.resource, name)
+        count = count + 1
+    end
+    assert(count > 20, "the roots reach " .. tostring(count) .. " modules")
+    fixture.remove(dir)
+end
+
+function M.aFileFromAnotherCompilerIsNotRead(): nil
+    local dir = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local path = saved(dir)
+    testAssert.eq(libraryimages.open(path, "another compiler", {}), nil)
+    testAssert.eq(libraryimages.open(dir .. "/missing", "", {}), nil)
+    fixture.write(path, "nupp library interfaces 1\n99999\nshort")
+    testAssert.eq(libraryimages.open(path, "", {}), nil)
+    fixture.remove(dir)
+end
+
+-- One changed module takes every module that needs it back to source, so a program
+-- never holds two of one declaration.
+function M.aChangedModuleTakesItsReadersWithIt(): nil
+    local dir = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local path = saved(dir)
+    local inc = incremental.new(dir, {cache = false})
+    local library = libraryimages.open(path, envMod.libraryIdentity(inc.env), envMod.preludeNominals(inc.env))
+    local changed = "nupp.suspension.contracts"
+
+    local function holds(name: string): boolean
+        return name ~= changed
+    end
+
+    testAssert.eq(libraryimages.load(library, changed, holds), nil)
+    testAssert.eq(libraryimages.load(library, "nupp.suspension", holds), nil)
+    assert(
+        libraryimages.load(library, "nupp.runtime.optional", holds) or library.groupOf["nupp.runtime.optional"] == nil
+    )
+    fixture.remove(dir)
+end
+
+return M

@@ -54,6 +54,32 @@ function M.theDirectoryIsTheCheckoutsUnlessNamedOrTurnedOff()
     end)
 end
 
+-- A file that finds its neighbors by the name it was loaded under gets the name of
+-- this load, not that of an earlier one kept for the same file.
+function M.aFileLoadedByTwoPathsKeepsAChunkForEach()
+    local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+    local relative = "build/chunknames-" .. fs.stagingSuffix()
+    local absolute = root .. "/" .. relative
+    fs.mkdir(absolute .. "/cache")
+    assert(fs.writeFile(absolute .. "/named.lua", 'return debug.getinfo(1, "S").source\n'))
+    withVariables({[chunkfiles.CACHE_VARIABLE] = absolute .. "/cache", [chunkfiles.VARIABLE] = false}, function()
+        for _ = 1, 2 do
+            test.eq(dofile(relative .. "/named.lua"), "@" .. relative .. "/named.lua")
+            test.eq(dofile(absolute .. "/named.lua"), "@" .. absolute .. "/named.lua")
+        end
+        local text = 'return debug.getinfo(1, "S").source'
+        for _, name in ipairs({"@first.lua", "@second.lua", "@first.lua"}) do
+            test.eq(assert(load(text, name))(), name)
+        end
+        local kept = 0
+        for _ in fs.children(absolute .. "/cache") do
+            kept = kept + 1
+        end
+        test.eq(kept, 4, "one chunk for each name")
+    end)
+    require("nupp.compiler.process").run({"rm", "-rf", absolute})
+end
+
 -- A module of the checkout's own that the core compiles as an instance.
 local MODULE = "src/nupp/runtime/chunkfiles.nupp"
 
@@ -126,6 +152,26 @@ function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()
     test.eq(#record.reads, 1)
     session.importModules({producer = {workspacePath = "producer.nupp"}})
     test.eq(edges.recordOf(session, "consumer.nupp", "source", reads), nil)
+end
+
+-- A released compiler is a package's generation. Unnamed there, it matched none of its
+-- own caches, and every command it ran started cold.
+function M.aCompilerIsNamedByTheDirectoryItIsKeptIn()
+    local identity = require("nupp.compiler.project.fingerprint").coreCompilerIdentity
+    local generation = ("0a"):rep(32)
+    for _, directory in ipairs({"/p/.nupp/core-cli/", "/home/core-seed/"}) do
+        withVariables({NUPP_CORE_COMPILER = directory .. generation .. "/compiler.bundle"}, function()
+            test.eq(identity(), "core\0" .. generation)
+        end)
+    end
+    -- As the packager names one.
+    local package = require("nupp.compiler.hash").digest("a package")
+    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/nupp.core/" .. package .. "/nupp.bundle"}, function()
+        test.eq(identity(), "core\0" .. package, "a packaged compiler")
+    end)
+    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/build/nupp.bundle"}, function()
+        test.eq(identity(), nil, "a bundle no digest names")
+    end)
 end
 
 function M.aKeptChunkAnswersWhileItsRecordHolds()
