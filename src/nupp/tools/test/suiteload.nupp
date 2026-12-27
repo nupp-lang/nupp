@@ -37,14 +37,15 @@ require("nupp.runtime.luaload")
 
 const HOOKS: {[string]: boolean} = {beforeAll = true, afterAll = true, beforeEach = true, afterEach = true}
 
-local prepared = false
+local project: any = nil
 
 -- Has this process check what it compiles in the project around the test directory,
--- whose environment is then made once for every suite.
+-- whose environment is made once for every suite. An earlier suite may have left
+-- another in use, where the next one's helpers aren't found.
 local function useProject(root: string): nil
-    if not prepared then
-        prepared = true
-        corechunk.useEnvironment(environment.new(fs.dirname(fs.absolute(root))))
+    project ??= environment.new(fs.dirname(fs.absolute(root)))
+    if corechunk.environmentInUse() ~= project then
+        corechunk.useEnvironment(project)
     end
 end
 

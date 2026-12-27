@@ -56,7 +56,7 @@ end
 
 local function ready()
     if unavailable then
-        error("skip: " .. unavailable, 0)
+        test.suite.skip(unavailable)
     end
     return path
 end
