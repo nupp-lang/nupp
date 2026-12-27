@@ -377,7 +377,7 @@ end
 export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local header = headerFrom(frame, pc)
     local first = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("code")))
-    if header == 0ULL or opcodeAt(first) ~= opcodes.TYPED_ENTER or busy(ctx) then
+    if header == 0ULL or opcodeAt(first) ~= opcodes.TYPED_ENTER then
         return INTERPRET
     end
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
@@ -385,7 +385,11 @@ export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if state == 0ULL then
         return INTERPRET
     end
+    -- Before the interpreter runs a finalizer from the slot the stitcher answered in.
     local resumed = answered(services, frame, pc)
+    if busy(ctx) then
+        return INTERPRET
+    end
     local held = native.load64(native.pointer(state), 0)
     if usable(held) then
         return codeAt(frame, native.pointer(header), held)
