@@ -5,6 +5,7 @@ NUPP_CORE_JIT=1. An address is the word it is.
 ]]
 module nupp.core.stitch.pages
 
+const codebytes = require("nupp.core.stitch.codebytes")
 const program = require("nupp.core.stitch.program")
 
 cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
@@ -15,8 +16,6 @@ const PROTECT = 1
 const FREE = 3
 const LOAD = 7
 const STORE64 = 9
-const CALL = 10
-const ADD = 12
 
 const WORD_BYTES: integer = program.WORD_BYTES
 
@@ -84,16 +83,8 @@ end
 --- code, in whole words.
 --- @raises string when the bridge refuses
 export function add(staged: string): nil
-    local pages = map(#staged)
-    local ok, problem = pcall(function(): nil
-        store(pages, staged)
-        if nupp_core_code(ADD, pages, #staged) ~= 1 then
-            error("the bridge added no code", 0)
-        end
-    end)
-    free(pages, #staged)
-    if not ok then
-        error(problem, 0)
+    if not codebytes.add(staged) then
+        error("the bridge added no code", 0)
     end
 end
 
@@ -103,10 +94,7 @@ end
 export function resolve(name: string): integer
     local found = addresses[name]
     if found == nil then
-        local at = map(#name)
-        store(at, name)
-        found = nupp_core_code(CALL, at, #name) as integer
-        free(at, #name)
+        found = codebytes.address(name)
         if found == 0 then
             error("the runtime has no " .. name, 0)
         end

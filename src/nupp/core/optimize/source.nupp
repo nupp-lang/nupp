@@ -5,6 +5,7 @@ A function's bytecode as nupp.core.optimize.construct takes it, from the 16-byte
 instructions the runtime has: what each instruction is and its operands.
 ]]
 
+const guesses = require("nupp.core.optimize.guesses")
 const program = require("nupp.core.stitch.program")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 const {type Flow, type Instruction} = require("nupp.core.optimize.construct")
@@ -85,18 +86,26 @@ export function read(count: integer, word: function(integer): integer): ({Instru
     return instructions, opcodes
 end
 
--- The opcode of a typed call, whose second word is the function it names.
-const CALL = "CALLT"
-
---- The functions the typed calls in `words`, two for each instruction, name, in the
---- order they are first called.
-export function calledBy(words: {integer}): {integer}
+--- The functions the calls in `words`, two for each instruction, run, in the order they
+--- are first called: those the typed calls name, and those `recorded`, the words of the
+--- function's profile, guesses the calls of values run.
+export function calledBy(words: {integer}, recorded: {integer}): {integer}
     local found: {integer} = {}
     local seen: {[integer]: boolean} = {}
+    local sites = guesses.sitesOf(function(index: integer): integer?
+        return recorded[index + 1]
+    end)
     for at = 1, #words, program.INSTRUCTION_BYTES // WORD do
         local known = byId[words[at] & OPCODE]
-        local target = words[at + 1]
-        if known ~= nil and known.name == CALL and not seen[target] then
+        local name = known ~= nil and known.name or ""
+        local target: integer? = nil
+        if name == "CALLT" then
+            target = words[at + 1]
+        elseif name == "CALLF" or name == "CALLI" then
+            local guess = guesses.guessAt(sites[at // (program.INSTRUCTION_BYTES // WORD) + 1])
+            target = guess ~= nil and guess - 1 or nil
+        end
+        if target ~= nil and not seen[target] then
             seen[target] = true
             found[#found + 1] = target
         end

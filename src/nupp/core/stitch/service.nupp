@@ -43,8 +43,9 @@ const REGION_BYTES: integer = 1048576
 const REGION_HEADER_BYTES: integer = 16
 
 -- The calls after which a function is stitched, unless `start` is given another
--- number. Most of a program's functions run less often than this.
-const CALLS: integer = 8
+-- number. Stitching one takes milliseconds, since the stitcher is interpreted, so it
+-- pays only for a function that runs thousands of times.
+const CALLS: integer = 4096
 
 -- What `calls.request` answers for each of these.
 const CODE: integer = 0

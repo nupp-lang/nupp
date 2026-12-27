@@ -11,6 +11,7 @@ module nupp.core.native.release
 const called = require("nupp.core.optimize.called")
 const compile = require("nupp.core.native.compile")
 const optimize = require("nupp.core.optimize.compile")
+const guesses = require("nupp.core.optimize.guesses")
 const opcodes = require("nupp.core.bytecode.opcodes")
 const profiles = require("nupp.core.native.profiles")
 const program = require("nupp.core.stitch.program")
@@ -18,7 +19,7 @@ const publish = require("nupp.core.optimize.publish")
 const section = require("nupp.core.native.section")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 const {type Compiled} = require("nupp.core.native.compile")
-const {type Guesses, type Name, type Profile} = require("nupp.core.native.profiles")
+const {type Name, type Profile} = require("nupp.core.native.profiles")
 const {type Piece} = require("nupp.core.native.section")
 const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
@@ -29,7 +30,16 @@ export type Function = {
     --- How many value slots its frame has.
     valueCount: integer,
     digest: string?,
-    symbol: string?
+    symbol: string?,
+
+    --- How many arguments it takes, and whether it packs more; without a number, no
+    --- call of a value has it built in.
+    nparams: integer?,
+    variadic: boolean?,
+
+    --- How many integer and float slots its frame has.
+    integerCount: integer?,
+    floatCount: integer?
 }
 
 --- What a build compiled, for whoever asked for it.
@@ -102,29 +112,47 @@ end
 
 local contentDigest = fingerprint.contentDigest(true)
 
--- What `recording` expects each of `functions` to call, by instruction.
-local function guessesOf(functions: {Function}, recording: {Profile}?): Guesses
+-- The words of the profile each of `functions` is compiled with, by id from 1: what
+-- `recording` expects it to call. One that it says nothing of has none here.
+local function recordedOf(functions: {Function}, recording: {Profile}?): {[integer]: {integer}}
+    local out: {[integer]: {integer}} = {}
     if recording == nil then
-        return {}
+        return out
     end
     local names: {Name} = {}
     for id, fn in ipairs(functions) do
         names[id] = {digest = profiles.digest(fn.code), symbol = fn.symbol or ""}
     end
+    for id, expected in pairs(profiles.guessed(recording, names)) do
+        out[id] = guesses.profileOf(expected)
+    end
 
-    return profiles.guessed(recording, names)
+    return out
 end
 
--- The functions a build may build into others, by id from zero, each read once.
-local function describing(functions: {Function}): function(integer): Called?
+-- The functions a build may build into others, by id from zero, each read once, with
+-- `saw` as the profile of each by id from 1.
+local function describing(functions: {Function}, saw: {[integer]: {integer}}): function(integer): Called?
     local known: {[integer]: Called} = {}
 
     return function(target: integer): Called?
         local held = known[target]
         local fn = functions[target + 1]
-        if held == nil and fn ~= nil and typed(fn.code) and #fn.code <= called.LARGEST * INSTRUCTION_BYTES then
-            held = compile.calledOf(target, compile.wordsOf(fn.code), fn.valueCount)
-            known[target] = held
+        if held == nil and fn ~= nil and #fn.code <= called.LARGEST * INSTRUCTION_BYTES then
+            local takes = fn.variadic ~= true and fn.nparams or nil
+            local entered = typed(fn.code)
+            if entered or takes ~= nil then
+                held = compile.calledOf({
+                    id = target,
+                    words = compile.wordsOf(fn.code),
+                    values = fn.valueCount,
+                    typed = entered,
+                    spare = entered and 0 or (fn.integerCount or 0) + (fn.floatCount or 0),
+                    accepts = takes or publish.VARIADIC,
+                    recorded = saw[target + 1] or {}
+                })
+                known[target] = held as Called
+            end
         end
 
         return held
@@ -132,30 +160,19 @@ local function describing(functions: {Function}): function(integer): Called?
 end
 
 -- What function `code` is kept by when `inside` may be built into it and it is compiled
--- to expect `expected`.
-local function keyOf(
-    code: string,
-    functions: {Function},
-    inside: {[integer]: Called},
-    expected: {[integer]: integer}?
-): string
-    local sites: {integer} = {}
-    for position in pairs(expected or {}) do
-        sites[#sites + 1] = position
-    end
-    table.sort(sites)
-    local parts: {string} = {code}
-    for index, position in ipairs(sites) do
-        parts[index + 1] = ("%d %d"):format(position, (expected as {[integer]: integer})[position] as integer)
-    end
-
+-- with the profile `saw`.
+local function keyOf(code: string, functions: {Function}, inside: {[integer]: Called}, saw: {integer}): string
+    local parts: {string} = {code, table.concat(saw, " ")}
     local targets: {integer} = {}
     for target in pairs(inside) do
         targets[#targets + 1] = target
     end
     table.sort(targets)
     for _, target in ipairs(targets) do
-        parts[#parts + 1] = ("%d"):format(target)
+        local found = inside[target] as Called
+        parts[
+            #parts + 1
+        ] = ("%d %d %d %s"):format(target, found.accepts, found.bytes, table.concat(found.recorded, " "))
         parts[#parts + 1] = (functions[target + 1] as Function).code
     end
 
@@ -174,17 +191,18 @@ export function build(functions: {Function}, options: Options): (Piece?, Report,
     end
     local known: Kept = options.kept or {}
     local refusals = optimize.none()
-    local describe = describing(functions)
-    local expected = guessesOf(functions, options.profile)
+    local saw = recordedOf(functions, options.profile)
+    local describe = describing(functions, saw)
     local compiled: {[integer]: Compiled} = {}
     for id, fn in ipairs(functions) do
         if typed(fn.code) and (options.chosen == nil or options.chosen(id, fn)) then
             local words = compile.wordsOf(fn.code)
-            local inside = called.gather(words, describe)
-            local key = keyOf(fn.code, functions, inside, expected[id])
+            local own = saw[id] or {}
+            local inside = called.gather(words, own, describe)
+            local key = keyOf(fn.code, functions, inside, own)
             local found = keeping[key] or known[key]
             if found == nil then
-                found = compile.run(refusals, kit as Kit, id, named(id, fn), words, inside, expected[id])
+                found = compile.run(refusals, kit as Kit, id, named(id, fn), words, inside, own)
                     or refusals.functions[id]
                 report.made += 1
             end

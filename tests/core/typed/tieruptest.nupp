@@ -193,11 +193,13 @@ return table.concat(out, " ")
     )
 end
 
+-- A function of any number of arguments is not built into its callers, whose guess at
+-- it is then a guard.
 const CALLING = [[
-local function once(n: integer): integer
+local function once(n: integer, ...: any): integer
     return n + 1
 end
-local function twice(n: integer): integer
+local function twice(n: integer, ...: any): integer
     return n * 2
 end
 local function apply(f: function(integer): integer, n: integer): integer
@@ -556,6 +558,64 @@ return total .. tostring(pcall(work, never, 3)) .. tostring((pcall(work, never, 
 end
 
 -- The function it is built into goes on without being compiled again.
+function M.aGuessedCallIsBuiltIn(): nil
+    sameInlined(
+        [[
+local bias: integer = 2
+local function first(n: integer): integer
+    return n * bias
+end
+local function second(n: integer): integer
+    if n % 9 == 0 then
+        bias = bias + #(n .. "")
+    end
+    return n - bias
+end
+local function pair(n: integer): (integer, float64)
+    return n + 1, n / 2
+end
+local function apply(f: function(integer): integer, n: integer): integer
+    return f(n) + 1
+end
+local function both(f: function(integer): (integer, float64), n: integer): float64
+    local a, b = f(n)
+    return a + b
+end
+local function loose(f: any, n: any): any
+    return f(n, n), f()
+end
+local function twice(a: any, b: any): any
+    if b == nil then
+        return a == nil
+    end
+    return a + b
+end
+local function never(n: integer): integer
+    error("at " .. n)
+end
+
+local total: integer, other: float64 = 0, 0.0
+local out: {string} = {}
+for i = 1, 3000 do
+    total = total + apply(first, i) + apply(first, i % 5)
+    other = other + both(pair, i)
+    local sum, none = loose(twice, i)
+    if i % 100 == 0 then
+        out[#out + 1] = tostring(sum) .. tostring(none)
+    end
+end
+for i = 1, 3000 do
+    total = total + apply(second, i)
+end
+out[#out + 1] = tostring(pcall(apply, never, 7))
+out[#out + 1] = tostring(pcall(loose, twice, "x"))
+out[#out + 1] = tostring(pcall(loose, nil, 1))
+return total .. " " .. ("%a"):format(other) .. table.concat(out, " ")
+]],
+        3
+    )
+end
+
 function M.aReloadReplacesWhatWasInlined(): nil
     local source = [[
 local function step(n: integer): integer

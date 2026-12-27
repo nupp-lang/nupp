@@ -936,15 +936,12 @@ static uint64_t addcode (const unsigned char *source, uint64_t bytes) {
 
   size_t count = (size_t)bytes - sizeof(target);
 
+  memcpy(&target, source, sizeof(target));
   lockcodepages();
 
-  if (keptspan((uintptr_t)source, (size_t)bytes, 0)) {
-    memcpy(&target, source, sizeof(target));
-
-    if (keptspan((uintptr_t)target, count, 1)) {
-      added = copycode((unsigned char *)(uintptr_t)target,
-                       source + sizeof(target), count, page);
-    }
+  if (keptspan((uintptr_t)target, count, 1)) {
+    added = copycode((unsigned char *)(uintptr_t)target,
+                     source + sizeof(target), count, page);
   }
 
   unlockcodepages();
@@ -1109,8 +1106,8 @@ static int aheadoftime (uint64_t operation) {
  * runs none.
  *
  * CODE_ADD puts more code in pages already sealed, so that many functions
- * share them. `code` is in pages that are not: the first word there is where
- * to copy the rest of the `bytes` to, which must lie wholly in one mapping
+ * share them. The first word at `code`, which can be any memory, is where to
+ * copy the rest of the `bytes` to, which must lie wholly in one mapping
  * CODE_PROTECT sealed. The pages it lands in are writable and not executable
  * until this answers 1, so only the thread that runs their code may add to
  * them.

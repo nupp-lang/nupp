@@ -98,24 +98,42 @@ export function wordsOf(code: string): {integer}
     return words
 end
 
---- Function `id`, from zero, whose bytecode is `words`, for one that calls it, with
---- `values` value slots. It has a typed entry.
-export function calledOf(id: integer, words: {integer}, values: integer): Called
-    local enter, classes = words[1] as integer, words[2] as integer
+--- A function another may have built into it: its id from zero, the words of its
+--- bytecode, and how many value slots its frame has. `spare` is how many other slots
+--- one without a typed entry has. `accepts` and `recorded` are as in publish's
+--- `Called`.
+export type Callee = {
+    id: integer,
+    words: {integer},
+    values: integer,
+    typed: boolean,
+    spare: integer,
+    accepts: integer,
+    recorded: {integer}
+}
+
+--- `callee` for one that calls it.
+export function calledOf(callee: Callee): Called
+    local enter, classes = 0, 0
+    if callee.typed then
+        enter, classes = callee.words[1] as integer, callee.words[2] as integer
+    end
 
     local function slots(byte: integer): integer
         return enter >> byte * BYTE_BITS & 0xff
     end
 
     return {
-        body = id,
+        body = callee.id,
         code = NOWHERE,
-        words = words,
+        words = callee.words,
         parameters = classes & CLASSES,
         results = classes >> CLASS_BITS & CLASSES,
         bytes = FRAME_BYTES + (
-            values + slots(INTEGER_SLOTS) + slots(FLOAT_SLOTS)
-        ) * WORD_BYTES + slots(VECTOR_SLOTS) * VECTOR_BYTES
+            callee.values + callee.spare + slots(INTEGER_SLOTS) + slots(FLOAT_SLOTS)
+        ) * WORD_BYTES + slots(VECTOR_SLOTS) * VECTOR_BYTES,
+        accepts = callee.accepts,
+        recorded = callee.recorded
     }
 end
 
@@ -162,9 +180,8 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
 end
 
 --- The code of function `id`, called `name`, whose bytecode is `words`: nil where
---- `refusals` then says why there is none. `called` has what its typed calls run, to
---- build into it, and `expected` the function, by its id from 1, that a profile expects
---- each of its instructions to call.
+--- `refusals` then says why there is none. `called` has what its calls run, to build
+--- into it, and `recorded` the words of the profile it guesses from, or none.
 export function run(
     refusals: Refusals,
     kit: Kit,
@@ -172,7 +189,7 @@ export function run(
     name: string,
     words: {integer},
     called: {[integer]: Called},
-    expected: {[integer]: integer}?
+    recorded: {integer}
 ): Compiled?
     local ok, instructions, opcodes = pcall(source.read, #words // WORDS, function(index: integer): integer
         return words[index + 1]
@@ -184,25 +201,40 @@ export function run(
 
     local guarded = false
 
-    return compile.run(refusals, {
-        id = id,
-        name = name,
-        instructions = instructions,
-        builders = kit.builders,
-        flowOf = source.flowOf,
-        assumed = expected ~= nil and function(position: integer): integer?
-            local guess = expected[position]
-            guarded = guarded or guess ~= nil
+    -- What `guess` says, noting that the code guesses.
+    local function noting(guess: function(integer): integer?): function(integer): integer?
+        return function(position: integer): integer?
+            local expected = guess(position)
+            guarded = guarded or expected ~= nil
 
-            return guess
-        end or nil,
-        callee = function(target: integer): Inlined?
-            local found = called[target]
-
-            return found ~= nil and publish.inlinedOf(found) or nil
-        end,
-        emit = function(built: Result, _: any): any
-            return emit(kit, opcodes, built, guarded)
+            return expected
         end
-    }) as Compiled?
+    end
+
+    local made: Compiled? = nil
+    publish.fitting(refusals, id, next(called) ~= nil, function(into: Refusals, inlines: boolean): nil
+        guarded = false
+        made = compile.run(into, {
+            id = id,
+            name = name,
+            instructions = instructions,
+            builders = kit.builders,
+            flowOf = source.flowOf,
+            assumed = noting(publish.guessedIn(recorded)),
+            callee = inlines and function(target: integer): Inlined?
+                local found = called[target]
+                local inlined = found ~= nil and publish.inlinedOf(found) or nil
+                if inlined ~= nil and inlined.assumed ~= nil then
+                    inlined.assumed = noting(inlined.assumed as function(integer): integer?)
+                end
+
+                return inlined
+            end or nil,
+            emit = function(built: Result, _: any): any
+                return emit(kit, opcodes, built, guarded)
+            end
+        }) as Compiled?
+    end)
+
+    return made
 end

@@ -787,6 +787,7 @@ export function runtimeUnits(root: string, audited: boolean, aot: boolean?): (an
     end
     roots[#roots + 1] = {"nupp.runtime.core.guestuncaught", "recover"}
     roots[#roots + 1] = {"nupp.runtime.core.guestops", "allocationSite"}
+    roots[#roots + 1] = {"nupp.runtime.core.guestops", "inlines"}
     if aot then
         roots[#roots + 1] = {"nupp.runtime.core.guesthash", "matchesDigest"}
     end

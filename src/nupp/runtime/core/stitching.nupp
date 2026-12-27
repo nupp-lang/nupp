@@ -10,7 +10,7 @@ jumps that close loops.
 The interpreter's own handlers stay as they are, so a program without the
 stitcher, or without NUPP_CORE_JIT=1, runs nothing of this.
 
-A function is hot after a few calls or some more back edges, counted together,
+A function is hot after thousands of calls or some more back edges, counted together,
 and the call or the back edge that makes it hot has it stitched. Its first
 instruction calls the stitcher as a loop's back edge calls a finalizer
 (guestfinalizers): from the last slot of its frame's window, whose value is
@@ -90,7 +90,8 @@ const STARTED: uint64 = 1ULL
 const FAILED: uint64 = 2ULL
 
 -- What a function's state reaches when it is hot. A back edge adds one to it.
-const THRESHOLD: uint64 = 32ULL
+-- Stitching takes as long as interpreting the function some thousand times.
+const THRESHOLD: uint64 = 16384ULL
 
 -- FNV-1a's numbers for 64 bits (nupp.core.native.profilefile's `digest` has them too).
 const DIGEST_SEED: uint64 = 0xcbf29ce484222325ULL
@@ -931,7 +932,10 @@ local function carried(ctx: voidptr): uint64
 end
 
 -- Where `request` has the function it is asked of.
-const OF_FUNCTION: uint64 = 4ULL
+const OF_FUNCTION: uint64 = 6ULL
+
+-- The bit of a count of arguments that says a function takes any number more.
+const VARIADIC: uint64 = 0x100000000ULL
 
 -- What `request` answers of function `id`.
 local function requestOf(ctx: voidptr, id: uint64, which: uint64): uint64
@@ -958,6 +962,24 @@ local function requestOf(ctx: voidptr, id: uint64, which: uint64): uint64
             native.index(body * native.sizeOf<frames.WindowPlan>())
         )
         answer = native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))
+    elseif which == 16ULL then
+        local record = native.offset(
+            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
+            native.index(body * native.sizeOf<catalog.Function>())
+        )
+        local signature = native.offset(
+            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
+            native.index(
+                native.load64(
+                    record,
+                    native.fieldOffset<catalog.Function>("signature")
+                ) * native.sizeOf<catalog.Signature>()
+            )
+        )
+        answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("nparams"))
+        if native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL then
+            answer = answer | VARIADIC
+        end
     end
 
     return ints.make(guestvalues.guestheap(ctx), answer)
@@ -967,15 +989,16 @@ end
 -- the address of its first instruction, 1 for how many it has, 2 and 3 for
 -- its frame's value and integer slots, and 5 for a closure of it. 4 is the
 -- address of the instruction the call is from, and 6 that of the newest pages
--- of stitched code, or 0. For a function that turned hot, 7 is the loop header it is
--- wanted from, or 0, 8 where its profile is, or 0, 9 its id and 14 the
--- address of its line table, or 0. Nil when none is running. 13 is asked at any time:
--- how many functions the image's own code runs.
+-- of stitched code, or 0. For a function that turned hot, 15 is the loop header it is
+-- wanted from, or 0, 8 where its profile is, or 0, 9 its id and 14 the address of its
+-- line table, or 0. Nil when none is running. 13 is asked at any time: how many
+-- functions the image's own code runs.
 --
 -- `which` may name a function that one calls: its id plus one, above the low bits
 -- OF_FUNCTION. It is asked of the body that function has now: 0, 1 and 8 as above, 9
--- the body's own id, 10 and 11 the classes of its parameters and results, and 12 the
--- bytes of its frame. Nil when there is no such function.
+-- the body's own id, 10 and 11 the classes of its parameters and results, 12 the
+-- bytes of its frame, and 16 how many arguments it takes, with VARIADIC when it packs
+-- the rest. Nil when there is no such function.
 local function request(ctx: voidptr, which: uint64): uint64
     if which == 13ULL then
         return ints.make(guestvalues.guestheap(ctx), carried(ctx))
@@ -1012,7 +1035,7 @@ local function request(ctx: voidptr, which: uint64): uint64
         answer = native.address(pc)
     elseif which == 6ULL then
         answer = field(services, native.fieldOffset<guestscope.Services>("stitchregion"))
-    elseif which == 7ULL then
+    elseif which == 15ULL then
         answer = field(services, native.fieldOffset<guestscope.Services>("hotloop"))
     elseif which == 8ULL then
         answer = profiles.addressOf(ctx, field(services, native.fieldOffset<guestscope.Services>("stitchtarget")))

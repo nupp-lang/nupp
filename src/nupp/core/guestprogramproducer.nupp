@@ -141,6 +141,29 @@ local type Keeping = {
     target: coretarget.Snapshot
 }
 
+-- The functions of the program `source`, for a release, by id from 1.
+local function releaseFunctions(source: any): {release.Function}
+    local semantic: any = source.executable.semantic
+    local functions: {release.Function} = {}
+    for id, body in ipairs(source.executable.functions) do
+        local signature: any = semantic.signatures[semantic.catalog[id].signature + 1]
+        functions[
+            id
+        ] = {
+            code = body.code,
+            valueCount = body.valueCount,
+            digest = body.digest,
+            symbol = body.symbol,
+            nparams = #signature.params,
+            variadic = signature.variadic == true,
+            integerCount = body.integerCount,
+            floatCount = body.floatCount
+        }
+    end
+
+    return functions
+end
+
 -- The native code section of the program `source` when a release is asked for, or nil.
 local function releaseCode(source: any, keeping: Keeping?): string?
     if not release.requested() then
@@ -148,7 +171,7 @@ local function releaseCode(source: any, keeping: Keeping?): string?
     end
     local name = keeping ~= nil and "release code " .. fs.absolute(keeping.path) or ""
     local kept = keeping ~= nil and piecestore.recall(keeping.root, name, keeping.target) or nil
-    local piece, report, found = release.build(source.executable.functions, {
+    local piece, report, found = release.build(releaseFunctions(source), {
         machine = system.architecture,
         runtime = source.code or 0,
         kept = kept,

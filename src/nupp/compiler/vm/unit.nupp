@@ -354,10 +354,10 @@ export function mismatch(value: any, expected: any, where: string, seen: Seen?):
         end
     else
         if tag == "nominal" and t.declKind == "record" then
-            local shape = shapeOf(value)
-            if shape ~= nil and shape.key ~= nil and t.declarationKey ~= nil and shape.key ~= t.declarationKey then
+            local shape, key = shapeOf(value), T.snapshotKey(t)
+            if shape ~= nil and shape.key ~= nil and key ~= nil and shape.key ~= key then
                 return wrong()
-            elseif shape ~= nil and shape.key ~= nil and shape.key == t.declarationKey and #(t.typeArgs or {}) == 0 then
+            elseif shape ~= nil and shape.key ~= nil and shape.key == key and #(t.typeArgs or {}) == 0 then
                 return nil
             end
         end

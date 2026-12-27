@@ -174,6 +174,8 @@ ABSENT(uint64_t, frames_publish,
 ABSENT(uint64_t, frames_returnTyped,
        (void *at, void *from, uint64_t value, uint64_t integer, uint64_t number,
         uint64_t vector))
+ABSENT(uint64_t, frames_returnValues,
+       (void *at, void *from, void *source, uint64_t count))
 ABSENT(uint64_t, guestarith_equal, (uint64_t left, uint64_t right))
 ABSENT(uint64_t, guestforeign_call,
        (void *ctx, uint64_t descriptor, uint64_t pack, void *scope))

@@ -40,6 +40,9 @@ const ALIGNMENT = 16
 -- The most room the code may take on the stack.
 const FRAME_LIMIT = 32000
 
+--- How the problem ends when code takes more.
+export const STACK_REFUSED = "bytes of the stack"
+
 -- A platform may grow the stack by one page at a time, so each is written to before
 -- the next is taken.
 const PAGE = 4096
@@ -210,7 +213,7 @@ export function of(
     windows: Windows
 ): Entries
     if frameBytes > FRAME_LIMIT - 2 * ALIGNMENT then
-        error(("tier 2: the code takes %d bytes of the stack"):format(frameBytes), 0)
+        error(("tier 2: the code takes %d %s"):format(frameBytes, STACK_REFUSED), 0)
     end
 
     return (machine == ARM64 and arm64Entries or x64Entries)(address, entries, frameBytes, windows)

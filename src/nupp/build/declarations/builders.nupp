@@ -403,10 +403,13 @@ static = function(unit: Unit, node: any): string
         local name, field = memberOf(unit, node.obj)
         local arguments = bindingtimes.arguments(node)
         if name == INTRINSICS and field == "offset" then
-            return static(unit, arguments[1]) .. " + " .. static(unit, arguments[2])
+            return ("(%s + %s)"):format(static(unit, arguments[1]), static(unit, arguments[2]))
         elseif name == INTRINSICS then
-            -- `word` and `index` change what an integer's bits mean, not them.
-            return static(unit, arguments[1])
+            -- `word` and `index` change what an integer's bits mean, not them. What was
+            -- an argument may now be an operand.
+            local inner = static(unit, arguments[1])
+
+            return arguments[1].kind == "binop" and "(" .. inner .. ")" or inner
         elseif name == PROGRAM then
             -- A static float is its bits.
             return (

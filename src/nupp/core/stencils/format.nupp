@@ -66,10 +66,14 @@ local function hex(out: {string}, word: string, bytes: string): nil
     end
 end
 
+-- The byte each two digits are.
+const BYTES: {[string]: string} = {}
+for byte = 0, 255 do
+    BYTES[("%02x"):format(byte)] = string.char(byte)
+end
+
 local function unhex(digits: string): string
-    return (digits:gsub("%x%x", function(pair: string): string
-        return string.char(tonumber(pair, 16) as integer)
-    end))
+    return (digits:gsub("%x%x", BYTES))
 end
 
 local function appendPiece(out: {string}, piece: Piece): nil

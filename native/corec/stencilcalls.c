@@ -53,6 +53,9 @@
         CALL(uint64_t, frames_returnTyped, "nupp.runtime.core.frames.returnTyped", \
              (void *state, void *callee, uint64_t value, uint64_t integer, uint64_t number, uint64_t vector), \
              (state, callee, value, integer, number, vector)) \
+        CALL(uint64_t, frames_returnValues, "nupp.runtime.core.frames.returnValues", \
+             (void *state, void *callee, void *source, uint64_t count), \
+             (state, callee, source, count)) \
         CALL(void, guesterrors_fault, "nupp.runtime.core.guesterrors.fault", \
              (void *ctx, uint64_t kind, uint64_t culprit, uint64_t other), \
              (ctx, kind, culprit, other)) \

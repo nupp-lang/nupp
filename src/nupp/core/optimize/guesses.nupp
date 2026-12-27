@@ -18,7 +18,8 @@ const STEADY = 2
 
 -- The words of a profile's start, and of each of its loops and sites
 -- (nupp.runtime.core.profiles).
-const HEAD_WORDS = 3
+export const HEAD_WORDS = 3
+
 const LOOP_WORDS = 2
 const SITE_WORDS = 5
 
@@ -40,6 +41,11 @@ export type Site = {
     failures: integer,
     counted: integer
 }
+
+--- How many words the profile that starts with `head`, its first `HEAD_WORDS`, has.
+export function wordsIn(head: {integer}): integer
+    return HEAD_WORDS + head[2] * LOOP_WORDS + head[3] * SITE_WORDS
+end
 
 --- The sites of a function by instruction, the first of which is 1, from `word`,
 --- which answers word `index` of the function's profile, or nil past its end.
@@ -63,6 +69,30 @@ export function sitesOf(word: function(integer): integer?): {[integer]: Site}
     end
 
     return sites
+end
+
+--- The words of a profile that says to guess, at each instruction from 1 that
+--- `expected` has, what it has there: none when it has nothing.
+export function profileOf(expected: {[integer]: integer}): {integer}
+    local positions: {integer} = {}
+    for position in pairs(expected) do
+        positions[#positions + 1] = position
+    end
+    if #positions == 0 then
+        return {}
+    end
+    table.sort(positions)
+    -- It has no loops, and each site was seen once.
+    local words: {integer} = {0, 0, #positions}
+    for _, position in ipairs(positions) do
+        words[#words + 1] = position - 1
+        words[#words + 1] = expected[position] as integer
+        words[#words + 1] = 1
+        words[#words + 1] = 0
+        words[#words + 1] = 0
+    end
+
+    return words
 end
 
 --- What to guess at `site`, or nil for nothing.

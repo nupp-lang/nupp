@@ -352,10 +352,10 @@ export function heapTarget(callee: uint64): uint64
     return (first & values.PAYLOAD) + 1ULL
 end
 
---- Whether compiled code goes on into its own copy of function `body` for a typed call
---- of `callee`, which names function `target`: 1 when that is what the call runs now,
---- there is nothing a call would stop for, and `count` more frames of `bytes` in all
---- have room, since the copy makes them only where something needs one. It then
+--- Whether compiled code goes on into its own copy of function `body` for a call of
+--- `callee`, which is taken for function `target`: 1 when that is what the call runs
+--- now, there is nothing a call would stop for, and `count` more frames of `bytes` in
+--- all have room, since the copy makes them only where something needs one. It then
 --- charges for the call. Otherwise answers 0 with nothing done.
 export function inlines(
     ctx: voidptr,
@@ -381,6 +381,7 @@ export function inlines(
     if called == 0ULL
         or called ~= target + 1ULL and reload.identity(c, called - 1ULL) ~= reload.identity(c, target)
         or reload.body(c, target) ~= body
+        or threads.wrapped(callee) ~= 0ULL
         or not frames.fits(native.loadPointer(ctx, context.STATE), count, bytes)
     then
         return 0ULL
