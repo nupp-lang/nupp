@@ -106,4 +106,4 @@ function M.describe(inputs: any, entry: any, options: any): ...any
     return program.describe(M.inputs(inputs, entry), entry, options)
 end
 
-return M
+return M as {[string]: any}

@@ -578,8 +578,6 @@ frees all of that at once, which suits a game's level or a server's request.
 Reading `root` borrows the region, and so does everything read through it:
 
 ```nupp:refused
-local region = require("region")
-
 local record Enemy
     id: integer
 end
