@@ -86,9 +86,10 @@ end
 local function counted(n: int64, ...: any): int64
     return n + 1
 end
--- No one calls it, so nothing but its own signature row says how it is called.
-local function spare(x: float64, ...: any): float64
-    return x + 1.0
+-- No one calls it, and its two numbers give it a signature row of its own: a row
+-- says how many numbers a function takes, not which kind.
+local function spare(x: float64, y: float64, ...: any): float64
+    return x + y
 end
 local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local total = add(n, 2)
