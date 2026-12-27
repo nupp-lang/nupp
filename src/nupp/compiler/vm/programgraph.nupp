@@ -2726,6 +2726,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 cleanupToken(owner.body, taken.type, taken.token or cst.firstToken(node) or cst.firstToken(owner.body))
             end
         end
+        -- A field taken out of an exclusive parameter is cleared as it is moved.
+        if node == owner.body.body and owner.body.lentParameters then
+            p.cleanupOwners[owner.id] = true
+        end
         -- Nor is one an `@inline` call gave the block it became.
         for _, taken in ipairs(node.taken or {}) do
             cleanupToken(node.binding, taken.owner.type, cst.firstToken(node))

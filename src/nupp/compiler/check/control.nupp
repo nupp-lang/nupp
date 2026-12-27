@@ -303,10 +303,11 @@ export function install(c: state.Checker): state.StatHandlers
                     join.nilAtEnd[state] = join.nilAtEnd[state] or {}
                     join.nilAtEnd[state][arm] = true
                 end
-                if state and state.auditedFields and not seen[state] then
+                local watched = state and (state.auditedFields or state.lentFields) or nil
+                if watched and not seen[state] then
                     seen[state] = true
-                    for field in pairs(state.auditedFields.fields) do
-                        local narrowed = c.lookupNarrowed(state.auditedFields.root .. "." .. field)
+                    for field in pairs(watched.fields) do
+                        local narrowed = c.lookupNarrowed(watched.root .. "." .. field)
                         if narrowed and ownershipKind(narrowed) == nil then
                             local fields = join.fieldEmpty[state] or {}
                             join.fieldEmpty[state] = fields
@@ -404,7 +405,7 @@ export function install(c: state.Checker): state.StatHandlers
                     end
                 end
                 if held then
-                    if state.automaticOwner and not state.auditedFields then
+                    if (state.automaticOwner or state.lentFields) and not state.auditedFields then
                         state.conditionalMovedFields = state.conditionalMovedFields or {}
                         state.conditionalMovedFields[field] = true
                     elseif state.auditedFields then
@@ -666,7 +667,7 @@ export function install(c: state.Checker): state.StatHandlers
                     end
                 end
                 if held then
-                    if state.automaticOwner and not state.auditedFields then
+                    if (state.automaticOwner or state.lentFields) and not state.auditedFields then
                         state.conditionalMovedFields = state.conditionalMovedFields or {}
                         state.conditionalMovedFields[field] = true
                     elseif state.auditedFields then

@@ -1709,8 +1709,12 @@ export function install(c: state.Checker): Ops
                 aggregate = rawType(own.resourceBehind(aggregate))
             end
             local declared = aggregate and aggregate.tag == "nominal" and aggregate.byname[field] or nil
+            local lent = container and container.lentFields or nil
+            if lent and not (lent.fields[field] and (container.functionDepth or 0) == c.functionDepth) then
+                lent = nil
+            end
             if not container
-                or own.ownershipKind(container.t) ~= "affine"
+                or own.ownershipKind(container.t) ~= "affine" and not lent
                 or own.ownershipKind(declared) ~= "affine"
             then
                 c.diag("NUPP2602", expr, "only a declared affine field of a named owning record can move")
@@ -1763,7 +1767,18 @@ export function install(c: state.Checker): Ops
             container.movedFields[field] = true
             container.movedFieldTypes = container.movedFieldTypes or {}
             container.movedFieldTypes[field] = t
-            if container.automaticOwner then
+            if lent then
+                -- The record goes on without the field, which holds nil from here even
+                -- where the body raises before it refills it.
+                local taking = lent.body
+                if not lent.recorded then
+                    lent.recorded = true
+                    taking.lentParameters = taking.lentParameters or {}
+                    taking.lentParameters[#taking.lentParameters + 1] = lent.owner
+                end
+                expr.fieldTake = true
+                expr.automaticOwnerMove = {owner = lent.owner, field = field, clearField = true}
+            elseif container.automaticOwner then
                 expr.automaticOwnerMove = {owner = container.automaticOwner, field = field, clearField = wholeCleanup}
                 container.automaticOwner.movedFields = container.automaticOwner.movedFields or {}
                 container.automaticOwner.movedFields[field] = true

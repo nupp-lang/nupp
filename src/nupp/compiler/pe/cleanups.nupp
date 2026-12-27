@@ -646,6 +646,16 @@ local function present(ev: any, node: any, owner: any, given: integer): integer?
     return ev.ctx.emit(node, "Not", {absent}, "tagged")
 end
 
+-- Exclusive parameter `owner`, whose record `value` stays the caller's: the body moves
+-- its fields and never releases it, so it is found by its owner and not listed.
+local function borrow(ev: any, owner: any, value: integer): nil
+    local entry = {owner = owner, value = builder.temp(ev.b)}
+    if builder.reachable(ev.b) then
+        builder.write(ev.b, entry.value, value)
+    end
+    ev.cleanups.byOwner[owner] = entry
+end
+
 --- The parameters function body `body` takes, each held from its entry: the checker has
 --- the body discharge them, so a raise before that is what releases one, or a return
 --- past an operand that moves one and did not run. `params` are its parameters and
@@ -664,6 +674,16 @@ export function parameters(ev: any, body: any, params: {any}, value: function(in
                 local given = value(index)
                 local live = present(ev, body, owner, given)
                 register(ev, body, owner, owner.type, given, false, live)
+                break
+            end
+        end
+    end
+    for _, owner in ipairs(body.lentParameters or {}) do
+        for index, param in ipairs(params) do
+            if param.name ~= nil
+                and (param.name == owner.token or owner.token == nil and param.name.text == owner.name)
+            then
+                borrow(ev, owner, value(index))
                 break
             end
         end

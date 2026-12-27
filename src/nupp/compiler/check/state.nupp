@@ -229,6 +229,10 @@ export record Binding
     --- The fields a consuming function was audited for discharging, and whether it was.
     auditedFields: any
 
+    --- The optional owned fields an exclusive parameter lends, which its body may take
+    --- and refill: the parameter's name, the fields, and the owner a move names.
+    lentFields: any
+
     auditedConsumer: boolean?
 
     --- Flow capability facts, for the binding as a whole and per result.

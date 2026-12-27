@@ -223,6 +223,29 @@ local function moves(parents: {[any]: any}, value: any): string?
     return nil
 end
 
+const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
+
+-- Whether assignment `assign`, which reads `value`, gives it to a local declared before
+-- a loop around the assignment, where the loop's next pass can see it.
+local function outlivesPass(parents: {[any]: any}, assign: any, value: any): boolean
+    local target = (assign.targets or {})[positionIn(assign.exprs, value)]
+    local definition = target ~= nil and target.kind == "name" and target.token.definition or nil
+    local declared = definition ~= nil and definition.token or nil
+    if declared == nil or declared.offset == nil then
+        return false
+    end
+    local at = parents[assign]
+    while at ~= nil and not NESTED[at.kind] do
+        local first = LOOPS[at.kind] and cst.firstToken(at) or nil
+        if first and declared.offset < first.offset then
+            return true
+        end
+        at = parents[at]
+    end
+
+    return false
+end
+
 -- Nil when the use `value` keeps a value of `kind` in the body, or why it does
 -- not. `parents` holds the node around each node. A return is allowed when
 -- `returning` is set.
@@ -253,6 +276,8 @@ local function kept(queries: Queries, parents: {[any]: any}, value: any, kind: s
         return "it is returned"
     elseif use == "assignStmt" and positionIn(parent.targets, value) > 0 or use == "compoundAssign" then
         return "it is assigned again"
+    elseif use == "assignStmt" and outlivesPass(parents, parent, value) then
+        return "the loop's next pass can see it"
     end
 
     return "it is used as a value"

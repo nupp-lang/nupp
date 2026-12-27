@@ -233,4 +233,33 @@ return make
     test.eq(found.Node.refused[2].reason, "it is not bound by a local")
 end
 
+function M.aRecordTheNextPassSeesIsCollected(): nil
+    local found = proofs(
+        [[
+local record Kept
+    value: integer
+end
+local record Brief
+    value: integer
+end
+
+local function run(count: integer): integer
+    local last: Kept? = nil
+    local total = 0
+    for i = 1, count do
+        local kept = Kept(value = i)
+        local brief = Brief(value = i)
+        total = total + brief.value
+        last = kept
+    end
+    return last ~= nil and last.value + total or total
+end
+
+return run
+]]
+    )
+    took(found.Kept, "gc", "no class above admits it", {frame = "the loop's next pass can see it"})
+    took(found.Brief, "frame", "it stays in its body", {})
+end
+
 return M

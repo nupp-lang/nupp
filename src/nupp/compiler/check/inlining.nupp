@@ -175,6 +175,9 @@ export function install(c: state.Checker): Ops
             if declaration.body.takenParameters ~= nil then
                 refuse(declaration.name, "the cleanup of a parameter it takes")
             end
+            if declaration.body.lentParameters ~= nil then
+                refuse(declaration.name, "a field it takes out of an exclusive parameter")
+            end
             digests[declaration] = hash.digest(table.concat(parts, "\0"))
 
             return digests[declaration] or ""

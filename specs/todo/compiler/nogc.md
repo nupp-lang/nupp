@@ -280,9 +280,7 @@ storage.
 ### Allocation in a loop
 
 A frame object built in a loop stays until the function returns, so a long loop
-would fill 64 MiB and panic where the collected heap would have been fine.
-Placement has no rule for it yet, and
-[`interp-lower-placement`](core-interpreter.md#tasks) adds this one:
+would fill 64 MiB and panic where the collected heap would have been fine. So:
 
 - An allocation that doesn't outlive its iteration goes in a region that the
   lowering opens and closes around each iteration.

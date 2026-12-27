@@ -1473,7 +1473,15 @@ export function install(c: state.Checker): state.StatHandlers
                         and ownershipKind(tt) == "affine"
                         and container
                     then
-                        if not (container.movedFields and container.movedFields[field]) then
+                        local lent = container.lentFields
+                        local narrowed = lent and lent.fields[field] and c.lookupNarrowed(lent.root .. "." .. field)
+                            or nil
+                        if narrowed == T.nil_ then
+                            -- A test showed the field empty, and nobody else can fill
+                            -- it.
+                            moveExpression(written, et, "affine field initialization", "affine")
+                            partialReinit = true
+                        elseif not (container.movedFields and container.movedFields[field]) then
                             c.diag("NUPP2602", target, ("assignment overwrites live affine field %q"):format(field))
                         elseif container.conditionalMovedFields and container.conditionalMovedFields[field] then
                             c.diag(
