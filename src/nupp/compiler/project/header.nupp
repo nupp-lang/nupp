@@ -53,6 +53,10 @@ export type Header = {
     path: string,
     moduleName: string?,
     declaredModuleName: string?,
+
+    --- Whether the file exports, which is what lets a path name the module where
+    --- nothing imports it. A file that only returns a value is reached by requiring it.
+    exports: boolean?,
     moduleToken: any?,
     internal: boolean?,
 
@@ -246,6 +250,7 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
     local declaredModuleName, moduleNode = cst.declaredModule(parsed.root, moduleName)
     produced.internal = parsed.root.documentationInternal == true
     produced.declaredModuleName = declaredModuleName
+    produced.exports = declaredModuleName ~= nil and cst.exports(parsed.root)
     local opening = moduleNode and moduleNode.keyword or declaredModuleName and cst.firstToken(parsed.root) or nil
     produced.moduleToken = opening and declarationToken(opening)
     local moduleLocal = declaredModuleName and (cst.exportedLocal(parsed.root) or "__nuppExports")

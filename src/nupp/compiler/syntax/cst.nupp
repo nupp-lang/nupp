@@ -3268,7 +3268,7 @@ export function returnedLocal(root: Chunk): string?
 end
 
 --- Whether any top-level statement of a file is an `export`.
-local function exports(root: Chunk): boolean
+export function exports(root: Chunk): boolean
     for _, block in ipairs(root.blocks) do
         if block.kind == "block" then
             for _, stat in ipairs(block.stats) do
