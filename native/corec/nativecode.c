@@ -33,7 +33,7 @@
 #define MACHINE 2
 #endif
 
-enum { WORD_BYTES = 8 };
+#define WORD_BYTES ((uint64_t)8)
 
 /* The words of the header. */
 enum header {
@@ -65,7 +65,7 @@ static uint64_t wordat (const unsigned char *section, uint64_t offset) {
 }
 
 static uint64_t field (const unsigned char *section, enum header word) {
-  return wordat(section, (uint64_t)word * WORD_BYTES);
+  return wordat(section, word * WORD_BYTES);
 }
 
 /* Whether `count` things of `width` bytes lie at `offset` in `bytes`. */
