@@ -211,6 +211,28 @@ end
 export function written(value: integer): integer
     return value
 end
+
+export record Gap
+    x: integer
+
+    function inside(self)
+        return self.x
+    end
+
+    function settled(self): integer
+        return self.x
+    end
+end
+
+function Gap.outside(self, by): integer
+    return self.x
+end
+
+local record Private
+    function free(self)
+        return 1
+    end
+end
 ]]
     local inc = session({["src/shaped.nupp"] = source}, false)
     local found: {string} = {}
@@ -221,7 +243,7 @@ end
         end
     end
     table.sort(found)
-    testAssert.eq(table.concat(found, " "), "NUPP2106:10 NUPP2106:14 NUPP2106:18")
+    testAssert.eq(table.concat(found, " "), "NUPP2106:10 NUPP2106:14 NUPP2106:18 NUPP2106:33 NUPP2106:42")
 end
 
 -- Whether a function only reopens files is said of it and all it calls, so an edit to

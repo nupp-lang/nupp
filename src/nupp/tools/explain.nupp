@@ -448,8 +448,8 @@ local ENTRIES: {any} = {
         rule = "What a module returns is its interface, and an interface is "
         .. "written down rather than inferred. A function attached to the "
         .. "module table needs its parameter and result types, and so do an "
-        .. "exported constant that holds a function and a method of an exported "
-        .. "type. A signature mentioning `any` counts as unwritten.",
+        .. "exported constant that holds a function and the functions of an "
+        .. "exported type. A signature mentioning `any` counts as unwritten.",
         wrong = "local m = {}\n\nfunction m.double(n)\n    return n * 2\nend\n\n" .. "return m\n",
         right = "local m = {}\n\nfunction m.double(n: integer): integer\n" .. "    return n * 2\nend\n\nreturn m\n",
         related = {"NUPP2119"},

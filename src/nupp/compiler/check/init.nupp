@@ -431,6 +431,7 @@ local function reportUnwritten(c: state.Checker, body: any, what: string): nil
     end
     for index, parameter in ipairs(S.field(view, body, "params") or {}) do
         local name = S.field(view, parameter, "name")
+        -- A leading `self` is the type's own value, whatever the function belongs to.
         if name
             and not S.field(view, parameter, "type")
             and not parameter.vararg
@@ -441,27 +442,55 @@ local function reportUnwritten(c: state.Checker, body: any, what: string): nil
             })
         end
     end
-    if not S.field(view, body, "rets") and not S.field(view, body, "returnPack") then
+    if what ~= "a constructor" and not S.field(view, body, "rets") and not S.field(view, body, "returnPack") then
         c.diag("NUPP2106", body, what .. " must write its public result type", nil, {
             help = "write `: T` after the parameters, or `: nil` when it returns nothing"
         })
     end
 end
 
---- Holds the two other ways a module exports a function to the same rule: a constant
---- bound to one, and a method of an exported type declared outside it. A method the
---- type declares inside has its signature there.
+--- Holds a function that belongs to a type to the rule, unless the type's block lists
+--- its signature. What a constructor answers is the type.
+local function reportUnwrittenMember(c: state.Checker, declaration: any, member: any): nil
+    local kind = S.kind(c.view, member)
+    if kind == "constructorDecl" then
+        reportUnwritten(c, S.field(c.view, member, "body"), "a constructor")
+    elseif kind == "inlineMethod" and #outsidemembers.listed(declaration, member.name.text) == 0 then
+        reportUnwritten(c, S.field(c.view, member, "body"), "a method of an exported type")
+    end
+end
+
+local function reportUnwrittenBlock(c: state.Checker, declaration: any): nil
+    for _, entry in ipairs(S.field(c.view, declaration, "entries") or {}) do
+        if S.kind(c.view, entry) == "recordDecl" then
+            reportUnwrittenBlock(c, entry)
+        else
+            reportUnwrittenMember(c, declaration, entry)
+        end
+    end
+    for _, member in ipairs(declaration.outsideMembers or {}) do
+        reportUnwrittenMember(c, declaration, member)
+    end
+end
+
+--- Holds the other ways a module exports a function to the same rule: a constant
+--- bound to one, and the functions of an exported type, in its block and outside it.
 local function reportUnwrittenMembers(c: state.Checker, root: any): nil
     local view = c.view
     local declared: {[string]: {[string]: boolean}} = {}
     for _, block in ipairs(S.field(view, root, "blocks") or {}) do
         for _, statement in ipairs(S.field(view, block, "stats") or {}) do
             local actual = statement
+            local exported = false
             while actual and (S.kind(view, actual) == "exportStmt" or S.kind(view, actual) == "pragmaStmt") do
+                exported = exported or S.kind(view, actual) == "exportStmt"
                 actual = S.field(view, actual, "stat")
             end
             local kind = actual and S.kind(view, actual)
             if kind == "recordDecl" and S.field(view, actual, "name") then
+                if exported then
+                    reportUnwrittenBlock(c, actual)
+                end
                 local members: {[string]: boolean} = {}
                 for _, entry in ipairs(S.field(view, actual, "entries") or {}) do
                     if S.kind(view, entry) == "fieldDecl" and S.field(view, entry, "name") then

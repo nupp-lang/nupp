@@ -54,7 +54,7 @@ export record Histogram
     --- Counts `value`, `times` times.
     ---
     --- @raises string for a negative value
-    function record(self, value: integer, times: integer?)
+    function record(self, value: integer, times: integer?): nil
         if value < 0 then
             error("gates.histogram: a value must not be negative, got " .. tostring(value), 2)
         end
@@ -69,7 +69,7 @@ export record Histogram
 
     --- Counts `value` and the samples a stall of that length hid, given the
     --- interval at which the fixture meant to issue operations.
-    function recordCorrected(self, value: integer, expectedInterval: integer)
+    function recordCorrected(self, value: integer, expectedInterval: integer): nil
         self:record(value)
         if expectedInterval <= 0 then
             return
@@ -82,7 +82,7 @@ export record Histogram
     end
 
     --- Adds every count of `other` to this histogram.
-    function merge(self, other: Histogram)
+    function merge(self, other: Histogram): nil
         for bucket, count in pairs(other.counts) do
             self.counts[bucket] = (self.counts[bucket] or 0) + count
         end
