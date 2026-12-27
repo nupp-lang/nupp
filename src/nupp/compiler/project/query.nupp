@@ -157,6 +157,22 @@ function Q:setInput(name: string, key: any, value: any): nil
     byName[key] = Input(value = value, changedAt = self.revision)
 end
 
+--- Sets an input that may never have been read. One nobody has read yet can have
+--- changed no answer, so the revision stays where it is and every answer verified at
+--- it stays verified. An answer worked out inside an import cycle holds lookups that
+--- would come out differently now, and a new revision would throw it away for them.
+function Q:supplyInput(name: string, key: any, value: any): nil
+    local byInput, byMemo = self.inputs[name], self.memo[name]
+    if (byInput and byInput[key] or byMemo and byMemo[key]) ~= nil then
+        self:setInput(name, key, value)
+
+        return
+    end
+    byInput = byInput or {}
+    self.inputs[name] = byInput
+    byInput[key] = Input(value = value, changedAt = self.revision)
+end
+
 --- Removes an overlay, so a derived definition (a disk read, say) takes over again.
 function Q:clearInput(name: string, key: any): nil
     self.revision = self.revision + 1

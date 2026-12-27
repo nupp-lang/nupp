@@ -1009,4 +1009,11 @@ end
 --- bundle is kept where nothing names it.
 export const coreCompilerIdentity = coreBundleIdentity
 
+--- Names the compiler running, for a process to compare with one it started: two
+--- that run the same bundle answer the same, and one started without its launcher
+--- answers unlike any the launcher starts.
+export function runningCompiler(): string
+    return coreBundleIdentity() or os.getenv("NUPP_CORE_COMPILER") or ""
+end
+
 export const contentDigest = selectDigest
