@@ -261,4 +261,39 @@ function M.aWholeCheckpointStandsAlone(): nil
     assert(not pcall(chains.unpack, bytes), "a checkpoint is not a capture")
 end
 
+-- A program of one resource: a worker task under `number`.
+local function taskCapture(number: integer, workers: {[integer]: string}): any
+    local kind, descriptor = chains.RECORDED_TASK, u32(number) .. "running"
+    local body = "\10" .. u32(#kind) .. kind .. u32(#descriptor) .. descriptor
+    local entry = u32(0) .. u32(1) .. string.rep("i", 16) .. u32(#body) .. body
+
+    return chains.unpack(
+        chains.pack({
+            digest = string.rep("d", DIGEST),
+            schemas = {},
+            written = u32(3) .. u32(0) .. u32(0) .. u32(0) .. entry,
+            workers = workers
+        })
+    )
+end
+
+function M.aWorkersCapturesMakeItsTasksContinuation(): nil
+    local bytes = coresnapshot.saveThread(suspended({"a worker's"}))
+
+    local function join(state: string, continuation: string, identities: string): (string, string)
+        assert(continuation == bytes and identities == "")
+
+        return "task", state .. " again"
+    end
+
+    local worker = chains.pack({graph = bytes})
+    local chain = chains.Chain.empty()
+    chain:add(taskCapture(7, {[7] = worker}))
+    local built = chain:checkpoint(sameChecksum(bytes), join)
+    assert(built:find("\10" .. u32(4) .. "task" .. u32(13) .. "running again", 1, true), "the task is joined")
+
+    chain:add(taskCapture(7, {[8] = worker}))
+    assert(not pcall(chain.checkpoint, chain, sameChecksum(bytes), join), "each task needs its worker's")
+end
+
 return M
