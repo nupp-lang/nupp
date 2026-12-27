@@ -145,6 +145,16 @@ export function facts(
 ): Facts
     local held = bound ~= nil and checkedkinds.under(g, bound) or checkedkinds.of(g)
     local classes = coretyping.classes(g, owner, callee, held)
+    local wraps = checkedkinds.wrapsOf(g)
+    if bound ~= nil then
+        -- What the ordinary body does boxed wraps, and its version answers the same.
+        local ordinary = coretyping.classes(g, owner, callee, checkedkinds.of(g))
+        for value, class in pairs(classes) do
+            if class == "i" and ordinary[value] ~= "i" then
+                wraps[value] = true
+            end
+        end
+    end
     local used = registers(g, classes)
     if used == nil then
         classes = {}
@@ -163,7 +173,7 @@ export function facts(
 
     return {
         classes = classes,
-        wraps = checkedkinds.wrapsOf(g),
+        wraps = wraps,
         constructions = constructions,
         cleaners = cleaners,
         fits = used ~= nil and used.intCount <= OBJECT_REGISTERS and used.floatCount <= OBJECT_REGISTERS,
