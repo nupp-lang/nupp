@@ -3918,6 +3918,7 @@ export function check(
 
         importEffects(result.root)
 
+        c.snapshotPolicy.mark()
         local analysisFacts = analysis.run(result as Target, c, c.bodies)
         -- The narrow direct case needs no protected call: the acquisition is the
         -- block's final statement, there is no live-interval body to raise, and every

@@ -35,6 +35,10 @@ value fail closed, as do a construction not bound by `local` and a
 summary that widened to `top`. Storing the value into an object is such a
 use, which is how placement keeps the pointer direction: a frame value stored
 into a collected object is collected itself.
+
+A record whose type has a restore policy is always collected, wherever it goes. A
+save finds a policy by walking objects, and a frame's own words name no type
+(nupp.runtime.core.datasnapshot), so one kept there would come back without it.
 ]]
 
 const allocationsites = require("nupp.compiler.allocationsites")
@@ -148,6 +152,12 @@ local function borrows(queries: Queries, call: any, index: integer): string?
     end
 
     return nil
+end
+
+-- Nil when construction `node` may take storage a save copies as words, or why it
+-- can't. The checker marks it (nupp.compiler.check.snapshotpolicy).
+local function restores(node: any): string?
+    return node.restored and "its type has a restore policy" or nil
 end
 
 -- Library functions that read an argument and answer with a value of its own.
@@ -443,9 +453,9 @@ export function decide(queries: Queries, site: Site): Proof
 
     return place(t, unboxed(t) and "a struct is never allocated" or nil, "it is not a struct", |returning| -> do
         if definition == nil then
-            return "it is not bound by a local"
+            return restores(site.call) or "it is not bound by a local"
         end
-        return escapes(queries, site.body, definition, returning)
+        return restores(site.call) or escapes(queries, site.body, definition, returning)
     end)
 end
 
@@ -491,7 +501,7 @@ local function leaves(
     site: allocationsites.Site,
     returning: boolean
 ): string?
-    return escaped(queries, found, site, returning) or COLLECTED[site.kind]
+    return restores(site.node) or escaped(queries, found, site, returning) or COLLECTED[site.kind]
 end
 
 -- What each kind of allocation is called in a sentence.
