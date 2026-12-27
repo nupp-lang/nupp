@@ -1895,9 +1895,18 @@ end
 
 --- The tables whose functions reach this module's state. The queue's module is one
 --- itself: its table also holds the timers, so it would be a table of functions, and
---- its functions bound, only while there are none.
+--- its functions bound, only while there are none. The reactor's holds constants, and
+--- its poller and waits are this instance's, as the operations are.
 export function snapshotRoots(): {any}
-    return {methods, ScopeMethods, ScopeMT, {runone, step, drive, park}, taskqueue as any}
+    return {
+        methods,
+        ScopeMethods,
+        ScopeMT,
+        {runone, step, drive, park},
+        taskqueue as any,
+        reactor as any,
+        operations as any
+    }
 end
 
 --- The tables here a stopped frame may hold, by the name a checkpoint binds

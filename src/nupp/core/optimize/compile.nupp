@@ -63,6 +63,10 @@ export type Request = {
     --- Leaves out the passes, for a test.
     plain: boolean?,
 
+    --- Whether the backend leaves vector operations to handler calls, so the passes
+    --- that write them don't run.
+    scalar: boolean?,
+
     --- Makes the code of a graph the passes and checks are done with, given the slots
     --- of its live references at each call that may collect. It checks the
     --- registers it gives (nupp.compiler.backend.allocationcheck), and adds what its
@@ -103,7 +107,7 @@ export function run(refusals: Refusals, request: Request): any
         started = phases.lap(spent, rule, started)
         if request.plain ~= true then
             rule = "passes"
-            passes.run(built.graph, liveness.of(request.instructions), spent)
+            passes.run(built.graph, request.scalar, liveness.of(request.instructions), spent)
             started = os.clock()
         end
         rule = "bounds"

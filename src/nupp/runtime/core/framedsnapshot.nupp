@@ -8,6 +8,10 @@ restore puts back addresses of its own once every word is in place (`settle`).
 A hash part finds its keys by what they hash to, which for an object is its
 address, so a restored one places its entries again, in the order they had.
 
+A closure or a cell in frame storage (`typedstorage.framedClosure`) keeps nothing of its
+header but its kind, since the rest follows from its words, and the function a closure
+is of is kept as a collected one's is.
+
 A checkpoint is a file anything may have written, so nothing in a restored table is
 trusted: each address must be that of backing which names the table and is as long
 as the table says, and backing answers for one address only.
@@ -22,6 +26,8 @@ const strings = require("nupp.runtime.core.corestrings")
 const storage = require("nupp.runtime.core.storage")
 const tables = require("nupp.runtime.core.coretables")
 const framedbacking = require("nupp.runtime.core.framedbacking")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const loader = require("nupp.runtime.core.guestloader")
 const storagelayout = require("nupp.runtime.core.storagelayout")
 const typedstorage = require("nupp.runtime.core.typedstorage")
 
@@ -64,6 +70,41 @@ local function opensTable(word: uint64): boolean
     return class == storagelayout.CLASS_TABLE or class == storagelayout.CLASS_REGION_TABLE
 end
 
+-- Whether `word` opens the reservation of a closure or a cell.
+local function opensFramed(word: uint64): boolean
+    local class = storagelayout.classOf(word)
+
+    return class == storagelayout.CLASS_FRAMED or class == storagelayout.CLASS_REGION_FRAMED
+end
+
+-- The heap header of the closure or cell whose reservation, opened by `word`, starts at
+-- `start`: it follows the reference words.
+local function framedHeader(start: uint64, word: uint64): uint64
+    return start + heap.HEADER_BYTES + storagelayout.refsOf(word) * WORD_BYTES
+end
+
+-- Whether the reservation at `start`, opened by `word`, is a closure's, and `at` its
+-- function's word.
+local function namesFunction(start: uint64, word: uint64, at: uint64): boolean
+    if not opensFramed(word) or at ~= start + heap.HEADER_BYTES then
+        return false
+    end
+    local header = native.pointer(framedHeader(start, word))
+
+    return native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) == heap.KIND_CLOSURE
+end
+
+--- What a checkpoint keeps for the reference word `value` at `at`, in what the word at
+--- `start` opens: the function a closure is of, as catalog `c` saves one, and any other
+--- as it is. Raises for a function a checkpoint can't name.
+export function saved(c: voidptr, start: uint64, at: uint64, value: uint64): uint64
+    if not namesFunction(start, native.load64(native.pointer(start), 0), at) then
+        return value
+    end
+
+    return values.TAG_INTEGER | loader.savedId(c, value & values.PAYLOAD)
+end
+
 -- Whether the table whose prefix is at `prefix` is a set, whose tail is a count.
 local function counts(prefix: uint64): boolean
     return tables.isSet(prefix + framedbacking.PREFIX_BYTES)
@@ -87,6 +128,13 @@ export function portable(base: uint64, start: uint64, at: uint64, value: uint64)
         end
 
         return depthOf(base, value)
+    elseif opensFramed(word) then
+        local kind = framedHeader(start, word)
+        if at == kind then
+            return native.word(native.load8(native.pointer(at), native.fieldOffset<heap.Header>("kind")))
+        end
+
+        return 0ULL
     elseif not opensTable(word) then
         return value
     end
@@ -353,9 +401,37 @@ local function finish(prefix: uint64): boolean
     end
 end
 
---- Makes the tables on the stack at `base`, which holds `bytes` a restore has written,
---- tables of the task `state` and heap `h` again. Whether each was whole.
-export function settle(state: voidptr, h: heap.Heap*, base: uint64, bytes: uint64): boolean
+-- Makes what `word` opens at `start`, `extent` bytes a restore has written, a closure
+-- or cell again. Whether it was one: a cell of one value, or a closure of a function of
+-- catalog `c` with every capture it reads.
+local function reopen(c: voidptr, start: uint64, word: uint64, extent: uint64): boolean
+    local refs = storagelayout.refsOf(word)
+    local raws = storagelayout.rawsOf(word)
+    if raws ~= typedstorage.FRAMED_WORDS or refs == 0ULL or extent ~= storagelayout.reservedBytes(refs + raws) then
+        return false
+    end
+    local header = framedHeader(start, word)
+    local kind = native.load64(native.pointer(header), 0)
+    local body = start + heap.HEADER_BYTES
+    if kind == heap.KIND_CLOSURE then
+        local target = native.load64(native.pointer(body), 0)
+        local id = loader.restoredId(c, target & values.PAYLOAD)
+        if target & values.TAG_MASK ~= values.TAG_INTEGER or not catalog.closureLayout(c, id, refs - 1ULL, false) then
+            return false
+        end
+        native.store64(native.pointer(body), 0, values.TAG_INTEGER | id)
+    elseif kind ~= heap.KIND_CELL or refs ~= 1ULL then
+        return false
+    end
+    typedstorage.describeFramed(header, body, kind, refs)
+
+    return true
+end
+
+--- Makes the tables, closures and cells on the stack at `base`, which holds `bytes` a
+--- restore has written, ones of the task `state`, catalog `c` and heap `h` again.
+--- Whether each was whole.
+export function settle(state: voidptr, c: voidptr, h: heap.Heap*, base: uint64, bytes: uint64): boolean
     local held = Stack(base, bytes, native.address(state), native.address(h as voidptr))
     local stack = @unsafe held as Stack*
     local top = base + bytes
@@ -376,6 +452,8 @@ export function settle(state: voidptr, h: heap.Heap*, base: uint64, bytes: uint6
                 elseif pass == 2ULL then
                     whole = finish(at)
                 end
+            elseif opensFramed(word) then
+                whole = pass ~= 0ULL or reopen(c, at, word, extent)
             elseif pass == 1ULL and storagelayout.classOf(word) == storagelayout.CLASS_STORE then
                 whole = extent == storagelayout.reservedBytes(framedbacking.capacity(at)) and claim(stack, at)
             end

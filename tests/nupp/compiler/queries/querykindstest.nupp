@@ -1,0 +1,125 @@
+-- The compiler's query kinds: the generated numbers and dispatch are what the
+-- kind files and kinds.list give, every kind has its parts, and the generator
+-- refuses one that does not (nupp.build.declarations.queries).
+
+const queries = require("nupp.build.declarations.queries")
+const dispatch = require("nupp.compiler.queries.dispatch")
+const engine = require("nupp.compiler.queries.engine")
+const fs = require("nupp.compiler.fs")
+const numbers = require("nupp.compiler.queries.kindnumbers")
+const {type Sources} = require("nupp.build.declarations.queries")
+
+-- Each kind asked for once in an engine over the compiler's own kinds. A new
+-- kind adds its case here.
+const CASES: {[string]: function()} = {
+    source = function()
+        const e = engine.new(dispatch.KINDS, nil)
+        engine.setInput(e, numbers.SOURCE, "a", "s-a")
+        assert(engine.get(e, numbers.SOURCE, "a") == "s-a")
+    end,
+    checkcache = function()
+        const e = engine.new(dispatch.KINDS, nil)
+        engine.setInput(e, numbers.CHECKCACHE, "a", "held")
+        assert(engine.get(e, numbers.CHECKCACHE, "a") == "held")
+    end,
+    module = function()
+        const current = {
+            a = {interfaceHash = "i-a", dependencies = {"b"}},
+            b = {interfaceHash = "i-b", dependencies = {"a"}}
+        }
+        const e = engine.new(dispatch.KINDS, {current = current, asked = {a = true, b = true}})
+        for _, name in ipairs({"a", "b"}) do
+            engine.setInput(e, numbers.SOURCE, name, "s-" .. name)
+            engine.setInput(e, numbers.CHECKCACHE, name, "held")
+        end
+        assert(engine.get(e, numbers.MODULE, "a") == "i-a")
+        assert(engine.get(e, numbers.MODULE, "b") == "i-b")
+    end
+}
+
+const KIND = [[
+const engine = require("nupp.compiler.queries.engine")
+const numbers = require("nupp.compiler.queries.kindnumbers")
+const {type Engine} = require("nupp.compiler.queries.engine")
+
+export function contentKey(module: string): string
+    return module
+end
+
+export function compute(e: Engine, key: string): any
+    return #(engine.get(e, numbers.SOURCE, key) as string)
+end
+
+export function encode(value: any): string
+    return tostring(value)
+end
+
+export function decode(text: string): any
+    return tonumber(text)
+end
+]]
+
+const INPUT = [[
+export const INPUT: boolean = true
+
+export const UNWRITTEN: string = "it is an input"
+
+export function contentKey(module: string): string
+    return module
+end
+]]
+
+local function sources(list: string, width: string?, numbersText: string?): Sources
+    return {list = list, kinds = {source = INPUT, width = width or KIND}, numbers = numbersText}
+end
+
+local function refused(given: Sources, message: string): nil
+    const ok, problem = pcall(queries.generate, given)
+    assert(not ok, "expected a refusal: " .. message)
+    assert(tostring(problem):find(message, 1, true) ~= nil, tostring(problem))
+end
+
+const LIST = "format 1\nsource\nwidth\n"
+
+export function theCheckedInModulesAreCurrent(): nil
+    const outputs = queries.generate(queries.sourcesAt("."))
+    for path, wanted in pairs(outputs) do
+        assert(
+            fs.readFile(path) == wanted,
+            path .. " is stale: run ./bin/nupp run src/nupp/build/declarations/main.nupp"
+        )
+    end
+end
+
+export function everyKindHasACase(): nil
+    for _, kind in ipairs(queries.read(queries.sourcesAt(".")).kinds) do
+        const case = CASES[kind.name]
+        assert(case ~= nil, "querykindstest has no case for the query kind " .. kind.name)
+        case()
+    end
+end
+
+export function aKindIsItsFileAndALine(): nil
+    const before = queries.generate({list = "format 1\nsource\n", kinds = {source = INPUT}})
+    const after = queries.generate(sources(LIST, KIND, before[queries.NUMBERS_PATH]))
+    const written = assert(after[queries.DISPATCH_PATH])
+    assert(assert(after[queries.NUMBERS_PATH]):find("export const WIDTH: integer = 2", 1, true) ~= nil)
+    for _, part in ipairs({"compute(e, key)", "encode(value)", "decode(text)"}) do
+        assert(written:find("widthKind." .. part, 1, true) ~= nil, written)
+    end
+end
+
+export function aKindWithoutAPartIsRefused(): nil
+    refused(sources(LIST, (KIND:gsub("function contentKey", "function otherKey"))), "has no `contentKey`")
+    refused(sources(LIST, (KIND:gsub("function compute", "function other"))), "either `compute` or `INPUT`")
+    refused(sources(LIST, (KIND:gsub("function decode", "function other"))), "`encode` and `decode` or `UNWRITTEN`")
+    refused(sources("format 1\nsource\n"), "no line for width")
+    refused(sources(LIST .. "height\n"), "height has no file")
+end
+
+export function aKindKeepsItsNumberWithinAFormat(): nil
+    const given = assert(queries.generate(sources(LIST))[queries.NUMBERS_PATH])
+    refused(sources("format 1\nwidth\nsource\n", KIND, given), "takes a new format version")
+    const moved = queries.generate(sources("format 2\nwidth\nsource\n", KIND, given))
+    assert(assert(moved[queries.NUMBERS_PATH]):find("export const WIDTH: integer = 1", 1, true) ~= nil)
+end

@@ -1265,21 +1265,8 @@ export function install(c: state.Checker): state.ExprHandlers
             node.fixedWidthUntrustedResult = true
         end
         local capturedEntry = callee and c.ownershipEntry(callee) or nil
-        local calleeFacts = capturedEntry and c.own.capabilityFacts(capturedEntry, nil, false) or nil
-        if calleeFacts and calleeFacts.capturedBorrowRoots then
-            for _, root in ipairs(calleeFacts.roots or {}) do
-                if root.moved then
-                    local related = root.movedAt and c.related(root.movedAt, "captured owner was moved here") or nil
-                    c.diag(
-                        "NUPP2602",
-                        callee,
-                        "a local function cannot read a captured owner after it was moved",
-                        nil,
-                        {related = related and {related} or nil}
-                    )
-                    break
-                end
-            end
+        if capturedEntry then
+            c.own.refuseMovedCapture(capturedEntry, callee)
         end
         if callee and c.ownershipKind(calleeT) == "affine" and rawType(calleeT).tag == "func" then
             if F.SafeCall.is(c.view, node) then
@@ -2544,6 +2531,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 })
             end
             (node as any).receiverMode = receiverMode
+            if receiverMode == "plain" and first ~= nil and c.regions.argument(node, receiver) then
+                first = c.regions.result(node, 1, first)
+                rets = {first, table.unpack(rets or {}, 2)}
+                pack = T.pack(rets, pack and pack.tail or nil)
+            end
             if receiverMode ~= "takes" then
                 -- A method sees the whole record, including a field that was moved
                 -- out; consuming or moving such a record is refused, and so is lending

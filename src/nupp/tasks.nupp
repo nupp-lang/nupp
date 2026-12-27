@@ -309,7 +309,7 @@ record tasks.Scope is own.Closeable
     --- Submit a job and await its result:
     ---
     --- ```nupp
-    --- module example.double
+    --- -- example/double.nupp
     ---
     --- export function run(): nil
     ---     local scope = coroutine.scope()
@@ -321,7 +321,7 @@ record tasks.Scope is own.Closeable
     --- Submit both jobs before awaiting either to let them run in parallel:
     ---
     --- ```nupp
-    --- module example.hashes
+    --- -- example/hashes.nupp
     ---
     --- export function run(): nil
     ---     local scope = coroutine.scope()
@@ -350,7 +350,7 @@ record tasks.Scope is own.Closeable
     --- Transfer a receiving endpoint to a worker and await its reply:
     ---
     --- ```nupp
-    --- module example.request
+    --- -- example/request.nupp
     ---
     --- export function run(): nil
     ---     local scope = coroutine.scope()
@@ -371,7 +371,7 @@ record tasks.Scope is own.Closeable
     --- A producer closes its transferred sender when its local owner leaves:
     ---
     --- ```nupp
-    --- module example.events
+    --- -- example/events.nupp
     ---
     --- export function run(): nil
     ---     local scope = coroutine.scope()

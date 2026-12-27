@@ -474,7 +474,7 @@ graph TD
   - [x] `stencil-hot-functions` Stitch only hot functions, into shared pages, in the compiler too (R7)
     - In-process tests see a function stitched on the call asked for and 41 functions put in one mapping, and a bridge contract adds code to sealed pages and has every other addition refused.
     - With `NUPP_CORE_JIT=1` the compiler and each of its workers start the stitcher, and without it neither does.
-  - [ ] `stencil-stay` Stay in stitched code across calls and what has no stencil (R7)
+  - [x] `stencil-stay` Stay in stitched code across calls and what has no stencil (R7)
     - In-process tests see 21,891 typed calls and returns go into stitched code from the interpreter fewer than 10,000 times, code go on after an instruction without a stencil, and errors, yields and returns run by the interpreter for stitched code give the interpreter's result.
     - `nupp.core.stitch.service` counts how often a program goes into and out of stitched code, how many instructions it passes there, and what the runtime does for it by opcode.
   - [ ] `stencil-conformance` Pass the conformance suite on stitched code (R5)

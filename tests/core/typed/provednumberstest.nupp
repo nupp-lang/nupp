@@ -202,7 +202,44 @@ function M.divisionThatWouldTrapStaysUntyped(): nil
     local made = typed(g)
     test.eq(made.of[8], "i")
     test.eq(made.of[9], nil)
+    test.eq(made.wraps[9], true, "so it stays untyped where its result is unboxed after")
     test.eq(made.of[10], "f")
+end
+
+-- A generic's version types what the ordinary body holds boxed, and wraps on it.
+function M.aVersionTrapsOnlyWhereTheOrdinaryBodyDoes(): nil
+    local g = graph(2, {
+        block(
+            1,
+            {1, 2},
+            {
+                {"K", 3, ONE},
+                {"Add", 4, 1, 3},
+                {"LibCall", 5, corelibrary.id("FLOOR_DIVIDE"), 4, 3},
+                {"LibCall", 6, corelibrary.id("UNM"), 1},
+                {"Add", 7, 2, 3},
+                {"LibCall", 8, corelibrary.id("UNM"), 2}
+            },
+            RETURNS
+        )
+    })
+
+    local function callee(_: any): any
+        return nil
+    end
+
+    -- Parameter 1 is of a type parameter's type, and 2 an integer in both bodies.
+    local kinds: {[integer]: string} = {[1] = "int64", [2] = "int64", [4] = "int64", [5] = "int64", [6] = "int64"}
+    local ordinary = coretyping.classes(g, {paramKinds = {"any", "int64"}}, callee, {[2] = "int64"})
+    local version = coretyping.classes(g, {paramKinds = {"int64", "int64"}}, callee, kinds, ordinary)
+    test.eq(ordinary.of[4], nil)
+    test.eq(version.of[4], "i")
+    test.eq(version.wraps[4], true, "a sum of what the ordinary body holds boxed wraps")
+    test.eq(version.wraps[5], true, "so does its quotient")
+    test.eq(version.wraps[6], true, "and its negative")
+    test.eq(version.wraps[7], nil, "arithmetic both bodies type still traps")
+    test.eq(version.of[8], "i")
+    test.eq(version.wraps[8], nil)
 end
 
 return M

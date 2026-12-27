@@ -1,5 +1,5 @@
 -- The calls, windows and closures the runner alters to hold raw admission
--- to its contract (tests/core/guests/run.lua): a static call staging three
+-- to its contract (tests/core/guests/run.nupp): a static call staging three
 -- arguments, a function answering two results, and a closure of a nested
 -- function capturing a local. Each answers through the result, so none of
 -- them is folded away.

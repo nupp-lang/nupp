@@ -317,6 +317,11 @@ export function sweep(c: state.Checker): nil
     for _, alias in ipairs((c as any).redundantAliases or {}) do
         if not alias.allowed and not alias.name.definition.reassigned then
             local text = cst.textOf(alias.value):gsub("^%s+", "")
+            -- The fix edits each use, and a function kept from an earlier check has
+            -- resolved none of its names.
+            if c.bodies then
+                c.bodies.spelling(alias.name.text)
+            end
             c.diag(
                 LINT,
                 alias.name,

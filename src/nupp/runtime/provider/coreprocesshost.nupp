@@ -24,6 +24,12 @@ export type SpawnOptions = {
     timeoutMs: integer?
 }
 
+-- One of the child's standard streams, by its descriptor.
+export type Stream = {
+    descriptor: integer,
+    closed: boolean
+}
+
 const AGAIN_LINUX = 11
 const AGAIN_BSD = 35
 const INTERRUPTED = 4
@@ -58,13 +64,15 @@ local function pending(code: integer): boolean
     return code == -AGAIN_LINUX or code == -AGAIN_BSD or code == -INTERRUPTED
 end
 
-local function stream(descriptor: integer): any
+local function stream(descriptor: integer): Stream?
     return descriptor >= 0 and {descriptor = descriptor, closed = false} or nil
 end
 
 -- Only the existing private host descriptor uses clearEnv; public process
 -- options and the process state machine remain in their shared modules.
-export function spawn(options: SpawnOptions): (any?, any?, any?, any?, integer, string?, integer?)
+export function spawn(
+    options: SpawnOptions
+): (processes.Process?, Stream?, Stream?, Stream?, integer, string?, integer?)
     for _, argument in ipairs(options.args) do
         if argument:find("\0", 1, true) then
             return nil, nil, nil, nil, 0, "process argument contains NUL", INVALID
@@ -109,19 +117,19 @@ export function spawn(options: SpawnOptions): (any?, any?, any?, any?, integer, 
     return child, stream(child.stdin), stream(child.stdout), stream(child.stderr), child.pid, nil, nil
 end
 
-export function poll(child: any): (integer?, boolean, integer?)
-    if processes.running(child as processes.Process) then
+export function poll(child: processes.Process): (integer?, boolean, integer?)
+    if processes.running(child) then
         return nil, false, nil
     end
-    local ended = child.exit
+    local ended = child.exit as processes.Exit
     local signaled = ended.reason == "signal"
 
     return signaled and SIGNAL_BASE + ended.code or ended.code, signaled, signaled and ended.code or nil
 end
 
-export function kill(child: any, force: boolean): nil
-    if processes.running(child as processes.Process) then
-        local code = processes.kill(child as processes.Process, force and processes.SIGKILL or processes.SIGTERM)
+export function kill(child: processes.Process, force: boolean): nil
+    if processes.running(child) then
+        local code = processes.kill(child, force and processes.SIGKILL or processes.SIGTERM)
         -- Besides a zombie, only a set-user-ID child refuses, which is not ours to end.
         if code ~= 0 and code ~= NO_PROCESS and code ~= NOT_PERMITTED then
             error(files.reason(code), 0)
@@ -129,7 +137,7 @@ export function kill(child: any, force: boolean): nil
     end
 end
 
-export function read(input: any, count: integer): string?
+export function read(input: Stream, count: integer): string?
     if input.closed then
         return nil
     end
@@ -144,7 +152,7 @@ export function read(input: any, count: integer): string?
     error(files.reason(-(result as integer)), 0)
 end
 
-export function readSpan(input: any, exclusive destination: span.ByteWriteSpan): integer?
+export function readSpan(input: Stream, exclusive destination: span.ByteWriteSpan): integer?
     if input.closed then
         return nil
     end
@@ -172,7 +180,7 @@ export function readSpan(input: any, exclusive destination: span.ByteWriteSpan):
     error(files.reason(-result), 0)
 end
 
-export function write(output: any, bytes: string): (integer, boolean)
+export function write(output: Stream, bytes: string): (integer, boolean)
     if output.closed then
         return 0, true
     end
@@ -187,7 +195,7 @@ export function write(output: any, bytes: string): (integer, boolean)
     error(files.reason(-count), 0)
 end
 
-export function closeStream(input: any): (boolean, string?)
+export function closeStream(input: Stream): (boolean, string?)
     if input.closed then
         return true, nil
     end
@@ -199,8 +207,8 @@ export function closeStream(input: any): (boolean, string?)
     return true, done.code ~= 0 and files.reason(done.code) or nil
 end
 
-export function reap(child: any): (boolean, string?)
-    if processes.running(child as processes.Process) then
+export function reap(child: processes.Process): (boolean, string?)
+    if processes.running(child) then
         return false, "the process is still running"
     end
     return true, nil
@@ -250,7 +258,7 @@ export function waitReady(interest: Interest, milliseconds: number): integer
     end
     if interest.child ~= nil then
         local child = interest.child
-        if not processes.running(child as processes.Process) then
+        if not processes.running(child) then
             return 1
         end
         local code = processcalls.watch(readiness.descriptor, child.id)

@@ -37,6 +37,8 @@ const CODE = "NUPP2837"
 const FINGERPRINT_DIGITS = 16
 
 export type Ops = {
+    --- How many registrations the walk has met.
+    met: function(): integer,
     registered: function(node: any, exprs: {any}),
     sweep: function()
 }
@@ -224,6 +226,10 @@ export function install(c: state.Checker): Ops
                 help = ("add `%s` to %s"):format(line, FILE)
             })
         end
+    end
+
+    function ops.met(): integer
+        return #calls
     end
 
     function ops.registered(node: any, exprs: {any})

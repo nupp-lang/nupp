@@ -9,6 +9,7 @@ local MODULES: {[string]: {
     accelerators: {string}?
 }} = {
     ["warn"] = {kind = "common"},
+    ["region"] = {kind = "common"},
     ["nupp.runtime.bitops"] = facility("runtime", "runtime.bitops"),
     ["nupp.codec.json.provider"] = facility("runtime", "native.json"),
     ["nupp.codec.json.internal.writerprotocol"] = {kind = "common"},

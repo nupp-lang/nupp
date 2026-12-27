@@ -2,7 +2,7 @@
 -- core guest fixture is variadic, reads `...`, or ends a list in a call whose every
 -- result the list takes, and the evaluator builds each one into the tagged guest graph,
 -- reading the pack of extra arguments and spreading it. The core runs the fixture
--- (tests/core/guests/run.lua, case peVarargs), `select('#', ...)` and trailing nils
+-- (tests/core/guests/run.nupp, case peVarargs), `select('#', ...)` and trailing nils
 -- included.
 local places = require("tests.helpers.places")
 local test = require("assert")

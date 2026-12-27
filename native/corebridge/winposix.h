@@ -14,6 +14,7 @@
 #ifndef NUPP_CORE_WINPOSIX_H
 #define NUPP_CORE_WINPOSIX_H
 
+#include "mapping.h"
 #include <stdint.h>
 
 /** A broken-down time as hostclock.nupp declares it (macOS and glibc). */
@@ -64,6 +65,13 @@ void *nuppwinfdopendir (int64_t fd);
 void nuppwinrewinddir (void *directory);
 const char *nuppwinnextname (void *directory);
 int32_t nuppwinclosedir (void *directory);
+
+/** Maps a file's bytes read-only, or answers NULL and sets errno. */
+struct nuppmapping *nuppwinmapfile (const char *path);
+int32_t nuppwinunmapfile (struct nuppmapping *mapping);
+int64_t nuppwinmappedbytes (const struct nuppmapping *mapping);
+int64_t nuppwinmappedcopy (const struct nuppmapping *mapping, uint64_t offset,
+                           void *out, uint64_t room);
 
 /** Whether a descriptor is one nuppwinopendirectory issued, and closing it. */
 int nuppwindirectorykey (int64_t fd);

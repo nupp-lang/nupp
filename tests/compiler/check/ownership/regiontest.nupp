@@ -1,0 +1,487 @@
+-- What keeps a value that lives in a `Region<T>` from outliving it.
+local testAssert = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
+local HERE: any = loader("helpers.paths").tests
+local M = {}
+
+local LEVEL = [[
+local region = require("region")
+local record Enemy
+    hp: integer
+    target: Enemy?
+end
+local record Level
+    name: string
+    enemies: {Enemy}
+    boss: Enemy?
+end
+local function load(name: string): Level
+    return Level(name = name, enemies = {Enemy(hp = 3), Enemy(hp = 7)})
+end
+local record Hud
+    target: Enemy?
+    hp: integer = 0
+end
+]]
+
+local function checked(source: string): (any, any)
+    local result = parser.parse(LEVEL .. source, "region-test.nupp")
+    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax")
+
+    return result, check.check(result, "region-test.nupp", envMod.new(HERE .. "/.."))
+end
+
+local function accepts(source: string): any
+    local result, diagnostics = checked(source)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].code .. " " .. diagnostics[1].message or "check")
+
+    return result
+end
+
+-- Holds the only error of `source` to `code` and to a message that has `text` in it.
+local function refuses(source: string, code: string, text: string): nil
+    local _, diagnostics = checked(source)
+    testAssert.eq(#diagnostics, 1, diagnostics[2] and diagnostics[2].message or "one error")
+    testAssert.eq(diagnostics[1].code, code)
+    assert(string.find(diagnostics[1].message, text, 1, true), diagnostics[1].message)
+end
+
+function M.aRegionHoldsItsRootUntilItIsDropped(): nil
+    local result = accepts(
+        [[
+local level = region.create(load, "cave")
+local count = #level.root.enemies
+local hp = 0
+for _, enemy in ipairs(level.root.enemies) do
+    enemy.hp = enemy.hp - 1
+    hp = hp + enemy.hp
+end
+own.drop(level)
+return count, hp
+]]
+    )
+    local count, hp = program.run(result, "region")
+    testAssert.eq(count, 2)
+    testAssert.eq(hp, 8)
+end
+
+function M.theRootCannotBeUsedAfterTheDrop(): nil
+    refuses([[
+local level = region.create(load, "cave")
+own.drop(level)
+print(level.root.name)
+]], "NUPP2601", "moved")
+end
+
+function M.aBorrowFromTheRootStopsTheDrop(): nil
+    refuses(
+        [[
+local level = region.create(load, "cave")
+local first = level.root.enemies[1]
+own.drop(level)
+print(first.hp)
+]],
+        "NUPP2602",
+        "borrow"
+    )
+end
+
+function M.aValueCannotBeStoredWhereItOutlivesItsRegion(): nil
+    refuses(
+        [[
+local function aim(hud: Hud): nil
+    local level = region.create(load, "cave")
+    hud.target = level.root.enemies[1]
+end
+]],
+        "NUPP2623",
+        "can't be stored in `hud.target`, which can outlive `level`"
+    )
+end
+
+function M.aLoopVariableLivesInTheRegion(): nil
+    refuses(
+        [[
+local function aim(hud: Hud): nil
+    local level = region.create(load, "cave")
+    for _, enemy in ipairs(level.root.enemies) do
+        hud.target = enemy
+    end
+end
+]],
+        "NUPP2623",
+        "`enemy` can't be stored"
+    )
+end
+
+function M.aCopiedFieldLeavesTheRegion(): nil
+    accepts(
+        [[
+local function read(hud: Hud): string
+    local level = region.create(load, "cave")
+    hud.hp = level.root.enemies[1].hp
+    return level.root.name
+end
+]]
+    )
+end
+
+function M.aStoreInsideOneRegionPasses(): nil
+    accepts(
+        [[
+local level = region.create(load, "cave")
+level.root.boss = level.root.enemies[1]
+local first, second = level.root.enemies[1], level.root.enemies[2]
+first.target = second
+]]
+    )
+end
+
+function M.aStoreBetweenTwoRegionsIsRefused(): nil
+    refuses(
+        [[
+local one = region.create(load, "cave")
+local two = region.create(load, "keep")
+one.root.boss = two.root.enemies[1]
+]],
+        "NUPP2623",
+        "another region"
+    )
+end
+
+function M.aValueBuiltInPlaceGoesInTheRegion(): nil
+    accepts(
+        [[
+local level = region.create(load, "cave")
+level.root.boss = Enemy(hp = 1, target = Enemy(hp = 2))
+level.root.enemies[3] = Enemy(hp = 5)
+]]
+    )
+end
+
+function M.aFieldLeftToItsDefaultGoesInTheRegion(): nil
+    accepts(
+        [[
+local record Item
+    count: integer = 4
+    label: string = "x"
+    sizes: {integer} = {1, 2}
+end
+local record Bag
+    item: Item?
+end
+local function empty(): Bag
+    return Bag()
+end
+local bag = region.create(empty)
+bag.root.item = Item()
+bag.root.item = Item(count = 5)
+]]
+    )
+end
+
+function M.anOlderValueInsideABuiltOneIsRefused(): nil
+    refuses(
+        [[
+local function add(enemy: Enemy): nil
+    local level = region.create(load, "cave")
+    level.root.boss = Enemy(hp = 1, target = enemy)
+end
+]],
+        "NUPP2623",
+        "can't be stored in `level.root.boss`"
+    )
+end
+
+function M.anOlderValueCannotGoInTheRegion(): nil
+    refuses(
+        [[
+local function add(enemy: Enemy): nil
+    local level = region.create(load, "cave")
+    level.root.boss = enemy
+end
+]],
+        "NUPP2623",
+        "`enemy` can't be stored in `level.root.boss`"
+    )
+end
+
+function M.aValueCannotBeReturnedFromItsRegion(): nil
+    refuses(
+        [[
+local function first(): Enemy
+    local level = region.create(load, "cave")
+    return level.root.enemies[1]
+end
+]],
+        "NUPP2608",
+        "returned"
+    )
+end
+
+function M.aCalleeThatKeepsNothingTakesAnyValue(): nil
+    accepts(
+        [[
+local function hurt(enemy: Enemy, by: integer): nil
+    enemy.hp = enemy.hp - by
+end
+local function link(from: Enemy, to: Enemy): nil
+    from.target = to
+end
+local level = region.create(load, "cave")
+local root = level.root
+hurt(root.enemies[1], 2)
+link(root.enemies[1], root.enemies[2])
+link(root.enemies[1], Enemy(hp = 1))
+]]
+    )
+end
+
+function M.aCalleeThatKeepsItsArgumentIsRefused(): nil
+    refuses(
+        [[
+local kept: {Enemy} = {}
+local function keep(enemy: Enemy): nil
+    kept[1] = enemy
+end
+local level = region.create(load, "cave")
+keep(level.root.enemies[1])
+]],
+        "NUPP2623",
+        "this call may keep it"
+    )
+end
+
+function M.aCalleeCannotStoreItInSomethingOlder(): nil
+    refuses(
+        [[
+local function link(from: Enemy, to: Enemy): nil
+    from.target = to
+end
+local function aim(other: Enemy): nil
+    local level = region.create(load, "cave")
+    link(other, level.root.enemies[1])
+end
+]],
+        "NUPP2623",
+        "this call stores it in `other`"
+    )
+end
+
+function M.aCallsResultStaysInTheRegion(): nil
+    refuses(
+        [[
+local function pick(level: Level): Enemy
+    return level.enemies[1]
+end
+local function aim(hud: Hud): nil
+    local level = region.create(load, "cave")
+    hud.target = pick(level.root)
+end
+]],
+        "NUPP2623",
+        "can't be stored in `hud.target`"
+    )
+end
+
+function M.aLocalMayMoveBetweenValuesOfOneRegion(): nil
+    accepts(
+        [[
+local level = region.create(load, "cave")
+local best = level.root.enemies[1]
+for _, enemy in ipairs(level.root.enemies) do
+    if enemy.hp > best.hp then
+        best = enemy
+    end
+end
+print(best.hp)
+]]
+    )
+end
+
+local GAME = [[
+local record Game
+    level: region.Region<Level>?
+end
+]]
+
+function M.aFunctionReplacesARegionItsRecordHolds(): nil
+    local result = accepts(
+        GAME
+        .. [[
+local function change(exclusive game: Game, name: string): nil
+    if game.level ~= nil then
+        own.drop(game.level)
+    end
+    game.level = region.create(load, name)
+end
+local game = Game()
+change(game, "cave")
+change(game, "keep")
+return game.level ~= nil and game.level.root.name or "none"
+]]
+    )
+    testAssert.eq(program.run(result, "region"), "keep")
+end
+
+function M.aHeldRegionCannotBeOverwritten(): nil
+    refuses(
+        GAME .. [[
+local function change(exclusive game: Game): nil
+    game.level = region.create(load, "cave")
+end
+]],
+        "NUPP2602",
+        "overwrites live affine field"
+    )
+end
+
+function M.aFieldTakenByABorrowingFunctionIsClosedOnce(): nil
+    local result = accepts(
+        [[
+local closed: integer = 0
+local record Part is own.Closeable
+    id: integer
+    function close(takes self): nil
+        closed = closed * 10 + self.id
+    end
+end
+local record Holder
+    part: Part?
+end
+local function swap(exclusive holder: Holder, fails: boolean): nil
+    if holder.part ~= nil then
+        own.drop(holder.part)
+    end
+    if fails then
+        error("stop")
+    end
+    holder.part = Part(id = 2)
+end
+local function attempt(fails: boolean): nil
+    local holder = Holder(part = Part(id = 1))
+    swap(holder, fails)
+end
+local function run(fails: boolean): integer
+    closed = 0
+    pcall(attempt, fails)
+    return closed
+end
+return run(false), run(true)
+]]
+    )
+    local swapped, failed = program.run(result, "region")
+    testAssert.eq(swapped, 12, "the old part closes at the drop, and the new one with its holder")
+    testAssert.eq(failed, 1, "a raise leaves nothing in the field")
+end
+
+function M.aModuleVariableCannotNameAValueInTheRegion(): nil
+    refuses(
+        [[
+local saved = Enemy(hp = 0)
+local function aim(): nil
+    local level = region.create(load, "cave")
+    saved = level.root.enemies[1]
+end
+aim()
+print(saved.hp)
+]],
+        "NUPP2623",
+        "can't be stored in `saved`, which can outlive `level`"
+    )
+end
+
+function M.aChildTaskCannotBorrowFromTheRegion(): nil
+    refuses(
+        [[
+local tasks = require("coroutine")
+local level = region.create(load, "cave")
+local scope = tasks.scope()
+local child = scope:spawn(|| -> level.root.enemies[1].hp)
+print(child:await())
+]],
+        "NUPP2602",
+        "a taking parameter cannot retain a borrowed value"
+    )
+end
+
+function M.aTaskMayWaitWhileItBorrowsFromItsOwnRegion(): nil
+    local result = accepts(
+        [[
+local tasks = require("coroutine")
+local function visit(name: string): integer
+    local level = region.create(load, name)
+    local first = level.root.enemies[1]
+    tasks.sleep(1)
+    first.hp = first.hp + 1
+    return first.hp
+end
+local scope = tasks.scope()
+local child = scope:spawn("cave", visit)
+return child:await()
+]]
+    )
+    testAssert.eq(program.run(result, "region"), 4)
+end
+
+function M.aRawYieldCannotStrandTheRegion(): nil
+    refuses(
+        [[
+local function visit(): nil
+    local level = region.create(load, "cave")
+    coroutine.yield()
+    print(level.root.name)
+end
+print(coroutine.create(visit))
+]],
+        "NUPP2603",
+        "cannot suspend while temporal obligation"
+    )
+end
+
+function M.valuesOfOneRegionMayNameEachOther(): nil
+    local result = accepts(
+        [[
+local level = region.create(load, "cave")
+local back = 0
+do
+    local first, second = level.root.enemies[1], level.root.enemies[2]
+    first.target = second
+    second.target = first
+    local target = first.target
+    back = target ~= nil and target.target ~= nil and target.target.hp or 0
+end
+own.drop(level)
+return back
+]]
+    )
+    testAssert.eq(program.run(result, "region"), 3)
+end
+
+local PART = [[
+local record Part is own.Closeable
+    id: integer
+    function close(takes self): nil
+    end
+end
+local record Kit
+    part: Part
+end
+local function make(id: integer): Part
+    return Part(id = id)
+end
+local function pack(id: integer): Kit
+    return Kit(part = Part(id = id))
+end
+]]
+
+function M.aRegionCannotHoldAValueWithACleanup(): nil
+    refuses(PART .. "local part = region.create(make, 4)\nown.drop(part)", "NUPP2623", "a region can't hold Part")
+    refuses(PART .. "local kit = region.create(pack, 4)\nown.drop(kit)", "NUPP2623", "a region can't hold Kit")
+end
+
+return M

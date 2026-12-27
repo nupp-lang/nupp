@@ -61,13 +61,13 @@ targets macOS ARM64/x64 and Linux GNU ARM64/x64. These C probes do not establish
 Nupp execution on those targets. Windows provisioning is explicitly refused
 until it has its own upstream MSVC recipe and evidence.
 
-`tests/core/guests/run.lua guestffi ffiaggregates` exercises the actual core
+`tests/core/guests/run.nupp guestffi ffiaggregates` exercises the actual core
 scalar, string, variadic, nested-struct, aggregate spill/return and callback
 paths. Callback cases include both active signatures, repeated registration,
 capacity stop, wrong-thread/shape refusal, recovery and entry teardown. Normal,
 spill and collection-stress runs are distinct from the upstream C probe.
 
-`tests/core/guests/run.lua ffiabi` calls an optimized C fixture with scalar
+`tests/core/guests/run.nupp ffiabi` calls an optimized C fixture with scalar
 signatures: `int8`, `uint8`, `int16`, `uint16` and Boolean arguments and
 results, which libffi extends as their C types; integer, narrow and float
 arguments past the argument registers, which Apple's ARM64 ABI packs at their

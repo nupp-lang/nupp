@@ -64,10 +64,30 @@ export const DECLARATION = "__nuppdecl"
 
 -- The type each record declaration made last, by its key and name. A save names a
 -- type by that key, and the code that declared it may be gone by the time the save is
--- loaded, so nothing else need hold the type. The types of loaded chunks are not here,
--- since every chunk's declarations have the same keys. A key counts declarations in
--- source order, which a hot reload may move, so the name says it is the same one.
+-- loaded, so nothing else need hold the type. The types of chunks without a module name
+-- are not here, since every such chunk's declarations have the same keys. A key counts
+-- declarations in source order, which a hot reload may move, so the name says it is the
+-- same one.
 local declaredTypes: {[string]: any} = {}
+
+const RUNTIME_KEY = "\0runtime\0"
+
+-- The modules that Lua's `load` and the compiler's units compile every chunk as.
+const NAMELESS: {[string]: boolean} = {["nupp.chunk"] = true, ["nupp.unit"] = true}
+
+--- The module that makes declaration `key`, or nil when the key doesn't name one.
+export function declaringModule(key: string): string?
+    local at = key:find(RUNTIME_KEY, 1, true)
+    local name = at ~= nil and key:sub(1, at - 1) or nil
+
+    return name ~= nil and NAMELESS[name] == nil and name or nil
+end
+
+-- Whether `key` is only one declaration's. `nupp run`, the test runner and a program
+-- that requires a source file load chunks too, and compile each as a module of its own.
+local function ownKey(key: string, loaded: boolean): boolean
+    return not loaded or declaringModule(key) ~= nil
+end
 
 local function declaredName(shape: any): string
     return shape.key .. "\0" .. shape.name
@@ -76,10 +96,12 @@ end
 --- Records that `owner` is the record type `shape` describes, which a snapshot saves
 --- its values by. `loaded` says a chunk declared it.
 export function declareShape(owner: any, shape: any, loaded: boolean): nil
-    shape.declaration = {key = shape.key}
+    -- The name is for a failure's report, which reads it from the memory of a program
+    -- that failed (nupp.runtime.core.failurereport).
+    shape.declaration = {key = shape.key, name = shape.name}
     snapshotShapes()[owner] = shape
     rawset(owner, DECLARATION, shape.declaration)
-    if not loaded and shape.key ~= nil then
+    if shape.key ~= nil and ownKey(shape.key as string, loaded) then
         declaredTypes[declaredName(shape)] = owner
     end
 end
@@ -91,6 +113,14 @@ export function superseded(owner: any, shape: any): boolean
     local latest = shape.key ~= nil and declaredTypes[declaredName(shape)] or nil
 
     return latest ~= nil and latest ~= owner
+end
+
+--- The key of the declaration that `owner` is a type of, or nil when it isn't one. A
+--- copy a snapshot restored has no shape here, and answers its declaration's.
+export function declarationKey(owner: any): string?
+    local declared = type(owner) == "table" and rawget(owner, DECLARATION) or nil
+
+    return type(declared) == "table" and declared.key as string? or nil
 end
 
 --- Whether two record types are of one declaration: the one type, or that type and a

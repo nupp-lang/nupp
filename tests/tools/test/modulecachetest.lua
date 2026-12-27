@@ -95,7 +95,7 @@ function M.aFileLoadedByTwoPathsKeepsAChunkForEach()
         end
         test.eq(kept, 4, "one chunk for each name")
     end)
-    require("nupp.compiler.process").run({"rm", "-rf", absolute})
+    scratchdir.remove(absolute)
 end
 
 -- A module of the checkout's own that the core compiles as an instance.

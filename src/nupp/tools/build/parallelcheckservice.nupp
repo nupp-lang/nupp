@@ -147,7 +147,8 @@ local function openContext(init: any): any
             nil,
             context.nominals,
             true,
-            checkGuard
+            checkGuard,
+            context.build ~= true and context.coreProgram == nil
         )
         for _, entry in ipairs(init.staged or {}) do
             session.stageBundled(entry.name, entry.replaceTypeOnly)
@@ -1134,7 +1135,8 @@ end
 
 -- Test hooks. `exit` stops before answering anything; `crash` stops on every check
 -- request; `crash-once` stops only in the first worker the coordinator started,
--- so the lane restarted in its place succeeds.
+-- so the lane restarted in its place succeeds. `compiler` names another compiler in
+-- every answer.
 local function injectedCrash(request: any): boolean
     if request.kind ~= "check" then
         return false
@@ -1180,6 +1182,7 @@ export function main(): integer
         local answer = ok and result or {ok = false, problem = tostring(result)}
         answer.schema = 1
         answer.requestId = request.requestId
+        answer.compiler = failure == "compiler" and "another" or fingerprint.runningCompiler()
 
         return encoded(answer)
     end

@@ -710,7 +710,7 @@ export function check(code: {Instruction}, seed: integer): Checked
     -- Alone, it leaves every reference where a collection finds it.
     safepoints.find(alone)
     local optimized = build(code)
-    passes.run(optimized, living)
+    passes.run(optimized, false, living)
     local held, problem = pcall(safepoints.find, optimized)
 
     return {

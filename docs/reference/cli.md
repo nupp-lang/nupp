@@ -910,7 +910,9 @@ type's `close`, and a bare `install()` inside `foo.gpu` is listed under
 A name matches from its end. `close`, `File.close` and `app.file.File.close` all
 find the same method, and `close` does not find `closeAll`. A name that several
 declarations share prints each one with its own uses, and more than ten print the
-definitions alone. Quote a pattern so the shell does not expand it:
+definitions alone. When the project has nothing of the name, the search looks at
+what the standard library and the project's packages export. Quote a pattern so the
+shell does not expand it:
 
 ```bash
 nupp grep '*lower*'
@@ -2072,7 +2074,7 @@ List the project's saved runs, newest first.
 A run goes after 7 days, or when the project's runs pass 2 GiB, unless `keep`
 marks it.
 
-Example:
+Examples:
 
     nupp debug list
 
@@ -2114,7 +2116,7 @@ Options:
 ```text [nupp debug delete --help]
 Delete a saved run, with its reports and output.
 
-Example:
+Examples:
 
     nupp debug delete k7f2
 
@@ -2331,7 +2333,8 @@ Options:
   --dry-run          Print the migration plan without changing files.
   --dialect DIALECT  Select the source migration dialect.
   --edition EDITION  Migrate a package to this edition.
-  --methods          Move the functions in each type's block to after the block.
+  --methods          Move the functions in each type's block to after the
+                     block.
   --format FORMAT, --json, --text
                      Select the report representation.
   --schema           Print the JSON Schema of JSON output and exit.

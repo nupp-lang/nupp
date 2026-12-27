@@ -48,6 +48,34 @@ export function named(ctx: voidptr, name: uint64): uint64
     return (chunk & values.PAYLOAD) + 1ULL
 end
 
+-- The name of the module whose chunk is `target`, or nil.
+export function nameOf(ctx: voidptr, target: uint64): uint64
+    local names = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("modulenames"))
+    if names == 0ULL then
+        return values.NIL
+    end
+    local table = names & values.PAYLOAD
+    local name = tables.nextKey(table, values.NIL)
+    while name ~= values.NIL and name ~= tables.ABSENT do
+        if tables.get(table, name) == values.TAG_INTEGER | target then
+            return name
+        end
+        name = tables.nextKey(table, name)
+    end
+
+    return values.NIL
+end
+
+-- Whether function `target` is a module's chunk, which `begin` can run.
+export function initializer(c: voidptr, target: uint64): boolean
+    local record = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
+        native.index(target * native.sizeOf<catalog.Function>())
+    )
+
+    return native.load64(record, native.fieldOffset<catalog.Function>("kind")) == catalog.INITIALIZER
+end
+
 -- The value module chunk `target` answered, or 0 before it has run.
 export function cached(ctx: voidptr, target: uint64): uint64
     local loaded = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("loaded"))
@@ -94,11 +122,7 @@ export function begin(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint64,
     if target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
         return 0ULL
     end
-    local record = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(target * native.sizeOf<catalog.Function>())
-    )
-    if native.load64(record, native.fieldOffset<catalog.Function>("kind")) ~= catalog.INITIALIZER then
+    if not initializer(c, target) then
         return 0ULL
     end
     local info = native.offset(
