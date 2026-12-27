@@ -1,0 +1,532 @@
+module nupp.core.optimize.superwords
+
+--[[
+Superword vectorization (Larsen and Amarasinghe, "Exploiting Superword Level
+Parallelism with Multimedia Instruction Sets", 2000).
+
+Two stores to words next to each other in memory become one of a vector, where
+what they store can be made two at a time: loaded from words next to each other,
+or given by one operation from operands that can. A pair of values that cannot
+is put into a vector as it is. Each lane is computed as it was, in its place, so
+a float's result is the same bits.
+
+The vector's code goes where the second of the two stores was. The first store
+and the loads move down to it, past nothing that may touch the same memory and
+past no operation that may leave or call. A scalar that something else reads
+stays, and the pass that removes what nothing reads takes the rest.
+
+A vector can't be spilled or live across a call, so all the code of one pair
+stands together and holds few at a time.
+]]
+
+const addresses = require("nupp.core.optimize.addresses")
+const flat = require("nupp.compiler.vm.graphflat")
+const numbering = require("nupp.core.optimize.numbering")
+const ranges = require("nupp.core.optimize.ranges")
+const scope = require("nupp.core.optimize.scope")
+const signatures = require("nupp.compiler.vm.graphsignatures")
+const words = require("nupp.core.optimize.words")
+const {type Access} = require("nupp.core.optimize.addresses")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+const WORD = 8
+
+-- The most vectors made for one pair of stores, fewer than either processor
+-- has registers for.
+const MOST = 12
+
+-- The vector operator each scalar operation is a lane of.
+const OPERATORS: {
+    [string]: string
+} = {
+    IAdd = "add",
+    ISub = "sub",
+    IAnd = "and",
+    IOr = "or",
+    IXor = "xor",
+    FAdd = "add",
+    FSub = "sub",
+    FMul = "mul",
+    FDiv = "div"
+}
+
+-- The operations whose operands may change places. A float's may not: which
+-- operand's NaN is given depends on the place.
+const COMMUTATIVE: {[string]: boolean} = {IAdd = true, IAnd = true, IOr = true, IXor = true}
+
+-- What a vector of each kind costs to make of two different scalars, in the
+-- operations one saves.
+const GATHERING: {[string]: integer} = {int64x2 = 2, float64x2 = 1}
+
+-- A vector to make: `load` from where its low lane's load reads, `operate` on
+-- vectors `left` and `right`, or `gather` of the two values themselves. Its lanes
+-- are instructions for the first two and values for the last.
+local type Pack = {
+    form: string,
+    vector: string,
+    low: integer,
+    high: integer,
+    operator: string,
+    left: integer,
+    right: integer
+}
+
+-- A block being looked through. Only its own memory operations have an access.
+local type Block = {
+    graph: Graph,
+    at: integer,
+
+    --- By instruction, its place in the block, and what it does to memory.
+    places: {[integer]: integer},
+    accesses: {[integer]: Access},
+
+    --- By value, how many operands, terminators and edges read it.
+    readers: {[integer]: integer}
+}
+
+-- The vector two values of `kind` make, or nil for one that is in none.
+local function vectorOf(kind: string): string?
+    if kind == "uint64" then
+        return "int64x2"
+    end
+    for vector, lane in pairs(signatures.nativeVectorLanes) do
+        if lane == kind then
+            return vector
+        end
+    end
+
+    return nil
+end
+
+-- How often each value of `g` is read.
+local function countReaders(g: Graph): {[integer]: integer}
+    local readers: {[integer]: integer} = {}
+
+    local function read(id: integer): integer
+        readers[id] = (readers[id] or 0) + 1
+
+        return id
+    end
+
+    for at = 1, #g.heads do
+        local id = g.heads[at]
+        while id ~= 0 do
+            scope.rewriteOperands(g, id, read)
+            id = g.nexts[id]
+        end
+        scope.rewriteEnd(g, at, read)
+    end
+
+    return readers
+end
+
+local function look(g: Graph, at: integer, readers: {[integer]: integer}): Block
+    local block: Block = {graph = g, at = at, places = {}, accesses = {}, readers = readers}
+    local place: integer = 0
+    local id = g.heads[at]
+    while id ~= 0 do
+        place += 1
+        block.places[id] = place
+        local access = addresses.of(g, id)
+        if access ~= nil then
+            block.accesses[id] = access as Access
+        end
+        id = g.nexts[id]
+    end
+
+    return block
+end
+
+-- The value store `id` writes, 0 for an instruction that is no store.
+local function storedBy(g: Graph, id: integer): integer
+    return switch g.operations[id] do
+        case "NativeStore" -> flat.argument(g, id, 3) as integer
+        case "SlotStore" -> flat.argument(g, id, 2) as integer
+        else -> 0
+    end
+end
+
+-- Whether instruction `id` can move down to `to` in its block: nothing between
+-- may touch what it does, but for `partner`, which moves with it.
+local function movesDown(block: Block, id: integer, to: integer, partner: integer): boolean
+    local g = block.graph
+    local moved = block.accesses[id] as Access
+    local writes = numbering.effectOf(g, id) == "write"
+    local other = g.nexts[id]
+    while other ~= to do
+        local effect = numbering.effectOf(g, other)
+        if effect == "read" or effect == "write" then
+            local access = block.accesses[other]
+            local matters = other ~= partner and (writes or effect == "write")
+            if matters and (access == nil or addresses.meet(moved, access as Access)) then
+                return false
+            end
+        elseif effect ~= "pure" and (writes or effect ~= "trap") then
+            return false
+        end
+        other = g.nexts[other]
+    end
+
+    return true
+end
+
+-- The value whose element of a span access `id` is of, 0 for an access of none.
+local function indexOf(g: Graph, id: integer): integer
+    local name = g.operations[id]
+    if name ~= "NativeLoad" and name ~= "NativeStore" then
+        return 0
+    end
+
+    return ranges.elementIndex(g, flat.argument(g, id, 2) as integer)
+end
+
+-- Whether the accesses `low` and `high` can be proved inside their span as one,
+-- in the terms nupp.core.optimize.boundscheck proves it in: neither cites a
+-- compare of signed integers, which proves only its own, and the indexes are of
+-- one value.
+local function provable(g: Graph, low: integer, high: integer): boolean
+    local first, second = indexOf(g, low), indexOf(g, high)
+    for _, id in ipairs({low, high}) do
+        local cited = g.facts[id]
+        if cited ~= 0 and (first == 0 or g.kinds[flat.argument(g, cited, 1) as integer] ~= "uint64") then
+            return false
+        end
+    end
+    if first == 0 or second == 0 then
+        return first == second
+    end
+    local from, more = words.shifted(g, first)
+    local to, further = words.shifted(g, second)
+
+    return from == to and further == more + 1 and flat.argument(g, low, 1) == flat.argument(g, high, 1)
+end
+
+-- Whether `low` and `high`, instructions of the block, read or write the two
+-- words of one vector.
+local function adjacent(block: Block, low: integer, high: integer): boolean
+    local first, second = block.accesses[low], block.accesses[high]
+
+    return first ~= nil
+        and second ~= nil
+        and first.bytes == WORD
+        and second.bytes == WORD
+        and addresses.follows(first as Access, second as Access)
+        and provable(block.graph, low, high)
+end
+
+-- The packs for one pair of stores, each after those it is made of.
+local type Tree = {
+    block: Block,
+
+    --- The two stores in the order they stand.
+    first: integer,
+    last: integer,
+
+    --- The last pack is what is stored.
+    packs: {Pack},
+
+    --- By the two values, the pack already made of them.
+    made: {[string]: integer},
+
+    --- By value, how many of its readers are packed.
+    packed: {[integer]: integer}
+}
+
+-- The instruction of the block that gives `id`, casts looked through, or 0.
+local function within(tree: Tree, id: integer): integer
+    local g = tree.block.graph
+    local definition = g.definitions[words.bitsOf(g, id)]
+
+    return definition ~= 0 and g.owners[definition] == tree.block.at and definition or 0
+end
+
+local function sameValue(g: Graph, low: integer, high: integer): boolean
+    low, high = words.bitsOf(g, low), words.bitsOf(g, high)
+    local constant = words.known(g, low)
+
+    return low == high or constant ~= nil and constant == words.known(g, high)
+end
+
+-- Whether `low` and `high` can be read as one vector where the tree's code goes.
+local function loadable(tree: Tree, low: integer, high: integer): boolean
+    local g, block = tree.block.graph, tree.block
+    for _, id in ipairs({low, high}) do
+        if id == 0 or numbering.effectOf(g, id) ~= "read" or block.places[id] > block.places[tree.last] then
+            return false
+        end
+    end
+
+    return adjacent(block, low, high)
+        and movesDown(block, low, tree.last, tree.first)
+        and movesDown(block, high, tree.last, tree.first)
+end
+
+-- The operation of the block that gives both `low` and `high`, or nil.
+local function shared(tree: Tree, low: integer, high: integer): string?
+    local g = tree.block.graph
+    if low == 0 or high == 0 or g.operations[low] ~= g.operations[high] then
+        return nil
+    end
+    local name = g.operations[low]
+
+    return OPERATORS[name] ~= nil and name or nil
+end
+
+-- Whether values `low` and `high` are more than two values side by side.
+local function alike(tree: Tree, low: integer, high: integer): boolean
+    local g = tree.block.graph
+    local first, second = within(tree, low), within(tree, high)
+
+    return sameValue(g, low, high)
+        or shared(tree, first, second) ~= nil
+        or first ~= 0 and second ~= 0 and adjacent(tree.block, first, second)
+end
+
+-- Notes that a packed operation reads `id`, and the casts it is read through.
+local function read(tree: Tree, id: integer): nil
+    local g = tree.block.graph
+    tree.packed[id] = (tree.packed[id] or 0) + 1
+    local cast = words.recast(g, id)
+    if cast ~= 0 and tree.packed[id] == tree.block.readers[id] then
+        read(tree, flat.argument(g, cast, 1) as integer)
+    end
+end
+
+local pack: function(Tree, integer, integer, string?): integer
+
+-- The pack of what operation `name` gives in instructions `low` and `high`, or
+-- nil when its operands can't be packed.
+local function operating(tree: Tree, name: string, low: integer, high: integer): Pack?
+    local g = tree.block.graph
+    local a, b = flat.argument(g, low, 1) as integer, flat.argument(g, low, 2) as integer
+    local c, d = flat.argument(g, high, 1) as integer, flat.argument(g, high, 2) as integer
+    if COMMUTATIVE[name]
+        and not (alike(tree, a, c) and alike(tree, b, d))
+        and alike(tree, a, d)
+        and alike(tree, b, c)
+    then
+        c, d = d, c
+    end
+    local vector = vectorOf(g.kinds[g.results[low]]) as string
+    local left = pack(tree, a, c, vector)
+    local right = left ~= 0 and pack(tree, b, d, vector) or 0
+    if right == 0 then
+        return nil
+    end
+    for _, id in ipairs({a, b, c, d}) do
+        read(tree, id)
+    end
+
+    return {
+        form = "operate",
+        vector = vector,
+        low = low,
+        high = high,
+        operator = OPERATORS[name] as string,
+        left = left,
+        right = right
+    }
+end
+
+-- Adds the pack of `low` and `high` to the tree, after what it is made of, and
+-- answers its number, or 0 when they have none or the tree has too many. It is a
+-- `wanted`, or either kind of vector where that is nil.
+pack = function(tree: Tree, low: integer, high: integer, wanted: string?): integer
+    local g = tree.block.graph
+    local own = vectorOf(g.kinds[low])
+    if own == nil or own ~= vectorOf(g.kinds[high]) then
+        return 0
+    end
+    local vector: string = wanted or own as string
+    local key = ("%d %d %s"):format(words.bitsOf(g, low), words.bitsOf(g, high), vector)
+    local held = tree.made[key]
+    if held ~= nil then
+        return held as integer
+    end
+    local first, second = within(tree, low), within(tree, high)
+    local name = not sameValue(g, low, high) and shared(tree, first, second) or nil
+    local result = name ~= nil and vectorOf(g.kinds[g.results[first]]) or nil
+    local made: Pack? = {form = "gather", vector = vector, low = low, high = high, operator = "", left = 0, right = 0}
+    if result ~= nil and (wanted == nil or wanted == result) then
+        made = operating(tree, name as string, first, second)
+    elseif loadable(tree, first, second) then
+        made = {form = "load", vector = vector, low = first, high = second, operator = "", left = 0, right = 0}
+    end
+    if made == nil or #tree.packs >= MOST then
+        return 0
+    end
+    tree.packs[#tree.packs + 1] = made as Pack
+    tree.made[key] = #tree.packs
+
+    return #tree.packs
+end
+
+-- What the tree takes out of the code, less what it puts in.
+local function saving(tree: Tree): integer
+    local g = tree.block.graph
+    -- One store in place of two.
+    local saved: integer = 1
+    for _, made in ipairs(tree.packs) do
+        if made.form == "gather" then
+            saved -= sameValue(g, made.low, made.high) and 1 or GATHERING[made.vector] as integer
+        else
+            saved -= 1
+            for _, lane in ipairs({made.low, made.high}) do
+                local id = g.results[lane]
+                saved += tree.packed[id] == tree.block.readers[id] and 1 or 0
+            end
+        end
+    end
+
+    return saved
+end
+
+-- Puts operation `name` ahead of the tree's last store.
+local function put(
+    tree: Tree,
+    name: string,
+    kind: string?,
+    first: any,
+    second: any?,
+    third: any?,
+    fourth: any?
+): integer
+    local g = tree.block.graph
+
+    return flat.insert(g, tree.last, name, kind, g.positions[tree.last], first, second, third, fourth)
+end
+
+-- The address and byte offset, as values, that load or store `id` is at.
+local function addressOf(tree: Tree, id: integer): (integer, integer)
+    local g = tree.block.graph
+    local base = flat.argument(g, id, 1) as integer
+    local index = switch g.operations[id] do
+        case "SlotLoad" -> flat.argument(g, id, 2)
+        case "SlotStore" -> flat.argument(g, id, 3)
+        else -> nil
+    end
+    if index == nil then
+        return base, flat.argument(g, id, 2) as integer
+    end
+
+    return base, g.results[put(tree, "NativeConstant", "int64", (index as integer) * WORD)]
+end
+
+-- Has vector access `made` cite what the scalar accesses `low` and `high` do.
+local function cite(g: Graph, made: integer, low: integer, high: integer): nil
+    flat.cite(g, made, g.facts[high] ~= 0 and g.facts[high] or g.facts[low])
+end
+
+-- Puts the tree's code in the block and takes out the two stores.
+local function replace(tree: Tree, low: integer, high: integer): nil
+    local g = tree.block.graph
+    local values: {integer} = {}
+    for index, made in ipairs(tree.packs) do
+        local id: integer
+        if made.form == "load" then
+            local base, offset = addressOf(tree, made.low)
+            id = put(tree, "NativeVLoad", made.vector, base, offset, flat.VECTOR_BYTES)
+            cite(g, id, made.low, made.high)
+        elseif made.form == "operate" then
+            id = put(tree, "NativeVBinary", made.vector, values[made.left], values[made.right], made.operator)
+        elseif sameValue(g, made.low, made.high) then
+            id = put(tree, "NativeVPair", made.vector, made.low, made.low)
+        else
+            id = put(tree, "NativeVPair", made.vector, made.low, made.high)
+        end
+        values[index] = g.results[id]
+    end
+    local base, offset = addressOf(tree, low)
+    local stored = put(tree, "NativeVStore", nil, base, offset, values[#values], flat.VECTOR_BYTES)
+    cite(g, stored, low, high)
+    flat.remove(g, low)
+    flat.remove(g, high)
+end
+
+-- Makes one store of `low` and `high`, which write words next to each other,
+-- where that saves something. Answers whether it did.
+local function packStores(block: Block, low: integer, high: integer): boolean
+    local g = block.graph
+    if not adjacent(block, low, high) then
+        return false
+    end
+    local inOrder = block.places[low] < block.places[high]
+    local tree: Tree = {
+        block = block,
+        first = inOrder and low or high,
+        last = inOrder and high or low,
+        packs = {},
+        made = {},
+        packed = {}
+    }
+    if not movesDown(block, tree.first, tree.last, 0) then
+        return false
+    end
+    local a, b = storedBy(g, low), storedBy(g, high)
+    if pack(tree, a, b, nil) == 0 then
+        return false
+    end
+    read(tree, a)
+    read(tree, b)
+    if saving(tree) <= 0 then
+        return false
+    end
+    replace(tree, low, high)
+
+    return true
+end
+
+-- The stores of a word in the block, in the order of where they write.
+local function storesOf(block: Block): {integer}
+    local g = block.graph
+    local found: {integer} = {}
+    local id = g.heads[block.at]
+    while id ~= 0 do
+        if storedBy(g, id) ~= 0 and (block.accesses[id] as Access).bytes == WORD then
+            found[#found + 1] = id
+        end
+        id = g.nexts[id]
+    end
+    table.sort(found, function(a: integer, b: integer): boolean
+        local first, second = block.accesses[a] as Access, block.accesses[b] as Access
+        if first.sum ~= second.sum then
+            return first.sum < second.sum
+        elseif first.distance ~= second.distance then
+            return first.distance < second.distance
+        end
+
+        return block.places[a] < block.places[b]
+    end)
+
+    return found
+end
+
+-- Packs the stores of block `at`. Answers whether there were any it could.
+local function packBlock(g: Graph, at: integer, readers: {[integer]: integer}): boolean
+    local block = look(g, at, readers)
+    local stores = storesOf(block)
+    local changed = false
+    local index: integer = 1
+    while index < #stores do
+        if packStores(block, stores[index], stores[index + 1]) then
+            changed = true
+            index += 1
+            block = look(g, at, readers)
+        end
+        index += 1
+    end
+
+    return changed
+end
+
+--- Makes one of each two stores of `g` that can be a vector's. Answers whether
+--- there were any.
+export function run(g: Graph): boolean
+    local readers = countReaders(g)
+    local changed = false
+    for at = 1, #g.heads do
+        changed = packBlock(g, at, readers) or changed
+    end
+
+    return changed
+end

@@ -1,0 +1,92 @@
+module nupp.core.optimize.words
+
+--- What a graph's word operations make of a value: the constants, casts and
+--- sums the passes that reason about indexes and addresses look through.
+const flat = require("nupp.compiler.vm.graphflat")
+
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+--- The instruction that gives value `id`, where it is operation `name`, or 0.
+export function made(g: Graph, id: integer, name: string): integer
+    local definition = g.definitions[id]
+
+    return definition ~= 0 and g.operations[definition] == name and definition or 0
+end
+
+--- `id` without the casts between the two kinds of a 64-bit word.
+export function bare(g: Graph, id: integer): integer
+    local cast = made(g, id, "NativeWordCast")
+    while cast ~= 0 do
+        id = flat.argument(g, cast, 1) as integer
+        cast = made(g, id, "NativeWordCast")
+    end
+
+    return id
+end
+
+--- The integer `id` always is, or nil.
+export function known(g: Graph, id: integer): integer?
+    local definition = made(g, bare(g, id), "NativeConstant")
+    local value = definition ~= 0 and flat.argument(g, definition, 1) or nil
+
+    return math.type(value) == "integer" and value as integer or nil
+end
+
+--- What `id` is `amount` more than or times, through operation `name`, or 0.
+export function apart(g: Graph, id: integer, name: string, amount: integer): integer
+    local definition = made(g, bare(g, id), name)
+    if definition == 0 then
+        return 0
+    end
+    local left, right = flat.argument(g, definition, 1) as integer, flat.argument(g, definition, 2) as integer
+    if known(g, right) == amount then
+        return bare(g, left)
+    elseif known(g, left) == amount then
+        return bare(g, right)
+    end
+
+    return 0
+end
+
+-- The operations that give the bits they are given.
+const SAME_BITS: {[string]: boolean} = {NativeWordCast = true, NativeFloatBits = true, NativeFloatFromBits = true}
+
+--- The instruction that gives `id` the bits of a value of another kind, or 0.
+export function recast(g: Graph, id: integer): integer
+    local definition = g.definitions[id]
+
+    return definition ~= 0 and SAME_BITS[g.operations[definition]] and definition or 0
+end
+
+--- The value whose bits `id` has, whatever kind it is read as.
+export function bitsOf(g: Graph, id: integer): integer
+    local cast = recast(g, id)
+    while cast ~= 0 do
+        id = flat.argument(g, cast, 1) as integer
+        cast = recast(g, id)
+    end
+
+    return id
+end
+
+--- The value `id` is a constant more than, and that constant, 0 where there is
+--- none.
+export function shifted(g: Graph, id: integer): (integer, integer)
+    local more: integer = 0
+    id = bare(g, id)
+    local sum = made(g, id, "IAdd")
+    while sum ~= 0 do
+        local left, right = flat.argument(g, sum, 1) as integer, flat.argument(g, sum, 2) as integer
+        local constant = known(g, right)
+        if constant == nil then
+            left, constant = right, known(g, left)
+        end
+        if constant == nil then
+            return id, more
+        end
+        id, more = bare(g, left), more + (constant as integer)
+        sum = made(g, id, "IAdd")
+    end
+
+    return id, more
+end

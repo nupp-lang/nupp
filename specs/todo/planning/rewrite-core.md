@@ -209,7 +209,7 @@ is deleted, not kept as a pointer.
 | core-design-tables-and-objects, struct-references | Deleted. The language core replaces them. |
 | nupp-native-runtime | Narrowed. Its core tasks (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) leave it for the phase 5 and 6 specs. Its TLS, task, reactor, process, I/O, HTTP, snapshot history and LSP tasks stay. |
 | rewrite-nupp | Deleted. This spec takes over the landing order and folds in `rewrite-nupp-runtime`. |
-| vectorization, x64-register-allocation | Wait on rewrite-core, and are rewritten against the optimizing tier's graph first. Register allocation is re-scoped to the allocator that release builds need on both architectures. |
+| vectorization, x64-register-allocation | Wait on the optimizing tier, whose `opt-retarget-specs` wrote them against its graph. Register allocation is the allocator that release builds need on both architectures. |
 | nupp-language-contract | Revised. Its requirement to keep tables, dynamic values and protected calls, and its `.lua` input, give way to the language core. Its library and diagnostic tasks continue. |
 | nupp-runtime-contracts, vm-snapshots-rewind-tecs | Kept as the records of the current core, which source comments cite. The contracts replace their bytecode, value, collector and dirty-tracking sections when the current core is deleted. |
 | snapshot-policies | Continues, except `snapshot-dirty-tracking` and `snapshot-delta-capture`, which wait on snapshot-cards. |
