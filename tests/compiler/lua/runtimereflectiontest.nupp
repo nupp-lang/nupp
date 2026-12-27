@@ -223,6 +223,9 @@ end
     collectgarbage("collect")
     testAssert.eq(typeKept(), true, "a live descriptor retains its type")
     held.info = nil
+    -- The runtime holds the last type a module's declaration made, which a save may
+    -- name, so the declaration runs again to let go of this one.
+    make()
     collectgarbage("collect")
     collectgarbage("collect")
     testAssert.eq(collected(1), true, "an unused local type is collectible")

@@ -673,6 +673,7 @@ local function imageX64(s, entered, instructions, stopOpcode, measure)
         body = BODY,
         spill = SPILL,
         returned = VARS + 72,
+        output = VARS + 80,
         exit = EXIT,
         charges = CHARGES,
         fails = FAILS,

@@ -53,13 +53,6 @@ local function jump(b, register)
     code.write(b, x64.registers(32, "\xff", 4, register))
 end
 
-local function call(b, symbol, continuation)
-    rip(b, R11, continuation)
-    store(b, R11, R15, 0)
-    code.link(b, JUMP, symbol)
-    code.label(b, continuation)
-end
-
 -- Every runtime instance gets its own cache from the bridge packet. A
 -- library named relative to the artifact uses the directory the bridge
 -- exposed for this entry.
@@ -179,13 +172,29 @@ local function guestEntry(plan, compiledEntry)
     local workerAt = saved + 4 * WORD
     local originalHandlerAt = saved + 5 * WORD
     local frameAt = saved + 6 * WORD
+    local outputAt = saved + 7 * WORD
     local probeAt = saved + 8 * WORD
     local recordExit = compiledEntry and compiledEntry.recordExit
-    local extra = (recordExit and 8 + OPCODES or 6) * WORD
+    local extra = (recordExit and 8 + OPCODES or 8) * WORD
     local bindingAt, worldAt = plan.bindingOffset + extra, plan.worldOffset + extra
     local storageAt, poolAt = plan.storageOffset + extra, plan.poolOffset + extra
     local dispatchAt, servicesAt = plan.dispatchOffset + extra, plan.servicesOffset + extra
     local arenaAt = plan.spillOffset + extra
+
+    -- Nupp code keeps R14 and R15 and may overwrite R12, the scratch memory
+    -- here, and R13, the output.
+    local function restore()
+        address(b, R12, R15, -arenaAt)
+        load(b, R13, R12, outputAt)
+    end
+
+    local function call(symbol, continuation)
+        rip(b, R11, continuation)
+        store(b, R11, R15, 0)
+        code.link(b, JUMP, symbol)
+        code.label(b, continuation)
+        restore()
+    end
 
     move(b, R13, RSI)
     if compiledEntry then
@@ -198,6 +207,7 @@ local function guestEntry(plan, compiledEntry)
     end
     load(b, R14, RDI, 56)
     load(b, R12, RDI, 40)
+    store(b, R13, R12, outputAt)
     if plan.workerOrdinal then
         load(b, R10, RDI, 96)
         store(b, R10, R12, workerAt)
@@ -223,7 +233,7 @@ local function guestEntry(plan, compiledEntry)
     store(b, R11, R12, returnAt)
     address(b, RDI, R12, servicesAt)
     constant(b, RSI, plan.servicesBytes)
-    call(b, "nupp.runtime.core.guestscope.prepareOwned", prepared)
+    call("nupp.runtime.core.guestscope.prepareOwned", prepared)
     store(b, RAX, R12, scopeAt)
     iszero(b, RAX)
     code.branch(b, JE, failed)
@@ -241,7 +251,7 @@ local function guestEntry(plan, compiledEntry)
     constant(b, R10, 0)
     store(b, R10, R15, 2 * WORD)
     store(b, RAX, R15, 3 * WORD)
-    call(b, "nupp.runtime.core.guestscope.open", opened)
+    call("nupp.runtime.core.guestscope.open", opened)
     code.write(b, "\x48\x83\xf8\x01")
     code.branch(b, JNE, failed)
 
@@ -267,7 +277,7 @@ local function guestEntry(plan, compiledEntry)
         constant(b, RSI, plan.workerOrdinal)
         code.label(b, chooseWorker)
     end
-    call(b, "nupp.runtime.core.guestentry.start", started)
+    call("nupp.runtime.core.guestentry.start", started)
     iszero(b, RAX)
     code.branch(b, JE, failed)
     store(b, RAX, R12, originalAt)
@@ -325,9 +335,10 @@ local function guestEntry(plan, compiledEntry)
     store(b, R10, R15, 0)
     jump(b, R11)
     code.label(b, returned)
+    restore()
     move(b, RDI, R12)
     load(b, RSI, R12, scopeAt)
-    call(b, "nupp.runtime.core.guestuncaught.recover", recovered)
+    call("nupp.runtime.core.guestuncaught.recover", recovered)
     iszero(b, RAX)
     code.branch(b, JE, complete)
     move(b, RDI, RAX)
@@ -339,7 +350,7 @@ local function guestEntry(plan, compiledEntry)
     move(b, RDI, R12)
     load(b, RSI, R12, originalAt)
     load(b, RDX, R12, context.ROOT_SERIAL)
-    call(b, "nupp.runtime.core.guestentry.complete", completed)
+    call("nupp.runtime.core.guestentry.complete", completed)
     code.write(b, "\x48\x83\xf8\x01")
     code.branch(b, JNE, failed)
     load(b, R10, R12, context.STATUS)
@@ -359,9 +370,9 @@ local function guestEntry(plan, compiledEntry)
     iszero(b, RDI)
     code.branch(b, JE, done)
     move(b, RSI, RDI)
-    call(b, "nupp.runtime.core.guestscope.close", closed)
+    call("nupp.runtime.core.guestscope.close", closed)
     load(b, RDI, R12, scopeAt)
-    call(b, "nupp.runtime.core.guestscope.finish", finished)
+    call("nupp.runtime.core.guestscope.finish", finished)
     iszero(b, RAX)
     code.branch(b, JNE, done)
     load(b, RAX, R12, resultAt)
@@ -370,7 +381,10 @@ local function guestEntry(plan, compiledEntry)
     jump(b, R11)
 
     if compiledEntry then
+        -- A handler's fifth argument is the context, which the scratch memory
+        -- starts with.
         code.label(b, route)
+        move(b, R12, R8)
         load(b, R10, R9, frame.functionId)
         constant(b, R11, compiledEntry.owner)
         code.write(b, x64.registers(64, "\x3b", R10, R11))
@@ -387,6 +401,7 @@ local function guestEntry(plan, compiledEntry)
             address(b, R11, R12, probeAt)
             store(b, R11, R12, context.DISPATCH_TABLE)
         end
+        load(b, R13, R12, outputAt)
         constant(b, R10, 1)
         store(b, R10, R13, WORD)
         code.link(b, JUMP, COMPILED_ENTRY)
@@ -399,6 +414,7 @@ local function guestEntry(plan, compiledEntry)
         -- Observe only the first dispatch out of compiled code. A dispatch
         -- into its caller keeps the sentinel written at entry.
         code.label(b, observe)
+        move(b, R12, R8)
         address(b, R11, R12, dispatchAt)
         store(b, R11, R12, context.DISPATCH_TABLE)
         load(b, R10, R12, frameAt)
@@ -407,6 +423,7 @@ local function guestEntry(plan, compiledEntry)
         load(b, R10, R9, frame.code)
         move(b, R11, RDI)
         code.write(b, x64.registers(64, "\x2b", R11, R10))
+        load(b, R13, R12, outputAt)
         store(b, R11, R13, 2 * WORD)
         code.label(b, dispatchObserved)
         code.write(b, x64.memory(32, "\x0f\xb6", R10, RDI, 0))
