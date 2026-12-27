@@ -11,9 +11,7 @@ metamethod's call (`CALLED`).
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
-const program = require("nupp.runtime.vm.program")
 const values = require("nupp.runtime.vm.values")
-const slots = require("nupp.runtime.vm.slots")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
 const ints = require("nupp.runtime.core.coreintegers")
 const strings = require("nupp.runtime.core.corestrings")
@@ -53,13 +51,34 @@ const D: int64 = 4
 const WORD_BYTES: uint64 = 8ULL
 const CONSTANT_TAG: uint64 = 0xffff000000000000ULL
 
-local function read(frame: voidptr, pc: voidptr, regs: voidptr, at: int64): uint64
-    return slots.readValue(frame, regs, program.readByte(pc, at))
+-- The handlers read an instruction and the slots it names with what only a handler
+-- may (nupp.runtime.vm.program and slots), so these functions read the words.
+local function operand(pc: voidptr, at: int64): uint64
+    return native.word(native.load8(pc, at))
+end
+
+-- The number in the last field of the instruction at `pc`.
+local function wide(pc: voidptr): uint64
+    return native.word(native.load32(pc, D))
+end
+
+local function load(regs: voidptr, slot: uint64): uint64
+    return native.load64(regs, native.index(slot * WORD_BYTES))
+end
+
+-- What is in the slot the instruction at `pc` names in its byte `at`.
+local function read(pc: voidptr, regs: voidptr, at: int64): uint64
+    return load(regs, operand(pc, at))
+end
+
+-- Puts `value` in the slot the instruction at `pc` names for its result.
+local function put(pc: voidptr, regs: voidptr, value: uint64): nil
+    @unsafe native.store64(regs, native.index(operand(pc, A) * WORD_BYTES), value)
 end
 
 -- The string the instruction at `pc` indexes by.
 local function named(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    return ops.pooledString(ctx, frame, native.word(program.readSigned32(pc, D)))
+    return ops.pooledString(ctx, frame, wide(pc))
 end
 
 -- What the instruction did, given what `guestindex` answered in place of a value.
@@ -77,23 +96,23 @@ local function outcome(ctx: voidptr, answer: uint64): uint64
 end
 
 -- Puts `answer`, a value or one of `guestindex`'s in its place, in slot `a`.
-local function land(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr, answer: uint64): uint64
+local function land(ctx: voidptr, pc: voidptr, regs: voidptr, answer: uint64): uint64
     local status = outcome(ctx, answer)
     if status == DONE then
-        slots.writeValue(frame, regs, program.readByte(pc, A), answer)
+        put(pc, regs, answer)
     end
 
     return status
 end
 
 local function get(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr, key: uint64): uint64
-    local subject = read(frame, pc, regs, B)
+    local subject = read(pc, regs, B)
     local value = guestindex.direct(ctx, pc, subject, key)
     if value == guestindex.MISSING then
-        value = guestindex.read(ctx, frame, pc, subject, key, native.word(program.readByte(pc, A)))
+        value = guestindex.read(ctx, frame, pc, subject, key, operand(pc, A))
     end
 
-    return land(ctx, frame, pc, regs, value)
+    return land(ctx, pc, regs, value)
 end
 
 --- `GETKEY.V`.
@@ -111,7 +130,7 @@ export function getidx(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr)
         return FAILED
     end
 
-    return get(ctx, frame, pc, regs, read(frame, pc, regs, C))
+    return get(ctx, frame, pc, regs, read(pc, regs, C))
 end
 
 --- `SETKEY.V`.
@@ -121,7 +140,7 @@ export function setkey(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr)
     end
     local key = named(ctx, frame, pc)
 
-    return outcome(ctx, guestindex.write(ctx, frame, pc, read(frame, pc, regs, A), key, read(frame, pc, regs, B)))
+    return outcome(ctx, guestindex.write(ctx, frame, pc, read(pc, regs, A), key, read(pc, regs, B)))
 end
 
 --- `SETIDX.V`.
@@ -130,20 +149,14 @@ export function setidx(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr)
         return FAILED
     end
 
-    return outcome(
-        ctx,
-        guestindex.write(ctx, frame, pc, read(frame, pc, regs, A), read(frame, pc, regs, B), read(frame, pc, regs, C))
-    )
+    return outcome(ctx, guestindex.write(ctx, frame, pc, read(pc, regs, A), read(pc, regs, B), read(pc, regs, C)))
 end
 
 --- Today's `K`, whose handler keeps the string made already inline.
 export function constant(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
     local c = native.loadPointer(ctx, context.CATALOG)
     local fn = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner")))
-    local offset = native.load64(
-        fn,
-        native.fieldOffset<catalog.Function>("constants")
-    ) + native.word(program.readSigned32(pc, D)) * WORD_BYTES
+    local offset = native.load64(fn, native.fieldOffset<catalog.Function>("constants")) + wide(pc) * WORD_BYTES
     local value = native.load64(
         native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data")),
         native.index(offset)
@@ -154,7 +167,7 @@ export function constant(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidpt
     elseif value & CONSTANT_TAG == catalog.INTEGER_CONSTANT then
         value = guestscope.integerConstant(ctx, owner, value)
     end
-    slots.writeValue(frame, regs, program.readByte(pc, A), value)
+    put(pc, regs, value)
 
     return DONE
 end
@@ -164,8 +177,8 @@ export function eq(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): ui
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return FAILED
     end
-    local left = read(frame, pc, regs, B)
-    local right = read(frame, pc, regs, C)
+    local left = read(pc, regs, B)
+    local right = read(pc, regs, C)
     local result = values.FALSE
     if left & values.TAG_MASK <= values.QNAN or right & values.TAG_MASK <= values.QNAN then
         -- A number may equal a float whose word is another.
@@ -176,10 +189,10 @@ export function eq(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): ui
         result = values.TRUE
     elseif left & values.TAG_MASK == values.TAG_OBJ and right & values.TAG_MASK == values.TAG_OBJ then
         -- Two objects may be equal strings, or have an __eq.
-        result = guestindex.equal(ctx, frame, pc, left, right, native.word(program.readByte(pc, A)))
+        result = guestindex.equal(ctx, frame, pc, left, right, operand(pc, A))
     end
 
-    return land(ctx, frame, pc, regs, result)
+    return land(ctx, pc, regs, result)
 end
 
 -- Whether `value` is an integer, or an argument left out.
@@ -205,21 +218,21 @@ end
 
 --- Today's `LibCall`, for the calls `nupp.core.stitch.program` names.
 export function library(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
-    local id = native.word(program.readSigned32(pc, D))
-    local base = program.readByte(pc, B)
-    local count = native.word(program.readByte(pc, C)) & librarylayouts.COUNT_MASK
-    local a = slots.readValue(frame, regs, base + 1)
+    local id = wide(pc)
+    local base = operand(pc, B)
+    local count = operand(pc, C) & librarylayouts.COUNT_MASK
+    local a = load(regs, base + 1ULL)
     local b = values.NIL
     local c = values.NIL
     local d = values.NIL
     if count >= 2ULL then
-        b = slots.readValue(frame, regs, base + 2)
+        b = load(regs, base + 2ULL)
     end
     if count >= 3ULL then
-        c = slots.readValue(frame, regs, base + 3)
+        c = load(regs, base + 3ULL)
     end
     if count >= 4ULL then
-        d = slots.readValue(frame, regs, base + 4)
+        d = load(regs, base + 4ULL)
     end
     if not direct(ctx, id, a, b, c) then
         return STEP
@@ -239,7 +252,7 @@ export function library(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr
     elseif id == librarycalls.TYPE then
         answer = guesterrors.typeName(ctx, a)
     end
-    slots.writeValue(frame, regs, program.readByte(pc, A), answer)
+    put(pc, regs, answer)
 
     return DONE
 end

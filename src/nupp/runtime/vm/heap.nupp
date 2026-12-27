@@ -1230,6 +1230,20 @@ local function releaseLarge(h: Heap*): nil
     end
 end
 
+local function releaseTracking(tracking: Tracking*): nil
+    @unsafe do
+        local i: uint64 = 0ULL
+        while i < tracking.blocks.count do
+            unmapAt(wordAt(tracking.blocks, i), CARD_BLOCK_BYTES)
+            i = i + 1ULL
+        end
+        wordsRelease(tracking.blocks)
+        wordsRelease(tracking.freed)
+        wordsRelease(tracking.taken)
+        wordsRelease(tracking.exposed)
+    end
+end
+
 --- Unmaps every chunk, large object and vector the heap mapped.
 export function destroy(h: Heap*): nil
     @unsafe do
@@ -1254,14 +1268,7 @@ export function destroy(h: Heap*): nil
         end
         local tracking = h.tracking
         if tracking ~= nil then
-            while i < tracking.blocks.count do
-                unmapAt(wordAt(tracking.blocks, i), CARD_BLOCK_BYTES)
-                i = i + 1
-            end
-            i = 0
-            wordsRelease(tracking.blocks)
-            wordsRelease(tracking.freed)
-            wordsRelease(tracking.taken)
+            releaseTracking(tracking)
         end
         while i < h.regions.count do
             unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
@@ -1401,6 +1408,17 @@ export function mapCards(tracking: Tracking*, chunk: ChunkHeader*): nil
     end
 end
 
+local function markLarge(address: uint64): nil
+    @unsafe native.store8(native.pointer(address - LARGE_PREFIX + LARGE_CARD), 0, 1ULL)
+end
+
+local function markSlot(address: uint64): nil
+    @unsafe do
+        local chunk = native.pointer(address & ~CHUNK_MASK) as ChunkHeader*
+        native.store8(native.pointer(chunk.cards), native.index((address & CHUNK_MASK) >> SNAPSHOT_CARD_SHIFT), 1ULL)
+    end
+end
+
 --- Marks the snapshot card of object `o`, which this heap holds or a data stack
 --- does, whose objects have none. Only while MARKING_CARDS is on.
 export function markCard(o: Header*): nil
@@ -1411,11 +1429,10 @@ export function markCard(o: Header*): nil
         end
         local address = native.address(o as voidptr)
         if class == CLASS_LARGE then
-            native.store8(native.pointer(address - LARGE_PREFIX + LARGE_CARD), 0, 1ULL)
-            return
+            markLarge(address)
+        else
+            markSlot(address)
         end
-        local chunk = native.pointer(address & ~CHUNK_MASK) as ChunkHeader*
-        native.store8(native.pointer(chunk.cards), native.index((address & CHUNK_MASK) >> SNAPSHOT_CARD_SHIFT), 1ULL)
     end
 end
 
@@ -1544,6 +1561,9 @@ local function allocLarge(h: Heap*, size: uint64): uint64
         wordsPush(h.large, header)
         setAdd(h.largeSet, header)
         h.stats.large = h.stats.large + 1
+        if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+            markLarge(header)
+        end
         return header
     end
 end
@@ -1560,6 +1580,9 @@ local function takeSlot(h: Heap*, class: uint64): uint64
             if identity ~= nil then
                 bumpCount(identity, free)
             end
+            if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+                markSlot(free)
+            end
             return free
         end
         if c.cursor >= c.limit then
@@ -1567,6 +1590,9 @@ local function takeSlot(h: Heap*, class: uint64): uint64
         end
         local slot = c.cursor
         c.cursor = slot + c.slotBytes
+        if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
+            markSlot(slot)
+        end
         return slot
     end
 end
@@ -1648,9 +1674,6 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         o.aux = 0
         o.auxPtr = header + HEADER_BYTES
         o.auxLen = 0
-        if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
-            markCard(o)
-        end
         h.liveCount = h.liveCount + 1
         h.liveBytes = h.liveBytes + size
         h.debt = h.debt + size
