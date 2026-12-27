@@ -30,6 +30,27 @@ export const LEAVE: any = {
     role = "plain"
 }
 
+--- What the stitcher puts before a store of a raw word while stores mark snapshot
+--- cards: it marks the object or span in value slot `a`. It is no opcode either.
+export const MARK: any = {
+    name = "MARK",
+    constant = "MARK",
+    flow = "next",
+    fields = {{offset = 1, class = "v", mode = "use"}},
+    allocates = false,
+    suspends = false,
+    role = "plain"
+}
+
+--- Whether `opcode` stores a raw word into an object that may be collected, whose
+--- value slot is `a`: such a store has no barrier to mark a snapshot card.
+export function storesRaw(opcode: any): boolean
+    local name = opcode.name as string
+    local stores = opcode.role == "store.gc" or name:find("^SPANSET%.") ~= nil
+
+    return stores and name:find(".V.", 1, true) == nil
+end
+
 --- One variant: where each slot operand is, by its field: `s` a frame slot,
 --- `r0` up a cache register of its class (integers and references share
 --- four, floats have two), and `k` a 32-bit constant.

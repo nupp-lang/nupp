@@ -4,7 +4,7 @@ module nupp.runtime.core.guestsnapshotwrites
 hostcalls.snapshotwrites(operation, text): what a capture asks of the snapshot
 cards (`nupp.runtime.vm.snapshotcards`).
 
-An answer is a string of 64-bit words in the machine's order, so it stays readable
+An answer is a string of 64-bit words lowest byte first, so it stays readable
 whatever the heap does next. An object is two of them, its snapshot identity: its
 address, then its reuse count or serial. `TAKE` puts one word before the objects,
 1 when marking was turned on since the last take and the capture has to be a full one.
@@ -19,6 +19,7 @@ const context = require("nupp.runtime.core.context")
 const strings = require("nupp.runtime.core.corestrings")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guestvalues = require("nupp.runtime.core.guestvalues")
+const stitching = require("nupp.runtime.core.stitching")
 
 const WORD_BYTES: uint64 = 8ULL
 const PAIR_BYTES: uint64 = 16ULL
@@ -41,6 +42,10 @@ local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
             heap.enableIdentity(h, storage, native.address(h as voidptr))
         end
         heap.trackStores(h, storage, on)
+        if not stitching.remark(ctx) and on then
+            heap.trackStores(h, storage, false)
+            error("snapshot: this runtime has no stores that mark")
+        end
     end
 
     return values.NIL

@@ -53,7 +53,11 @@ export type Code = {
 
     --- Whether the frame must hold every slot when an instruction fails,
     --- because the function goes on after its own failures.
-    lands: boolean
+    lands: boolean,
+
+    --- Whether stores mark snapshot cards, so that one of a raw word marks its
+    --- object first.
+    marks: boolean?
 }
 
 --- Where one instruction is in the code. At a `flushed` position the frame
@@ -352,6 +356,21 @@ local function targetSide(state: State, taken: Chunk, instruction: Instruction):
     taken.side = #state.sides
 end
 
+-- Marks the snapshot card of the object the raw store `instruction` writes.
+local function markStore(state: State, instruction: Instruction): nil
+    local object = instruction.operands.a as integer
+    local register = cache.find(state.cache, cache.key("v", object))
+    if register ~= nil and (state.cache.held[register as string] as cache.Held).dirty then
+        spill(state, register as string, instruction)
+    end
+    state.line[#state.line + 1] = chunk(state, variants.MARK.name .. " " .. variants.GENERIC, {
+        opcode = variants.MARK,
+        operands = {a = object},
+        target = nil,
+        address = instruction.address
+    })
+end
+
 local function instructionAt(state: State, index: integer): nil
     local instruction = state.source.instructions[index]
     local reaches = reachesFrame(state, instruction.opcode)
@@ -363,6 +382,9 @@ local function instructionAt(state: State, index: integer): nil
         state.cache.constants = constants
     end
     local before = #state.line
+    if state.source.marks and variants.storesRaw(instruction.opcode) then
+        markStore(state, instruction)
+    end
     local variant = choose(state, index)
     local taken = chunk(state, instruction.opcode.name .. " " .. variant.name, instruction)
     for place, location in pairs(variant.locations) do

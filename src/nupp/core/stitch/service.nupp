@@ -66,6 +66,7 @@ const INTEGERS: integer = 3
 const STOPPED: integer = 4
 const CLOSURE: integer = 5
 const REGION: integer = 6
+const MARKING: integer = 7
 
 --- What stitching has done so far in this program.
 export type Counts = {
@@ -236,6 +237,7 @@ local function stitchFunction(): any
             calls.request(INTEGERS) as integer,
             load
         )
+        code.marks = calls.request(MARKING) == 1
         local chosen = leaves
         program.leave(code, function(index: integer, count: integer): boolean
             return stops[code.instructions[index].address as integer] ~= nil or chosen ~= nil and chosen(index, count)

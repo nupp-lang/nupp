@@ -125,8 +125,30 @@ local function leave(): Source
     }
 end
 
+-- What goes before a store of a raw word while stores mark snapshot cards.
+local function mark(): Source
+    local name = variants.MARK.constant .. "__0"
+
+    return {
+        name = name,
+        stencil = {
+            opcode = variants.MARK.name,
+            variant = variants.GENERIC,
+            clobbers = false,
+            graph = {blocks = {}},
+            cold = {}
+        },
+        text = "NUPP_STENCIL "
+        .. name
+        .. " (NUPP_STENCIL_PARAMS) {\n"
+        .. "  nuppmarkcard(NUPP_SLOT_WORD(NUPP_HOLE_SLOT_V_A, 0));\n"
+        .. "  NUPP_MUSTTAIL return NUPP_HOLE_NEXT(NUPP_STENCIL_ARGS);\n"
+        .. "}\n"
+    }
+end
+
 --- Every stencil of `from` (`runtime`), in opcode order, each opcode's
---- generic one first, then the one that leaves.
+--- generic one first, then the one that leaves and the one that marks.
 --- @raises string at the position of a handler a stencil cannot be made of
 export function sources(from: any): {Source}
     local out: {Source} = {}
@@ -143,6 +165,7 @@ export function sources(from: any): {Source}
         end
     end
     out[#out + 1] = leave()
+    out[#out + 1] = mark()
 
     return out
 end
