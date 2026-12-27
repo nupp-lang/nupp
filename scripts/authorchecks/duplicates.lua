@@ -8,14 +8,14 @@ local json = dofile("scripts/authorchecks/json.lua")
 local M = {}
 
 --- The changed `.nupp` source files and their folders' other `.nupp` files,
---- sorted. `list(folder)` names a folder's files.
+--- sorted. `list(folder)` names a folder's files, and "" is the top folder.
 function M.inputs(c, list)
     local changed, folders = {}, {}
     for _, file in ipairs(c.files) do
         local path = file.path
         if path and file.status ~= "D" and path:match("%.nupp$") and #file.added > 0 then
             changed[#changed + 1] = path
-            folders[path:match("^(.*)/[^/]+$")] = true
+            folders[path:match("^(.*)/[^/]+$") or ""] = true
         end
     end
     local set = {}
@@ -74,10 +74,11 @@ end
 
 function M.check(c, ctx)
     local inputs = M.inputs(c, function(folder)
-        local out = change.command("git ls-files -- " .. change.quote(folder .. "/*.nupp"))
+        local prefix = folder == "" and "" or folder .. "/"
+        local out = change.command("git ls-files -- " .. change.quote(prefix .. "*.nupp"))
         local paths = {}
         for path in out:gmatch("[^\n]+") do
-            if path:match("^" .. folder:gsub("%p", "%%%0") .. "/[^/]+$") then
+            if path:match("^" .. prefix:gsub("%p", "%%%0") .. "[^/]+$") then
                 paths[#paths + 1] = path
             end
         end
