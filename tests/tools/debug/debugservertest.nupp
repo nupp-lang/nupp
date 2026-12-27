@@ -10,7 +10,7 @@ local operations: any = loader("nupp.tools.debug.operations")
 local encoding: any = loader("nupp.tools.cli.report")
 local runs: any = loader("nupp.tools.debug.runs")
 local schemas: any = loader("nupp.tools.debug.schemas")
-local scratch: any = loader("helpers.scratchdir")
+local scratch: any = loader("tests.helpers.scratchdir")
 local servers: any = loader("nupp.tools.mcp.server")
 local toolset: any = loader("nupp.tools.mcp.toolset")
 

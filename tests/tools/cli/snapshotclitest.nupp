@@ -4,8 +4,8 @@ local test = require("assert")
 local loader: any = require
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
-local incli: any = loader("helpers.incli")
-local scratch: any = loader("helpers.scratchdir")
+local incli: any = loader("tests.helpers.incli")
+local scratch: any = loader("tests.helpers.scratchdir")
 
 local M = {}
 

@@ -5,11 +5,11 @@ local test = require("assert")
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local launch: any = loader("nupp.tools.debug.launch")
-local nupp: any = loader("helpers.nuppcommand")
+local nupp: any = loader("tests.helpers.nuppcommand")
 local operations: any = loader("nupp.tools.debug.operations")
 local processcalls: any = loader("nupp.runtime.processcalls")
 local runs: any = loader("nupp.tools.debug.runs")
-local scratch: any = loader("helpers.scratchdir")
+local scratch: any = loader("tests.helpers.scratchdir")
 
 local M = {}
 
