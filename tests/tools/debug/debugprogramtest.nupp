@@ -59,6 +59,7 @@ local function check(state: State, limit: integer): integer
     if half < 0 then
         error("score " .. tostring(state.score) .. " is below " .. tostring(limit))
     end
+    print(half, limit, state.score)
 
     return difference
 end
@@ -274,7 +275,11 @@ signed[1], signed[2] = math.i32.wrap(-2147483648), math.i32.wrap(2147483647)
 local unsigned: {uint32} = {}
 unsigned[1], unsigned[2] = math.u32.wrap(0), math.u32.wrap(4294967295)
 local flags: {boolean} = {true, false}
-error("kinds " .. tostring(#halves + #wholes + #signed + #unsigned + #flags))
+local count = #halves + #wholes + #signed + #unsigned + #flags
+if count > 0 then
+    error("kinds " .. tostring(count))
+end
+print(halves[1], wholes[1], signed[1], unsigned[1], flags[1])
 ]==],
         function(host: any, reply: any): nil
             test.eq(reply.status, "failed", reply.output)
