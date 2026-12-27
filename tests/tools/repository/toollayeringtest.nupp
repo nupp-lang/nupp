@@ -235,14 +235,12 @@ function M.aDiagnosticDoesNotReachTheTerminal(): nil
     while #pending > 0 do
         local name = table.remove(pending) as string
         local base = ROOT .. "/src/" .. name:gsub("%.", "/")
-        local file = io.open(base .. ".nupp", "rb") or io.open(base .. "/init.nupp", "rb")
-        if file then
+        local text = fs.readFile(base .. ".nupp") or fs.readFile(base .. "/init.nupp")
+        if text ~= nil then
             read = read + 1
-            local text = file:read("*a")
-            file:close()
             for _, value in ipairs(required(text, name)) do
                 if from[value] == nil then
-                    from[value] = from[name] .. name .. " > "
+                    from[value] = (from[name] or "") .. name .. " > "
                     pending[#pending + 1] = value
                 end
             end

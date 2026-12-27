@@ -1,0 +1,216 @@
+--[[
+How each function of a whole program is typed: its facts, which decide its typed entry,
+and which versions of its modules' generics the program keeps
+(specs/todo/compiler/core-interpreter.md).
+]]
+
+const {type Facts, type Typing} = require("nupp.compiler.vm.functiontyping")
+const {type Plan} = require("nupp.compiler.vm.genericversions")
+const functiontyping = require("nupp.compiler.vm.functiontyping")
+const typedentries = require("nupp.compiler.vm.typedentries")
+const genericversions = require("nupp.compiler.vm.genericversions")
+const definitionkeys = require("nupp.compiler.vm.definitionkeys")
+
+-- A version of a generic a program may keep: its name in the program, the place of its
+-- generic among the program's functions, from 1, its facts, and its id once it is kept.
+local record Made
+    name: string
+    version: genericversions.Version
+    generic: integer
+    facts: Facts
+    id: integer
+end
+
+-- The versions of each module's generics, and the place of each of the module's owners
+-- among the program's functions.
+local function plansOf(normalized: any, compiled: any): ({Plan}, {{integer}})
+    local catalog = compiled.catalog
+    local owners = catalog.owners as {any}
+    local keys = definitionkeys.of(catalog)
+    local plans: {Plan}, places: {{integer}} = {}, {}
+    local byScope: {[any]: integer} = {}
+    for index, module in ipairs(catalog.modules) do
+        local chunk = (module.chunk as integer) + 1
+        places[index], byScope[owners[chunk].scope] = {chunk}, index
+    end
+    for at, owner in ipairs(owners) do
+        if owner.kind == "function" then
+            local place = places[assert(byScope[owner.scope])]
+            place[#place + 1] = at
+        end
+    end
+    for index, module in ipairs(catalog.modules) do
+        local own: {any}, sources: {any}, graphs: {any} = {}, {}, {}
+        for at, id in ipairs(places[index]) do
+            own[at], sources[at], graphs[at] = owners[id], compiled.graphs[id], normalized.graphs[id]
+        end
+        plans[index] = genericversions.plan({
+            name = module.name,
+            owners = own,
+            sources = sources,
+            graphs = graphs,
+            contracts = normalized.contracts,
+            absent = normalized.schema.absent,
+            keys = keys,
+            catalog = catalog,
+            named = function(id: integer): any
+                return owners[id + 1]
+            end
+        })
+    end
+
+    return plans, places
+end
+
+--- The typing of each graph of `normalized`, the semantic tables of `compiled`, and
+--- then of each version of its generics its functions call. Every function's facts come
+--- first, since a typed call needs its callee's typed entry, then which functions pass
+--- objects: across the program, or only within each module when they are typed `apart`,
+--- as pieces are. A program whose functions may be replaced as it runs has no versions:
+--- a replacement stands for the generic's one body.
+export function typings(normalized: any, compiled: any, apart: boolean?): {Typing}
+    local owners = compiled.catalog.owners as {any}
+    local plans: {Plan}, places: {{integer}} = {}, {}
+    if not compiled.catalog.replaceable then
+        plans, places = plansOf(normalized, compiled)
+    end
+    -- By contract, the version each call asks for.
+    local asked: {[integer]: genericversions.Call} = {}
+    for _, made in ipairs(plans) do
+        for contract, call in pairs(made.calls) do
+            asked[contract] = call
+        end
+    end
+
+    local function factsOf(at: integer, version: genericversions.Version?): Facts
+        local g = normalized.graphs[at]
+        local calls = version ~= nil and version.calls or asked
+
+        return functiontyping.facts(
+            g,
+            version or owners[at],
+            normalized.signatures[normalized.catalog[at].signature + 1],
+            function(term: any): any
+                return calls[term.contract] or functiontyping.calleeOf(normalized, owners, term)
+            end,
+            function(owner: integer): integer?
+                return (apart ~= true or owners[owner + 1].scope == owners[at].scope) and owner or nil
+            end,
+            version ~= nil and version.bound or nil,
+            owners[at]
+        )
+    end
+
+    local known: {Facts} = {}
+    for at in ipairs(normalized.graphs) do
+        known[at] = factsOf(at, nil)
+    end
+    -- What each module publishes of its versions, and each version by its module and
+    -- key.
+    local results: {[string]: string} = {}
+    local byName: {[string]: Made} = {}
+    for index, made in ipairs(plans) do
+        local entries: {string} = {}
+        for at, version in ipairs(made.list) do
+            local held = factsOf(places[index][version.generic], version)
+            entries[at] = typedentries.text(held.entry)
+            byName[
+                made.module .. ":" .. version.key
+            ] = Made(
+                name = made.module .. ":" .. version.key,
+                version = version,
+                generic = places[index][version.generic],
+                facts = held,
+                id = 0
+            )
+        end
+        results[made.module] = genericversions.published(
+            made,
+            function(at: integer): string
+                return entries[at] as string
+            end,
+            function(generic: integer): any
+                return normalized.signatures[normalized.catalog[places[index][generic]].signature + 1]
+            end
+        )
+    end
+
+    local function madeFor(call: genericversions.Call, from: string): Made?
+        if call.module == from then
+            return byName[from .. ":" .. call.name .. call.kinds]
+        end
+        local offer = genericversions.offer(
+            function(name: string): string?
+                return results[name]
+            end,
+            call.module,
+            call.name,
+            call.kinds
+        )
+
+        return offer ~= nil and (call.often or offer.loops) and byName[offer.module .. ":" .. offer.key] or nil
+    end
+
+    -- The program keeps the versions its functions call, and those these call.
+    local used: {Made} = {}
+
+    local function use(calls: {[integer]: genericversions.Call}, from: string): nil
+        for _, call in pairs(calls) do
+            local made = madeFor(call, from)
+            if made ~= nil and made.id == 0 then
+                made.id = 1
+                used[#used + 1] = made as Made
+            end
+        end
+    end
+
+    for _, made in ipairs(plans) do
+        use(made.calls, made.module)
+    end
+    local at: integer = 1
+    while at <= #used do
+        use(used[at].version.calls, owners[used[at].generic].scope.name)
+        at += 1
+    end
+    table.sort(used, function(a: Made, b: Made): boolean
+        return a.name < b.name
+    end)
+    for index, made in ipairs(used) do
+        made.id = #normalized.graphs + index - 1
+    end
+
+    local function targets(
+        calls: {[integer]: genericversions.Call},
+        from: string,
+        into: {[integer]: genericversions.Target}
+    ): {[integer]: genericversions.Target}
+        for contract, call in pairs(calls) do
+            local made = madeFor(call, from)
+            if made ~= nil then
+                into[contract] = {id = made.id, signature = normalized.catalog[made.generic].signature as integer}
+            end
+        end
+
+        return into
+    end
+
+    local calls: {[integer]: genericversions.Target} = {}
+    for _, made in ipairs(plans) do
+        local _ = targets(made.calls, made.module, calls)
+    end
+    local versions: {functiontyping.Placed} = {}
+    for index, made in ipairs(used) do
+        known[#known + 1] = made.facts
+        versions[
+            index
+        ] = {
+            id = made.id,
+            generic = made.generic,
+            key = made.name,
+            calls = targets(made.version.calls, owners[made.generic].scope.name, {})
+        }
+    end
+
+    return apart and functiontyping.placeApart(normalized, known, owners, versions, calls)
+        or functiontyping.place(normalized, known, versions, calls)
+end
