@@ -31,6 +31,7 @@ local arm: any = loader("nupp.compiler.backend.arm64.encode")
 local code: any = loader("nupp.compiler.backend.x64.code")
 local context: any = loader("nupp.runtime.core.context")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local entrycode: any = loader("nupp.core.optimize.entries")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local graphstage: any = loader("nupp.compiler.pe.graphstage")
 local lower: any = loader("nupp.core.optimize.lower")
@@ -379,21 +380,6 @@ local function x64Entry(entries: integer, exits: integer, arena: integer, guest:
     return code.finish(b).bytes
 end
 
--- Calls the C function at `target` for code of the owned backend, whose return
--- address is the arena's first word. A boolean comes back in one byte.
-local function x64Bridge(target: integer, boolean_: boolean): string
-    local b = code.new()
-    code.write(b, x64.moveImmediate(RAX, target))
-    code.write(b, x64.registers(32, "\xff", 2, RAX))
-    if boolean_ then
-        code.write(b, "\x0f\xb6\xc0")
-    end
-    x64Load(b, R10, R15, 0)
-    code.write(b, x64.registers(32, "\xff", 4, R10))
-
-    return code.finish(b).bytes
-end
-
 const SP = 31
 const X23 = 23
 const X30 = 30
@@ -612,7 +598,7 @@ local function bind(live: Live, name: string, boolean_: boolean): integer
         or symbols[(parent as string) .. (last as string) .. "_" .. (exported as string)]
     assert(at ~= nil, "the runtime has no " .. name)
     if live.machine ~= ARM64 then
-        at = installed(x64Bridge(at, boolean_))
+        at = installed(entrycode.callThrough(at, boolean_))
     end
     live.bound[name] = at
 

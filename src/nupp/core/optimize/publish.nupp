@@ -1,0 +1,207 @@
+module nupp.core.optimize.publish
+
+--[[
+Makes tier 2's code of one function of a running program, in pages the runtime then
+publishes (nupp.runtime.core.tiercode; specs/todo/compiler/optimizing-tier.md, "Compiling
+while the program runs").
+
+What it needs of the program is in the request, which was read on the program's own
+thread, so this runs on any: the function may be gone by the time its code is done.
+The code names the function's bytecode and profile by address without reading either.
+]]
+
+const compile = require("nupp.core.optimize.compile")
+const entries = require("nupp.core.optimize.entries")
+const flatverify = require("nupp.compiler.vm.graphflatverify")
+const guesses = require("nupp.core.optimize.guesses")
+const lower = require("nupp.core.optimize.lower")
+const pages = require("nupp.core.stitch.pages")
+const program = require("nupp.core.stitch.program")
+const source = require("nupp.core.optimize.source")
+const transport = require("nupp.core.transportbundle")
+local context = require("nupp.runtime.core.context")
+local graphstage = require("nupp.compiler.pe.graphstage")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+const {type Builders, type Result} = require("nupp.core.optimize.construct")
+const {type Refusals} = require("nupp.core.optimize.compile")
+
+--- A function to make code of.
+export type Request = {
+    id: integer,
+
+    --- The address of its bytecode, and its words.
+    code: integer,
+    words: {integer},
+
+    --- The instruction of the loop header to start at, or 0 for its typed entry.
+    loop: integer,
+
+    --- The address of its profile, or 0, and its words.
+    profile: integer,
+    recorded: {integer}
+}
+
+--- What a maker of code has: the builders by opcode, where the runtime's structs hold
+--- their fields (nupp.build.declarations.builders), and the machine.
+export type Kit = {
+    builders: Builders,
+    layout: {[string]: integer},
+    machine: string
+}
+
+--- The answer for a function that has no code of tier 2.
+export const REFUSED = 1
+
+-- The words of an instruction.
+const WORDS = program.INSTRUCTION_BYTES // program.WORD_BYTES
+
+const ARM64 = "aarch64"
+
+-- Each piece of the pages starts at a multiple of this.
+const ALIGNMENT = 16
+
+-- `kit`'s own module, which is generated and which no compiler built by an older one
+-- carries.
+const BUILDERS = "nupp.core.optimize.builders"
+
+--- What this compiler has to make code for `machine` with, or nil.
+export function kitFor(machine: string): Kit?
+    local loader: any = require
+    local ok, made = pcall(loader, BUILDERS)
+    if not ok or type(made) ~= "table" or made.LAYOUT == nil then
+        return nil
+    end
+
+    return {builders = made.BY_NAME as Builders, layout = made.LAYOUT as {[string]: integer}, machine = machine}
+end
+
+local function padded(text: string): string
+    return text .. ("\0"):rep(-#text % ALIGNMENT)
+end
+
+-- Each function the code `emitted` calls once: its name, and whether it answers a
+-- boolean, which `graph` says.
+local function calledBy(emitted: any, graph: Graph): ({string}, {[string]: boolean})
+    local booleans: {[string]: boolean} = {}
+    for id, name in ipairs(graph.operations) do
+        if name == "RuntimeCall" then
+            local callee: any = graph.arguments[graph.argumentStarts[id]]
+            booleans[callee.module .. "." .. callee.name] = callee.result == "boolean"
+        end
+    end
+    local names: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for _, call in ipairs(emitted.calls as {any}) do
+        local name = call.name as string
+        if not seen[name] then
+            seen[name] = true
+            names[#names + 1] = name
+        end
+    end
+
+    return names, booleans
+end
+
+-- Fills new pages with the code of `built` for `request`: the code's address.
+local function place(
+    kit: Kit,
+    request: Request,
+    opcodes: {integer},
+    built: Result,
+    failures: {[integer]: integer}
+): integer
+    local where: lower.Place = {
+        code = request.code,
+        opcodes = opcodes,
+        dispatch = context.DISPATCH_TABLE,
+        scope = context.SERVICE_SCOPE,
+        layout = function(name: string): integer
+            local offset = kit.layout[name]
+            if offset == nil then
+                error("tier 2: the runtime's layout has no " .. name, 0)
+            end
+
+            return offset as integer
+        end,
+        entry = built.entry,
+        resumes = built.resumes,
+        failures = failures
+    }
+    local graph = lower.run(built.graph, where)
+    flatverify.verify(graph)
+    local emitted = graphstage.emit(flatverify.nested(graph, "handler"), {
+        machine = kit.machine,
+        dispatch = context.DISPATCH_TABLE,
+        check = true
+    })
+    local way = entries.of(kit.machine, request.code, lower.entriesOf(where), emitted.frameBytes as integer, {
+        integers = where.layout("nupp.runtime.core.frames.Frame.integers"),
+        floats = where.layout("nupp.runtime.core.frames.Frame.floats")
+    })
+    -- The header and the entries, the code, and what it calls the runtime through.
+    local names, booleans = calledBy(emitted, graph)
+    local count = #opcodes
+    local start = entries.startOf(count) + #way.bytes
+    local size = graphstage.extent(emitted, #names) as integer
+    size += -size % ALIGNMENT
+    local through: {string} = {}
+    local distances: {[string]: integer} = {}
+    local mapped = start + size
+    for index, name in ipairs(kit.machine ~= ARM64 and names or {}) do
+        through[index] = padded(entries.callThrough(pages.resolve(name), booleans[name] == true))
+        distances[name] = mapped
+        mapped += #through[index]
+    end
+    local at = pages.map(mapped)
+    local ok, problem = pcall(function(): nil
+        local symbols: {[string]: integer} = {}
+        for _, name in ipairs(names) do
+            local distance = distances[name]
+            symbols[name] = distance ~= nil and at + distance or pages.resolve(name)
+        end
+        local code = transport.wordBytes(graphstage.place(emitted, at + start, symbols))
+        assert(#code <= size, "tier 2: the code outgrew its pages")
+        local body = code .. ("\0"):rep(size - #code) .. table.concat(through)
+        pages.store(at, entries.published(way, body, count, program.INSTRUCTION_BYTES, mapped, request.loop ~= 0))
+    end)
+    if not ok then
+        pages.free(at, mapped)
+        error(problem, 0)
+    end
+
+    return at + entries.HEADER_AT
+end
+
+--- Makes the code `request` asks for: its address, or REFUSED where `refusals` then
+--- says why there is none.
+export function make(refusals: Refusals, kit: Kit, request: Request): integer
+    local instructions, opcodes = source.read(#request.words // WORDS, function(index: integer): integer
+        return request.words[index + 1]
+    end)
+    local sites = guesses.sitesOf(function(index: integer): integer?
+        return request.recorded[index + 1]
+    end)
+    local failures: {[integer]: integer} = {}
+    local made = compile.run(refusals, {
+        id = request.id,
+        name = "function " .. request.id,
+        instructions = instructions,
+        builders = kit.builders,
+        flowOf = source.flowOf,
+        start = request.loop ~= 0 and request.loop * program.INSTRUCTION_BYTES or nil,
+        assumed = function(position: integer): integer?
+            local site = sites[position]
+            local guess = guesses.guessAt(site)
+            if guess ~= nil then
+                failures[position] = request.profile + (site as guesses.Site).counted
+            end
+
+            return guess
+        end,
+        emit = function(built: Result, _: any): any
+            return place(kit, request, opcodes, built, failures)
+        end
+    })
+
+    return made ~= nil and made as integer or REFUSED
+end

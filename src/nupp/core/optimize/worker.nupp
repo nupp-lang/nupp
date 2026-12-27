@@ -1,0 +1,75 @@
+--[[
+The thread that makes tier 2's code while the program it is for runs
+(nupp.core.optimize.service). It is a module of its own because a worker's entry is
+named by the module that exports it.
+]]
+module nupp.core.optimize.worker
+
+const compile = require("nupp.core.optimize.compile")
+const pages = require("nupp.core.stitch.pages")
+const publish = require("nupp.core.optimize.publish")
+const system = require("nupp.runtime.system")
+
+--- One function to make code of, and the address of the word to answer in.
+export type Task = {
+    request: publish.Request,
+    answer: integer
+}
+
+--- What was made and refused, as the worker ends.
+export type Counts = {
+    made: integer,
+
+    --- Each function refused: its name, the rule it broke and what was wrong.
+    refused: {string},
+
+    --- The processor seconds it all took.
+    seconds: number
+}
+
+--- What nothing was made or refused of.
+export function none(): Counts
+    return {made = 0, refused = {}, seconds = 0.0}
+end
+
+--- Makes the code `task` asks for with `kit` and answers it, noting in `counts` what
+--- came of it. It raises nothing: the program waits for every answer.
+export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, counts: Counts): nil
+    local started = os.clock()
+    local request = task.request
+    -- A function is asked for again when its loops or its guesses changed, so what
+    -- was refused of it before is tried again.
+    compile.forget(refusals, request.id)
+    local ok, answer = pcall(publish.make, refusals, kit, request)
+    if ok and answer ~= publish.REFUSED then
+        counts.made += 1
+    else
+        local refused = refusals.functions[request.id]
+        counts.refused[#counts.refused + 1] = refused ~= nil
+            and ("%s: %s: %s"):format(refused.name, refused.rule, refused.problem)
+            or tostring(answer)
+    end
+    pages.storeWord(task.answer, ok and answer as integer or publish.REFUSED)
+    counts.seconds += os.clock() - started
+end
+
+--- Makes what is asked for in `tasks`, in order, until they are closed.
+export function serve(takes tasks: coroutine.Receiver<Task>): Counts
+    local input = tasks
+    local counts = none()
+    local kit = publish.kitFor(system.architecture)
+    local refusals = compile.none()
+    while true do
+        local kind, task = input:receive()
+        if kind ~= "value" then
+            break
+        end
+        if kit == nil then
+            pages.storeWord((task as Task).answer, publish.REFUSED)
+        else
+            run(kit, refusals, task as Task, counts)
+        end
+    end
+
+    return counts
+end

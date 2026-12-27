@@ -29,6 +29,7 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.build.declarations
 @requires-dynamically nupp.compiler.vm.graphflatverify
 @requires-dynamically nupp.core.optimize.boundscheck
+@requires-dynamically nupp.core.optimize.builders
 @requires-dynamically nupp.core.optimize.compile
 @requires-dynamically nupp.core.optimize.construct
 @requires-dynamically nupp.core.optimize.guards
@@ -36,6 +37,9 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.core.optimize.handlercalls
 @requires-dynamically nupp.core.optimize.lower
 @requires-dynamically nupp.core.optimize.passes
+@requires-dynamically nupp.core.optimize.service
+@requires-dynamically nupp.core.optimize.source
+@requires-dynamically nupp.core.optimize.worker
 ]]
 
 local arguments: any = rawget(_G, "arg")
@@ -52,7 +56,18 @@ if os.getenv("NUPP_CORE_JIT") == "1" then
     require("nupp.core.stitch.service").start()
 end
 
+-- With NUPP_CORE_TIER=2 as well, its hot ones run on tier 2's code, and what was made
+-- of them is reported at the end.
+const OPTIMIZING = os.getenv("NUPP_CORE_TIER") == "2" and require("nupp.core.optimize.service").start()
+
 local status = root.main(argv)
+if OPTIMIZING then
+    local counts = require("nupp.core.optimize.service").stop()
+    io.stderr:write(("tier 2: %d made, %d refused, %.2f s\n"):format(counts.made, #counts.refused, counts.seconds))
+    for _, problem in ipairs(counts.refused) do
+        io.stderr:write("tier 2: ", problem, "\n")
+    end
+end
 io.stdout:flush()
 io.stderr:flush()
 if status ~= 0 then

@@ -24,6 +24,7 @@ const bindingtimes = require("nupp.build.declarations.bindingtimes")
 const nativegraph = require("nupp.compiler.vm.nativegraph")
 const oracle = require("nupp.compiler.backend.oracle")
 const ir = require("nupp.compiler.backend.ir")
+const layouts = require("nupp.build.declarations.layouts")
 
 --- A handler to compile: its opcode, and the number its arm tests for.
 export type Arm = {
@@ -56,6 +57,18 @@ const EFFECTS: {
     ["nupp.runtime.core.frameaccess.floats"] = "read",
     ["nupp.runtime.core.frameaccess.pc"] = "read"
 }
+
+--- The runtime module with the scope a failed call leaves its error in, which no
+--- handler names.
+export const SCOPES = "nupp.runtime.core.servicescope"
+
+const FRAMES = "nupp.runtime.core.frames"
+
+-- The fields compiled code reads besides those the handlers name: the error
+-- (nupp.core.optimize.lower), and a frame's windows (nupp.core.optimize.entries).
+const FIELDS: {
+    {string}
+} = {{SCOPES, "ServiceScope", "error"}, {FRAMES, "Frame", "integers"}, {FRAMES, "Frame", "floats"}}
 
 const SLOTS = "nupp.runtime.vm.slots"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -108,7 +121,10 @@ local type Module = {
     signatures: {[string]: Signature},
 
     --- The runtime's constants read so far.
-    literals: {[string]: Constant}
+    literals: {[string]: Constant},
+
+    --- The struct fields named so far, each as its module, struct and name.
+    fields: {[string]: {string}}
 }
 
 -- One function being compiled.
@@ -414,8 +430,12 @@ local function layoutName(unit: Unit, node: any, field: string): string
     parts[1], parts[2] = owner as string, last.text as string
     local named = bindingtimes.arguments(node)[1]
     parts[3] = named ~= nil and (named.token.text:sub(2, -2) as string) or field
+    local text = table.concat(parts, ".")
+    if named ~= nil then
+        unit.module.fields[text] = parts
+    end
 
-    return table.concat(parts, ".")
+    return text
 end
 
 -- A call of `native.field`.
@@ -927,6 +947,34 @@ local function readTop(module: Module, node: any, helpers: {any}, arms: {[string
     end
 end
 
+-- Writes where each field compiled code reads is, by the name it goes by there, for
+-- the modules of the runtime the generator was given.
+local function writeLayout(module: Module, out: {string}): nil
+    for _, parts in ipairs(FIELDS) do
+        module.fields[table.concat(parts, ".")] = parts
+    end
+    local names: {string} = {}
+    for name in pairs(module.fields) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    out[#out + 1] = "--- The byte of each field of the runtime's structs that compiled code reads."
+    out[#out + 1] = "export const LAYOUT: {[string]: integer} = {"
+    for _, name in ipairs(names) do
+        local parts = module.fields[name] as {string}
+        local source = module.runtime[parts[1]]
+        if source ~= nil then
+            local offset = layouts.offsetOf(source, parts[2], parts[3])
+            if offset == nil then
+                error("declarations: no field " .. name, 0)
+            end
+            out[#out + 1] = ("    [%q] = %d,"):format(name, offset as integer)
+        end
+    end
+    out[#out + 1] = "}"
+    out[#out + 1] = ""
+end
+
 --- The builder module's text for `wanted`, from the typed step module `step`
 --- and the text of each runtime module it requires, by name.
 --- @raises string when a handler does something the graph has no operation
@@ -944,7 +992,8 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
         declared = {},
         declarations = {},
         signatures = {},
-        literals = {}
+        literals = {},
+        fields = {}
     }
     local helpers: {any} = {}
     local arms: {[string]: any} = {}
@@ -993,6 +1042,7 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
     for _, text in ipairs(body) do
         out[#out + 1] = text
     end
+    writeLayout(module, out)
 
     return table.concat(out, "\n")
 end

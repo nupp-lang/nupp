@@ -1,0 +1,86 @@
+module nupp.core.optimize.source
+
+--[[
+A function's bytecode as nupp.core.optimize.construct takes it, from the 16-byte
+instructions the runtime has: what each instruction is and its operands.
+]]
+
+const program = require("nupp.core.stitch.program")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+const {type Flow, type Instruction} = require("nupp.core.optimize.construct")
+
+const WORD = 8
+const BYTE_BITS = 8
+const OPCODE = 0xff
+
+-- The bytes of an operand that has a sign.
+const SIGNED_BYTES = 4
+
+const SIGNED_LIMIT = 0x80000000
+
+-- What an opcode is: its name and fields, and how it goes on.
+local type Described = {
+    name: string,
+    fields: {any},
+    flow: Flow
+}
+
+local function described(name: string): Described
+    local known = bytecode.describe(name)
+    local jump: integer? = nil
+    for index, field in ipairs(known.fields as {any}) do
+        if field.class == "j" and jump == nil then
+            jump = index
+        end
+    end
+
+    return {name = name, fields = known.fields as {any}, flow = {flow = known.flow as string, jump = jump}}
+end
+
+local byId: {[integer]: Described} = {}
+local byName: {[string]: Described} = {}
+for _, ids in ipairs({bytecode.opcodeIds(), bytecode.coreOnly(), bytecode.typedIds()}) do
+    for name, id in pairs(ids) do
+        local found = described(name)
+        byId[id], byName[name] = found, found
+    end
+end
+
+--- How opcode `name` goes on, which the graph leaves to the interpreter.
+export function flowOf(name: string): Flow?
+    local found = byName[name]
+
+    return found ~= nil and found.flow or nil
+end
+
+--- The `count` instructions whose words `word` answers by index, from zero, two for
+--- each instruction, and the opcode of each.
+--- @raises string when one is no instruction
+export function read(count: integer, word: function(integer): integer): ({Instruction}, {integer})
+    local instructions: {Instruction}, opcodes: {integer} = {}, {}
+    local words = program.INSTRUCTION_BYTES // WORD
+    for index = 1, count do
+        local at = (index - 1) * words
+        local low, high = word(at), word(at + 1)
+        local opcode = low & OPCODE
+        local known = byId[opcode]
+        if known == nil then
+            error("tier 2: no opcode " .. opcode, 0)
+        end
+        local instruction: Instruction = {known.name}
+        for place, field in ipairs(known.fields) do
+            local offset, bytes = field.offset as integer, field.bytes as integer
+            local value = (offset < WORD and low or high) >> offset % WORD * BYTE_BITS
+            if bytes < WORD then
+                value = value & (1 << bytes * BYTE_BITS) - 1
+            end
+            if bytes == SIGNED_BYTES and value >= SIGNED_LIMIT then
+                value -= 2 * SIGNED_LIMIT
+            end
+            instruction[place + 1] = value
+        end
+        instructions[index], opcodes[index] = instruction, opcode
+    end
+
+    return instructions, opcodes
+end

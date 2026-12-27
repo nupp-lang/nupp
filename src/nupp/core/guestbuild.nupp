@@ -915,20 +915,27 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean, 
     return held
 end
 
+-- Where the modules nupp.build.declarations writes are, which are library modules too.
+const GENERATED = declarations.OUTPUT_DIRECTORY .. "/"
+
+local function generatedModule(name: string): boolean
+    return name:sub(1, #GENERATED) == GENERATED
+end
+
 -- A case names its modules as fixtures (`tests/core`), absolute
 -- paths, or library modules under `src/`, which it carries as they are.
 local function libraryModule(name: string): boolean
-    return name:sub(1, 4) == "src/" or name:find("/src/", 1, true) ~= nil
+    return name:sub(1, 4) == "src/" or name:find("/src/", 1, true) ~= nil or generatedModule(name)
 end
 
 const NATIVE_HOST_LOADER = "nupp.runtime.native"
 
--- The library module under `src/` that module `name` loads from on the
--- core, or nil for a host module the core does not answer.
+-- The library module under `src/`, or the generated one, that module `name` loads from
+-- on the core, or nil for a host module the core does not answer.
 local function librarypath(root: string, name: string): string?
     local graph: any = require("nupp.compiler.vm.graph")
     local relative = (graph.coremodule(name) as string):gsub("%.", "/")
-    for _, candidate in ipairs({"src/" .. relative, "src/" .. relative .. "/init"}) do
+    for _, candidate in ipairs({"src/" .. relative, "src/" .. relative .. "/init", GENERATED .. relative}) do
         local file = io.open(root .. "/" .. candidate .. ".nupp", "rb")
         if file then
             file:close()
@@ -1304,7 +1311,7 @@ local function modulePath(root: string, name: string): string
         return (name:sub(-4) == ".lua" or name:sub(-5) == ".nupp") and name or name .. ".nupp"
     elseif name:sub(-4) == ".lua" then
         return root .. "/" .. name
-    elseif name:sub(1, 4) == "src/" then
+    elseif name:sub(1, 4) == "src/" or generatedModule(name) then
         return root .. "/" .. name .. ".nupp"
     end
 
@@ -1402,7 +1409,12 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
         -- the repository's, so the runner checks as `main` there.
         local config: any = {
             _guestLibraryRoot = root,
-            include = {"src", "build/core-guest-programs/source", "tests/tools/test/runner"},
+            include = {
+                "src",
+                "build/core-guest-programs/source",
+                "tests/tools/test/runner",
+                declarations.OUTPUT_DIRECTORY
+            },
             build = {outDir = "build/core-guest-programs/out"},
             libraries = {
                 nuppmarkdown = {name = "nupp_markdown", env = "NUPP_MARKDOWN_LIBRARY", search = markdownSearch},

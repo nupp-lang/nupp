@@ -3013,6 +3013,7 @@ local PROCESS_ISOLATED = {
     contractprojecttest = true,
     -- It sets the variable that lets the bridge publish code.
     firstcalltest = true,
+    tieruptest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
     evalsemanticstest = true,

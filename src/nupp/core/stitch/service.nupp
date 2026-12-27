@@ -13,6 +13,7 @@ each worker's (nupp.runtime.workerentry).
 ]]
 module nupp.core.stitch.service
 
+const pages = require("nupp.core.stitch.pages")
 const patch = require("nupp.core.stitch.patch")
 const perf = require("nupp.core.stitch.perf")
 const program = require("nupp.core.stitch.program")
@@ -24,19 +25,6 @@ const system = require("nupp.runtime.system")
 const {type Table} = require("nupp.core.stencils.format")
 const {type Code} = require("nupp.core.stitch")
 const {type Stitched} = require("nupp.core.stitch")
-
--- The bridge's code-publication export (native/corebridge/main.c), its
--- addresses as the words they are.
-cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
-
--- nupp_core_code's operations (`enum codeoperation` in main.c).
-const MAP = 0
-const PROTECT = 1
-const FREE = 3
-const LOAD = 7
-const STORE64 = 9
-const CALL = 10
-const ADD = 12
 
 const MACHINES: {[string]: string} = {aarch64 = "arm64", x86_64 = "x64"}
 
@@ -92,9 +80,6 @@ local leaves: Leaves? = nil
 -- What to call at each breakpoint, by its instruction's address.
 local stops: {[integer]: function(): nil} = {}
 
--- Where stitched code reaches each function a stencil names.
-local addresses: {[string]: integer} = {}
-
 -- The pages the next function's code goes in, or 0, with their size and how
 -- much of them is taken; and those pages while the runtime has not been told of
 -- them by a function in them.
@@ -103,85 +88,23 @@ local regionBytes: integer = 0
 local taken: integer = 0
 local untold: integer = 0
 
-local function load(at: integer): integer
-    return nupp_core_code(LOAD, at, WORD_BYTES) as integer
-end
-
-local function map(bytes: integer): integer
-    local at = nupp_core_code(MAP, 0, bytes) as integer
-    if at == 0 then
-        error("the bridge mapped no pages", 0)
-    end
-
-    return at
-end
-
--- Stores `text` in the pages mapped at `at`, in whole words.
-local function store(at: integer, text: string): nil
-    local padded = text .. ("\0"):rep(-#text % WORD_BYTES)
-    for offset = 0, #padded - 1, WORD_BYTES do
-        local word: integer = 0
-        for place = WORD_BYTES, 1, -1 do
-            word = word << 8 | (padded:byte(offset + place) as integer)
-        end
-        if nupp_core_code(STORE64, at + offset, word) ~= 1 then
-            error("the bridge refused a store", 0)
-        end
-    end
-end
-
--- The address of the function a stencil calls `name`.
-local function resolve(name: string): integer
-    local found = addresses[name]
-    if found == nil then
-        local at = map(#name)
-        store(at, name)
-        found = nupp_core_code(CALL, at, #name) as integer
-        nupp_core_code(FREE, at, #name)
-        if found == 0 then
-            error("the runtime has no " .. name, 0)
-        end
-        addresses[name] = found
-    end
-
-    return found
-end
-
 -- Where the next `bytes` of code go, in `region`, which is mapped anew when it
 -- has no room or is not the runtime's newest.
 local function room(bytes: integer): integer
     local newest = calls.request(REGION) as integer
     if region == 0 or region ~= newest or taken + bytes > regionBytes then
         local size = math.max(REGION_BYTES, REGION_HEADER_BYTES + bytes)
-        local at = map(size)
+        local at = pages.map(size)
         region = at
         regionBytes = size
         taken = REGION_HEADER_BYTES
         untold = at
-        store(at, patch.bytes(size, WORD_BYTES) .. patch.bytes(newest, WORD_BYTES))
-        if nupp_core_code(PROTECT, at, size) ~= 1 then
-            error("the bridge sealed no pages", 0)
-        end
+        pages.store(at, patch.bytes(size, WORD_BYTES) .. patch.bytes(newest, WORD_BYTES))
+        pages.seal(at, size)
         counts.regions += 1
     end
 
     return region + taken
-end
-
--- Copies `text`, in whole words, to `at` in sealed pages.
-local function add(at: integer, text: string): nil
-    local staged = patch.bytes(at, WORD_BYTES) .. text
-    local pages = map(#staged)
-    local ok, problem = pcall(function(): nil
-        store(pages, staged)
-        if nupp_core_code(ADD, pages, #staged) ~= 1 then
-            error("the bridge added no code", 0)
-        end
-    end)
-    nupp_core_code(FREE, pages, #staged)
-    if not ok then
-        error(problem, 0)
-    end
 end
 
 -- Publishes `made`, the code of `source`, as the runtime reads it: its address,
@@ -199,7 +122,7 @@ local function place(source: Code, made: Stitched): (integer, integer)
     local at = room(bytes)
     local header = patch.bytes(region, WORD_BYTES) .. patch.bytes(#made.positions, WORD_BYTES) .. table.concat(offsets)
     local text = header .. ("\0"):rep(start - #header) .. made.code
-    add(at, text .. ("\0"):rep(bytes - #text))
+    pages.add(patch.bytes(at, WORD_BYTES) .. text .. ("\0"):rep(bytes - #text))
     taken += bytes
     counts.bytes += bytes
 
@@ -234,26 +157,26 @@ local function stitchFunction(): any
             calls.request(INSTRUCTIONS) as integer,
             calls.request(VALUES) as integer,
             calls.request(INTEGERS) as integer,
-            load
+            pages.load
         )
         local chosen = leaves
         program.leave(code, function(index: integer, count: integer): boolean
             return stops[code.instructions[index].address as integer] ~= nil or chosen ~= nil and chosen(index, count)
         end)
-        local made = stitch.stitch(held as Table, code, resolve)
-        local pages, start = place(code, made)
+        local made = stitch.stitch(held as Table, code, pages.resolve)
+        local at, start = place(code, made)
         if name ~= nil then
             perf.record(name as string, start, made.code)
         end
 
-        return pages
+        return at
     end)
     local unused = untold
     untold = 0
     if not ok then
         if unused ~= 0 then
             region = 0
-            nupp_core_code(FREE, unused, regionBytes)
+            pages.free(unused, regionBytes)
         end
         counts.refused[#counts.refused + 1] = tostring(answer)
         return false
@@ -274,7 +197,7 @@ export function start(at: Leaves?, after: integer?): boolean
         return false
     end
     leaves = at
-    addresses = {}
+    pages.begin()
     calls.install(after or CALLS)
 
     return calls.install(stitchFunction)

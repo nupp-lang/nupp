@@ -1,0 +1,342 @@
+-- Tier 2 in a running program (nupp.core.optimize.service): a function or a loop that
+-- turns hot is compiled by the optimizer, goes on in that code, and answers what the
+-- interpreter does. Most tests have each compile finish before the program goes on.
+local loader: any = require
+local test = require("assert")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local legacy: any = loader("tests.helpers.legacymetatables")
+local optimizer: any = loader("nupp.core.optimize.service")
+local stitcher: any = loader("nupp.core.stitch.service")
+
+const JIT = "NUPP_CORE_JIT"
+
+-- Where a program leaves the function a test asks the profile of.
+const WATCHED = "__nupp_tierup_watched"
+
+-- A profile's words ahead of its loops, those of each loop, and where a site has its own
+-- (nupp.runtime.core.profiles).
+const HEAD_WORDS = 3
+const LOOP_WORDS = 2
+const REPEATS = 2
+const CHANGES = 3
+const FAILURES = 4
+
+local M = {}
+
+local serial = 0
+
+-- Sets the variable the bridge reads each time it is asked for code. The suite has its
+-- process to itself (PROCESS_ISOLATED in tests/run.lua).
+local function allow(value: string): nil
+    local calls = legacy.rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if calls.setenv ~= nil then
+        calls.setenv(JIT, value, 1)
+    else
+        calls._putenv_s(JIT, value)
+    end
+end
+
+-- Runs `source` as a typed program and answers what it returns.
+local function run(source: string): any
+    serial += 1
+    local display = ("tierup%d.nupp"):format(serial)
+    executable.useTyped(true)
+    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    executable.useTyped(false)
+    assert(ok, bytes)
+    assert(bytes, problem)
+    local value, failure = load(bytes, "@" .. display, "b")
+    if failure ~= nil then
+        error(failure, 0)
+    end
+
+    return value
+end
+
+-- What `source` answers with tier 2 on, and what tier 2 did; nil for the second where
+-- this program has none.
+local function optimized(source: string, waiting: boolean): (any, any)
+    allow("1")
+    if not stitcher.start(nil, 1) then
+        allow("0")
+        return nil, nil
+    end
+    if not optimizer.start(waiting) then
+        stitcher.stop()
+        allow("0")
+        return nil, nil
+    end
+    local ok, value = pcall(run, source)
+    local counts = optimizer.stop()
+    stitcher.stop()
+    if not ok then
+        error(value, 0)
+    end
+
+    return value, counts
+end
+
+-- Tier 2 answers for `source` what the interpreter does, and compiles at least `made`
+-- pieces of it: whether this program has a tier 2.
+local function same(source: string, made: integer): boolean
+    local expected = run(source)
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return false
+    end
+    local refused = table.concat(counts.refused as {string}, "; ")
+    test.eq(refused, "", "what tier 2 refused")
+    test.eq(value, expected, "tier 2")
+    assert(counts.made >= made, ("tier 2 made %d of %d"):format(counts.made as integer, made))
+
+    return true
+end
+
+-- Word `index` of the profile of the function the last program left to be watched.
+local function recorded(index: integer): integer
+    return stitcher.recorded(legacy.rawget(_G, WATCHED), index) as integer
+end
+
+-- How many back edges the lower tiers took in the watched function's only loop.
+local function counted(): integer
+    test.eq(recorded(1), 1, "its loops")
+
+    return recorded(HEAD_WORDS + 1)
+end
+
+-- The words of the watched function's only site, from its instruction.
+local function site(word: integer): integer
+    test.eq(recorded(2), 1, "its sites")
+
+    return recorded(HEAD_WORDS + recorded(1) * LOOP_WORDS + word)
+end
+
+function M.aHotFunctionRunsInTierTwo(): nil
+    if same(
+        [[
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i * 3
+    end
+    return total
+end
+(_G as any).]]
+        .. WATCHED
+        .. [[ = sum
+
+local all: integer = 0
+for i = 1, 4000 do
+    all = all + sum(8) - i
+end
+return all
+]],
+        1
+    ) then
+        assert(counted() < 16000, ("the lower tiers went round %d times"):format(counted()))
+    end
+end
+
+-- It is entered once, so only its loop can turn it hot.
+function M.aHotLoopGoesOnInTierTwo(): nil
+    if same(
+        [[
+local function work(n: integer): integer
+    local total: integer = 7
+    local other: float64 = 0.5
+    for i = 1, n do
+        total = total ~ i * 5
+        other = other + 0.25
+    end
+    return total + math.floor(other)
+end
+(_G as any).]]
+        .. WATCHED
+        .. [[ = work
+
+return work(100000)
+]],
+        1
+    ) then
+        assert(counted() < 50000, ("the lower tiers went round %d times"):format(counted()))
+    end
+end
+
+function M.floatsAndConditionsAgree(): nil
+    same(
+        [[
+local function mix(n: integer, x: float64): float64
+    local even: integer = 0
+    for i = 1, n do
+        if i % 3 == 0 then
+            x = x * 0.5
+            even = even + 1
+        elseif i % 5 == 0 then
+            x = -x
+        else
+            x = x + 1.25
+        end
+    end
+    return x + even
+end
+
+local out: {string} = {}
+for i = 1, 900 do
+    out[#out + 1] = ("%a"):format(mix(i % 23, i * 0.125))
+end
+return table.concat(out, " ")
+]],
+        1
+    )
+end
+
+const CALLING = [[
+local function once(n: integer): integer
+    return n + 1
+end
+local function twice(n: integer): integer
+    return n * 2
+end
+local function apply(f: function(integer): integer, n: integer): integer
+    return f(n) + 1
+end
+(_G as any).]]
+    .. WATCHED
+    .. [[ = apply
+
+local total: integer = 0
+]]
+
+function M.aGuessedCallHolds(): nil
+    if same(
+        CALLING .. [[
+for i = 1, 5000 do
+    total = total + apply(once, i)
+end
+return total + apply(twice, 1)
+]],
+        1
+    ) then
+        assert(site(REPEATS) < 4000, ("the lower tiers saw %d calls"):format(site(REPEATS)))
+        test.eq(site(FAILURES), 1, "how often the guess was wrong")
+    end
+end
+
+-- The third wrong guess has the function compiled again without it, and it is not
+-- guessed at after that.
+function M.aGuessWrongThriceIsNotMadeAgain(): nil
+    if same(
+        CALLING
+        .. [[
+for i = 1, 3000 do
+    total = total + apply(once, i)
+end
+for i = 1, 3000 do
+    total = total + apply(twice, i) - apply(once, i)
+end
+return total
+]],
+        2
+    ) then
+        test.eq(site(FAILURES), 3, "how often the guess was wrong")
+        assert(site(CHANGES) < 6000, "calls after the last guess")
+    end
+end
+
+function M.failuresAreTheInterpretersOwn(): nil
+    same(
+        [[
+local function grow(value: integer, n: integer): integer
+    for _ = 1, n do
+        value = value + 1
+    end
+    return value
+end
+
+local total: integer = 0
+for i = 1, 1000 do
+    total = total + grow(i, 10)
+end
+local ok, problem = pcall(grow, math.maxinteger - 5, 10)
+
+-- Each run names its own chunk; the message after it is the same.
+return total .. tostring(ok) .. (tostring(problem):match(":%d+: .*$") or "")
+]],
+        1
+    )
+end
+
+-- Its strings and tables are reached from the compiled frame alone when the collector
+-- runs.
+function M.whatItAllocatesIsKept(): nil
+    same(
+        [[
+local function build(n: integer): string
+    local parts: {string} = {}
+    local text = ""
+    for i = 1, n do
+        parts[#parts + 1] = "p" .. i
+        text = text .. (parts[i] or "?")
+    end
+    return text
+end
+
+local last = ""
+for i = 1, 1200 do
+    last = build(i % 40)
+    if i % 100 == 0 then
+        collectgarbage()
+    end
+end
+return last
+]],
+        1
+    )
+end
+
+function M.functionsCallEachOtherAcrossTiers(): nil
+    same(
+        [[
+local function fib(n: integer): integer
+    if n < 2 then
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+return fib(20)
+]],
+        1
+    )
+end
+
+-- The program goes on while a worker compiles, so what it answers can't depend on when
+-- the code arrives.
+function M.aWorkerCompilesWhileTheProgramRuns(): nil
+    local source = [[
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i * 3
+    end
+    return total
+end
+
+local all: integer = 0
+for i = 1, 200000 do
+    all = all + sum(8) - i
+end
+return all
+]]
+    local value, counts = optimized(source, false)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, run(source))
+    assert(counts.made >= 1, "the worker made nothing")
+end
+
+return M

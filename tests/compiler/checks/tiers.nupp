@@ -44,10 +44,12 @@ local family: any = loader("nupp.compiler.backend.family")
 local guesses: any = loader("nupp.core.optimize.guesses")
 local handlercalls: any = loader("nupp.core.optimize.handlercalls")
 local service: any = loader("nupp.core.stitch.service")
+local reader: any = loader("nupp.core.optimize.source")
 local tiercodes = require("tests.compiler.checks.tiercodes")
 local tierfloats = require("tests.compiler.checks.tierfloats")
 
 const INSTRUCTION_BYTES = 16
+const WORD_BYTES = 8
 
 local ONLY: string? = os.getenv("NUPP_TIER_ONLY")
 
@@ -76,54 +78,17 @@ local function builderChunk(): string
     return assert(bytes, problem) as string
 end
 
-local names: {[integer]: string} = {}
-for _, ids in ipairs({bytecode.opcodeIds(), bytecode.coreOnly(), bytecode.typedIds()}) do
-    for name, id in pairs(ids) do
-        names[id as integer] = name as string
-    end
-end
-
--- The `bytes` bytes of `code` after its first `offset`, four of them signed.
-local function operandAt(code: string, offset: integer, bytes: integer): integer
-    local value: integer = 0
-    for at = offset + bytes, offset + 1, -1 do
-        value = value << 8 | (string.byte(code, at) as integer)
-    end
-    if bytes == 4 and value >= 0x80000000 then
-        value -= 0x100000000
-    end
-
-    return value
-end
-
 -- The instructions of bytecode `code`, as construct takes them, and the opcode
 -- of each.
 local function decode(code: string): ({any}, {integer})
-    local instructions: {any}, opcodes: {integer} = {}, {}
-    for index = 1, #code // INSTRUCTION_BYTES do
-        local at = (index - 1) * INSTRUCTION_BYTES
-        local opcode = string.byte(code, at + 1) as integer
-        local name = assert(names[opcode], "no opcode " .. opcode)
-        local instruction: {any} = {name}
-        for place, field in ipairs(bytecode.describe(name).fields as {any}) do
-            instruction[place + 1] = operandAt(code, at + (field.offset as integer), field.bytes as integer)
+    return reader.read(#code // INSTRUCTION_BYTES, function(index: integer): integer
+        local value: integer = 0
+        for at = (index + 1) * WORD_BYTES, index * WORD_BYTES + 1, -1 do
+            value = value << 8 | (string.byte(code, at) as integer)
         end
-        instructions[index], opcodes[index] = instruction, opcode
-    end
 
-    return instructions, opcodes
-end
-
--- How an opcode without a builder goes on.
-local function flowOf(name: string): any
-    local described = bytecode.describe(name)
-    for index, field in ipairs(described.fields as {any}) do
-        if field.class == "j" then
-            return {flow = described.flow, jump = index}
-        end
-    end
-
-    return {flow = described.flow}
+        return value
+    end)
 end
 
 -- What a run of a program does, which `load` starts: its first statement calls
@@ -366,7 +331,7 @@ end
 -- Compiles what `request` asks for, which no check may refuse.
 local function compileChecked(request: any): any
     local refusals: any = compiling.none()
-    request.flowOf = flowOf
+    request.flowOf = reader.flowOf
     local answer = compiling.run(refusals, request)
     local refused_ = refusals.functions[request.id]
     if refused_ ~= nil then
@@ -406,7 +371,7 @@ local function partialBackend(): any
     end
     backend.select = select
 
-    return handlercalls.new(backend as any, builders, flowOf, function(built: any, instructions: any): any
+    return handlercalls.new(backend as any, builders, reader.flowOf, function(built: any, instructions: any): any
         local ids: {integer} = {}
         for index, instruction in ipairs(instructions as {any}) do
             ids[index] = bytecode.typedIds()[instruction[1]] as integer
@@ -721,7 +686,7 @@ local function refuses(case_: Case): nil
                 name = "function " .. id,
                 instructions = instructions,
                 builders = builders,
-                flowOf = flowOf,
+                flowOf = reader.flowOf,
                 emit = function(built: any): any
                     spoiled += 1
                     return live.install(entry, {

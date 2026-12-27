@@ -903,15 +903,21 @@ export function sourcesAt(root: string): Sources
 
     local sources: Sources = {list = read(fs.join(directory, LIST_NAME)), families = {}}
     local runtime: {[string]: string} = {}
+
+    local function readRuntime(module: string): nil
+        if runtime[module] == nil then
+            runtime[module] = read(fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
+        end
+    end
+
+    readRuntime(builders.SCOPES)
     for _, path in ipairs(fs.listFiles(directory)) do
         local name = fs.basename(path)
         if name:match("%.nupp$") then
             local text = read(path)
             sources.families[name] = text
             for module in text:gmatch("\nconst [%w_]+ = require%(\"(nupp%.runtime%.[%w_%.]+)\"%)") do
-                if runtime[module] == nil then
-                    runtime[module] = read(fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
-                end
+                readRuntime(module as string)
             end
         end
     end

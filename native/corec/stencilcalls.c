@@ -9,9 +9,9 @@
 
 /* clang-format off */
 
-/* Every runtime function a stencil calls: its result, its C name, its Nupp
- * name, its parameters and its arguments. The last is the service scope for a
- * function the runtime's C declares with one. stitchtest holds the list to the
+/* Every runtime function a stencil or tier 2's code calls: its result, its C
+ * name, its Nupp name, its parameters and its arguments. The last is the service
+ * scope for a function the runtime's C declares with one. stitchtest holds the list to the
  * stencil tables. */
 #define STENCIL_CALLS(CALL) \
         CALL(uint64_t, coreintegers_bitsOf, "nupp.runtime.core.coreintegers.bitsOf", \
@@ -59,6 +59,9 @@
         CALL(uint64_t, guestarith_equal, "nupp.runtime.core.guestarith.equal", \
              (uint64_t left, uint64_t right), \
              (left, right)) \
+        CALL(uint64_t, guestforeign_call, "nupp.runtime.core.guestforeign.call", \
+             (void *ctx, uint64_t descriptor, uint64_t pack, void *scope), \
+             (ctx, descriptor, pack, scope)) \
         CALL(uint64_t, guestindex_direct, "nupp.runtime.core.guestindex.direct", \
              (void *ctx, void *pc, uint64_t subject, uint64_t key, void *scope), \
              (ctx, pc, subject, key, scope)) \
