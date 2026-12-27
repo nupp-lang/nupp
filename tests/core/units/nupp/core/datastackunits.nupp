@@ -89,15 +89,16 @@ end
 -- 0 when the core's data stacks and the collector's reading of them agree.
 export function layout(): uint64
     local answer: uint64 = 0ULL
-    answer = answer | bit(native.sizeOf<frames.DataStack>() ~= heap.DATA_STACK_BYTES, 1ULL)
-    answer = answer | bit(native.sizeOf<frames.DataStacks>() ~= heap.DATA_STACKS * heap.DATA_STACK_BYTES, 2ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("base") ~= heap.DATA_BASE, 4ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("limit") ~= heap.DATA_LIMIT, 8ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("cursor") ~= heap.DATA_CURSOR, 16ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("mapped") ~= heap.DATA_MAPPED, 32ULL)
+    answer = answer | bit(native.sizeOf<frames.DataStack>() ~= datastacks.DATA_STACK_BYTES, 1ULL)
+    answer = answer
+        | bit(native.sizeOf<frames.DataStacks>() ~= datastacks.DATA_STACKS * datastacks.DATA_STACK_BYTES, 2ULL)
+    answer = answer | bit(native.fieldOffset<frames.DataStack>("base") ~= datastacks.DATA_BASE, 4ULL)
+    answer = answer | bit(native.fieldOffset<frames.DataStack>("limit") ~= datastacks.DATA_LIMIT, 8ULL)
+    answer = answer | bit(native.fieldOffset<frames.DataStack>("cursor") ~= datastacks.DATA_CURSOR, 16ULL)
+    answer = answer | bit(native.fieldOffset<frames.DataStack>("mapped") ~= datastacks.DATA_MAPPED, 32ULL)
     answer = answer | bit(native.fieldOffset<frames.DataStacks>("values") ~= 0, 64ULL)
     answer = answer | bit(native.sizeOf<frames.State>() > 64ULL, 128ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("committed") ~= heap.DATA_COMMITTED, 256ULL)
+    answer = answer | bit(native.fieldOffset<frames.DataStack>("committed") ~= datastacks.DATA_COMMITTED, 256ULL)
 
     return answer
 end
@@ -125,7 +126,7 @@ export function commits(which: uint64): uint64
         local rest = limit(state, which) - cursor(state, which)
         answer = answer | bit(datastacks.reserveData(state, which, rest) == 0ULL, 32ULL)
         answer = answer | bit(committed(state, which) ~= limit(state, which), 64ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
         answer = answer | bit(committed(state, which) ~= 0ULL, 128ULL)
     end
 
@@ -159,7 +160,7 @@ export function pushPop(words: uint64, bytes: uint64): uint64
         answer = answer | bit(frames.restoreData(state, empty) ~= 1ULL or frames.dataMark(state) ~= 0ULL, 64ULL)
         -- Space popped is reserved again at the same address.
         answer = answer | bit(datastacks.reserveData(state, datastacks.VALUES, words * 8ULL) ~= tagged, 128ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
         answer = answer | bit(base(state, datastacks.VALUES) ~= 0ULL or base(state, datastacks.RAW) ~= 0ULL, 256ULL)
         local bare = native.pointer(scratch(a, native.sizeOf<frames.State>()))
         answer = answer | bit(datastacks.reserveData(bare, datastacks.RAW, 16ULL) ~= 0ULL, 512ULL)
@@ -204,7 +205,7 @@ export function arrays(length: uint64): uint64
         dataarrays.pop(state, second)
         answer = answer | bit(cursor(state, datastacks.VALUES) ~= (second & values.PAYLOAD), 256ULL)
         answer = answer | bit(dataarrays.element(state, second, 1ULL) ~= 0ULL, 512ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -228,7 +229,7 @@ export function guard(which: uint64): uint64
         answer = answer | bit(cursor(state, which) ~= last, 32ULL)
         answer = answer | bit(datastacks.reserveData(state, which, 1ULL) ~= 0ULL, 64ULL)
         answer = answer | bit(cursor(state, which) ~= last, 128ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -316,7 +317,7 @@ export function unwind(how: uint64): uint64
             answer = answer | bit(frames.endthread(state, bottomMark) ~= 1ULL, 8ULL)
             answer = answer | bit(frames.dataMark(state) ~= 0ULL, 64ULL)
         end
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -409,7 +410,7 @@ export function running(steps: uint64): uint64
             collector.fullCycle(h)
             answer = answer | bit(heap.isLiveSlot(h, white & values.PAYLOAD), 32ULL)
             answer = answer | bit(collector.checkOracle(h, true) ~= 0ULL, 64ULL)
-            heap.releaseDataStacks(data)
+            datastacks.releaseDataStacks(data)
             stacks.release(native.pointer(cache), chain)
             stacks.drain(native.pointer(cache))
             heap.destroy(h)
@@ -461,7 +462,7 @@ export function traced(count: uint64, stress: uint64): uint64
             collector.fullCycle(h)
             answer = answer | bit(h.liveCount ~= 1ULL, 16ULL)
             answer = answer | bit(h.oracleFailures + collector.checkOracle(h, true) ~= 0ULL, 32ULL)
-            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end
@@ -677,7 +678,7 @@ export function snapshot(how: uint64, mode: uint64): uint64
                     2ULL
                 )
             if how == 1ULL then
-                heap.releaseDataStacks(firstData)
+                datastacks.releaseDataStacks(firstData)
                 native.store64(native.pointer(roots), 8, values.NIL)
                 if incremental then
                     collector.step(h, 3ULL)
@@ -744,8 +745,8 @@ export function snapshot(how: uint64, mode: uint64): uint64
                     512ULL
                 )
             answer = answer | bit(collector.checkOracle(h, true) ~= 0ULL, 1024ULL)
-            heap.releaseDataStacks(secondData)
-            heap.releaseDataStacks(firstData)
+            datastacks.releaseDataStacks(secondData)
+            datastacks.releaseDataStacks(firstData)
             heap.destroy(h)
         end
     end
@@ -836,10 +837,10 @@ export function refusals(which: uint64): uint64
                         frames.dataMark(second) ~= 0ULL or base(second, datastacks.VALUES) ~= 0ULL,
                         100ULL
                     )
-                    heap.releaseDataStacks(native.load64(second, native.fieldOffset<frames.State>("data")))
+                    datastacks.releaseDataStacks(native.load64(second, native.fieldOffset<frames.State>("data")))
                 end
             end
-            heap.releaseDataStacks(data)
+            datastacks.releaseDataStacks(data)
             heap.destroy(h)
         end
     end
@@ -945,7 +946,7 @@ export function destinations(how: uint64): uint64
                 frames.endthread(state, native.loadPointer(thread, CALL_MARK)) ~= 1ULL or not frames.dataEmpty(state),
                 512ULL
             )
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -993,7 +994,7 @@ export function regionResults(calls: uint64): uint64
         answer = answer | bit(typedstorage.closeRegionIn(state, inner) ~= 1ULL, 128ULL)
         answer = answer | bit(cursor(state, datastacks.VALUES) ~= past or field(result, 0ULL) ~= NUMBER, 256ULL)
         answer = answer | bit(field(below, 0ULL) ~= values.NIL, 512ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -1058,7 +1059,7 @@ export function twoStacks(how: uint64): uint64
                 answer = answer | bit(markOf(rebuilt) ~= mark, 256ULL)
                 answer = answer | bit(frames.returnScalar(second, native.pointer(rebuilt), values.NIL) ~= 1ULL, 512ULL)
                 answer = answer | bit(cursor(second, datastacks.OTHER) ~= base(second, datastacks.OTHER), 1024ULL)
-                heap.releaseDataStacks(secondData)
+                datastacks.releaseDataStacks(secondData)
             else
                 local wrong = mark ~ MARK_OWN
                 if how == 2ULL then
@@ -1071,7 +1072,7 @@ export function twoStacks(how: uint64): uint64
                 tables.set(h, image & values.PAYLOAD, word, integers.make(h, wrong))
                 answer = answer | bit(datasnapshot.check(image, 2ULL) ~= datasnapshot.BAD_MARK, 2048ULL)
             end
-            heap.releaseDataStacks(data)
+            datastacks.releaseDataStacks(data)
             heap.destroy(h)
         end
     end

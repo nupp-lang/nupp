@@ -1,7 +1,6 @@
 module nupp.runtime.core.dataarrayaccess
 
 const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const frames = require("nupp.runtime.core.frames")
 const datastacks = require("nupp.runtime.core.datastacks")
@@ -48,7 +47,7 @@ export function holding(state: voidptr, address: uint64): uint64
         return 0ULL
     end
     local which: uint64 = 0ULL
-    while which < heap.VALUE_STACKS do
+    while which < datastacks.VALUE_STACKS do
         local stack = native.pointer(data + which * native.sizeOf<frames.DataStack>())
         local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
         if base ~= 0ULL
