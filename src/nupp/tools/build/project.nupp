@@ -607,7 +607,10 @@ local function buildOne(
         end
     end
 
-    local session = modules.session(root, outDir, config, target, dependencies, report, nil, nil, nil, checkOnly)
+    -- A dependency checked to be linked is lowered from this session's trees, where a
+    -- function whose check was restored has no body.
+    local keepsBodies = checkOnly and not (workspace ~= nil and workspace.link == true)
+    local session = modules.session(root, outDir, config, target, dependencies, report, nil, nil, nil, keepsBodies)
 
     if gpuAot then
         session.stageGpuRuntime()
