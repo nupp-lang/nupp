@@ -1395,6 +1395,7 @@ export function install(c: state.Checker): nil
             if not entry
                 and not c.published[nameText]
                 and c.result.declaredModuleName
+                and cst.exports(c.result.root)
                 and c.moduleExports
                 and c.moduleExports.values
                 and c.moduleExports.values[nameText]
