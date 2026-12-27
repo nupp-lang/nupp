@@ -512,7 +512,11 @@ local function lineOf(w: Writer*, id: uint64, index: uint64): uint64
         if lines == 0ULL or index >= native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount")) then
             return 0ULL
         end
-        return load(catalog.base(native.pointer(w.catalog), id) + lines + index * 8ULL)
+        -- Counted from the program's data for every function: a chunk's own table is
+        -- moved as the chunk joins the program.
+        local data = native.load64(native.pointer(w.catalog), native.fieldOffset<catalog.Catalog>("data"))
+
+        return load(data + lines + index * 8ULL)
     end
 end
 
