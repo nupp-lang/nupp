@@ -195,6 +195,7 @@ local function addSource(
             active = active,
             _released = false,
             _sequence = providerState.sourceSequence,
+            _instance = operations.instance(),
         },
         contract.Source as any
     )
@@ -367,6 +368,19 @@ function WaitingMT.onresume(self: any, waker: function(): nil): nil
     self.setWaker(waker)
 end
 
+-- Registers a source here that a restored game brought from the instance it was
+-- captured in, which nothing in this one would poll.
+local function registerHere(src: any): nil
+    if src._instance == operations.instance() then
+        return
+    end
+    src._instance = operations.instance()
+    providerState.sourceSequence = providerState.sourceSequence + 1
+    src._sequence = providerState.sourceSequence
+    table.insert(providerState.sources, firstSourceAfter(src), src)
+    providerState.sourcesVersion = providerState.sourcesVersion + 1
+end
+
 local ContextMT = {}
 ContextMT.__index = ContextMT
 
@@ -397,6 +411,7 @@ function ContextMT.uses(self: any, src: any): nil
     if src == nil or src._released then
         error("nupp: cannot use a released readiness source", 2)
     end
+    registerHere(src)
     self._associated = self._associated or {}
     self._associated[src] = true
 end

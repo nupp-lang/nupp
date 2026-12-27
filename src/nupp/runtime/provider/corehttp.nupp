@@ -29,6 +29,42 @@ end
 -- Like the core reactor's own poller, this lives in the service journal.
 local waitToken: integer? = nil
 
+-- The native transport's tokens, by the numbers clients and requests go by here. Each
+-- instance counts its tokens from one, and a restored game keeps the numbers it had, so
+-- a token can't stand for a client: the game's old one would become its next one.
+local tokens: {[integer]: integer} = {}
+local numbered: integer = 0
+
+-- What the native transport answers as it does for a client or request long closed.
+const NO_TOKEN = 0
+
+-- The instance whose tokens these are.
+local owning: any = nil
+
+-- Drops what belongs to another instance. The clients and requests a restored game
+-- brings are closed, and read as such.
+local function settleHere(): nil
+    if owning == operations.instance() then
+        return
+    end
+    owning = operations.instance()
+    clients, owners, tracked, tokens = {}, {}, {}, {}
+    waitToken = nil
+end
+
+local function number(token: integer): integer
+    numbered = numbered + 1
+    tokens[numbered] = token
+
+    return numbered
+end
+
+local function tokenOf(number: integer): integer
+    settleHere()
+
+    return tokens[number] or NO_TOKEN
+end
+
 export function openUploadFile(path: string): (UploadFile?, string?)
     local fd, size, failure = files.openRegularRead(path)
     if fd == nil or size == nil then
@@ -88,7 +124,8 @@ export function clientCreate(
     if type(result) == "string" then
         return nil, result as string
     end
-    local client = result as integer
+    settleHere()
+    local client = number(result as integer)
     clients[client] = {}
 
     return client, nil
@@ -107,11 +144,12 @@ export function clientSend(
     maxBytes: integer,
     insecure: boolean
 ): (integer?, string?, boolean?)
+    settleHere()
     local live = clients[client]
     if live == nil then
         return nil, "the HTTP client is closed", nil
     end
-    local result = calls.send(client, {
+    local result = calls.send(tokenOf(client), {
         url,
         method,
         headers,
@@ -126,12 +164,13 @@ export function clientSend(
     if type(result) == "string" then
         return nil, result as string, nil
     end
-    local request = result as integer
-    if request == 0 then
+    local token = result as integer
+    if token == 0 then
         return nil, nil, true
-    elseif request < 0 then
+    elseif token < 0 then
         return nil, "the HTTP client is closed", nil
     end
+    local request = number(token)
     owners[request] = client
     live[request] = true
     tracked[request] = operations.begin("HTTP " .. method, "request", nil)
@@ -140,6 +179,7 @@ export function clientSend(
 end
 
 export function clientRelease(client: integer): nil
+    settleHere()
     local requests = clients[client]
     if requests == nil then
         return
@@ -148,27 +188,30 @@ export function clientRelease(client: integer): nil
     for request in pairs(requests) do
         owners[request] = nil
         finished(request)
+        tokens[request] = nil
     end
-    calls.close(client)
+    calls.close(tokenOf(client))
+    tokens[client] = nil
 end
 
 -- The core lowers these declaration-only host operations at direct calls.
 export function clientPending(client: integer): integer
-    return calls.pending(client)
+    return calls.pending(tokenOf(client))
 end
 
 export function watchClient(client: integer, watching: boolean): nil
-    calls.watch(client, watching)
+    calls.watch(tokenOf(client), watching)
 end
 
 export function clientPoll(client: integer, into: {integer}): (integer?, string?)
+    settleHere()
     local requests = clients[client]
     if requests == nil then
         return 0, nil
     end
     local count: integer = 0
     for request in pairs(requests) do
-        local flags = calls.ready(request)
+        local flags = calls.ready(tokenOf(request))
         if flags ~= 0 then
             into[2 * count + 1] = request
             into[2 * count + 2] = flags
@@ -180,10 +223,11 @@ export function clientPoll(client: integer, into: {integer}): (integer?, string?
 end
 
 export function transferCancel(request: integer): nil
-    calls.cancel(request)
+    calls.cancel(tokenOf(request))
 end
 
 export function transferRelease(request: integer): boolean
+    settleHere()
     local client = owners[request]
     if client == nil then
         return false
@@ -194,22 +238,23 @@ export function transferRelease(request: integer): boolean
     if requests ~= nil then
         requests[request] = nil
     end
-    calls.release(request)
+    calls.release(tokenOf(request))
+    tokens[request] = nil
 
     return true
 end
 
 export function transferOffer(request: integer, bytes: string?, count: integer, finished: boolean): integer
-    return calls.offer(request, bytes or "", finished and 0 or count)
+    return calls.offer(tokenOf(request), bytes or "", finished and 0 or count)
 end
 
 export function transferHead(request: integer): (string, integer?, integer?, string?, string?, string?)
-    local result = calls.head(request)
+    local result = calls.head(tokenOf(request))
     if result == nil then
         return "pending", nil, nil, nil, nil, nil
     elseif type(result) == "number" then
         finished(request)
-        return "failed", nil, nil, nil, nil, calls.failure(request) or "the HTTP transfer is closed"
+        return "failed", nil, nil, nil, nil, calls.failure(tokenOf(request)) or "the HTTP transfer is closed"
     end
     local bytes = result as string
     local lo = bytes:byte(1) as integer
@@ -224,13 +269,13 @@ export function transferTakeBody(request: integer): (integer?, string?)
 end
 
 export function bodyArm(request: integer): boolean
-    calls.arm(request)
+    calls.arm(tokenOf(request))
 
     return true
 end
 
 export function bodyRead(request: integer, count: integer): (string, string?, string?)
-    local value = calls.read(request, count)
+    local value = calls.read(tokenOf(request), count)
     if type(value) == "string" then
         local bytes = value as string
         if #bytes == 0 then
@@ -244,10 +289,11 @@ export function bodyRead(request: integer, count: integer): (string, string?, st
     end
     finished(request)
 
-    return "failed", nil, calls.failure(request) or "the HTTP transfer is closed"
+    return "failed", nil, calls.failure(tokenOf(request)) or "the HTTP transfer is closed"
 end
 
 export function sleep(milliseconds: integer): nil
+    settleHere()
     if next(clients) == nil then
         return
     end
