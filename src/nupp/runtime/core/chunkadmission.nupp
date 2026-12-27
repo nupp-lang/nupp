@@ -540,6 +540,16 @@ local function scan(
         if not entered(d, owner, code, size, nv, counts) then
             return 0ULL
         end
+        -- A version passes its arguments on to whatever replaced its generic
+        -- (guestops.prepareTyped), which takes no typed object.
+        if objectadmission.objectCount(signature) ~= 0ULL
+            and native.load64(
+                catalog.functionRecord(d, owner),
+                native.fieldOffset<catalog.Function>("kind")
+            ) == catalog.VERSION
+        then
+            return 0ULL
+        end
     end
     local pc: uint64 = 0ULL
     while pc < size do

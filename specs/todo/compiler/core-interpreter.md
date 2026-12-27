@@ -474,17 +474,25 @@ A version is named by its generic and those kinds, as `sums:total[T=int64]`, nev
 by the types, so every call with the same kinds runs the one version, whichever
 module it is in. A call asks for one when its callee takes or gives a value of a
 type parameter bound to such a kind. Structs, records and vectors stay boxed: an
-object is passed in registers only within a module.
+object is passed in registers only within a module, and never to a version.
 
-A version is made only when all of these hold:
+A module makes the versions of its own generics, for every kind a type parameter
+bounded by a number type can have, without knowing who calls them. Its piece
+(`vm/corepiece.nupp`) holds them and publishes what other modules may ask for, so
+a change to a caller builds nothing of the generic's module again. A link keeps
+the versions the program's functions reach and leaves out the rest, and refuses a
+piece built against a version its module no longer offers. Two limits hold:
 
-- its body, or a version it calls, has arithmetic or a comparison that becomes
-  typed;
-- some call of it may run more than once, so not only calls in the straight line
-  of a module's chunk, or its own body loops;
-- its generic has at most 8 versions (`PER_GENERIC`);
-- the program's versions hold at most 65,536 graph operations together
-  (`PER_PROGRAM`), about a megabyte of code.
+- a generic has at most 8 versions (`PER_GENERIC`);
+- a module's versions hold at most 8,192 graph operations together
+  (`PER_MODULE`).
+
+A call runs a version only when both of these hold:
+
+- the version's body, or that of a version it calls, has arithmetic or a
+  comparison that becomes typed;
+- the call may run more than once, so it isn't in the straight line of a module's
+  chunk, or the version's own body loops.
 
 Any other call runs the ordinary body, and so does a call through a function value
 or `any`, a protected call, and a call that can only fail. A generic that captures
@@ -492,11 +500,16 @@ a local or makes a closure has no versions, and neither has any generic of a
 program whose functions may be replaced as it runs (`nupp run --watch`).
 
 In the catalog a version is a function record of kind 2 whose parent is its
-generic. Only a typed call names one. The call's callee is the generic's own
-closure, which the runtime checks against that parent.
+generic. Only a typed call names one. The call's callee is the value its caller
+read, normally the generic's own closure, which the runtime checks against that
+parent. A program can put another value in a module's export through `any`. The
+typed call then starts the version at its second instruction, which calls that
+value as any function value is called and unboxes its answer. An answer of the
+wrong kind is an error.
 
 Loading refuses a version whose parent is not an ordinary function, one whose
-signature is not its parent's, and one that reads a captured variable.
+signature is not its parent's, one that reads a captured variable, and one that
+takes or gives a typed object.
 
 ### Images and verification
 
