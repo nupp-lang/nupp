@@ -40,7 +40,9 @@ export function call(s: state.State, i: state.Instruction): nil
     local name = indirect and "" or f.importNames[id]
     local internal = signature.convention == ir.INTERNAL
     local first = f.firstArg[at]
-    local start = first + (indirect and 1 or 0)
+    local shift = indirect and 1 or 0
+    local start = first + shift
+    assert(f.nargs[at] == #signature.params + shift, "x64: call arity")
     local layout = abi.arguments(signature.params, internal or s.systemV)
     local home = internal and 0 or abi.homeBytes(s.systemV)
     local stack = internal and 0 or state.align(home + layout.stackBytes, 16)
