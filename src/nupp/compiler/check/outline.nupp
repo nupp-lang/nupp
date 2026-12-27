@@ -122,8 +122,10 @@ local type Item = {
     shownNames: {[string]: boolean},
     spelled: {[string]: boolean},
 
-    -- The names of the file it assigns, and the members of the module's table.
-    assigns: {[string]: boolean},
+    -- The statement, and the names in it that a `=` or a `,` follows: those it may
+    -- assign. And the members of the module's table it assigns.
+    stat: any,
+    assigns: {Token},
     assignsMembers: {[string]: boolean},
 
     -- The modules it requires.
@@ -216,6 +218,34 @@ local function spell(into: {[string]: boolean}, token: Token): nil
     end
 end
 
+-- What a `=` follows that is no assignment: the names a declaration binds, with their
+-- types, and the names of a table's fields and of a call's arguments.
+const INTRODUCES: {[string]: boolean} = {localStmt = true, fieldNamed = true, namedArg = true}
+
+-- Where a statement writes a name that such a node introduces, by offset.
+local function introductions(stat: any): {[integer]: boolean}
+    local offsets: {[integer]: boolean} = {}
+
+    local function visit(node: any, inside: boolean): nil
+        local introducing = INTRODUCES[node.kind] == true
+        for _, child in ipairs(node) do
+            if cst.isToken(child) then
+                if child.kind == "=" then
+                    introducing = false
+                elseif inside or introducing then
+                    offsets[(child as Token).offset] = true
+                end
+            else
+                visit(child, inside or introducing)
+            end
+        end
+    end
+
+    visit(stat, false)
+
+    return offsets
+end
+
 local function sorted(set: {[string]: boolean}): {string}
     local names: {string} = {}
     for name in pairs(set) do
@@ -273,6 +303,7 @@ export function of(
             declares = {},
             shownNames = {},
             spelled = {},
+            stat = stat,
             assigns = {},
             assignsMembers = {},
             modules = {},
@@ -318,7 +349,7 @@ export function of(
                     if after and (after.kind == "=" or after.kind == "," or ASSIGNMENT[after.text]) then
                         local owner = member and tokens[at - 2] or nil
                         if not member then
-                            item.assigns[token.text] = true
+                            item.assigns[#item.assigns + 1] = token
                         elseif owner and owner.text == moduleLocal then
                             item.assignsMembers[token.text] = true
                         end
@@ -463,11 +494,19 @@ export function of(
     end
     for _, item in ipairs(items) do
         if not item.ambient then
-            for name in pairs(item.assigns) do
-                if declaring[name] then
-                    local those = assigning[name] or {}
-                    assigning[name] = those
-                    those[#those + 1] = item
+            local introduced: {[integer]: boolean}? = nil
+            local assigned: {[string]: boolean} = {}
+            for _, token in ipairs(item.assigns) do
+                local name = token.text
+                if declaring[name] and not assigned[name] then
+                    local new = introduced or introductions(item.stat)
+                    introduced = new
+                    if not new[token.offset] then
+                        assigned[name] = true
+                        local those = assigning[name] or {}
+                        assigning[name] = those
+                        those[#those + 1] = item
+                    end
                 end
             end
             for name in pairs(item.assignsMembers) do
