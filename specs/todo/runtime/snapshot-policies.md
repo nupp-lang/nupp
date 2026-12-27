@@ -156,7 +156,7 @@ graph TD
   - [x] `snapshot-c-structs` Capture `cdef struct` values by layout
     - Compiling erases a `cdef struct`, so a save refuses one that isn't a field of a `struct`, though the checker admits it. Give its values their declaration at run time, as `struct` values have. A test saves and restores one through a typed field and through `any`.
 - [ ] `snapshot-live-operations` Drain operations and fork safely (**PHASE**)
-  - [ ] `snapshot-drain` Drain external operations within a deadline
+  - [x] `snapshot-drain` Drain external operations within a deadline
     - Door: one-way: `nupp.snapshot.capture`, its `drain` and `ontimeout` options and `nupp.snapshot.atomic` become public.
     - New external operations outside an admitted atomic section park while a capture drains. Local file operations must finish before capture. At the deadline `"abort"` captures nothing and reports each request with where it started, and `"capture"` fails each caller with "interrupted by restore" after a restore. No test observes a request sent twice. A drain between two writes in `nupp.snapshot.atomic` lets the second write finish. If the section or a file operation misses the deadline, neither timeout mode takes a snapshot, and parked callers resume. History captures do not drain.
   - [x] `snapshot-restore-modes` Resume or fork a captured game

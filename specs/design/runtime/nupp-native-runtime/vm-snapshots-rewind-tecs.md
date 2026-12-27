@@ -487,6 +487,18 @@ the caller knows whether a request is safe to repeat, so it retries on the
 error if it wants to. For a request with external effects, the error means
 its outcome is unknown, and says so.
 
+Only a supervised game keeps the list. A file operation, a child process's exit,
+an HTTP request and a stream's unsent bytes are entered where they start. An HTTP
+request leaves the list when its response is read to the end, fails or is
+closed. A parked wait is classed by its name: the standard library's network
+waits are requests or streams, and any other library's is awaited like a file,
+because nothing says that it may be interrupted. A capture without a drain
+refuses while a wait or an atomic section is in progress.
+
+The game's own tasks do the draining: the host steps the game, whose clock stands
+still, until nothing but streams is left. A game that waits only for its clock
+ends the drain early, since stepping it can finish nothing.
+
 `nupp.snapshot.atomic(fn)` delays a capture until `fn` returns, within the
 drain deadline, so a capture never lands between the parts of a multi-step
 write. It delays capture only and is not a lock.

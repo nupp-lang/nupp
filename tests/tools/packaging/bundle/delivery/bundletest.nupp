@@ -1136,6 +1136,147 @@ print("supervised clock checkpoint")
     loader("helpers.scratchdir").remove(dir)
 end
 
+function M.aCaptureDrainsAGamesOperations(): nil
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+local vm = require("nupp.vm")
+local snapshot = require("nupp.snapshot")
+local clock = require("nupp.vm.clock")
+local net = require("io.net")
+local http = require("io.http")
+
+-- A server that answers once the game's clock reaches 500, and the client that
+-- asks it.
+local function exchange(): string
+    local scope = coroutine.scope()
+    local port: integer = 0
+    local server = scope:spawn(function(): nil
+        local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
+        port = listener:port()
+        local connection = assert(listener:accept())
+        local head = ""
+        while not head:find("\r\n\r\n", 1, true) do
+            head = head .. assert(connection:read(4096))
+        end
+        coroutine.sleepuntil(500)
+        -- In a restored game the connection is closed, and this writes nothing.
+        local _ = connection:write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nanswer")
+        connection:close()
+        listener:close()
+    end)
+    -- The server's task ran first, so its port is known.
+    local answer = scope:spawn(function(): string
+        local client = http.Client.create({proxy = ""})
+        local ok, text = pcall(function(): string
+            local target = assert(io.URI.of("http://127.0.0.1:" .. port .. "/"))
+            local response = assert(client:send(http.Request(url = target)))
+            local body = assert(response.body:read(64))
+            return body
+        end)
+        client:close()
+
+        return ok and text as string or "failed: " .. tostring(text)
+    end):await()
+    server:await()
+
+    return answer
+end
+
+-- Two writes no capture may fall between, and what a capture finds of them.
+local function journal(): string
+    local scope = coroutine.scope()
+    local written = 0
+    scope:spawn(function(): nil
+        for round = 1, 200 do
+            snapshot.atomic(function(): nil
+                for part = 1, 2 do
+                    local file = assert(io.open("part" .. part, "wb"))
+                    file:write(tostring(round))
+                    file:close()
+                    written = written + 1
+                end
+            end)
+        end
+    end):await()
+
+    return "wrote " .. written
+end
+
+local function advance(borrows game: any, now: number): (string, any)
+    game:step(game:generation(), now)
+    for _ = 1, 4000 do
+        local status, payload = game:poll(game:generation())
+        if status ~= nil then
+            return status, payload and snapshot.loadData(payload) or nil
+        end
+        clock.sleep(1)
+    end
+    error("the game did not finish its slice")
+end
+
+local function finish(borrows game: any, now: number): string
+    for _ = 1, 5000 do
+        local status, value = advance(game, now)
+        if status == "done" then
+            return value as string
+        end
+        assert(status == "active", value)
+    end
+    error("the game did not finish")
+end
+
+do
+    local game = vm.spawn(exchange)
+    local report: snapshot.DrainReport? = nil
+    for _ = 1, 2000 do
+        assert(advance(game, 0) == "active")
+        local image: string? = nil
+        image, report = snapshot.capture(game, {drain = 0})
+        if image == nil and tostring(report):find("HTTP GET", 1, true) then
+            break
+        end
+    end
+    -- The server waits for the game's clock, so the request can't finish.
+    local image, pending = snapshot.capture(game, {drain = 0.2})
+    assert(image == nil and pending ~= nil and not pending.captured)
+    local text = tostring(pending)
+    assert(text:find("HTTP GET, started at .+:%d+"), text)
+    local interrupted, left = snapshot.capture(game, {drain = 0.1, ontimeout = "capture"})
+    assert(interrupted ~= nil and left ~= nil and left.captured)
+    do
+        local fork = game:fork(interrupted)
+        local answer = finish(fork, 600)
+        assert(answer:find("^failed: .*interrupted by restore"), answer)
+    end
+    -- The game itself goes on, and is answered.
+    local answer = finish(game, 600)
+    assert(answer == "answer", answer)
+end
+do
+    local game = vm.spawn(journal)
+    for round = 1, 40 do
+        if advance(game, 0) ~= "active" then
+            break
+        end
+        local image, report = snapshot.capture(game, {drain = 5})
+        assert(image ~= nil and report == nil, tostring(report))
+        local first = assert(io.open("part1", "rb")):read("*a")
+        local second = assert(io.open("part2", "rb")):read("*a")
+        assert(first == second, "a capture fell between two writes")
+    end
+    assert(finish(game, 0) == "wrote 400")
+end
+print("drained")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the draining binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "drained\n", output)
+    loader("helpers.scratchdir").remove(dir)
+end
+
 function M.supervisedCoreRefusesAnOpenSocket(): nil
     local dir = snapshotProject(
         [[

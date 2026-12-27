@@ -22,6 +22,10 @@ A type that stands for something outside the heap has a restore policy, which
 `policy` declares apart from the type: every save of one goes through its
 `capture`, and every restore through its `prepare`.
 
+`capture` captures a supervised game once its file operations and network
+requests are done, or reports what was still in flight at a deadline. `atomic`
+runs several operations as one step that no capture falls inside.
+
 Other external state is a resource. A table tracked under an application kind is
 saved through that kind's `capture` descriptor and rebuilt in the restored
 placeholder by `restore`; a save that reaches a tracked table with no
@@ -58,6 +62,7 @@ const host = require("nupp.vm.snapshot")
 const files = require("nupp.vm.files")
 const restorepolicies = require("nupp.runtime.restorepolicies")
 const compactsave = require("nupp.runtime.compactsave")
+const operations = require("nupp.runtime.operations")
 const savesizes = require("nupp.runtime.savesizes")
 
 --- Per-operation policy for one record shape: `shape` is a record value or its
@@ -492,4 +497,106 @@ end
 --- the package that declares `T`, and a type has at most one.
 export function policy<T, D>(declared: restorepolicies.RestorePolicy<T, D>): restorepolicies.RestorePolicy<T, D>
     return declared
+end
+
+--- An operation in flight: a file's (`"file"`, as a child process's is), a
+--- network request (`"request"`), a network stream's next read (`"stream"`), an
+--- `atomic` section (`"atomic"`), or another library's wait (`"wait"`).
+export type PendingOperation = operations.PendingOperation
+
+--- A supervised game that `capture` can capture.
+export const Capturable = restorepolicies.Drainable
+
+export type Capturable = restorepolicies.Drainable
+
+--- What a drained capture left in flight, which `tostring` lists.
+---
+--- @field elapsed how long the drain ran, in seconds
+--- @field captured whether the capture went on without them, so a restore
+---     fails each one
+--- @field pending the operations, each with the file and line that started it
+export record DrainReport
+    @readonly elapsed: number
+    @readonly captured: boolean
+    @readonly pending: {PendingOperation}
+
+    function __tostring(self): string
+        local lines = {
+            (
+                "%d %s in flight after %.3f s%s"
+            ):format(
+                #self.pending,
+                #self.pending == 1 and "operation was" or "operations were",
+                self.elapsed,
+                self.captured and "; a restore fails each one" or "; nothing was captured"
+            )
+        }
+        for _, operation in ipairs(self.pending) do
+            local where = operation.where ~= "" and operation.where or "an unknown place"
+            lines[#lines + 1] = ("  %s, started at %s"):format(operation.operation, where)
+        end
+
+        return table.concat(lines, "\n")
+    end
+end
+
+--- How `capture` waits for what is in flight.
+---
+--- @field drain the most seconds to wait, 2 unless given
+--- @field ontimeout what happens to a network request still in flight then:
+---     `"abort"`, the default, captures nothing, and `"capture"` captures
+---     without it. A file operation or an `atomic` section aborts either way
+export type CaptureOptions = {
+    drain: number?,
+    ontimeout: ("abort" | "capture")?
+}
+
+const DRAIN_SECONDS = 2
+const MILLISECONDS = 1000
+
+--- Captures a supervised game once its files and network requests are done.
+---
+--- The game runs on meanwhile, but starts no other file operation, request or
+--- `atomic` section until the capture is made or given up. A task waiting for a
+--- stream's next bytes holds nothing up: in a restored game its wait fails.
+--- Nothing is ever sent again.
+---
+--- @param game the game to capture
+--- @param options how long to wait, and what a timeout does
+--- @return the image, or nil when the wait timed out, and what was still in
+---     flight, or nil when nothing was
+export function capture(borrows game: Capturable, options: CaptureOptions?): (string?, DrainReport?)
+    local drain = options ~= nil and options.drain or DRAIN_SECONDS
+    local ontimeout = options ~= nil and options.ontimeout or "abort"
+    if drain ~= drain or drain < 0 or drain == math.huge then
+        error("snapshot: drain must be a finite number of seconds, zero or more", 2)
+    elseif ontimeout ~= "abort" and ontimeout ~= "capture" then
+        error("snapshot: ontimeout must be \"abort\" or \"capture\"", 2)
+    end
+    local image, drained = game:drain(drain * MILLISECONDS, ontimeout == "capture")
+    if #drained.pending == 0 then
+        return image, nil
+    end
+
+    return image, DrainReport(
+        elapsed = drained.elapsed / MILLISECONDS,
+        captured = image ~= nil,
+        pending = drained.pending
+    )
+end
+
+local anyAtomic: any = host.atomic
+local runAtomic = anyAtomic as function<R...>(function(): R...): R...
+
+--- Runs `body` as one step no capture falls inside, and answers what it
+--- returned.
+---
+--- A capture that drains waits for it, together with the operations it starts and
+--- the tasks started inside it. It delays captures only: other tasks still run,
+--- so it is not a lock.
+---
+--- @param body the step
+--- @return what `body` returned
+export function atomic<R...>(body: function(): R...): R...
+    return runAtomic(body)
 end

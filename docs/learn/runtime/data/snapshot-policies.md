@@ -170,6 +170,57 @@ seeded on purpose, so a program that wants another sequence seeds one. Random
 bytes and UUIDs from `os` come from the operating system, so a fork never
 repeats them. No connection is saved in either mode.
 
+## Operations in flight
+
+A supervised game may be writing a file or waiting for a server when it is
+captured. `nupp.snapshot.capture` waits for that to finish first, for at most
+`drain` seconds:
+
+```nupp:fragment
+local image, report = snapshot.capture(game, {drain = 2.0})
+if image == nil then
+    print(report)
+end
+```
+
+The game runs on while it drains, but a task that would start another operation
+waits until the capture is made or given up. What is in flight decides the
+rest:
+
+| In flight | While it drains | At the deadline |
+| --- | --- | --- |
+| File operations, child processes | Awaited | Nothing is captured |
+| Network requests: connections, HTTP, bytes to send | Awaited | Nothing is captured, or with `ontimeout = "capture"`, the capture goes on without them |
+| Waits for a stream's next bytes or a connection | Not awaited | |
+
+The report lists each operation left, with the file and line that started it.
+In a game restored from the capture, a task that waited for one of them gets an
+error that ends in "interrupted by restore". The runtime never sends a request
+again: it may have reached the server, and only the program knows whether
+asking twice is safe.
+
+An HTTP request is in flight until its response is read to the end or closed.
+
+`nupp.snapshot.atomic` keeps a step of several operations whole. No capture
+falls inside it, and a drain lets it finish:
+
+```nupp
+local snapshot = require("nupp.snapshot")
+
+local function save(text: string): nil
+    snapshot.atomic(function(): nil
+        local journal = assert(io.open("journal", "wb"))
+        journal:write(text)
+        journal:close()
+        local index = assert(io.open("index", "wb"))
+        index:write(tostring(#text))
+        index:close()
+    end)
+end
+```
+
+It is not a lock: other tasks run meanwhile.
+
 ## Standard types
 
 The types of the standard library that stand for something outside the heap have
