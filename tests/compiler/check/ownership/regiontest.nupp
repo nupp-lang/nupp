@@ -379,4 +379,133 @@ return run(false), run(true)
     testAssert.eq(failed, 1, "a raise leaves nothing in the field")
 end
 
+function M.aModuleVariableCannotNameAValueInTheRegion(): nil
+    refuses(
+        [[
+local saved = Enemy(hp = 0)
+local function aim(): nil
+    local level = region.create(load, "cave")
+    saved = level.root.enemies[1]
+end
+aim()
+print(saved.hp)
+]],
+        "NUPP2623",
+        "can't be stored in `saved`, which can outlive `level`"
+    )
+end
+
+function M.aChildTaskCannotBorrowFromTheRegion(): nil
+    refuses(
+        [[
+local tasks = require("coroutine")
+local level = region.create(load, "cave")
+local scope = tasks.scope()
+local child = scope:spawn(|| -> level.root.enemies[1].hp)
+print(child:await())
+]],
+        "NUPP2621",
+        "a child cannot retain a capture borrowed from another scope"
+    )
+end
+
+function M.aTaskMayWaitWhileItBorrowsFromItsOwnRegion(): nil
+    local result = accepts(
+        [[
+local tasks = require("coroutine")
+local function visit(name: string): integer
+    local level = region.create(load, name)
+    local first = level.root.enemies[1]
+    tasks.sleep(1)
+    first.hp = first.hp + 1
+    return first.hp
+end
+local scope = tasks.scope()
+local child = scope:spawn("cave", visit)
+return child:await()
+]]
+    )
+    testAssert.eq(program.run(result, "region"), 4)
+end
+
+function M.aRawYieldCannotStrandTheRegion(): nil
+    refuses(
+        [[
+local function visit(): nil
+    local level = region.create(load, "cave")
+    coroutine.yield()
+    print(level.root.name)
+end
+print(coroutine.create(visit))
+]],
+        "NUPP2603",
+        "cannot suspend while temporal obligation"
+    )
+end
+
+function M.valuesOfOneRegionMayNameEachOther(): nil
+    local result = accepts(
+        [[
+local level = region.create(load, "cave")
+local first, second = level.root.enemies[1], level.root.enemies[2]
+first.target = second
+second.target = first
+local target = first.target
+local back = target ~= nil and target.target ~= nil and target.target.hp or 0
+own.drop(level)
+return back
+]]
+    )
+    testAssert.eq(program.run(result, "region"), 3)
+end
+
+local PART = [[
+local closed: integer = 0
+local record Part is own.Closeable
+    id: integer
+    function close(takes self): nil
+        closed = closed * 10 + self.id
+    end
+end
+local function make(id: integer): Part
+    return Part(id = id)
+end
+]]
+
+function M.anOwnedRootIsClosedOnceAtTheDrop(): nil
+    local result = accepts(
+        PART .. [[
+local part = region.create(make, 4)
+local before = closed
+own.drop(part)
+return before, closed
+]]
+    )
+    local before, after = program.run(result, "region")
+    testAssert.eq(before, 0)
+    testAssert.eq(after, 4)
+end
+
+function M.aFailedBuildClosesWhatItMade(): nil
+    local result = accepts(
+        PART
+        .. [[
+local function fail(id: integer): Part
+    local part = Part(id = id)
+    if id > 0 then
+        error("stop")
+    end
+    return part
+end
+local function attempt(): nil
+    local part = region.create(fail, 5)
+    print(part.root.id)
+end
+pcall(attempt)
+return closed
+]]
+    )
+    testAssert.eq(program.run(result, "region"), 5)
+end
+
 return M

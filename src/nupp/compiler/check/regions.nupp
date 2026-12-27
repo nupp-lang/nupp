@@ -276,6 +276,18 @@ export function install(c: state.Checker): Ops
         local held = entry ~= nil and c.own.capabilityFacts(entry, nil, false).region or nil
         if held ~= nil and same(held, from) then
             return true
+        elseif entry ~= nil and (entry.functionDepth or 0) < (from.owner.functionDepth or 0) then
+            c.diag(
+                "NUPP2623",
+                value,
+                (
+                    "%s can't be stored in %s, which can outlive %s"
+                ):format(written(view, value), written(view, target), describe(from)),
+                nil,
+                {help = "store its id, or copy the fields you need"}
+            )
+
+            return true
         end
         c.diag(
             "NUPP2623",
