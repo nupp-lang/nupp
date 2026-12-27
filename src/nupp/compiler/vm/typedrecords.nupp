@@ -42,6 +42,7 @@ const loopregions = require("nupp.compiler.vm.loopregions")
 const frametables = require("nupp.compiler.vm.frametables")
 const frameclosures = require("nupp.compiler.vm.frameclosures")
 const placement = require("nupp.compiler.placement")
+const slotassignment = require("nupp.compiler.vm.slotassignment")
 
 --- An object the typed interpreter builds: its record's declaration key, the text
 --- that names its fields and where each is (`describe`), the `NEW` opcode and class
@@ -1053,4 +1054,38 @@ export function plan(
     out.regions = regions
 
     return out
+end
+
+--- The slots of graph `g`'s values (`assignSlots`), whose plans of typed objects are
+--- `bodies`. An error that `lands` leaves a slot what it held before the instruction
+--- that failed, so there no value that may be a typed object shares one with a value
+--- that can't (nupp.runtime.core.objectadmission), and nor does one in `captured`, the
+--- captures that may be cells in frame storage.
+export function slots(g: any, bodies: {Plan}, captured: {[integer]: boolean}, lands: boolean): (any, integer)
+    local objects: {[integer]: boolean} = {}
+    for value in pairs(captured) do
+        objects[value] = true
+    end
+    for _, each in ipairs(bodies) do
+        for value in pairs(each.held) do
+            objects[value] = true
+        end
+        for value in pairs(each.tabled) do
+            objects[value] = true
+        end
+    end
+    if not lands or next(objects) == nil then
+        return slotassignment.assignSlots(g)
+    end
+    local slotOf, count = slotassignment.assignSlots(g, function(value: integer): boolean
+        return value > g.nparams and not objects[value]
+    end)
+    local own, used = slotassignment.assignSlots(g, function(value: integer): boolean
+        return value > g.nparams and objects[value] == true
+    end)
+    for value, slot in pairs(own as {[integer]: integer}) do
+        slotOf[value] = count + slot
+    end
+
+    return slotOf, count + used
 end

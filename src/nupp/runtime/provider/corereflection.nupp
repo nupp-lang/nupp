@@ -83,6 +83,42 @@ export function declaringModule(key: string): string?
     return name ~= nil and NAMELESS[name] == nil and name or nil
 end
 
+const DECLARED = "declared:"
+
+-- What saves written before a type's own name was in this one start with.
+const KEY_ONLY = "declaration:"
+
+--- What a save names the record type `name` of declaration `key` by, where the name
+--- alone may be another type's too.
+export function declaredAs(name: string, key: string): string
+    return DECLARED .. name .. "\0" .. key
+end
+
+--- A record type that a save names by its declaration.
+---
+--- @field name the type's own name, or nil from a save that doesn't have it
+--- @field key the declaration's key
+export type Declared = {
+    name: string?,
+    key: string
+}
+
+--- Reads what `declaredAs` made, or nil when `saved` is a plain name.
+export function declaredBy(saved: string): Declared?
+    if saved:sub(1, #DECLARED) == DECLARED then
+        local stop = saved:find("\0", 1, true)
+        if stop == nil then
+            return nil
+        end
+
+        return {name = saved:sub(#DECLARED + 1, stop - 1), key = saved:sub(stop + 1)}
+    elseif saved:sub(1, #KEY_ONLY) == KEY_ONLY then
+        return {name = nil, key = saved:sub(#KEY_ONLY + 1)}
+    end
+
+    return nil
+end
+
 -- Whether `key` is only one declaration's. `nupp run`, the test runner and a program
 -- that requires a source file load chunks too, and compile each as a module of its own.
 local function ownKey(key: string, loaded: boolean): boolean
