@@ -790,6 +790,16 @@ export function new(rootDir: string, opts: table?): Inc
 
         -- route require() through the query graph so dependencies record
         result.externalInputs = {}
+        local run: any = nil
+
+        local function ask(name: string, key: any): any
+            if run then
+                run.asking(name, key)
+            end
+
+            return self:get(name, key)
+        end
+
         local qenv = metatable.set(
             {
                 resolveModule = function(_, name)
@@ -832,32 +842,32 @@ export function new(rootDir: string, opts: table?): Inc
                     return self:get("moduleCallGuarantees", module .. "\0" .. member)
                 end,
                 projectEntries = function(_, name)
-                    return self:get("projectEntries", name)
+                    return ask("projectEntries", name)
                 end,
                 projectPathEntries = function(_, requestedPath)
-                    return self:get("projectPathEntries", requestedPath)
+                    return ask("projectPathEntries", requestedPath)
                 end,
                 projectModulePath = function(_, name)
-                    return self:get("projectModulePath", name)
+                    return ask("projectModulePath", name)
                 end,
                 projectModuleBasenames = function(_, short)
-                    return self:get("projectModuleBasenames", short)
+                    return ask("projectModuleBasenames", short)
                 end,
                 projectAnnotations = function(_, name)
-                    return self:get("projectAnnotations", name)
+                    return ask("projectAnnotations", name)
                 end,
                 projectRestorePolicies = function(_, package)
-                    return self:get("projectRestorePolicies", package)
+                    return ask("projectRestorePolicies", package)
                 end,
                 projectCycle = function(_, module)
-                    return self:get("projectCycle", module)
+                    return ask("projectCycle", module)
                 end,
                 externalFile = function(_, externalPath)
-                    return self:get("externalFile", externalPath)
+                    return ask("externalFile", externalPath)
                 end,
                 observeExternalInput = function(_, input)
                     for _, externalPath in ipairs(input.paths or {}) do
-                        self:get("externalFile", externalPath)
+                        ask("externalFile", externalPath)
                     end
                     result.externalInputs[#result.externalInputs + 1] = input
                 end,
@@ -884,7 +894,6 @@ export function new(rootDir: string, opts: table?): Inc
         end
         local finish: any = nil
         local moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path)
-        local run: any = nil
         if kept then
             run = kept.open(
                 path,

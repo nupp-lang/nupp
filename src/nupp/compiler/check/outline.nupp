@@ -90,6 +90,10 @@ export type Outline = {
     members: {Member},
     memberByBody: {[any]: Member},
 
+    --- The modules a statement of the file requires, which are seen by whoever
+    --- reaches that statement.
+    required: {[string]: boolean},
+
     --- What works each unit out that `settle` has not been asked about.
     pending: {[Unit]: function(): nil}
 }
@@ -271,7 +275,7 @@ export function of(
     seen: function(module: string, names: {[string]: boolean}): string?,
     checked: function(module: string): boolean
 ): Outline
-    local outline: Outline = {units = {}, byBody = {}, members = {}, memberByBody = {}, pending = {}}
+    local outline: Outline = {units = {}, byBody = {}, members = {}, memberByBody = {}, required = {}, pending = {}}
     local source: string? = result.source
     local block = result.root.blocks and result.root.blocks[1]
     if source == nil or block == nil or #result.root.blocks ~= 1 then
@@ -291,7 +295,7 @@ export function of(
     for index, stat in ipairs(stats) do
         local first, last = cst.firstToken(stat), cst.lastToken(stat)
         if first == nil or last == nil then
-            return {units = {}, byBody = {}, members = {}, memberByBody = {}, pending = {}}
+            return {units = {}, byBody = {}, members = {}, memberByBody = {}, required = {}, pending = {}}
         end
         local to = last.offset + #last.text
         local decl = declarationOf(stat)
@@ -472,6 +476,9 @@ export function of(
             item.shown, item.shownNames = item.text, item.spelled
         end
         items[#items + 1] = item
+        for _, module in ipairs(item.modules) do
+            outline.required[module] = true
+        end
         from = to
     end
 

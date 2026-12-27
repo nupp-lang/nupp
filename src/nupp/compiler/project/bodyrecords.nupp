@@ -32,6 +32,10 @@ export type Run = {
     --- Reads a module as the check does, noting it.
     read: Read,
 
+    --- Told of each question about the project, or of a file that is no module, as the
+    --- check asks it.
+    asking: function(name: string, key: any): nil,
+
     --- Runs the end of the check, which works out what the functions do.
     finish: function(rest: function(): any): any,
 
@@ -142,6 +146,10 @@ export function new(
         local names: views.Names = q:unrecorded("moduleNames", path)
         -- The module reads of the walk in progress, or nil between walks.
         local noted: {bodies.Read}? = nil
+        -- What the walk read between functions: the modules, and the questions it
+        -- asked.
+        local modulesBetween: {[string]: boolean} = {}
+        local askedBetween: {[string]: bodies.Read} = {}
         local interfaces: {[string]: string} = {}
         local reading: {bodies.Read} = {}
 
@@ -193,6 +201,44 @@ export function new(
             end)
 
             return found
+        end
+
+        -- Runs what reads for a function whose body is not walked.
+        local function aside(step: function(): boolean): boolean
+            local outer = noted
+            noted = {}
+            local same = step()
+            noted = outer
+
+            return same
+        end
+
+        -- What the statements between functions depend on that no function's digest
+        -- holds: all they asked, and the modules they reached without a `require`.
+        local function between(required: {[string]: boolean}): string
+            local parts: {string} = {}
+            for identity, each in pairs(askedBetween) do
+                if not loads(each.name, each.key) then
+                    local print = fingerprint(each.name, each.key)
+                    if print == nil then
+                        return "?"
+                    end
+                    parts[#parts + 1] = identity .. "\0" .. (print as string)
+                end
+            end
+            for module in pairs(modulesBetween) do
+                if not required[module] then
+                    if not finished(module) then
+                        return "?"
+                    end
+                    local found = interfaces[module] or interfaceOf(module)
+                    interfaces[module] = found
+                    parts[#parts + 1] = "module\0" .. module .. "\0" .. found
+                end
+            end
+            table.sort(parts)
+
+            return digest(table.concat(parts, "\0\0"))
         end
 
         -- What a module looks like to a reader of all of it, by module.
@@ -247,21 +293,24 @@ export function new(
                 return value, whole and kept or nil
             end,
             replay = function(reads: {bodies.Read}): boolean
-                local same = true
-                for _, each in ipairs(reads) do
-                    if MODULE[each.name] then
-                        read(each.name, each.key, each.from)
-                        same = same
-                        and finished(each.key)
-                        and (each.fingerprint == "" or interfaceOf(each.key) == each.fingerprint)
-                    else
-                        q:get(each.name, each.key)
-                        same = same and fingerprint(each.name, each.key) == each.fingerprint
+                return aside(function(): boolean
+                    local same = true
+                    for _, each in ipairs(reads) do
+                        if MODULE[each.name] then
+                            read(each.name, each.key, each.from)
+                            same = same
+                            and finished(each.key)
+                            and (each.fingerprint == "" or interfaceOf(each.key) == each.fingerprint)
+                        else
+                            q:get(each.name, each.key)
+                            same = same and fingerprint(each.name, each.key) == each.fingerprint
+                        end
                     end
-                end
 
-                return same
+                    return same
+                end)
             end,
+            between = between,
             moved = {},
             records = nil,
             walked = {},
@@ -275,6 +324,8 @@ export function new(
             local moved: {[string]: boolean} = {}
             reading = {}
             if #store.restored > 0 then
+                -- These reads are the last end's, and none of a statement's.
+                noted = {}
                 for _, each in ipairs(previous.finish) do
                     local now: string? = nil
                     if MODULE[each.name] then
@@ -295,6 +346,7 @@ export function new(
                         moved["*"] = true
                     end
                 end
+                noted = nil
             end
             store.moved = moved
             local value, mine = observed(rest)
@@ -315,9 +367,18 @@ export function new(
                 local mine = noted
                 if mine ~= nil then
                     mine[#mine + 1] = {name = kind, key = name, from = from, fingerprint = ""}
+                elseif from == nil then
+                    modulesBetween[name] = true
                 end
 
                 return value
+            end,
+            asking = function(name: string, key: any): nil
+                if noted == nil then
+                    askedBetween[
+                        name .. "\0" .. tostring(key)
+                    ] = {name = name, key = key as string, from = nil, fingerprint = ""}
+                end
             end,
             finish = finish,
             keep = function(settled: boolean): nil
