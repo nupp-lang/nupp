@@ -421,7 +421,7 @@ export record Recording
     --- `nupp.vm.snapshot`'s `recordedIdentity` answers in the restored game.
     function checkpoint(self): string
         local saved = assert(self._saved, "a recording needs a capture")
-        local continuation, identities = self._chain:checkpoint(snapshots.checksum)
+        local continuation, identities = self._chain:checkpoint(snapshots.checksum, snapshots.joinTask)
         saved.continuation, saved.identities = continuation, identities
 
         return data.saveData(saved)
@@ -518,7 +518,7 @@ local function recorded(session: Session, full: boolean): string
         recorder:restart()
     end
     local ok, saved = pcall(captured, session, {}, function(saved: {[string]: any}): nil
-        saved.recorded = chains.pack(recorder:capture())
+        saved.recorded = recorder:packed()
     end)
     if not ok then
         recorder:restart()

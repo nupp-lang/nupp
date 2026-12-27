@@ -896,10 +896,26 @@ local function captureCheckpointBinding(value: any): (string?, string?)
     end
     local task = workers.checkpointTask(value)
     if task ~= nil then
+        if active ~= nil and active.described ~= nil and task.continuation ~= nil then
+            -- The capture has what the worker answered beside the program's own graph.
+            task.continuation = nil
+
+            return chains.RECORDED_TASK, chains.number(workers.recordedNumber(value)) .. saveData(task)
+        end
+
         return TASK_BINDING, saveData(task)
     end
 
     return nil, nil
+end
+
+--- The kind and descriptor `saveThread` gives a live worker task, from what a recorded
+--- capture says of it (nupp.runtime.snapshotchain).
+export function joinTask(state: string, continuation: string, identities: string): (string, string)
+    local task = loadData(state)
+    task.continuation, task.identities = continuation, identities
+
+    return TASK_BINDING, saveData(task)
 end
 
 local function bindCheckpointResource(kind: string, descriptor: string): any
@@ -1207,8 +1223,14 @@ local function startCheckpoint(value: any, given: {[integer]: integer}): Checkpo
 end
 
 -- Runs `write` as the capture `active` of the stopped `value`, with every dedicated
--- worker it reaches stopped, and answers what it did.
-local function capturing(value: thread, active: Checkpointing, write: function(): any): any
+-- worker it reaches stopped, and answers what it did. A recorded one stops every
+-- dedicated worker that runs, each of which records as `recording` says.
+local function capturing(
+    value: thread,
+    active: Checkpointing,
+    recording: ("changes" | "full")?,
+    write: function(): any
+): any
     local status = coroutine.status(value) as string
     assert(status ~= "normal" and status ~= "running", "snapshot: capture a stopped chain driver")
     local previous = checkpointing
@@ -1220,7 +1242,9 @@ local function capturing(value: thread, active: Checkpointing, write: function()
     -- the workers stopped as the walk first meets each. With none running
     -- there is nothing to find.
     local reached: {any} = {}
-    if workers.anyLive() then
+    if recording ~= nil then
+        reached = workers.running()
+    elseif workers.anyLive() then
         active.reached = reached
         active.checked = true
         pcall(saveGraph, value, nil, nil, true, nil, nil, true)
@@ -1229,7 +1253,7 @@ local function capturing(value: thread, active: Checkpointing, write: function()
         active.timers = nil
     end
     local saved, written = pcall(function(): any
-        workers.pauseAll(reached)
+        workers.pauseAll(reached, recording)
 
         return write()
     end)
@@ -1248,7 +1272,7 @@ end
 export function saveThread(value: thread, mode: CheckpointMode?): string
     local previousMode = checkpointMode
     checkpointMode = mode or "native"
-    local saved, bytes = pcall(capturing, value, startCheckpoint(value, {}), function(): string
+    local saved, bytes = pcall(capturing, value, startCheckpoint(value, {}), nil, function(): string
         return saveGraph(value, nil, nil, true, nil, nil, true)
     end)
     checkpointMode = previousMode
@@ -1313,6 +1337,8 @@ export record Recorder
         )
     end
 
+    --- Stops this instance's marking. A dedicated worker that recorded goes on marking
+    --- until it ends.
     function stop(self): nil
         retracked = nil
         snapshotwrites.mark(false)
@@ -1342,36 +1368,37 @@ export record Recorder
 
         local alone = self._alone
         self._alone = true
-        local goesOn = false
-        local written = capturing(thread, active, function(): chains.Capture
-            local result: chains.Capture? = nil
-            -- A worker's own capture is a whole one, and so is the one that holds it.
-            if not workers.anyLive() then
-                local ok, answer = pcall(attempt, alone)
-                if not ok and not alone then
-                    -- What a hook refused may be something nothing reaches any more.
-                    active.checked, active.timers = false, nil
-                    ok, answer = pcall(attempt, true)
-                end
-                if not ok then
-                    error(answer, 0)
-                end
-                result = answer as chains.Capture?
+        local written = capturing(thread, active, alone and "full" or "changes", function(): chains.Capture?
+            local ok, answer = pcall(attempt, alone)
+            if not ok and not alone then
+                -- What a hook refused may be something nothing reaches any more.
+                active.checked, active.timers = false, nil
+                ok, answer = pcall(attempt, true)
             end
+            if not ok then
+                error(answer, 0)
+            end
+            local result = answer as chains.Capture?
             if result ~= nil then
-                goesOn = true
-
-                return result
+                result.workers = workers.recordedCaptures()
             end
-            active.checked, active.timers, active.described = false, nil, nil
 
-            return {graph = saveGraph(thread, nil, nil, true, nil, nil, true)}
+            return result
         end)
-        self._alone = not goesOn
         self._bindings = active.bindings
         retracked = {}
+        if written == nil then
+            -- The workers recorded what the next capture has to have them say again.
+            return {graph = saveThread(thread)}
+        end
+        self._alone = false
 
         return written as chains.Capture
+    end
+
+    --- The next capture as the one text it is kept or sent as.
+    function packed(self): string
+        return chains.pack(self:capture())
     end
 end
 

@@ -55,14 +55,25 @@ export const IDENTITY_BYTES: integer = 16
 --- @field digest the identity of the code the checkpoint's functions are in
 --- @field schemas its records' schemas, as the graph format writes each
 --- @field written what the walk wrote (nupp.runtime.core.guestsnapshotrecord)
+--- @field workers the packed captures of the program's dedicated workers, by the number
+---     a resource of kind `RECORDED_TASK` names each with
 export type Capture = {
     graph: string?,
     digest: string?,
     schemas: {string}?,
-    written: string?
+    written: string?,
+    workers: {[integer]: string}?
 }
 
+--- What a recorded worker task is in its program's capture: a resource of this kind,
+--- whose descriptor is the task's number in four bytes and then its state.
+export const RECORDED_TASK: string = "nupp.recorded.task"
+
 local type Checksum = function(string): integer
+
+--- The kind and descriptor an ordinary checkpoint gives the worker task of a state,
+--- its continuation and the identities of the continuation's objects.
+export type JoinTask = function(string, string, string): (string, string)
 
 local function u32bytes(n: integer): string
     return string.char(n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >> 24) & 0xFF)
@@ -75,6 +86,11 @@ local function u32at(text: string, at: integer): integer
     end
 
     return (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
+end
+
+--- `n` in four bytes, its lowest first.
+export function number(n: integer): string
+    return u32bytes(n)
 end
 
 local function lengthy(text: string): string
@@ -98,6 +114,14 @@ export function pack(capture: Capture): string
     for _, schema in ipairs(schemas) do
         parts[#parts + 1] = lengthy(schema)
     end
+    local at = #parts + 1
+    parts[at] = ""
+    local count: integer = 0
+    for key, worker in pairs(capture.workers or {}) do
+        parts[#parts + 1] = u32bytes(key) .. lengthy(worker)
+        count += 1
+    end
+    parts[at] = u32bytes(count)
     parts[#parts + 1] = assert(capture.written)
 
     return table.concat(parts)
@@ -122,7 +146,21 @@ export function unpack(bytes: string): Capture
         at += 4 + length
     end
 
-    return {digest = bytes:sub(lead + 1, lead + DIGEST_BYTES), schemas = schemas, written = bytes:sub(at)}
+    local workers: {[integer]: string} = {}
+    count = u32at(bytes, at)
+    at += 4
+    for _ = 1, count do
+        local length = u32at(bytes, at + 4)
+        workers[u32at(bytes, at)] = bytes:sub(at + 8, at + 7 + length)
+        at += 8 + length
+    end
+
+    return {
+        digest = bytes:sub(lead + 1, lead + DIGEST_BYTES),
+        schemas = schemas,
+        workers = workers,
+        written = bytes:sub(at)
+    }
 end
 
 -- One checkpoint being written from a chain: its objects by the chain's numbers, in
@@ -143,6 +181,9 @@ local record Writer
     shapes: {[integer]: integer}
     used: {integer}
     parts: {string}
+
+    -- The object that stands for a worker task recorded as this resource.
+    task: function(string): string
     legacy: boolean
     executable: boolean
 end
@@ -260,6 +301,8 @@ local function object(w: Writer, body: string): nil
         parts[#parts + 1] = body:sub(1, 2)
         local at = reference(w, body, 3)
         parts[#parts + 1] = body:sub(at)
+    elseif kind == KIND_RESOURCE and body:sub(6, 5 + u32at(body, 2)) == RECORDED_TASK then
+        parts[#parts + 1] = w.task(body)
     elseif kind == KIND_CHECKPOINT_MAIN or kind == KIND_RESOURCE or kind == KIND_TYPED_STORAGE then
         w.executable = w.executable or kind == KIND_CHECKPOINT_MAIN
         parts[#parts + 1] = body
@@ -333,6 +376,9 @@ export record Chain
     @private _bodies: {[integer]: string} = {}
     @private _identities: {[integer]: string} = {}
 
+    -- A chain for each worker the last capture has.
+    @private _workers: {[integer]: Chain} = {}
+
     --- A chain that has no capture yet.
     function empty(): Chain
         return Chain()
@@ -340,7 +386,16 @@ export record Chain
 
     --- Whether `capture` needs none before it, so that a chain may start with it.
     function starts(capture: Capture): boolean
-        return capture.graph ~= nil or u32at(assert(capture.written), 1) & FULL ~= 0
+        if capture.graph ~= nil then
+            return true
+        end
+        for _, worker in pairs(capture.workers or {}) do
+            if not Chain.starts(unpack(worker)) then
+                return false
+            end
+        end
+
+        return u32at(assert(capture.written), 1) & FULL ~= 0
     end
 
     --- Takes in the next capture.
@@ -349,7 +404,7 @@ export record Chain
         local graph = capture.graph
         if graph ~= nil then
             self._graph = graph
-            self._bodies, self._identities = {}, {}
+            self._bodies, self._identities, self._workers = {}, {}, {}
 
             return
         end
@@ -368,16 +423,39 @@ export record Chain
             self._root = "\0" .. written:sub(9, 16)
         end
         takeEntries(self._bodies, self._identities, written)
+        local workers: {[integer]: Chain} = {}
+        for key, worker in pairs(capture.workers or {}) do
+            local chain = self._workers[key] or Chain.empty()
+            chain:add(unpack(worker))
+            workers[key] = chain
+        end
+        self._workers = workers
     end
 
     --- The checkpoint of the last capture, and the identities of its objects in their
     --- order, `IDENTITY_BYTES` each; no identities for one that was not recorded.
-    function checkpoint(self, checksum: Checksum): (string, string)
+    --- `join` is needed where the program has dedicated workers.
+    function checkpoint(self, checksum: Checksum, join: JoinTask?): (string, string)
         local graph = self._graph
         if graph ~= nil then
             return graph, ""
         end
         assert(self._root ~= "", "snapshot: a chain needs a capture")
+        local workers = self._workers
+
+        local function task(body: string): string
+            -- The kind, then the resource's kind and its descriptor with their lengths.
+            local at = 10 + #RECORDED_TASK
+            local chain = workers[u32at(body, at)]
+            if chain == nil or join == nil then
+                error("snapshot: a recorded capture lacks a worker's", 0)
+            end
+            local continuation, identities = chain:checkpoint(checksum, join)
+            local kind, descriptor = join(body:sub(at + 4), continuation, identities)
+
+            return body:sub(1, 1) .. lengthy(kind) .. lengthy(descriptor)
+        end
+
         local w = Writer(
             bodies = self._bodies,
             schemas = self._schemas,
@@ -388,6 +466,7 @@ export record Chain
             shapes = {},
             used = {},
             parts = {},
+            task = task,
             legacy = false,
             executable = false
         )

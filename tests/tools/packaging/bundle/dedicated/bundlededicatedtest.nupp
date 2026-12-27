@@ -416,6 +416,7 @@ end
 module nupp.internal.checkpointapp
 local jobs = require("nupp.internal.checkpointjobs")
 local snapshot = require("nupp.vm.snapshot")
+local chains = require("nupp.runtime.snapshotchain")
 local lanes = require("nupp.runtime.workerlanes")
 local clock = require("nupp.vm.clock")
 local cancellation = require("nupp.suspension.cancellation") as any
@@ -578,9 +579,26 @@ progress.ready = false
 local original = coroutine.create(main)
 assert(drive(original, true) == nil)
 local copy = snapshot.loadThread(snapshot.saveThread(original))
+-- A recording has each worker record what it changed, here between two captures and
+-- then once more with a whole one asked for.
+local recorder = snapshot.Recorder.start(original)
+local chain = chains.Chain.empty()
+for index = 1, 3 do
+    if index == 3 then
+        recorder:restart()
+    end
+    local capture = chains.unpack(recorder:packed())
+    assert(chains.Chain.starts(capture) == (index ~= 2))
+    assert(capture.graph == nil and next(assert(capture.workers)) ~= nil)
+    chain:add(capture)
+end
+recorder:stop()
+local bytes, identities = chain:checkpoint(snapshot.checksum, snapshot.joinTask)
+local recorded = snapshot.loadThread(bytes, nil, nil, identities)
 lanes.cancel(progress.spinning.id)
 print(drive(original, false))
 print(drive(copy, false))
+print(drive(recorded, false))
 assert(not lanes.inworker())
 ]],
     })
@@ -591,7 +609,7 @@ assert(not lanes.inworker())
     local output, ranOk = run(dir, bounded)
     local cancelled = "nupp: worker task was cancelled: checkpoint test"
     local same = "value 10 value 20 empty value 21 7 cancelled true false " .. cancelled .. " true 59998 1 235 "
-    local expected = "unrelated\ttrue\ttrue\t4\nnested\t2\t5\n" .. same .. "false\n" .. same .. "true\n"
+    local expected = "unrelated\ttrue\ttrue\t4\nnested\t2\t5\n" .. same .. "false\n" .. string.rep(same .. "true\n", 2)
     assert(ranOk and output == expected, "a restored copy's dedicated workers go on as the original's do: " .. output)
     loader("helpers.scratchdir").remove(dir)
 end

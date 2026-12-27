@@ -58,7 +58,7 @@ end
 -- `thread`. Answers how many bytes the capture is, and the checkpoint with the
 -- identities of its objects.
 local function follow(thread: thread, recorder: any, chain: any): (integer, string, string)
-    local packed = chains.pack(recorder:capture())
+    local packed = recorder:packed()
     local expected = coresnapshot.saveThread(thread)
     chain:add(chains.unpack(packed))
     local bytes, identities = chain:checkpoint(coresnapshot.checksum)

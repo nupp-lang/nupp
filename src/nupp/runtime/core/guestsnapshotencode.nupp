@@ -242,6 +242,10 @@ local function interned(s: uint64): boolean
         & heap.F_INTERNED ~= 0ULL
 end
 
+local function append(words: voidptr, word: uint64): nil
+    local _ = scratch.push(words, word)
+end
+
 -- Numbers `value`, met for the first time by a recording, with a number a freed
 -- object gave back when there is one, and queues it to be written.
 local function admitRecorded(e: voidptr, value: uint64): uint64
@@ -264,8 +268,8 @@ local function admitRecorded(e: voidptr, value: uint64): uint64
         scratch.setWordAt(serials, id, serial)
     else
         id = scratch.push(objectsOf(e), value)
-        local _ = scratch.push(marksOf(e), MARK_NEW | MARK_CHANGED | MARK_QUEUED)
-        _ = scratch.push(serials, serial)
+        append(marksOf(e), MARK_NEW | MARK_CHANGED | MARK_QUEUED)
+        append(serials, serial)
     end
     local _ = scratch.push(run(e, native.fieldOffset<scratch.Encoder>("queue")), id)
     if id >= ITEMS then
