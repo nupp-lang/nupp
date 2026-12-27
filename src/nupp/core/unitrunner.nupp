@@ -5,6 +5,7 @@ module nupp.core.unitrunner
 -- backend, behind a small entry that dispatches on input word 0. The core's
 -- own code is tested, not proven (runtime plan, "Direction"), so nothing here
 -- authenticates graphs, code or links.
+local inline = require("nupp.compiler.backend.inline")
 local records = require("nupp.compiler.backend.backend")
 local backends = require("nupp.compiler.backend.list")
 local graphstage = require("nupp.compiler.pe.graphstage")
@@ -90,7 +91,10 @@ export type Place = {
 
     --- The target the units are checked and lowered for. Those of arm64 are the
     --- same on every platform, which nil stands for.
-    checked: string?
+    checked: string?,
+
+    --- Whether the bodies of small functions go in place of calls of them.
+    inlines: boolean?
 }
 
 local unitPlace: Place = {backend = backend, options = {}, triple = nil, checked = nil}
@@ -179,7 +183,8 @@ local function selectHandler(
     mode: string,
     decisions: any,
     place: Place,
-    frameDispatchOffset: integer?
+    frameDispatchOffset: integer?,
+    withBodies: function(name: string, result: any): any
 ): any
     local inlined = sink.compilerGraph(
         item.graph,
@@ -193,10 +198,13 @@ local function selectHandler(
         end,
         frameDispatchOffset
     )
-    local direct = selectCode(inlined, mode, place)
+    local direct = selectCode(withBodies(name, inlined), mode, place)
     graphstage.foldUnit(item.graph)
     local folded = selectCode(
-        sink.compilerGraph(item.graph, name, item.owner, resolved, context, place.checked, nil, frameDispatchOffset),
+        withBodies(
+            name,
+            sink.compilerGraph(item.graph, name, item.owner, resolved, context, place.checked, nil, frameDispatchOffset)
+        ),
         mode,
         place
     )
@@ -284,6 +292,9 @@ export function select(
     if place.triple ~= nil then
         compiler = digestOf(compiler .. "\0" .. place.triple)
     end
+    if place.inlines == true then
+        compiler = digestOf(compiler .. "\0inlines")
+    end
     local modules = moduleDigests(sources)
     local codes, keys = {}, {}
     if cacheDirectory then
@@ -365,8 +376,71 @@ export function select(
         return resolved[name]
     end
 
-    -- A miss lowers the function and its direct callees, whose graphs the
-    -- backend checks call signatures against; only the miss is selected.
+    -- Lowers `name` and its direct callees, whose graphs the backend checks
+    -- call signatures against.
+    local function prepared(name: string): any
+        local item = lowered(name)
+        for _, block in ipairs(item.graph.blocks) do
+            for index, op in ipairs(block.op) do
+                if op == "NativeLeafCall" then
+                    local declaration = block.args[index][1]
+                    lowered(declaration.moduleName .. "." .. declaration.name)
+                end
+            end
+        end
+
+        return item
+    end
+
+    -- The functions that go in place of calls, as lowered; false for one whose
+    -- calls stay.
+    local bodies: {[string]: inline.Callee | false} = {}
+
+    local function bodyOf(name: string): inline.Callee?
+        local known = bodies[name]
+        if known == nil then
+            local owner = byName[name]
+            known = false
+            if owner ~= nil and owner.nativeABI == "leaf" then
+                local item = prepared(name)
+                if inline.mayFit(item.graph) then
+                    local result = sink.compilerGraph(
+                        item.graph,
+                        owner.name,
+                        owner,
+                        resolved,
+                        nil,
+                        place.checked,
+                        nil,
+                        nil
+                    )
+                    known = inline.callee(result.machine) or false
+                end
+            end
+            bodies[name] = known
+        end
+
+        return known or nil
+    end
+
+    -- `result` with those bodies in place, for a place that has them so.
+    local function inlined(name: string, result: any): any
+        if place.inlines ~= true then
+            return result
+        end
+
+        return {
+            machine = inline.run(result.machine, function(called: string): inline.Callee?
+                if called == name then
+                    return nil
+                end
+
+                return bodyOf(called)
+            end)
+        }
+    end
+
+    -- A miss lowers the function; only the miss is selected.
     local missing = {}
     for name in pairs(byName) do
         if not codes[name] then
@@ -388,25 +462,24 @@ export function select(
         return a < b
     end)
     for _, name in ipairs(missing) do
-        local item = lowered(name)
-        for _, block in ipairs(item.graph.blocks) do
-            for index, op in ipairs(block.op) do
-                if op == "NativeLeafCall" then
-                    local declaration = block.args[index][1]
-                    lowered(declaration.moduleName .. "." .. declaration.name)
-                end
-            end
-        end
+        prepared(name)
     end
     phase("lowering")
     local decisions = graphstage.unitCache()
     for _, name in ipairs(missing) do
         local item = resolved[name]
+        -- Taken before the graph stage folds the graph in place, so a body is
+        -- the same whichever of it and its callers is selected first.
+        if place.inlines == true then
+            bodyOf(name)
+        end
         local bound = item.owner.nativeABI == "handler" and context or nil
         local handler = derived[name]
         local canFold = service.isTestGraph(item.graph) and not service.recordsLayout(item.graph)
         if handler ~= nil and canFold then
-            codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions, place, frameDispatchOffset)
+            codes[
+                name
+            ] = selectHandler(item, handler, resolved, bound, mode, decisions, place, frameDispatchOffset, inlined)
         else
             local specialize = canFold and function(g: any, resolve: any): nil
                 graphstage.inlineUnit(g, resolve, decisions)
@@ -422,7 +495,7 @@ export function select(
                 specialize,
                 handler and frameDispatchOffset or nil
             )
-            codes[name] = selectCode(result, mode, place)
+            codes[name] = selectCode(inlined(name, result), mode, place)
         end
         if cacheDirectory then
             -- Written aside and renamed into place: processes sharing the
