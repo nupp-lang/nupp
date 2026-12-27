@@ -628,6 +628,41 @@ export function sub(ctx: voidptr, value: uint64, a: uint64, b: uint64): uint64
     end
 end
 
+-- string.sub(s, i, j) == other, read from `s` where the bytes stand.
+export function subequals(ctx: voidptr, value: uint64, a: uint64, b: uint64, other: uint64): uint64
+    @unsafe do
+        local s = guestvalues.strarg(ctx, value, 1ULL)
+        local length = native.index(strings.length(s))
+        local i = startPosition(guestvalues.intarg(ctx, a, 1, 2ULL), length)
+        local j = endPosition(guestvalues.intarg(ctx, b, -1, 3ULL), length)
+        local o = strings.header(other)
+        if o == 0ULL then
+            return values.FALSE
+        end
+        local count: uint64 = 0ULL
+        if i <= j then
+            count = native.word(j - i + 1)
+        end
+        if strings.length(o) ~= count then
+            return values.FALSE
+        end
+        local from = strings.bytes(s) + native.word(i - 1)
+        local to = strings.bytes(o)
+        local at: uint64 = 0ULL
+        while at < count do
+            if native.load8(
+                native.pointer(from),
+                native.index(at)
+            ) ~= native.load8(native.pointer(to), native.index(at)) then
+                return values.FALSE
+            end
+            at = at + 1ULL
+        end
+
+        return values.TRUE
+    end
+end
+
 -- string.byte(s [, i [, j]]): the bytes i..j as integers. Alone, the first
 -- of them, nil when there is none; for every result (guestscope.RESULTS_PACK
 -- or RESULTS_FILL), all of them in a pack (resultPack).

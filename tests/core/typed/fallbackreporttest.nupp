@@ -61,6 +61,14 @@ export function summing(base: integer): function(integer): integer
         return total
     end
 end
+
+export function begins(text: string, with: string): boolean
+    return string.sub(text, 1, 1) == with
+end
+
+export function lasts(text: string): boolean
+    return "." ~= string.sub(text, -1)
+end
 ]]
 
 -- The line of SOURCE each function the report names starts on.
@@ -88,6 +96,8 @@ function M.listsWhatTheBytecodeLeavesOnTheCollectedHeap(): nil
     local found = reported()
     test.eq(found.stays, nil, "a record in frame storage")
     test.eq(found.counts, nil, "a function that allocates nothing")
+    test.eq(found.begins, nil, "a substring that is only compared")
+    test.eq(found.lasts, nil, "a substring that is only compared, on the right")
     test.eq(found.returned, "14 a record: it is returned")
     test.eq(found.joined, "24 a string: it is returned")
     -- Twenty elements alone would go on the raw stack, which the return frees.
