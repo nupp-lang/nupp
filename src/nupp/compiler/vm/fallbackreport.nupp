@@ -94,6 +94,7 @@ for _, name in ipairs({
     "ASSERT",
     "STRING_LEN",
     "STRING_BYTE",
+    "STRING_SUB_EQUALS",
     "TABLE_ISFROZEN",
     "TABLE_PACKEDKIND",
     "TABLE_CONTAINS",
@@ -287,6 +288,10 @@ export function of(code: any, catalog: any): {Fallback}
                     reason = reasonFor(proofs, line, builds)
                 elseif op == "CALLT" then
                     reason = answerOf(instruction, functions, catalog)
+                elseif op == "CALLC" then
+                    reason = "a C function's result may be boxed"
+                elseif op == "YIELD.V" then
+                    reason = "a yield packs the value it passes"
                 elseif op == "NewCell" then
                     reason = "a local a closure captures"
                 elseif op == "LibCall" then

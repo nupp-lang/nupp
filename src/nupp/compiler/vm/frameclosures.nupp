@@ -1,0 +1,295 @@
+--[[
+Which closures of a graph go in frame storage, and which cells they share with the
+function that makes them (nupp.runtime.core.typedstorage).
+
+A closure in frame storage may only be called, by the frame that made it: a function
+that is passed, stored, returned or captured stays on the collected heap. `pcall` and
+`table.sort` call theirs from the frame, so it may be one. A cell goes beside such closures when nothing else can keep it: its
+maker only reads and writes it, and each function it is captured by does the same
+(`keeps`). The runtime checks this of a loaded chunk
+(nupp.runtime.core.objectadmission), which reads what a function captures from the
+function itself, so its closures all have to be made alike: every one in frame storage,
+and each capture a cell there in all of them or in none.
+
+One made in a loop goes in a region the loop closes each pass
+(nupp.compiler.vm.loopregions). A closure that captures nothing is made once, so it has
+nothing to gain here.
+]]
+
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const frametables = require("nupp.compiler.vm.frametables")
+const loopregions = require("nupp.compiler.vm.loopregions")
+
+-- The first captures the runtime can say are cells in frame storage.
+const CELLS: integer = 46
+
+--- A closure or a cell a graph makes for itself: the block and operation that make it,
+--- the values that hold it, and, by index of the operation's operands, the captures of
+--- a closure that are cells in frame storage.
+export record Site
+    block: integer
+    at: integer
+    held: {[integer]: boolean}
+    cells: {[integer]: Site}
+end
+
+--- What a function does with its captures: by index from 0, those it does more with
+--- than read or write through them as cells, and the values that hold the others.
+export record Captures
+    kept: {[integer]: boolean}
+    held: {[integer]: boolean}
+end
+
+-- Whether terminator `term` reads one of `held` outside its edges, but for the callee
+-- of a call when `called`.
+local function ends(term: any, held: {[integer]: boolean}, called: boolean): boolean
+    if held[term.value or 0] or held[term.spread or 0] or not called and held[term.callee or 0] then
+        return true
+    end
+    for _, list in ipairs({term.values or {}, term.args or {}}) do
+        for _, value in ipairs(list) do
+            if held[value] then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- Whether every use of the cell `held` holds, in graph `g`, reads or writes through it,
+-- or is a closure `captured` answers for by its operand's index.
+local function shared(
+    g: any,
+    immediates: {[string]: integer},
+    held: {[integer]: boolean},
+    captured: function(integer, integer, integer): boolean
+): boolean
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            for index = (immediates[op] or 0) + 1, #block.args[at] do
+                if held[block.args[at][index]]
+                    and not (index == 1 and (op == "GetCell" or op == "SetCell"))
+                    and not (op == "Closure" and captured(block.id, at, index))
+                then
+                    return false
+                end
+            end
+        end
+        if ends(block.term, held, false) then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- What the function of graph `g` does with its captures. `aliases` answers the values
+--- that hold what one does.
+export function captures(
+    g: any,
+    immediates: {[string]: integer},
+    aliases: function(any, integer): {[integer]: boolean}?
+): Captures
+    local out = Captures(kept = {}, held = {})
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "GetUpval" then
+                local held = aliases(g, block.dst[at])
+                if held == nil or not shared(g, immediates, held, |_, _, _| -> false) then
+                    out.kept[block.args[at][1]] = true
+                else
+                    for value in pairs(held) do
+                        out.held[value] = true
+                    end
+                end
+            end
+        end
+    end
+
+    return out
+end
+
+-- Whether every use of the closure `held` holds, in graph `g`, calls it.
+local function called(g: any, immediates: {[string]: integer}, held: {[integer]: boolean}): boolean
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            for index = (immediates[op] or 0) + 1, #block.args[at] do
+                if held[block.args[at][index]] then
+                    return false
+                end
+            end
+        end
+        local term = block.term
+        if ends(term, held, true) or held[term.callee or 0] and term.kind ~= "invoke" then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The candidates of a graph, by block and operation, and where each function's closures
+-- are made.
+local record Search
+    closures: {[integer]: {[integer]: Site}}
+    cells: {[integer]: {[integer]: Site}}
+    making: {[integer]: {{integer}}}
+end
+
+local function siteAt(sites: {[integer]: {[integer]: Site}}, block: integer, at: integer): Site?
+    local byBlock = sites[block]
+
+    return byBlock ~= nil and byBlock[at] or nil
+end
+
+local function add(sites: {[integer]: {[integer]: Site}}, site: Site): nil
+    local byBlock = sites[site.block] or {}
+    sites[site.block] = byBlock
+    byBlock[site.at] = site
+end
+
+-- Drops the closures of `search` whose function has another that isn't in it.
+local function dropClosures(search: Search): nil
+    for _, places in pairs(search.making) do
+        local all = true
+        for _, place in ipairs(places) do
+            all = all and siteAt(search.closures, place[1], place[2]) ~= nil
+        end
+        if not all then
+            for _, place in ipairs(places) do
+                local byBlock = search.closures[place[1]]
+                if byBlock ~= nil and byBlock[place[2]] ~= nil then
+                    byBlock[place[2]] = nil
+                end
+            end
+        end
+    end
+end
+
+-- The cell of `search` that value `value` holds, or nil.
+local function cellOf(search: Search, value: integer): Site?
+    for _, byBlock in pairs(search.cells) do
+        for _, cell in pairs(byBlock) do
+            if cell.held[value] then
+                return cell
+            end
+        end
+    end
+
+    return nil
+end
+
+-- Drops the cells of `search` that another use keeps, or that only some closures of a
+-- function capture at one index: whether there were any.
+local function dropCells(g: any, immediates: {[string]: integer}, search: Search, uses: {[integer]: Captures}): boolean
+    local dropped = false
+
+    local function captured(block: integer, at: integer, index: integer): boolean
+        local target = g.blocks[block].args[at][1] as integer
+        local capture = index - 2
+        local use = uses[target]
+        if capture >= CELLS or siteAt(search.closures, block, at) == nil or use == nil or use.kept[capture] then
+            return false
+        end
+        for _, place in ipairs(search.making[target] or {}) do
+            if cellOf(search, g.blocks[place[1]].args[place[2]][index]) == nil then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    for _, byBlock in pairs(search.cells) do
+        local lost: {integer} = {}
+        for at, cell in pairs(byBlock) do
+            if not shared(g, immediates, cell.held, captured) then
+                lost[#lost + 1] = at
+            end
+        end
+        for _, at in ipairs(lost) do
+            byBlock[at] = nil
+            dropped = true
+        end
+    end
+
+    return dropped
+end
+
+-- The closures and cells graph `g` makes that `aliases` can follow through it, but for
+-- those a pass of a loop can see from the one before.
+local function candidates(
+    g: any,
+    immediates: {[string]: integer},
+    lands: boolean,
+    aliases: function(any, integer): {[integer]: boolean}?,
+    uses: {[integer]: Captures}
+): Search
+    local search = Search(closures = {}, cells = {}, making = {})
+    local landed = corelibrary.id("LANDED")
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local target: integer = block.args[at][1] or 0
+            if op == "Closure" then
+                local places = search.making[target] or {}
+                search.making[target] = places
+                places[#places + 1] = {block.id, at}
+            end
+            if op ~= "NewCell" and (op ~= "Closure" or #block.args[at] == 1 or uses[target] == nil)
+                or lands and frametables.checked(g, block, at, landed)
+            then
+                continue
+            end
+            local held = aliases(g, block.dst[at])
+            if held == nil or loopregions.plan(g, {{block = block.id, held = held}})[1] == "kept" then
+                continue
+            end
+            local site = Site(block = block.id, at = at, held = held, cells = {})
+            if op == "NewCell" then
+                add(search.cells, site)
+            elseif called(g, immediates, held) then
+                add(search.closures, site)
+            end
+        end
+    end
+
+    return search
+end
+
+--- The closures and cells graph `g` makes that go in frame storage, in order.
+--- `immediates` says how many leading operands of each operation are no values, `lands`
+--- whether the graph lands errors, `aliases` which values hold what one made, and
+--- `uses` what each function does with its captures, by its id.
+export function find(
+    g: any,
+    immediates: {[string]: integer},
+    lands: boolean,
+    aliases: function(any, integer): {[integer]: boolean}?,
+    uses: {[integer]: Captures}
+): {Site}
+    local search = candidates(g, immediates, lands, aliases, uses)
+    dropClosures(search)
+    while dropCells(g, immediates, search, uses) do
+    end
+    local out: {Site} = {}
+    for _, block in ipairs(g.blocks) do
+        for at in ipairs(block.op) do
+            local closure = siteAt(search.closures, block.id, at)
+            local cell = siteAt(search.cells, block.id, at)
+            if closure ~= nil then
+                for index = 2, #block.args[at] do
+                    local captured = cellOf(search, block.args[at][index])
+                    if captured ~= nil then
+                        closure.cells[index] = captured as Site
+                    end
+                end
+                out[#out + 1] = closure as Site
+            elseif cell ~= nil then
+                out[#out + 1] = cell as Site
+            end
+        end
+    end
+
+    return out
+end

@@ -4,7 +4,9 @@
 --- is the core's own library call, and requiring this module loads nothing.
 local record stitchcalls
     --- Makes `stitch` the function the runtime calls when a typed function
-    --- is hot, or none for nil. Answers false, and changes nothing, where the
+    --- is hot, or none for nil. It answers the address of the function's code, nil
+    --- to be asked again once the function has run as much as it had, or false
+    --- to leave it to the interpreter. Answers false, and changes nothing, where the
     --- runtime runs no stitched code. An integer is how many calls make a
     --- function hot.
     install: function(stitch: ((function(): any) | integer)?): boolean
@@ -13,7 +15,8 @@ local record stitchcalls
     --- first instruction, 1 for how many it has, 2 for its frame's value
     --- slots and 3 for its integer slots. 4 asks for the address of the
     --- instruction the running call was made from, 5 for a closure of the
-    --- function, and 6 for the newest pages of stitched code, or 0.
+    --- function, 6 for the newest pages of stitched code, or 0, and 7 for
+    --- whether stores mark snapshot cards, 1 or 0.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an

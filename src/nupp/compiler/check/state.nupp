@@ -231,6 +231,10 @@ export record Binding
     --- The fields a consuming function was audited for discharging, and whether it was.
     auditedFields: any
 
+    --- The optional owned fields an exclusive parameter lends, which its body may take
+    --- and refill: the parameter's name, the fields, and the owner a move names.
+    lentFields: any
+
     auditedConsumer: boolean?
 
     --- Flow capability facts, for the binding as a whole and per result.
@@ -513,6 +517,9 @@ export record Checker
     --- The functions that promise to stay off the collected heap, held until
     --- inference settles.
     nogc: any
+
+    --- The values that live in a region, and where a program puts them.
+    regions: any
 
     falseDefault: any
     inlining: any
@@ -830,6 +837,11 @@ export record Checker
 
     recordCDeclarations: function({[string]: any}?)
     cDeclared: {[string]: boolean}
+
+    --- How many times the walk declared to the C namespace or read it. One function's
+    --- declarations are another's `ffi.C`, so neither's check stands by itself.
+    cNamespaceUses: integer
+
     cDefinedFunctions: {[string]: Type}
 
     --- What a condition proves, on each side of it.

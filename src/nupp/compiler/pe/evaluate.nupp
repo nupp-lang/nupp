@@ -2176,6 +2176,14 @@ local function tryFold(node: any, f: any, ...: any): any
 end
 
 local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs: any): any
+    if op == "==" or op == "~=" then
+        -- The profile compares a substring in place, so the call that would make it is
+        -- never evaluated: the profile asks for its arguments, once each.
+        local substring = taggedstatements.comparedSubstring(ev.ctx, node)
+        if substring ~= nil then
+            return guestTyped(ev, guest.lower(ev, "binary", node, nil, nil), node.inferredType)
+        end
+    end
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
     if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then

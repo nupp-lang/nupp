@@ -1298,6 +1298,18 @@ local function journal(): string
     return "wrote " .. written
 end
 
+-- What the journal's file holds, or "" before the first write.
+local function part(number: integer): string
+    local file = io.open("part" .. number, "rb")
+    if file == nil then
+        return ""
+    end
+    local text = assert(file:read("*a"))
+    file:close()
+
+    return text
+end
+
 local function advance(borrows game: any, now: number): (string, any)
     game:step(game:generation(), now)
     for _ = 1, 4000 do
@@ -1310,15 +1322,22 @@ local function advance(borrows game: any, now: number): (string, any)
     error("the game did not finish its slice")
 end
 
-local function finish(borrows game: any, now: number): string
+-- How the game ends once its clock stands at `now`, and what with.
+local function outcome(borrows game: any, now: number): (string, string)
     for _ = 1, 5000 do
         local status, value = advance(game, now)
-        if status == "done" then
-            return value as string
+        if status ~= "active" then
+            return status, tostring(value)
         end
-        assert(status == "active", value)
     end
     error("the game did not finish")
+end
+
+local function finish(borrows game: any, now: number): string
+    local status, value = outcome(game, now)
+    assert(status == "done", value)
+
+    return value
 end
 
 -- The program does what its game will do first, which must not change what the game's
@@ -1335,17 +1354,38 @@ do
             break
         end
     end
+    -- A fork ends wherever its game was stopped: here as it sends the request, before
+    -- anything waits for the answer.
+    for _ = 1, 10 do
+        local early = snapshot.capture(game, {drain = 0, ontimeout = "capture"})
+        assert(early ~= nil)
+        do
+            local fork = game:fork(early)
+            local status, value = outcome(fork, 600)
+            assert(status == "failed" or value:find("^failed: "), value)
+        end
+        assert(advance(game, 0) == "active")
+    end
     -- The server waits for the game's clock, so the request can't finish.
     local image, pending = snapshot.capture(game, {drain = 0.2})
     assert(image == nil and pending ~= nil and not pending.captured)
     local text = tostring(pending)
     assert(text:find("HTTP GET, started at .+:%d+"), text)
-    local interrupted, left = snapshot.capture(game, {drain = 0.1, ontimeout = "capture"})
-    assert(interrupted ~= nil and left ~= nil and left.captured)
-    do
-        local fork = game:fork(interrupted)
-        local answer = finish(fork, 600)
-        assert(answer:find("^failed: .*interrupted by restore"), answer)
+    -- Each round stops the game somewhere else in its waits.
+    for round = 1, 12 do
+        local interrupted, left = snapshot.capture(game, {drain = 0.02, ontimeout = "capture"})
+        assert(interrupted ~= nil and left ~= nil and left.captured)
+        if round == 1 then
+            -- Longer than the 100 the fork's clock goes past the server's deadline,
+            -- which must not move with the host's.
+            clock.sleep(150)
+        end
+        do
+            local fork = game:fork(interrupted)
+            local answer = finish(fork, 600)
+            assert(answer:find("^failed: .*interrupted by restore"), answer)
+        end
+        assert(advance(game, 0) == "active")
     end
     -- The game itself goes on, and is answered.
     local answer = finish(game, 600)
@@ -1359,9 +1399,7 @@ do
         end
         local image, report = snapshot.capture(game, {drain = 5})
         assert(image ~= nil and report == nil, tostring(report))
-        local first = assert(io.open("part1", "rb")):read("*a")
-        local second = assert(io.open("part2", "rb")):read("*a")
-        assert(first == second, "a capture fell between two writes")
+        assert(part(1) == part(2), "a capture fell between two writes")
     end
     assert(finish(game, 0) == "wrote 400")
 end

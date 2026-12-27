@@ -7,6 +7,9 @@ what the next calls are likely to use (`frames.DATA_KEPT`).
 This is apart from the frame stacks (nupp.runtime.core.stacks) because a table's
 backing (nupp.runtime.vm.backing) may be on one, and the collector, which the
 frame stacks need, needs that backing.
+
+What the collector reads of a task's stacks of both kinds, and gives back, is here
+for the same reason.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -14,6 +17,94 @@ const os = require("nupp.runtime.vm.os")
 const values = require("nupp.runtime.vm.values")
 const frames = require("nupp.runtime.core.frames")
 const hostpages = require("nupp.runtime.core.hostpages")
+
+--- A frame stack that grows in chunks (the core's `frames.Chunk`): each
+--- chunk's descriptor holds a segment's words (base, limit, cursor, issued,
+--- top), then STACK_CHUNK, the chunk below, the chunk above and the bytes
+--- the chunk maps, its descriptor first (0 for a first chunk its owner
+--- mapped), and the free list a first chunk carved from a slab goes back to
+--- (0 for none). Frames fill the chunks from the first up, so those above the one
+--- holding the top frame are empty: one is kept for the next call, and any
+--- past it are given back at the next collection.
+export const STACK_CHUNK: uint64 = 0x4b4e554843ULL
+
+export const STACK_TAG: int64 = 40
+export const STACK_ABOVE: int64 = 56
+export const STACK_BYTES: int64 = 64
+const STACK_POOL: int64 = 72
+
+--- The chunk above `chunk` in its stack, or 0: also for a descriptor that
+--- is not a chunk's.
+export function chunkAbove(chunk: uint64): uint64
+    @unsafe do
+        if native.load64(native.pointer(chunk), STACK_TAG) ~= STACK_CHUNK then
+            return 0ULL
+        end
+        return native.load64(native.pointer(chunk), STACK_ABOVE)
+    end
+end
+
+--- Unmaps the chunk `chunk` and every chunk above it; a first chunk carved
+--- from a slab goes back to its free list instead, linked through `above`.
+export function releaseChunks(chunk: uint64): nil
+    @unsafe do
+        local at = chunk
+        while at ~= 0ULL do
+            local above = chunkAbove(at)
+            local bytes = native.load64(native.pointer(at), STACK_BYTES)
+            local pool = native.load64(native.pointer(at), STACK_POOL)
+            if bytes ~= 0ULL then
+                os.unmapPages(native.pointer(at), bytes)
+            elseif pool ~= 0ULL then
+                native.store64(native.pointer(at), STACK_ABOVE, native.load64(native.pointer(pool), 0))
+                native.store64(native.pointer(pool), 0, at)
+            end
+            at = above
+        end
+    end
+end
+
+--- A thread's data stacks (the core's `frames.DataStacks`): DATA_STACKS
+--- descriptors of DATA_STACK_BYTES each, every one the base, limit and
+--- cursor of its bump storage, the bytes its reservation maps from base,
+--- the guard gap past limit included, and the end of what is committed.
+--- A base of zero is a stack not yet
+--- reserved. The first VALUE_STACKS hold tagged values, which the walk reads
+--- from base to cursor as root candidates; the last holds raw bytes.
+export const DATA_STACKS: uint64 = 3ULL
+
+export const VALUE_STACKS: uint64 = 2ULL
+
+export const DATA_STACK_BYTES: uint64 = 40ULL
+export const DATA_BASE: int64 = 0
+export const DATA_LIMIT: int64 = 8
+export const DATA_CURSOR: int64 = 16
+export const DATA_MAPPED: int64 = 24
+export const DATA_COMMITTED: int64 = 32
+
+--- Unmaps the reservations of the data stacks at `first` and leaves each
+--- descriptor zero.
+export function releaseDataStacks(first: uint64): nil
+    @unsafe do
+        if first == 0ULL then
+            return
+        end
+        local index: uint64 = 0ULL
+        while index < DATA_STACKS do
+            local d = native.pointer(first + index * DATA_STACK_BYTES)
+            local base = native.load64(d, DATA_BASE)
+            if base ~= 0ULL then
+                os.unmapPages(native.pointer(base), native.load64(d, DATA_MAPPED))
+            end
+            native.store64(d, DATA_BASE, 0ULL)
+            native.store64(d, DATA_LIMIT, 0ULL)
+            native.store64(d, DATA_CURSOR, 0ULL)
+            native.store64(d, DATA_MAPPED, 0ULL)
+            native.store64(d, DATA_COMMITTED, 0ULL)
+            index = index + 1ULL
+        end
+    end
+end
 
 local function roundUp(value: uint64, alignment: uint64): uint64
     return (value + (alignment - 1ULL)) & ~(alignment - 1ULL)

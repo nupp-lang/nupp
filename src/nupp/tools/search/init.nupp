@@ -162,7 +162,7 @@ export type Options = {
     --- Lists the calls on values whose type isn't known, and doesn't only count them.
     any: boolean?,
 
-    --- Searches the library and the packages the project uses, too.
+    --- Searches what the library and the packages the project uses export, too.
     dependencies: boolean?
 }
 
@@ -344,12 +344,13 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
         return found
     end
 
-    -- What the files at `paths` declare under the name.
-    local function declaring(query: names.Query, paths: {string}, into: {resolve.Thing}): nil
+    -- What the files at `paths` declare under the name, or only what they export.
+    local function declaring(query: names.Query, paths: {string}, into: {resolve.Thing}, exportedOnly: boolean?): nil
         for _, path in ipairs(paths) do
             local file = project.declared(path)
             for _, thing in ipairs(file and resolve.things(file, function(declaration)
-                return (query.pattern or declaration.name == query.last)
+                return (declaration.exported or not exportedOnly)
+                    and (query.pattern or declaration.name == query.last)
                     and names.matches(query, index.fullName(file.module, declaration.path))
             end) or {}) do
                 into[#into + 1] = thing
@@ -375,7 +376,8 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
             end
         end
         modulesNamed(query, project.dependencies(), into)
-        declaring(query, holding, into)
+        -- The project can reach nothing a dependency keeps to itself.
+        declaring(query, holding, into, true)
     end
 
     -- Everything `query` could name, before names that stand for others are followed.

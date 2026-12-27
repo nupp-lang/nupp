@@ -117,14 +117,14 @@ local function assertChain(directory: any, report: any, headline: any): any
     local message = diagnostic.message
     assert(message:find(headline, 1, true), message)
     assert(message:find("src/main.nupp:1          local checksum = require(\"app.checksum\")", 1, true), message)
-    assert(message:find("src/app/checksum.nupp:3  local crcfixture = require(\"crcfixture\")", 1, true), message)
+    assert(message:find("src/app/checksum.nupp:1  local crcfixture = require(\"crcfixture\")", 1, true), message)
     assert(diagnostic.file:match("src/app/checksum%.nupp$"), diagnostic.file)
-    assert(diagnostic.range.start.line == 3, json.encode(diagnostic.range))
+    assert(diagnostic.range.start.line == 1, json.encode(diagnostic.range))
     local related = diagnostic.related
     assert(#related == 2, json.encode(related))
     assert(related[1].file:match("src/main%.nupp$") and related[1].range.start.line == 1, json.encode(related[1]))
     assert(related[1].message == "reaches app.checksum", related[1].message)
-    assert(related[2].file:match("src/app/checksum%.nupp$") and related[2].range.start.line == 3)
+    assert(related[2].file:match("src/app/checksum%.nupp$") and related[2].range.start.line == 1)
     assert(related[2].message == "reaches crcfixture", related[2].message)
     -- Nothing is written.
     assert(report.artifact == nil and read(directory .. "/build/binary") == nil, "the refused build wrote nothing")

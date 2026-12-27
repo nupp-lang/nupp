@@ -177,7 +177,7 @@ bindingpatterntest callableconstructiontest checktest declarationwitnessestest d
 editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest nogclibrarytest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest methodsoutsidetest
-methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
+methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest regiontest
 paralleljobstest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
@@ -197,7 +197,7 @@ docheadingstest doclinkstest overloaddoctest duplicatestest searchtest movemetho
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest cemitconstantstest spinavigationtest
 cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest builderstest scalarpassestest vectorpassestest stencilstest stitchtest firstcalltest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
-framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest debugrowstest debugreporttest debugchangestest debugrunstest debugservertest genericversionstest flattokenstest syntaxtreetest
+framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest provednumberstest typedforeigntest typedsectionstest unwindtest debugrowstest debugreporttest debugchangestest debugrunstest debugservertest genericversionstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -794,6 +794,7 @@ packages["stdlib/io/window"] = {cache = false, reason = "Compiles a C header lay
 packages["stdlib/io/device"] = {cache = false, reason = "Live SDL3 library and device conformance."}
 packages["stdlib/io/net"] = {cache = false, reason = "Live network, TLS and socket-provider conformance."}
 packages["tools/bench"] = {cache = false, reason = "Builds benchmark projects against external pkg-config libraries."}
+packages["tools/debug"] = {cache = false, reason = "Debugged programs run live, so host load and signals reach them."}
 packages["tools/packaging"] = {cache = false, reason = "Release and external packaging/toolchain state."}
 packages[
     "tools/packaging/bundle/buffers"

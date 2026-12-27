@@ -301,6 +301,18 @@ function M.aSumOfAnArrayIsVectorized(): nil
     end
 end
 
+-- For a backend that leaves vector operations to handler calls.
+function M.scalarPassesWriteNoVectors(): nil
+    local shape: sums.Shape = {boundBits = 6, ahead = 1, kind = "int64"}
+    local g = sums.loop(shape)
+    passes.run(g, true)
+    flatverify.verify(g)
+    for _, kind in ipairs({"NativeVLoad", "NativeVStore", "NativeVReduceI"}) do
+        test.eq(count(g, kind), 0, kind)
+    end
+    test.eq(answered(g, 33), answered(sums.loop(shape), 33))
+end
+
 function M.aLoopThatDoesMoreStaysScalar(): nil
     for _, beside in ipairs({"store", "scale"}) do
         local g = sums.loop({boundBits = 6, beside = beside})

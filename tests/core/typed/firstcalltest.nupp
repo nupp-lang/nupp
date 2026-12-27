@@ -12,6 +12,24 @@ local legacy: any = loader("tests.helpers.legacymetatables")
 local perf: any = loader("nupp.core.stitch.perf")
 local service: any = loader("nupp.core.stitch.service")
 local calls: any = loader("nupp.runtime.stitchcalls")
+local reader: any = loader("nupp.runtime.provider.snapshotwrites")
+
+-- The host call, made by a chunk: a module loaded as the suite runs never has it
+-- linked.
+const REQUEST = [[
+local hostcalls = require("nupp.runtime.hostcalls")
+return function(op, text) return hostcalls.snapshotwrites(op, text) end
+]]
+local request: any = (assert(load(REQUEST)) as any)()
+local writes: any = {full = reader.full, objects = reader.objects, ranges = reader.ranges}
+
+function writes.mark(on: boolean): nil
+    request(on and 1 or 0, nil)
+end
+
+function writes.take(): string
+    return request(2, nil)
+end
 
 const JIT = "NUPP_CORE_JIT"
 const PERF = "NUPP_CORE_PERF"
@@ -86,6 +104,28 @@ local function stitching(source: string, leaves: any?, after: integer?): (any, i
     return value, made
 end
 
+-- As `stitching`, for a program that answers an integer, with nothing else stitched:
+-- the compiler's own functions may be typed too, and `stitching` runs those that
+-- compile and load the program.
+local function counting(source: string, after: integer?): (any, integer?)
+    local work = run("return function(): integer\n" .. source .. "\nend")
+    local counts = service.report()
+    allow("1")
+    if not service.start(nil, after or 1) then
+        allow("0")
+        return nil, nil
+    end
+    local before = counts.stitched as integer
+    local ok, value = pcall(work)
+    local made = (counts.stitched as integer) - before
+    service.stop()
+    if not ok then
+        error(value, 0)
+    end
+
+    return value, made
+end
+
 -- Stitched, `source` answers `expected`, as it does interpreted, and at least
 -- `functions` of its functions were stitched.
 local function same(source: string, expected: any, functions: integer): nil
@@ -128,7 +168,7 @@ n = three(three(three(n)))
 return four(four(four(four(n))))
 ]]
     for after, expected in ipairs({5, 3, 2, 1}) do
-        local value, made = stitching(source, nil, after)
+        local value, made = counting(source, after)
         if made == nil then
             test.suite.skip("this runtime runs no stitched code")
             return
@@ -173,6 +213,80 @@ return work
     test.eq(made, 0)
 end
 
+-- The interpreter runs an instruction with no stencil, here a table's length, and
+-- the code goes on after it.
+function M.codeGoesOnAfterAnInstructionWithoutAStencil(): nil
+    local before = service.traffic()
+    same(
+        [[
+local function measure(list: {integer}): integer
+    local first = #list
+    local second = #list
+    return first * 10 + second
+end
+
+return measure({1, 2, 3})
+]],
+        33,
+        2
+    )
+    local length = bytecode.describe("Len").id as integer
+    local ran = (service.traffic().done[length] or 0) as integer - (before.done[length] or 0) as integer
+    assert(ran >= 2, "the code was left at the first length")
+end
+
+-- What the interpreter runs for stitched code may raise an error, yield, call back
+-- or return to code: the program goes on where the interpreter would.
+function M.anInstructionOfTheInterpretersMayGoElsewhere(): nil
+    same(
+        [[
+local log: {string} = {}
+local function note(text: string): integer
+    log[#log + 1] = text
+    return #log
+end
+
+local function raises(list: any): string
+    local ok, problem = pcall(function(): integer
+        return #list + 1
+    end)
+    return tostring(ok) .. (tostring(problem):find("length") ~= nil and " length" or "")
+end
+
+local function counts(limit: integer): integer
+    local total: integer = 0
+    for i = 1, limit do
+        local got = coroutine.yield(i) as integer
+        total = total + got + #log
+    end
+    return total
+end
+
+local function deep(n: integer): integer
+    if n == 0 then
+        return note("bottom")
+    end
+    local under = deep(n - 1)
+    return under + #log + n
+end
+
+note(raises(5))
+note(raises({1, 2}))
+local steps = coroutine.create(counts)
+local _, value: any = coroutine.resume(steps, 3)
+while coroutine.status(steps) ~= "dead" do
+    note(tostring(value))
+    _, value = coroutine.resume(steps, 10)
+end
+note(tostring(value))
+note(tostring(deep(5)))
+return table.concat(log, ",")
+]],
+        "false length,true,1,2,3,42,bottom,57",
+        5
+    )
+end
+
 function M.stitchedFunctionsShareTheirPages(): nil
     local lines: {string} = {"local total: integer = 0"}
     for at = 1, 40 do
@@ -182,7 +296,7 @@ function M.stitchedFunctionsShareTheirPages(): nil
     lines[#lines + 1] = "return total"
     local before = service.report()
     local bytes, regions = before.bytes as integer, before.regions as integer
-    local value, made = stitching(table.concat(lines, "\n"))
+    local value, made = counting(table.concat(lines, "\n"))
     if made == nil then
         test.suite.skip("this runtime runs no stitched code")
         return
@@ -193,7 +307,46 @@ function M.stitchedFunctionsShareTheirPages(): nil
     assert(service.report().regions <= regions + 1, "in pages mapped once")
 end
 
+-- The library calls the runtime makes for stitched code at once, with the arguments it
+-- does that for and those it leaves to the interpreter's handler.
+function M.libraryCallsAnswerInStitchedCodeAsInterpreted(): nil
+    local source = [[
+local function mixed(a: any, b: any, text: string): string
+    local out: {string} = {}
+    local function add(value: any): nil
+        out[#out + 1] = tostring(value)
+    end
+    add(a & b)
+    add(a | b)
+    add(a ~ b)
+    add(a << b)
+    add(a >> b)
+    add(~a)
+    for at = -4, 4 do
+        add(text:byte(at))
+        add(text:sub(at))
+        add(text:sub(1, at))
+    end
+    add(type(a) .. type(text) .. type(nil) .. type(add))
+    return table.concat(out, " ")
+end
+
+local lines: {string} = {}
+for _, a in ipairs({5, -1, 3.0, math.maxinteger, 1 << 50}) do
+    lines[#lines + 1] = mixed(a, 2, "abc")
+end
+for _, wrong in ipairs({1.5, "x", {}}) do
+    local ok, problem = pcall(mixed, wrong, 2, "abc")
+    lines[#lines + 1] = tostring(ok) .. (problem as string):gsub("^.-:%d+: ", "")
+end
+
+return table.concat(lines, "\n")
+]]
+    same(source, run(source), 2)
+end
+
 function M.callsAndReturnsGoOnInStitchedCode(): nil
+    local before = service.traffic().entries as integer
     same(
         [[
 local function fib(n: integer): integer
@@ -208,6 +361,9 @@ return fib(20)
         6765,
         2
     )
+    -- Its 21,891 calls and returns stay in code.
+    local entries = service.traffic().entries as integer - before
+    assert(entries < 10000, ("the interpreter went into code %d times"):format(entries))
 end
 
 -- Each class of argument and result crosses typed calls between stitched
@@ -387,7 +543,7 @@ return work
     local work = run(source)
     local before = service.report().stitched as integer
     local answer = work(function(): boolean
-        return service.start()
+        return service.start(nil, 4096)
     end)
     local made = (service.report().stitched as integer) - before
     service.stop()
@@ -398,6 +554,238 @@ return work
     end
     test.eq(answer, 200010000)
     assert(made >= 1, "the loop was found hot: " .. table.concat(service.report().refused, "; "))
+end
+
+-- A stitcher that answers nil is asked about a function again once it has been called
+-- as often as it had, and one that answers false is not.
+function M.aFunctionPutOffIsAskedAboutAgain(): nil
+    local twice = run("local function twice(n: integer): integer\n    return n * 2\nend\nreturn twice")
+    local asked: {[integer]: integer} = {}
+    allow("1")
+    calls.install(2)
+    local installed = calls.install(function(): any
+        local at = calls.request(0) as integer
+        asked[at] = (asked[at] or 0) + 1
+
+        if asked[at] == 3 then
+            return false
+        end
+
+        return nil
+    end)
+    if not installed then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local counts: {integer} = {}
+    for n = 1, 10 do
+        assert(twice(n) == n * 2)
+        local most: integer = 0
+        for _, count in pairs(asked) do
+            if count > most then
+                most = count
+            end
+        end
+        counts[n] = most
+    end
+    calls.install(nil)
+    allow("0")
+    test.eq(counts[1], 0, "it is not hot yet")
+    test.eq(counts[6], 3, "every second call asks")
+    test.eq(counts[10], 3, "until the stitcher refuses it")
+end
+
+-- With no number of calls asked for, stitching keeps to its share of the time.
+function M.stitchingWaitsOnceItHasTakenItsShareOfTheTime(): nil
+    local counted = run(
+        [[
+local function twice(n: integer): integer
+    return n * 2
+end
+
+return function(times: integer): integer
+    local total: integer = 0
+    for i = 1, times do
+        total = total + twice(i)
+    end
+    return total
+end
+]]
+    )
+    allow("1")
+    if not service.start() then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local report = service.report()
+    local seconds, stitched, waited = report.seconds, report.stitched, report.waited
+    report.seconds = 1e9
+    local ok, total = pcall(counted, 40000)
+    service.stop()
+    allow("0")
+    report.seconds = seconds
+    test.eq(ok and total, 1600040000)
+    test.eq(report.stitched, stitched, "nothing is stitched")
+    assert(report.waited >= waited + 2, "a hot function is asked about again")
+end
+
+-- A list of `NODES` records the collector owns, whose numbers the program writes on
+-- step 1 and only reads on step 0.
+const NODES = 2000
+const WRITING = [[
+local record Node
+    value: integer
+    share: float64
+    next: Node?
+end
+
+local function build(count: integer): Node
+    local head = Node(value = 0, share = 0.0)
+    for i = 1, count do
+        head = Node(value = i, share = 0.5, next = head)
+    end
+    return head
+end
+
+local function write(head: Node): integer
+    local total: integer = 0
+    local at: Node? = head
+    while at ~= nil do
+        at.value = at.value + 1
+        at.share = at.share * 2.0
+        total = total + at.value
+        at = at.next
+    end
+    return total
+end
+
+local function read(head: Node): integer
+    local total: integer = 0
+    local at: Node? = head
+    while at ~= nil do
+        total = total + at.value
+        at = at.next
+    end
+    return total
+end
+
+local list = build(2000)
+
+return function(step: integer): integer
+    if step == 1 then
+        return write(list)
+    end
+    return read(list)
+end
+]]
+
+-- How many objects are on the cards written while `work(step)` ran.
+local function written(work: any, step: integer): integer
+    writes.take()
+    work(step)
+
+    return #writes.objects(writes.take()) // 2
+end
+
+-- Checks that `work`'s stores of numbers mark their records, before and after marking
+-- is turned off and on again.
+local function marks(work: any, how: string): nil
+    writes.mark(true)
+    assert(writes.full(writes.take()), how .. ": the first capture is full")
+    assert(written(work, 1) >= NODES, how .. ": each record written is taken")
+    assert(written(work, 0) < NODES, how .. ": a record only read is not")
+    assert(written(work, 1) >= NODES, how .. ": and is taken when it is written again")
+    writes.mark(false)
+    work(1)
+    writes.mark(true)
+    assert(writes.full(writes.take()), how .. ": what no store marked makes the next one full")
+    writes.mark(false)
+end
+
+function M.storesOfNumbersMarkSnapshotCards(): nil
+    local ok, problem = pcall(writes.mark, true)
+    if not ok then
+        test.suite.skip(tostring(problem))
+        return
+    end
+    writes.mark(false)
+    marks(run(WRITING), "the interpreter")
+    allow("1")
+    if not service.start(nil, 1) then
+        allow("0")
+        return
+    end
+    local done, failure = pcall(function(): nil
+        -- Stitched with stores that mark nothing, then again with those that do.
+        local work = run(WRITING)
+        work(1)
+        local before = service.report().stitched as integer
+        marks(work, "stitched")
+        assert(
+            (service.report().stitched as integer) > before,
+            "stitched again: " .. table.concat(service.report().refused, "; ")
+        )
+    end)
+    service.stop()
+    allow("0")
+    if not done then
+        error(failure, 0)
+    end
+end
+
+-- A program that writes byte 5,000 of a buffer of 100,000, or its last ten, or only
+-- reads it.
+const BUFFER = [[
+return function(bytes: uint8[?], step: integer): integer
+    @unsafe do
+        if step == 1 then
+            bytes[5000] = 1
+        elseif step == 2 then
+            for at = 99990, 99999 do
+                bytes[at] = 2
+            end
+        end
+        return bytes[5000] + bytes[99999]
+    end
+end
+]]
+
+function M.aCaptureNamesTheChangedPagesOfALargeBuffer(): nil
+    local ok, problem = pcall(writes.mark, true)
+    if not ok then
+        test.suite.skip(tostring(problem))
+        return
+    end
+    local done, failure = pcall(function(): nil
+        local work = run(BUFFER)
+        local bytes = loader("nupp.runtime.storage").allocateBytes(100000)
+
+        -- The offsets and byte counts of the ranges `work(step)` changed.
+        local function changed(step: integer): string
+            writes.take()
+            work(bytes, step)
+            local ranges = writes.ranges(writes.take())
+            local out: {string} = {}
+            for at = 1, #ranges, 4 do
+                out[#out + 1] = tostring(ranges[at + 2]) .. "+" .. tostring(ranges[at + 3])
+            end
+
+            return table.concat(out, " ")
+        end
+
+        local first = writes.ranges(writes.take())
+        test.eq(first[3], 0)
+        test.eq(first[4], 100000)
+        test.eq(changed(1), "4096+4096")
+        test.eq(changed(2), "98304+1696")
+        test.eq(changed(0), "")
+    end)
+    writes.mark(false)
+    if not done then
+        error(failure, 0)
+    end
 end
 
 -- A finalizer is called from slots of the same frame the stitcher answers in, so a
@@ -419,9 +807,11 @@ return spin
     local state: any = {asked = false, finalized = false}
     local weak: any = legacy.set({}, {__mode = "v"})
 
+    -- The collection that finds the table dead takes it out of `weak` and has its
+    -- finalizer wait, both before any finalizer runs. `drop` runs on a stack of its
+    -- own, as a slot of this one it left the table in would keep it alive.
     local function drop(): nil
-        weak[1] = {}
-        legacy.set({}, {
+        weak[1] = legacy.set({}, {
             __gc = function(): nil
                 state.finalized = true
             end
@@ -440,8 +830,8 @@ return spin
     local function refusing(): any
         if calls.request(5) == spin then
             state.asked = true
-            drop()
-            collect(4000)
+            coroutine.wrap(drop)()
+            collect(400)
             state.due = weak[1] == nil and not state.finalized
         end
 

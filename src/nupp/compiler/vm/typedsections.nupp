@@ -19,12 +19,13 @@ local type RecordType = {
     symbol: string
 }
 
---- One entry of a function's typed pool: a `type`, the number of an `i64`, or the text
---- of a `string`. It, its type and the sections that hold it are plain tables, since an
---- issued executable is compared and copied as plain data
---- (nupp.compiler.vm.coregraphexecutable).
+--- One entry of a function's typed pool: a `type`, the number of an `i64`, the text of
+--- a `string`, or a `csig`, the text of a C function's descriptor
+--- (nupp.runtime.core.foreignabi) and how many arguments it takes as `value`. It, its
+--- type and the sections that hold it are plain tables, since an issued executable is
+--- compared and copied as plain data (nupp.compiler.vm.coregraphexecutable).
 export type Entry = {
-    kind: "type" | "i64" | "string",
+    kind: "type" | "i64" | "string" | "csig",
     type: RecordType?,
     value: integer?,
     text: string?
@@ -52,7 +53,14 @@ end
 
 --- The words the core reads a typed block by
 --- (nupp.runtime.core.guestcatalog).
-export const constants = {TYPED_HEADER_WORDS = 3, TYPE_WORDS = 3, TYPED_ROW_WORDS = 3, TYPE_RECORD = 6}
+export const constants = {
+    TYPED_HEADER_WORDS = 3,
+    CSIG_WORDS = 4,
+    TYPE_WORDS = 3,
+    TYPED_ROW_WORDS = 3,
+    TYPE_RECORD = 6,
+    CLASS_VALUE = 1
+}
 
 -- What separates the module of a declaration's run-time key from the rest
 -- (nupp.compiler.reflection.bindRuntimeDeclarations).
@@ -76,11 +84,25 @@ end
 --- constants hold the string too, which is what puts its bytes in the artifact.
 export function string(pool: {Entry}, text: string): integer
     for index, entry in ipairs(pool) do
-        if entry.text == text then
+        if entry.kind == "string" and entry.text == text then
             return index - 1
         end
     end
     pool[#pool + 1] = {kind = "string", text = text}
+
+    return #pool - 1
+end
+
+--- The index in `pool` of the C signature with `descriptor` and `count` parameters,
+--- added when it has none. The function's constants hold the descriptor, as they do a
+--- string's text.
+export function csig(pool: {Entry}, descriptor: string, count: integer): integer
+    for index, entry in ipairs(pool) do
+        if entry.kind == "csig" and entry.text == descriptor and entry.value == count then
+            return index - 1
+        end
+    end
+    pool[#pool + 1] = {kind = "csig", text = descriptor, value = count}
 
     return #pool - 1
 end
@@ -140,10 +162,17 @@ local function typeKey(named: RecordType): string
     return named.digest .. "\0" .. named.symbol
 end
 
+-- What the block numbers C signature `entry` by.
+local function csigKey(entry: Entry): string
+    return assert(entry.value) .. "\0" .. assert(entry.text)
+end
+
 --- The typed block of a program of `functions`, or nil when none is typed.
 export function block(functions: {any}): Block?
     local types: {RecordType} = {}
     local ids: {[string]: integer} = {}
+    local csigs: {Entry} = {}
+    local csigIds: {[string]: integer} = {}
     local typed = false
     for _, fn in ipairs(functions) do
         local held = fn.typed as Sections?
@@ -155,6 +184,10 @@ export function block(functions: {any}): Block?
                     ids[typeKey(named)] = #types
                     types[#types + 1] = named
                 end
+                if entry.kind == "csig" and csigIds[csigKey(entry)] == nil then
+                    csigIds[csigKey(entry)] = #csigs
+                    csigs[#csigs + 1] = entry
+                end
             end
         end
     end
@@ -162,9 +195,15 @@ export function block(functions: {any}): Block?
         return nil
     end
 
-    -- No C signature is named yet, so its table is empty.
-    local out = Block(words = {0, 0, #types}, offsets = {}, strings = {})
+    local out = Block(words = {0, #csigs, #types}, offsets = {}, strings = {})
     local words = out.words
+    -- A C function takes and gives tagged values, one result whatever it returns.
+    for _, entry in ipairs(csigs) do
+        words[#words + 1] = 0
+        out.strings[#out.strings + 1] = Named(at = #words, text = assert(entry.text))
+        words[#words + 1], words[#words + 2] = assert(entry.value), 1
+        words[#words + 1] = 0
+    end
     for _, named in ipairs(types) do
         words[#words + 1] = constants.TYPE_RECORD
         for _, text in ipairs({named.digest, named.symbol}) do
@@ -178,6 +217,14 @@ export function block(functions: {any}): Block?
     for _ = 1, #functions * constants.TYPED_ROW_WORDS do
         words[#words + 1] = 0
     end
+    for index, entry in ipairs(csigs) do
+        local at = (constants.TYPED_HEADER_WORDS + index * constants.CSIG_WORDS) as integer
+        words[at] = #words * WORD_BYTES
+        out.offsets[#out.offsets + 1] = at
+        for _ = 1, assert(entry.value) + 1 do
+            words[#words + 1] = constants.CLASS_VALUE
+        end
+    end
     for index, fn in ipairs(functions) do
         local held = fn.typed as Sections?
         if held ~= nil then
@@ -187,7 +234,9 @@ export function block(functions: {any}): Block?
                 out.offsets[#out.offsets + 1] = row + 1
                 for _, entry in ipairs(held.pool) do
                     words[#words + 1] = poolCode(entry.kind)
-                    if entry.text ~= nil then
+                    if entry.kind == "csig" then
+                        words[#words + 1] = assert(csigIds[csigKey(entry)])
+                    elseif entry.text ~= nil then
                         words[#words + 1] = 0
                         out.strings[#out.strings + 1] = Named(at = #words, text = entry.text)
                     else

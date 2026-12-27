@@ -3,6 +3,7 @@ local typedtable = require("nupp.core.bytecode.opcodes")
 local typedpool = require("nupp.core.bytecode.pool")
 local objectrules = require("nupp.core.bytecode.objectrules")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
+local variants = require("nupp.core.stencils.variants")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -59,16 +60,20 @@ local function poolCode(kind: string): integer
 end
 
 -- An object rule's word: its kind's code from one, and what the kind takes.
--- The first six are nothing on their own: only a function with a later kind is
+-- The first eight are nothing on their own: only a function with a later kind is
 -- followed.
 const RULE_KINDS = {
     "plain",
     "staged",
     "window",
     "array",
+    "through",
+    "capture",
     "copy",
     "start",
     "table",
+    "closure",
+    "cell",
     "new",
     "load",
     "store",
@@ -150,13 +155,16 @@ local function shape(description: any): integer
 end
 
 -- The typed opcodes the runtime names: chunk admission reads ENTER, the calls and the
--- typed returns, and the opcodes whose number no shape bounds: a capture and KV's
--- choice. A checkpoint reads the YIELD.V a typed frame stopped at or the CALLT one
--- waits on. What an error lands past (nupp.runtime.core.landingchecks) is the copies
--- and KV.
+-- typed returns, a closure in frame storage and its cells, and the opcodes whose number
+-- no shape bounds: a capture and KV's choice. A checkpoint reads the YIELD.V a typed
+-- frame stopped at or the CALLT one waits on. What an error lands past
+-- (nupp.runtime.core.landingchecks) is the copies and KV.
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
 for _, name in ipairs({
     "CALLT",
+    "CALL",
+    "CALLIMPORT",
+    "CALLC",
     "CALLF",
     "CALLI",
     "RET_I",
@@ -173,6 +181,7 @@ for _, name in ipairs({
     "UNBOX_I",
     "UNBOX_F",
     "GETUPVAL_V",
+    "NEWCLOSURE_FRAME",
     "KV"
 }) do
     NAMED_TYPED["TYPED_" .. name] = true
@@ -227,7 +236,27 @@ local function lookup(name: string, rows: {any}, words: function(any): integer):
     return lines
 end
 
--- The lines of `borrows`, which answers whether a library call may take a table in
+--- The lines of `storesRaw`, which answers whether a typed opcode stores a raw word
+--- into an object that may be collected.
+local function rawStores(): {string}
+    local lines = {
+        "-- Whether opcode `op` stores a raw word into an object that may be collected, whose",
+        "-- value slot is its first byte (nupp.core.stencils.variants).",
+        "export function storesRaw(op: uint64): boolean"
+    }
+    local first = true
+    for _, opcode in ipairs(typedtable.LIST) do
+        if not opcode.extended and variants.storesRaw(opcode) then
+            lines[#lines + 1] = (first and "    return op == " or "        or op == ") .. opcode.number .. "ULL"
+            first = false
+        end
+    end
+    lines[#lines + 1] = "end"
+
+    return lines
+end
+
+--- The lines of `borrows`, which answers whether a library call may take a table in
 -- frame storage as its first argument.
 local function borrowers(): {string}
     local ids: {integer} = {}
@@ -337,6 +366,10 @@ export function source(): string
 
     lines[#lines + 1] = ""
     for _, line in ipairs(borrowers()) do
+        lines[#lines + 1] = line
+    end
+    lines[#lines + 1] = ""
+    for _, line in ipairs(rawStores()) do
         lines[#lines + 1] = line
     end
 

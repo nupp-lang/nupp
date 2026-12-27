@@ -49,6 +49,7 @@ local editions = require("nupp.compiler.check.editions")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
 local nogcMod = require("nupp.compiler.check.nogc")
+local regionsMod = require("nupp.compiler.check.regions")
 local aotMod = require("nupp.compiler.check.aot")
 local effectregionsMod = require("nupp.compiler.check.effectregions")
 local falsedefault = require("nupp.compiler.check.falsedefault")
@@ -1344,6 +1345,7 @@ export function check(
     -- file-local, and because the alternative is process state deciding what a
     -- program means.
     c.cDeclared = {}
+    c.cNamespaceUses = 0
     c.cDefinedFunctions = {}
     c.recordEffect = function(effect: string)
         result.effects[effect] = true
@@ -1377,6 +1379,7 @@ export function check(
     c.aot = aotMod.install(c)
     c.effectRegions = effectregionsMod.install(c)
     c.nogc = nogcMod.install(c)
+    c.regions = regionsMod.install(c)
     c.falseDefault = falsedefault.install(c)
     c.inlining = inliningMod.install(c)
     c.typeFunctionEvaluator = function(helper, arguments, helpers)
@@ -2208,6 +2211,7 @@ export function check(
     --- A file that declared nothing gets an empty shape rather than `any`, so
     --- reaching a symbol it never declared is NUPP2004 instead of silence.
     c.cNamespaceType = function(): Type
+        c.cNamespaceUses = c.cNamespaceUses + 1
         local decls: {[string]: Type} = {}
         local resolved = c.opts._capabilityResolution or capabilities.resolve()
         local cinterop = capabilities.get(resolved, "cinterop")
@@ -2245,6 +2249,7 @@ export function check(
 
     --- Records the names a `cdef` block or a `cheader` call declared in this file.
     c.recordCDeclarations = function(names: {[string]: any}?): nil
+        c.cNamespaceUses = c.cNamespaceUses + 1
         for name in pairs(names or {}) do
             c.cDeclared[name] = true
         end
@@ -4028,6 +4033,7 @@ export function check(
         c.nosuspend.sweep(effectQueries)
         c.effectRegions.sweep(effectQueries)
         c.nogc.sweep(effectQueries)
+        c.regions.sweep(effectQueries)
         -- An affine type's identity is its cleanup function, so the binding named has
         -- to be that function wherever the owner is discharged. One assigned anywhere
         -- else in the file is not, however it read where the type was written.

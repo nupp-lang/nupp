@@ -416,6 +416,40 @@ function M.givesNoRequireAdviceWhenThereIsNothingToFix(): nil
     )
 end
 
+-- A file that returns its value is no namespace: neither its name, its package's
+-- nor its own members are in scope anywhere until something requires it.
+function M.aReturningFilePutsNoNameInScope(): nil
+    local lib = "local lib = {}\nfunction lib.double(v: number): number return v * 2 end\nreturn lib\n"
+    withProject(
+        {
+            ["src/sibling.nupp"] = lib,
+            ["src/pack/init.nupp"] = lib,
+            ["src/pack/part.nupp"] = lib,
+            ["src/bare.nupp"] = "local x = sibling\n",
+            ["src/member.nupp"] = "local x = sibling.double(1)\n",
+            ["src/root.nupp"] = "local x = pack.double(1)\n",
+            ["src/child.nupp"] = "local x = pack.part.double(1)\n",
+            ["src/ownpath.nupp"] = "local m = {}\nfunction m.a(): number return ownpath.a() end\nreturn m\n",
+            ["src/ownmember.nupp"] = "local m = {}\nfunction m.a(): number return 1 end\nlocal x = a()\nreturn m\n",
+        },
+        function(dir)
+            local env = projectEnv(dir)
+            for file, code in pairs({
+                bare = "NUPP2120",
+                member = "NUPP2120",
+                root = "NUPP2120",
+                child = "NUPP2120",
+                ownpath = "NUPP2105",
+                ownmember = "NUPP2105",
+            }) do
+                local found = checkFile(env, dir .. "/src/" .. file .. ".nupp")
+                testAssert.eq(#found, 1, file)
+                testAssert.eq(found[1].code, code, file)
+            end
+        end
+    )
+end
+
 -- The advice replaces the vaguer report rather than joining it, and says
 -- nothing about names no project file answers to.
 function M.reportsUnknownNamesThatAreNotModules(): nil

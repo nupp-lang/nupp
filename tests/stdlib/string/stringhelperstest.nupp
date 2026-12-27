@@ -1,3 +1,5 @@
+local test = require("assert")
+
 local M = {}
 
 -- The text of the error `f` raises.
@@ -23,6 +25,56 @@ local function same(a: {string}, b: {string}): boolean
     end
 
     return true
+end
+
+-- `string.sub(s, i, j) == other` compares the bytes where they stand. Passing the
+-- substring to a function first makes the string.
+function M.aComparedSubstringAnswersAsTheStringDoes(): nil
+    local sub = string.sub
+    local text: any = "ab\0cb"
+
+    local function equal(a: any, b: any): boolean
+        return a == b
+    end
+
+    for _, subject in ipairs({text, "", 1234, 1.5}) do
+        for i = -7, 7 do
+            for j = -7, 7 do
+                for _, other in ipairs({"", "a", "b", "ab", "ab\0cb", "\0c", "ab\0", "2", "1.5", 2, false, {}}) do
+                    local expected = equal(sub(subject, i, j), other)
+                    test.eq(sub(subject, i, j) == other, expected, "on the left")
+                    test.eq(other == sub(subject, i, j), expected, "on the right")
+                    test.eq(sub(subject, i, j) ~= other, not expected, "not equal")
+                end
+            end
+            local rest = sub(subject, i)
+            test(sub(subject, i) == rest, "to the end")
+        end
+    end
+    local calls: integer = 0
+
+    local function following(): integer
+        calls += 1
+        return calls
+    end
+
+    test.eq(sub("abc", following(), 3) == "abc", true, "a call in the arguments")
+    test.eq("c" ~= sub("abc", following() + 1, following()), false, "calls on the right")
+    test.eq(calls, 3, "each argument is evaluated once")
+    local none: any = nil
+    test.eq(sub(text, 1, 1) == none, false, "nil is no string")
+    if sub(text, 2, 2) ~= "b" then
+        error("a condition reads it")
+    end
+
+    local function failed(first: any, second: any): string
+        return failure(function(): any
+            return sub(first, second) == text
+        end)
+    end
+
+    test(contains(failed(none, 1), "bad argument #1 to 'sub'"), "a subject that is no string")
+    test(contains(failed(text, "x"), "bad argument #2 to 'sub'"), "a position that is no number")
 end
 
 function M.indexFindsTheFirstOccurrenceFromInit(): nil

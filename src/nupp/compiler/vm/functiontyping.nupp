@@ -16,6 +16,7 @@ const bytecode = require("nupp.compiler.vm.corebytecode")
 const checkedkinds = require("nupp.compiler.vm.checkedkinds")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 const coretyping = require("nupp.compiler.vm.coretyping")
+const frameclosures = require("nupp.compiler.vm.frameclosures")
 const genericversions = require("nupp.compiler.vm.genericversions")
 const interfacecalls = require("nupp.compiler.vm.interfacecalls")
 const placement = require("nupp.compiler.placement")
@@ -37,7 +38,10 @@ end
 
 --- What a function's own graph and the checker say of it. Plain data that names nothing
 --- by its program id, so a piece's key can hold it: `cleaners` are the ids its graph
---- uses.
+--- uses. `captures` is what the function does with its captures, and `makes` whether
+--- the closures it makes may go in its frame: a module's main chunk runs once, and the
+--- functions it makes are the ones that can have versions, which a frame's closure has
+--- none of.
 export type Facts = {
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
@@ -45,6 +49,8 @@ export type Facts = {
     cleaners: {[integer]: integer},
     methods: {[integer]: integer},
     fits: boolean,
+    makes: boolean,
+    captures: frameclosures.Captures,
     entry: typedentries.Entry?,
     callees: {[integer]: typedrecords.Signature}
 }
@@ -54,7 +60,9 @@ export type Facts = {
 --- reads, its constructions by the value that made each, and by block the objects its
 --- calls pass and the interface methods they call. `versions` is the version of a
 --- generic each of its calls runs, by contract, and `version` its own key when it is
---- one (nupp.compiler.vm.genericversions).
+--- one (nupp.compiler.vm.genericversions). `captured` holds the values that may be
+--- cells in another frame's storage, and `captures`, by id, what each function whose
+--- closures may go in this one's does with its captures.
 export type Typing = {
     id: integer,
     graph: any,
@@ -67,6 +75,8 @@ export type Typing = {
     read: typedrecords.Reader,
     callees: {[integer]: typedrecords.Signature},
     methods: {[integer]: integer},
+    captured: {[integer]: boolean},
+    captures: {[integer]: frameclosures.Captures},
     objects: boolean
 }
 
@@ -100,7 +110,7 @@ export function registers(g: any, class: {[integer]: string}): Registers?
             out.floatCount = base + used
         end
     end
-    if out.intCount + 1 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
+    if out.intCount + 2 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
         return nil
     end
 
@@ -147,16 +157,12 @@ export function facts(
     generic: any
 ): Facts
     local held = bound ~= nil and checkedkinds.under(g, bound) or checkedkinds.of(g)
-    local classes = coretyping.classes(g, owner, callee, held)
-    local wraps = checkedkinds.wrapsOf(g)
-    if bound ~= nil then
-        -- What the ordinary body does boxed wraps, and its version answers the same.
-        local ordinary = coretyping.classes(g, generic, callee, checkedkinds.of(g))
-        for value, class in pairs(classes) do
-            if class == "i" and ordinary[value] ~= "i" then
-                wraps[value] = true
-            end
-        end
+    -- What the ordinary body does boxed wraps, and its version answers the same.
+    local ordinary = bound ~= nil and coretyping.classes(g, generic, callee, checkedkinds.of(g)) or nil
+    local typed = coretyping.classes(g, owner, callee, held, ordinary)
+    local classes, wraps = typed.of, typed.wraps
+    for value in pairs(checkedkinds.wrapsOf(g)) do
+        wraps[value] = true
     end
     local used = registers(g, classes)
     if used == nil then
@@ -181,6 +187,8 @@ export function facts(
         cleaners = cleaners,
         methods = interfacecalls.of(g),
         fits = used ~= nil and used.intCount <= OBJECT_REGISTERS and used.floatCount <= OBJECT_REGISTERS,
+        makes = owner.kind == "function",
+        captures = frameclosures.captures(g, slotassignment.IMMEDIATE_OPERANDS, typedrecords.aliasesOf),
         entry = typedentries.entryOf(g, signature, classes),
         callees = {}
     }
@@ -196,12 +204,25 @@ export type Placed = {
     calls: {[integer]: genericversions.Target}
 }
 
+--- What each function of `graphs`, whose facts are `known` in the same order, does with
+--- its captures, by id.
+export function capturesOf(graphs: {any}, known: {Facts}): {[integer]: frameclosures.Captures}
+    local out: {[integer]: frameclosures.Captures} = {}
+    for index, g in ipairs(graphs) do
+        out[g.programOwner as integer] = known[index].captures
+    end
+
+    return out
+end
+
 --- The typing of `g`, whose facts are `known`, where the functions it calls have typed
---- `entries` and its calls run the versions `calls` gives, by contract. It is `version`
---- when `g` is derived as one.
+--- `entries`, those it makes closures of do what `captures` says with their captures,
+--- and its calls run the versions `calls` gives, by contract. It is `version` when `g`
+--- is derived as one.
 export function typing(
     g: any,
     known: Facts,
+    captures: {[integer]: frameclosures.Captures},
     entries: {[integer]: typedentries.Entry},
     calls: {[integer]: genericversions.Target}?,
     version: Placed?
@@ -220,6 +241,8 @@ export function typing(
         read = read,
         callees = known.callees,
         methods = known.methods,
+        captured = known.captures.held,
+        captures = known.makes and captures or {},
         objects = known.fits
     }
 end
@@ -237,13 +260,14 @@ export function place(
     calls: {[integer]: genericversions.Target}?
 ): {Typing}
     local entries: {[integer]: typedentries.Entry} = {}
+    local captures = capturesOf(view.graphs, known)
     local typings: {Typing} = {}
     for index, g in ipairs(view.graphs) do
-        typings[index] = typing(g, known[index], entries, calls)
+        typings[index] = typing(g, known[index], captures, entries, calls)
     end
     for _, version in ipairs(versions or {}) do
         local index = #typings + 1
-        typings[index] = typing(view.graphs[version.generic], known[index], entries, nil, version)
+        typings[index] = typing(view.graphs[version.generic], known[index], captures, entries, nil, version)
     end
     for index, made in ipairs(typings) do
         local entry = known[index].entry

@@ -11,6 +11,7 @@ const values = require("nupp.runtime.vm.values")
 const segments = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 const ORACLE: uint64 = 1000000000ULL
 
@@ -137,10 +138,10 @@ end
 
 -- 1 when the core's stack chunk and the collector's reading of one agree.
 export function chunkLayout(): uint64
-    if native.fieldOffset<frames.Chunk>("tag") == heap.STACK_TAG
-        and native.fieldOffset<frames.Chunk>("above") == heap.STACK_ABOVE
-        and native.fieldOffset<frames.Chunk>("bytes") == heap.STACK_BYTES
-        and frames.CHUNK == heap.STACK_CHUNK
+    if native.fieldOffset<frames.Chunk>("tag") == datastacks.STACK_TAG
+        and native.fieldOffset<frames.Chunk>("above") == datastacks.STACK_ABOVE
+        and native.fieldOffset<frames.Chunk>("bytes") == datastacks.STACK_BYTES
+        and frames.CHUNK == datastacks.STACK_CHUNK
     then
         return 1ULL
     end
@@ -155,12 +156,12 @@ local function push(state: voidptr, bytes: uint64, mark: voidptr): uint64
     local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
     local chunk = native.address(segment)
     if segments.reserve(segment, bytes, 16ULL, mark) == 0ULL then
-        chunk = heap.chunkAbove(native.address(segment))
+        chunk = datastacks.chunkAbove(native.address(segment))
         if chunk == 0ULL or segments.reserve(native.pointer(chunk), bytes, 16ULL, mark) == 0ULL then
             if stacks.grow(state, bytes) == 0ULL then
                 return 0ULL
             end
-            chunk = heap.chunkAbove(native.address(segment))
+            chunk = datastacks.chunkAbove(native.address(segment))
             if segments.reserve(native.pointer(chunk), bytes, 16ULL, mark) == 0ULL then
                 return 0ULL
             end

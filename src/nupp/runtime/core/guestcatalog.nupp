@@ -208,6 +208,7 @@ const TYPED_LAYOUT: uint64 = 2ULL
 export const POOL_ENTRY_WORDS: uint64 = 2ULL
 
 -- A register class's code in a C signature's classes: `v`, `i`, `f`, `x`.
+const CLASS_VALUE: uint64 = 1ULL
 const CLASS_LAST: uint64 = 4ULL
 -- A pool entry's kind (nupp.core.bytecode.pool.KINDS), from 1: i64, f64,
 -- string, type, function, csig. The ones checked by name are here.
@@ -1356,6 +1357,52 @@ export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
     return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + typeId * TYPE_WORDS) * 8ULL
 end
 
+-- The address of C signature row `index` of the validated artifact at `d`, or zero past
+-- its table.
+local function csigRow(d: voidptr, index: uint64): uint64
+    local block = descriptorTyped(d)
+    if block == 0ULL or index >= native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL)) then
+        return 0ULL
+    end
+
+    return block + (TYPED_HEADER_WORDS + index * CSIG_WORDS) * 8ULL
+end
+
+-- The pooled string of the descriptor of the C signature entry `index` of function
+-- `id`'s typed pool names (nupp.runtime.core.guestforeign). A chunk's check keeps the
+-- index at an entry of that kind.
+export function csigDescriptor(c: voidptr, id: uint64, index: uint64): uint64
+    local named = native.load64(native.pointer(poolEntry(c, id, index)), 8)
+    local row = csigRow(native.pointer(base(c, id)), named)
+
+    return native.load64(native.pointer(row), native.index(CSIG_DESCRIPTOR * 8ULL))
+end
+
+-- Whether C signature `index` of the validated artifact at `d` takes `count` values and
+-- gives one.
+export function csigTakes(d: voidptr, index: uint64, count: uint64): boolean
+    local row = csigRow(d, index)
+    if row == 0ULL
+        or native.load64(native.pointer(row), native.index(CSIG_PARAMETERS * 8ULL)) ~= count
+        or native.load64(native.pointer(row), native.index(CSIG_RESULTS * 8ULL)) ~= 1ULL
+    then
+        return false
+    end
+    local classes = native.offset(
+        d,
+        native.index(native.load64(native.pointer(row), native.index(CSIG_CLASSES * 8ULL)))
+    )
+    local at: uint64 = 0ULL
+    while at <= count do
+        if native.load64(classes, native.index(at * 8ULL)) ~= CLASS_VALUE then
+            return false
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
 -- The instruction index of the typed entry of the function whose code is at
 -- `code`, which its ENTER names, or 0 for a function without one.
 export function typedEntry(code: voidptr): uint64
@@ -1573,7 +1620,8 @@ export function closureLayout(c: voidptr, id: uint64, captures: uint64, uniform:
     local found = false
     while index < instructions do
         local pc = native.pointer(data + start + index * INSTRUCTION_BYTES)
-        if native.word(native.load8(pc, 0)) == opcodes.NEW_CLOSURE and native.load64(pc, 8) == id then
+        local op = native.word(native.load8(pc, 0))
+        if (op == opcodes.NEW_CLOSURE or op == opcodes.TYPED_NEWCLOSURE_FRAME) and native.load64(pc, 8) == id then
             if native.word(native.load8(pc, 3)) == captures then
                 if not uniform then
                     return true
