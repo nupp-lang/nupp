@@ -1,13 +1,16 @@
 -- Queue a checked guest's back edge through the bridge. Enter the sealed
 -- code from the same packet harness the interpreter uses, then resume a
 -- parked run with the register window the compiled code left.
-local guestbuild = require("nupp.core.guestbuild")
+-- A script is no module of the nupp package, so it asks for the package's
+-- internal modules at run time, as the tests do.
+local loader: any = require
+local guestbuild: any = loader("nupp.core.guestbuild")
 
-local graphstage = require("nupp.compiler.pe.graphstage")
-local x64 = require("nupp.compiler.backend.x64.encode")
-local x64code = require("nupp.compiler.backend.x64.code")
-local tierup = require("nupp.compiler.pe.tierup")
-local layout = require("nupp.compiler.targetlayout")
+local graphstage: any = loader("nupp.compiler.pe.graphstage")
+local x64: any = loader("nupp.compiler.backend.x64.encode")
+local x64code: any = loader("nupp.compiler.backend.x64.code")
+local tierup: any = loader("nupp.compiler.pe.tierup")
+local layout: any = loader("nupp.compiler.targetlayout")
 
 cdef function ffi_get_default_abi(): uint32 from"@/lib/libnuppffi"
 cdef function ffi_prep_cif(
