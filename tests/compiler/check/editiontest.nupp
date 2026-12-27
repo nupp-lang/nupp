@@ -233,6 +233,105 @@ function M.aConstantIsHeldToTheTypeItMeetsExactly(): nil
     testAssert.eq(#withCode("local count = 9223372036854775808\nreturn count\n", 1, "NUPP2155"), 0, "edition 1 rounds")
 end
 
+--- `src` with the edits of `fix` made.
+local function fixedBy(src: string, fix: any): string
+    local edits: {any} = {}
+    for index, edit in ipairs(fix.edits) do
+        edits[index] = {edit = edit, index = index}
+    end
+    table.sort(edits, function(a: any, b: any): boolean
+        if a.edit.span.offset ~= b.edit.span.offset then
+            return a.edit.span.offset > b.edit.span.offset
+        end
+        return a.index > b.index
+    end)
+    for _, item in ipairs(edits) do
+        local span = item.edit.span
+        src = src:sub(1, span.offset - 1) .. item.edit.newText .. src:sub(span.offset + span.length)
+    end
+
+    return src
+end
+
+function M.mixingWidthsIsRefusedWithTheConversionInEditionTwo(): nil
+    local cases = {
+        {"i32", "i64", "a + b", "i64(a) + b"},
+        {"i64", "u8", "a * b", "a * i64(b)"},
+        {"i8", "u8", "a - b", "i64(a) - i64(b)"},
+        {"u32", "i32", "a < b", "i64(a) < i64(b)"},
+        {"i64", "u64", "a + b", "u64(a) + b"},
+        {"i32", "f64", "a / b", "f64(a) / b"},
+        {"f32", "f64", "a + b", "f64(a) + b"},
+        {"f32", "i64", "a == b", "a == f32(b)"},
+        {"u16", "i32", "a & b", "i32(a) & b"},
+    }
+    for _, case in ipairs(cases) do
+        local head = ("local function apply(a: %s, b: %s)\n    return "):format(case[1], case[2])
+        local src = head .. case[3] .. "\nend\nreturn apply\n"
+        local found = withCode(src, 2, "NUPP2171")
+        testAssert.eq(#found, 1, src)
+        testAssert.eq(fixedBy(src, found[1].fixes[1]), head .. case[4] .. "\nend\nreturn apply\n", "the fix")
+        noErrors(fixedBy(src, found[1].fixes[1]), 2, "fixed")
+        testAssert.eq(
+            #withCode(src:gsub("i(%d+)", "int%1"):gsub("u(%d+)", "uint%1"):gsub("f(%d+)", "float%1"), 1, "NUPP2171"),
+            0,
+            "edition 1"
+        )
+    end
+    noErrors("local function shift(a: u8, n: i64): u8\n    return a << n\nend\nreturn shift\n", 2, "a shift count")
+end
+
+function M.aValueOfAnotherWidthIsRefusedWhereItGoesInEditionTwo(): nil
+    local cases = {
+        "local count: i32 = 3\nlocal wide: i64 = count\nreturn wide\n",
+        "local count: i32 = 3\nlocal wide = i64(4)\nwide = count\nreturn wide\n",
+        "local function take(x: u8): u8\n    return x\nend\nlocal n: i64 = 3\nreturn take(n)\n",
+        "local function give(x: f64): f32\n    return x\nend\nreturn give\n",
+    }
+    for _, src in ipairs(cases) do
+        local found = withCode(src, 2, "NUPP2171")
+        testAssert.eq(#found, 1, src)
+        noErrors(fixedBy(src, found[1].fixes[1]), 2, "fixed")
+    end
+    testAssert.eq(#errorsOf("local count = 3\ncount = 0.5\nreturn count\n", 2) > 0, true, "a fraction for an i64")
+    testAssert.eq(#errorsOf("local function f(x: any): u8\n    return x\nend\nreturn f\n", 2) > 0, true, "any for a u8")
+end
+
+function M.aConstantTakesTheOtherOperandsTypeInEditionTwo(): nil
+    local fits = {
+        "local a: u8 = 1\nlocal b: u8 = a + 255\nreturn b\n",
+        "local a: f32 = 0.5\nlocal b: f32 = a * 2\nreturn b\n",
+        "const MASK = 1 << 4\nlocal a: u8 = 1\nlocal b: u8 = a | MASK\nreturn b\n",
+        "local on = true\nlocal b: u8 = on and 1 or 2\nreturn b\n",
+        "local a: f64 = 3\nreturn a + 1\n",
+    }
+    for _, src in ipairs(fits) do
+        noErrors(src, 2, src)
+    end
+    for _, src in ipairs({
+        "local a: u8 = 1\nreturn a + 256\n",
+        "local a: u8 = 1\nreturn a == -1\n",
+        "const MASK = 1 << 9\nlocal a: u8 = 1\nreturn a | MASK\n",
+        "const MASK = 1 << 9\nlocal a: u8 = MASK\nreturn a\n",
+        "return u8(300)\n",
+    }) do
+        testAssert.eq(#withCode(src, 2, "NUPP2155"), 1, src)
+    end
+    testAssert.eq(#withCode("local a: i64 = 1\nreturn a + 0.5\n", 2, "NUPP2171"), 1, "a fraction beside an i64")
+end
+
+function M.slashOnIntegersIsRefusedInEditionTwo(): nil
+    local head = "local function ratio(a: i64, b: i64)\n    return "
+    local src = head .. "a / b\nend\nreturn ratio\n"
+    local found = withCode(src, 2, "NUPP2172")
+    testAssert.eq(#found, 1, "refused")
+    testAssert.eq(#found[1].fixes, 2, "both meanings are offered")
+    testAssert.eq(fixedBy(src, found[1].fixes[1]), head .. "f64(a) / f64(b)\nend\nreturn ratio\n", "as floats")
+    testAssert.eq(fixedBy(src, found[1].fixes[2]), head .. "a // b\nend\nreturn ratio\n", "as integers")
+    testAssert.eq(#withCode("return 7 / 2\n", 2, "NUPP2172"), 1, "constants too")
+    noErrors("local a: f64 = 1.5\nreturn a / 2, 1 / 3.0\n", 2, "floats divide")
+end
+
 function M.anEmptyTableWithNoTypeIsAnnotatedByItsFirstUse(): nil
     local cases = {
         {"local names = {}\nnames[#names] = \"ada\"\nreturn names\n", "names: {string}"},
@@ -329,6 +428,11 @@ local function run(src: any, edition: any): ...any
     remove(dir)
 
     return table.unpack(results, 1, results.n)
+end
+
+function M.aLocalOfATypesNameHidesTheConversionInEditionTwo(): nil
+    local src = "local function u8(x: i64): string\n    return `{x}!`\nend\nreturn u8(300)\n"
+    testAssert.eq(run(src, 2), "300!", "the local is called")
 end
 
 function M.editionTwoIndexesFromZero(): nil

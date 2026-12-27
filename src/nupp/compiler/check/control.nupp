@@ -21,6 +21,7 @@ local state = require("nupp.compiler.check.state")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local editions = require("nupp.compiler.check.editions")
+local editionwidths = require("nupp.compiler.check.editionwidths")
 local rangeloop = require("nupp.compiler.check.rangeloop")
 local S = require("nupp.compiler.check.syntaxreads")
 
@@ -1980,7 +1981,15 @@ export function install(c: state.Checker): state.StatHandlers
             -- Edition 2 has no `number`, and either value may count in a float.
             counter = T.any
         end
+        local narrow: T.Type? = nil
+        if c.edition == 2 then
+            narrow = editionwidths.counter(stepT and {st, et, stepT} or {st, et})
+            counter = narrow or counter
+        end
         c.bindVar(var.text, counter, false, var)
+        if narrow then
+            c.fixedWidth.mark(c.scope.vars[var.text], narrow)
+        end
 
         -- A range witness dominates this loop only when both bounds name the same
         -- const range and the loop uses the ordinary ascending unit step.
@@ -2412,7 +2421,7 @@ export function install(c: state.Checker): state.StatHandlers
             -- the iterator answered, which is as established as a parameter:
             -- the chunk offset of `species:over` is a `uint32` the arithmetic
             -- on it keeps.
-            if entry and fixedWidth.isValue(T.unwrapOwnership(vt)) then
+            if entry and fixedWidth.isTracked(T.unwrapOwnership(vt)) then
                 c.fixedWidth.mark(entry, T.unwrapOwnership(vt))
             end
             if entry and ownershipKind(vt) == "borrowed" then

@@ -29,6 +29,7 @@ local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
+local editionwidths = require("nupp.compiler.check.editionwidths")
 local S = require("nupp.compiler.check.syntaxreads")
 local imports = require("nupp.compiler.check.imports")
 local publish = require("nupp.compiler.check.publish")
@@ -1353,6 +1354,8 @@ export function install(c: state.Checker): state.StatHandlers
                         c.diag("NUPP2001", written or stat, ("cannot assign to %s: %s"):format(targetName, why))
                     end
                     c.checkMetatableLiteral(written, et, declared)
+                elseif c.edition == 2 and entry and et then
+                    editionwidths.reassigned(c, et, entry.decl or entry.t, written or stat, targetName)
                 end
                 if entryState and (entryState.activeBorrows or 0) > 0 then
                     c.diag(
@@ -1654,6 +1657,10 @@ export function install(c: state.Checker): state.StatHandlers
                 -- to memory nothing anchors, not the value that was written.
                 et = rawWritten == rawType(et) and target.pointerStoreType or T.optional(target.pointerStoreType)
             end
+            if c.edition == 2 and et then
+                local entry = key and c.lookupEntry(key) or nil
+                et = editionwidths.held(et, entry and (entry.decl or entry.t) or target.inferredType)
+            end
             if key and et and et ~= T.any then
                 local declared = c.lookupEntry(key) ~= nil
                 applyFacts({[key] = et})
@@ -1698,6 +1705,13 @@ export function install(c: state.Checker): state.StatHandlers
             return
         end
         if protocolrewrite.compound(c, stat) then
+            c.checkStat(stat)
+            return
+        end
+        if c.edition == 2
+            and editionwidths.compounds(S.kind(view, opTok):sub(1, -2), repeated.peek(c, assignTarget))
+        then
+            protocolrewrite.expanded(c, stat)
             c.checkStat(stat)
             return
         end
@@ -1786,6 +1800,7 @@ export function install(c: state.Checker): state.StatHandlers
             dynamic.compoundOperation = operation
             dynamic.fixedArithmetic = operation.fixedArithmetic
             dynamic.wideArithmetic = operation.wideArithmetic
+            dynamic.checkedArithmetic = operation.checkedArithmetic
             dynamic.effectUnknownOperation = operation.effectUnknownOperation
             c.fixedWidth.copy(stat, operation)
         end

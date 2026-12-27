@@ -2,9 +2,10 @@
 The syntax edition 2's rewrites make in place of what a module wrote.
 
 Edition 2's positions (`nupp.compiler.check.editionindex`) and strings
-(`nupp.compiler.check.editionutf8`) are rewritten into the tree edition 1 would
+(`nupp.compiler.check.editionutf8`), and its numbers
+(`nupp.compiler.check.editionwidths`), are rewritten into the tree edition 1 would
 have held before the rewritten part is typed, so every lowering reads one shape.
-Both make the same pieces: tokens placed where the written code stands, names,
+They make the same pieces: tokens placed where the written code stands, names,
 argument lists, and a call wrapped in a library function that adjusts what it
 answers.
 ]]
@@ -121,6 +122,25 @@ export function libraryMember(at: any, module: string, name: string): any
     local member = tokenAt(at, "name", name)
 
     return {loader, tokenAt(at, ".", "."), member, kind = "dotIndex", obj = loader, name = member}
+end
+
+--- Makes `node` the tree `made` is.
+export function become(view: syntaxview.View?, node: any, made: any): nil
+    syntaxview.detach(view, node)
+    -- The node is a record of the production it was, and changes kind.
+    for key in pairs(node) do
+        rawset(node, key, nil)
+    end
+    for key, value in pairs(made) do
+        rawset(node, key, value)
+    end
+end
+
+--- The call `require(module).name(args)`, placed at `at`.
+export function libraryCall(at: any, module: string, name: string, args: {any}): any
+    local callee, list = libraryMember(at, module, name), argsNode(at, args)
+
+    return {callee, list, kind = "call", obj = callee, args = list}
 end
 
 --- Make `node` the call `require(module).name(made)`, where `made` is the call

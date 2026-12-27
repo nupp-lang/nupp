@@ -45,7 +45,7 @@ return half
         )
         test.eq(half, 1.5)
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(
@@ -62,11 +62,13 @@ conformance.case(
     "a constant takes the type it meets",
     function(): nil
         test.eq(
-            conformance.run("local small: u8 = 255\nconst MASK = 1 << 40\nlocal wide = MASK\nreturn wide + small\n"),
+            conformance.run(
+                "local small: u8 = 255\nconst MASK = 1 << 40\nlocal wide = MASK\nreturn wide + i64(small)\n"
+            ),
             (1 << 40) + 255
         )
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(
@@ -75,7 +77,7 @@ conformance.case(
     function(): nil
         conformance.refuses("local fits: u8 = 255\nreturn fits\n", "local tooBig: u8 = 256\nreturn tooBig\n")
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(
@@ -87,7 +89,7 @@ conformance.case(
             "local a: i32 = 1\nlocal b: i64 = 2\nreturn a + b\n"
         )
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case("language-core#arithmetic-and-conversion", "integer overflow traps", function(): nil
@@ -705,7 +707,7 @@ conformance.case(
             "local a: i64 = 7\nlocal b: i64 = 2\nreturn a / b\n"
         )
     end,
-    TYPES
+    EDITION_TWO
 )
 
 return conformance.suite()
