@@ -13,9 +13,9 @@
 # else, so a finding in one is reported once.
 #
 # A few files are left out where they cannot be compiled: the NEON benchmark
-# kernels on a host that is not ARM64, base64.c, whose generated header only
-# exists in the older checkout its comment builds it in, and the two import-c
-# fixtures that are not complete C.
+# kernels on a host that is not ARM64, the glibc floor off Linux, base64.c,
+# whose generated header only exists in the older checkout its comment builds
+# it in, and the two import-c fixtures that are not complete C.
 set -eu
 
 cd "$(git rev-parse --show-toplevel)"
@@ -202,6 +202,14 @@ flags() {
         # The Windows sources compile with the target headers in scripts/core-bridge.
         native/corebridge/hostwin64.h | native/corebridge/winpipe.c | native/corebridge/winposix.* | tests/core/*win64*.c | tests/core/units/win64*.c)
             echo skip
+            ;;
+        # These hold glibc to an older version, so they need its headers.
+        native/corebridge/glibcfloor.c | scripts/c-libraries/glibcfloor.h)
+            if [ "$(uname -s)" = Linux ]; then
+                echo ""
+            else
+                echo skip
+            fi
             ;;
         # A stencil's header stands on its own, beside no emitted runtime.
         native/corec/nuppstencil.h | tests/core/typed/stencils/*)
