@@ -1,0 +1,416 @@
+--[[
+Puts recorded captures together (nupp.runtime.provider.snapshotrecorder).
+
+A recording's first capture holds every object of a checkpoint, and each later one
+the objects that changed, under numbers that last from one to the next
+(nupp.runtime.core.guestsnapshotrecord). A chain keeps the latest bytes of each. The
+checkpoint it makes is the one `saveThread` would have written in place of its last
+capture, byte for byte: the objects the root reaches, numbered in the order a walk
+meets them, equal strings once, and the strings that are keys saying so.
+
+Everything here is text and tables of the caller's, so a chain may be on any thread,
+and a keyframe is built without the game.
+]] @!internal
+module nupp.runtime.snapshotchain
+
+const MAGIC = "NUPPDLT1"
+const GRAPH_MAGIC = "NUPPSAV1"
+const GRAPH_LEGACY = 0
+const GRAPH_PLAIN = 3
+const DIGEST_BYTES = 32
+
+const FULL = 1
+const ROOT_OBJECT = 2
+
+const FORM_WRITTEN = 0
+const FORM_NEW = 1
+const FORM_PATCH = 2
+const FORM_FREED = 3
+
+const REF_BITS = 0
+const REF_OBJECT = 1
+
+-- Object kinds (nupp.compiler.project.plaincodec).
+const KIND_STR = 1
+const KIND_TABLE = 2
+const KIND_RECORD = 3
+const KIND_CLOSURE = 5
+const KIND_CELL = 6
+const KIND_RESOURCE = 10
+const KIND_INTEGER = 12
+const KIND_TYPED_STORAGE = 16
+const KIND_STORAGE_VIEW = 17
+const KIND_CHECKPOINT_THREAD = 18
+const KIND_CHECKPOINT_MAIN = 19
+const KIND_SET = 20
+const KIND_TYPED_OBJECT = 21
+
+-- The bytes of an object's identity: its address, and its reuse count or serial.
+export const IDENTITY_BYTES: integer = 16
+
+--- One capture of a recording.
+---
+--- @field graph a whole checkpoint, for a capture that could not be recorded, which
+---     says nothing of the captures around it
+--- @field digest the identity of the code the checkpoint's functions are in
+--- @field schemas its records' schemas, as the graph format writes each
+--- @field written what the walk wrote (nupp.runtime.core.guestsnapshotrecord)
+export type Capture = {
+    graph: string?,
+    digest: string?,
+    schemas: {string}?,
+    written: string?
+}
+
+local type Checksum = function(string): integer
+
+local function u32bytes(n: integer): string
+    return string.char(n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >> 24) & 0xFF)
+end
+
+local function u32at(text: string, at: integer): integer
+    local a, b, c, d = string.byte(text, at, at + 3)
+    if d == nil then
+        error("snapshot: a recorded capture is cut short", 0)
+    end
+
+    return (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
+end
+
+local function lengthy(text: string): string
+    return u32bytes(#text) .. text
+end
+
+--- The one text a capture is kept or sent as.
+export function pack(capture: Capture): string
+    local parts: {string} = {MAGIC}
+    local graph = capture.graph
+    if graph ~= nil then
+        parts[2] = "\1"
+        parts[3] = graph
+
+        return table.concat(parts)
+    end
+    local schemas = assert(capture.schemas)
+    parts[2] = "\0"
+    parts[3] = assert(capture.digest)
+    parts[4] = u32bytes(#schemas)
+    for _, schema in ipairs(schemas) do
+        parts[#parts + 1] = lengthy(schema)
+    end
+    parts[#parts + 1] = assert(capture.written)
+
+    return table.concat(parts)
+end
+
+--- @raises string when `bytes` is not a capture `pack` made
+export function unpack(bytes: string): Capture
+    local lead = #MAGIC + 1
+    if bytes:sub(1, #MAGIC) ~= MAGIC or #bytes < lead then
+        error("snapshot: not a recorded capture", 0)
+    end
+    if bytes:byte(lead) == 1 then
+        return {graph = bytes:sub(lead + 1)}
+    end
+    local at = lead + 1 + DIGEST_BYTES
+    local schemas: {string} = {}
+    local count = u32at(bytes, at)
+    at += 4
+    for index = 1, count do
+        local length = u32at(bytes, at)
+        schemas[index] = bytes:sub(at + 4, at + 3 + length)
+        at += 4 + length
+    end
+
+    return {digest = bytes:sub(lead + 1, lead + DIGEST_BYTES), schemas = schemas, written = bytes:sub(at)}
+end
+
+-- One checkpoint being written from a chain: its objects by the chain's numbers, in
+-- the order the root reaches them.
+local record Writer
+    bodies: {[integer]: string}
+    schemas: {string}
+
+    -- The chain's numbers in order, and each one's place in it from 0.
+    order: {integer}
+    places: {[integer]: integer}
+
+    -- The place of each string by its bytes, and which places are keys.
+    texts: {[string]: integer}
+    keys: {[integer]: boolean}
+
+    -- The checkpoint's number of each shape, from 0, and the chain's of each.
+    shapes: {[integer]: integer}
+    used: {integer}
+    parts: {string}
+    legacy: boolean
+    executable: boolean
+end
+
+-- The place of the chain's object `id`, met now if it was not before.
+local function placeOf(w: Writer, id: integer): integer
+    local place = w.places[id]
+    if place ~= nil then
+        return place
+    end
+    local body = w.bodies[id]
+    if body == nil then
+        error("snapshot: a recorded capture lacks an object another one names", 0)
+    end
+    local text = body:byte(1) == KIND_STR and body:sub(7) or nil
+    if text ~= nil then
+        local same = w.texts[text]
+        if same ~= nil then
+            w.places[id] = same
+
+            return same
+        end
+    end
+    place = #w.order
+    w.order[place + 1] = id
+    w.places[id] = place
+    if text ~= nil then
+        w.texts[text] = place
+    end
+
+    return place
+end
+
+-- Writes the reference at byte `at` of `body`; answers the byte past it, and the place
+-- of the object it names or -1.
+local function reference(w: Writer, body: string, at: integer): (integer, integer)
+    local parts = w.parts
+    if body:byte(at) == REF_BITS then
+        parts[#parts + 1] = body:sub(at, at + 8)
+
+        return at + 9, -1
+    end
+    assert(body:byte(at) == REF_OBJECT, "snapshot: a recorded capture holds no such reference")
+    local place = placeOf(w, u32at(body, at + 1))
+    parts[#parts + 1] = "\1" .. u32bytes(place)
+
+    return at + 5, place
+end
+
+-- The counted references at `at`, each second one from the first a key when `pairwise`.
+local function references(w: Writer, body: string, at: integer, pairwise: boolean): integer
+    local count = u32at(body, at)
+    w.parts[#w.parts + 1] = body:sub(at, at + 3)
+    at += 4
+    for index = 1, count do
+        local place: integer
+        at, place = reference(w, body, at)
+        if pairwise and index & 1 == 1 and place >= 0 then
+            w.keys[place] = true
+        end
+    end
+
+    return at
+end
+
+local function shapeOf(w: Writer, shape: integer): integer
+    local known = w.shapes[shape]
+    if known == nil then
+        known = #w.used
+        w.used[known + 1] = shape
+        w.shapes[shape] = known
+    end
+
+    return known as integer
+end
+
+-- Writes object `body`, whose references are the chain's.
+local function object(w: Writer, body: string): nil
+    local parts = w.parts
+    local kind = body:byte(1) as integer
+    if kind == KIND_STR or kind == KIND_INTEGER then
+        parts[#parts + 1] = body
+
+        return
+    end
+    if kind ~= KIND_TABLE then
+        w.legacy = true
+    end
+    if kind == KIND_TABLE or kind == KIND_SET then
+        parts[#parts + 1] = body:sub(1, 1)
+        local at = references(w, body, 2, false)
+        at = references(w, body, at, true)
+        if body:byte(at) == REF_OBJECT then
+            w.legacy = true
+        end
+        local _ = reference(w, body, at)
+    elseif kind == KIND_RECORD then
+        parts[#parts + 1] = body:sub(1, 1) .. u32bytes(shapeOf(w, u32at(body, 2)))
+        local at = references(w, body, 6, false)
+        at = references(w, body, at, false)
+        local _ = references(w, body, at, true)
+    elseif kind == KIND_CLOSURE then
+        w.executable = true
+        parts[#parts + 1] = body:sub(1, 5)
+        local _ = references(w, body, 6, false)
+    elseif kind == KIND_CELL or kind == KIND_CHECKPOINT_THREAD then
+        w.executable = true
+        parts[#parts + 1] = body:sub(1, 1)
+        local _ = reference(w, body, 2)
+    elseif kind == KIND_TYPED_OBJECT then
+        w.executable = true
+        parts[#parts + 1] = body:sub(1, 1)
+        parts[#parts + 1] = body:sub(references(w, body, 2, false))
+    elseif kind == KIND_STORAGE_VIEW then
+        parts[#parts + 1] = body:sub(1, 2)
+        local at = reference(w, body, 3)
+        parts[#parts + 1] = body:sub(at)
+    elseif kind == KIND_CHECKPOINT_MAIN or kind == KIND_RESOURCE or kind == KIND_TYPED_STORAGE then
+        w.executable = w.executable or kind == KIND_CHECKPOINT_MAIN
+        parts[#parts + 1] = body
+    else
+        error("snapshot: a recorded capture holds no such object", 0)
+    end
+end
+
+-- Takes the entries after `written`'s two leading words into `bodies`, and the
+-- identities of the new objects into `identities`.
+local function takeEntries(bodies: {[integer]: string}, identities: {[integer]: string}, written: string): nil
+    local at: integer = 17
+    while at <= #written do
+        local id, form = u32at(written, at), u32at(written, at + 4)
+        at += 8
+        if form == FORM_FREED then
+            bodies[id], identities[id] = nil, nil
+        else
+            local offset: integer = 0
+            if form == FORM_NEW then
+                identities[id] = written:sub(at, at + IDENTITY_BYTES - 1)
+                at += IDENTITY_BYTES
+            elseif form == FORM_PATCH then
+                offset = u32at(written, at)
+                at += 4
+            elseif form ~= FORM_WRITTEN then
+                error("snapshot: a recorded capture holds no such entry", 0)
+            end
+            local length = u32at(written, at)
+            at += 4
+            if at + length - 1 > #written then
+                error("snapshot: a recorded capture is cut short", 0)
+            end
+            local bytes = written:sub(at, at + length - 1)
+            at += length
+            if form == FORM_PATCH then
+                local body = bodies[id]
+                if body == nil or offset + length > #body then
+                    error("snapshot: a recorded capture changes bytes another one lacks", 0)
+                end
+                bytes = body:sub(1, offset) .. bytes .. body:sub(offset + length + 1)
+            end
+            bodies[id] = bytes
+        end
+    end
+end
+
+-- The checkpoint `w` holds, whose root reference is `root`.
+local function framed(w: Writer, root: string, digest: string, checksum: Checksum): string
+    local lead: {string} = {w.executable and "\1" .. digest or string.rep("\0", 1 + DIGEST_BYTES)}
+    lead[2] = u32bytes(#w.used)
+    for _, shape in ipairs(w.used) do
+        lead[#lead + 1] = assert(w.schemas[shape + 1], "snapshot: a recorded capture lacks a schema")
+    end
+    lead[#lead + 1] = u32bytes(1) .. root .. u32bytes(#w.order)
+    lead[#lead + 1] = table.concat(w.parts)
+    local payload = table.concat(lead)
+    local kind = w.legacy and GRAPH_LEGACY or GRAPH_PLAIN
+
+    return GRAPH_MAGIC .. string.char(
+        kind
+    ) .. u32bytes(#payload) .. u32bytes(0) .. u32bytes(checksum(payload)) .. payload
+end
+
+--- What a recording's captures come to, in the order they were taken.
+export record Chain
+    @private _graph: string?
+    @private _digest: string = ""
+    @private _schemas: {string} = {}
+    @private _root: string = ""
+    @private _bodies: {[integer]: string} = {}
+    @private _identities: {[integer]: string} = {}
+
+    --- Whether `capture` needs none before it, so that a chain may start with it.
+    function starts(capture: Capture): boolean
+        return capture.graph ~= nil or u32at(assert(capture.written), 1) & FULL ~= 0
+    end
+
+    --- Takes in the next capture.
+    --- @raises string when it is not whole, or goes on from captures this chain lacks
+    function add(self, capture: Capture): nil
+        local graph = capture.graph
+        if graph ~= nil then
+            self._graph = graph
+            self._bodies, self._identities = {}, {}
+
+            return
+        end
+        local written = assert(capture.written)
+        local flags = u32at(written, 1)
+        if flags & FULL ~= 0 then
+            self._bodies, self._identities = {}, {}
+        elseif self._graph ~= nil or self._root == "" then
+            error("snapshot: a capture of changes needs the full one it goes on from", 0)
+        end
+        self._graph = nil
+        self._digest, self._schemas = assert(capture.digest), assert(capture.schemas)
+        if flags & ROOT_OBJECT ~= 0 then
+            self._root = "\1" .. written:sub(9, 12)
+        else
+            self._root = "\0" .. written:sub(9, 16)
+        end
+        takeEntries(self._bodies, self._identities, written)
+    end
+
+    --- The checkpoint of the last capture, and the identities of its objects in their
+    --- order, `IDENTITY_BYTES` each; no identities for one that was not recorded.
+    function checkpoint(self, checksum: Checksum): (string, string)
+        local graph = self._graph
+        if graph ~= nil then
+            return graph, ""
+        end
+        assert(self._root ~= "", "snapshot: a chain needs a capture")
+        local w = Writer(
+            bodies = self._bodies,
+            schemas = self._schemas,
+            order = {},
+            places = {},
+            texts = {},
+            keys = {},
+            shapes = {},
+            used = {},
+            parts = {},
+            legacy = false,
+            executable = false
+        )
+        local _ = reference(w, self._root, 1)
+        local root = w.parts[1]
+        w.parts = {}
+        -- Where each string is among the parts, for the ones a later table has as a
+        -- key.
+        local strings: {[integer]: integer} = {}
+        local identities: {string} = {}
+        local place: integer = 1
+        while place <= #w.order do
+            local id = w.order[place]
+            local body = assert(self._bodies[id])
+            if body:byte(1) == KIND_STR then
+                strings[place - 1] = #w.parts + 1
+            end
+            object(w, body)
+            identities[place] = assert(self._identities[id])
+            place += 1
+        end
+        for key, _ in pairs(w.keys) do
+            local at = strings[key]
+            if at ~= nil then
+                w.parts[at] = "\1\1" .. w.parts[at]:sub(3)
+            end
+        end
+
+        return framed(w, root, self._digest, checksum), table.concat(identities)
+    end
+end

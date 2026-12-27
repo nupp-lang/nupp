@@ -23,6 +23,7 @@ const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
 const threads = require("nupp.runtime.core.threads")
 const datasnapshot = require("nupp.runtime.core.datasnapshot")
 const guestsnapshotencode = require("nupp.runtime.core.guestsnapshotencode")
+const guestsnapshotrecord = require("nupp.runtime.core.guestsnapshotrecord")
 const guestsnapshotwrites = require("nupp.runtime.core.guestsnapshotwrites")
 const context = require("nupp.runtime.core.context")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
@@ -536,6 +537,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
 
         return answer
     elseif id == snapshotlibrary.SNAPSHOT_ENCODE then
+        if a & values.PAYLOAD > guestsnapshotencode.RELEASE then
+            return guestsnapshotrecord.call(ctx, a, b, c)
+        end
+
         return guestsnapshotencode.call(ctx, a, b, c)
     elseif id == snapshotlibrary.SNAPSHOT_WRITES then
         return guestsnapshotwrites.call(ctx, a, b)

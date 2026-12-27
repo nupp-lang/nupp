@@ -98,10 +98,22 @@ export struct Encoder
     -- immediate bits otherwise.
     root: uint64
     rootObject: uint64
+    -- For a recording (guestsnapshotrecord), whose object numbers last from
+    -- one capture to the next: 1 while this is one, its heap, each object's
+    -- reuse count or serial by number, the numbers freed objects gave back,
+    -- the objects left to write, and 1 while the numbers are those of the
+    -- last capture.
+    recording: uint64
+    heap: uint64
+    serials: Run
+    spare: Run
+    queue: Run
+    known: uint64
 end
 
 export struct Scratch
     encoder: Encoder
+    recorder: Encoder
     identity: Identity
 end
 
@@ -305,6 +317,40 @@ export function fill(map: voidptr, slot: voidptr, key: uint64, value: uint64): n
     unmap(oldBase, slots * SLOT_BYTES)
 end
 
+-- Takes `key` out of the map, if it is there, and moves the keys whose probes
+-- passed it so that each is still found.
+export function remove(map: voidptr, key: uint64): nil
+    local hole = probe(map, key)
+    if native.load64(hole, 0) == 0ULL then
+        return
+    end
+    local mask = native.load64(map, native.fieldOffset<WordMap>("mask"))
+    local base = native.load64(map, native.fieldOffset<WordMap>("base"))
+    local gap = (native.address(hole) - base) // SLOT_BYTES
+    local index = (gap + 1ULL) & mask
+    while true do
+        local slot = slotAddress(map, index)
+        local found = native.load64(slot, 0)
+        if found == 0ULL then
+            break
+        end
+        -- It may fill the gap when its probe starts at or before it.
+        if (index - home(found, mask)) & mask >= (index - gap) & mask then
+            local target = slotAddress(map, gap)
+            native.store64(target, 0, found)
+            native.store64(target, native.index(WORD_BYTES), native.load64(slot, native.index(WORD_BYTES)))
+            gap = index
+        end
+        index = (index + 1ULL) & mask
+    end
+    native.store64(slotAddress(map, gap), 0, 0ULL)
+    native.store64(
+        map,
+        native.fieldOffset<WordMap>("count"),
+        native.load64(map, native.fieldOffset<WordMap>("count")) - 1ULL
+    )
+end
+
 -- Empties the map, keeping its room.
 export function clear(map: voidptr): nil
     local base = native.load64(map, native.fieldOffset<WordMap>("base"))
@@ -331,20 +377,27 @@ export function copy(target: uint64, source: uint64, count: uint64): nil
     end
 end
 
+local function releaseEncoder(e: voidptr): nil
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("objects")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("marks")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("slots")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("shapeWords")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("body")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("serials")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("spare")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("queue")))
+    releaseMap(native.offset(e, native.fieldOffset<Encoder>("ids")))
+    releaseMap(native.offset(e, native.fieldOffset<Encoder>("texts")))
+end
+
 -- Unmaps the Scratch whose address `slot` holds and everything it holds.
 export function release(slot: voidptr): nil
     local address = native.load64(slot, 0)
     if address == 0ULL then
         return
     end
-    local e = native.offset(native.pointer(address), native.fieldOffset<Scratch>("encoder"))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("objects")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("marks")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("slots")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("shapeWords")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("body")))
-    releaseMap(native.offset(e, native.fieldOffset<Encoder>("ids")))
-    releaseMap(native.offset(e, native.fieldOffset<Encoder>("texts")))
+    releaseEncoder(native.offset(native.pointer(address), native.fieldOffset<Scratch>("encoder")))
+    releaseEncoder(native.offset(native.pointer(address), native.fieldOffset<Scratch>("recorder")))
     unmap(address, native.sizeOf<Scratch>() + IDENTITY_HEX)
     native.store64(slot, 0, 0ULL)
 end
