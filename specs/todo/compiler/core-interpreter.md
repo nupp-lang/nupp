@@ -571,9 +571,12 @@ instead, until the core-form route is deleted in phase 5.
 
 ### Specialized opcodes
 
-A `CALLI` or `ANYCAST` site that keeps seeing one receiver type is rewritten in
-place to the specialized opcode the generator built for it, with its guard
-inside, and a miss rewrites it back, as
+What a `CALLI` or `ANYCAST` site sees is recorded beside the bytecode, in the
+records [tier 2 profiles](optimizing-tier.md) keep, never by rewriting the
+instruction: the runtime reads the instruction a waiting frame stopped at, and
+stitched code was made from it. A site that keeps seeing one receiver type runs
+the specialized form with its guard inside, and a miss goes back to the generic
+one, as
 [specialized opcodes](../../design/planning/rewrite-core/handlers-and-staging.md#specialized-opcodes)
 says.
 
@@ -642,7 +645,6 @@ graph TD
   end
   subgraph phase_interp_conformance["interp-conformance Pass the conformance suite on the new interpreter"]
     interp_conformance_run["interp-conformance-run Run every case on the new core (R6)"]
-    interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
     interp_random_programs["interp-random-programs Check the interpreter on generated programs (R6)"]
     interp_hostile_images["interp-hostile-images Check the verifier on altered images (R5)"]
   end
@@ -653,6 +655,10 @@ graph TD
   end
   subgraph phase_interp_deletions["interp-deletions Delete the all-known evaluator"]
     interp_delete_interpret["interp-delete-interpret Delete pe/interpret.nupp and the comptime evaluator (R9)"]
+  end
+  subgraph phase_interp_references["interp-references Hold typed objects behind any and interfaces"]
+    interp_typed_references["interp-typed-references Give an any and an interface value typed objects"]
+    interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
   end
   spec_incremental_core[["spec incremental-core"]]
   interp_generator --> interp_binding_times
@@ -677,13 +683,14 @@ graph TD
   interp_typed_calls --> interp_conformance_run
   interp_dispatch --> interp_conformance_run
   interp_new_instruction --> interp_conformance_run
-  interp_conformance_run --> interp_specialized
-  interp_specialized --> interp_random_programs
+  interp_conformance_run --> interp_random_programs
   interp_random_programs --> interp_hostile_images
   interp_hostile_images --> interp_comptime_entry
   interp_comptime_entry --> interp_frozen_encoding
   interp_frozen_encoding --> interp_queries
   interp_queries --> interp_delete_interpret
+  interp_delete_interpret --> interp_typed_references
+  interp_typed_references --> interp_specialized
   spec_incremental_core --> interp_queries
 ```
 <!-- /task-graph -->
@@ -729,8 +736,6 @@ graph TD
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
-  - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
-    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized opcode, and a miss rewrites them back, each in an in-process test.
   - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
@@ -753,3 +758,11 @@ graph TD
   - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
     - `pe/interpret.nupp`, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
     - The `Differential` job is gone with `pecappeddifferentialtest`, and `.github/review.md` names `interp-random-programs`'s leg in its place.
+- [ ] `interp-references` Hold typed objects behind `any` and interfaces (**PHASE**)
+  - [ ] `interp-typed-references` Give an `any` and an interface value typed objects
+    - An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.
+    - An interface method called on a typed object is found through the type's method table, by the number `CALLI` names, and a table still answers through its metatable.
+    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The two pending `ANYCAST` conformance cases pass.
+  - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
+    - This waits for `interp-typed-references`: until then an interface's value is a table, whose method lookup is already cached, and there is no `ANYCAST.REF`.
+    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized form, chosen from the profile records tier 2 reads and never by changing the bytecode, and a miss runs the generic one, each in an in-process test.

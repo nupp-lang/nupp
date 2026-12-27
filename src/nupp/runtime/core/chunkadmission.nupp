@@ -115,6 +115,34 @@ local function closure(d: voidptr, owner: uint64, at: uint64, nv: uint64, captur
     return true
 end
 
+-- How many result slots a call that wants `wanted` takes: none is one pack.
+local function resultSlots(wanted: uint64): uint64
+    if wanted == 0ULL then
+        return 1ULL
+    end
+
+    return wanted
+end
+
+-- Whether a call's `nargs` arguments and `wanted` results fit after its callee, in
+-- slot `base` of a frame of `nv`.
+local function windowed(base: uint64, nargs: uint64, wanted: uint64, nv: uint64): boolean
+    return nargs <= opcodes.CALL_ARGUMENTS
+        and resultSlots(wanted) <= opcodes.CALL_RESULTS
+        and base + 1ULL < nv
+        and nargs <= nv - base - 1ULL
+        and resultSlots(wanted) <= nv - base - 1ULL
+end
+
+-- Whether call-site row `site` describes the window of the call at the `pc`th
+-- instruction.
+local function sited(site: voidptr, pc: uint64, base: uint64, nargs: uint64, wanted: uint64): boolean
+    return native.load64(site, native.fieldOffset<catalog.Callsite>("pc")) == pc
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentBase")) == base
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentCount")) == nargs
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) == resultSlots(wanted)
+end
+
 -- A CallK, CallV or PCall at `at`, the `pc`th instruction: its window is
 -- the frame's and its call-site row, `site`, is the call it makes. The
 -- window is derived from the instruction's own bytes, the ones its handler
@@ -124,17 +152,9 @@ end
 local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, site: voidptr): boolean
     local base = byteAt(d, at, BYTE_B)
     local nargs = byteAt(d, at, BYTE_C)
-    local wanted = byteAt(d, at, BYTE_D)
     local hint = native.load64(d, native.index(at + FUNCTION_FIELD))
-    if wanted == 0ULL then
-        wanted = 1ULL
-    end
     if byteAt(d, at, BYTE_A) ~= base
-        or nargs > opcodes.CALL_ARGUMENTS
-        or wanted > opcodes.CALL_RESULTS
-        or base + 1ULL >= nv
-        or nargs > nv - base - 1ULL
-        or wanted > nv - base - 1ULL
+        or not windowed(base, nargs, byteAt(d, at, BYTE_D), nv)
         or hint ~= ABSENT and hint >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     then
         return false
@@ -155,12 +175,23 @@ local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, 
         spread = 1ULL
     end
 
-    return native.load64(site, native.fieldOffset<catalog.Callsite>("pc")) == pc
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == hint
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentBase")) == base
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentCount")) == nargs
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) == wanted
+    return native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == hint
         and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == spread
+        and sited(site, pc, base, nargs, byteAt(d, at, BYTE_D))
+end
+
+-- A CALLF or CALLI at `at`, the `pc`th instruction, held to what `call` holds a
+-- CallK that knows no callee to. A CALLI's method number bounds nothing: no
+-- handler reads it.
+local function valueCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, site: voidptr): boolean
+    local base = byteAt(d, at, BYTE_A)
+    local nargs = byteAt(d, at, BYTE_B)
+    local wanted = byteAt(d, at, BYTE_C)
+
+    return windowed(base, nargs, wanted, nv)
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == ABSENT
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == 0ULL
+        and sited(site, pc, base, nargs, wanted)
 end
 
 -- A data stack array's length or position, 1 to DATA_ARRAY_LIMIT, and a
@@ -578,6 +609,12 @@ local function scan(
             elseif op == opcodes.CALL_K or op == opcodes.CALL_V or op == opcodes.P_CALL then
                 local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
                 if site >= last or not call(d, op, at, pc, nv, row) then
+                    return 0ULL
+                end
+                site = site + 1ULL
+            elseif op == opcodes.TYPED_CALLF or op == opcodes.TYPED_CALLI then
+                local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
+                if site >= last or not valueCall(d, at, pc, nv, row) then
                     return 0ULL
                 end
                 site = site + 1ULL
