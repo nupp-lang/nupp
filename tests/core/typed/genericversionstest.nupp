@@ -240,6 +240,34 @@ function M.aGenericHasALimitedNumberOfVersions(): nil
     test.eq(count, genericversions.PER_GENERIC, "calls past the limit run the ordinary body")
 end
 
+-- Ten versions of a thousand additions each hold more operations than a module may.
+function M.aModulesVersionsHaveALimitedSizeTogether(): nil
+    local lines: {string} = {}
+    local calls: {string} = {}
+    for index = 1, 5 do
+        local name = "sum" .. tostring(index)
+        lines[#lines + 1] = "local function " .. name .. "<T is number>(value: T, by: T): T"
+        lines[#lines + 1] = "    local held = value"
+        for _ = 1, 1000 do
+            lines[#lines + 1] = "    held = held + by"
+        end
+        lines[#lines + 1] = "    return held\nend"
+        calls[#calls + 1] = ("    print(%s(step, 1), %s(0.5, 0.25))"):format(name, name)
+    end
+    lines[#lines + 1] = "for step = 1, 2 do"
+    lines[#lines + 1] = table.concat(calls, "\n")
+    lines[#lines + 1] = "end"
+    local code = derived({"app"}, {app = table.concat(lines, "\n") .. "\n"})
+    local found, count = versionsOf(code)
+    test(count > 0, "versions are made up to the limit")
+    test(count < 10, "and calls past it run the ordinary body")
+    local typed = 0
+    for _, version in pairs(found) do
+        typed = typed + callsOf(code, version)
+    end
+    test.eq(typed, count, "each version that was made is called, and no other")
+end
+
 function M.methodsOfGenericRecordsHaveVersions(): nil
     local code = derived({"boxes", "app"}, {
         boxes = "export record Sum<T is number>\n    value: T\n"
