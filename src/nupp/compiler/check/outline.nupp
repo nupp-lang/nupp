@@ -233,7 +233,7 @@ export function of(
     -- A statement's text starts where the last one stopped, so the comments that
     -- document it are its own. Those above a function that only remark on it are not
     -- what its check reads.
-    local from: integer = 0
+    local from: integer = 1
     for index, stat in ipairs(stats) do
         local first, last = cst.firstToken(stat), cst.lastToken(stat)
         if first == nil or last == nil then
@@ -245,7 +245,7 @@ export function of(
         local item: Item = {
             index = index as integer,
             shown = "",
-            text = documented(text:sub(from + 1, first.offset)) .. text:sub(first.offset + 1, to),
+            text = documented(text:sub(from, first.offset - 1)) .. text:sub(first.offset, to - 1),
             declares = {},
             shownNames = {},
             spelled = {},
@@ -328,7 +328,7 @@ export function of(
                         digest = nil,
                     }
                     item.unit = unit
-                    item.shown = documented(text:sub(from + 1, first.offset)) .. text:sub(first.offset + 1, bodyFrom)
+                    item.shown = documented(text:sub(from, first.offset - 1)) .. text:sub(first.offset, bodyFrom - 1)
                     outline.units[#outline.units + 1] = unit
                     outline.byBody[body] = unit
                 end
