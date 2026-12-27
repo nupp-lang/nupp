@@ -669,6 +669,33 @@ return grow(1)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
 
+-- The error names the way to wrap, which both forms do alike.
+function M.unsignedArithmeticWraps(): nil
+    same(
+        [[
+local function digest(text: string): string
+    local bits: uint64 = 0xcbf29ce484222325ULL
+    for at = 1, #text do
+        bits = (bits ~ (text:byte(at) as uint64)) * 0x100000001b3ULL
+    end
+    return string.format("%016x", bits as integer)
+end
+
+local function product(a: integer, b: integer): integer
+    return ((a as uint64) * (b as uint64)) as integer
+end
+
+local function sum(a: integer, b: integer): integer
+    return ((a as uint64) + (b as uint64)) as integer
+end
+
+return digest("hello") .. " " .. product(-3750763034362895579, 1099511628211) .. " " .. product(-3, 5) .. " "
+    .. sum(math.maxinteger, 1)
+]],
+        "a430d84680aabd0b -5808590958014384161 -15 -9223372036854775808"
+    )
+end
+
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.
