@@ -55,6 +55,7 @@ export const SHAPES: {[string]: {string}} = {
     -- A constant.
     ["I"] = {"r0", "r1", "r2", "r3"},
     ["F"] = {"r0", "r1"},
+    ["V"] = {"r0", "r1", "r2", "r3"},
 
     -- One operand into a result.
     ["I i"] = {"r0,s", "r0,r0", "r1,s", "r1,r1", "s,r0"},
@@ -72,6 +73,9 @@ export const SHAPES: {[string]: {string}} = {
     ["V i i"] = BINARY,
     ["F f f"] = FLOAT_BINARY,
     ["V f f"] = {"r0,s,s", "r0,r0,s", "r0,s,r0", "r0,r0,r1"},
+
+    -- One operand and no result: a jump on a value's truth.
+    ["v"] = {"r0", "r1", "r2", "r3"},
 
     -- Two operands and no result: a compare and branch, a field store.
     ["i i"] = {"r0,s", "s,r0", "r0,r1", "r1,r0", "s,k", "r0,k"},

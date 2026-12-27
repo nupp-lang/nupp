@@ -1,7 +1,7 @@
 -- The first compiled tier in a running program (nupp.core.stitch.service): a
--- typed function is stitched when it is first entered, one that was running
--- already goes on in stitched code from its loop's header, and both answer
--- what the interpreter does.
+-- typed function is stitched once it was called often enough, one that loops
+-- goes on in stitched code from its loop's header, and both answer what the
+-- interpreter does. Most tests ask for it on the first call.
 local loader: any = require
 local test = require("assert")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
@@ -66,10 +66,11 @@ local function run(source: string): any
 end
 
 -- What `source` answers, and how many functions were stitched for it, with the
--- stitcher installed. Nil when this runtime runs no stitched code.
-local function stitching(source: string, leaves: any?): (any, integer?)
+-- stitcher installed to stitch each on its call number `after`, by default the
+-- first. Nil when this runtime runs no stitched code.
+local function stitching(source: string, leaves: any?, after: integer?): (any, integer?)
     allow("1")
-    if not service.start(leaves) then
+    if not service.start(leaves, after or 1) then
         allow("0")
         return nil, nil
     end
@@ -110,6 +111,50 @@ end
 
 return twice(21)
 ]], 42, 2)
+end
+
+-- Four functions called one to four times each, from a body that runs once.
+function M.aFunctionIsStitchedOnTheCallAskedFor(): nil
+    local source = [[
+local function one(n: integer): integer return n + 1 end
+local function two(n: integer): integer return n + 2 end
+local function three(n: integer): integer return n + 3 end
+local function four(n: integer): integer return n + 4 end
+
+local n = one(0)
+n = two(two(n))
+n = three(three(three(n)))
+return four(four(four(four(n))))
+]]
+    for after, expected in ipairs({5, 3, 2, 1}) do
+        local value, made = stitching(source, nil, after)
+        if made == nil then
+            test.suite.skip("this runtime runs no stitched code")
+            return
+        end
+        test.eq(value, 30)
+        test.eq(made, expected, ("stitched on call %d"):format(after))
+    end
+end
+
+function M.stitchedFunctionsShareTheirPages(): nil
+    local lines: {string} = {"local total: integer = 0"}
+    for at = 1, 40 do
+        lines[#lines + 1] = ("local function f%d(n: integer): integer return n + %d end"):format(at, at)
+        lines[#lines + 1] = ("total = f%d(total)"):format(at)
+    end
+    lines[#lines + 1] = "return total"
+    local before = service.report()
+    local bytes, regions = before.bytes as integer, before.regions as integer
+    local value, made = stitching(table.concat(lines, "\n"))
+    if made == nil then
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    test.eq(value, 820)
+    test.eq(made, 41)
+    assert(service.report().bytes > bytes, "code was added")
+    assert(service.report().regions <= regions + 1, "in pages mapped once")
 end
 
 function M.callsAndReturnsGoOnInStitchedCode(): nil
@@ -176,6 +221,25 @@ return table.concat(
         "4e1 true 6.0 false stopped typed 40 2 33",
         5
     )
+end
+
+-- What the stitcher raises is a function's reason to be interpreted, and the
+-- next one is stitched.
+function M.aFailureLeavesTheStitcherOn(): nil
+    local source = "local function one(): integer return 1 end\nreturn one() + one()"
+    local before = #service.report().refused
+    local value, made = stitching(source, function(_: integer, _: integer): boolean
+        error("no stencil today", 0)
+    end)
+    if made == nil then
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    test.eq(value, 2, "interpreted")
+    test.eq(made, 0)
+    assert(#service.report().refused > before, "each has its reason")
+    test.contains(service.report().refused[before + 1], "no stencil today")
+    same(source, 2, 2)
 end
 
 function M.recursionOverflowsAsTheInterpretersDoes(): nil
@@ -419,7 +483,7 @@ end
 
 function M.aBreakpointStopsBeforeEachInstructionInOrder(): nil
     allow("1")
-    if not service.start() then
+    if not service.start(nil, 1) then
         allow("0")
         test.suite.skip("this runtime runs no stitched code")
         return
