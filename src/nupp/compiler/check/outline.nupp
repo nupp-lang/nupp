@@ -341,8 +341,11 @@ export function of(
                     local before = tokens[at - 1]
                     local member = before and (before.kind == "." or before.kind == ":")
                     if token.text == "require" then
-                        local name = after and after.kind == "(" and tokens[at + 2] or after
-                        if name and name.kind == "string" then
+                        local called = after ~= nil and after.kind == "("
+                        local name = called and tokens[at + 2] or after
+                        -- A string with more after it is only part of a name.
+                        local stop = called and tokens[at + 3] or nil
+                        if name and name.kind == "string" and (not called or stop and stop.kind == ")") then
                             item.modules[#item.modules + 1] = name.text:sub(2, -2)
                         end
                     end
