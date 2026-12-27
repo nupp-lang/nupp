@@ -138,7 +138,7 @@ end
 
 function M.aGenericExportedAgainKeepsItsVersion(): nil
     local code = derived({"sums", "facade", "app"}, {
-        sums = "module sums\nexport function double<T is number>(value: T): T\n    return value + value\nend\n",
+        sums = "module sums\nexport function double<T is number>(value: T): number\n    return value + value\nend\n",
         facade = "module facade\nconst sums = require(\"sums\")\nexport const twice = sums.double\n",
         app = "module app\nconst facade = require(\"facade\")\nconst sums = require(\"sums\")\n"
         .. "for index = 1, 2 do\n    print(facade.twice(index), sums.double(index))\nend\n",
@@ -167,7 +167,7 @@ function M.callsThatGainNothingRunTheOrdinaryBody(): nil
     test.eq(cold, 0, "a call that can only fail")
     local _, once = versionsOf(
         derived({"app"}, {
-            app = "module app\nlocal function double<T is number>(value: T): T\n    return value + value\nend\n"
+            app = "module app\nlocal function double<T is number>(value: T): number\n    return value + value\nend\n"
             .. "print(double(2))\n"
         })
     )
@@ -265,11 +265,12 @@ function M.aVersionSuspendsAndGoesOn(): nil
     same(
         [[
 local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
     for _ = 1, times do
-        value = value + by
-        coroutine.yield(tostring(value))
+        reached = reached + by
+        coroutine.yield(tostring(reached))
     end
-    return value
+    return reached
 end
 local steps = coroutine.wrap(function(): string
     return "end " .. tostring(climb(1, 2, 2)) .. " " .. tostring(climb(0.5, 1.0, 1))
@@ -289,11 +290,12 @@ end
 const SAVED = [[
 const snapshots = require("nupp.vm.snapshot")
 local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
     for _ = 1, times do
-        value = value + by
-        coroutine.yield(tostring(value))
+        reached = reached + by
+        coroutine.yield(tostring(reached))
     end
-    return value
+    return reached
 end
 local steps = coroutine.create(function(): string
     return "end " .. tostring(climb(1, 2, 2)) .. " " .. tostring(climb(0.5, 1.0, 1))
@@ -336,10 +338,10 @@ function M.aVersionThatDoesNotMatchItsGenericIsRefused(): nil
     end
     local chunk, name, functions = typedChunk(
         [[
-local function total<T is number>(first: T, second: T): T
+local function total<T is number>(first: T, second: T): number
     return first + second
 end
-local function twice<T is number>(value: T): T
+local function twice<T is number>(value: T): number
     return value + value
 end
 local whole, part = 0, 0.0
@@ -405,17 +407,18 @@ function M.anErrorInAVersionNamesItsLine(): nil
     same(
         [[
 local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
     for _ = 1, times do
-        value = value + by
+        reached = reached + by
     end
-    return value
+    return reached
 end
 local ok, problem = pcall(function(): integer
     return climb(9223372036854775800, 5, 4)
 end)
-return tostring(ok) .. " " .. (tostring(problem):match(":3: .*") or tostring(problem))
+return tostring(ok) .. " " .. (tostring(problem):match(":4: .*") or tostring(problem))
 ]],
-        "false :3: integer overflow"
+        "false :4: integer overflow"
     )
 end
 
