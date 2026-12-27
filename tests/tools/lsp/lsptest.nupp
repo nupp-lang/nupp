@@ -3914,6 +3914,40 @@ function M.documentSymbolsOutlineWhatTheFileDeclares(): nil
     assert(byName["shapes.Point"].range["end"].line == 9, "a declaration's range covers its whole body")
 end
 
+-- `export` and an annotation stand around the declaration they are written on.
+function M.documentSymbolsListExportedDeclarations(): nil
+    local source = table.concat(
+        {
+            "export record Door",
+            "    name: string",
+            "    function close(self)",
+            "    end",
+            "end",
+            "export function open(): nil",
+            "end",
+            "@inline",
+            "export function twice(n: integer): integer",
+            "    return n * 2",
+            "end",
+            "local record Hidden",
+            "    size: integer",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    local parsed = loader("nupp.compiler.syntax.parser").parse(source, "door.nupp")
+    test.eq(#parsed.errors, 0)
+    local names: {string} = {}
+    for _, symbol in ipairs(loader("nupp.tools.lsp.symbols").documentSymbols(parsed, source)) do
+        names[#names + 1] = symbol.name
+        for _, child in ipairs(symbol.children) do
+            names[#names + 1] = symbol.name .. "." .. child.name
+        end
+    end
+    test.deepeq(names, {"Door", "Door.name", "Door.close", "open", "twice", "Hidden", "Hidden.size"})
+end
+
 -- A workspace search finds declarations wherever they are, including files
 -- nobody opened. Functions are what it is most often for, and a module's
 -- functions are rarely exported declarations: a `local function` returned in a
