@@ -1483,6 +1483,9 @@ export function install(c: state.Checker): state.StatHandlers
                             partialReinit = true
                         elseif not (container.movedFields and container.movedFields[field]) then
                             c.diag("NUPP2602", target, ("assignment overwrites live affine field %q"):format(field))
+                            -- That is the whole error where the field could be refilled
+                            -- once it is empty.
+                            partialReinit = lent ~= nil and lent.fields[field] == true
                         elseif container.conditionalMovedFields and container.conditionalMovedFields[field] then
                             c.diag(
                                 "NUPP2602",
