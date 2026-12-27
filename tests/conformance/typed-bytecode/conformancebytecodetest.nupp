@@ -52,7 +52,7 @@ local function mixed(n: int64, boxed: any): int64
     end
     return total
 end
-return mixed
+return mixed as function(n: unknown, boxed: unknown): unknown
 ]],
         true
     )
