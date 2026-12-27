@@ -559,11 +559,12 @@ return region.root.name
 conformance.case("language-core#dynamic-values", "an any narrows before it is used", function(): nil
     local source = [[
 local boxed: any = "text"
+local size = 0
 if type(boxed) == "string" then
     local text = boxed as string
-    return #text
+    size = #text
 end
-return 0
+return size
 ]]
     test.eq(conformance.run(source), 4)
 end)

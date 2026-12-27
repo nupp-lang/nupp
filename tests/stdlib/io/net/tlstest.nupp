@@ -77,41 +77,39 @@ end
 -- The platform roots are process-wide. A child whose environment names this
 -- fixture can prove both sides of the nil-versus-empty contract without the
 -- rest of this suite having initialized the real machine roots first.
-if os.getenv("NUPP_TLS_SYSTEM_ROOTS_CHILD") == "1" then
-    function M.omittedAuthorityUsesTheConfiguredSystemRoots(): nil
-        local listener, clientSock, serverSock = sockets()
-        local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
-        local client = assert(tls.tlsclient(clientSock, {hostname = "localhost"}))
-        local clientDone, clientWhy, serverDone, serverWhy = shake(client, server)
-        assert(clientDone, "the client trusts SSL_CERT_FILE: " .. tostring(clientWhy))
-        assert(serverDone, "the server completes: " .. tostring(serverWhy))
-        assert(client:isverified(), "the system-root handshake is verified")
-        client:close()
-        server:close()
-        serverSock:close()
-        clientSock:close()
-        listener:close()
+local child = {}
 
-        listener, clientSock, serverSock = sockets()
-        server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
-        client, clientWhy = tls.tlsclient(clientSock, {hostname = "localhost", authority = ""})
-        if client ~= nil then
-            clientDone, clientWhy = shake(client, server)
-        else
-            clientDone = false
-        end
-        testAssert.eq(clientDone, false, "an explicit empty authority does not use system roots")
-        assert(clientWhy ~= nil, "the explicit empty trust set is refused")
-        if client ~= nil then
-            client:close()
-        end
-        server:close()
-        serverSock:close()
-        clientSock:close()
-        listener:close()
+function child.omittedAuthorityUsesTheConfiguredSystemRoots(): nil
+    local listener, clientSock, serverSock = sockets()
+    local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
+    local client = assert(tls.tlsclient(clientSock, {hostname = "localhost"}))
+    local clientDone, clientWhy, serverDone, serverWhy = shake(client, server)
+    assert(clientDone, "the client trusts SSL_CERT_FILE: " .. tostring(clientWhy))
+    assert(serverDone, "the server completes: " .. tostring(serverWhy))
+    assert(client:isverified(), "the system-root handshake is verified")
+    client:close()
+    server:close()
+    serverSock:close()
+    clientSock:close()
+    listener:close()
+
+    listener, clientSock, serverSock = sockets()
+    server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
+    client, clientWhy = tls.tlsclient(clientSock, {hostname = "localhost", authority = ""})
+    if client ~= nil then
+        clientDone, clientWhy = shake(client, server)
+    else
+        clientDone = false
     end
-
-    return M
+    testAssert.eq(clientDone, false, "an explicit empty authority does not use system roots")
+    assert(clientWhy ~= nil, "the explicit empty trust set is refused")
+    if client ~= nil then
+        client:close()
+    end
+    server:close()
+    serverSock:close()
+    clientSock:close()
+    listener:close()
 end
 
 -- A peer that stops reading fills every buffer between the two ends. Closing
@@ -700,4 +698,4 @@ function M.sessionsExchangeCheckedSpans(): nil
     result:close()
 end
 
-return M
+return os.getenv("NUPP_TLS_SYSTEM_ROOTS_CHILD") == "1" and child or M
