@@ -18,6 +18,7 @@ local frametables = require("nupp.compiler.vm.frametables")
 local callstaging = require("nupp.compiler.vm.callstaging")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
 local sections = require("nupp.compiler.vm.typedsections")
+local foreignpacks = require("nupp.compiler.vm.foreignpacks")
 local slotassignment = require("nupp.compiler.vm.slotassignment")
 local typedvalues = require("nupp.compiler.vm.typedvalues")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
@@ -140,6 +141,19 @@ end
 const DESTINATIONS: {[string]: integer} = {gc = 0, frame = 1, region = 2, result = 3}
 -- The bit of `CALLT`'s signed operand the destination starts at.
 const DESTINATION_SHIFT = 8
+
+-- The id of the module's owner that function `id` of `catalog` is nested in, or its own
+-- where the catalog of one module's piece only names it.
+local function moduleOf(catalog: any, id: integer): integer
+    local record = catalog.catalog[id + 1]
+    while record.parent ~= nil do
+        id = record.parent as integer
+        record = catalog.catalog[id + 1]
+    end
+
+    return id
+end
+
 -- What the stores into an object name, by the class its function holds it in. Any
 -- other is where some caller put it.
 const STORED: {[string]: string} = {frame = ".FRAME", region = ".REGION", gc = ".GC"}
@@ -369,6 +383,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
     local scratch = objectBase + (array and array.size or 0)
     local callBase = scratch + 1
+    -- A C call takes its arguments from the call window where they fit there.
+    local foreign: {[integer]: foreignpacks.Calls} = typedValues and foreignpacks.plan(g, reads, typedPlan.tabled) or {}
+    if callBase + foreignpacks.widest(foreign) >= 250 then
+        foreign = {}
+    end
+    maximumArguments = math.max(maximumArguments, foreignpacks.widest(foreign)) as integer
+    argumentSlots = math.max(maximumArguments, 1) as integer
     local highest = callBase + argumentSlots
     need(
         highest < 250,
@@ -948,6 +969,31 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
 
     local folded = typedValues and typedvalues.folded(g, immediateOperands, array, stacked) or typedvalues.none()
 
+    -- Emits operation `at` of a block whose C calls are `held` when it is part of one,
+    -- and whether it is.
+    local function foreignOperation(
+        held: foreignpacks.Calls,
+        at: integer,
+        args: {integer},
+        dst: integer?,
+        position: integer
+    ): boolean
+        local argument = held.arguments[at]
+        local descriptor = held.descriptors[at]
+        if argument ~= nil then
+            moveInto(callBase + argument, args[3], position)
+        elseif descriptor ~= nil then
+            local count = held.counts[at] as integer
+            emit({"CALLC", callBase, count, 1, sections.csig(pool, descriptor, count)}, position)
+            if dst ~= nil and dst ~= 0 then
+                emit({"Move", physical(dst), callBase + 1}, position)
+                unboxMade(dst as integer, position)
+            end
+        end
+
+        return argument ~= nil or descriptor ~= nil or held.dropped[at] == true
+    end
+
     -- Emits the graph's blocks as `typedPlan` has them. `returning` when it is the
     -- body typed calls enter with objects.
     local function emitBody(returning: boolean): nil
@@ -960,6 +1006,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local tables = typedPlan.tables[block.id]
             local objects = array and array.block == block.id and array or nil
             local data = stacked and stacked.block == block.id and stacked or nil
+            local native = foreign[block.id]
             -- The test its branch runs as one jump, whose operations it replaces.
             local fused = typedValues and typedbranches.fused(block, typedClass, reads) or nil
             starts[block.id] = #instructions + 1
@@ -968,6 +1015,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     break
                 end
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+                if native ~= nil and foreignOperation(native, at, args, dst, position) then
+                    continue
+                end
                 local access = typedObjects and typedObjects[at] or nil
                 if access ~= nil and access.kind == "release" then
                     releaseObject(
@@ -1348,6 +1398,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         at = emit(
                             method ~= nil and {"CALLI", callBase, nargs, encoded, method}
                             or {"CALLF", callBase, nargs, encoded},
+                            position
+                        )
+                    elseif typedValues and not term.open then
+                        -- One no typed entry can take, entered as today's calls enter
+                        -- it.
+                        local within = moduleOf(catalog, contract.target) == moduleOf(catalog, g.programOwner)
+                        at = emit(
+                            {within and "CALL" or "CALLIMPORT", callBase, nargs, encoded, contract.target},
                             position
                         )
                     else

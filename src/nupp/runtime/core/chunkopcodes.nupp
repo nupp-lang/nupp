@@ -84,8 +84,11 @@ export const RET: uint64 = 56ULL
 export const NEW_TABLE: uint64 = 58ULL
 export const GET_IDX: uint64 = 59ULL
 export const SET_IDX: uint64 = 60ULL
+export const TYPED_CALL: uint64 = 61ULL
+export const TYPED_CALLIMPORT: uint64 = 62ULL
 export const TYPED_CALLF: uint64 = 63ULL
 export const TYPED_CALLI: uint64 = 64ULL
+export const TYPED_CALLC: uint64 = 65ULL
 export const NOT: uint64 = 86ULL
 export const LEN: uint64 = 88ULL
 export const NEW_CLOSURE: uint64 = 100ULL
@@ -240,15 +243,15 @@ export function shape(op: uint64): uint64
         return 0x300EULL
     elseif op == SET_IDX then
         return 0x300EULL
-    elseif op == 61ULL then -- TYPED_CALL
-        return 0x50000007002ULL
-    elseif op == 62ULL then -- TYPED_CALLIMPORT
-        return 0x50000007002ULL
+    elseif op == TYPED_CALL then
+        return 0x7102ULL
+    elseif op == TYPED_CALLIMPORT then
+        return 0x7102ULL
     elseif op == TYPED_CALLF then
         return 0x7002ULL
     elseif op == TYPED_CALLI then
         return 0x7002ULL
-    elseif op == 65ULL then -- TYPED_CALLC
+    elseif op == TYPED_CALLC then
         return 0x60000007002ULL
     elseif op == 66ULL then -- TYPED_PANIC
         return 0x6002ULL
@@ -692,16 +695,16 @@ export function objects(op: uint64): uint64
         return 0x200000202ULL
     elseif op == SET_IDX then
         return 0x102ULL
-    elseif op == 61ULL then -- TYPED_CALL
-        return 0xDULL
-    elseif op == 62ULL then -- TYPED_CALLIMPORT
-        return 0xDULL
+    elseif op == TYPED_CALL then
+        return 0x103ULL
+    elseif op == TYPED_CALLIMPORT then
+        return 0x103ULL
     elseif op == TYPED_CALLF then
         return 0x103ULL
     elseif op == TYPED_CALLI then
         return 0x103ULL
-    elseif op == 65ULL then -- TYPED_CALLC
-        return 0xDULL
+    elseif op == TYPED_CALLC then
+        return 0x103ULL
     elseif op == 66ULL then -- TYPED_PANIC
         return 0xDULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64

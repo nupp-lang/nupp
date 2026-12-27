@@ -385,8 +385,8 @@ end
 function M.callsAreSafepointsTheVerifierChecksByRole(): nil
     local codes = loader("nupp.core.bytecode.opcodes")
     local roles = {
-        CALL = "call function",
-        CALLIMPORT = "callimport function",
+        CALL = "call ",
+        CALLIMPORT = "callimport ",
         CALLF = "callf ",
         CALLI = "callf ",
         CALLC = "callc csig",

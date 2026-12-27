@@ -75,8 +75,9 @@
              (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
              (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
         CALL(uint64_t, guestops_callValue, "nupp.runtime.core.guestops.callValue", \
-             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, void *scope), \
-             (ctx, frame, pc, base, nargs, wanted, scope)) \
+             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t hint, \
+              void *scope), \
+             (ctx, frame, pc, base, nargs, wanted, hint, scope)) \
         CALL(uint64_t, guestops_capture, "nupp.runtime.core.guestops.capture", \
              (void *frame, uint64_t index), \
              (frame, index)) \
@@ -164,9 +165,9 @@
         CALL(uint64_t, step_boxedType, "nupp.runtime.typed.step.boxedType", \
              (uint64_t value), \
              (value)) \
-        CALL(uint64_t, step_foreignCall, "nupp.runtime.typed.step.foreignCall", \
-             (void *ctx, uint64_t descriptor, uint64_t pack, void *scope), \
-             (ctx, descriptor, pack, scope))
+        CALL(uint64_t, guestforeign_staged, "nupp.runtime.core.guestforeign.staged", \
+             (void *ctx, void *frame, void *pc, uint64_t index, uint64_t base, uint64_t count, void *scope), \
+             (ctx, frame, pc, index, base, count, scope))
 
 /* clang-format on */
 
