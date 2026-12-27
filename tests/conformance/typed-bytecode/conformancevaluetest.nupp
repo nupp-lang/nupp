@@ -221,6 +221,10 @@ local struct Point
     function __eq(self, other: Point): boolean
         return self.x == other.x
     end
+
+    function __hash(self): uint64
+        return 1ULL
+    end
 end
 
 conformance.case("typed-bytecode#typed-opcodes", "EQ.V and Eq compare values and call an __eq", function(): nil
