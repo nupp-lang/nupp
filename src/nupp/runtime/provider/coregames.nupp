@@ -3,6 +3,7 @@ module nupp.runtime.provider.coregames
 
 const snapshots = require("nupp.vm.snapshot")
 const data = require("nupp.snapshot")
+const restorepolicies = require("nupp.runtime.restorepolicies")
 const lanes = require("nupp.runtime.workerlanes")
 const channels = require("nupp.runtime.provider.corechannels")
 const raw = require("nupp.runtime.rawcoroutine")
@@ -326,6 +327,7 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
     hostcalls.workercancellation(nil)
     local _ = require("nupp.runtime.luaio")
     streams.enableCheckpointFiles()
+    fileState.carryWholeTable(true)
     local opened, root, outcome, initialNow, initialWake = pcall(function(): (thread, Event?, number, number?)
         local saved = data.loadData(checkpoint)
         assert(type(saved) == "table" and type(saved.continuation) == "string", "invalid game checkpoint")
@@ -357,10 +359,14 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
         end
         local ok, value = pcall(function(): any
             if request.kind == "capture" then
-                local sockets = netcalls.number(LIVE_SOCKETS, 0, 0)
-                assert(sockets == 0, "snapshot: cannot capture " .. tostring(sockets) .. " live socket endpoints")
+                local _ = restorepolicies.takeEndpoints()
+                local saved = capture(thread, terminal, fileState.checkpointFiles(), now, wakeAt)
+                -- A socket no `io.net` value holds is one nothing would tell
+                -- that its peer is gone.
+                local sockets = netcalls.number(LIVE_SOCKETS, 0, 0) - restorepolicies.takeEndpoints()
+                assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. " live socket endpoints")
 
-                return capture(thread, terminal, fileState.checkpointFiles(), now, wakeAt)
+                return saved
             elseif request.kind == "step" then
                 local nextTime = request.now as number
                 checkClock(nextTime)

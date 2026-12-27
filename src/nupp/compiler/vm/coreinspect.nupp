@@ -17,6 +17,7 @@ its module line opens included.
 
 `nupp bc` and the language server's artifacts read this.
 ]]
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -351,16 +352,9 @@ local function unchecked(env: any, path: string, source: string): string?
         return nil
     end
     for _, diagnostic in ipairs(checker.check(tree, path, env, {}) as {any}) do
-        if diagnostic.severity == "error" or not diagnostic.severity then
-            return (
-                "%s:%s:%s: %s %s"
-            ):format(
-                path,
-                tostring(diagnostic.line),
-                tostring(diagnostic.col),
-                tostring(diagnostic.code),
-                tostring(diagnostic.msg)
-            )
+        if diagnostic.severity == "error" then
+            local line, column = lineAndColumn(source, diagnostic.span.offset)
+            return ("%s:%d:%d: %s %s"):format(path, line, column, diagnostic.code, diagnostic.message)
         end
     end
 

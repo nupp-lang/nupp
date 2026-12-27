@@ -25,7 +25,7 @@ local function checked(name: string, source: string): any
     testAssert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics, moduleType, exports = check.check(parsed, filename, env(), {moduleName = name})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return {["interface"] = {type = moduleType}, exports = exports, path = filename, result = parsed}
@@ -195,6 +195,11 @@ end
 local function ownArray(n: integer): integer
     local items: {integer} = {}
     items[1] = n
+    items[2] = n
+    return items[1] + #items
+end
+local function lends(n: integer): integer
+    local items: {integer} = {}
     fill(items, n)
     return items[1]
 end
@@ -202,7 +207,13 @@ local function given(cell: Cell, n: integer): nil
     cell.n = n
 end
 ]],
-        {fill = "grows 1", pass = "grows 2", ownArray = "clear", given = "clear"}
+        {
+            fill = "grows 1",
+            pass = "grows 2",
+            ownArray = "clear",
+            lends = "14: it builds an array and it is a collection passed to a call",
+            given = "clear"
+        }
     )
 end
 
@@ -240,9 +251,38 @@ end
     assert(printed ~= "clear", "a string built by the library is not clear")
 end
 
+function M.aLibraryCallThatAnswersANumberIsClear(): nil
+    expect(
+        "heaplibrarycalls",
+        [[
+local floor = math.floor
+local function halves(n: number): number
+    return floor(n / 2) + math.max(1, 2)
+end
+local function first(text: string): integer
+    return string.byte(text, 1) + (text:byte(2) or 0) + string.len(text)
+end
+local function several(text: string): integer
+    return string.byte(text, 1, 2)
+end
+local function part(text: string): string
+    return text:sub(1, 2)
+end
+]],
+        {
+            halves = "clear",
+            first = "clear",
+            several = "9: byte has no body to read",
+            part = "12: sub has no body to read"
+        }
+    )
+end
+
 function M.anInterfaceCarriesTheFact(): nil
     local interfaceimage = loader("nupp.compiler.project.interfaceimage")
-    local library = checked("heaplibrary", [[
+    local library = checked(
+        "heaplibrary",
+        [[
 module heaplibrary
 export record Item
     n: integer
@@ -256,10 +296,9 @@ end
 export function push(out: {integer}, n: integer): nil
     out[#out + 1] = n
 end
-]])
-    local image = assert(
-        interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}})
+]]
     )
+    local image = assert(interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}}))
     local restored = assert(interfaceimage.decode(image)).heaplibrary
     local worker = loader("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
     worker.importModules({heaplibrary = restored})
@@ -282,7 +321,7 @@ end
     )
     local consumer = worker.checkFile(path)
     for _, diagnostic in ipairs(consumer.diags) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local guarantees = consumer.exports.callGuarantees
 

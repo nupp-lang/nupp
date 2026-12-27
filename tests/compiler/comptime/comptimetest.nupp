@@ -42,7 +42,7 @@ local function runIn(moduleName: any, src: any, selectedEnv: any): ...any
     local result, diags = compile(src, selectedEnv, {moduleName = moduleName})
     for _, diag in ipairs(diags) do
         if diag.severity ~= "warning" and diag.severity ~= "note" then
-            error(("unexpected %s: %s\n---\n%s"):format(diag.code, diag.msg, src), 2)
+            error(("unexpected %s: %s\n---\n%s"):format(diag.code, diag.message, src), 2)
         end
     end
 
@@ -70,7 +70,7 @@ local function run(moduleName: any, src: any, ...): ...any
     local result, diags = compile(src, nil, {moduleName = moduleName})
     for _, diag in ipairs(diags) do
         if diag.severity ~= "warning" and diag.severity ~= "note" then
-            error(("unexpected %s: %s\n---\n%s"):format(diag.code, diag.msg, src), 2)
+            error(("unexpected %s: %s\n---\n%s"):format(diag.code, diag.message, src), 2)
         end
     end
 
@@ -598,7 +598,7 @@ return comptime do return types.sizeof(Value) end
         layoutEnv("x86_64-unknown-linux-gnu")
     )
     testAssert.eq(invalid[1].code, "NUPP2419", "records have no C layout")
-    assert(invalid[1].msg:find("no runtime layout", 1, true), invalid[1].msg)
+    assert(invalid[1].message:find("no runtime layout", 1, true), invalid[1].message)
 end
 
 function M.offsetofRequiresAKnownExistingField(): nil
@@ -612,7 +612,7 @@ return comptime do return types.offsetof(Value, "missing") end
         layoutEnv("x86_64-unknown-linux-gnu")
     )
     testAssert.eq(unknown[1].code, "NUPP2419", "unknown field")
-    assert(unknown[1].msg:find("no field \"missing\"", 1, true), unknown[1].msg)
+    assert(unknown[1].message:find("no field \"missing\"", 1, true), unknown[1].message)
 
     local _, dynamic = compile(
         [[
@@ -956,7 +956,7 @@ function M.refusesTheNondeterministicLibraries(): nil
         local found: any
         for _, diag in ipairs(diags) do
             if diag.code == "NUPP2411" then
-                found = diag.msg
+                found = diag.message
             end
         end
         testAssert.eq(
@@ -1002,7 +1002,7 @@ function M.refusesAnOperandTheOperatorHasNoMeaningFor(): nil
         local found: any = nil
         for _, diag in ipairs(diags) do
             if diag.code == "NUPP2412" then
-                found = diag.msg
+                found = diag.message
             end
         end
         testAssert.eq(found, message, label .. " names the operator and what it needs")
@@ -1075,7 +1075,7 @@ function M.boundsAnEndlessLoop(): nil
     local found: any
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2412" then
-            found = diag.msg
+            found = diag.message
         end
     end
     assert(
@@ -1095,7 +1095,7 @@ function M.aLoopReachesItsBoundAtTheSameCountEverywhere(): nil
     testAssert.eq(#codes, 0, "the last iteration the bound allows")
     local past, diags = errorsOf(counting(100001))
     testAssert.eq(past[1], "NUPP2412", "the first iteration past the bound")
-    assert(diags[1].msg:find("exceeded 100000 steps", 1, true), diags[1].msg)
+    assert(diags[1].message:find("exceeded 100000 steps", 1, true), diags[1].message)
 end
 
 function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
@@ -1122,7 +1122,7 @@ end
 function M.boundsAComptimeStringSizeBomb(): nil
     local codes, diags = errorsOf([[return comptime do return string.rep("x", 600000) end]])
     assert(codes[1] == "NUPP2412" or codes[1] == "NUPP2416", "the string allocation is bounded")
-    local message = diags[1] and diags[1].msg or ""
+    local message = diags[1] and diags[1].message or ""
     assert(message:find("limit", 1, true) ~= nil, "the diagnostic names the size limit: " .. message)
 end
 
@@ -1173,7 +1173,7 @@ end
     local checked = parser.parse(source, "phaseexports.nupp")
     testAssert.eq(#checked.errors, 0)
     local diagnostics = check.check(checked, "phaseexports.nupp", envMod.new(HERE .. "/..", {cache = false}))
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(type(checked.moduleExports.comptimeFunctions.debug), "table")
     local originalDebug = legacy.rawget(_G, "debug")
     local priorModule = package.loaded.phaseexports
@@ -1246,7 +1246,7 @@ function M.callableAssertionFailuresKeepTheLuaErrorContract(): nil
             "return comptime do local verify = assert; verify(" .. value .. ", \"assertion marker\"); return 1 end"
         )
         testAssert.eq(codes[1], "NUPP2412", "a falsy assertion raises through the call boundary")
-        assert(diags[1].msg:find("assertion marker", 1, true), diags[1].msg)
+        assert(diags[1].message:find("assertion marker", 1, true), diags[1].message)
     end
     local codes = errorsOf("return comptime do assert(); return 1 end")
     testAssert.eq(codes[1], "NUPP2412", "omitting the condition keeps the Lua argument error")
@@ -1260,7 +1260,7 @@ return comptime do
 end
 ]])
     testAssert.eq(codes[1], "NUPP2411", "a shadowed table is not the registered callable")
-    assert(diags[1].msg:find("a table is not callable", 1, true), diags[1].msg)
+    assert(diags[1].message:find("a table is not callable", 1, true), diags[1].message)
     testAssert.eq(
         run(
             "comptimetest.callableAssertionCapabilitiesDoNotAdmitOtherTables",
@@ -1277,7 +1277,7 @@ end
     for _, member in ipairs({"suite.fixture", "raises"}) do
         local unavailable, failures = errorsOf("return comptime do return assert." .. member .. " end")
         testAssert.eq(unavailable[1], "NUPP2411", "effectful and callback helpers stay outside the allowlist")
-        assert(failures[1].msg:find("assert.", 1, true), failures[1].msg)
+        assert(failures[1].message:find("assert.", 1, true), failures[1].message)
     end
 end
 
@@ -1320,7 +1320,7 @@ return comptime do return descend(200) end
 ]]
     )
     testAssert.eq(codes[1], "NUPP2412", "helper recursion has a frame limit")
-    local message = diags[1] and diags[1].msg or ""
+    local message = diags[1] and diags[1].message or ""
     assert(message:find("128 frames", 1, true) ~= nil, "the diagnostic names the recursion bound: " .. message)
 end
 
@@ -1407,7 +1407,7 @@ return comptime do return explode(1) end
     local message: any
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2412" then
-            message = diag.msg
+            message = diag.message
         end
     end
     assert(
@@ -1495,8 +1495,8 @@ function M.refusesATableValuedKey(): nil
     local codes, diags = errorsOf("return comptime do local a, b = {}, {} return {[a] = 1, [b] = 2} end")
     testAssert.eq(codes[1], "NUPP2413", "a table key is refused")
     assert(
-        (diags[1] and diags[1].msg or ""):find("quotable key", 1, true) ~= nil,
-        "and named as a key: " .. tostring(diags[1] and diags[1].msg)
+        (diags[1] and diags[1].message or ""):find("quotable key", 1, true) ~= nil,
+        "and named as a key: " .. tostring(diags[1] and diags[1].message)
     )
 end
 

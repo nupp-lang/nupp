@@ -1,0 +1,154 @@
+--[[
+The calls of the `compiler` module whose type arguments reach the running program.
+
+`compiler.compile<integer>(...)` holds text compiled later to a type written now,
+and types are erased. The checker sends each such call to the function that does the
+work (compiler.internal.units), which takes the type as one more argument. Lowering
+fills that in with an encoded interface image (nupp.compiler.vm.unitcontracts),
+because a packaged program has no source to look a type up in.
+]]
+module nupp.compiler.check.compilercalls
+
+local apiidentity = require("nupp.compiler.apiidentity")
+local syntax = require("nupp.compiler.check.editionsyntax")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local T = require("nupp.compiler.types")
+
+-- By public name, which argument of the function that does the work the contract is.
+const CONTRACTS: {[string]: integer} = {["compiler.compile"] = 4, ["compiler.load"] = 3, ["compiler.imports"] = 1}
+
+--- What a call a contract goes to is known by: the call and the argument's position.
+local type ContractCall = {
+    node: any,
+    position: integer
+}
+
+-- Whether `t` still names a type parameter, which has no one type to pass.
+-- Declarations are not entered: a generic record's own parameters are its business.
+local function open(t: any, seen: {[any]: boolean}): boolean
+    if type(t) ~= "table" or seen[t] then
+        return false
+    end
+    seen[t] = true
+    if t.tag == "typevar" or t.tag == "packvar" or t.tag == "constVar" then
+        return true
+    end
+    if t.tag == "nominal" then
+        for _, argument in ipairs(t.typeArgs or {}) do
+            if open(argument, seen) then
+                return true
+            end
+        end
+        return false
+    end
+    if t.tag == "func" and t.typeParams ~= nil then
+        return false
+    end
+    for _, key in ipairs({"elem", "key", "value", "base", "payload", "inner"}) do
+        if open(t[key], seen) then
+            return true
+        end
+    end
+    for _, key in ipairs({"elems", "members", "params", "rets"}) do
+        for _, child in ipairs(type(t[key]) == "table" and t[key] or {}) do
+            if open(child, seen) then
+                return true
+            end
+        end
+    end
+    for _, child in pairs(t.byname or {}) do
+        if open(child, seen) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The functions by the names a call can use, so that other calls cost one lookup.
+const NAMES: {[string]: boolean} = {compile = true, load = true, imports = true}
+const WORKER = "\"compiler.internal.units\""
+
+-- The last name a callee is written with.
+local function lastName(callee: any): string?
+    local token = callee and (callee.kind == "dotIndex" and callee.name or callee.kind == "name" and callee.token)
+
+    return token and token.text or nil
+end
+
+--- Sends a call of one of these functions to the function that does its work, before
+--- the call is typed. The callee it was written with is inferred first, so that what
+--- it names is read. Answers the public name, or nil for any other call.
+export function redirect(c: any, node: any): string?
+    local held = node.compilerCall
+    if held ~= nil then
+        c.infer(held.callee)
+        return held.identity
+    end
+    local callee = node.obj
+    local name = lastName(callee)
+    if node.kind ~= "call" or name == nil or not NAMES[name] then
+        return nil
+    end
+    local identity = apiidentity.expression(c, callee)
+    if identity == nil or CONTRACTS[identity] == nil then
+        return nil
+    end
+    c.infer(callee)
+    syntaxview.detach(c.view, node)
+    local worker = syntax.libraryMember(syntax.firstToken(nil, callee), WORKER, identity:match("([^.]+)$") as string)
+    for index, child in ipairs(node) do
+        if child == callee then
+            node[index] = worker
+        end
+    end
+    node.obj = worker
+    node.compilerCall = {identity = identity, callee = callee}
+
+    return identity
+end
+
+--- Notes a call of one of these functions, once its type arguments are resolved.
+export function called(c: any, node: any, identity: string): nil
+    local position = CONTRACTS[identity]
+    if position == nil then
+        return
+    end
+    local arguments = node.args and node.args.exprs or {}
+    if #arguments >= position then
+        c.diag(
+            "NUPP2007",
+            arguments[position],
+            ("%s takes %d argument%s"):format(identity, position - 1, position == 2 and "" or "s")
+        )
+        return
+    end
+    local written = node.typeArgs or {}
+    if identity == "compiler.imports" and #written == 0 then
+        c.diag("NUPP6001", node, "compiler.imports needs the type of its imports", nil, {
+            help = "write `compiler.imports<{name: string}>()`"
+        })
+        return
+    end
+    for _, argument in ipairs(written) do
+        local resolved = argument.resolvedType
+        if resolved ~= nil and open(resolved, {}) then
+            c.diag(
+                "NUPP6001",
+                argument,
+                ("%s is not known until a caller picks it, so it cannot be passed on"):format(T.tostring(resolved)),
+                nil,
+                {help = "write a type with no type parameters of the enclosing function"}
+            )
+            return
+        end
+    end
+    local calls: {ContractCall} = c.result.compilerCalls or {}
+    c.result.compilerCalls = calls
+    for _, held in ipairs(calls) do
+        if held.node == node then
+            return
+        end
+    end
+    calls[#calls + 1] = {node = node, position = position}
+end

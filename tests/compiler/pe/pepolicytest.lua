@@ -47,7 +47,7 @@ local function load(file, name, text)
     local parsed = parser.parse(text or source(CORPUS .. file), name .. ".nupp")
     test.eq(#parsed.errors, 0, (file or name) .. " syntax")
     for _, diagnostic in ipairs(checker.check(parsed, name .. ".nupp", env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return {

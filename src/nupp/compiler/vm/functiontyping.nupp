@@ -18,6 +18,7 @@ const bytecode = require("nupp.compiler.vm.corebytecode")
 const checkedkinds = require("nupp.compiler.vm.checkedkinds")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 const coretyping = require("nupp.compiler.vm.coretyping")
+const interfacecalls = require("nupp.compiler.vm.interfacecalls")
 const placement = require("nupp.compiler.placement")
 const slotassignment = require("nupp.compiler.vm.slotassignment")
 const typedentries = require("nupp.compiler.vm.typedentries")
@@ -43,6 +44,7 @@ export type Facts = {
     wraps: {[integer]: boolean},
     constructions: {[integer]: constructionsites.Construction},
     cleaners: {[integer]: integer},
+    methods: {[integer]: integer},
     fits: boolean,
     entry: typedentries.Entry?,
     callees: {[integer]: typedrecords.Signature}
@@ -50,7 +52,8 @@ export type Facts = {
 
 --- What `derive` reads (nupp.compiler.vm.coregraphexecutable): a function's facts, the
 --- typed entries of the functions it calls by id, how its graph reads, its
---- constructions by the value that made each, and by block the objects its calls pass.
+--- constructions by the value that made each, and by block the objects its calls pass
+--- and the interface methods they call.
 export type Typing = {
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
@@ -58,6 +61,7 @@ export type Typing = {
     constructions: {[integer]: constructionsites.Construction},
     read: typedrecords.Reader,
     callees: {[integer]: typedrecords.Signature},
+    methods: {[integer]: integer},
     objects: boolean
 }
 
@@ -155,6 +159,7 @@ export function facts(
         wraps = checkedkinds.wrapsOf(g),
         constructions = constructions,
         cleaners = cleaners,
+        methods = interfacecalls.of(g),
         fits = held ~= nil and held.intCount <= OBJECT_REGISTERS and held.floatCount <= OBJECT_REGISTERS,
         entry = typedentries.entryOf(g, signature, classes),
         callees = {}
@@ -173,6 +178,7 @@ export function typing(g: any, known: Facts, entries: {[integer]: typedentries.E
         constructions = typedrecords.madeAt(read, known.constructions),
         read = read,
         callees = known.callees,
+        methods = known.methods,
         objects = known.fits
     }
 end

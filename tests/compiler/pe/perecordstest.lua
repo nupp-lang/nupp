@@ -2,6 +2,7 @@
 -- checked program is built by the evaluator into the tagged guest graph, the
 -- program compiles and verifies whole, and the allocation-elimination graph
 -- passes remove the records that do not escape.
+local places = require("helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -144,7 +145,7 @@ return local_sum(2, 3) + aliased(4) + method(1, 2) + tables(5) + chosen(6) + fla
 local function checked(text, name, path)
     name, path = name or NAME, path or PATH
     local parsed = parser.parse(text, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
@@ -152,7 +153,7 @@ local function checked(text, name, path)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
     end
 
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}

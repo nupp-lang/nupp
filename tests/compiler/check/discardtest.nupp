@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local testAssert = require("assert")
 -- discarded-result: a call statement whose callee does nothing but return the
 -- value the statement drops. The cases that matter are the ones it declines,
@@ -16,7 +17,7 @@ local function lint(src: any, config: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local found = {}
-    for _, diag in ipairs(check.check(result, "test.nupp", envMod.new("."), config or {})) do
+    for _, diag in ipairs(places.seen(check.check(result, "test.nupp", envMod.new("."), config or {}), src)) do
         if diag.code == "NUPP2508" then
             found[#found + 1] = diag
         end
@@ -38,7 +39,7 @@ local function assertQuiet(src: any, label: any): any
         error(
             (
                 "%s: reported at line %d -- %s\n%s"
-            ):format(label or "expected no report", found[1].line, found[1].msg, src),
+            ):format(label or "expected no report", found[1].line, found[1].message, src),
             2
         )
     end
@@ -52,7 +53,7 @@ function M.flagsAPureCallWhoseResultIsDropped(): nil
     local at = assertFlagged(PURE .. "double(21)\n\nreturn double\n")
     testAssert.eq(at.line, 5, "reported at the statement")
     testAssert.eq(at.severity, "warning", "suspicious lints warn by default")
-    testAssert.eq(at.msg, "double has no effects, so dropping its result leaves " .. "this statement doing nothing")
+    testAssert.eq(at.message, "double has no effects, so dropping its result leaves " .. "this statement doing nothing")
     testAssert.eq(at.related and #at.related, 1, "the declaration comes with it")
     testAssert.eq(at.related[1].line, 1, "pointing at where it was declared")
 end
