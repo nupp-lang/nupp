@@ -334,13 +334,10 @@ export function releaseOwned(ctx: voidptr, object: uint64): nil
     @unsafe free(native.pointer(object & values.PAYLOAD))
 end
 
---- A collected object of `refs` reference words, each nil, and `raws` raw
---- words, each zero: a cell whose traced words are the references.
-export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+-- `o`, a cell of `h` just allocated, as an object of `refs` reference words, each nil,
+-- and `raws` raw words, each zero: its traced words are the references.
+local function cleared(h: heap.Heap*, o: heap.Header*, refs: uint64, raws: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        tables.drain(h)
-        local o = collector.allocate(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES)
         o.auxLen = refs
         local at: uint64 = 0ULL
         while at < refs + raws do
@@ -354,6 +351,37 @@ export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint6
         collector.initialized(h, o)
 
         return values.TAG_OBJ | native.address(o as voidptr)
+    end
+end
+
+--- A collected object of `refs` reference words, each nil, and `raws` raw
+--- words, each zero.
+export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    @unsafe do
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        tables.drain(h)
+
+        return cleared(h, collector.allocate(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES), refs, raws)
+    end
+end
+
+--- `collectedObject` for compiled code that put the allocation off
+--- (nupp.core.optimize.escape), which may hold references no frame does yet: it
+--- collects nothing.
+export function laterObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    @unsafe do
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+
+        return cleared(h, heap.allocRaw(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES), refs, raws)
+    end
+end
+
+--- Collects as an allocation would, where compiled code put one off.
+export function pay(ctx: voidptr): nil
+    @unsafe do
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        tables.drain(h)
+        collector.safepoint(h)
     end
 end
 

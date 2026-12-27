@@ -1209,9 +1209,10 @@ local function request(ctx: voidptr, which: uint64): uint64
     return ints.make(guestvalues.guestheap(ctx), answer)
 end
 
--- Reaches what only native/corec's stitchhandlers.c and entry.c, and tier 2's code, call.
--- The runtime is emitted by whatever compiler builds it, the pinned seed among them, and
--- holds what its own functions reach. Nothing makes this call: no operation is 0 here.
+-- Reaches what only native/corec's stitchhandlers.c and entry.c, and tier 2's code,
+-- call. The runtime is emitted by whatever compiler builds it, the pinned seed among
+-- them, and holds what its own functions reach. Nothing makes this call: no operation
+-- is 0 here.
 local function reached(ctx: voidptr): uint64
     local nowhere = native.pointer(0ULL)
     if attach(ctx) then
@@ -1219,7 +1220,9 @@ local function reached(ctx: voidptr): uint64
     end
     stored(nowhere, nowhere)
     if guestops.inlines(ctx, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL) ~= 0ULL then
-        return typedstorage.objectFor(ctx, 0ULL, 0ULL, 0ULL)
+        typedstorage.pay(ctx)
+
+        return typedstorage.objectFor(ctx, 0ULL, 0ULL, 0ULL) + typedstorage.laterObject(ctx, 0ULL, 0ULL)
     end
     local shared = stitchindex.getkey(
         ctx,

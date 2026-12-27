@@ -14,6 +14,7 @@ one that is slow.
 const boundscheck = require("nupp.core.optimize.boundscheck")
 const construct = require("nupp.core.optimize.construct")
 const guards = require("nupp.core.optimize.guards")
+const liveness = require("nupp.core.optimize.liveness")
 const passes = require("nupp.core.optimize.passes")
 const phases = require("nupp.core.optimize.phases")
 const safepoints = require("nupp.core.optimize.safepoints")
@@ -111,7 +112,7 @@ export function run(refusals: Refusals, request: Request): any
         started = phases.lap(spent, rule, started)
         if request.plain ~= true then
             rule = "passes"
-            passes.run(built.graph, spent)
+            passes.run(built.graph, liveness.of(request.instructions), spent)
             started = os.clock()
         end
         rule = "bounds"

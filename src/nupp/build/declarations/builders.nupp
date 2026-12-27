@@ -53,6 +53,7 @@ const EFFECTS: {
     ["nupp.runtime.core.guestops.cellHeader"] = "read",
     ["nupp.runtime.core.guestscope.store"] = "write",
     ["nupp.runtime.core.typedstorage.storeReference"] = "write",
+    ["nupp.runtime.core.typedstorage.collectedObject"] = "safepoint",
     ["nupp.runtime.core.guestops.checkpoint"] = "write",
     ["nupp.runtime.core.guestops.state"] = "read",
     ["nupp.runtime.core.frameaccess.active"] = "read",

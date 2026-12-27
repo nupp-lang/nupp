@@ -5,6 +5,7 @@ module nupp.core.optimize.passes
 --- a pass joins the check by joining the list.
 const cleanup = require("nupp.core.optimize.cleanup")
 
+const escape = require("nupp.core.optimize.escape")
 const hoisting = require("nupp.core.optimize.hoisting")
 const joining = require("nupp.core.optimize.joining")
 const loopvectors = require("nupp.core.optimize.loopvectors")
@@ -13,20 +14,23 @@ const ranges = require("nupp.core.optimize.ranges")
 const superwords = require("nupp.core.optimize.superwords")
 const phases = require("nupp.core.optimize.phases")
 
+const {type Living} = require("nupp.core.optimize.liveness")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 export type Pass = {
     name: string,
 
-    --- Changes the graph in place, and answers whether it did.
-    run: function(Graph): boolean
+    --- Changes the graph in place, and answers whether it did. It may be told which
+    --- slots the function's bytecode may still read.
+    run: function(Graph, Living?): boolean
 }
 
 export const PASSES: {
     Pass
 } = {
     {name = "forward-parameters", run = cleanup.forwardParameters},
+    {name = "remove-allocations", run = escape.run},
     {name = "number-values", run = numbering.run},
     {name = "hoist-invariants", run = hoisting.run},
     {name = "remove-decided", run = ranges.run},
@@ -36,12 +40,13 @@ export const PASSES: {
     {name = "remove-unread", run = cleanup.removeUnread}
 }
 
---- Runs every pass on `g`, and adds the seconds each took to `spent`.
-export function run(g: Graph, spent: Phases?): nil
+--- Runs every pass on `g`, whose bytecode may still read the slots `living` says, or
+--- all of them when it is left out, and adds the seconds each took to `spent`.
+export function run(g: Graph, living: Living?, spent: Phases?): nil
     local into: Phases = spent or {}
     local started = os.clock()
     for _, pass in ipairs(PASSES) do
-        pass.run(g)
+        pass.run(g, living)
         started = phases.lap(into, pass.name, started)
     end
 end

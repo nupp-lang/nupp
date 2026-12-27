@@ -1,0 +1,281 @@
+module nupp.core.optimize.allocations
+
+--[[
+Where a graph allocates objects that can be followed, and what is done to it before
+they are (nupp.core.optimize.escape): the slots that keep a dead object alive are
+cleared, and the ways between blocks where one may be made get blocks of their own.
+]]
+
+const cleanup = require("nupp.core.optimize.cleanup")
+const flat = require("nupp.compiler.vm.graphflat")
+const numbering = require("nupp.core.optimize.numbering")
+const words = require("nupp.core.optimize.words")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+const {type Living} = require("nupp.core.optimize.liveness")
+
+--- The module of the runtime functions that make and fill objects.
+export const STORAGE = "nupp.runtime.core.typedstorage"
+
+-- A runtime function that makes an object: which operand of its call is how many
+-- reference words that has, ahead of how many raw ones, and whether it can be made
+-- later.
+local type Allocator = {
+    refs: integer,
+    later: boolean
+}
+
+const ALLOCATORS: {
+    [string]: Allocator
+} = {
+    collectedObject = {refs = 3, later = true},
+    frameObject = {refs = 3, later = false},
+    regionObject = {refs = 3, later = false},
+    resultObject = {refs = 3, later = false},
+    objectFor = {refs = 4, later = false}
+}
+
+-- The most objects looked at in a graph, and the most words of one.
+const MOST_SITES = 64
+const MOST_WORDS = 32
+
+--- The bits of nil as a value (nupp.runtime.vm.values).
+export const NIL_BITS = 9221401712017801216
+
+--- The position of the value window's address among the ABI's arguments.
+export const REGS = 2
+
+--- One place that allocates.
+export type Site = {
+    call: integer,
+    refs: integer,
+    words: integer,
+    context: integer,
+
+    --- Whether it may be made later than here.
+    later: boolean,
+
+    --- Whether it is left as it is, and whether it is made anywhere.
+    kept: boolean,
+    made: boolean,
+
+    --- Whether it was found to save nothing, so it is left as it is whatever is found.
+    refused: boolean,
+
+    --- The blocks it is made in, in the last round.
+    places: {[integer]: boolean}
+}
+
+-- What only reads, which may have come from another place in the function.
+const MOVES: {[string]: boolean} = {pure = true, read = true}
+
+--- The first of block `at` that is where its position says, or 0 when that is its
+--- end. Values are looked up and worked out in blocks other than their own.
+export function anchorOf(g: Graph, at: integer): integer
+    local id = g.heads[at]
+    while id ~= 0 and MOVES[numbering.effectOf(g, id)] do
+        id = g.nexts[id]
+    end
+
+    return id
+end
+
+--- The position of what block `at` starts with.
+export function positionOf(g: Graph, at: integer): integer
+    local anchor = anchorOf(g, at)
+
+    return anchor ~= 0 and g.positions[anchor] or g.terminatorPositions[at]
+end
+
+--- The values that are always the address of the function's own value window: what a
+--- dispatch gives for it, and the parameters that carry nothing else.
+export function windowsOf(g: Graph, flow: Flow): {[integer]: boolean}
+    local other: {[integer]: boolean} = {}
+    local parameters: {[integer]: boolean} = {}
+    local given: {[integer]: boolean} = {[REGS] = g.parameterCount >= REGS}
+    for _, at in ipairs(flow.order) do
+        for index = 1, g.parameterCounts[at] do
+            local id = flat.parameterOf(g, at, index)
+            parameters[id] = true
+            if flow.resumed[at] then
+                given[id], other[id] = index == REGS, index ~= REGS
+            end
+        end
+    end
+    local settled = false
+    while not settled do
+        settled = true
+        for _, at in ipairs(flow.order) do
+            for index = 1, flow.resumed[at] and 0 or g.parameterCounts[at] do
+                local id = flat.parameterOf(g, at, index)
+                for _, edge in ipairs(flow.edges[at]) do
+                    local carried = flat.carriedOf(g, edge, index)
+                    if not other[id] and not given[carried] and (not parameters[carried] or other[carried]) then
+                        other[id], settled = true, false
+                    end
+                end
+            end
+        end
+    end
+    local windows: {[integer]: boolean} = {[REGS] = given[REGS]}
+    for id in pairs(parameters) do
+        windows[id] = not other[id]
+    end
+
+    return windows
+end
+
+--- The places of `g` that allocate an object this can follow.
+export function sitesOf(g: Graph, flow: Flow): {Site}
+    local sites: {Site} = {}
+    for _, at in ipairs(flow.order) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local callee = g.operations[id] == "RuntimeCall" and flat.argument(g, id, 1) or nil
+            local allocator = callee ~= nil and callee.module == STORAGE and ALLOCATORS[callee.name as string] or nil
+            if allocator ~= nil then
+                local refs = words.known(g, flat.argument(g, id, allocator.refs) as integer)
+                local raws = words.known(g, flat.argument(g, id, allocator.refs + 1) as integer)
+                if refs ~= nil
+                    and raws ~= nil
+                    and (refs as integer) + (raws as integer) <= MOST_WORDS
+                    and #sites < MOST_SITES
+                then
+                    sites[
+                        #sites + 1
+                    ] = {
+                        call = id,
+                        refs = refs as integer,
+                        words = (refs as integer) + (raws as integer),
+                        context = flat.argument(g, id, 2) as integer,
+                        later = allocator.later,
+                        kept = false,
+                        made = false,
+                        refused = false,
+                        places = {}
+                    }
+                end
+            end
+            id = g.nexts[id]
+        end
+    end
+
+    return sites
+end
+
+-- The values that may be an object of `sites`, or bits of it.
+local function carriers(g: Graph, flow: Flow, sites: {Site}): {[integer]: boolean}
+    local found: {[integer]: boolean} = {}
+    for _, site in ipairs(sites) do
+        found[g.results[site.call]] = true
+    end
+    local settled = false
+    while not settled do
+        settled = true
+        for _, at in ipairs(flow.order) do
+            for index = 1, flow.resumed[at] and 0 or g.parameterCounts[at] do
+                local id = flat.parameterOf(g, at, index)
+                for _, edge in ipairs(flow.edges[at]) do
+                    if not found[id] and found[flat.carriedOf(g, edge, index)] then
+                        found[id], settled = true, false
+                    end
+                end
+            end
+            local id = g.heads[at]
+            while id ~= 0 do
+                local name = g.operations[id]
+                if (name == "ValueOf" or name == "ValueBits")
+                    and found[flat.argument(g, id, 1) as integer]
+                    and not found[g.results[id]]
+                then
+                    found[g.results[id]], settled = true, false
+                end
+                id = g.nexts[id]
+            end
+        end
+    end
+
+    return found
+end
+
+-- Whether value `id`, which the instruction at `position` uses, is from before it: not
+-- one the instruction made.
+local function isEarlier(g: Graph, flow: Flow, id: integer, position: integer): boolean
+    local definition = g.definitions[id]
+    if definition ~= 0 then
+        return g.positions[definition] ~= position
+    end
+    local home = g.homes[id]
+    if home <= 1 or flow.resumed[home] then
+        return true
+    end
+    for _, from in ipairs(positionOf(g, home) == position and flow.sources[home] or {}) do
+        if g.terminatorPositions[from] == position then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- Has each slot that is not read again before it is written hold nil in place of an
+--- object of `sites`, so that such a slot keeps none.
+export function clearDead(g: Graph, flow: Flow, sites: {Site}, living: Living): nil
+    local found = carriers(g, flow, sites)
+    local windows = windowsOf(g, flow)
+
+    local function clear(id: integer, place: integer, window: integer, slot: integer): nil
+        local value = flat.argument(g, id, place) as integer
+        local position = g.positions[id]
+        local entering = g.operations[id] == "Guard" or isEarlier(g, flow, value, position)
+        if found[value] and windows[window] and not living(position, slot, entering) then
+            local bits = g.results[flat.insert(g, id, "NativeConstant", "uint64", g.positions[id], NIL_BITS)]
+            if g.kinds[value] == "value" then
+                bits = g.results[flat.insert(g, id, "ValueOf", "value", g.positions[id], bits)]
+            end
+            flat.setArgument(g, id, place, bits)
+        end
+    end
+
+    for _, at in ipairs(flow.order) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            if g.operations[id] == "SlotStore" then
+                clear(id, 2, flat.argument(g, id, 1) as integer, flat.argument(g, id, 3) as integer)
+            elseif g.operations[id] == "Guard" then
+                local held = flat.argument(g, id, 2) as flat.FrameState
+                for index, slot in ipairs(held.slots) do
+                    if held.bases[index] == REGS then
+                        clear(
+                            id,
+                            flat.GUARD_OPERANDS + index,
+                            flat.argument(g, id, held.bases[index] + 1) as integer,
+                            slot
+                        )
+                    end
+                end
+            end
+            id = g.nexts[id]
+        end
+    end
+    cleanup.removeUnread(g)
+end
+
+--- Gives each way from a block with others on to a block with others in a block of its
+--- own, for what is made on that way alone.
+export function splitEdges(g: Graph, flow: Flow): nil
+    for _, at in ipairs(flow.order) do
+        for index = 1, g.terminators[at] == "branch" and g.edgeCounts[at] or 0 do
+            local edge = flat.edgeOf(g, at, index)
+            local target = g.targets[edge]
+            if #flow.edges[target] > 1 and not flow.resumed[target] then
+                local between = flat.block(g)
+                flat.terminate(g, between, "jump", {}, {target}, positionOf(g, target))
+                for place = 1, g.carriedCounts[edge] do
+                    flat.carry(g, flat.edgeOf(g, between, 1), flat.carriedOf(g, edge, place))
+                end
+                g.targets[edge], g.carriedCounts[edge] = between, 0
+            end
+        end
+    end
+end

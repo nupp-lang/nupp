@@ -229,6 +229,9 @@ ABSENT(void, typedstorage_markStored, (uint64_t object))
 ABSENT(uint64_t, typedstorage_objectFor,
        (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws,
         void *scope))
+ABSENT(uint64_t, typedstorage_laterObject,
+       (void *ctx, uint64_t refs, uint64_t raws, void *scope))
+ABSENT(void, typedstorage_pay, (void *ctx, void *scope))
 ABSENT(uint64_t, typedstorage_openRegion, (void *ctx))
 ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
 ABSENT(uint64_t, typedstorage_regionObject,
