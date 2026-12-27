@@ -2072,7 +2072,7 @@ List the project's saved runs, newest first.
 A run goes after 7 days, or when the project's runs pass 2 GiB, unless `keep`
 marks it.
 
-Example:
+Examples:
 
     nupp debug list
 
@@ -2114,7 +2114,7 @@ Options:
 ```text [nupp debug delete --help]
 Delete a saved run, with its reports and output.
 
-Example:
+Examples:
 
     nupp debug delete k7f2
 
