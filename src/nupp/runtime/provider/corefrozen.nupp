@@ -1,0 +1,46 @@
+@!internal
+module nupp.runtime.provider.corefrozen
+
+-- The values a program's `comptime` blocks produced, read from the frozen
+-- regions its image holds (nupp.core.bytecode.frozen). A block's value is read
+-- where it is first wanted and kept: every later evaluation of the block
+-- answers the same frozen table.
+
+const frozen = require("nupp.core.bytecode.frozen")
+
+-- A region is one string constant, or several where it is longer than one
+-- constant may be, so the values are kept in a tree with a step for each part.
+local type Kept = {
+    value: any,
+    following: {[string]: any}
+}
+
+local function kept(): Kept
+    return {value = nil, following = {}}
+end
+
+local regions: Kept = kept()
+
+local function step(from: Kept, part: string): Kept
+    local found = from.following[part]
+    if found == nil then
+        found = kept()
+        from.following[part] = found
+    end
+
+    return found as Kept
+end
+
+--- The value held by the region that starts with string `first` and goes on
+--- with those of `rest`, a list or nil.
+export function value(first: any, rest: any): any
+    local at = step(regions, first as string)
+    for _, part in ipairs((rest or {}) as {string}) do
+        at = step(at, part)
+    end
+    if at.value == nil then
+        at.value = frozen.decode((first as string) .. table.concat((rest or {}) as {string}))
+    end
+
+    return at.value
+end

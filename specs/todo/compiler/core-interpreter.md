@@ -548,9 +548,11 @@ uses for saves. Whichever of the two lands first builds the encoder and
 decoder, and the other uses them. The encoding keeps identity, so a table
 reached by two paths stays one object and a cycle is written once.
 `src/nupp/core/bytecode/frozen.nupp` is the encoder and decoder: a graph of
-scalars, tables and sets as bytes, read back frozen. `interp-frozen-encoding`
-still has to write a program's comptime results with it into its image, and
-records join it with their type ids.
+scalars, tables and sets as bytes, read back frozen. Each `comptime` block's
+result is a region of its own among the image's string constants, which the
+program decodes once, where it first reads the block. A block's table is
+therefore frozen, and every evaluation answers the same one. Records join the
+encoding with their type ids.
 
 ### Comptime
 
@@ -735,15 +737,15 @@ graph TD
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
-    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects); the rest of what the verifier holds a function to is still to do.
+    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects) too.
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
-    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and three timed runs, at least one of them on Linux arm64, each take at most 60 s.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
   - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
     - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.
     - A body is compiled as a chunk (`comptime/render.nupp`, `vm/corechunk.nupp`) and runs in-process on the interpreter chunks run on, which is today's until the typed one is the default. What is left is to run the comptime tests on the typed interpreter.
-  - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
+  - [x] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
     - Depends on spec: `incremental-core`
