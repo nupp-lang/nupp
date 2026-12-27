@@ -55,17 +55,14 @@ local function runtimeRunsTyped(): any
     return true
 end
 
--- Both interpreters answer the same for `source`: `expected`, or, when it is nil,
--- whatever today's does.
+-- Both interpreters answer the same for `source`.
 local function same(source: any, expected: any): any
     local ok, value = run(source, false)
     assert(ok, value)
-    if expected ~= nil then
-        test.eq(value, expected, "today's interpreter")
-    end
+    test.eq(value, expected, "today's interpreter")
     local typedOk, typedValue = run(source, true)
     assert(typedOk, typedValue)
-    test.eq(typedValue, value, "the typed interpreter")
+    test.eq(typedValue, expected, "the typed interpreter")
 end
 
 function M.recursionOverIntegers(): nil
@@ -244,7 +241,7 @@ end
 
 local function why(use: function(): any): string
     local ok, problem = pcall(use)
-    return tostring(ok) .. " " .. tostring(problem)
+    return tostring(ok) .. " " .. (tostring(problem):gsub("^.-:(%d+): ", "%1: "))
 end
 
 local function words(text: string): int64
@@ -281,7 +278,13 @@ return table.concat({
     end)
 }, "\n")
 ]],
-        nil
+        "true 16\n"
+        .. "true 10\n"
+        .. "false 35: attempt to get length of a number value\n"
+        .. "false 22: attempt to call a nil value\n"
+        .. "false 22: attempt to call a number value\n"
+        .. "false 26: attempt to call a number value\n"
+        .. "false 26: attempt to call a nil value"
     )
 end
 
