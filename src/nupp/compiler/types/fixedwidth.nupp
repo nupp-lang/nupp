@@ -76,9 +76,8 @@ export function storageOnlyValue(t: T.Type?, seen: {[string]: boolean}?): T.Type
     if raw.tag == "nominal" then
         local origin = (raw.origin or raw) as T.Nominal
         if raw.declKind == "struct"
-            or origin.moduleName == "nupp.mem.span"
-            or apiidentity.canonical(origin.moduleName or "") == "simd"
-            or apiidentity.canonical(origin.sealedModule or "") == "simd"
+            or apiidentity.declaring(origin) == "nupp.mem.span"
+            or apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
         then
             return nil
         end

@@ -42,6 +42,18 @@ local function canonicalPath(path: string): string
     return path
 end
 
+--- The library module that declares the nominal `t`, or its own module's name where the
+--- library has none by that name. Empty for a type of a program's own module that takes
+--- a library module's name: the rules the compiler keeps for the library's types are
+--- not that type's.
+export function declaring(t: any): string
+    if t.shadowsLibrary then
+        return ""
+    end
+
+    return t.moduleName or t.sealedModule or ""
+end
+
 export function legacy(path: string): string
     if path:sub(1, 7) == "io.gpu." then
         for _, private in ipairs(PRIVATE_MODULES) do

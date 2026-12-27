@@ -1559,7 +1559,7 @@ export function install(c: state.Checker): state.StatHandlers
                                 and ((rootType.origin or rootType) as T.Nominal)
                                 or nil
                             if not origin
-                                or (origin.moduleName or origin.sealedModule) ~= "nupp.tasks"
+                                or apiidentity.declaring(origin) ~= "nupp.tasks"
                                 or S.field(view, origin, "name") ~= "Scope"
                             then
                                 taskAggregateWrite = false

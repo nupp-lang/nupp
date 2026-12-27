@@ -11,6 +11,7 @@ than a value, and the constant type strings that ordinary LuaJIT code is written
 with are read the same way, so existing code types without being rewritten.
 ]]
 
+local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local narrowing = require("nupp.compiler.types.narrowing")
@@ -2045,7 +2046,7 @@ export function install(c: state.Checker): nil
                         or nil
                     taskScoped = taskScoped
                         and origin ~= nil
-                        and (origin.moduleName or origin.sealedModule) == "nupp.tasks"
+                        and apiidentity.declaring(origin) == "nupp.tasks"
                         and origin.name == "Scope"
                 end
                 -- A fresh literal can safely carry application task handles. The

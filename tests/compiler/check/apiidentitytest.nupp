@@ -9,6 +9,8 @@ local envMod: any = loader("nupp.compiler.project.env")
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local T: any = loader("nupp.compiler.types")
 
+local projects: any = loader("tests.helpers.tempproject")
+
 local HERE: any = loader("tests.helpers.paths").tests
 local M = {}
 
@@ -106,6 +108,65 @@ function M.everyLibraryRootIsKnownByNameOrListedAsOrdinary(): nil
     for root in pairs(ORDINARY_ROOTS) do
         assert(roots[root], root .. " is no longer a library root")
     end
+end
+
+-- A program may have a module that takes the name of one of the library's. Its types
+-- are its own, so the rules the checker keeps for the library's don't hold for them.
+function M.aProgramsOwnTypeIsNotTheLibrarys(): nil
+    local source = [[
+local region = require("region")
+local simd = require("simd")
+export record Enemy
+    hp: integer
+end
+export record Hud
+    target: Enemy?
+end
+local function make(): Enemy
+    return Enemy(hp = 3)
+end
+export function aim(hud: Hud): integer
+    local level = region.create(make)
+    hud.target = level.root
+    local first, second = simd.pair(1, 2), simd.pair(3, 4)
+    return first == second and 0 or #first.items
+end
+]]
+    local dir = projects.create({
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        [
+            "src/region.nupp"
+        ] = [[
+export record Region<T>
+    root: T
+end
+export function create<T>(build: function(): T): Region<T>
+    return Region(root = build())
+end
+]],
+        [
+            "src/simd.nupp"
+        ] = [[
+export record Vector<T>
+    items: {T}
+end
+export function pair(first: integer, second: integer): Vector<integer>
+    return Vector(items = {first, second})
+end
+]],
+        ["src/main.nupp"] = source,
+    })
+    local env = envMod.new(dir, {cache = false})
+    local _, diagnostics = envMod.checkModuleSource(env, dir .. "/src/main.nupp", source)
+    for name, member in pairs({region = "Region", simd = "Vector"}) do
+        local own = env.resolveModuleExports(env, name).types[member]
+        local library = finalEnv().resolveModuleExports(finalEnv(), name).types[member]
+        test.eq(own.moduleName, name)
+        test.eq(identities.declaring(own), "", "the program declares this " .. member)
+        test.eq(identities.declaring(library), name, "the library declares this " .. member)
+    end
+    os.remove(dir, true)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 end
 
 function M.preservesOneNominalAndOneEvaluatorLibrary(): nil

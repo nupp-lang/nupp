@@ -407,6 +407,13 @@ export record Checker
     --- declarations are that interface rather than a file's private ones.
     declarationFile: boolean
 
+    --- True for a program's own module that takes the name of one of the library's.
+    shadowsLibrary: boolean?
+
+    --- The module's name, or nil where `shadowsLibrary` holds: a name to compare with
+    --- the library's modules.
+    libraryModule: string?
+
     --- The table qualified declarations attach to, so `record M.Point` in a file that
     --- returns M exports Point while `record Other.Point` does not.
     moduleLocal: string?
