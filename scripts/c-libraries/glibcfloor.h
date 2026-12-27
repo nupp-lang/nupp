@@ -12,8 +12,11 @@
 
 #include <features.h>
 
+/* These are glibc's own names, which only features.h may define otherwise.
+ * NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c) */
 #undef __GLIBC_USE_C2X_STRTOL
 #define __GLIBC_USE_C2X_STRTOL 0
 #undef __GLIBC_USE_C23_STRTOL
 #define __GLIBC_USE_C23_STRTOL 0
+/* NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c) */
 #endif
