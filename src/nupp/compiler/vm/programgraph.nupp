@@ -2656,7 +2656,11 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- which makes it callable from Lua and gives its instances the
         -- metatable a field is read by name through, at a callsite of its
         -- own (taggedstructs.declare).
-        if taggedstructs.declaration(node) and (p.chunk or moduleNames[taggedstructs.MODULE]) then
+        -- One of a `cdef struct` gives a program that can save snapshots its
+        -- layout, the same way (taggedstructs.describeLayout).
+        if taggedstructs.declaration(node) and (p.chunk or moduleNames[taggedstructs.MODULE])
+            or taggedstructs.described(node) and p.snapshotRecords
+        then
             local anchor = need(cst.firstToken(node), "a struct declaration needs a source position")
             local exprs = {}
             for index = 1, 2 do

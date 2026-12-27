@@ -139,6 +139,39 @@ return answer as int64
 
 conformance.case(
     "typed-bytecode#canonical-suspended-frame",
+    "a suspended typed frame goes in a snapshot beside a record and globals of its chunk",
+    function(): nil
+        -- The chunk is one `load` runs, so its functions hold its environment.
+        local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const snapshots = require("nupp.vm.snapshot")
+local record Point
+    x: integer
+end
+local co = coroutine.create(function(): integer
+    local point = Point(x = 5)
+    local answer = body(7)
+    assert(point is Point, "the record keeps its type")
+    return math.max(answer + point.x, Point(x = 1).x)
+end)
+local ok, sent = coroutine.resume(co)
+assert(ok and sent == 7 and coroutine.status(co) == "suspended")
+local restored = snapshots.loadThread(snapshots.saveThread(co))
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer as int64
+]]
+            ),
+            12
+        )
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
     "a suspended typed frame keeps its vector slots through a snapshot",
     function(): nil
         -- 40 and 2 sit in the lanes of vector slot 0 across the yield, with

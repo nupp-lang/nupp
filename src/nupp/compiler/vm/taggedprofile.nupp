@@ -1066,6 +1066,9 @@ export function hooks(keepRecords: boolean?): any
     end
     profile.erasedStatement = function(ctx: any, stat: any): nil
         erasedStatement(ctx, stat, true)
+        if stat.kind == "cdefStruct" then
+            taggedstructs.describeLayout(ctx, stat)
+        end
     end
     -- `local {a, b as c} = source`: the source once, then each value
     -- entry's field in order; a `type` entry's place is nil. A source that
