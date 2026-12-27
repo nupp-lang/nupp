@@ -91,7 +91,13 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         path: string
     }} = {}
     local removed: {any} = {}
+    -- The statement after each one that may open a block inside the file, and the
+    -- statements that open one.
+    local following: {[any]: any} = {}
+    local opening: {[any]: boolean} = {}
     local ours: {[any]: boolean} = {}
+    -- The first name of each `Point as Spot`, which binds nothing here.
+    local selected: {[any]: boolean} = {}
     -- Modules and types the file's own imports already bind, by path and name.
     local modules: {[string]: string} = {}
     local types: {[string]: {[string]: boolean}} = {}
@@ -154,6 +160,7 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             end
             for _, entry in ipairs(stat.pattern) do
                 bind(entry.alias or entry.sourceName, module, entry.sourceName.text, entry.typeOnly ~= nil)
+                selected[entry.sourceName] = entry.alias ~= nil
             end
             removed[#removed + 1] = stat
             return true
@@ -200,6 +207,12 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             end
             return
         end
+        if node.stats and parent ~= nil and parent ~= result.root and #node.stats > 0 then
+            opening[node.stats[1]] = true
+            for index = 1, #node.stats - 1 do
+                following[node.stats[index]] = node.stats[index + 1]
+            end
+        end
         for _, child in ipairs(node) do
             walk(child, node)
         end
@@ -211,7 +224,10 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     local previous: any = nil
     for _, token in ipairs(result.tokens) do
         local definition: any = token.definition
-        if token.kind == "name" and not (previous and (previous.kind == "." or previous.kind == ":")) then
+        if token.kind == "name"
+            and not selected[token]
+            and not (previous and (previous.kind == "." or previous.kind == ":"))
+        then
             if definition ~= nil and definition.lexical and not ours[definition] then
                 taken[token.text] = true
             end
@@ -369,6 +385,15 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             if ending then
                 from = from - #indent
                 to = (ending as integer) - 1
+                if opening[stat] then
+                    -- The blank line after it would open the block.
+                    local blank = source:match("^[ \t]*\n()", to + 1)
+                    if blank then
+                        to = (blank as integer) - 1
+                    elseif following[stat] then
+                        opening[following[stat]] = true
+                    end
+                end
             end
             replace(from, to, "")
         end
