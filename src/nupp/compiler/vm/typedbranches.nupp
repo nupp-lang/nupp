@@ -29,7 +29,12 @@ export type Fused = {
     whenTrue: Jump?,
 
     --- The jump that takes the second edge.
-    whenFalse: Jump?
+    whenFalse: Jump?,
+
+    --- The value whose truth decides instead, where all the block's test does is
+    --- negate it, and whether the first edge is taken when it is false.
+    truth: integer?,
+    negated: boolean?
 }
 
 --- How many times each value of `g` is read, by an operation, a terminator or
@@ -85,7 +90,8 @@ local function opposite(op: string, left: integer, right: integer): Jump?
 end
 
 --- The branch that ends `block` fused with its test, or nil when the test is
---- not a comparison of two integers or two floats that nothing else reads.
+--- neither a comparison of two integers or two floats that nothing else reads nor
+--- the opposite of a tagged value, as `or` and `and` leave twice over.
 --- `classes` are the graph's typed values and `counts` how often each value is
 --- read.
 export function fused(block: any, classes: {[integer]: string}, counts: {[integer]: integer}): Fused?
@@ -101,15 +107,17 @@ export function fused(block: any, classes: {[integer]: string}, counts: {[intege
         negated = not negated
         at -= 1
     end
+    local truth: Fused? = at < #block.op and classes[value] == nil and {from = at + 1, truth = value, negated = negated}
+        or nil
     local op = block.op[at]
     if at == 0 or block.dst[at] ~= value or counts[value] ~= 1 or op ~= "Lt" and op ~= "Le" and op ~= "Eq" then
-        return nil
+        return truth
     end
     local args = block.args[at]
     local left: integer, right: integer = args[1], args[2]
     local name = coretyping.rule(op as string, args, {classes[left], classes[right]})
     if name == nil then
-        return nil
+        return truth
     end
     local holds: Jump = {op = "J" .. (name as string), left = left, right = right}
     local fails = opposite(name as string, left, right)

@@ -1232,30 +1232,36 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     yield nil
                 end
                 case "branch" -> do
-                    local taken, other = #edgeMoves(term.edges[1], 0) == 0, #edgeMoves(term.edges[2], 0) == 0
+                    local truth = fused ~= nil and (fused as typedbranches.Fused).truth or nil
+                    local first, second = term.edges[1], term.edges[2]
+                    if truth ~= nil and (fused as typedbranches.Fused).negated then
+                        first, second = second, first
+                    end
+                    local taken, other = #edgeMoves(first, 0) == 0, #edgeMoves(second, 0) == 0
                     local next = following and destination(following) or nil
-                    local condition: integer = fused == nil and valueIn(term.value, position) or 0
+                    local condition: integer = (fused == nil or truth ~= nil) and valueIn(truth or term.value, position)
+                        or 0
                     -- JmpIfNot is a v8 handler: an earlier profile's dispatch
                     -- sends it to Invalid (guestbuild's handler table).
                     local inverts = catalog.schema.version >= 8
-                    if fused ~= nil then
+                    if fused ~= nil and truth == nil then
                         fusedBranch(fused as typedbranches.Fused, term, position, following, taken, other)
-                    elseif inverts and other and (not taken or destination(term.edges[1].target) == next) then
+                    elseif inverts and other and (not taken or destination(first.target) == next) then
                         -- The edge taken when it is false copies nothing: branch
                         -- straight there unless true, and fall into the other.
                         local at = emit({"JmpIfNot", condition, 0}, position)
-                        patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[2].target)}
-                        edgeCopies(term.edges[1], position, 0, following)
+                        patches[#patches + 1] = {at = at, operand = 3, target = destination(second.target)}
+                        edgeCopies(first, position, 0, following)
                     elseif taken then
                         -- The taken edge copies nothing: branch straight to it.
                         local at = emit({"JmpIf", condition, 0}, position)
-                        patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[1].target)}
-                        edgeCopies(term.edges[2], position, 0, following)
+                        patches[#patches + 1] = {at = at, operand = 3, target = destination(first.target)}
+                        edgeCopies(second, position, 0, following)
                     else
                         local at = emit({"JmpIf", condition, 0}, position)
-                        edgeCopies(term.edges[2], position, 0)
+                        edgeCopies(second, position, 0)
                         instructions[at][3] = #instructions - at
-                        edgeCopies(term.edges[1], position, 0, following)
+                        edgeCopies(first, position, 0, following)
                     end
                     yield nil
                 end

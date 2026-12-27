@@ -1683,4 +1683,37 @@ return greeted(nil) .. " " .. greeted(named("a")) .. " " .. each({"b", "c"}, |it
     same(source, "nobody hello a b!c!")
 end
 
+-- A branch on the opposite of a value reads the value, once or twice negated.
+function M.aBranchReadsWhatItsTestNegates(): nil
+    const source = [[
+local function either(a: any, b: any): any
+    return a or b
+end
+local function both(a: any, b: any): any
+    return a and b
+end
+local function neither(a: any): string
+    if not a then
+        return "no"
+    end
+    return "yes"
+end
+local function looped(list: {any}): integer
+    local at: integer = 1
+    while not list[at] do
+        at += 1
+    end
+    return at
+end
+local out = {}
+for _, a in ipairs({false, 0, "x", true}) do
+    out[#out + 1] = tostring(either(a, "b")) .. tostring(both(a, "b")) .. neither(a)
+end
+return table.concat(out, " ") .. " " .. tostring(either(nil, false)) .. tostring(both(nil, 1)) .. neither(nil)
+    .. " " .. looped({false, false, 2.5})
+]]
+    test.eq(conformance.opcodes(source, true)["NOT.V"], nil, "a branch's test is negated")
+    same(source, "bfalseno 0byes xbyes truebyes falsenilno 3")
+end
+
 return M
