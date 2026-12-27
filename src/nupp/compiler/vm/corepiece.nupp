@@ -283,8 +283,8 @@ local function typed(state: any, unit: any, owners: {any}, symbols: {any}, named
         locals[owner.id] = index - 1
     end
 
-    local function parameters(signature: integer?): {string}
-        return signature ~= nil and output.signatures[signature + 1].params or {}
+    local function signatureAt(signature: integer?): any
+        return signature ~= nil and output.signatures[signature + 1] or {params = {}}
     end
 
     local known: {Facts} = {}
@@ -292,7 +292,7 @@ local function typed(state: any, unit: any, owners: {any}, symbols: {any}, named
         known[at] = functiontyping.facts(
             g,
             owners[at],
-            parameters(output.catalog[at].signature),
+            signatureAt(output.catalog[at].signature),
             function(term: any): any
                 return functiontyping.calleeOf(output, named, term)
             end,
@@ -304,13 +304,13 @@ local function typed(state: any, unit: any, owners: {any}, symbols: {any}, named
     functiontyping.place(output, known)
     for index, symbol in ipairs(symbols) do
         if symbol.kind == "function" then
-            symbol.entry = functiontyping.declared(named[#owners + index], parameters(symbol.signature))
+            symbol.entry = functiontyping.declared(named[#owners + index], signatureAt(symbol.signature))
         end
     end
     local lines: {string} = {}
     for at = 2, #owners do
         local entry = typedentries.text(known[at].entry)
-        if entry ~= functiontyping.declared(owners[at], parameters(output.catalog[at].signature)) then
+        if entry ~= functiontyping.declared(owners[at], signatureAt(output.catalog[at].signature)) then
             lines[#lines + 1] = PUBLISHED_LINE .. state.keys[owners[at]] .. PUBLISHED_FIELD .. entry
         end
     end

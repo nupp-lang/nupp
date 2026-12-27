@@ -1191,4 +1191,28 @@ return largest(3, 4)
     assert(jumps > 0, "no typed jump to alter")
 end
 
+-- A function that takes any number of arguments is given a table of them,
+-- which a typed call, passing each in its place, does not make.
+function M.aCallGathersAnyNumberOfArguments(): nil
+    local source = [[
+local function pack(...: any): any
+    return {n = select("#", ...), ...}
+end
+local function answers(): string
+    local one = pack({x = 1})
+    local text = pack("a")
+
+    return one.n .. "," .. tostring(one[1].x) .. "," .. text.n .. "," .. tostring(text[1])
+end
+return answers()
+]]
+    for _, typed in ipairs({false, true}) do
+        if not typed or runtimeRunsTyped() then
+            local ok, answer = run(source, typed)
+            assert(ok, answer)
+            test.eq(answer, "1,1,1,a")
+        end
+    end
+end
+
 return M
