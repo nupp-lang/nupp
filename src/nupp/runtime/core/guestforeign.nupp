@@ -531,13 +531,13 @@ end
 -- A foreign call through `descriptor` of the arguments in a pack, whose count is at
 -- its key 0.
 export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint64
+    local from = Arguments(packValue & values.PAYLOAD, 0ULL)
     local d = strings.header(descriptor)
     if d == 0ULL or packValue & values.TAG_MASK ~= values.TAG_OBJ then
         error("foreign call: its descriptor or arguments are malformed")
     end
     local pack = packValue & values.PAYLOAD
     local count = guestvalues.intvalue(tables.get(pack, values.TAG_INTEGER))
-    local from = Arguments(pack, 0ULL)
     @unsafe do
         return invoke(ctx, d, from as Arguments*, count)
     end
@@ -548,6 +548,10 @@ end
 -- chunk's check holds them inside the window and the signature inside its table
 -- (chunkadmission). Slot `base` roots a struct it answers.
 export function staged(ctx: voidptr, frame: voidptr, pc: voidptr, index: uint64, base: uint64, count: uint64): uint64
+    local from = Arguments(
+        0ULL,
+        native.load64(frame, native.fieldOffset<frames.Frame>("values")) + base * native.word(WORD)
+    )
     local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
     guestscope.librarySite(ctx, frame, pc, count, 0ULL)
     guestscope.nameLibrary(ctx, librarycalls.libraryname(librarycalls.FOREIGN_CALL))
@@ -556,8 +560,6 @@ export function staged(ctx: voidptr, frame: voidptr, pc: voidptr, index: uint64,
         owner,
         catalog.csigDescriptor(native.loadPointer(ctx, context.CATALOG), owner, index)
     )
-    local window = native.load64(frame, native.fieldOffset<frames.Frame>("values")) + base * native.word(WORD)
-    local from = Arguments(0ULL, window)
     local answer: uint64 = 0ULL
     @unsafe do
         answer = invoke(ctx, descriptor, from as Arguments*, native.index(count))

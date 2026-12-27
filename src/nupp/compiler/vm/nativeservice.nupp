@@ -3817,6 +3817,8 @@ local supportPaths = {
     {"nupp.runtime.core.hostc", "src/nupp/runtime/core/hostc.nupp"},
     {"nupp.runtime.core.corestrings", "src/nupp/runtime/core/corestrings.nupp"},
     {"nupp.runtime.core.corestorage", "src/nupp/runtime/core/corestorage.nupp"},
+    {"nupp.runtime.core.storagepages", "src/nupp/runtime/core/storagepages.nupp"},
+    {"nupp.runtime.vm.snapshotcards", "src/nupp/runtime/vm/snapshotcards.nupp"},
     {"nupp.runtime.core.coreintegers", "src/nupp/runtime/core/coreintegers.nupp"},
     {"nupp.runtime.core.storage", "src/nupp/runtime/core/storage.nupp"},
     {"nupp.runtime.core.sharedbacking", "src/nupp/runtime/core/sharedbacking.nupp"}
