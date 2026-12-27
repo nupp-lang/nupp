@@ -217,11 +217,16 @@ local function coreModule(result: any, name: any, path: any): ...any
     end
 end
 
--- Whether a checked parse lowers alone as the module it declares. One that
--- reads another module's value (a bare bundled root, `serde`) does not, and
--- compiles as a module instance, whose requires the running program answers.
+-- Whether a checked parse needs a module it does not carry to lower alone as
+-- the module it declares: one whose value it reads (a bare bundled root,
+-- `serde`), or one whose factory the core calls for it (a derived record). It
+-- then compiles as a module instance, whose requires the running program
+-- answers.
 local function unresolved(problem: any): ...any
-    return tostring(problem):find("unresolved executable reference", 1, true) ~= nil
+    local text = tostring(problem)
+
+    return text:find("unresolved executable reference", 1, true) ~= nil
+        or text:find("checked factory is missing", 1, true) ~= nil
 end
 
 --- Loads a checked parse as a function that runs the fragment's body and
