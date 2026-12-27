@@ -7068,7 +7068,10 @@ function M.coroutinePageDocumentsComputedPacksAndWorkerExamples(): nil
     for method, examples in pairs({work = {"double", "hashes"}, worker = {"request", "events"}}) do
         local section = assert(markdown:match("::: api%-item coroutine%.Scope%." .. method .. "\n(.-)\n:::"))
         for _, example in ipairs(examples) do
-            assert(section:find("module example." .. example, 1, true), "missing " .. method .. " example: " .. example)
+            assert(
+                section:find("-- example/" .. example .. ".nupp", 1, true),
+                "missing " .. method .. " example: " .. example
+            )
         end
     end
     loader("tests.helpers.scratchdir").remove(dir)
