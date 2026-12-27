@@ -24,6 +24,10 @@ A number a type test has proved (nupp.compiler.vm.provednumbers) stays in its va
 and arithmetic after the test reads it by `ANYCAST`, so its result is typed. What such a
 result reaches wraps, as the operation it stands for does (`Classes.wraps`).
 
+A number the checker says may be nil, or one `doubtful` leaves tagged, stays in its value
+slot too, and arithmetic reads it by a checked `UNBOX`, which raises on nil as the
+operation would (`Classes.expected`).
+
 Every other value stays a value slot. A typed value an operation without a
 typed form reads is boxed for it, so the classes this answers only decide
 where a number lives, never what an operation means beyond the integer
@@ -42,6 +46,9 @@ const U32_POPCOUNT = 180
 
 -- The class a checked kind's values take, if any.
 const KIND_CLASSES: {[string]: string} = {int64 = "i", integer = "i", float64 = "f", float = "f"}
+
+-- The class of a checked kind that may also be nil, which only arithmetic unboxes.
+const NILABLE_CLASSES: {[string]: string} = {["int64?"] = "i", ["float64?"] = "f"}
 
 --- The class of checked kind `kind`, or nil when its values stay tagged.
 export function kindClass(kind: string?): string?
@@ -142,16 +149,37 @@ end
 -- left out, since their typed forms trap where today's wrap.
 const NARROWING: {[string]: boolean} = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true, Eq = true}
 
---- The classes the numbers a test has proved have for operation `op` with operands
---- `args`, among those `proved` in its block, or nil when `op` narrows none.
-export function narrowing(op: string, args: {integer}, proved: {[integer]: string}?): {[integer]: string}?
-    if proved == nil then
-        return nil
-    elseif NARROWING[op] or op == "LibCall" and corelibrary.split(args[1]) == DIVIDE then
+--- The classes the tagged numbers operation `op` with operands `args` reads have for
+--- it, among those a test has `proved` in its block and those the checker `expected`,
+--- or nil when `op` narrows none. Equality takes a nil, so it narrows only what a test
+--- proved.
+export function narrowing(
+    op: string,
+    args: {integer},
+    proved: {[integer]: string}?,
+    expected: {[integer]: string}?
+): {[integer]: string}?
+    local call = op == "LibCall" and corelibrary.split(args[1]) or nil
+    if not (NARROWING[op] or call == DIVIDE) then
+        proved = nil
+    end
+    if not (ARITHMETIC[op] or call ~= nil and ARITHMETIC_CALLS[call as integer]) then
+        expected = nil
+    end
+    if expected == nil or next(expected as {[integer]: string}) == nil then
         return proved
     end
+    local found: {[integer]: string}? = nil
+    for index = call ~= nil and 2 or 1, #args do
+        local value = args[index]
+        local class = proved ~= nil and proved[value] or (expected as {[integer]: string})[value]
+        if class ~= nil then
+            found = found or {}
+            found[value] = class
+        end
+    end
 
-    return nil
+    return found
 end
 
 -- The operations whose integer forms wrap or trap.
@@ -325,7 +353,11 @@ export type Classes = {
     --- The integers made from a proved number, whose arithmetic wraps rather than
     --- traps. The program's own test can come from anywhere, plain Lua included, and
     --- today's operation on what it proves wraps.
-    wraps: {[integer]: boolean}
+    wraps: {[integer]: boolean},
+
+    --- The class of each value the checker says is a number or nil, which stays tagged
+    --- and which arithmetic unboxes where it reads it.
+    expected: {[integer]: string}
 }
 
 -- The values of `g` that may be nil though their checked kind says a number: what a
@@ -428,6 +460,10 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
     local kinds: {[integer]: string} = checked or {}
     local computed = next(kinds) ~= nil and computing(g, calleeOf) or {}
     local words = counted(g)
+    local expected: {[integer]: string} = {}
+    for value, kind in pairs(kinds) do
+        expected[value] = kindClass(kind) or NILABLE_CLASSES[kind]
+    end
     local unmade = unfinished(g)
     local unsure = (next(computed) ~= nil or next(words) ~= nil) and doubtful(g) or {}
 
@@ -551,7 +587,7 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
                         if op == "LibCall" then
                             operandClasses[1] = nil
                         end
-                        local narrowed = narrowing(op, args, known)
+                        local narrowed = narrowing(op, args, known, expected)
                         local wrapped = false
                         for index = first, #args do
                             local value = args[index]
@@ -561,7 +597,7 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
                             local held = classOf(value)
                             if held == nil and class[value] ~= nil and narrowed ~= nil then
                                 held = narrowed[value]
-                                wrapped = wrapped or held == "i"
+                                wrapped = wrapped or held == "i" and known ~= nil and known[value] ~= nil
                             elseif held == "i" then
                                 wrapped = wrapped or loose(value)
                             end
@@ -614,8 +650,9 @@ export function classes(g: any, owner: any, calleeOf: function(any): any, checke
     for value, held in pairs(class) do
         if held == "i" or held == "f" then
             out[value] = held
+            expected[value] = nil
         end
     end
 
-    return {of = out, wraps = wraps}
+    return {of = out, wraps = wraps, expected = expected}
 end

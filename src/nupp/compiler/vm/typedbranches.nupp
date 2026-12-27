@@ -92,9 +92,15 @@ end
 --- The branch that ends `block` fused with its test, or nil when the test is
 --- neither a comparison of two integers or two floats that nothing else reads nor
 --- the opposite of a tagged value, as `or` and `and` leave twice over.
---- `classes` are the graph's typed values and `counts` how often each value is
---- read.
-export function fused(block: any, classes: {[integer]: string}, counts: {[integer]: integer}): Fused?
+--- `classes` are the graph's typed values, `counts` how often each value is read, and
+--- `proved` and `expected` the tagged numbers it may narrow (coretyping.narrowing).
+export function fused(
+    block: any,
+    classes: {[integer]: string},
+    counts: {[integer]: integer},
+    proved: {[integer]: string}?,
+    expected: {[integer]: string}?
+): Fused?
     local term = block.term
     if term.kind ~= "branch" then
         return nil
@@ -115,7 +121,11 @@ export function fused(block: any, classes: {[integer]: string}, counts: {[intege
     end
     local args = block.args[at]
     local left: integer, right: integer = args[1], args[2]
-    local name = coretyping.rule(op as string, args, {classes[left], classes[right]})
+    local narrowed = coretyping.narrowing(op as string, args, proved, expected) or {}
+    local name = coretyping.rule(op as string, args, {
+        classes[left] or narrowed[left],
+        classes[right] or narrowed[right]
+    })
     if name == nil then
         return truth
     end

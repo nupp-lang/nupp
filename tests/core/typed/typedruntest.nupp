@@ -1716,4 +1716,72 @@ return table.concat(out, " ") .. " " .. tostring(either(nil, false)) .. tostring
     same(source, "bfalseno 0byes xbyes truebyes falsenilno 3")
 end
 
+-- A number the checker says may be nil is unboxed where arithmetic reads it, after a
+-- test, a default or neither, and raises on nil as today's operation does.
+function M.aNumberThatMayBeNilIsUnboxedWhereItIsRead(): nil
+    const source = [[
+local record Range
+    low: integer?
+    scale: float64?
+end
+local function defaulted(r: Range, n: integer): integer
+    return n - (r.low or 9) * 2
+end
+local function coalesced(r: Range, n: float64): float64
+    return n * (r.scale ?? 0.5)
+end
+local function tested(low: integer?, n: integer): integer
+    if low ~= nil then
+        return n % low
+    end
+    return -n
+end
+local function filled(low: integer?, n: integer): boolean
+    if low == nil then
+        low = -3
+    end
+    return n < low
+end
+local function between(r: Range, n: integer): boolean
+    local low = r.low
+    return low ~= nil and low <= n and n <= low + 2
+end
+local function halved(scale: float64?): float64
+    if scale == nil then
+        return 0.0
+    end
+    return -scale / 2.0
+end
+local function same(low: integer?, n: integer): boolean
+    return low == n
+end
+local function unchecked(low: any, n: integer): integer
+    return n + (low as integer)
+end
+local big: integer = 9007199254740993
+local set, unset = Range(low = -7, scale = -1.5e300), Range()
+local out = {
+    defaulted(set, big), defaulted(unset, big), coalesced(set, 0.25), coalesced(unset, 0.25),
+    tested(-7, big), tested(nil, 4), tostring(filled(nil, -4)), tostring(filled(big, big)),
+    tostring(between(set, -5)), tostring(between(set, -4)), tostring(between(unset, 1)),
+    halved(-0.75), tostring(same(nil, 1)), tostring(same(big, big)), unchecked(big, 1)
+}
+for index, value in ipairs(out) do
+    out[index] = tostring(value)
+end
+local ok, problem = pcall(unchecked, nil, 1)
+local text = tostring(problem):gsub("^.-:%d+: ", "")
+return table.concat(out, " ") .. " " .. tostring(ok) .. " " .. text
+]]
+    local counts = conformance.opcodes(source, true)
+    for _, op in ipairs({"Add", "Sub", "Mul", "Mod", "Lt", "Le"}) do
+        test.eq(counts[op], nil, op .. " reads a tagged number")
+    end
+    same(
+        source,
+        "9007199254741007 9007199254740975 -3.75e299 0.125 -2 -4 true false true false false 0.375 false true "
+        .. "9007199254740994 false attempt to perform arithmetic on a nil value"
+    )
+end
+
 return M

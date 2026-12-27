@@ -148,6 +148,32 @@ local function nullableType(t: any): boolean
     return t ~= nil and (t.tag == "nil" or t.tag == "union" and t.hasNil == true)
 end
 
+-- The kind of number checked type `t` says a value is, with a `?` after it where the
+-- value may be nil too, or nil when it says another thing or more than one. A literal's
+-- type is its base's, as `count or 9` is `integer | 9`.
+local function numberKind(t: any): string?
+    if t == nil then
+        return nil
+    elseif t.tag == "literal" then
+        return type(t.constant) == "number" and numberKind(t.base) or nil
+    elseif t.tag ~= "union" or t.members == nil then
+        local kind = typeKind(t)
+        return (kind == "int64" or kind == "float64") and kind or nil
+    end
+    local found: string? = nil
+    for _, member in ipairs(t.members) do
+        if member.tag ~= "nil" then
+            local kind = numberKind(member)
+            if kind == nil or found ~= nil and found ~= kind then
+                return nil
+            end
+            found = kind
+        end
+    end
+
+    return found ~= nil and nullableType(t) and found .. "?" or found
+end
+
 -- The kind a binding's value has.
 local function kindOf(ev: any, x: any): string
     if isKnown(x) then
@@ -4810,8 +4836,8 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     graph.verify(g)
     chosen.finish(ev.ctx)
     -- What the checker says each value is, for a typed derivation to class it
-    -- by (nupp.compiler.vm.checkedkinds): a number of one kind that cannot be
-    -- nil. Worked out only when one asks.
+    -- by (nupp.compiler.vm.checkedkinds): a number of one kind, and whether it may
+    -- be nil. Worked out only when one asks.
     -- The types name the values the build handed out, which finishing it
     -- forwarded, carried and renumbered; a value two of them make kinds
     -- disagree about keeps none.
@@ -4821,14 +4847,15 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         local kinds: {[integer]: string} = {}
         local disputed: {[integer]: boolean} = {}
         for value, t in pairs(types) do
-            local kind = not nullableType(t) and typeKind(t) or nil
-            if kind == "int64" or kind == "float64" then
+            local kind = numberKind(t)
+            if kind ~= nil then
                 for _, id in ipairs(finalIds(value as integer)) do
                     local held = kinds[id]
-                    if held ~= nil and held ~= kind then
+                    if held == nil or held == kind .. "?" then
+                        kinds[id] = kind as string
+                    elseif held ~= kind and held .. "?" ~= kind then
                         disputed[id] = true
                     end
-                    kinds[id] = kind as string
                 end
             end
         end
