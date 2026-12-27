@@ -88,9 +88,11 @@ local function fire(entry: any): nil
     end
 end
 
--- Tasks parked on a nupp.suspension wait, and the next one to give a source turn.
+-- Tasks parked on a nupp.suspension wait, and the next one to give a source turn. A
+-- restored game's list is empty, so a capture must not fall inside a `changing` one.
 local suspended: {any} = {}
 local suspendCursor: integer = 0
+local changing = false
 
 -- Tasks a drain holds before an external operation, and the waits a restored
 -- game's capture interrupted, which the next step fails.
@@ -122,7 +124,8 @@ local function waitSource(): boolean
             break
         end
         suspendCursor = suspendCursor % count + 1
-        if readiness.waitOnce(suspended[suspendCursor].waiting) then
+        local entry = suspended[suspendCursor]
+        if entry ~= nil and readiness.waitOnce(entry.waiting) then
             return true
         end
     end
@@ -216,7 +219,10 @@ local function step(): nil
             and not readiness.hosted()
             and not readiness.hasActiveSources()
         then
-            suspended[1].refuse()
+            local first = suspended[1]
+            if first ~= nil then
+                first.refuse()
+            end
             return
         end
         if polling or owner ~= nil then
@@ -482,24 +488,30 @@ local INTERRUPTED = reactor.Completion(value = -2)
 local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
     while not waiting:ready() do
         local answer = reactor.suspend(function(resume: reactor.Waker): function(): nil
+            changing = true
             local entry: any = {waiting = waiting, index = #suspended + 1}
             suspended[entry.index] = entry
+            changing = false
             const record = current()
             if record ~= nil then
                 record.inspectionWait = waiting
             end
 
+            -- A restored game's entry is not in its scheduler's list, whatever its
+            -- index.
             local function settle(): boolean
-                local index = entry.index
-                if index == 0 then
+                if entry.index == 0 then
                     return false
                 end
-                local last = #suspended
-                local moved = suspended[last]
-                suspended[index] = moved
-                moved.index = index
-                suspended[last] = nil
+                changing = true
+                if suspended[entry.index] == entry then
+                    const moved = suspended[#suspended]
+                    suspended[entry.index] = moved
+                    moved.index = entry.index
+                    suspended[#suspended] = nil
+                end
                 entry.index = 0
+                changing = false
                 if record ~= nil then
                     record.inspectionWait = nil
                 end
@@ -518,18 +530,10 @@ local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Wa
                 end
             end
 
-            -- A restored game's entry is not in its scheduler's list.
             entry.interrupt = function(): nil
-                if suspended[entry.index] == entry then
-                    settle()
-                elseif entry.index == 0 then
-                    return
+                if settle() then
+                    resume(INTERRUPTED)
                 end
-                entry.index = 0
-                if record ~= nil then
-                    record.inspectionWait = nil
-                end
-                resume(INTERRUPTED)
             end
 
             return function(): nil
@@ -1915,10 +1919,13 @@ export function snapshotTables(): {[any]: string}
     return {[taskqueue.timers] = "scheduler timers"}
 end
 
---- Why a capture cannot stop here, or nil: inside an `atomic` section, or in a
---- wait that something outside ends, unless the capture interrupts those.
+--- Why a capture cannot stop here, or nil: inside an `atomic` section or a change to
+--- the waits, or in a wait that something outside ends, unless the capture interrupts
+--- those.
 export function waitProblem(): string?
-    if #sections > 0 then
+    if changing then
+        return "the scheduler is changing its waits"
+    elseif #sections > 0 then
         return "a nupp.snapshot.atomic section is running"
     elseif not operations.interrupting() and (#suspended > 0 or #readiness.blocked() > 0) then
         return "a task waits on a suspension source"
