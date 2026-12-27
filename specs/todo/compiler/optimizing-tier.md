@@ -539,8 +539,7 @@ graph TD
   opt_hot_reload --> opt_result_destinations
   opt_result_destinations --> opt_background_compile
   opt_background_compile --> opt_osr
-  opt_osr --> opt_perf_lines
-  opt_perf_lines --> opt_perf
+  opt_osr --> opt_perf
   opt_perf --> opt_pass_check
   opt_perf --> opt_gvn
   opt_perf --> opt_licm
