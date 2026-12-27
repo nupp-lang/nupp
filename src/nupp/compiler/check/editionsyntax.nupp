@@ -63,11 +63,12 @@ export function numberNode(at: any, value: integer): any
     return {token, kind = "number", token = token}
 end
 
---- The binary expression `lhs op rhs`, placed at `at`.
+--- The binary expression `lhs op rhs`, placed at `at`. `inserted` marks it as the
+--- checker's own, whose operands no parentheses in the text keep together.
 export function binop(lhs: any, op: string, rhs: any, at: any): any
     local token = tokenAt(at, op, op)
 
-    return {lhs, token, rhs, kind = "binop", lhs = lhs, op = token, rhs = rhs}
+    return {lhs, token, rhs, kind = "binop", inserted = true, lhs = lhs, op = token, rhs = rhs}
 end
 
 --- A parenthesized argument list of `exprs`, placed at `at`.

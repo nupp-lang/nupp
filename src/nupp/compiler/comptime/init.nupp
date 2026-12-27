@@ -26,6 +26,8 @@ const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.
 local execute = require("nupp.compiler.comptime.execute")
 local metatable = require("nupp.internal.metatable")
 local stringhelpers = require("nupp.runtime.stringhelpers")
+local editiontwo = require("nupp.internal.editiontwo")
+local renderer = require("nupp.compiler.comptime.render")
 
 ----------------------------------------------------------------------------
 -- Limits
@@ -45,6 +47,10 @@ local function canonicalNode(node): string
         if cst.isToken(value) then
             parts[#parts + 1] = value.kind .. ":" .. tostring(#value.text) .. ":" .. value.text
         elseif type(value) == "table" then
+            if value.kind == "binop" and value.inserted then
+                -- Its operands are grouped by the node, not by the tokens.
+                parts[#parts + 1] = "inserted"
+            end
             for _, child in ipairs(value) do
                 visit(child)
             end
@@ -117,14 +123,45 @@ local function closedHelperSource(node: any, filename: string?): (string, string
     local source, canonical = {}, {}
     local changed = false
 
+    -- A token the checker wrote has no space before it to part two words.
+    local function appendText(text: string): nil
+        local before = source[#source]
+        if before and before:find("[%w_]$") and text:find("^[%w_]") then
+            source[#source + 1] = " "
+        end
+        source[#source + 1] = text
+    end
+
     local function appendToken(token)
-        source[#source + 1] = cst.textOf(token)
+        appendText(cst.textOf(token))
         canonical[#canonical + 1] = token.kind .. ":" .. tostring(#token.text) .. ":" .. token.text
     end
 
     local function walk(value)
         if cst.isToken(value) then
             appendToken(value)
+            return
+        elseif value.kind == "binop" and value.inserted then
+            canonical[#canonical + 1] = "inserted"
+            appendText("((")
+            walk(value.lhs)
+            appendText(") ")
+            appendToken(value.op)
+            appendText(" ")
+            walk(value.rhs)
+            appendText(")")
+            return
+        elseif value.kind == "localStmt" and value.editionPosition then
+            -- The checker's own binding has no `local` or `=` among its tokens.
+            canonical[#canonical + 1] = "position"
+            appendText(" local ")
+            appendToken(value.names[1])
+            appendText(" = ")
+            walk(value.exprs[1])
+            return
+        elseif renderer.isEditionTwo(value) then
+            canonical[#canonical + 1] = renderer.EDITION_TWO
+            appendText(renderer.EDITION_TWO)
             return
         end
         if value.kind == "name" and value.token then
@@ -151,7 +188,7 @@ local function closedHelperSource(node: any, filename: string?): (string, string
             path = path and apiidentity.canonical(path) or nil
             if path and (path == "types" or path:sub(1, 6) == "types.") and path ~= token.text then
                 local text = cst.textOf(token)
-                source[#source + 1] = text:sub(1, #text - #token.text) .. path
+                appendText(text:sub(1, #text - #token.text) .. path)
                 local initial = true
                 for part in path:gmatch("[^.]+") do
                     if not initial then
@@ -503,6 +540,16 @@ local function buildEnvironment(state)
             return key, t[key]
         end
     end
+
+    -- The rest of that module checks what a program makes at run time.
+    local counting: any = {
+        found = editiontwo.found,
+        position = editiontwo.position,
+        counted = editiontwo.counted,
+        positions = editiontwo.positions,
+        checked = editiontwo.checked,
+    }
+    env[renderer.EDITION_TWO] = counting
 
     env.math = {
         abs = math.abs,

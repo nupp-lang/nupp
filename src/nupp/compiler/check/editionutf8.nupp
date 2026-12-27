@@ -2,25 +2,23 @@
 Edition 2's valid UTF-8 strings, checked where a string is made.
 
 Edition 2 strings are text. A string an edition 2 module builds from bytes,
-reads from a file or receives from C is passed through the `utf8` module's
-`checked` where it is made, which raises an error naming `bytes`, the type
+reads from a file or receives from C is passed through a
+check where it is made, which raises an error naming `bytes`, the type
 binary data belongs in, when it is not well-formed UTF-8. A string a module
 writes as a literal, or makes from other strings, is text already.
 
 The checker rewrites the call that makes one before it is typed, as it rewrites
 edition 2's positions (`nupp.compiler.check.editionindex`), so every lowering
-reads an ordinary call:
+reads an ordinary call, of a function in `nupp.internal.editiontwo`:
 
 - `string.char(...)`, which builds a string from byte values, and a bytes
-  value's `tostring()`, become `require("utf8").checked(call)`;
-- `io.read(...)` and an open file's `read(...)` become
-  `require("utf8").checkedall(call)`, which checks each string a read with
-  several formats gives;
-- `io.lines(...)` becomes `require("utf8").checkedlines(call)`, and an open
-  file's `lines(...)` `require("utf8").checkedvalues(call)`: iterators that
-  check each line;
-- a call of a C function whose result is a `cstring` becomes
-  `require("utf8").checkedc(call)`, which passes a NULL one, nil.
+  value's `tostring()`, are passed to `checked`;
+- `io.read(...)` and an open file's `read(...)` are passed to `checkedall`,
+  which checks each string a read with several formats gives;
+- `io.lines(...)` is passed to `checkedlines`, and an open file's `lines(...)`
+  to `checkedvalues`: iterators that check each line;
+- a call of a C function whose result is a `cstring` is passed to `checkedc`,
+  which passes a NULL one, nil.
 ]]
 
 local T = require("nupp.compiler.types")
@@ -28,9 +26,9 @@ local state = require("nupp.compiler.check.state")
 local members = require("nupp.compiler.types.members")
 
 --- The module whose functions check a made string.
-const MODULE = "\"utf8\""
+const MODULE = "\"nupp.internal.editiontwo\""
 
---- Each library call that makes a string, by library and name: the `utf8`
+--- Each library call that makes a string, by library and name: the
 --- function that checks what it makes.
 const CALLS: {
     [string]: {[string]: string}
@@ -57,8 +55,8 @@ local type View = syntaxview.View
 
 local globalNamed = syntax.globalNamed
 
---- Make `node` the call `require("utf8").check(made)`, where `made` is the call
---- `node` was, typed as it would have been.
+--- Make `node` the call `require("nupp.internal.editiontwo").check(made)`, where `made`
+--- is the call `node` was, typed as it would have been.
 local function wrap(view: View, node: any, check: string): nil
     syntax.wrap(view, node, MODULE, check, "editionUtf8")
 end
