@@ -555,6 +555,18 @@ local function construction(st: any, node: any): any
     return expressionNode(node, {kind = "new", record = record, fields = fields})
 end
 
+-- The values a call's arguments give, in the order they are written. A struct's named
+-- fields give theirs; which field takes each is the checker's binding of them, which the
+-- profile reads.
+local function argumentValues(st: any, node: any): {any}
+    local out: {any} = {}
+    for i, arg in ipairs(node.args.exprs or {}) do
+        out[i] = expression(st, node.structConstruct and arg.kind == "namedArg" and arg.value or arg)
+    end
+
+    return out
+end
+
 -- Checked `node` as the construct the lowering profile's `hook` lowers
 -- whole, with the core expressions of `operands`, the checked expressions it
 -- evaluates as it does.
@@ -736,7 +748,7 @@ local function written(st: any, node: any): any
         -- bound them to, which the catalog has made of them when it
         -- described the program.
         namedarguments.normalize(node)
-        return call(st, node, expression(st, node.obj), expressions(st, node.args.exprs))
+        return call(st, node, expression(st, node.obj), argumentValues(st, node))
     elseif kind == "methodCall" then
         return methodCall(st, node)
     elseif kind == "dotIndex" and node.obj.kind == "name" and expression(st, node.obj).kind == "module" then

@@ -31,6 +31,7 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
+local structvalues = require("nupp.compiler.check.structvalues")
 local imports = require("nupp.compiler.check.imports")
 
 local isA = relations.isA
@@ -334,9 +335,10 @@ export function install(c: state.Checker): state.ExprHandlers
 
     --- Types a read of an inline aggregate as a borrow of the parent it lives in:
     --- usable in place and copyable out, but never able to outlive the parent
-    --- (NUPP2608 on return, NUPP2603 on a store through a reference).
+    --- (NUPP2608 on return, NUPP2603 on a store through a reference). Edition 2 copies a
+    --- struct out of its parent wherever it is given a place, so a read of one is a value.
     local function referenceRead(node, parent, t: Type): Type
-        if c.ownershipKind(t) or not aggregateValue(t) then
+        if c.ownershipKind(t) or not aggregateValue(t) or c.edition == 2 and structvalues.named(t) ~= nil then
             return t
         end
         local roots = c.own.provenanceOwners(parent)

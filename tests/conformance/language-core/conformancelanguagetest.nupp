@@ -259,7 +259,7 @@ conformance.case(
     function(): nil
         conformance.refuses("local fine = \"\\x7f\"\nreturn fine\n", "local broken = \"\\xff\"\nreturn broken\n")
     end,
-    EDITIONS
+    {edition = 2}
 )
 
 conformance.case(

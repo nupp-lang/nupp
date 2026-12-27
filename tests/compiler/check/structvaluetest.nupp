@@ -166,6 +166,9 @@ end
 function M.aNestedStructIsReadInPlace(): nil
     gives("local line = Line()\nline.to.x = 3\nreturn line.to.x", 3)
     gives("local line = Line()\nlocal to = line.to\nto.x = 3\nreturn line.to.x", 0)
+    gives("local function to(line: Line): Point\n    return line.to\nend\nlocal line = Line()\nto(line).x = 3\nreturn line.to.x", 0)
+    gives("local line = Line()\nlocal box = Box(point = line.to)\nbox.point.x = 3\nreturn line.to.x", 0)
+    gives("local function made(): Line\n    return Line()\nend\nlocal to = made().to\nto.x = 3\nreturn to.x", 3)
 end
 
 function M.aClosureSharesTheStructItCaptures(): nil
@@ -219,6 +222,10 @@ local struct Tag
 
     function __eq(self, other: Tag): boolean
         return self.id == other.id
+    end
+
+    function __hash(self): u64
+        return self.id as u64
     end
 end
 return Tag(id = 1, seen = 1) == Tag(id = 1, seen = 2)]],
