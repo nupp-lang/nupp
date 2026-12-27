@@ -6350,7 +6350,7 @@ function M.shortFunctionsBorrowTheOwnersTheyCapture(): nil
         codes(
             resource
             .. "do local scope = coroutine.scope() ;\n   scope:spawn(function(): nil\n"
-            .. "      local read = function(): integer return resource.id end\n      print(read())\n   end)\nend"
+            .. "      local function read(): integer return resource.id end\n      print(read())\n   end)\nend"
         ),
         "NUPP2602",
         "a function borrows what the functions in it do"

@@ -2339,10 +2339,13 @@ export function install(c: state.Checker): nil
     c.resolvePendingAlias = function(name, waiting, owner)
         if c.resolvingAlias[name] then
             c.diag("NUPP2133", waiting.tok, ("type %q has unsupported recursive resolution"):format(name))
-            owner.pending[name] = nil
-            owner.types[name] = T.any
+            if not c.readingAhead then
+                owner.pending[name] = nil
+                owner.types[name] = T.any
+            end
             return T.any
         end
+        local reported = #c.diags
         local saved = c.scope
         c.scope = owner
         -- A signature the pre-pass publishes can name this alias before the locals
@@ -2402,7 +2405,9 @@ export function install(c: state.Checker): nil
         -- the pre-pass already accepts; committing it is not, because every later use
         -- of the alias would read the placeholder. Leave it pending so the ordinary
         -- pass resolves the alias against a scope that has the locals in it.
-        if c.hoisting then
+        -- One refused while reading ahead stays pending too, so that it is refused
+        -- again where that is reported.
+        if c.hoisting or c.readingAhead and #c.diags > reported then
             return t
         end
         owner.pending[name] = nil

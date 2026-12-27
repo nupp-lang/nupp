@@ -20,6 +20,7 @@ const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
 const datamarks = require("nupp.runtime.core.datamarks")
 const guestscope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
 const tables = require("nupp.runtime.core.coretables")
 const framedbacking = require("nupp.runtime.core.framedbacking")
 const typedstorage = require("nupp.runtime.core.typedstorage")
@@ -156,9 +157,10 @@ end
 
 --- The table to write to in place of `value`, which may be one in frame storage about
 --- to grow by `more` words of elements: itself, or its copy on the collected heap when
---- the storage has no room for that.
+--- the storage has no room for that. A value that is no table is answered as it is, for
+--- the library call to refuse.
 export function roomy(ctx: voidptr, value: uint64, more: uint64): uint64
-    if not tables.framed(value & values.PAYLOAD) then
+    if guestvalues.objkind(value) ~= heap.KIND_TABLE or not tables.framed(value & values.PAYLOAD) then
         return value
     end
     local words = wordsOf(value & values.PAYLOAD)
