@@ -1179,14 +1179,12 @@ export function install(c: state.Checker): Ops
         if #written == 0 or #written > #(params or {}) then
             return
         end
-        local before = #c.diags
         for j, binder in ipairs(params or {}) do
             if written[j] then
-                map[binder] = c.resolveType(written[j])
+                map[binder] = c.unreported(function(): any
+                    return c.resolveType(written[j])
+                end)
             end
-        end
-        for j = #c.diags, before + 1, -1 do
-            c.diags[j] = nil
         end
     end
 

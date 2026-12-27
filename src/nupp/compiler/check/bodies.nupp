@@ -292,10 +292,9 @@ export function install(c: state.Checker, store: Store): Ops
 
     local function walkBody(unit: Unit, body: any, selfType: any, walk: function(body: any, selfType: any): any): any
         local diagnostics = #c.diags
-        local signature = c.signatureOf(body, selfType)
-        for index = #c.diags, diagnostics + 1, -1 do
-            c.diags[index] = nil
-        end
+        local signature = c.unreported(function(): any
+            return c.signatureOf(body, selfType)
+        end)
         local readsBefore, effectsBefore = c.reads, result.effects
         local sendable = #(result.sendableLiterals or {})
         local cleanups = #c.cleanupBindings

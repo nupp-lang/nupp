@@ -112,45 +112,6 @@ local function callRoom(term: any, nargs: integer): integer
     return own + CALL_CHAIN
 end
 
--- The slots of graph `g`'s values (`assignSlots`), whose plans of typed objects are
--- `bodies`. An error that `lands` leaves a slot what it held before the instruction
--- that failed, so there no value that may be a typed object shares one with a value
--- that can't (nupp.runtime.core.objectadmission), and nor does one in `captured`, the
--- captures that may be cells in frame storage.
-local function objectSlots(
-    g: any,
-    bodies: {typedrecords.Plan},
-    captured: {[integer]: boolean},
-    lands: boolean
-): (any, integer)
-    local objects: {[integer]: boolean} = {}
-    for value in pairs(captured) do
-        objects[value] = true
-    end
-    for _, each in ipairs(bodies) do
-        for value in pairs(each.held) do
-            objects[value] = true
-        end
-        for value in pairs(each.tabled) do
-            objects[value] = true
-        end
-    end
-    if not lands or next(objects) == nil then
-        return slotassignment.assignSlots(g)
-    end
-    local slotOf, count = slotassignment.assignSlots(g, function(value: integer): boolean
-        return value > g.nparams and not objects[value]
-    end)
-    local own, used = slotassignment.assignSlots(g, function(value: integer): boolean
-        return value > g.nparams and objects[value] == true
-    end)
-    for value, slot in pairs(own as {[integer]: integer}) do
-        slotOf[value] = count + slot
-    end
-
-    return slotOf, count + used
-end
-
 -- Where a call puts an object result, by the class its caller holds it in, as
 -- `CALLT` names it (nupp.runtime.core.datamarks.RESULT_HEAP and on).
 const DESTINATIONS: {[string]: integer} = {gc = 0, frame = 1, region = 2, result = 3}
@@ -173,42 +134,6 @@ end
 -- other is where some caller put it.
 const STORED: {[string]: string} = {frame = ".FRAME", region = ".REGION", gc = ".GC"}
 
--- The arrays of fixed size graph `g` keeps in its frame: one in the frame's private
--- slots and one on the running task's data stack, where the profile `allowed` has them.
-local function frameArrays(g: any, allowed: boolean): (FrameArrayLayout?, FrameArrayLayout?)
-    local array: FrameArrayLayout? = nil
-    local stacked: FrameArrayLayout? = nil
-    if not allowed then
-        return array, stacked
-    end
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            local packed = op == "LibCall" and corelibrary.split(block.args[at][1]) == framearrays.arrayLibrary
-            if not packed and op ~= "NewTable" then
-                continue
-            end
-            local proven: FrameArrayLayout? = nil
-            if framearrays.enabled and array == nil then
-                proven = framearrays.prove(g, block, at, packed, bytecode.FRAME_ARRAY_LIMIT)
-                array = proven
-            end
-            if proven == nil and framearrays.taskStacks and stacked == nil then
-                local long = framearrays.prove(g, block, at, packed, bytecode.DATA_ARRAY_LIMIT)
-                if long ~= nil and long.size > bytecode.FRAME_ARRAY_LIMIT then
-                    stacked = long
-                end
-            end
-        end
-    end
-
-    return array, stacked
-end
-
--- Whether `array` is the one operation `at` of block `block` starts.
-local function startsArray(array: FrameArrayLayout?, block: integer, at: integer): boolean
-    return array ~= nil and (array as FrameArrayLayout).block == block and (array as FrameArrayLayout).start == at
-end
-
 -- Graph `g`'s executable function: its instructions, calls and frame plan.
 -- `catalog` answers its contracts and modules by the ids its graph names,
 -- which its instructions carry: a whole program's, or a module piece's
@@ -219,7 +144,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- A proven array longer than the frame's private slots hold, or one the
     -- window has no room for, goes on the running task's data stack, one
     -- per function.
-    local array, stacked = frameArrays(g, catalog.schema.version == 8)
+    local array, stacked = framearrays.find(g, catalog.schema.version == 8)
     -- The values the typed interpreter holds unboxed (nupp.compiler.vm.coretyping),
     -- each in a register of its class, then a scratch register for each
     -- class's parallel copies.
@@ -247,7 +172,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             read.immediates,
             read.lands,
             typedrecords.aliasesOf,
-            |block, at| -> startsArray(array, block, at) or startsArray(stacked, block, at)
+            |block, at| -> framearrays.starts(array, block, at) or framearrays.starts(stacked, block, at)
         )
         local closures = frameclosures.find(g, read.immediates, read.lands, typedrecords.aliasesOf, typing.captures)
         for body = 1, doubled and 2 or 1 do
@@ -396,7 +321,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         maximumArguments = math.max(maximumArguments, (g.nparams as integer) + CALL_CHAIN) as integer
     end
     local valueBase = (g.nparams as integer) + 2
-    local slotOf, slotCount = objectSlots(g, bodies, typing ~= nil and typing.captured or {}, lands or checks)
+    local slotOf, slotCount = typedrecords.slots(g, bodies, typing ~= nil and typing.captured or {}, lands or checks)
     -- The frame's private object range sits below call scratch, so the
     -- ordinary call ABI and its top-of-window metamethod slots still agree.
     local objectBase = valueBase + slotCount

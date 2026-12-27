@@ -11,15 +11,10 @@ conformance.case("incremental-compiler#baseline", "the reuse baseline is recorde
     conformance.holds("bench/compiler-reuse/baseline.md", "peak")
 end)
 
-conformance.case(
-    "incremental-compiler#queries-per-declaration",
-    "each query kind is declared in its own file",
-    function(): nil
-        conformance.present("src/nupp/compiler/queries/*.nupp")
-        conformance.present("src/nupp/compiler/queries/kinds.list")
-    end,
-    INCREMENTAL
-)
+conformance.case("incremental-compiler#queries-per-declaration", "each query kind is declared in its own file", function(): nil
+    conformance.present("src/nupp/compiler/queries/*.nupp")
+    conformance.present("src/nupp/compiler/queries/kinds.list")
+end)
 
 conformance.case(
     "incremental-compiler#early-cutoff",

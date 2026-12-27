@@ -86,7 +86,7 @@ end
 -- Its closure is in frame storage.
 local function caller(n: int64, s: any): any
     local scale = add(n, 3)
-    local scaled = function(a: int64): any
+    local function scaled(a: int64): any
         return a == scale and s
     end
     local answer = scaled(n)

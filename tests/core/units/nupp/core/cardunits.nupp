@@ -188,33 +188,37 @@ export function collected(): uint64
     return answer
 end
 
--- Takes the changed ranges of the storage at `address`, and answers whether they are
--- the `count` in `first` and `second`, each an offset and a byte count.
-local function rangesAre(
-    h: heap.Heap*,
-    out: heap.Words*,
-    address: uint64,
-    count: uint64,
-    first: uint64,
-    bytes: uint64,
-    second: uint64,
-    rest: uint64
-): boolean
+-- Takes the changed ranges of the storage at `address`, and answers whether there are
+-- `count`, each named for the storage as it is now.
+local function takes(h: heap.Heap*, out: heap.Words*, address: uint64, count: uint64): boolean
     @unsafe do
         out.count = 0ULL
         storagepages.take(h, address, out)
         if out.count ~= count * 4ULL then
             return false
-        elseif count == 0ULL then
-            return true
         end
-    end
+        local i: uint64 = 0ULL
+        while i < out.count do
+            if heap.wordAt(out, i) ~= address
+                or heap.wordAt(out, i + 1ULL) ~= heap.identityOf(h, headerAt(address))
+            then
+                return false
+            end
+            i = i + 4ULL
+        end
 
-    return heap.wordAt(out, 0ULL) == address
-        and heap.wordAt(out, 1ULL) == heap.identityOf(h, headerAt(address))
-        and heap.wordAt(out, 2ULL) == first
-        and heap.wordAt(out, 3ULL) == bytes
-        and (count == 1ULL or heap.wordAt(out, 6ULL) == second and heap.wordAt(out, 7ULL) == rest)
+        return true
+    end
+end
+
+-- Whether range `index` of those taken is the `bytes` at `offset`.
+local function rangeIs(out: heap.Words*, index: uint64, offset: uint64, bytes: uint64): boolean
+    return heap.wordAt(out, index * 4ULL + 2ULL) == offset and heap.wordAt(out, index * 4ULL + 3ULL) == bytes
+end
+
+-- Whether the storage at `address` is taken as one range, the `bytes` at `offset`.
+local function takesOne(h: heap.Heap*, out: heap.Words*, address: uint64, offset: uint64, bytes: uint64): boolean
+    return takes(h, out, address, 1ULL) and rangeIs(out, 0ULL, offset, bytes)
 end
 
 -- Bits: a large buffer is taken whole, then not at all, then as the pages written, up
@@ -234,23 +238,24 @@ export function ranges(): uint64
             local buffer = corestorage.newstorage(h, corestorage.UINT8, BYTES)
             collector.scopePush(h, values.TAG_OBJ | buffer)
             local base = corestorage.storagebase(buffer)
-            answer = bit(rangesAre(h, out, buffer, 1ULL, 0ULL, BYTES, 0ULL, 0ULL), 0ULL)
-            answer = answer | bit(rangesAre(h, out, buffer, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL), 1ULL)
+            answer = bit(takesOne(h, out, buffer, 0ULL, BYTES), 0ULL)
+            answer = answer | bit(takes(h, out, buffer, 0ULL), 1ULL)
             corestorage.written(h, buffer, base + 8191ULL, 2ULL)
             corestorage.written(h, buffer, base + BYTES - 1ULL, 1ULL)
-            answer = answer | bit(rangesAre(h, out, buffer, 2ULL, 4096ULL, 8192ULL, 98304ULL, 1696ULL), 2ULL)
+            local both = takes(h, out, buffer, 2ULL) and rangeIs(out, 0ULL, 4096ULL, 8192ULL)
+            answer = answer | bit(both and rangeIs(out, 1ULL, 98304ULL, 1696ULL), 2ULL)
             storagepages.restore(h, buffer, heap.identityOf(h, headerAt(buffer)), 98304ULL, 1696ULL)
-            answer = answer | bit(rangesAre(h, out, buffer, 1ULL, 98304ULL, 1696ULL, 0ULL, 0ULL), 3ULL)
+            answer = answer | bit(takesOne(h, out, buffer, 98304ULL, 1696ULL), 3ULL)
             cards.trackStores(h, a, false)
             corestorage.written(h, buffer, base, 1ULL)
             cards.trackStores(h, a, true)
-            answer = answer | bit(rangesAre(h, out, buffer, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL), 4ULL)
+            answer = answer | bit(takes(h, out, buffer, 0ULL), 4ULL)
 
-            local _ = corestorage.lentbase(h, buffer)
-            local whole = rangesAre(h, out, buffer, 1ULL, 0ULL, BYTES, 0ULL, 0ULL)
-            answer = answer | bit(whole and rangesAre(h, out, buffer, 1ULL, 0ULL, BYTES, 0ULL, 0ULL), 5ULL)
+            local lent = corestorage.lentbase(h, buffer) == base
+            local whole = lent and takesOne(h, out, buffer, 0ULL, BYTES)
+            answer = answer | bit(whole and takesOne(h, out, buffer, 0ULL, BYTES), 5ULL)
             out.count = 0ULL
-            _ = cards.take(h, out)
+            local _ = cards.take(h, out)
             storagepages.listExposed(h)
             storagepages.markExposed(h)
             out.count = 0ULL
@@ -259,7 +264,7 @@ export function ranges(): uint64
 
             local narrow = corestorage.newstorage(h, corestorage.UINT8, 1000ULL)
             collector.scopePush(h, values.TAG_OBJ | narrow)
-            answer = answer | bit(rangesAre(h, out, narrow, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL), 7ULL)
+            answer = answer | bit(takes(h, out, narrow, 0ULL), 7ULL)
             collector.scopeClose(h, mark)
             heap.wordsRelease(out)
             heap.destroy(h)

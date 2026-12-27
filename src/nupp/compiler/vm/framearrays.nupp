@@ -1,5 +1,6 @@
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local library = require("nupp.compiler.vm.corelibrary")
+local bytecode = require("nupp.compiler.vm.corebytecode")
 
 export const enabled = os.getenv("NUPP_FRAME_ARRAYS") ~= "0"
 -- NUPP_TASK_STACKS=0 keeps a proven array too long for frame slots on the
@@ -147,4 +148,41 @@ export function prove(g: any, block: any, at: integer, packed: boolean, limit: i
     end
 
     return dynamic and layout or nil
+end
+
+--- The arrays of fixed size graph `g` keeps in its frame: one in the frame's private
+--- slots and one on the running task's data stack, where the profile `allowed` has
+--- them.
+export function find(g: any, allowed: boolean): (Layout?, Layout?)
+    local array: Layout? = nil
+    local stacked: Layout? = nil
+    if not allowed then
+        return array, stacked
+    end
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local packed = op == "LibCall" and library.split(block.args[at][1]) == arrayLibrary
+            if not packed and op ~= "NewTable" then
+                continue
+            end
+            local proven: Layout? = nil
+            if enabled and array == nil then
+                proven = prove(g, block, at, packed, bytecode.FRAME_ARRAY_LIMIT)
+                array = proven
+            end
+            if proven == nil and taskStacks and stacked == nil then
+                local long = prove(g, block, at, packed, bytecode.DATA_ARRAY_LIMIT)
+                if long ~= nil and long.size > bytecode.FRAME_ARRAY_LIMIT then
+                    stacked = long
+                end
+            end
+        end
+    end
+
+    return array, stacked
+end
+
+--- Whether `array` is the one operation `at` of block `block` starts.
+export function starts(array: Layout?, block: integer, at: integer): boolean
+    return array ~= nil and (array as Layout).block == block and (array as Layout).start == at
 end

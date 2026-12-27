@@ -273,7 +273,7 @@ try:
     multi = {"main": "print(1)\n"}
     for i in range(5):
         multi[f"library{i}"] = (
-            f"module library{i}\nlocal probe_result = 42\nexport const value = {i}\n"
+            f"local probe_result = 42\nexport const value = {i}\n"
         )
     p = cases / "parallel"
     setup_project(p, multi)

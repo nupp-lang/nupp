@@ -1077,6 +1077,69 @@ function M.genericRecordsCanCloseThemselves(): nil
     )
 end
 
+-- Each place a function's signature is written, with `PARAMS`, `RESULT` and `BODY` to
+-- fill in. `SELF` is a receiver, and what separates it from what follows.
+const SIGNATURES: {
+    [string]: string
+} = {
+    ["local"] = "local function f(PARAMS): RESULT\n    BODY\nend\nlocal _ = f\n",
+    exported = "export function f(PARAMS): RESULT\n    BODY\nend\n",
+    nested = "export function outer(): nil\n    local function f(PARAMS): RESULT\n        BODY\n    end\n"
+    .. "    local _ = f\nend\n",
+    method = "export record Holder\n    n: integer\n    function f(SELFPARAMS): RESULT\n        BODY\n    end\nend\n",
+    static = "export record Holder\n    n: integer\n    function f(PARAMS): RESULT\n        BODY\n    end\nend\n",
+    methodOutside = "export record Holder\n    n: integer\nend\nfunction Holder:f(PARAMS): RESULT\n    BODY\nend\n",
+    staticOutside = "export record Holder\n    n: integer\nend\nfunction Holder.f(PARAMS): RESULT\n    BODY\nend\n",
+    ["interface"] = "export interface Holder\n    f: function(PARAMS): RESULT\nend\n",
+    default = "export interface Holder\n    function f(SELFPARAMS): RESULT\n        BODY\n    end\nend\n",
+    field = "export record Holder\n    f: function(PARAMS): RESULT\nend\n",
+    calledAbove = "export function above(): nil\n    local _ = f\nend\nexport function f(PARAMS): RESULT\n    BODY\nend\n",
+    value = "local held = {f = function(PARAMS): RESULT\n    BODY\nend}\nlocal _ = held\n"
+}
+
+-- A signature may be read ahead of the check that reports what is wrong with it, and
+-- more than once. Each fault is reported all the same, and once.
+function M.whatASignatureNamesIsRefusedWhereItIsChecked(): nil
+    for name, written in pairs(SIGNATURES) do
+        local function program(params: string, result: string, body: string): string
+            const receiver = params == "" and "self" or "self, "
+            const filled = written:gsub("SELF", receiver):gsub("PARAMS", params):gsub("RESULT", result)
+
+            return (filled:gsub("BODY", body))
+        end
+
+        testAssert.eq(
+            codes(
+                "export record Resource\nend\nexport record Other\nend\n"
+                .. "export function release(takes value: Other): nil\nend\n"
+                .. program(
+                    "",
+                    "affine(Resource, release)",
+                    "return Resource()"
+                )
+            ),
+            "NUPP2615",
+            name .. " cleanup"
+        )
+        testAssert.eq(
+            codes(program("value: Later", "nil", "local _ = value") .. "local type Later = {a: Missing}\n"),
+            "NUPP2101",
+            name .. " alias"
+        )
+        testAssert.eq(
+            codes(
+                "@deprecated(\"use another\")\nexport record Old\n    a: integer\nend\n" .. program(
+                    "value: Old",
+                    "nil",
+                    "local _ = value"
+                )
+            ),
+            "NUPP2513",
+            name .. " deprecation"
+        )
+    end
+end
+
 function M.inlineAffineTypeArgumentsPublishCleanupsAtStatementBoundaries(): nil
     local chunk = compile(
         PRELUDE
