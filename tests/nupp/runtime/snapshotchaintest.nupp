@@ -204,7 +204,7 @@ function M.objectsUnderOtherNumbersMakeTheSameCheckpoint(): nil
     end
     -- What no reference names is left out.
     entries[#entries + 1] = made(2, "\2" .. u32(0) .. u32(0) .. "\0" .. string.rep("\0", 8))
-    local chain = chains.Chain()
+    local chain = chains.Chain.empty()
     chain:add(chains.unpack(chains.pack(capture(parts, true, entries))))
     local built, identities = chain:checkpoint(sameChecksum(bytes))
     assert(built == bytes, "the chain writes the checkpoint's bytes")
@@ -241,7 +241,7 @@ function M.laterCapturesReplacePatchAndFreeObjects(): nil
     end
     first[#first + 1] = made(1, "\1\0" .. u32(4) .. "gone")
     second[#second + 1] = u32(1) .. u32(3)
-    local chain = chains.Chain()
+    local chain = chains.Chain.empty()
     local changes = capture(parts, false, second)
     assert(not chains.Chain.starts(changes))
     assert(not pcall(chain.add, chain, changes), "changes need what they change")
@@ -254,7 +254,7 @@ end
 function M.aWholeCheckpointStandsAlone(): nil
     local bytes = coresnapshot.saveThread(suspended({1, 2, 3}))
     local whole = chains.unpack(chains.pack({graph = bytes}))
-    local chain = chains.Chain()
+    local chain = chains.Chain.empty()
     chain:add(whole)
     local built, identities = chain:checkpoint(sameChecksum(bytes))
     assert(built == bytes and identities == "" and chains.Chain.starts(whole))

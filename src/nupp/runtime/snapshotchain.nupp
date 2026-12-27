@@ -333,6 +333,11 @@ export record Chain
     @private _bodies: {[integer]: string} = {}
     @private _identities: {[integer]: string} = {}
 
+    --- A chain that has no capture yet.
+    function empty(): Chain
+        return Chain()
+    end
+
     --- Whether `capture` needs none before it, so that a chain may start with it.
     function starts(capture: Capture): boolean
         return capture.graph ~= nil or u32at(assert(capture.written), 1) & FULL ~= 0

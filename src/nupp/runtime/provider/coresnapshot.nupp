@@ -1282,8 +1282,8 @@ end
 
 --- Captures of one stopped chain driver, each of what changed since the last
 --- (nupp.runtime.snapshotchain puts them together). It has every store mark what it
---- changes until it closes, and an instance has one at a time.
-export record Recorder is own.Closeable
+--- changes until it stops, and an instance has one at a time.
+export record Recorder
     @private _thread: thread
     @private _recording: encoder.Recording
     @private _record: any
@@ -1295,8 +1295,9 @@ export record Recorder is own.Closeable
     -- Whether the next capture has to stand alone.
     @private _alone: boolean
 
-    --- @raises string when this runtime has no stores that mark, or one is open
-    function of(value: thread): affine(Recorder)
+    --- Starts recording the stopped `value`, until `stop`.
+    --- @raises string when this runtime has no stores that mark, or a recording runs
+    function start(value: thread): Recorder
         assert(retracked == nil, "snapshot: this program is recorded already")
         snapshotwrites.mark(true)
         retracked = {}
@@ -1312,15 +1313,19 @@ export record Recorder is own.Closeable
         )
     end
 
-    function close(takes self): nil
-        local _ = @unsafe own.release(self)
+    function stop(self): nil
         retracked = nil
         snapshotwrites.mark(false)
     end
 
+    --- Has the next capture stand alone, for a caller that lost the last one.
+    function restart(self): nil
+        self._alone = true
+    end
+
     --- The next capture. The first, one after a capture that could not be recorded
-    --- and one asked for with `full` need none before them.
-    function capture(borrows self, full: boolean?): chains.Capture
+    --- and one after `restart` need none before them.
+    function capture(self): chains.Capture
         local thread, recording, record = self._thread, self._recording, self._record
         local active = startCheckpoint(thread, {})
         active.described = self._described
@@ -1335,7 +1340,7 @@ export record Recorder is own.Closeable
             return recording:capture(thread, accelerator, touched, alone)
         end
 
-        local alone = self._alone or full == true
+        local alone = self._alone
         self._alone = true
         local goesOn = false
         local written = capturing(thread, active, function(): chains.Capture
@@ -1385,20 +1390,23 @@ export function stepThread(value: thread, instructions: integer): {[integer]: an
     return hostcalls.snapshotstepthread(value, instructions)
 end
 
---- The identities of a chain's checkpoint, in its objects' order, and what a restore
---- finds with them.
-export type Recorded = {
-    identities: string,
-    objects: {[any]: string}
-}
+-- The objects a restore made of a recording's checkpoint, with their identities there.
+local origins = metatable.weak("k") as {[any]: string}
 
-local function identify(recorded: Recorded, values: {[integer]: any}): nil
+--- The identity `object` had in the program that was recorded, when this one was
+--- restored from its recording and `object` came with it.
+export function recordedIdentity(object: any): string?
+    return origins[object]
+end
+
+-- `identities` are those of a chain's checkpoint, in its objects' order.
+local function identify(identities: string, values: {[integer]: any}): nil
     const BYTES = chains.IDENTITY_BYTES
-    for index = 1, #recorded.identities // BYTES do
+    for index = 1, #identities // BYTES do
         local value = values[index]
         local kind = type(value)
         if kind ~= "nil" and kind ~= "string" and kind ~= "number" then
-            recorded.objects[value] = recorded.identities:sub((index - 1) * BYTES + 1, index * BYTES)
+            origins[value] = identities:sub((index - 1) * BYTES + 1, index * BYTES)
         end
     end
 end
@@ -1408,13 +1416,13 @@ end
 --- coordinated restore made already, and its live dedicated workers
 --- started again. Restore policies are told `mode`, `"resume"` by default.
 ---
---- `recorded` is given each restored object that is not a string or a number, with the
---- identity it had in the program that was recorded.
+--- With the `identities` a chain answered with `bytes`, `recordedIdentity` knows each
+--- restored object that is not a string or a number.
 export function loadThread(
     bytes: string,
     keys: {[integer]: integer}?,
     mode: restorepolicies.Mode?,
-    recorded: Recorded?
+    identities: string?
 ): thread
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
@@ -1428,8 +1436,8 @@ export function loadThread(
         workers.rebuildChannels(active.tasks, active.channels)
         channels.adoptScopes(values, active.channels)
         workers.adoptTasks(values, active.tasks, channels.identities(active.channels))
-        if recorded ~= nil then
-            identify(recorded, values)
+        if identities ~= nil then
+            identify(identities, values)
         end
     end
 

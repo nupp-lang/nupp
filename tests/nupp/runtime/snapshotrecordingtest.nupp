@@ -1,0 +1,320 @@
+-- Captures of what changed (nupp.runtime.provider.coresnapshot's Recorder): put
+-- together, they have to be the bytes `saveThread` writes of the same stopped
+-- program. Each case holds a graph in a suspended coroutine and changes it between
+-- captures.
+local loader: any = require
+local coresnapshot = loader("nupp.runtime.provider.coresnapshot")
+local chains = loader("nupp.runtime.snapshotchain")
+local writes = loader("nupp.runtime.provider.snapshotwrites")
+local storage = loader("nupp.runtime.storage")
+local test: any = loader("nupp.internal.testinternal")
+local yield = coroutine.yield
+local M = {}
+
+const LARGE: integer = 200000
+
+local record Point
+    x: number
+    y: number
+    label: string
+    next: any
+end
+
+-- A coroutine that holds `graph` and, each time it runs on, calls `graph.step` with
+-- it.
+local function suspended(graph: any): thread
+    local thread = coroutine.create(function(): any
+        local held = graph
+        while held.step ~= nil do
+            yield()
+            held.step(held)
+        end
+
+        return held
+    end)
+    assert(coroutine.resume(thread))
+
+    return thread
+end
+
+-- Runs `body` with a recorder of `thread` and a chain, or skips where stores mark
+-- nothing.
+local function recording(thread: thread, body: function(any, any): nil): nil
+    local marks, reason = pcall(writes.mark, true)
+    if not marks then
+        test.suite.skip(tostring(reason))
+        return
+    end
+    writes.mark(false)
+    local recorder = coresnapshot.Recorder.start(thread)
+    local ok, problem = pcall(body, recorder, chains.Chain.empty())
+    recorder:stop()
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+-- Takes the next capture into `chain`, which then has to be an ordinary checkpoint of
+-- `thread`. Answers how many bytes the capture is, and the checkpoint with the
+-- identities of its objects.
+local function follow(thread: thread, recorder: any, chain: any): (integer, string, string)
+    local packed = chains.pack(recorder:capture())
+    local expected = coresnapshot.saveThread(thread)
+    chain:add(chains.unpack(packed))
+    local bytes, identities = chain:checkpoint(coresnapshot.checksum)
+    if bytes ~= expected then
+        error(("the chain made %d bytes, an ordinary capture %d"):format(#bytes, #expected), 0)
+    end
+
+    return #packed, bytes, identities
+end
+
+-- A sequence of numbers of its own, so that a failure comes back.
+local function sequence(seed: integer): function(integer): integer
+    local state = seed
+
+    return function(limit: integer): integer
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+
+        return (state >> 8) % limit + 1
+    end
+end
+
+function M.whatDidNotChangeIsNotWrittenAgain(): nil
+    local rows: {any} = {}
+    for index = 1, 2000 do
+        rows[index] = {index, "row " .. tostring(index)}
+    end
+    local thread = suspended({
+        rows = rows,
+        step = function(held: any): nil
+            held.rows[7][1] = held.rows[7][1] + 1
+        end
+    })
+    recording(thread, function(recorder: any, chain: any): nil
+        local whole = follow(thread, recorder, chain)
+        assert(coroutine.resume(thread))
+        local changed = follow(thread, recorder, chain)
+        assert(changed * 10 < whole, ("%d bytes after %d"):format(changed, whole))
+        local still = follow(thread, recorder, chain)
+        assert(still <= changed, ("%d bytes with nothing changed"):format(still))
+    end)
+end
+
+-- One random change to what `held` holds.
+local function change(held: any, draw: function(integer): integer): nil
+    local rows, points = held.rows, held.points
+    local kind = draw(12)
+    local at = draw(60)
+    if kind == 1 then
+        rows[at] = {draw(100), tostring(draw(100)), rows[draw(60)] or false}
+    elseif kind == 2 then
+        rows[at] = nil
+    elseif kind == 3 then
+        points[at] = Point(x = draw(9) * 0.5, y = 1.0, label = "p" .. tostring(at), next = points[draw(60)])
+    elseif kind == 4 and points[at] ~= nil then
+        points[at].x = points[at].x + 0.25
+    elseif kind == 5 and points[at] ~= nil then
+        points[at].next = rows[draw(60)]
+    elseif kind == 6 then
+        held.numbers[draw(1000)] = draw(1000)
+    elseif kind == 7 then
+        held.bytes[draw(LARGE)] = draw(255)
+    elseif kind == 8 then
+        held.count()
+    elseif kind == 9 then
+        assert(coroutine.resume(held.worker))
+    elseif kind == 10 then
+        held.text = string.rep("t" .. tostring(draw(3)), 200)
+        held.other = held.text .. ""
+    elseif kind == 11 then
+        held.closures[at] = function(): integer
+            return at
+        end
+    else
+        held.closures[at] = nil
+        held[tostring(at)] = draw(2) == 1 and at or nil
+    end
+end
+
+local function changingGraph(): any
+    local counted: integer = 0
+    local count = function(): integer
+        counted += 1
+
+        return counted
+    end
+    local worker = coroutine.create(function(): nil
+        local made: {any} = {}
+        while true do
+            made[#made % 20 + 1] = {#made}
+            yield()
+        end
+    end)
+    local graph: any = {
+        rows = {},
+        points = {},
+        numbers = {},
+        closures = {},
+        bytes = storage.allocateBytes(LARGE),
+        count = count,
+        worker = worker
+    }
+    for index = 1, 1000 do
+        graph.numbers[index] = index
+    end
+    -- The program's own part of a tick.
+    graph.step = function(held: any): nil
+        held.rows[1] = {held.count()}
+    end
+
+    return graph
+end
+
+function M.capturesOfRandomChangesMakeAnOrdinaryCheckpoint(): nil
+    for seed = 1, 4 do
+        local graph = changingGraph()
+        local thread = suspended(graph)
+        local draw = sequence(seed)
+        recording(thread, function(recorder: any, chain: any): nil
+            for tick = 1, 60 do
+                if draw(4) == 1 then
+                    collectgarbage("step")
+                elseif draw(12) == 1 then
+                    collectgarbage("collect")
+                end
+                if draw(20) == 1 then
+                    recorder:restart()
+                end
+                local ok, problem = pcall(follow, thread, recorder, chain)
+                if not ok then
+                    error(("seed %d, tick %d: %s"):format(seed, tick, tostring(problem)), 0)
+                end
+                assert(coroutine.resume(thread))
+                for _ = 1, draw(30) do
+                    change(graph, draw)
+                end
+            end
+        end)
+    end
+end
+
+function M.aNumberThatComesBackIsItsLastValue(): nil
+    local tick: integer = 0
+    local thread = suspended({
+        column = {5, 0, 7},
+        step = function(held: any): nil
+            tick += 1
+            held.column[2] = tick % 2
+        end
+    })
+    recording(thread, function(recorder: any, chain: any): nil
+        for _ = 1, 4 do
+            local _ = follow(thread, recorder, chain)
+            assert(coroutine.resume(thread))
+        end
+    end)
+end
+
+function M.aLargeBufferWritesItsChangedPages(): nil
+    local thread = suspended({
+        bytes = storage.allocateBytes(LARGE),
+        step = function(held: any): nil
+            held.bytes[70000] = held.bytes[70000] + 1
+        end
+    })
+    recording(thread, function(recorder: any, chain: any): nil
+        assert(follow(thread, recorder, chain) as integer > LARGE)
+        for _ = 1, 3 do
+            assert(coroutine.resume(thread))
+            local size = follow(thread, recorder, chain)
+            assert(size < 40000, tostring(size))
+        end
+    end)
+end
+
+function M.aRefusedCaptureIsFollowedByAWholeOne(): nil
+    local held: any = {
+        rows = {1, 2, 3},
+        step = function(graph: any): nil
+            graph.rows[1] = graph.rows[1] + 1
+        end
+    }
+    local thread = suspended(held)
+    recording(thread, function(recorder: any, chain: any): nil
+        local _ = follow(thread, recorder, chain)
+        assert(coroutine.resume(thread))
+        local resource = {}
+        held.resource = resource
+        coresnapshot.track(resource, "test resource")
+        local ok, problem = pcall(recorder.capture, recorder)
+        assert(not ok and tostring(problem):find("test resource", 1, true), tostring(problem))
+        held.resource = nil
+        local next = recorder:capture()
+        assert(chain.starts(next))
+        chain:add(next)
+        assert(chain:checkpoint(coresnapshot.checksum) == coresnapshot.saveThread(thread))
+
+        -- One nothing reaches any more does not stop a capture.
+        held.resource = resource
+        coresnapshot.untrack(resource)
+        local _ = follow(thread, recorder, chain)
+        held.resource = nil
+        coresnapshot.track(resource, "test resource")
+        _ = follow(thread, recorder, chain)
+        coresnapshot.untrack(resource)
+    end)
+end
+
+-- Checks each object `copy` reaches against the identity of the one of `live` in its
+-- place.
+local function sameIdentities(live: any, copy: any, seen: {[any]: boolean}): integer
+    if type(live) ~= "table" or seen[live] then
+        return 0
+    end
+    seen[live] = true
+    local known = coresnapshot.recordedIdentity(copy)
+    assert(known ~= nil and known == writes.identityOf(live), "a restored object has another identity")
+    local count: integer = 1
+    for key, value in pairs(live) do
+        count += sameIdentities(value, copy[key], seen)
+    end
+
+    return count
+end
+
+function M.aRestoredObjectHasTheIdentityItWasRecordedUnder(): nil
+    local made: {any} = {}
+    for index = 1, 100 do
+        made[index] = {index}
+    end
+    local graph: any = {
+        made = made,
+        last = false,
+        step = function(held: any): nil
+            if held.last then
+                held.step = nil
+
+                return
+            end
+            for index = 1, 100, 3 do
+                held.made[index] = {held.made[index + 1] or false}
+            end
+        end
+    }
+    local thread = suspended(graph)
+    recording(thread, function(recorder: any, chain: any): nil
+        for _ = 1, 4 do
+            local _ = follow(thread, recorder, chain)
+            assert(coroutine.resume(thread))
+            collectgarbage("collect")
+        end
+        graph.last = true
+        local _, bytes, identities = follow(thread, recorder, chain)
+        local ok, restored = coroutine.resume(coresnapshot.loadThread(bytes, nil, nil, identities))
+        assert(ok, restored)
+        assert(sameIdentities(graph.made, restored.made, {}) == 101)
+    end)
+end
+
+return M

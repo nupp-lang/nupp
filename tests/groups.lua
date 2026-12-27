@@ -281,6 +281,8 @@ scopes.snapshotclitest = "integration"
 scopes.compactsavetest = "integration"
 scopes.snapshotstoragetest = "integration"
 scopes.checkpointencodertest = "integration"
+scopes.snapshotchaintest = "integration"
+scopes.snapshotrecordingtest = "integration"
 scopes.unsignedtexttest = "integration"
 scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
@@ -915,7 +917,11 @@ partitionworkloadtest
 ]]
 )
 requires("core", "the core storage adapter", "snapshotstoragetest")
-requires("core", "the core's native checkpoint walk", "checkpointencodertest")
+requires("core", "the core's native checkpoint walk", [[
+checkpointencodertest
+snapshotchaintest
+snapshotrecordingtest
+]])
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
 ]])

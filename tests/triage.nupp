@@ -108,6 +108,8 @@ channelcontracttest           | keep        | -                     | the checke
 cheadertest                   | keep        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; keeps the process starts that ask the C compiler
 checktest                     | keep        | -                     | the checker: interning identity; union
 checkpointencodertest         | port        | -                     | integration: the native checkpoint walk writes the bytes the codec writes
+snapshotchaintest             | keep        | -                     | recorded captures put together are the checkpoint they were taken from byte for byte
+snapshotrecordingtest         | keep        | -                     | captures of what random changes, collections and refusals left are together an ordinary checkpoint
 cichangeclassifiertest        | keep        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; keeps the process starts that run the CI scripts' own tests
 cliargtest                    | keep        | -                     | the standard library: the cli library keeps the raw argv separate; the cli module keeps terminal helpers off the io facade
 clibrarypathstest             | keep        | -                     | the tools: `scripts/c-library-paths` and the standard bindings that ask it (`nupp.compiler.project.libraries`) build only the library a program binds; keeps the process starts that test stdout and stderr
