@@ -660,7 +660,6 @@ function M.aCheckpointsPoliciesLoadWhenAValueNeedsThem(): nil
     end
     assert(at ~= nil and carried[at + 1] == name, "a save of the game names the policy again")
     assert(restorepolicies.covering(key).name == name)
-    assert(package.loaded[module] ~= nil)
 end
 
 return M

@@ -556,6 +556,13 @@ local type ResourceDescriptors = {[any]: string}
 -- code reaches them.
 const ENVIRONMENT = "nupp.environment"
 
+-- Lua's loaders, which come with the compiler. Only a program that uses one has the
+-- module, which adds them to the library as it loads, and an instance restoring its
+-- save loads the module when the save names one.
+const LOADERS = {"load", "loadstring", "loadfile", "dofile"}
+
+const LOADER_MODULE = "nupp.runtime.luaload"
+
 -- The environment's objects by name. A program can replace a global, so they
 -- are read again for each save and load.
 local function environmentObjects(): {[string]: any}
@@ -574,8 +581,24 @@ local function environmentObjects(): {[string]: any}
             objects["library " .. name] = value
         end
     end
+    if libraries.originals.load ~= nil then
+        for _, name in ipairs(LOADERS) do
+            objects["loader " .. name] = libraries.originals[name]
+        end
+    end
 
     return objects
+end
+
+-- The object a save calls `descriptor`, loading the loaders for the first that names
+-- one, or nil when this program has none by the name.
+local function environmentObject(descriptor: string): any
+    if descriptor:sub(1, #"loader ") == "loader " and libraries.originals.load == nil then
+        local load: any = require
+        local _ = pcall(load, LOADER_MODULE as string)
+    end
+
+    return environmentObjects()[descriptor]
 end
 
 -- The name of each. One object can have two names when nothing replaced it;
@@ -609,7 +632,7 @@ local function bindEnvironment(kind: string, descriptor: string): any
     if kind ~= ENVIRONMENT then
         return nil
     end
-    local object = environmentObjects()[descriptor]
+    local object = environmentObject(descriptor)
     if object == nil then
         error("snapshot: this program has no " .. descriptor, 0)
     end
@@ -836,6 +859,42 @@ export function bindRuntime(): nil
     runtimeNames = names
 end
 
+-- Whether a save named something of the runtime that this instance hasn't.
+local unbound = false
+
+--- What this instance's checkpoints name of the runtime, when loading one failed since
+--- it names something else, and nil when nothing has since the last call.
+export function namesInstead(): {string}?
+    if not unbound then
+        return nil
+    end
+    unbound = false
+    local names: {string} = {}
+    for name in pairs(runtimeObjects) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+--- Has this instance's checkpoints name only `names` of the runtime from now on, which
+--- are those an instance that restores one has. They copy the rest.
+export function nameOnly(names: {string}): nil
+    local shared: {[string]: boolean} = {}
+    for _, name in ipairs(names) do
+        shared[name] = true
+    end
+    local kept: {[any]: string} = {}
+    local objects: {[string]: any} = {}
+    for object, name in pairs(runtimeNames or {}) do
+        if shared[name] then
+            kept[object], objects[name] = name, object
+        end
+    end
+    runtimeNames, runtimeObjects = kept, objects
+end
+
 -- What a checkpoint binds, by object and by name.
 local function runtimeBindings(): ({[any]: string}, {[string]: any})
     local scheduler = require("nupp.runtime.scheduler")
@@ -861,7 +920,7 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
         objects[name] = object
     end
     for object, name in pairs(environmentNames()) do
-        if bindings[object] == nil then
+        if bindings[object] == nil or name:sub(1, #"loader ") == "loader " then
             bindings[object] = name
         end
     end
@@ -901,8 +960,11 @@ end
 local function bindCheckpointResource(kind: string, descriptor: string): any
     if kind == RUNTIME_BINDING then
         local active = checkpointing
-        local object = active ~= nil and active.objects[descriptor] or nil
-        assert(object ~= nil, "snapshot: the running scheduler has no " .. descriptor)
+        local object = active ~= nil and (active.objects[descriptor] or environmentObject(descriptor)) or nil
+        if object == nil then
+            unbound = true
+            error("snapshot: the running scheduler has no " .. descriptor, 0)
+        end
 
         return object
     elseif kind == STREAM_BINDING then
