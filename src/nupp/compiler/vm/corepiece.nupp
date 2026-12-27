@@ -656,14 +656,15 @@ local function typingsOf(state: any, started: any, checked: any): {functiontypin
     end
 
     local calls = targets(held.calls)
+    local captures = functiontyping.capturesOf(checked.graphs, held.facts)
     local typings: {functiontyping.Typing} = {}
     for at, g in ipairs(checked.graphs) do
-        typings[at] = functiontyping.typing(g, held.facts[at], entries, calls)
+        typings[at] = functiontyping.typing(g, held.facts[at], captures, entries, calls)
     end
     for index, version in ipairs(held.versions) do
         typings[
             count + index
-        ] = functiontyping.typing(checked.graphs[version.generic], held.facts[count + index], entries, nil, {
+        ] = functiontyping.typing(checked.graphs[version.generic], held.facts[count + index], captures, entries, nil, {
             id = version.id,
             generic = version.generic,
             key = started.module.name .. ":" .. version.key,

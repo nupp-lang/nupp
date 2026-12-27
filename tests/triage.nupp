@@ -445,6 +445,7 @@ regexcorpustest               | port        | -                     | the standa
 regexenginetest               | port        | -                     | the standard library: every search strategy finds what the plain Pike VM finds on random patterns
 regexparsertest               | port        | -                     | the standard library: the IR the regex parser builds, its character sets and the span of each refusal
 regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
+regiontest                    | keep        | -                     | the checker: a value in a `Region<T>` can't outlive it, and a store that stays in one region passes
 reifiablerecordtest           | keep        | -                     | the checker: its cases
 rendertest                    | keep        | -                     | comptime and derive: a body rendered to run while a program is compiled keeps every kind and part of what it says, or is refused
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's

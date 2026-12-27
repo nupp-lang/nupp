@@ -1620,7 +1620,8 @@ export function closureLayout(c: voidptr, id: uint64, captures: uint64, uniform:
     local found = false
     while index < instructions do
         local pc = native.pointer(data + start + index * INSTRUCTION_BYTES)
-        if native.word(native.load8(pc, 0)) == opcodes.NEW_CLOSURE and native.load64(pc, 8) == id then
+        local op = native.word(native.load8(pc, 0))
+        if (op == opcodes.NEW_CLOSURE or op == opcodes.TYPED_NEWCLOSURE_FRAME) and native.load64(pc, 8) == id then
             if native.word(native.load8(pc, 3)) == captures then
                 if not uniform then
                     return true

@@ -154,7 +154,7 @@ plus `control` for moves, constants, jumps and returns:
 | `field.nupp` | Field loads and stores by storage class |
 | `element.nupp` | Span element access with a bounds check or a fact citation |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
-| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC` |
+| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
 | `failure.nupp` | `PANIC` |
 | `dynamic.nupp` | `ANYBOX`, `ANYCAST` |
@@ -579,6 +579,12 @@ its words are not known. The instructions that read, write or measure a table ta
 one as their table, and a library call marked `borrows` in `vm/corelibrary.nupp` takes
 one as its first argument. Nothing else does.
 
+A closure `NEWCLOSURE.FRAME` makes may only be copied and called. A cell
+`NEWCELL.FRAME` makes may only be read and written through, and captured by such a
+closure that ends no later. Every closure of a function has to give the same framed
+cells, so `load` keeps them by function, checks a function after its maker, and
+reads its captures by them.
+
 A function that owns affine values goes on after an instruction that raised, to
 destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they
 were, so there:
@@ -801,7 +807,7 @@ graph TD
 - [ ] `interp-lowering` Lower checked code to typed bytecode (**PHASE**)
   - [ ] `interp-lower-core` Lower functions, slots, constants and control flow (R2)
     - The lowering writes every function of the compiler's own sources with slot kinds from types and no tagged slot outside `box`, and `nupp bc --core typed` prints them beside their source lines.
-  - [ ] `interp-lower-placement` Record placement in the allocation opcodes (R4)
+  - [x] `interp-lower-placement` Record placement in the allocation opcodes (R4)
     - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, except the region class, whose sites arrive with [`Region<T>`](../runtime/regions.md#tasks), and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
     - A frame object a loop builds follows [allocation in a loop](nogc.md#allocation-in-a-loop): in-process tests run a loop of 10,000,000 iterations that builds one an iteration, and check the reason given for one that outlives its iteration.
   - [x] `interp-lower-generics` Lower generic instantiations once per build

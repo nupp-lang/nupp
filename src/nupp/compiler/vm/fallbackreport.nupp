@@ -94,6 +94,7 @@ for _, name in ipairs({
     "ASSERT",
     "STRING_LEN",
     "STRING_BYTE",
+    "STRING_SUB_EQUALS",
     "TABLE_ISFROZEN",
     "TABLE_PACKEDKIND",
     "TABLE_CONTAINS",

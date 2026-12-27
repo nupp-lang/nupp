@@ -1251,7 +1251,10 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             putWord(h, image, SAVED_ID, loader.savedId(c, id))
             saveIdentity(ctx, h, image, id)
             putWord(h, image, SAVED_PC, native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")))
-            put(h, image, SAVED_CLOSURE, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
+            -- One in an older frame's storage is among the references into the data
+            -- stacks.
+            local running = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+            put(h, image, SAVED_CLOSURE, native.chooseWord(datasnapshot.inside(state, running), values.NIL, running))
             putWord(h, image, SAVED_RESULT_SLOT, native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")))
             putWord(h, image, SAVED_RESULT_COUNT, native.load64(frame, native.fieldOffset<frames.Frame>("resultCount")))
             putWord(h, image, SAVED_RESULT_KIND, native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")))
@@ -1274,7 +1277,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             activeFrame = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
             index = index - 1ULL
         end
-        datasnapshot.describe(h, state, top, depth, pack, SAVED_STACKS)
+        datasnapshot.describe(h, state, top, depth, pack, SAVED_STACKS, c)
         tables.drain(h)
         guestscope.release(ctx)
 
@@ -1370,7 +1373,11 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         local info = native.pointer(checkpointInfo(c, id))
         local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
         local held = target(closure)
-        if held ~= id + 1ULL and not catalog.versionOf(c, id, held) and not callsReplacement(c, info, id, pc)
+        -- `runsClosures` checks one in a frame's storage, once that is rebuilt.
+        if closure ~= values.NIL
+            and held ~= id + 1ULL
+            and not catalog.versionOf(c, id, held)
+            and not callsReplacement(c, info, id, pc)
             or not savedIdentity(c, image, id)
             or (index == 1ULL and closure ~= body)
             or (pc == 0ULL and (index ~= depth or not paused))
@@ -1476,6 +1483,27 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         parent, parentResume = info, pc
         index = index + 1ULL
     end
+end
+
+-- Whether each of the `depth` frames of `state` whose closure is in frame storage runs
+-- one of its function, and every other has a closure, which `verifyCheckpoint` checked.
+local function runsClosures(state: voidptr, depth: uint64): boolean
+    local at = native.load64(state, native.fieldOffset<frames.State>("active"))
+    local left = depth
+    while left > 0ULL do
+        local frame = native.pointer(at)
+        local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+        if closure == values.NIL
+            or datasnapshot.inside(state, closure)
+            and target(closure) ~= native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) + 1ULL
+        then
+            return false
+        end
+        at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+        left = left - 1ULL
+    end
+
+    return true
 end
 
 local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint64, t: voidptr, depth: uint64): boolean
@@ -1601,8 +1629,13 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
             restoredState,
             native.load64(restoredState, native.fieldOffset<frames.State>("active")),
             depth,
-            image
+            image,
+            c
         )
+        if problem == 0ULL and not runsClosures(restoredState, depth) then
+            frames.clearData(restoredState)
+            problem = datasnapshot.BAD_REFERENCE
+        end
         if problem ~= 0ULL then
             collector.scopeClose(h, mark)
             datasnapshot.refuse(problem)

@@ -401,6 +401,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return getenv(ctx, a)
     elseif id == librarycalls.STRING_SUB then
         return gueststrings.sub(ctx, a, b, c)
+    elseif id == stringfills.STRING_SUB_EQUALS then
+        return gueststrings.subequals(ctx, a, b, c, d)
     elseif id == librarycalls.STRING_BYTE then
         return gueststrings.bytes(ctx, a, b, c, guestscope.RESULTS_ONE)
     elseif id == librarycalls.STRING_BYTE_ALL then

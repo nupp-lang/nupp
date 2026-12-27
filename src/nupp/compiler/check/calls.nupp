@@ -3523,7 +3523,12 @@ export function install(c: state.Checker): Ops
                     and plainExpected ~= T.any
                     and c.pointerShaped(ats[j])
                     and c.pointerShaped(plainExpected)
-                if unsafePointer then
+                if plainExpected ~= T.any
+                    and actualOwnership == "borrowed"
+                    and c.regions.argument(node, argNodes[j])
+                then
+                    -- The callee's own facts decide, once they are known.
+                elseif unsafePointer then
                     node.unsafeOwnershipOperation = "borrowed pointer passed to a plain parameter"
                 elseif plainExpected ~= T.any or liveAcrossAny then
                     c.diag(
@@ -3811,6 +3816,17 @@ export function install(c: state.Checker): Ops
             nil,
             calleeT.noGc
         )
+
+        for _, result in ipairs(retPack.head) do
+            c.regions.made(node, result)
+        end
+        if node.regionArgument then
+            local results: {Type} = {}
+            for slot, result in ipairs(retPack.head) do
+                results[slot] = c.regions.result(node, slot, result)
+            end
+            retPack = T.pack(results, retPack.tail)
+        end
 
         return T.packAt(retPack, 1) or T.nil_, retPack.head, retPack
     end

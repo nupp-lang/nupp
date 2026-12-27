@@ -1693,6 +1693,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- Such a parameter is the body's from the call on: one the body has not
         -- discharged when it raises is released there, as a local owner is.
         body.takenParameters = nil
+        body.lentParameters = nil
         body.constructorFields = nil
 
         local function holds(name: string, token: any): nil
@@ -1727,6 +1728,34 @@ export function install(c: state.Checker): state.StatHandlers
             body.takenParameters[#body.takenParameters + 1] = automatic
         end
 
+        -- An exclusive parameter stays the caller's, but nobody else sees it during the
+        -- call, so the body may take an owned field that can hold nil after it.
+        local function lends(name: string, token: any): nil
+            local entry = ownershipState(c.scope.vars[name])
+            local t = entry and rawType(entry.t) or nil
+            if t == nil or t.tag ~= "nominal" then
+                return
+            end
+            local fields: {[string]: boolean} = {}
+            for _, field in ipairs(t.affineFields or {}) do
+                local held = rawType(t.byname[field])
+                if held.tag == "union" and held.hasNil then
+                    fields[field] = true
+                end
+            end
+            if next(fields) ~= nil then
+                entry.lentFields = {
+                    root = name,
+                    fields = fields,
+                    body = body,
+                    owner = {name = name, token = token, entry = entry, type = entry.t, lent = true}
+                }
+            end
+        end
+
+        if selfType and receiverMode == "exclusive" then
+            lends("self", explicitSelf and S.field(view, explicitSelf, "name") or nil)
+        end
         if selfType and receiverMode == "takes" then
             holds("self", explicitSelf and S.field(view, explicitSelf, "name") or nil)
         end
@@ -1738,6 +1767,12 @@ export function install(c: state.Checker): state.StatHandlers
                 and paramModes[position] == "takes"
             then
                 holds(S.field(view, p, "name").text, S.field(view, p, "name"))
+            elseif p ~= explicitSelf
+                and S.field(view, p, "name")
+                and not p.namedVararg
+                and paramModes[position] == "exclusive"
+            then
+                lends(S.field(view, p, "name").text, S.field(view, p, "name"))
             end
         end
         c.constructorFieldStack[#c.constructorFieldStack + 1] = body.constructorOwner

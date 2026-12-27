@@ -6334,6 +6334,29 @@ function M.returningTaskSpawnsRefuseBorrowedAffineCaptures(): nil
     )
 end
 
+-- A short function borrows what it captures, as a full one does, so it can't outlive
+-- it.
+function M.shortFunctionsBorrowTheOwnersTheyCapture(): nil
+    local resource = "local record Resource is own.Closeable\n   id: integer = 1\n"
+        .. "   function close(takes self): nil end\nend\nlocal resource = Resource()\n"
+    testAssert.eq(
+        codes(resource .. "do local scope = coroutine.scope() ;\n   scope:spawn(|| -> resource.id)\nend"),
+        "NUPP2602"
+    )
+    testAssert.eq(codes(resource .. "local read = || -> resource.id\nown.drop(resource)\nprint(read())"), "NUPP2602")
+    assertClean(resource .. "local read = || -> resource.id\nprint(read())")
+    assertClean(resource .. "print(pcall(|| -> resource.id))")
+    testAssert.eq(
+        codes(
+            resource
+            .. "do local scope = coroutine.scope() ;\n   scope:spawn(function(): nil\n"
+            .. "      local read = function(): integer return resource.id end\n      print(read())\n   end)\nend"
+        ),
+        "NUPP2602",
+        "a function borrows what the functions in it do"
+    )
+end
+
 -- A scope joins every child before it settles, so a child body may borrow the scope it
 -- is started on: the borrow cannot outlive what it borrows (D-16). It may borrow
 -- nothing else, and a scope another scope settles first is something else.

@@ -442,6 +442,27 @@ export function executableIntrinsic(node: any): boolean
     return executable(node)
 end
 
+-- Records that an assignment writes `target` when it is a local's name.
+local function markAssigned(p: any, target: any): nil
+    while target ~= nil and (target.kind == "paren" or target.kind == "castExpr") do
+        target = target.expr
+    end
+    local token = target ~= nil and target.kind == "name" and target.token or nil
+    if token ~= nil and token.definition ~= nil then
+        p.assigned[token.definition] = true
+    end
+end
+
+-- Whether a closure that captures `b` shares a cell with it. A local of a function that
+-- nothing assigns after its declaration is captured as the value it holds. One of a
+-- module keeps its cell, so an edit that first assigns it reloads into the functions
+-- already made.
+local function shared(p: any, b: any): boolean
+    local owner = p.owners[b.owner + 1]
+
+    return b.mode == "cell" and (owner.kind == "module" or owner.main == true or p.assigned[b.definition] == true)
+end
+
 local function storagePlan(p: any): any
     local storage = {}
     for _, b in ipairs(p.bindings) do
@@ -456,7 +477,7 @@ local function storagePlan(p: any): any
             -- An exported function may be captured before its statement runs:
             -- a cell made as the module starts holds it from then on.
             local hoisted = p.hoistedFunctions[b.definition] == true or p.assignedFunctions[b.definition] == true
-            if b.mode == "cell" or item.recursive or ownRecord or hoisted then
+            if shared(p, b) or item.recursive or ownRecord or hoisted then
                 storage[b.definition] = "cell"
             end
         end
@@ -956,6 +977,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- The locals a function statement assigns after their declaration
         -- (`local f` ... `function f()`), which closures made between hold.
         assignedFunctions = {},
+        -- The locals an assignment writes after their declaration.
+        assigned = {},
         byDefinition = {},
         functionsByDefinition = {},
         byBody = {},
@@ -1369,6 +1392,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         local base = node.kind == "funcStmt" and node.name and node.name.base
         if base and base.definition and base.definition.token ~= base then
             p.assignedFunctions[base.definition] = true
+        end
+        for _, target in ipairs(node.kind == "assignStmt" and node.targets or {node.target}) do
+            markAssigned(p, target)
         end
         if node.kind == "recordDecl" and node.name then
             if node.declKind == "interface" then
@@ -2751,6 +2777,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             for _, taken in ipairs(owner.body.takenParameters) do
                 cleanupToken(owner.body, taken.type, taken.token or cst.firstToken(node) or cst.firstToken(owner.body))
             end
+        end
+        -- A field taken out of an exclusive parameter is cleared as it is moved.
+        if node == owner.body.body and owner.body.lentParameters then
+            p.cleanupOwners[owner.id] = true
         end
         -- Nor is one an `@inline` call gave the block it became.
         for _, taken in ipairs(node.taken or {}) do
