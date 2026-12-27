@@ -214,7 +214,7 @@ end
 --- a graph as deep as it is long, with a fan-in the size of a real one.
 local function moduleGraph(dir: any, count: any): any
     for i = 0, count - 1 do
-        local seen, lines = {}, {("module m%d"):format(i), ""}
+        local seen, lines = {}, {}
         for _, j in ipairs({i - 1, math.floor(i / 2), math.floor(i / 3)}) do
             if j >= 0 and j < i and not seen[j] then
                 seen[j] = true
