@@ -191,7 +191,7 @@ export type Search = {
 }
 
 --- The most definitions whose uses are listed.
-export const MAX_DEFINITIONS: integer = 10
+const MAX_DEFINITIONS: integer = 10
 
 const MAX_SUGGESTIONS: integer = 5
 

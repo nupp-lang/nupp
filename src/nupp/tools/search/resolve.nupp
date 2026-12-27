@@ -87,7 +87,7 @@ export function targetOf(thing: Thing): string?
 end
 
 --- The interfaces `thing` names after `is`, as written.
-export function supersOf(thing: Thing): {string}
+local function supersOf(thing: Thing): {string}
     for _, site in ipairs(thing.sites) do
         if site.supers then
             return site.supers as {string}
