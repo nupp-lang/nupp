@@ -128,6 +128,18 @@ local function kindOf(t: any, bound: {[string]: string}): string?
         return nil
     elseif t.tag == "typevar" then
         return bound[t.name]
+    elseif t.tag == "union" then
+        -- As two constants of one kind are.
+        local kind: string? = nil
+        for index, member in ipairs(t.members or {}) do
+            local held = kindOf(member, bound)
+            if held == nil or index > 1 and held ~= kind then
+                return nil
+            end
+            kind = held
+        end
+
+        return kind
     end
     local class = coretyping.kindClass(t.tag)
 
@@ -204,22 +216,29 @@ local function numericOf(declared: any, into: {Numeric}): boolean
     return true
 end
 
--- The record method `owner` is declared in, or nil when it isn't a method.
-local function recordOf(module: Module, owner: any): any
-    local definition = module.catalog.recordMembers[owner.node]
-    local declared = definition ~= nil and plain(definition.type) or nil
+-- The records `module`'s program declares, by the definition of the name of each.
+local function recordsOf(module: Module): {[any]: any}
+    local found: {[any]: any} = {}
+    for declaration in pairs(module.catalog.recordDecls or {}) do
+        local declared = declaration.resolvedType
+        if declaration.name ~= nil and declared ~= nil and declared.tag == "nominal" then
+            found[declaration.name.definition] = declared.origin or declared
+        end
+    end
 
-    return declared ~= nil and declared.tag == "nominal" and (declared.origin or declared) or nil
+    return found
 end
 
 -- Whether the owner at `at` can have versions: a version has no closure of its own, so
--- one that captures or makes closures has none, and neither has one that takes `...`,
+-- one that makes closures has none, and neither has one inside another function, whose
+-- captures can have that function's type parameters, one that takes `...`,
 -- nor a constructor, whose arguments today's calls check.
 local function allows(module: Module, at: integer): boolean
     local owner = module.owners[at]
     if owner.kind ~= "function"
         or owner.node.kind == "constructorDecl"
-        or #owner.captures > 0
+        or owner.parent == nil
+        or module.catalog.owners[(owner.parent as integer) + 1].kind == "function"
         or owner.variadic
         or #(owner.body.coreCaptureParams or {}) > 0
     then
@@ -501,9 +520,12 @@ end
 -- The versions `module`'s generics may have, by key, with the calls each makes.
 local function consider(search: Search): nil
     local module = search.module
+    local records = recordsOf(module)
     for at, owner in ipairs(module.owners) do
         local numeric: {Numeric} = {}
-        local record = owner.kind == "function" and recordOf(module, owner) or nil
+        -- The record a method is declared in.
+        local member = module.catalog.recordMembers[owner.node]
+        local record = member ~= nil and records[member] or nil
         if owner.kind == "function"
             and numericOf(owner.signature, numeric)
             and numericOf(record, numeric)

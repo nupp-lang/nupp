@@ -117,7 +117,8 @@ function M.eachKindHasOneVersionWithTypedArithmetic(): nil
     local ints, floats = found["app:total[T=int64]"], found["app:total[T=float64]"]
     test(ints ~= nil and floats ~= nil, "each is named by its kind")
     test(holds(ints, "ADD.I64") and not holds(ints, "ADD.F64"), "integers add as integers")
-    test(holds(floats, "ADD.F64") and not holds(floats, "ADD.I64"), "floats add as floats")
+    -- What `ipairs` counts are integers.
+    test(holds(floats, "ADD.F64"), "floats add as floats")
     test.eq(callsOf(code, ints), 2, "both integer calls run the one version")
     test.eq(callsOf(code, floats), 1)
 end
@@ -289,17 +290,20 @@ end
 -- A coroutine stopped inside a version, saved, and loaded again. Its bytes name the
 -- version, whose frame holds the generic's closure.
 const SAVED = [[
-const snapshots = require("nupp.vm.snapshot")
+const loader: any = require
+const snapshots: any = loader("nupp.vm.snapshot")
+-- What the coroutine calls is its own: the environment holds the test's open files.
+local yield, text = coroutine.yield, tostring
 local function climb<T is number>(value: T, by: T, times: integer): T
     local reached = value
     for _ = 1, times do
         reached = reached + by
-        coroutine.yield(tostring(reached))
+        yield(text(reached))
     end
     return reached
 end
 local steps = coroutine.create(function(): string
-    return "end " .. tostring(climb(1, 2, 2)) .. " " .. tostring(climb(0.5, 1.0, 1))
+    return "end " .. text(climb(1, 2, 2)) .. " " .. text(climb(0.5, 1.0, 1))
 end)
 local ok, first = coroutine.resume(steps)
 assert(ok and first == "3", first)
@@ -392,23 +396,43 @@ seen[3] = climbs(1)
     )
 end
 
+-- A program whose replacement stops the coroutine it runs in, by the function given
+-- to `through`.
+const PAUSES = [[
+local pause: any = nil
+open.climb = function(value: any, by: any, times: any): any
+    pause("paused " .. tostring(by))
+    return value + times
+end
+export function through(stop: any): string
+    pause = stop
+    return climbs(4)
+end
+]]
+
 function M.aReplacementMaySuspend(): nil
     if not runtimeRunsTyped() then
         return
     end
-    replacedAnswers(
-        [[
-open.climb = function(value: any, by: any, times: any): any
-    coroutine.yield("paused " .. tostring(by))
-    return value + times
-end
-const steps = coroutine.wrap(function(): string return climbs(4) end)
-for index = 2, 4 do
-    seen[index] = tostring(steps())
-end
-]],
-        "6 1.0 | paused 2 | paused 0.25 | 6 4.5"
-    )
+    local snapshots: any = loader("nupp.vm.snapshot")
+    for _, typed in ipairs({true, false}) do
+        for _, saved in ipairs({false, true}) do
+            local ok, value = replacing(PAUSES, typed)
+            assert(ok, value)
+            local thread = coroutine.create(value.through as function(any): string)
+            local seen: {string} = {}
+            for step = 1, 3 do
+                local resumed, answer = coroutine.resume(thread, coroutine.yield)
+                assert(resumed, answer)
+                seen[step] = tostring(answer)
+                -- Its frames are the version's and the replacement's.
+                if saved and step < 3 then
+                    thread = snapshots.loadThread(snapshots.saveThread(thread))
+                end
+            end
+            test.eq(table.concat(seen, " | "), "paused 2 | paused 0.25 | 6 4.5")
+        end
+    end
 end
 
 function M.aReplacementThatAnswersNoNumberIsAnError(): nil

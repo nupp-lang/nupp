@@ -95,9 +95,10 @@ local function selected(node: any): Selected?
 end
 
 --- What `call` calls when the checker knows it is another module's export, by that
---- module and the name it exports it under.
+--- module and the name it exports it under. The export may have been replaced when the
+--- call runs.
 export function exportCalled(call: any): Selected?
-    return call.kind == "call" and not call.unstableCall and selected(call.obj) or nil
+    return call.kind == "call" and selected(call.obj) or nil
 end
 
 --- What the module whose checked tree is `root` exports, by `export` alone: not what is
@@ -109,7 +110,7 @@ export function exportsOf(root: any): Exports
         for _, item in ipairs(block.stats or {}) do
             local exported = annotated(item)
             local stat = exported ~= nil and exported.kind == "exportStmt" and annotated(exported.stat) or nil
-            if stat ~= nil and stat.kind == "localFuncStmt" then
+            if stat ~= nil and (stat.kind == "funcStmt" or stat.kind == "localFuncStmt") then
                 functions[cst.functionName(stat) or "?"] = stat
             elseif stat ~= nil and stat.kind == "localStmt" and stat.isConst then
                 for index, token in ipairs(stat.names) do
