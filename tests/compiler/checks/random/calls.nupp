@@ -135,7 +135,7 @@ local function evaluate(walk: Walk, values: Values, given: Expression): any
     elseif kind == "scale" then
         return bounded(walk, first * (given.name == "twice" and 2 or -3))
     elseif kind == "float" then
-        return (first as int64) as float64
+        return first + 0.0
     elseif kind == "text" then
         return tostring(first)
     end
@@ -464,7 +464,9 @@ write = function(given: Expression): string
     elseif kind == "scale" then
         return ("%s:scale(%s)"):format(assert(given.name), write(given.parts[1]))
     elseif kind == "float" then
-        return ("(%s as float64)"):format(write(given.parts[1]))
+        -- `as float64` only claims the integer is a float, and what it prints as then
+        -- depends on where it goes.
+        return ("(%s + 0.0)"):format(write(given.parts[1]))
     elseif kind == "text" then
         return ("tostring(%s)"):format(write(given.parts[1]))
     elseif kind == "op" then
