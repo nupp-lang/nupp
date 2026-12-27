@@ -32,23 +32,21 @@ conformance.case(
     "handlers-and-staging#handlers-define-the-language",
     "a handler executes each opcode",
     function(): nil
-        test(handlersHold("handler ADD"), "ADD has a handler")
+        test(handlersHold("name = \"ADD\""), "ADD.I64 has a handler")
         conformance.absent("src/nupp/runtime/core/gueststep.nupp")
     end,
     INTERPRETER
 )
 
-conformance.case(
-    "handlers-and-staging#handlers-define-the-language",
-    "the core runs a typed program",
-    function(): nil
-        test.eq(
-            conformance.run("local function add(a: i64, b: i64): i64\n    return a + b\nend\nreturn add(40, 2)\n"),
-            42
-        )
-    end,
-    {pending = "editions-and-migration"}
-)
+conformance.case("handlers-and-staging#handlers-define-the-language", "the core runs a typed program", function(): nil
+    test.eq(
+        conformance.run(
+            "local function add(a: int64, b: int64): int64\n    return a + b\nend\nreturn add(40, 2)\n",
+            true
+        ),
+        42
+    )
+end)
 
 conformance.case(
     "handlers-and-staging#static-and-dynamic-values",
@@ -56,7 +54,7 @@ conformance.case(
     function(): nil
         test(handlersHold("assume("), "a handler assumes on a profiled operand")
     end,
-    INTERPRETER
+    OPTIMIZING
 )
 
 conformance.case(
@@ -81,9 +79,8 @@ conformance.case(
     "handlers-and-staging#frames-virtualize-by-construction",
     "handlers index slots by static operands",
     function(): nil
-        test(handlersHold("frame.raw(pc."), "slots are read by static operand")
-    end,
-    INTERPRETER
+        test(handlersHold("(frame, regs, fieldA(pc)"), "slots are read by static operand")
+    end
 )
 
 conformance.case(
@@ -99,14 +96,9 @@ conformance.case("handlers-and-staging#slow-paths", "a panic leaves through the 
     conformance.traps("local function fail(): nil\n    error(\"slow path\")\nend\nfail()\n", "slow path")
 end)
 
-conformance.case(
-    "handlers-and-staging#handler-rules",
-    "the handler lint runs over every family",
-    function(): nil
-        conformance.present("src/nupp/runtime/typed/handlers/lint.nupp")
-    end,
-    INTERPRETER
-)
+conformance.case("handlers-and-staging#handler-rules", "the handler lint runs over every family", function(): nil
+    conformance.present("src/nupp/build/declarations/bindingtimes.nupp")
+end)
 
 conformance.case(
     "handlers-and-staging#source-layout-and-extension",
@@ -117,14 +109,10 @@ conformance.case(
     end
 )
 
-conformance.case(
-    "handlers-and-staging#outputs",
-    "the interpreter is generated from the handlers",
-    function(): nil
-        conformance.present("build/generated/nupp/core/*.nupp")
-    end,
-    INTERPRETER
-)
+conformance.case("handlers-and-staging#outputs", "the interpreter is generated from the handlers", function(): nil
+    conformance.holds("src/nupp/build/declarations/init.nupp", "build/generated/nupp/runtime/typed/step.nupp")
+    conformance.absent("src/nupp/runtime/typed/step.nupp")
+end)
 
 conformance.case(
     "handlers-and-staging#specialized-opcodes",
@@ -135,13 +123,9 @@ conformance.case(
     INTERPRETER
 )
 
-conformance.case(
-    "handlers-and-staging#stencils",
-    "stencils are built from the handlers",
-    function(): nil
-        conformance.present("src/nupp/core/stencils/*.nupp")
-    end
-)
+conformance.case("handlers-and-staging#stencils", "stencils are built from the handlers", function(): nil
+    conformance.present("src/nupp/core/stencils/*.nupp")
+end)
 
 conformance.case(
     "handlers-and-staging#tier-2",

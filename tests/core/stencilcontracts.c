@@ -184,7 +184,7 @@ ABSENT(uint64_t, guestindex_write,
         uint64_t value, void *scope))
 ABSENT(uint64_t, guestops_callValue,
        (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs,
-        uint64_t wanted, void *scope))
+        uint64_t wanted, uint64_t hint, void *scope))
 ABSENT(uint64_t, guestops_capture, (void *frame, uint64_t index))
 ABSENT(uint64_t, guestops_cellHeader, (uint64_t value))
 ABSENT(void, guestops_checkpoint, (void *ctx, void *frame, void *pc))
@@ -256,8 +256,9 @@ ABSENT(const struct stitchedmove *, nuppstitchsetidx,
 ABSENT(const struct stitchedmove *, nuppstitcheq,
        (void *ctx, void *at, void *pc))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))
-ABSENT(uint64_t, step_foreignCall,
-       (void *ctx, uint64_t descriptor, uint64_t pack, void *scope))
+ABSENT(uint64_t, guestforeign_staged,
+       (void *ctx, void *frame, void *pc, uint64_t index, uint64_t base,
+        uint64_t count, void *scope))
 
 #pragma GCC diagnostic pop
 

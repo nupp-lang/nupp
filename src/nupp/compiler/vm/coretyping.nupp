@@ -19,6 +19,10 @@ tagged; the checked types say which of them are numbers of one kind:
   unboxed on that edge, by a checked `UNBOX` that raises where the checker
   was wrong.
 
+A number a type test has proved (nupp.compiler.vm.provednumbers) stays in its value slot,
+and arithmetic after the test reads it by `ANYCAST`, so its result is typed. What such a
+result reaches wraps, as the operation it stands for does (`Classes.wraps`).
+
 Every other value stays a value slot. A typed value an operation without a
 typed form reads is boxed for it, so the classes this answers only decide
 where a number lives, never what an operation means beyond the integer
@@ -26,6 +30,7 @@ forms' overflow trap.
 ]]
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
+local provednumbers = require("nupp.compiler.vm.provednumbers")
 
 -- The library calls arithmetic on operands not known to be numbers makes.
 const DIVIDE = 6
@@ -112,6 +117,25 @@ const ARITHMETIC_CALLS: {[integer]: boolean} = {[DIVIDE] = true, [FLOOR_DIVIDE] 
 -- not a number as `UNBOX` does. Equality is left out: it answers false of a
 -- nil the checker wrongly typed a number, where an unbox would raise.
 const ARITHMETIC: {[string]: boolean} = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true}
+
+-- The operations that read a proved number by `ANYCAST`. Integer `//` and negation are
+-- left out, since their typed forms trap where today's wrap.
+const NARROWING: {[string]: boolean} = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true, Eq = true}
+
+--- The classes the numbers a test has proved have for operation `op` with operands
+--- `args`, among those `proved` in its block, or nil when `op` narrows none.
+export function narrowing(op: string, args: {integer}, proved: {[integer]: string}?): {[integer]: string}?
+    if proved == nil then
+        return nil
+    elseif NARROWING[op] or op == "LibCall" and corelibrary.split(args[1]) == DIVIDE then
+        return proved
+    end
+
+    return nil
+end
+
+-- The operations whose integer forms wrap or trap.
+const WRAPS: {[string]: boolean} = {Add = true, Sub = true, Mul = true, Mod = true, Move = true}
 
 -- The values of `g` arithmetic reads, or a call whose callee types the parameter: an
 -- operand of an operation `rule` may type, and what a move or an edge passes into one.
@@ -273,17 +297,25 @@ local function unfinished(g: any): {[integer]: boolean}
     return out
 end
 
+--- What typing makes of a graph's values, by value id.
+export type Classes = {
+    --- The class of each typed value.
+    of: {[integer]: string},
+
+    --- The integers made from a proved number, whose arithmetic wraps rather than
+    --- traps. The program's own test can come from anywhere, plain Lua included, and
+    --- today's operation on what it proves wraps.
+    wraps: {[integer]: boolean}
+}
+
 --- The class of each typed value of graph `g`, by value id. `owner` is its
 --- checked owner (its `paramKinds`), `calleeOf(term)` the checked owner of
 --- the function invoke terminator `term` calls, when it is known,
 --- and `checked` the checked kind of each value it knows one for
 --- (nupp.compiler.vm.checkedkinds).
-export function classes(
-    g: any,
-    owner: any,
-    calleeOf: function(any): any,
-    checked: {[integer]: string}?
-): {[integer]: string}
+export function classes(g: any, owner: any, calleeOf: function(any): any, checked: {[integer]: string}?): Classes
+    local proved = provednumbers.of(g)
+    local wraps: {[integer]: boolean} = {}
     local class: {[integer]: string} = {}
     local kinds: {[integer]: string} = checked or {}
     local computed = next(kinds) ~= nil and computing(g, calleeOf) or {}
@@ -322,12 +354,24 @@ export function classes(
         return nil
     end
 
-    -- Meets class `incoming` into block parameter `value`.
     local changed = true
+
+    -- Whether integer `value` came from a proved number, with no checked kind since.
+    local function loose(value: integer): boolean
+        return wraps[value] == true and seeded(value) == nil
+    end
+
+    local function loosen(value: integer): nil
+        if not wraps[value] then
+            wraps[value], changed = true, true
+        end
+    end
+
     -- Once the classes settle, a value still unknown -- one that reads
     -- something the graph never defines -- is tagged, and they settle again.
     local settling = false
 
+    -- Meets class `incoming` into block parameter `value`.
     local function meet(value: integer, incoming: string?): nil
         -- A checked kind decides the parameter: what an edge brings of
         -- another class is unboxed on that edge.
@@ -362,6 +406,9 @@ export function classes(
             if from ~= nil or settling then
                 meet(params[#results + index], from ~= "v" and from or nil)
             end
+            if from == "i" and loose(value) then
+                loosen(params[#results + index])
+            end
         end
     end
 
@@ -373,7 +420,8 @@ export function classes(
         changed = false
         rounds += 1
         assert(rounds < 1000, "core typing does not settle")
-        for _, block in ipairs(g.blocks) do
+        for index, block in ipairs(g.blocks) do
+            local known = proved[index]
             for at, op in ipairs(block.op) do
                 local dst = block.dst[at]
                 if dst ~= nil and dst ~= 0 then
@@ -388,16 +436,32 @@ export function classes(
                         if op == "LibCall" then
                             operandClasses[1] = nil
                         end
+                        local narrowed = narrowing(op, args, known)
+                        local wrapped = false
                         for index = first, #args do
                             local value = args[index]
                             if class[value] == nil and not settling then
                                 pending = true
                             end
-                            operandClasses[index] = classOf(value)
+                            local held = classOf(value)
+                            if held == nil and class[value] ~= nil and narrowed ~= nil then
+                                held = narrowed[value]
+                                wrapped = wrapped or held == "i"
+                            elseif held == "i" then
+                                wrapped = wrapped or loose(value)
+                            end
+                            operandClasses[index] = held
+                        end
+                        -- `//` and negation have no form that wraps.
+                        if wrapped and op == "LibCall" and corelibrary.split(args[1]) ~= DIVIDE then
+                            operandClasses = {}
                         end
                         if not pending then
                             local _, made = rule(op, args, operandClasses)
                             result = made or "v"
+                            if wrapped and made == "i" and WRAPS[op] then
+                                loosen(dst as integer)
+                            end
                             -- A number the operation leaves tagged is unboxed
                             -- after it when its checked kind says which.
                             if result == "v" then
@@ -438,5 +502,5 @@ export function classes(
         end
     end
 
-    return out
+    return {of = out, wraps = wraps}
 end

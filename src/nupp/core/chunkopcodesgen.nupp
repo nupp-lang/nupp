@@ -159,6 +159,9 @@ end
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
 for _, name in ipairs({
     "CALLT",
+    "CALL",
+    "CALLIMPORT",
+    "CALLC",
     "CALLF",
     "CALLI",
     "RET_I",

@@ -697,12 +697,12 @@ export const LIST: {
             {class = "v", mode = "use", offset = 1, bytes = 1},
             {class = "n", mode = "use", offset = 2, bytes = 1},
             {class = "n", mode = "use", offset = 3, bytes = 1},
-            {class = "k", mode = "use", offset = 4, bytes = 4}
+            {class = "fn", mode = "use", offset = 8, bytes = 8}
         },
         allocates = true,
         suspends = false,
         role = "call",
-        pool = "function"
+        pool = ""
     },
     {
         name = "CALLIMPORT",
@@ -714,12 +714,12 @@ export const LIST: {
             {class = "v", mode = "use", offset = 1, bytes = 1},
             {class = "n", mode = "use", offset = 2, bytes = 1},
             {class = "n", mode = "use", offset = 3, bytes = 1},
-            {class = "k", mode = "use", offset = 4, bytes = 4}
+            {class = "fn", mode = "use", offset = 8, bytes = 8}
         },
         allocates = true,
         suspends = false,
         role = "callimport",
-        pool = "function"
+        pool = ""
     },
     {
         name = "CALLF",
@@ -791,13 +791,12 @@ export const LIST: {
         flow = "next",
         fields = {
             {class = "i", mode = "def", offset = 1, bytes = 1},
-            {class = "v", mode = "use", offset = 2, bytes = 1},
-            {class = "k", mode = "use", offset = 4, bytes = 4}
+            {class = "v", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
         suspends = false,
         role = "plain",
-        pool = "type"
+        pool = ""
     },
     {
         name = "ANYCAST.F64",
@@ -807,13 +806,12 @@ export const LIST: {
         flow = "next",
         fields = {
             {class = "f", mode = "def", offset = 1, bytes = 1},
-            {class = "v", mode = "use", offset = 2, bytes = 1},
-            {class = "k", mode = "use", offset = 4, bytes = 4}
+            {class = "v", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
         suspends = false,
         role = "plain",
-        pool = "type"
+        pool = ""
     },
     {
         name = "LOADF.I64",
