@@ -18,12 +18,14 @@ failure paths, a jump to each function outside, and the stencils' constants.
 
 const cache = require("nupp.core.stitch.cache")
 const patch = require("nupp.core.stitch.patch")
-const variants = require("nupp.core.stencils.variants")
+const ready = require("nupp.core.stitch.ready")
 const {type Cache} = require("nupp.core.stitch.cache")
-const {type Piece} = require("nupp.core.stencils.format")
-const {type Stencil} = require("nupp.core.stencils.format")
 const {type Table} = require("nupp.core.stencils.format")
-const {type Variant} = require("nupp.core.stencils.variants")
+const {type Choice} = require("nupp.core.stitch.ready")
+const {type Copy} = require("nupp.core.stitch.ready")
+const {type Kit} = require("nupp.core.stitch.ready")
+const {type Ready} = require("nupp.core.stitch.ready")
+const {type Shape} = require("nupp.core.stitch.ready")
 
 --- One instruction: its opcode (nupp.core.bytecode.opcodes, or
 --- nupp.core.stencils.variants' LEAVE), its operands by
@@ -79,9 +81,10 @@ export type Stitched = {
 
 -- A copied stencil. It goes on to the chunk after it, or to instruction
 -- `nextLands`, and jumps to the first chunk of side `side` or to instruction
--- `lands`.
+-- `lands`. Its code is at `offset`, `bytes` long, and its failure paths at `cold`.
 local type Chunk = {
-    stencil: Stencil,
+    ready: Ready,
+    copy: Copy,
     operands: {[string]: integer},
     constants: {[string]: integer},
     address: integer,
@@ -89,14 +92,15 @@ local type Chunk = {
     side: integer?,
     lands: integer?,
     offset: integer,
-    code: string,
-    pieces: {[string]: integer}
+    bytes: integer,
+    cold: integer
 }
 
--- What stitching one function holds.
+-- What stitching one function holds: `shapes` is each instruction's.
 local type State = {
-    stencils: Table,
+    kit: Kit,
     source: Code,
+    shapes: {Shape},
     cache: Cache,
     line: {Chunk},
     sides: {{Chunk}},
@@ -112,14 +116,16 @@ const ALIGNMENT: integer = 16
 -- How far ahead a slot's next read is looked for.
 const LOOKAHEAD: integer = 16
 
--- Each machine's jump, and the code that goes to the address after it without
--- a register a stencil takes.
-const JUMP_BYTES: {[string]: integer} = {x64 = 5, arm64 = 4}
+-- Each machine's code that goes to the address after it without a register a
+-- stencil takes.
 const FAR_JUMP: {[string]: string} = {
     x64 = "\xff\x25\0\0\0\0",
     -- ldr x16, #8; br x16
     arm64 = "\x50\0\0\x58\0\x02\x1f\xd6"
 }
+
+-- The constants of a chunk that has none, which nothing changes.
+const NO_CONSTANTS: {[string]: integer} = {}
 
 local function fail(message: string): never
     error("stitch: " .. message, 0)
@@ -130,23 +136,24 @@ local function padding(offset: integer): integer
     return -offset % ALIGNMENT
 end
 
-local function chunk(state: State, name: string, instruction: Instruction): Chunk
-    local stencil = state.stencils.byName[name]
-    if stencil == nil then
+local function chunk(state: State, name: string, operands: {[string]: integer}, address: integer): Chunk
+    local found = ready.stencil(state.kit, name)
+    if found == nil then
         fail("no stencil " .. name)
     end
 
     return {
-        stencil = stencil as Stencil,
-        operands = instruction.operands,
-        constants = {},
-        address = instruction.address,
+        ready = found as Ready,
+        copy = (found as Ready).followed,
+        operands = operands,
+        constants = NO_CONSTANTS,
+        address = address,
         nextLands = nil,
         side = nil,
         lands = nil,
         offset = 0,
-        code = "",
-        pieces = {}
+        bytes = 0,
+        cold = 0
     }
 end
 
@@ -155,12 +162,7 @@ local function writeBack(state: State, register: string, near: Instruction): Chu
     local held = state.cache.held[register] as cache.Held
     local name = "MOV." .. held.class:upper() .. " s,r" .. register:sub(2)
 
-    return chunk(state, name, {
-        opcode = near.opcode,
-        operands = {a = held.slot, b = held.slot},
-        target = nil,
-        address = near.address
-    })
+    return chunk(state, name, {a = held.slot, b = held.slot}, near.address)
 end
 
 -- Writes `register` back where the code stands.
@@ -176,30 +178,24 @@ local function spillAll(state: State, near: Instruction): nil
     end
 end
 
--- Whether `opcode` has a way to fail, which its stencils have out of line.
-local function fails(state: State, opcode: any): boolean
-    local stencil = state.stencils.byName[opcode.name .. " " .. variants.GENERIC]
-
-    return stencil ~= nil and #stencil.cold > 0
+-- Whether the frame must hold every slot where an instruction of `shape` runs.
+local function reachesFrame(state: State, shape: Shape): boolean
+    return shape.reaches or state.source.lands and shape.fails
 end
 
--- Whether the frame must hold every slot where instruction `opcode` runs.
-local function reachesFrame(state: State, opcode: any): boolean
-    return variants.reachesFrame(opcode) or state.source.lands and fails(state, opcode)
-end
-
--- Whether slot `name` is read after instruction `index` in its block, before
--- it changes or the frame is written back.
-local function readLater(state: State, index: integer, name: string): boolean
+-- Whether slot `slot` of class `class` is read after instruction `index` in its
+-- block, before it changes or the frame is written back.
+local function readLater(state: State, index: integer, class: string, slot: integer): boolean
     local instructions = state.source.instructions
     for at = index + 1, math.min(#instructions, index + LOOKAHEAD) do
-        local instruction = instructions[at]
-        if state.starts[at] or reachesFrame(state, instruction.opcode) then
+        local shape = state.shapes[at]
+        if state.starts[at] or reachesFrame(state, shape) then
             return false
         end
+        local operands = instructions[at].operands
         local changes = false
-        for _, operand in ipairs(variants.slots(instruction.opcode)) do
-            if cache.key(operand.class, instruction.operands[operand.place] as integer) == name then
+        for _, operand in ipairs(shape.operands) do
+            if operand.class == class and operands[operand.place] == slot then
                 if not operand.defines then
                     return true
                 end
@@ -214,40 +210,37 @@ local function readLater(state: State, index: integer, name: string): boolean
     return false
 end
 
--- What taking `variant` for instruction `index` costs in loads, stores and
--- write-backs, or nil when an operand is not where it reads it.
-local function cost(state: State, index: integer, variant: Variant): number?
-    local instruction = state.source.instructions[index]
+-- What taking `choice` for instruction `index` costs in loads, stores and
+-- write-backs, or nil when an operand is not where it reads it. `names` are the
+-- slots of its operands, and `later` whether each it defines is read again.
+local function cost(state: State, index: integer, choice: Choice, names: {string}, later: {boolean}): number?
     local held = state.cache
     local total: number = 0
-    for _, operand in ipairs(variants.slots(instruction.opcode)) do
-        local name = cache.key(operand.class, instruction.operands[operand.place] as integer)
-        local location = variant.locations[operand.place] or "s"
-        local register = cache.register(operand.class, location)
-        local there = held.held[register]
+    for number, operand in ipairs(state.shapes[index].operands) do
+        local name = names[number]
+        local location = choice.at[number]
         if operand.defines then
-            local later = readLater(state, index, name)
             if location == "s" then
-                total += later and 2 or 1
+                total += later[number] and 2 or 1
             elseif state.source.pinned[name] then
                 return nil
             else
-                total += later and 0 or 1.5
+                total += later[number] and 0 or 1.5
+                local there = held.held[location]
                 if there ~= nil and there.key ~= name then
                     total += there.dirty and 1 or 0
-                    total += readLater(state, index, there.key) and 0.5 or 0
+                    total += readLater(state, index, there.class, there.slot) and 0.5 or 0
                 end
             end
         elseif location == "s" then
-            local found = cache.find(held, name)
-            local lacking = found ~= nil and (held.held[found as string] as cache.Held).dirty
-            total += lacking and 2 or 1
+            local found = held.where[name]
+            total += found ~= nil and (held.held[found as string] as cache.Held).dirty and 2 or 1
         elseif location == "k" then
             local value = held.constants[name]
             if value == nil or value < -CONSTANT_LIMIT or value >= CONSTANT_LIMIT then
                 return nil
             end
-        elseif there == nil or there.key ~= name then
+        elseif held.where[name] ~= location then
             return nil
         end
     end
@@ -255,76 +248,99 @@ local function cost(state: State, index: integer, variant: Variant): number?
     return total
 end
 
--- The variants of each opcode, which are the same for every function.
-local known: {[string]: {Variant}} = {}
-
--- The variant instruction `index` takes: the cheapest, the earlier of two.
-local function choose(state: State, index: integer): Variant
-    local opcode = state.source.instructions[index].opcode
-    local list = known[opcode.name]
-    if list == nil then
-        list = variants.of(opcode)
-        known[opcode.name] = list
+-- The variant instruction `index` takes, whose operands' slots are `names`: the
+-- cheapest, the earlier of two.
+local function choose(state: State, index: integer, names: {string}): Choice
+    local shape = state.shapes[index]
+    local choices = shape.choices
+    local best = choices[1]
+    if #choices == 1 then
+        return best
     end
-    local best = list[1]
-    local least: number? = cost(state, index, best)
-    for at = 2, #list do
-        local found = cost(state, index, list[at])
+    local operands = state.source.instructions[index].operands
+    local later: {boolean} = {}
+    for number, operand in ipairs(shape.operands) do
+        later[number] = operand.defines and readLater(state, index, operand.class, operands[operand.place] as integer)
+    end
+    local least: number? = cost(state, index, best, names, later)
+    for at = 2, #choices do
+        local found = cost(state, index, choices[at], names, later)
         if found ~= nil and (least == nil or (found as number) < (least as number)) then
-            best, least = list[at], found
+            best, least = choices[at], found
         end
     end
 
     return best
 end
 
--- Puts in the frame what `variant` of `instruction` reads there, and what the
+-- Puts in the frame what `choice` for `instruction` reads there, and what the
 -- register it writes, or the call it makes, would lose.
-local function prepare(state: State, instruction: Instruction, variant: Variant, stencil: Stencil): nil
+local function prepare(
+    state: State,
+    instruction: Instruction,
+    shape: Shape,
+    choice: Choice,
+    names: {string},
+    clobbers: boolean
+): nil
     local held = state.cache
-    local defined: {[string]: boolean} = {}
-    for _, operand in ipairs(variants.slots(instruction.opcode)) do
-        local name = cache.key(operand.class, instruction.operands[operand.place] as integer)
-        local location = variant.locations[operand.place] or "s"
+    if next(held.held) == nil then
+        return
+    end
+    for number, operand in ipairs(shape.operands) do
+        local name = names[number]
+        local location = choice.at[number]
         if operand.defines then
-            defined[name] = true
-            local register = cache.register(operand.class, location)
-            local there = held.held[register]
-            if location ~= "s" and there ~= nil and there.dirty and there.key ~= name then
-                spill(state, register, instruction)
+            local there = held.held[location]
+            if there ~= nil and there.dirty and there.key ~= name then
+                spill(state, location, instruction)
             end
         elseif location == "s" then
-            local register = cache.find(held, name)
+            local register = held.where[name]
             if register ~= nil and (held.held[register as string] as cache.Held).dirty then
                 spill(state, register as string, instruction)
             end
         end
     end
-    if stencil.clobbers then
+    if clobbers then
         for _, register in ipairs(cache.dirty(held)) do
-            if not defined[(held.held[register] as cache.Held).key] then
+            local key = (held.held[register] as cache.Held).key
+            local defined = false
+            for number, operand in ipairs(shape.operands) do
+                defined = defined or operand.defines and names[number] == key
+            end
+            if not defined then
                 spill(state, register, instruction)
             end
         end
     end
 end
 
--- Has the cache hold what it does after `instruction` ran as `variant`.
-local function settle(state: State, instruction: Instruction, variant: Variant, stencil: Stencil): nil
+-- Has the cache hold what it does after `instruction` ran as `choice`.
+local function settle(
+    state: State,
+    instruction: Instruction,
+    shape: Shape,
+    choice: Choice,
+    names: {string},
+    clobbers: boolean
+): nil
     local held = state.cache
-    if stencil.clobbers then
-        held.held = {}
+    if clobbers then
+        cache.clear(held)
     end
-    for _, operand in ipairs(variants.slots(instruction.opcode)) do
+    for number, operand in ipairs(shape.operands) do
         if operand.defines then
-            local slot = instruction.operands[operand.place] as integer
-            local name = cache.key(operand.class, slot)
-            local location = variant.locations[operand.place] or "s"
+            local name = names[number]
+            local location = choice.at[number]
             cache.forget(held, name)
             if location ~= "s" then
-                held.held[
-                    cache.register(operand.class, location)
-                ] = {key = name, class = operand.class, slot = slot, dirty = true}
+                cache.hold(held, location, {
+                    key = name,
+                    class = operand.class,
+                    slot = instruction.operands[operand.place] as integer,
+                    dirty = true
+                })
             end
             if instruction.opcode.name == "KINT" then
                 held.constants[name] = instruction.operands.d as integer
@@ -351,211 +367,225 @@ local function targetSide(state: State, taken: Chunk, instruction: Instruction):
     taken.side = #state.sides
 end
 
+-- The values of the constants `choice` takes, by their operand.
+local function constantsOf(state: State, instruction: Instruction, choice: Choice): {[string]: integer}
+    if #choice.constants == 0 then
+        return NO_CONSTANTS
+    end
+    local out: {[string]: integer} = {}
+    for _, place in ipairs(choice.constants) do
+        local name = cache.key("i", instruction.operands[place] as integer)
+        out[place] = state.cache.constants[name] as integer
+    end
+
+    return out
+end
+
 local function instructionAt(state: State, index: integer): nil
     local instruction = state.source.instructions[index]
-    local reaches = reachesFrame(state, instruction.opcode)
-    local flushed = state.starts[index] or reaches
-    if flushed then
+    local shape = state.shapes[index]
+    local reaches = reachesFrame(state, shape)
+    local starts = state.starts[index] == true
+    if starts or reaches then
         spillAll(state, instruction)
-        local constants = not state.starts[index] and state.cache.constants or {}
-        state.cache = cache.empty()
-        state.cache.constants = constants
-    end
-    local before = #state.line
-    local variant = choose(state, index)
-    local taken = chunk(state, instruction.opcode.name .. " " .. variant.name, instruction)
-    for place, location in pairs(variant.locations) do
-        if location == "k" then
-            taken.constants[
-                place
-            ] = state.cache.constants[cache.key("i", instruction.operands[place] as integer)] as integer
+        cache.clear(state.cache)
+        if starts and next(state.cache.constants) ~= nil then
+            state.cache.constants = {}
         end
     end
+    local before = #state.line
+    local names: {string} = {}
+    for number, operand in ipairs(shape.operands) do
+        names[number] = cache.key(operand.class, instruction.operands[operand.place] as integer)
+    end
+    local choice = choose(state, index, names)
+    local taken = chunk(state, choice.stencil, instruction.operands, instruction.address)
+    local clobbers = taken.ready.stencil.clobbers
+    taken.constants = constantsOf(state, instruction, choice)
     local position: Position = {
         offset = 0,
-        flushed = flushed,
+        flushed = starts or reaches,
         cached = cache.snapshot(state.cache),
-        entry = state.starts[index] == true,
-        variant = variant.name
+        entry = starts,
+        variant = choice.name
     }
-    prepare(state, instruction, variant, taken.stencil)
+    prepare(state, instruction, shape, choice, names, clobbers)
     if instruction.opcode.flow == "jump" then
         spillAll(state, instruction)
     end
     state.line[#state.line + 1] = taken
     state.first[index] = state.line[before + 1]
     state.positions[index] = position
-    settle(state, instruction, variant, taken.stencil)
+    settle(state, instruction, shape, choice, names, clobbers)
     if instruction.target ~= nil then
         targetSide(state, taken, instruction)
     end
     -- What reaches the frame leaves nothing in a register, and the entry
     -- after it is one the interpreter can return to.
     if reaches then
-        state.cache = cache.empty()
+        cache.clear(state.cache)
+        if next(state.cache.constants) ~= nil then
+            state.cache.constants = {}
+        end
         state.starts[index + 1] = true
     end
 end
 
--- The code of `at`, without the jump to the stencil that follows it.
-local function body(machine: string, at: Chunk, follows: boolean): string
-    local code = at.stencil.main.code
-    if follows and at.stencil.falls then
-        return code:sub(1, #code - (JUMP_BYTES[machine] as integer))
-    end
+-- Where the parts of a function's code are: its chunks in order, the functions
+-- outside and where the jump to each is, the constants, which stencils with the same
+-- ones share, and where what has a place so far ends.
+local type Layout = {
+    chunks: {Chunk},
+    outside: {string},
+    stubs: {[string]: integer},
+    constants: {string},
+    datas: {[string]: integer},
+    size: integer
+}
 
-    return code
-end
-
--- Gives every chunk and piece its offset, and answers the chunks in order and
--- where the last piece ends. `outside` collects the functions called.
-local function place(state: State, outside: {string}, stubs: {[string]: integer}): ({Chunk}, integer)
-    local machine = state.stencils.machine
-    local chunks: {Chunk} = {}
+-- Gives every chunk and its failure paths their offsets.
+local function place(state: State): Layout
+    local layout: Layout = {chunks = {}, outside = {}, stubs = {}, constants = {}, datas = {}, size = 0}
+    local chunks = layout.chunks
     local offset: integer = 0
 
-    local function add(at: Chunk, follows: boolean): nil
-        at.offset = offset
-        at.code = body(machine, at, follows)
-        offset += #at.code
-        chunks[#chunks + 1] = at
+    local function add(line: {Chunk}): nil
+        for index, at in ipairs(line) do
+            if index == #line then
+                at.copy = at.ready.whole
+            end
+            at.offset = offset
+            at.bytes = at.copy.cut.bytes
+            offset += at.bytes
+            chunks[#chunks + 1] = at
+        end
     end
 
-    for index, at in ipairs(state.line) do
-        add(at, index < #state.line)
-    end
+    add(state.line)
     for _, side in ipairs(state.sides) do
-        for index, at in ipairs(side) do
-            add(at, index < #side)
-        end
+        add(side)
     end
     for _, at in ipairs(chunks) do
-        for _, cold in ipairs(at.stencil.cold) do
-            at.pieces[cold.name] = offset
-            offset += #cold.code
-        end
-    end
-
-    local function reach(piece: Piece, at: Chunk): nil
-        for _, hole in ipairs(piece.holes) do
-            local open = at.pieces[hole.to] == nil and hole.to ~= "data" and not hole.to:find("^NUPP_HOLE_")
-            if (open or hole.to == "NUPP_HOLE_EXIT") and stubs[hole.to] == nil then
-                stubs[hole.to] = 0
-                outside[#outside + 1] = hole.to
+        at.cold = offset
+        offset += at.ready.coldBytes
+        for _, name in ipairs(at.ready.outside) do
+            if layout.stubs[name] == nil then
+                layout.stubs[name] = 0
+                layout.outside[#layout.outside + 1] = name
             end
         end
     end
-
-    for _, at in ipairs(chunks) do
-        reach(at.stencil.main, at)
-        for _, cold in ipairs(at.stencil.cold) do
-            reach(cold, at)
-        end
-    end
-    for _, name in ipairs(outside) do
+    for _, name in ipairs(layout.outside) do
         offset += padding(offset)
-        stubs[name] = offset
-        offset += #(FAR_JUMP[machine] as string) + SLOT_BYTES
+        layout.stubs[name] = offset
+        offset += #(FAR_JUMP[state.kit.stencils.machine] as string) + SLOT_BYTES
     end
+    layout.size = offset
 
-    return chunks, offset
+    return layout
 end
 
--- What the holes of `at` hold: an operand, a slot's distance from the window,
--- or the place of code or of the constants at `data`. The next stencil is right
+-- Where the constants `data` are, which get a place when first asked for.
+local function dataAt(layout: Layout, data: string): integer
+    if data == "" then
+        return 0
+    end
+    local at = layout.datas[data]
+    if at == nil then
+        local pad = padding(layout.size)
+        layout.constants[#layout.constants + 1] = ("\0"):rep(pad) .. data
+        at = layout.size + pad
+        layout.datas[data] = at
+        layout.size = at + #data
+    end
+
+    return at as integer
+end
+
+local function landing(state: State, index: integer?): integer
+    local first = state.first[index or 0]
+    if first == nil then
+        fail("a stencil goes on past the last instruction")
+    end
+
+    return (first as Chunk).offset
+end
+
+local function operand(at: Chunk, place: string): integer
+    local found = at.operands[place]
+    if found == nil then
+        fail(at.ready.stencil.opcode .. " has no operand " .. place)
+    end
+
+    return found as integer
+end
+
+-- Appends to `out` the bytes of `copy`, of `at`'s stencil, at byte `start` of the
+-- function. Its holes hold an operand, a slot's distance from the window, or the
+-- place of code or of its constants, which are at `data`. The next stencil is right
 -- after this one's code.
-local function valueOf(state: State, at: Chunk, stubs: {[string]: integer}, data: integer): function(string): integer
+local function write(
+    out: {string},
+    state: State,
+    layout: Layout,
+    at: Chunk,
+    copy: Copy,
+    start: integer,
+    data: integer
+): nil
     local source = state.source
-    local windows: {
-        [string]: integer
-    } = {V = 0, I = source.values * SLOT_BYTES, F = (source.values + source.integers) * SLOT_BYTES}
-
-    local function landing(index: integer?): integer
-        local first = state.first[index or 0]
-        if first == nil then
-            fail("a stencil goes on past the last instruction")
-        end
-
-        return (first as Chunk).offset
-    end
-
-    local function operand(place: string): integer
-        local found = at.operands[place:lower()]
-        if found == nil then
-            fail(at.stencil.opcode .. " has no operand " .. place)
-        end
-
-        return found as integer
-    end
-
-    return function(name: string): integer
-        if name == "data" then
-            return data
-        end
-        local piece = at.pieces[name] or stubs[name]
-        if piece ~= nil then
-            return piece as integer
-        end
-        local kind, class, field = name:match("^NUPP_HOLE_(%u+)_?(%u?)_?(%u?)$")
-
-        return switch kind or "" do
-            case "NEXT" -> at.nextLands == nil and at.offset + #at.code or landing(at.nextLands)
-            case "TARGET" -> at.side == nil and landing(at.lands) or state.sides[at.side as integer][1].offset
+    local cut = copy.cut
+    for index, hole in ipairs(cut.holes) do
+        local filling = copy.fillings[index]
+        local value: integer = switch filling.what do
+            case "SLOT" -> do
+                local window: integer = 0
+                if filling.class ~= "V" then
+                    window = source.values + (filling.class == "F" and source.integers or 0)
+                end
+                yield window * SLOT_BYTES + operand(at, filling.place) * SLOT_BYTES
+            end
+            case "NEXT" -> at.nextLands == nil and at.offset + at.bytes or landing(state, at.nextLands)
             case "PC" -> at.address
-            case "SLOT" -> (windows[class as string] as integer) + operand(field as string) * SLOT_BYTES
-            case "OPERAND" -> operand(class as string)
-            case "CONSTANT" -> at.constants[(class as string):lower()] as integer
-            case "INTEGERS" -> windows.I as integer
-            case "FLOATS" -> windows.F as integer
-            else -> fail("nothing fills " .. name)
+            case "OPERAND" -> operand(at, filling.place)
+            case "cold" -> at.cold + filling.at
+            case "outside" -> layout.stubs[filling.name] as integer
+            case "TARGET" -> at.side == nil and landing(state, at.lands) or state.sides[at.side as integer][1].offset
+            case "CONSTANT" -> at.constants[filling.place] as integer
+            case "data" -> data
+            case "INTEGERS" -> source.values * SLOT_BYTES
+            case "FLOATS" -> (source.values + source.integers) * SLOT_BYTES
+            else -> fail("nothing fills " .. filling.name)
         end
+        out[#out + 1] = cut.before[index]
+        out[#out + 1] = patch.encoded(hole, cut.words[index], value + hole.addend, start + hole.offset)
     end
+    out[#out + 1] = cut.after
 end
 
--- The function's bytes, once every chunk has its place.
+-- The function's bytes, once every instruction has its stencil.
 local function emit(state: State, resolve: function(string): integer): string
-    local machine = state.stencils.machine
-    local outside: {string} = {}
-    local stubs: {[string]: integer} = {}
-    local chunks, size = place(state, outside, stubs)
-    local constants: {string} = {}
+    local layout = place(state)
     local out: {string} = {}
     local rest: {string} = {}
-    -- Stencils with the same constants share one copy.
-    local datas: {[string]: integer} = {}
-
-    local function dataAt(piece: Piece): integer
-        if piece.data == "" then
-            return 0
-        end
-        local at = datas[piece.data]
-        if at == nil then
-            local pad = padding(size)
-            constants[#constants + 1] = ("\0"):rep(pad) .. piece.data
-            at = size + pad
-            datas[piece.data] = at
-            size = at + #piece.data
-        end
-
-        return at
-    end
-
-    for _, at in ipairs(chunks) do
-        local main = at.stencil.main
-        out[#out + 1] = patch.fill(at.code, main.holes, at.offset, valueOf(state, at, stubs, dataAt(main)))
-        for _, cold in ipairs(at.stencil.cold) do
-            local value = valueOf(state, at, stubs, dataAt(cold))
-            rest[#rest + 1] = patch.fill(cold.code, cold.holes, at.pieces[cold.name] as integer, value)
+    for _, at in ipairs(layout.chunks) do
+        write(out, state, layout, at, at.copy, at.offset, dataAt(layout, at.copy.data))
+        local start = at.cold
+        for _, cold in ipairs(at.ready.cold) do
+            write(rest, state, layout, at, cold, start, dataAt(layout, cold.data))
+            start += cold.cut.bytes
         end
     end
     local text = table.concat(out) .. table.concat(rest)
-    for _, name in ipairs(outside) do
+    for _, name in ipairs(layout.outside) do
         text = text .. (
             "\0"
-        ):rep(padding(#text)) .. (FAR_JUMP[machine] as string) .. patch.bytes(resolve(name), SLOT_BYTES)
+        ):rep(
+            padding(#text)
+        ) .. (FAR_JUMP[state.kit.stencils.machine] as string) .. patch.bytes(resolve(name), SLOT_BYTES)
     end
 
-    return text .. table.concat(constants)
+    return text .. table.concat(layout.constants)
 end
 
 --- Stitches `source` from the stencils of one machine. `resolve` answers the
@@ -565,8 +595,9 @@ end
 --- no stencil, or a branch or slot out of an instruction's reach
 export function stitch(stencils: Table, source: Code, resolve: function(string): integer): Stitched
     local state: State = {
-        stencils = stencils,
+        kit = ready.of(stencils),
         source = source,
+        shapes = {},
         cache = cache.empty(),
         line = {},
         sides = {},
@@ -578,6 +609,7 @@ export function stitch(stencils: Table, source: Code, resolve: function(string):
         state.starts[index] = true
     end
     for index, instruction in ipairs(source.instructions) do
+        state.shapes[index] = ready.shape(state.kit, instruction.opcode)
         if instruction.target ~= nil then
             state.starts[instruction.target as integer] = true
         end

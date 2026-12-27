@@ -11,6 +11,11 @@
 -- owner's id is its local one and a symbol's id follows the owners'. Its
 -- contracts are numbered by owner, its signatures by first use.
 --
+-- A build for the typed interpreter types each module alone
+-- (nupp.compiler.vm.functiontyping). Each owner of its pieces records the typed entry
+-- other modules' calls may take, and each function symbol the one its piece's calls
+-- take, which a link holds the owner to.
+--
 -- A piece keeps none of its semantic graphs: what a link reads of them, their
 -- size against the program's budget, is measured as the piece finishes, and
 -- the graphs are let go with the rest of its lowering.
@@ -22,12 +27,17 @@ local coretarget = require("nupp.compiler.vm.coretarget")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local route = require("nupp.compiler.pe.route")
 local definitionkeys = require("nupp.compiler.vm.definitionkeys")
+const {type Facts} = require("nupp.compiler.vm.functiontyping")
+local functiontyping = require("nupp.compiler.vm.functiontyping")
+const typedentries = require("nupp.compiler.vm.typedentries")
+const constructionsites = require("nupp.compiler.vm.constructionsites")
+const checkedkinds = require("nupp.compiler.vm.checkedkinds")
 
 -- Bumped when a piece's shape or meaning changes. From 4 each owner records
 -- how many values its closures capture, which loading a kept piece checks
 -- (nupp.compiler.vm.piececontracts); from 5 its module records its interface
--- digest, the empty string where the build records none.
-export const FORMAT = "core-piece/5"
+-- digest, the empty string where the build records none; from 6 its typed entries.
+export const FORMAT = "core-piece/6"
 -- The profile pieces are compiled at: the one whose modules load lazily.
 export const VERSION = 8
 
@@ -36,6 +46,31 @@ local function need(ok: any, message: string): any
         error("core piece: " .. message, 0)
     end
     return ok
+end
+
+-- What a module publishes to those built against it is one string: its initializer's
+-- result kind, then a line for each function whose typed entry is not the one its
+-- declaration gives it, its definition key and the entry
+-- (nupp.compiler.vm.typedentries.text). The rest need no line, so a body edit seldom
+-- changes what its module publishes.
+const PUBLISHED_LINE = "\n"
+const PUBLISHED_FIELD = "\t"
+
+--- The initializer's result kind in what a module `published`.
+export function initializerKind(published: string): string
+    local stop = published:find(PUBLISHED_LINE, 1, true)
+
+    return stop ~= nil and published:sub(1, stop - 1) or published
+end
+
+-- The typed entries in what a module `published`, by definition key.
+local function publishedEntries(published: string): {[string]: string}
+    local entries: {[string]: string} = {}
+    for key, entry in published:gmatch("\n([^\t\n]*)\t([^\n]*)") do
+        entries[key] = entry
+    end
+
+    return entries
 end
 
 -- Each owner's definition key (nupp.compiler.vm.definitionkeys).
@@ -70,10 +105,12 @@ export function program(p: any): any
         catalog = p,
         runtimeTarget = target,
         profile = route.profile(),
+        -- Whether its functions are lowered for the typed interpreter.
+        typed = executable.typedFor(target),
         admission = contracts.admit(p, VERSION, #p.modules),
         owners = owners,
         keys = definitionKeys(p),
-        -- By module name, its initializer's result kind once known.
+        -- By module name, what it publishes once known.
         results = {},
         -- The names of the program's modules.
         carried = carried,
@@ -83,11 +120,16 @@ export function program(p: any): any
 end
 
 -- The local frame of a piece of `module` whose owners are `owners`: its
--- owners' local ids, and the symbols it names outside them as they are met.
-local function frame(state: any, module: any, owners: {any}): (any, {any}, {[string]: integer})
+-- owners' local ids, the symbols it names outside them as they are met, and the
+-- checked owner of each local id and function symbol's.
+local function frame(state: any, module: any, owners: {any}): (any, {any}, {[string]: integer}, {any})
     local locals: {[integer]: integer} = {}
     for index, owner in ipairs(owners) do
         locals[owner.id] = index - 1
+    end
+    local named: {any} = {}
+    for index, owner in ipairs(owners) do
+        named[index] = owner
     end
     local symbols: {any} = {}
     local byFunction: {[any]: integer} = {}
@@ -109,7 +151,7 @@ local function frame(state: any, module: any, owners: {any}): (any, {any}, {[str
             local id = byFunction[owner]
             if id == nil then
                 id = add({kind = "function", module = owner.scope.name, key = state.keys[owner], signature = signature})
-                byFunction[owner] = id
+                byFunction[owner], named[id + 1] = id, owner
             end
 
             return id
@@ -132,7 +174,7 @@ local function frame(state: any, module: any, owners: {any}): (any, {any}, {[str
         end
     }
 
-    return relocated, symbols, byModule
+    return relocated, symbols, byModule, named
 end
 
 -- The view a piece's graphs are verified and derived against: its semantic
@@ -161,8 +203,9 @@ local function view(
             local known = (results or state.results)[symbol.module]
             local stub: any = {id = id, kind = "module"}
             if known ~= nil then
-                observed[symbol.module] = known
-                stub.signature = contracts.sign(unit, {kind = "initializer", params = {}, result = known})
+                local kind = initializerKind(known)
+                observed[symbol.module] = kind
+                stub.signature = contracts.sign(unit, {kind = "initializer", params = {}, result = kind})
             end
             catalog[id + 1] = stub
         end
@@ -227,12 +270,58 @@ local function relocations(fn: any): {{integer}}
     return result
 end
 
--- Lowers and normalizes the owners without reading initializer results.
+-- What typing works out of the prepared module of `unit`, whose owners are `owners` and
+-- whose ids name the checked owners `named`: each graph's facts, and what the module
+-- publishes of its functions' entries. Gives each function symbol the entry its
+-- declaration does.
+local function typed(state: any, unit: any, owners: {any}, symbols: {any}, named: {any}): ({Facts}, string)
+    local output = unit.output
+    local locals: {[integer]: integer} = {}
+    for index, owner in ipairs(owners) do
+        locals[owner.id] = index - 1
+    end
+
+    local function signatureAt(signature: integer?): any
+        return signature ~= nil and output.signatures[signature + 1] or {params = {}}
+    end
+
+    local known: {Facts} = {}
+    for at, g in ipairs(output.graphs) do
+        known[at] = functiontyping.facts(
+            g,
+            owners[at],
+            signatureAt(output.catalog[at].signature),
+            function(term: any): any
+                return functiontyping.calleeOf(output, named, term)
+            end,
+            function(owner: integer): integer?
+                return locals[owner]
+            end
+        )
+    end
+    functiontyping.place(output, known)
+    for index, symbol in ipairs(symbols) do
+        if symbol.kind == "function" then
+            symbol.entry = functiontyping.declared(named[#owners + index], signatureAt(symbol.signature))
+        end
+    end
+    local lines: {string} = {}
+    for at = 2, #owners do
+        local entry = typedentries.text(known[at].entry)
+        if entry ~= functiontyping.declared(owners[at], signatureAt(output.catalog[at].signature)) then
+            lines[#lines + 1] = PUBLISHED_LINE .. state.keys[owners[at]] .. PUBLISHED_FIELD .. entry
+        end
+    end
+
+    return known, table.concat(lines)
+end
+
+-- Lowers and normalizes the owners without reading what other modules publish.
 export function prepare(state: any, index: integer): nil
     local p = state.catalog
     local module = p.modules[index]
     local owners = state.owners[index]
-    local relocated, symbols, byModule = frame(state, module, owners)
+    local relocated, symbols, byModule, named = frame(state, module, owners)
     local unit = contracts.open(state.admission, relocated)
     local own = {name = module.name, path = module.path, chunk = 0}
     unit.output.modules[1], unit.modulesByOwner[module.chunk] = own, own
@@ -252,6 +341,17 @@ export function prepare(state: any, index: integer): nil
         contracts.contract(unit, at, owner, graphs[at])
     end
     need(unit.foundRequires == expected, "checked require graph is incomplete")
+    local facts: {Facts}?, entries = nil, ""
+    if state.typed then
+        facts, entries = typed(state, unit, owners, symbols, named)
+    end
+    -- What was recorded beside the graphs holds the checked program.
+    for at, g in ipairs(graphs) do
+        for _, each in ipairs({g, unit.output.graphs[at]}) do
+            constructionsites.forget(each)
+            checkedkinds.forget(each)
+        end
+    end
     local definitions: {any} = {}
     for at, owner in ipairs(owners) do
         local lines, source = executable.definition(owner)
@@ -270,6 +370,8 @@ export function prepare(state: any, index: integer): nil
         symbols = symbols,
         byModule = byModule,
         definitions = definitions,
+        facts = facts,
+        entries = entries,
     }
 end
 
@@ -280,7 +382,8 @@ export function emissionState(state: any): any
         started = state.started,
         carried = state.carried,
         results = state.results,
-        runtimeTarget = state.runtimeTarget
+        runtimeTarget = state.runtimeTarget,
+        typed = state.typed
     }
 end
 
@@ -298,20 +401,83 @@ export function initializerDependencies(state: any, index: integer): {string}
     return names
 end
 
--- Settles the initializer from the results before it in program order.
+-- Settles the initializer from the results before it in program order, and answers
+-- what the module publishes.
 export function initialize(state: any, index: integer, results: {[string]: string}?): string
     local prepared = need(state.started[index], "module piece has not been prepared")
     local early = view(state, prepared.unit, prepared.symbols, prepared.byModule, results)
-    local kind = contracts.settle(prepared.unit, 1, early)
-    state.results[prepared.module.name] = kind
+    local published = contracts.settle(prepared.unit, 1, early) .. prepared.entries
+    state.results[prepared.module.name] = published
 
-    return kind
+    return published
 end
 
 -- The serial path prepares and settles modules in program order.
 export function start(state: any, index: integer): nil
     prepare(state, index)
     initialize(state, index)
+end
+
+-- The entry each function symbol of prepared module `started` has, by what its module
+-- publishes when that is known.
+local function resolveEntries(state: any, started: any): nil
+    for _, symbol in ipairs(started.symbols) do
+        local published = symbol.entry ~= nil and state.results[symbol.module] or nil
+        if published ~= nil then
+            symbol.entry = publishedEntries(published)[symbol.key] or symbol.entry
+        end
+    end
+end
+
+-- The typings of prepared typed module `started`, whose graphs are derived against
+-- `checked`.
+local function typingsOf(state: any, started: any, checked: any): {functiontyping.Typing}
+    resolveEntries(state, started)
+    local facts = started.facts as {Facts}
+    local entries: {[integer]: typedentries.Entry} = {}
+    for at, known in ipairs(facts) do
+        local entry = known.entry
+        if entry ~= nil then
+            entries[at - 1] = entry
+        end
+    end
+    for index, symbol in ipairs(started.symbols) do
+        local entry = symbol.entry ~= nil and typedentries.named(symbol.entry) or nil
+        if entry ~= nil then
+            entries[#facts + index - 1] = entry
+        end
+    end
+    local typings: {functiontyping.Typing} = {}
+    for at, g in ipairs(checked.graphs) do
+        typings[at] = functiontyping.typing(g, facts[at], entries)
+    end
+
+    return typings
+end
+
+-- The content key of the `index`th module's piece, once it is `ready`: `digest` of
+-- everything `finish` makes the piece from, which holds no path, time or table order of
+-- its own. `encode` writes a value as bytes, its tables' keys in order. A caller whose
+-- sources have different paths in different checkouts renames them in the prepared
+-- module first (nupp.core.projectpieces). Nil when the module can't be encoded.
+export function contentKey(
+    state: any,
+    index: integer,
+    encode: function(any): string,
+    digest: function(string): string
+): string?
+    local started = need(state.started[index], "module piece has not started")
+    resolveEntries(state, started)
+    local results: {[string]: string} = {}
+    for name, id in pairs(started.byModule as {[string]: integer}) do
+        local published = id ~= 0 and state.results[name] or nil
+        if published ~= nil then
+            results[name] = initializerKind(published)
+        end
+    end
+    local ok, bytes = pcall(encode, {FORMAT, started, results})
+
+    return ok and digest(bytes as string) or nil
 end
 
 -- The `index`th module's piece, once every module has started: its functions'
@@ -336,10 +502,11 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         kinds[at] = kind
     end
     local measured = semantic.piece(checked, #definitions, kinds)
+    local typings = started.facts ~= nil and typingsOf(state, started, checked) or {}
     local functions: {any}, placed: {{{integer}}} = {}, {}
     local output = unit.output
     for at, g in ipairs(output.graphs) do
-        local fn = executable.derive(g, checked, state.runtimeTarget)
+        local fn = executable.derive(g, checked, state.runtimeTarget, typings[at])
         if fn.chunk ~= nil then
             fn.defined, fn.source = definitions[at].lines, definitions[at].source
         end
@@ -358,7 +525,8 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
             signature = record.signature,
             effect = record.effect,
             key = definitions[at].key,
-            captures = definitions[at].captures
+            captures = definitions[at].captures,
+            entry = started.facts ~= nil and at > 1 and typedentries.text(started.facts[at].entry) or nil
         }
     end
 
@@ -375,18 +543,29 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         diagnostics = unit.diagnostics,
         diagnosed = executable.diagnosed(unit.diagnostics, output.graphs),
         observed = observed,
+        entries = started.entries,
         measured = measured
     }
 end
 
 -- Whether the started `index`th module can finish now and come out as it
 -- would once every module had started: what finishing reads of the rest of
--- the program is the initializer result of each module it names, and every
--- one of those the program carries is known.
+-- the program is what each module it names publishes, and every one of those
+-- the program carries is known.
 export function ready(state: any, index: integer): boolean
     local started = need(state.started[index], "module piece has not started")
+
+    local function known(name: string): boolean
+        return state.results[name] ~= nil or not state.carried[name]
+    end
+
     for name in pairs(started.byModule as {[string]: integer}) do
-        if state.results[name] == nil and state.carried[name] then
+        if not known(name) then
+            return false
+        end
+    end
+    for _, symbol in ipairs(started.symbols) do
+        if symbol.entry ~= nil and not known(symbol.module) then
             return false
         end
     end
@@ -414,9 +593,9 @@ export function finishReady(
     return still
 end
 
--- The result kind a completed piece publishes to its dependents.
+-- What a completed piece publishes to its dependents.
 export function initializerResult(piece: any): string
-    return piece.signatures[piece.owners[1].signature + 1].result
+    return piece.signatures[piece.owners[1].signature + 1].result .. piece.entries
 end
 
 -- Takes `piece`, kept from an earlier build, as the `index`th module's: what the

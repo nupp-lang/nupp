@@ -15,7 +15,8 @@ tagged; the checked types say which of them are numbers of one kind:
   made by a cast to it. One an operation without a typed form makes is
   unboxed after it, and one an edge brings in tagged or of the other class is
   unboxed on that edge, by a checked `UNBOX` that raises where the checker
-  was wrong.
+  was wrong, except where the program may never use it or looks for a nil itself
+  (`doubtful`).
 
 Every other value stays a value slot. A typed value an operation without a
 typed form reads is boxed for it, so the classes this answers only decide
@@ -271,6 +272,92 @@ local function unfinished(g: any): {[integer]: boolean}
     return out
 end
 
+-- The values of `g` that may be nil though their checked kind says a number: what a
+-- list read answers past its end, which the checker types as an element, and
+-- what the program itself compares with nil or takes a truth of. Such a value stays
+-- tagged, as an unbox where it is made would raise before the program could look, or
+-- where it never uses it. A read whose block goes on to compute with it raises there
+-- either way, so it is not among them. Each is followed through copies and edges:
+-- forwards from a read, to whatever it reaches, and backwards from a test, to
+-- whatever it is a test of.
+local function doubtful(g: any): {[integer]: boolean}
+    local out: {[integer]: boolean} = {}
+    local nils: {[integer]: boolean} = {}
+    local names: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local constant = op == "K" and g.constants[(block.args[at][1] as integer) + 1] or nil
+            if op == "Nil" or constant ~= nil and constant.kind == "nil" then
+                nils[block.dst[at]] = true
+            elseif constant ~= nil and constant.kind == "str" then
+                names[block.dst[at]] = true
+            end
+        end
+    end
+    local tested: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        local used: {[integer]: boolean} = {}
+        for at = #block.op, 1, -1 do
+            local op, args, dst = block.op[at], block.args[at], block.dst[at]
+            if op == "GetIdx" and not used[dst] and not names[args[2]] then
+                out[dst] = true
+            elseif op == "Move" and used[dst] then
+                used[args[1]] = true
+            elseif op == "Not" then
+                tested[args[1]] = true
+            elseif op == "Eq" and nils[args[1]] then
+                tested[args[2]] = true
+            elseif op == "Eq" and nils[args[2]] then
+                tested[args[1]] = true
+            elseif ARITHMETIC[op] then
+                for _, value in ipairs(args) do
+                    used[value] = true
+                end
+            elseif op == "LibCall" and ARITHMETIC_CALLS[corelibrary.split(args[1])] then
+                for index = 2, #args do
+                    used[args[index]] = true
+                end
+            end
+        end
+        if block.term.kind == "branch" then
+            tested[block.term.value] = true
+        end
+    end
+    local changed = true
+
+    local function follow(from: integer, to: integer): nil
+        if out[from] and not out[to] then
+            out[to], changed = true, true
+        end
+        if tested[to] and not tested[from] then
+            tested[from], changed = true, true
+        end
+    end
+
+    while changed do
+        changed = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "Move" then
+                    follow(block.args[at][1], block.dst[at])
+                end
+            end
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = g.blocks[edge.target].params
+                local offset = #params - #edge.args
+                for index, value in ipairs(edge.args) do
+                    follow(value, params[index + offset])
+                end
+            end
+        end
+    end
+    for value in pairs(tested) do
+        out[value] = true
+    end
+
+    return out
+end
+
 --- The class of each typed value of graph `g`, by value id. `owner` is its
 --- checked owner (its `paramKinds`), `calleeOf(term)` the checked owner of
 --- the function invoke terminator `term` calls, when it is known,
@@ -286,12 +373,13 @@ export function classes(
     local kinds: {[integer]: string} = checked or {}
     local computed = next(kinds) ~= nil and computing(g, calleeOf) or {}
     local unmade = unfinished(g)
+    local unsure = next(computed) ~= nil and doubtful(g) or {}
 
     -- The class value `value`'s checked kind gives it, if any: only to one
     -- arithmetic reads, as unboxing what is only stored or passed on costs a
     -- box at each of those uses and saves nothing.
     local function seeded(value: integer): string?
-        return computed[value] and not unmade[value] and kindClass(kinds[value]) or nil
+        return computed[value] and not unmade[value] and not unsure[value] and kindClass(kinds[value]) or nil
     end
 
     -- A value's class once known: `i`, `f`, or `v` for a tagged one. A

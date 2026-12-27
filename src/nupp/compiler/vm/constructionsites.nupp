@@ -95,6 +95,12 @@ export function carry(g: any, copy: any): nil
     end
 end
 
+--- Drops what was recorded of graph `g`, and with it the checked program that working
+--- it out reads.
+export function forget(g: any): nil
+    recorded[g], answered[g], cleaned[g] = nil, nil, nil
+end
+
 --- The proof placement gives each construction of checked program `p`, by
 --- the construction's checked node. A module the analysis did not run over
 --- has none, so its constructions keep today's storage.

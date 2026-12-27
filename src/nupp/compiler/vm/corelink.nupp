@@ -7,11 +7,11 @@
 -- call records that name an owner, a symbol, a signature or a contract are
 -- rewritten through it.
 --
--- Linking checks what no piece can see alone: that every symbol names a
--- function or module the program has, by the signature its caller expects;
--- that module names are unique and the entry initializes last; that what a
--- piece read of another module's initializer result holds; and the program's
--- resource bounds, instance budget and frame depth (`coregraphextent.bound`).
+-- Linking checks what no piece can see alone: that every symbol names a function or
+-- module the program has, by the signature and the typed entry its caller expects; that
+-- module names are unique and the entry initializes last; that what a piece read of
+-- another module's initializer result holds; and the program's resource bounds,
+-- instance budget and frame depth (`coregraphextent.bound`).
 local metatable = require("nupp.internal.metatable")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
@@ -20,6 +20,8 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local budget = require("nupp.compiler.vm.coregraphbudget")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
+const extents = require("nupp.compiler.vm.coregraphextent")
+const sections = require("nupp.compiler.vm.typedsections")
 local bounds = schema.limits()
 -- An encoded instruction's bytes.
 const INSTRUCTION_BYTES = 16
@@ -113,6 +115,20 @@ local function resolve(pieces: {any}, byName: {[string]: integer}, places: {{int
                     .. piece.module.name
                     .. " calls"
                 )
+                local entry = other.owners[found + 1].entry or ""
+                need(
+                    symbol.entry == nil or symbol.entry == entry,
+                    "function "
+                    .. symbol.key
+                    .. " of "
+                    .. symbol.module
+                    .. " has typed entry '"
+                    .. entry
+                    .. "', not the '"
+                    .. tostring(
+                        symbol.entry
+                    ) .. "' " .. piece.module.name .. " calls"
+                )
                 ids[#ids + 1] = places[target][found + 1]
             else
                 need(symbol.kind == "module", "unknown piece symbol kind")
@@ -122,7 +138,7 @@ local function resolve(pieces: {any}, byName: {[string]: integer}, places: {{int
         -- What it read of another initializer's result still holds.
         for name, kind in pairs(piece.observed) do
             local other = pieces[need(byName[name], "module " .. name .. " is not linked")]
-            local actual = corepiece.initializerResult(other)
+            local actual = corepiece.initializerKind(corepiece.initializerResult(other))
             need(
                 actual == kind,
                 piece.module.name .. " was built reading " .. name .. " as " .. kind .. ", not " .. actual
@@ -188,7 +204,23 @@ local function contractRanges(piece: any): {{integer}}
     return ranges
 end
 
--- Function `fn` of a piece at program id `owner`, whose first contract has
+-- Typed sections `held` with each type they name at its module's interface digest, from
+-- `digests` by module name. The piece's own stay as they are, for another link.
+local function identified(held: any, digests: {[string]: string}): any
+    local pool: {any} = {}
+    for index, entry in ipairs(held.pool) do
+        local copied = shallow(entry)
+        copied.type = entry.type ~= nil and shallow(entry.type) or nil
+        pool[index] = copied
+    end
+    local placed = shallow(held)
+    placed.pool = pool
+    sections.identify(placed as sections.Sections, digests)
+
+    return placed
+end
+
+-- Function `fn` of a piece at program id `owner`, whose first call has
 -- program id `first`: its call records, requires and the instructions
 -- `relocations` lists rewritten from local ids to program ones.
 local function place(
@@ -324,7 +356,15 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
     for _, piece in ipairs(pieces) do
         diagnosed = diagnosed or piece.diagnosed
     end
+    local digests: {[string]: string} = {}
+    for _, piece in ipairs(pieces) do
+        digests[piece.module.name] = piece.module["interface"]
+    end
+    -- The contracts before each function, and the calls: a typed function may make one
+    -- contract's call in each of two bodies, and calls its cleanups by none.
     local first: integer = 0
+    local origins: {integer} = {}
+    local moved = false
     for id, item in ipairs(order) do
         local index = item[1]
         local piece, at = pieces[index], item[2]
@@ -345,15 +385,23 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         catalog[id] = record
         local range = ranges[index][at + 1]
         local fn = piece.functions[at + 1]
-        need(#fn.calls == range[2], "piece calls differ from its contracts")
-        for call, made in ipairs(fn.calls) do
-            need(made.contract == range[1] + call - 1, "piece calls differ from its contracts")
+        local firstCall = #origins
+        for _, made in ipairs(fn.calls) do
+            local at = made.contract as integer
+            local origin: integer = extents.RELEASE
+            if at ~= origin then
+                need(at >= range[1] and at < range[1] + range[2], "piece calls differ from its contracts")
+                origin = (first + at - range[1]) as integer
+            end
+            moved = moved or origin ~= #origins
+            origins[#origins + 1] = origin
         end
+        need(#origins <= bounds.calls, "program call budget exceeded")
         functions[id] = place(
             fn,
             piece.relocations[at + 1],
             id - 1,
-            first,
+            firstCall,
             symbols[index],
             function(signature: integer): integer
                 return signatureOf(index, signature)
@@ -363,6 +411,9 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         -- What a canonical suspended frame names the function by: its
         -- module's interface digest and its definition key.
         functions[id].digest, functions[id].symbol = piece.module["interface"], owner.key or ""
+        if fn.typed ~= nil then
+            functions[id].typed = identified(fn.typed, digests)
+        end
         if diagnosed then
             for slot = range[1] + 1, range[1] + range[2] do
                 diagnostics[#diagnostics + 1] = piece.diagnostics[slot]
@@ -396,7 +447,13 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         signatures = signatures
     }
 
-    local linked = executable.fromLinked(tables, functions, diagnosed and diagnostics or nil)
+    local callOrigins = moved and origins or nil
+    local linked = executable.fromLinked(
+        tables,
+        functions,
+        diagnosed and extents.renumbered(diagnostics, callOrigins) or nil,
+        callOrigins
+    )
     if ownerNames ~= nil then
         profiles[linked] = ownerNames
     end

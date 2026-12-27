@@ -3,9 +3,8 @@ Calls. Every call but `CALLT` keeps today's calling convention while typed
 functions run in today's frames
 (specs/todo/compiler/core-interpreter.md#frames-and-dispatch): value slot `a`
 holds what is called, its `b` arguments follow it in value slots `a + 1` up,
-and its `c` results land from `a + 1`, the boxed boundary every call crosses
-which a call whose callee is not known by its
-signature crosses. A call wanting no results still writes its
+and its `c` results land from `a + 1`, the boxed boundary a call whose callee is
+not known by its signature crosses. A call wanting no results still writes its
 first argument slot. Where the callee comes from is what tells the opcodes
 apart, and what the verifier (nupp.core.bytecode.verify) checks each by:
 
@@ -13,15 +12,17 @@ apart, and what the verifier (nupp.core.bytecode.verify) checks each by:
 | --- | --- | --- |
 | `CALL` | A function of the image, constant `d` | That function's signature |
 | `CALLIMPORT` | A function the image imports, constant `d` | The import's signature |
-| `CALLF` | A function value | The function value's type, by the checker |
-| `CALLI` | An interface's method, method table slot `d` | The method's type, by the checker |
+| `CALLF` | A function value | Nothing: a cast can make any value a function |
+| `CALLI` | An interface's method, number `d` | Nothing: a cast can make any value an interface |
 | `CALLC` | A C function, C signature constant `d` | That C signature |
 
-Today's frames have no method tables, so `CALLI`'s callee arrives in slot `a`
-as today's instructions load a method, and `d` is the slot the method table
-will name. A C function is called through its descriptor in slot `a`, the C
-signature's run-time form, with its arguments packed as a foreign call packs
-them.
+An interface's value is still a table, so its metatable is its method table:
+`CALLI`'s callee arrives in slot `a` as today's instructions load a method, and
+`d` is the method's number among the interface's methods in name order, which no
+handler reads. `CALLF` and `CALLI` enter the callee as today's calls do, which
+checks each argument, and whoever uses a result checks it. A C function is called
+through its descriptor in slot `a`, the C signature's run-time form, with its
+arguments packed as a foreign call packs them.
 
 `CALLT` calls function `w` at its typed entry, with each argument and result in
 the window its type names
@@ -187,14 +188,13 @@ export function callf(
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
-    if ops.callTable(
+    if ops.callValue(
         ctx,
         frame,
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(fieldC(pc)),
-        0ULL
+        resultCount(fieldC(pc))
     ) ~= ops.CALL_STARTED then
         return native.fail()
     end
@@ -220,14 +220,13 @@ export function calli(
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
-    if ops.callTable(
+    if ops.callValue(
         ctx,
         frame,
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(fieldC(pc)),
-        0ULL
+        resultCount(fieldC(pc))
     ) ~= ops.CALL_STARTED then
         return native.fail()
     end

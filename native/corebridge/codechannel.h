@@ -30,7 +30,8 @@ enum codeoperation {
   CODE_STORE32,
   CODE_STORE64,
   CODE_CALL,
-  CODE_HANDLER
+  CODE_HANDLER,
+  CODE_ADD
 };
 
 /* The compile requests a thread's running program has made and its compiler
@@ -168,6 +169,20 @@ static int spanwithin (uintptr_t low, size_t width, uintptr_t start,
   return low >= start && bytes >= width && low - start <= bytes - width;
 }
 
+/* Whether the `width` bytes at `low` lie wholly in pages CODE_MAP answered
+ * that CODE_PROTECT has sealed, or in ones it has not, as `sealed` says. The
+ * caller holds the lock. */
+static int keptspan (uintptr_t low, size_t width, int sealed) {
+  for (size_t at = 0; at < codepagecount; at++) {
+    if (codepages[at].sealed == sealed &&
+        spanwithin(low, width, codepages[at].start, codepages[at].bytes)) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
 /* Stores the low `width` bytes of `word` at `code`: 1, or 0 when they do
  * not lie wholly in pages CODE_MAP answered and CODE_PROTECT has not
  * sealed, nor in a record this thread's compiler took. The store is made
@@ -185,11 +200,7 @@ static uint64_t storecode (void *code, uint64_t word, size_t width) {
   }
 
   lockcodepages();
-
-  for (size_t at = 0; at < codepagecount && !allowed; at++) {
-    allowed = !codepages[at].sealed &&
-              spanwithin(low, width, codepages[at].start, codepages[at].bytes);
-  }
+  allowed = allowed || keptspan(low, width, 0);
 
   if (allowed) {
     if (width == sizeof(uint32_t)) {

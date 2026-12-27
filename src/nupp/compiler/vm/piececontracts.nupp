@@ -17,7 +17,11 @@
 -- * resumption and roots: each call record names a call instruction of its
 --   function, in order, resumes at the next one, and keeps its callee, its
 --   arguments and its results inside the function's frame, so a frame parked
---   there resumes at a pc and in slots the code has;
+--   there resumes at a pc and in slots the code has. Each contract has a call
+--   record, one in each body of a function that has two, and a record that is by
+--   no contract calls a cleanup of the piece;
+-- * typed entries: what an owner's typed entry takes and gives, and what a
+--   function symbol's callee is taken to, is written as one;
 -- * source identity: a function has a line for each instruction, or none;
 -- * checked effects: every call is effectful, and an owner recorded as pure
 --   makes no call, require or closure.
@@ -26,6 +30,8 @@
 local corepiece = require("nupp.compiler.vm.corepiece")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local schema = require("nupp.compiler.vm.coregraphschema")
+const extents = require("nupp.compiler.vm.coregraphextent")
+const typedentries = require("nupp.compiler.vm.typedentries")
 
 local absent = schema.describe(corepiece.VERSION).absent as integer
 -- An encoded instruction's bytes.
@@ -42,7 +48,10 @@ end
 local NEW_CLOSURE, GET_UPVAL, REQUIRE = opcode("NewClosure"), opcode("GetUpval"), opcode("Require")
 local relocated = bytecode.functionOperands()
 -- The instructions a call record names.
-const CALLS: {[integer]: boolean} = {[opcode("CallK")] = true, [opcode("CallV")] = true, [opcode("PCall")] = true}
+const CALLS: {[integer]: boolean} = {}
+for _, name in ipairs({"CallK", "CallV", "PCall", "CALLT", "CALLF", "CALLI"}) do
+    CALLS[opcode(name)] = true
+end
 
 -- The refusal raised by `need`, told apart from a fault in the checks.
 local Refused = {}
@@ -75,6 +84,12 @@ local function word(code: string, at: integer, bytes: integer): integer
     end
 
     return value
+end
+
+-- Whether `entry` is a typed entry a piece may record: none, or one as
+-- `typedentries.text` writes it.
+local function entered(entry: any): boolean
+    return entry == nil or entry == "" or type(entry) == "string" and typedentries.named(entry as string) ~= nil
 end
 
 local function signatures(piece: any): nil
@@ -110,6 +125,7 @@ local function owners(piece: any): nil
             need(owner.kind == "function" and type(owner.key) == "string", "an owner is not a function")
             need(index(owner.parent, at - 1), "a function is not nested in an owner before it")
             need(signature.kind == "callable", "a function is an initializer")
+            need(entered(owner.entry), "an owner's typed entry is malformed")
             need(owner.captures >= 0 and owner.captures <= bytecode.CLOSURE_CAPTURES, "too many captures")
         end
     end
@@ -123,6 +139,7 @@ local function symbols(piece: any): nil
             need(type(symbol.key) == "string", "a function symbol has no key")
             need(index(symbol.signature, #piece.signatures), "a function symbol names no signature")
             need(piece.signatures[symbol.signature + 1].kind == "callable", "a function symbol is an initializer")
+            need(entered(symbol.entry), "a function symbol's typed entry is malformed")
         else
             need(symbol.kind == "module", "unknown symbol kind")
         end
@@ -201,8 +218,21 @@ local function code(piece: any, at: integer, calls: integer): nil
         math.type(size) == "integer" and size > 0 and #fn.code == size * INSTRUCTION_BYTES,
         "code differs from its size"
     )
-    need(list(fn.calls) == calls, "calls differ from their contracts")
+    list(fn.calls)
+    local made: {[integer]: boolean} = {}
+    local named: integer = 0
     for _, call in ipairs(fn.calls) do
+        need(math.type(call.contract) == "integer", "a call names no contract")
+        if call.contract == extents.RELEASE then
+            need(
+                fn.typed ~= nil
+                and index(call.target, #piece.owners)
+                and callee(piece, call.target) ~= nil
+                and callee(piece, call.target) == call.signature,
+                "a cleanup call names no function of its piece"
+            )
+            continue
+        end
         local contract = piece.contracts[(call.contract as integer) + 1]
         need(
             contract ~= nil
@@ -211,7 +241,11 @@ local function code(piece: any, at: integer, calls: integer): nil
             and call.signature == contract.signature,
             "a call differs from its contract"
         )
+        if not made[call.contract] then
+            made[call.contract], named = true, named + 1
+        end
     end
+    need(named == calls, "calls differ from their contracts")
     resumptions(fn, size as integer)
     need(fn.lines == nil or list(fn.lines) == 0 or #fn.lines == size, "lines differ from code")
     local count = #piece.owners
@@ -263,6 +297,7 @@ local function holds(piece: any): nil
     need(piece.format == corepiece.FORMAT and piece.version == corepiece.VERSION, "unknown piece format")
     need(type(piece.module) == "table" and type(piece.module.name) == "string", "a piece names no module")
     need(type(piece.module["interface"]) == "string", "a piece names no interface digest")
+    need(type(piece.entries) == "string", "a piece publishes no typed entries")
     list(piece.signatures)
     signatures(piece)
     owners(piece)

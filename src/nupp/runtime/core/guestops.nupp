@@ -385,6 +385,9 @@ local function argumentRefused(ctx: voidptr): boolean
     return native.load64(services, native.fieldOffset<guestscope.Services>("fault")) == guestscope.FAULT_ARGUMENT
 end
 
+-- What a call that knows no callee names as its function.
+const ANY_CALLEE: uint64 = 0xffffffffULL
+
 -- A call cache entry's words (guestscope.CALL_BYTES apart, one cache line):
 -- its key, the instruction's address, the callee's id plus one and the call's
 -- counts; then what the callee's signature and catalog rows say, so a call
@@ -447,7 +450,7 @@ local function admit(
     -- A dynamic call (v8) carries the absent hint and resolves its callee here.
     local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
     local heaped = native.load64(data, native.fieldOffset<catalog.Descriptor>("version")) >= CLOSURE_VERSION
-    local dynamic = hint == 0xffffffffULL and heaped
+    local dynamic = hint == ANY_CALLEE and heaped
     if hint >= count and not dynamic or base >= nv - 1ULL or nargs > nv - base - 1ULL then
         return 0ULL
     end
@@ -1354,6 +1357,44 @@ export function callTable(
         marked = frames.packResults(s, native.pointer(child))
     end
     if marked ~= 1ULL or frames.publish(s, frame, native.pointer(child), resume(ctx, frame, pc)) ~= 1ULL then
+        failure(ctx, INVALID)
+        return CALL_FAILED
+    end
+
+    return CALL_STARTED
+end
+
+--- A call of the value staged at `base` in the frame's window, with `nargs` arguments
+--- after it: what today's `CallK` does where the compiler knows no callee, for the
+--- typed calls that know none (nupp.runtime.typed.handlers.call). The callee's untyped
+--- entry checks each argument, and the first of the `wanted` results, at least one,
+--- lands after `base`. Answers CALL_STARTED or CALL_FAILED.
+export function callValue(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    base: uint64,
+    nargs: uint64,
+    wanted: uint64
+): uint64
+    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    local callee = native.load64(window, native.index(base * 8ULL))
+    if threads.wrapped(callee) ~= 0ULL or uncallable(ctx, callee) == 1ULL then
+        return callTable(ctx, frame, pc, base, nargs, wanted, 0ULL)
+    end
+    checkpoint(ctx, frame, pc)
+    local child = prepare(ctx, frame, pc, callee, base, nargs | wanted << 32ULL, ANY_CALLEE)
+    if child == 0ULL then
+        if prepareRefused(ctx, frame, pc, base, wanted, 0ULL) ~= CALL_FAILED then
+            fail(ctx, frame, pc, INVALID)
+        end
+        return CALL_FAILED
+    end
+    local s = native.loadPointer(ctx, context.STATE)
+    if wanted > 1ULL and frames.wantResults(s, native.pointer(child), wanted) ~= 1ULL
+        or packVarargs(ctx, frame, pc, native.pointer(child), base, nargs) ~= 1ULL
+        or frames.publish(s, frame, native.pointer(child), resume(ctx, frame, pc)) ~= 1ULL
+    then
         failure(ctx, INVALID)
         return CALL_FAILED
     end

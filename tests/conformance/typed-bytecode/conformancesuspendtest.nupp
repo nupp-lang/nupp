@@ -431,6 +431,83 @@ return answer as int64
     end
 )
 
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a frame waiting at CALLF comes back from a snapshot",
+    function(): nil
+        conformance.lowersTo(
+            "CALLF",
+            [[
+-- The coroutine holds this alone, where `coroutine` would have it hold every library.
+local yield: any = coroutine.yield
+local loader: any = require
+local snapshots: any = loader("nupp.vm.snapshot")
+local function pause(n: int64): int64
+    yield(n)
+    return n + 1
+end
+local function outer(f: function(n: int64): int64, n: int64): int64
+    local kept = n + 2
+    return f(n) + kept
+end
+local co = coroutine.create(outer)
+local ok, sent = coroutine.resume(co, pause, 7)
+assert(ok and sent == 7, sent)
+local bytes = snapshots.saveThread(co)
+coroutine.close(co)
+local restored = snapshots.loadThread(bytes)
+collectgarbage("collect")
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer as int64
+]],
+            17
+        )
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a frame waiting at CALLI comes back from a snapshot",
+    function(): nil
+        conformance.lowersTo(
+            "CALLI",
+            [[
+-- The coroutine holds this alone, where `coroutine` would have it hold every library.
+local yield: any = coroutine.yield
+local loader: any = require
+local snapshots: any = loader("nupp.vm.snapshot")
+local interface Paused
+    pause: function(self, n: int64): int64
+end
+local record Once is Paused
+    by: int64
+
+    function pause(self, n: int64): int64
+        yield(n)
+        return n + self.by
+    end
+end
+local function outer(p: Paused, n: int64): int64
+    local kept = n + 2
+    return p:pause(n) + kept
+end
+local co = coroutine.create(outer)
+local ok, sent = coroutine.resume(co, Once(by = 1), 7)
+assert(ok and sent == 7, sent)
+local bytes = snapshots.saveThread(co)
+coroutine.close(co)
+local restored = snapshots.loadThread(bytes)
+collectgarbage("collect")
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer as int64
+]],
+            17
+        )
+    end
+)
+
 conformance.case("typed-bytecode#suspension", "AWAIT.V parks a task until its driver runs it again", function(): nil
     -- The first run parks at the AWAIT; the second lands its value in the
     -- AWAIT's slot, which the body answers.

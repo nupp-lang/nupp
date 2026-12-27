@@ -39,8 +39,9 @@ local function portable(prepared: any, logical: string): integer
     return locations
 end
 
--- The emission key includes resolved calls, constants, checked effects,
--- positions and all initializer result kinds the prepared module can read.
+-- The emission key is the prepared module's content key: its resolved calls,
+-- constants, checked effects and positions, and what it reads of the modules
+-- it names.
 -- Reaching the lookup has already checked the actual program in this build.
 export function compile(catalog: any, store: any): ({any}, integer)
     local state = corepiece.program(catalog)
@@ -48,17 +49,17 @@ export function compile(catalog: any, store: any): ({any}, integer)
     local reused: integer = 0
     local digest = fingerprint.contentDigest(true)
 
+    local function encode(value: any): string
+        return plain.encode(value, true, encoding)
+    end
+
     local function emit(index: integer): nil
         local module = catalog.modules[index]
         local prepared = state.started[index]
         local logical = catalog.owners[module.chunk + 1].scope.chunkname or module.path
         local locations = portable(prepared, logical)
-        local results = {}
-        for _, name in ipairs(corepiece.initializerDependencies(state, index)) do
-            results[name] = state.results[name]
-        end
-        local ok, bytes = pcall(plain.encode, {prepared, results}, true, encoding)
-        local key = ok and store.emissionKey(digest(bytes as string)) or nil
+        local content = corepiece.contentKey(state, index, encode, digest)
+        local key = content ~= nil and store.emissionKey(content as string) or nil
         local kept = key and store.lookup(key)
         local piece
         if kept and kept.module.name == module.name and kept.module.path == logical then

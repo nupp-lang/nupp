@@ -274,13 +274,16 @@ export struct Services
     stopper: uint64
     -- The frame and pc the running call of either returns to, 0 while none runs; the id
     -- of the function being stitched; each function's state by its id in a mapping
-    -- close unmaps, with its mapped bytes; and how many ids have one.
+    -- close unmaps, with its mapped bytes; the newest pages of stitched code,
+    -- which close unmaps with those before them; and what a call adds to its
+    -- function's state until that is hot.
     stitchframe: uint64
     stitchpc: uint64
     stitchtarget: uint64
     stitched: uint64
     stitchedbytes: uint64
-    stitchedcount: uint64
+    stitchregion: uint64
+    stitchcall: uint64
     -- The addresses of the instructions with a breakpoint, in a mapping of
     -- so many bytes close unmaps, and how many there are; and 1 while the
     -- running call is `stopper`'s.
@@ -404,7 +407,8 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("stitchtarget"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("stitched"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("stitchedbytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchedcount"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitchregion"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stitchcall"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpoints"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpointbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpointcount"), 0ULL)
@@ -739,10 +743,7 @@ export function close(services: voidptr): nil
     end
     native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
     if native.load64(services, native.fieldOffset<Services>("stitched")) ~= 0ULL then
-        compiled.freeStitched(
-            native.load64(services, native.fieldOffset<Services>("stitched")),
-            native.load64(services, native.fieldOffset<Services>("stitchedcount"))
-        )
+        compiled.freeStitched(native.load64(services, native.fieldOffset<Services>("stitchregion")))
         unmapEntry(services, native.fieldOffset<Services>("stitched"))
     end
     unmapEntry(services, native.fieldOffset<Services>("breakpoints"))

@@ -41,6 +41,12 @@ while arguments ~= nil and arguments[index] ~= nil do
     index += 1
 end
 
+-- With NUPP_CORE_JIT=1 the compiler's own typed functions run on stitched
+-- code. A worker starts its own stitcher (nupp.runtime.workerentry).
+if os.getenv("NUPP_CORE_JIT") == "1" then
+    require("nupp.core.stitch.service").start()
+end
+
 local status = root.main(argv)
 io.stdout:flush()
 io.stderr:flush()

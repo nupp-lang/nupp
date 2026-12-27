@@ -1,6 +1,7 @@
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local variablerows = require("nupp.compiler.vm.variablerows")
+local interfacecalls = require("nupp.compiler.vm.interfacecalls")
 local program = require("nupp.compiler.vm.programgraph")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
@@ -1002,6 +1003,10 @@ export function contract(unit: any, index: integer, owner: any, source: any): ni
                 end
             end
             unit.diagnostics[id + 1] = row
+            local method = interfacecalls.numbered(call.call)
+            if method ~= nil then
+                interfacecalls.record(g, block.id, method)
+            end
             block.term.contract = id
             record.effect = 1
             if not call.dynamic then
