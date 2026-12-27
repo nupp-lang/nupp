@@ -456,4 +456,20 @@ return shared, rawget(copy, 1) == nil
     testAssert.eq(collected, true)
 end
 
+-- These ask whether the table has room before anything else reads it.
+function M.growingAValueThatIsNoTableRaises(): nil
+    for _, value in ipairs({"nil", "7", "true", "'text'", "print"}) do
+        for _, call in ipairs({"insert(list, 1, 2)", "fill(list, 1, 1, 2)", "reserve(list, 4)"}) do
+            local ok, message = run(
+                ("local list: any = %s\nreturn pcall(function(): nil table.%s end)"):format(value, call)
+            )
+            testAssert.eq(ok, false, call .. " of " .. value)
+            assert(
+                tostring(message):find("table expected", 1, true),
+                call .. " of " .. value .. ": " .. tostring(message)
+            )
+        end
+    end
+end
+
 return M

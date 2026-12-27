@@ -640,6 +640,14 @@ export record Checker
     --- is checked, so saying it twice helps nobody.
     hoisting: boolean
 
+    --- Set while `unreported` reads. What such a reading refuses is not remembered as
+    --- reported, since a later reading has to report it.
+    readingAhead: boolean
+
+    --- What `read` answers, without what it reports: a later reading of the same nodes
+    --- reports it.
+    unreported: function(read: function(): any): any
+
     --- Set while hoisting reads the ownership an `is` list claims. Resolution then
     --- leaves alone what it would have to settle early: a pending alias, and an
     --- application of a declaration whose body is not filled yet, which an

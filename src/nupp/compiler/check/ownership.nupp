@@ -639,6 +639,7 @@ export function install(c: state.Checker): Ops
         if c.validatedCleanupContracts[contractKey] then
             return
         end
+        local reported = #c.diags
         c.validatedCleanupContracts[contractKey] = true
         for j, cleanup in ipairs(cleanups or {}) do
             if cleanup.kind == "function" then
@@ -734,6 +735,9 @@ export function install(c: state.Checker): Ops
 
                 validateFunctionCleanup()
             end
+        end
+        if c.readingAhead and #c.diags > reported then
+            c.validatedCleanupContracts[contractKey] = nil
         end
     end
 

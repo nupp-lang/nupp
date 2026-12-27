@@ -12,31 +12,31 @@ local score = 0
 local ok1, e1 = pcall(function(): any
     return (string.find(subject, patterns[1]))
 end)
-if says(ok1, tostring(e1), 15, "malformed pattern (ends with '%')") then
+if says(ok1, tostring(e1), 13, "malformed pattern (ends with '%')") then
     score = score + 1
 end
 local ok2, e2 = pcall(function(): any
     return (string.find(subject, patterns[2]))
 end)
-if says(ok2, tostring(e2), 21, "malformed pattern (missing ']')") then
+if says(ok2, tostring(e2), 19, "malformed pattern (missing ']')") then
     score = score + 2
 end
 local ok3, e3 = pcall(function(): any
     return string.match(subject, patterns[3])
 end)
-if says(ok3, tostring(e3), 27, "missing '[' after '%f' in pattern") then
+if says(ok3, tostring(e3), 25, "missing '[' after '%f' in pattern") then
     score = score + 4
 end
 local ok4, e4 = pcall(function(): any
     return (string.find(subject, patterns[4]))
 end)
-if says(ok4, tostring(e4), 33, "malformed pattern (missing arguments to '%b')") then
+if says(ok4, tostring(e4), 31, "malformed pattern (missing arguments to '%b')") then
     score = score + 8
 end
 local ok5, e5 = pcall(function(): any
     return subject:match(patterns[5])
 end)
-if says(ok5, tostring(e5), 39, "malformed pattern (ends with '%')") then
+if says(ok5, tostring(e5), 37, "malformed pattern (ends with '%')") then
     score = score + 16
 end
 export const result = score
