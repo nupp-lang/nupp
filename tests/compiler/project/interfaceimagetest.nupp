@@ -822,6 +822,7 @@ function M.aFunctionKeepsTheFieldItsResultPreservesAnArgumentIn(): nil
     box.writeByname = {held = element}
     box.fieldOrder = {"held"}
     box.fieldDefs = {held = {name = "held"}}
+    box.typeBounds = {}
     box.writeFieldDefs = box.fieldDefs
     local value = T.typevar("Value", "preserve:make")
     local made = generics.instantiate(box, {[element] = value})
