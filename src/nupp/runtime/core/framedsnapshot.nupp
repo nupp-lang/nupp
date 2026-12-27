@@ -302,6 +302,8 @@ local function packedWell(d: storage.Storage*, kind: uint64): boolean
             and d.pending == 0ULL
             and d.closed == 0ULL
             and d.error == 0ULL
+            and d.pages == 0ULL
+            and d.exposed == 0ULL
             and d.len % tables.elementBytes(kind) == 0ULL
     end
 end

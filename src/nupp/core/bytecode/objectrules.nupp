@@ -109,7 +109,7 @@ each("Add Sub Mul Mod Lt Le Eq Destroy", rule("staged"))
 each("SetIdx SETIDX.V SETKEY.V", rule("staged", 1))
 each("GetIdx GETIDX.V GETKEY.V Len", rule("staged", 2))
 each("EQ.V", rule("staged"))
-each("CallK CallV PCall RetN RetV XPHandle CALLF CALLI", rule("window", 1))
+each("CallK CallV PCall RetN RetV XPHandle CALL CALLIMPORT CALLF CALLI CALLC", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
 -- `RET.V` and `CALLT` answer an object where the function's typed signature says
 -- so, which the runtime reads.
@@ -141,8 +141,8 @@ for _, width in ipairs({"I64", "F64", "V"}) do
     each(("SPANGET.%s.BOUNDS SPANGET.%s.CITED"):format(width, width), rule("refused"))
     each(("SPANSET.%s.BOUNDS SPANSET.%s.CITED"):format(width, width), rule("refused"))
 end
--- The callees these name are not checked, and the compiler emits none.
-each("CALL CALLIMPORT CALLC PANIC", rule("refused"))
+-- The compiler emits none.
+each("PANIC", rule("refused"))
 
 --- Every rule a row states, by opcode name.
 export function rows(): {[string]: Rule}

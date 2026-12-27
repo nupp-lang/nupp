@@ -1,7 +1,7 @@
 -- Coroutines through the partial evaluator: every function owner of the core
 -- guest fixture, the closures each coroutine runs among them, is built by the
 -- evaluator, and the program verifies whole. The core runs the fixture
--- (tests/core/guests/run.lua, case peSuspension).
+-- (tests/core/guests/run.nupp, case peSuspension).
 -- A guest graph never inlines a call that may park,
 -- so each park leaves the logical frames an uninlined run would.
 local places = require("tests.helpers.places")

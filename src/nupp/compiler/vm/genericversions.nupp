@@ -461,8 +461,9 @@ local function asked(search: Search, at: integer, block: any, bound: {[string]: 
     )
 end
 
--- The operations of graph `g` that have a typed form where its values are `classes`.
-local function typedOperations(g: any, classes: {[integer]: string}): integer
+-- The operations of graph `g` that have a typed form where its values are `typed`.
+local function typedOperations(g: any, typed: coretyping.Classes): integer
+    local classes = typed.of
     local count: integer = 0
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
@@ -471,8 +472,11 @@ local function typedOperations(g: any, classes: {[integer]: string}): integer
             for index = op == "LibCall" and 2 or 1, #args do
                 operands[index] = classes[args[index]]
             end
-            if op ~= "Move" and op ~= "K" and coretyping.rule(op, args, operands) ~= nil then
-                count += 1
+            if op ~= "Move" and op ~= "K" then
+                local name = coretyping.rule(op, args, operands)
+                if name ~= nil and not (coretyping.TRAPPING[name as string] and typed.wraps[block.dst[at]]) then
+                    count += 1
+                end
             end
         end
     end
@@ -495,7 +499,12 @@ end
 local function gains(module: Module, version: Version): boolean
     local g = module.graphs[version.generic]
 
-    local function classes(owner: any, calls: {[integer]: Call}, kinds: {[integer]: string}): {[integer]: string}
+    local function classes(
+        owner: any,
+        calls: {[integer]: Call},
+        kinds: {[integer]: string},
+        base: coretyping.Classes?
+    ): coretyping.Classes
         return coretyping.classes(
             g,
             owner,
@@ -507,12 +516,13 @@ local function gains(module: Module, version: Version): boolean
 
                 return calls[term.contract] or contract.target ~= module.absent and module.named(contract.target) or nil
             end,
-            kinds
+            kinds,
+            base
         )
     end
 
-    local own = classes(version, version.calls, checkedkinds.under(g, version.bound))
     local ordinary = classes(module.owners[version.generic], {}, checkedkinds.of(g))
+    local own = classes(version, version.calls, checkedkinds.under(g, version.bound), ordinary)
 
     return typedOperations(g, own) > typedOperations(g, ordinary)
 end

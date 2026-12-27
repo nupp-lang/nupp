@@ -118,7 +118,7 @@ export function regions(framed: uint64, after: uint64): uint64
         -- frees what is left.
         answer = answer | bit(typedstorage.closeRegionIn(state, cursor(state) + 16ULL) ~= 0ULL, 2048ULL)
         answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL or cursor(state) ~= first, 4096ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -207,7 +207,7 @@ export function pages(objects: uint64, calls: uint64): uint64
             call = call + 1ULL
         end
         answer = answer | popped(state, objects, native.pointer(addresses)) << 6ULL
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -292,7 +292,7 @@ export function growth(count: uint64, keyed: uint64, stress: uint64): uint64
             answer = answer | bit(h.oracleFailures + collector.checkOracle(h, true) ~= 0ULL, 512ULL)
             heap.wordsPop(h.ranges)
             heap.wordsPop(h.ranges)
-            heap.releaseDataStacks(data)
+            datastacks.releaseDataStacks(data)
             heap.destroy(h)
         end
     end
@@ -316,7 +316,7 @@ export function arrayInRegion(length: uint64): uint64
         answer = answer | bit(kept == 0ULL or below == 0ULL or array == 0ULL or above == 0ULL, 1ULL)
         answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 2ULL)
         answer = answer | bit(cursor(state) ~= before, 4ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -364,7 +364,7 @@ export function tableInRegion(count: uint64): uint64
                 index = index + 1ULL
             end
             answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 128ULL)
-            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end
@@ -459,8 +459,8 @@ export function settled(form: uint64, count: uint64, spoil: uint64): uint64
                 answer = answer | bit(tables.set(h, second, more, added) ~= tables.OK, 128ULL)
                 answer = answer | bit(tables.get(second, more) ~= added or tables.get(first, more) == added, 256ULL)
             end
-            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
-            heap.releaseDataStacks(native.load64(rebuilt, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(rebuilt, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end

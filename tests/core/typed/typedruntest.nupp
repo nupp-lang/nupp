@@ -521,6 +521,116 @@ return quotients(7, 2)
     )
 end
 
+function M.aWrongCastRaisesWhereItsResultIsUsed(): nil
+    -- Each use of the result checks it, since the signature proves nothing.
+    same(
+        [[
+local record Point
+    x: integer
+end
+
+local function word(n: integer): string
+    return "w" .. tostring(n)
+end
+
+local function count(n: integer): integer
+    return n + 1
+end
+
+local function why(use: function(): any): string
+    local ok, problem = pcall(use)
+    return tostring(ok) .. " " .. (tostring(problem):gsub("^.-:(%d+): ", "%1: "))
+end
+
+local asCount = (word as any) as function(integer): integer
+local asPoint = (count as any) as function(integer): Point
+local asList = (count as any) as function(integer): {integer}
+local asText = (count as any) as function(integer): string
+
+return table.concat({
+    why(function(): any
+        local sum = 1
+        for index = 1, 3 do
+            sum = sum + asCount(index) * 2
+        end
+        return sum
+    end),
+    why(function(): any
+        local point = asPoint(1)
+        return point.x + 1
+    end),
+    why(function(): any
+        local items = asList(1)
+        return items[1] + 1
+    end),
+    why(function(): any
+        return #asText(1)
+    end),
+    why(function(): any
+        return asCount(1)
+    end)
+}, "\n")
+]],
+        "false 27: attempt to perform arithmetic on a string value\n"
+        .. "false 33: attempt to index a number value\n"
+        .. "false 37: attempt to index a number value\n"
+        .. "false 40: attempt to get length of a number value\n"
+        .. "true w1"
+    )
+end
+
+function M.aWrongArgumentRaisesInTheFunctionItReaches(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local ok, value = run(
+        [[
+local function double(n: integer): integer
+    return n * 2
+end
+
+local any1: any = double
+local halves = any1 as function(number): integer
+local words = any1 as function(string): integer
+local none = any1 as function(): integer
+local first, why = pcall(function(): any
+    return halves(1.5)
+end)
+return {
+    first,
+    tostring(why),
+    pcall(function(): any
+        return words("x")
+    end) == false,
+    pcall(function(): any
+        return none()
+    end) == false,
+    halves(4.0)
+}
+]],
+        true
+    )
+    assert(ok, value)
+    test.eq(value[1], false)
+    test(tostring(value[2]):find(":1: number has no integer representation", 1, true) ~= nil, tostring(value[2]))
+    test.eq(value[3], true)
+    test.eq(value[4], true)
+    test.eq(value[5], 8)
+end
+
+function M.aCalledNumberIsNamedByItsType(): nil
+    same(
+        [[
+local call = (5 as any) as function(integer): integer
+local ok, why = pcall(function(): any
+    return ((5 as any) as function(integer): integer)(3)
+end)
+return tostring(ok) .. " " .. tostring(tostring(why):match("attempt.*")) .. " " .. type(call)
+]],
+        "false attempt to call a number value number"
+    )
+end
+
 function M.typedValuesReachUntypedCode(): nil
     same(
         [[
@@ -1500,6 +1610,24 @@ return run(12)
     )
 end
 
+-- A function of any number of arguments has no typed entry, so `CALL` enters it.
+function M.aClosureInAFrameTakesAnyNumberOfArguments(): nil
+    const source = [[
+local function run(n: integer): string
+    local prefix = "n" .. n
+    local function count(...: any): string
+        collectgarbage()
+        return prefix .. ":" .. select("#", ...)
+    end
+    return count(1, "a", nil) .. " " .. count()
+end
+
+return run(3)
+]]
+    frames("NEWCLOSURE.FRAME", source, "n3:3 n3:0")
+    frames("CALL", source, "n3:3 n3:0")
+end
+
 function M.aClosureMadeInALoopNeedsOnePassOfStorage(): nil
     frames(
         "NEWCLOSURE.FRAME",
@@ -1818,6 +1946,39 @@ return span({2, 5}) .. " " .. span({3}) .. " " .. stepped(4) .. " " .. after({4,
 ]],
         "14 3 10 11 15 false true"
     )
+end
+
+-- A function that holds no number is typed as well, the program's own included, so
+-- compiled code takes every function there is.
+function M.everyFunctionIsTyped(): nil
+    if not runtimeRunsTyped() then
+        test.suite.skip("the runtime does not dispatch the typed opcodes")
+    end
+    local source = [[
+local record Named
+    name: string
+end
+local function named(name: string): Named
+    return Named(name = name)
+end
+local function greeted(who: Named?): string
+    if who == nil then
+        return "nobody"
+    end
+    return "hello " .. (who as Named).name
+end
+local function each(list: {string}, act: function(string): string): string
+    local out = ""
+    for _, item in ipairs(list) do
+        out = out .. act(item)
+    end
+    return out
+end
+return greeted(nil) .. " " .. greeted(named("a")) .. " " .. each({"b", "c"}, |item: string| -> item .. "!")
+]]
+    local chunk, _, functions = typedChunk(source)
+    test.eq(#functions, word(chunk, HEADER + 2 * 8))
+    same(source, "nobody hello a b!c!")
 end
 
 -- A body whose loop has no way out has no return for its result to be read

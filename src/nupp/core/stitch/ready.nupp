@@ -6,6 +6,7 @@ name. A program stitches many functions, most of them from the same few stencils
 ]]
 const cache = require("nupp.core.stitch.cache")
 const patch = require("nupp.core.stitch.patch")
+const format = require("nupp.core.stencils.format")
 const variants = require("nupp.core.stencils.variants")
 const {type Cut} = require("nupp.core.stitch.patch")
 const {type Piece} = require("nupp.core.stencils.format")
@@ -170,7 +171,7 @@ end
 export function stencil(kit: Kit, name: string): Ready?
     local found = kit.ready[name]
     if found == nil then
-        local source = kit.stencils.byName[name]
+        local source = format.find(kit.stencils, name)
         if source == nil then
             return nil
         end
@@ -209,7 +210,7 @@ export function shape(kit: Kit, opcode: any): Shape
         end
         choices[index] = {name = variant.name, stencil = name .. " " .. variant.name, at = at, constants = constants}
     end
-    local generic = kit.stencils.byName[name .. " " .. variants.GENERIC]
+    local generic = format.find(kit.stencils, name .. " " .. variants.GENERIC)
     local made: Shape = {
         operands = operands,
         choices = choices,

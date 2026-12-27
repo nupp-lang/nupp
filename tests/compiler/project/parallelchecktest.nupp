@@ -545,7 +545,7 @@ end
 
 -- A worker's build and a serial one name a module by the same digest, so one that
 -- does not encode, which is another in every session, names nothing in either.
--- tests/core/guests/incremental.lua holds the whole bundles to each other.
+-- tests/core/guests/incremental.nupp holds the whole bundles to each other.
 function M.aModuleIsNamedByAnInterfaceThatEncodes(): nil
     local checkinputs = loader("nupp.compiler.project.checkinputs")
     testAssert.eq(checkinputs.named("0123abcd"), "0123abcd")

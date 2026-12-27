@@ -110,7 +110,7 @@ export function registers(g: any, class: {[integer]: string}): Registers?
             out.floatCount = base + used
         end
     end
-    if out.intCount + 1 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
+    if out.intCount + 2 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
         return nil
     end
 
@@ -157,16 +157,12 @@ export function facts(
     generic: any
 ): Facts
     local held = bound ~= nil and checkedkinds.under(g, bound) or checkedkinds.of(g)
-    local classes = coretyping.classes(g, owner, callee, held)
-    local wraps = checkedkinds.wrapsOf(g)
-    if bound ~= nil then
-        -- What the ordinary body does boxed wraps, and its version answers the same.
-        local ordinary = coretyping.classes(g, generic, callee, checkedkinds.of(g))
-        for value, class in pairs(classes) do
-            if class == "i" and ordinary[value] ~= "i" then
-                wraps[value] = true
-            end
-        end
+    -- What the ordinary body does boxed wraps, and its version answers the same.
+    local ordinary = bound ~= nil and coretyping.classes(g, generic, callee, checkedkinds.of(g)) or nil
+    local typed = coretyping.classes(g, owner, callee, held, ordinary)
+    local classes, wraps = typed.of, typed.wraps
+    for value in pairs(checkedkinds.wrapsOf(g)) do
+        wraps[value] = true
     end
     local used = registers(g, classes)
     if used == nil then

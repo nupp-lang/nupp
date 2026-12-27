@@ -65,6 +65,57 @@ return {
     end
 )
 
+-- A typed loop that yields a number each time around, and uses what it is resumed with
+-- beside integers and floats it held across the yield.
+local STEPS = [[
+local function steps(n: int64, scale: float64): float64
+    local total: int64 = 0
+    local weighed: float64 = 0.0
+    for i = 1, n do
+        local got: any = coroutine.yield(i * 10)
+        total = total + i
+        if got is int64 then
+            weighed = weighed + scale * (got as float64)
+        end
+    end
+    return weighed + (total as float64)
+end
+local thread = coroutine.create(function(first: any): any
+    return steps(3, 0.5)
+end)
+local seen: {string} = {}
+for i = 1, 4 do
+    local ok, value = coroutine.resume(thread, i)
+    seen[#seen + 1] = tostring(ok) .. " " .. tostring(value)
+end
+return table.concat(seen, ", ")
+]]
+
+conformance.case("typed-bytecode#suspension", "YIELD.V a typed loop keeps its numbers across a yield", function(): nil
+    -- The resumes after the first bring 2, 3 and 4.
+    conformance.lowersTo("YIELD.V", STEPS, "true 10, true 20, true 30, true 10.5")
+    test.eq(conformance.run(STEPS, false), "true 10, true 20, true 30, true 10.5")
+end)
+
+conformance.case("typed-bytecode#suspension", "a yield of other than one value passes a pack", function(): nil
+    local source = [[
+local function pair(n: int64): int64
+    coroutine.yield(n, n + 1)
+    coroutine.yield()
+    return n + 2
+end
+local resume = coroutine.wrap(function(): any
+    return pair(4)
+end)
+local first, second = resume()
+local count = select("#", resume())
+local last = resume()
+return tostring(first) .. " " .. tostring(second) .. " " .. tostring(count) .. " " .. tostring(last)
+]]
+    test.eq(conformance.opcodes(source, true)["YIELD.V"], nil)
+    test.eq(conformance.run(source, true), "4 5 0 6")
+end)
+
 conformance.case("typed-bytecode#suspension", "YIELD.V outside a coroutine is a guest error", function(): nil
     local ok, failure = pcall(conformance.runCode, YIELDS_ITS_ARGUMENT, ON_THE_MAIN_THREAD)
     test(not ok, "the yield returns")

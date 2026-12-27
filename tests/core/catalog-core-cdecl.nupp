@@ -3,7 +3,7 @@
 -- (nupp.compiler.corecdecl), which asks libclang through the core's foreign
 -- calls: a struct's layout with a bit-field, a typedef, a function's
 -- parameters, a type string, an enum's values, a rejected unit and clang's
--- messages. Then every request core-cdecl-record.lua sent the VM's service,
+-- messages. Then every request core-cdecl-record.nupp sent the VM's service,
 -- in the file CDECL_DIFF names, sent to a fresh service here, each answer
 -- the VM's with declaration ids one for one. Each check is a bit of the
 -- score.

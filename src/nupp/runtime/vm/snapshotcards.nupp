@@ -1,0 +1,244 @@
+--[[
+What a capture asks of the snapshot cards (specs/todo/runtime/snapshot-cards.md):
+which objects of a heap were made or written since the last one took the marks, and
+which were freed. Each is named by its snapshot identity, its address and then its
+reuse count or serial (heap.Identity), as a pair of words.
+
+`take` clears the marks it reads, so what a store marks from then on belongs to the
+next capture. The pairs are the caller's own, so they stay readable after that one
+clears its marks too. A capture that fails gives them back with `restore`.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+
+const WORD_BYTES: uint64 = 8ULL
+
+-- Cards in a chunk's table of them, eight to a word: heap.SNAPSHOT_CARD_BYTES of them,
+-- each for `1 << heap.SNAPSHOT_CARD_SHIFT` bytes. The runtime's C takes a constant
+-- as it is written, so these are not computed.
+const CARDS_PER_WORD: uint64 = 8ULL
+const CARD_WORDS: uint64 = 64ULL
+const CARD_SPAN: uint64 = 512ULL
+
+--- Whether the stores into `h` mark cards.
+export function on(h: heap.Heap*): boolean
+    return @unsafe(h.marking as uint64) & heap.MARKING_CARDS ~= 0ULL
+end
+
+--- The address of `h`'s heap.Tracking, once `trackStores` has made one.
+export function tracked(h: heap.Heap*): uint64
+    return @unsafe native.load64(h as voidptr, native.fieldOffset<heap.Heap>("tracking"))
+end
+
+--- Turns snapshot identity on for the heap whose stable identity is `owner`:
+--- every chunk gets its reuse counts and every large object a serial. Off,
+--- the allocator pays nothing for it.
+export function enableIdentity(h: heap.Heap*, borrows a: arena.Arena*, owner: uint64): nil
+    @unsafe do
+        local existing = h.identity
+        if existing ~= nil then
+            return
+        end
+        local raw = arena.alloc(a, native.sizeOf<heap.Identity>(), native.alignmentOf<heap.Identity>())
+        if raw == nil then
+            error("heap: the arena is full")
+        end
+        local serials = heap.zeroWords(a)
+        local i: uint64 = 0
+        while i < h.chunks.count do
+            heap.mapCounts(native.pointer(heap.wordAt(h.chunks, i)) as heap.ChunkHeader*)
+            i = i + 1
+        end
+        i = 0
+        while i < h.large.count do
+            heap.wordsPush(serials, i + 1ULL)
+            i = i + 1
+        end
+        local identity = raw as heap.Identity*
+        identity.heap = owner
+        identity.epoch = 0ULL
+        identity.largeSerial = h.large.count
+        identity.largeSerials = serials
+        h.identity = identity
+    end
+end
+
+--- Has the stores into `h` mark snapshot cards, or stops them. Every chunk gets its
+--- cards first, so a refused mapping leaves them off. The objects changed before
+--- this have no marks, so the next capture is a full one.
+export function trackStores(h: heap.Heap*, borrows a: arena.Arena*, tracks: boolean): nil
+    @unsafe do
+        if not tracks then
+            h.marking = (h.marking as uint64) & ~heap.MARKING_CARDS
+            return
+        end
+        if h.identity == nil then
+            error("heap: snapshot cards need snapshot identity")
+        end
+        if h.tracking == nil then
+            local raw = arena.alloc(a, native.sizeOf<heap.Tracking>(), native.alignmentOf<heap.Tracking>())
+            if raw == nil then
+                error("heap: the arena is full")
+            end
+            local made = raw as heap.Tracking*
+            made.blocks = heap.zeroWords(a)
+            made.freed = heap.zeroWords(a)
+            made.taken = heap.zeroWords(a)
+            made.exposed = heap.zeroWords(a)
+            made.cursor = 0ULL
+            made.limit = 0ULL
+            h.tracking = made
+        end
+        local tracking = native.pointer(tracked(h)) as heap.Tracking*
+        local i: uint64 = 0
+        while i < h.chunks.count do
+            heap.mapCards(tracking, native.pointer(heap.wordAt(h.chunks, i)) as heap.ChunkHeader*)
+            i = i + 1
+        end
+        if (h.marking as uint64) & heap.MARKING_CARDS == 0ULL then
+            tracking.full = 1ULL
+            tracking.freed.count = 0ULL
+            heap.wordsreserve(tracking.freed, (h.liveCount + 1ULL) * 2ULL)
+        end
+        h.marking = (h.marking as uint64) | heap.MARKING_CARDS
+    end
+end
+
+local function push(h: heap.Heap*, out: heap.Words*, o: heap.Header*): nil
+    heap.wordsPush(out, @unsafe native.address(o as voidptr))
+    heap.wordsPush(out, heap.identityOf(h, o))
+end
+
+-- Adds each live object whose header lies in card `card` of the chunk at `base`.
+local function objectsOf(h: heap.Heap*, base: uint64, card: uint64, out: heap.Words*): nil
+    @unsafe do
+        local slotBytes = (native.pointer(base) as heap.ChunkHeader*).slotSize as uint64
+        local first = card * CARD_SPAN
+        local slot: uint64 = 0ULL
+        if first > heap.CHUNK_HEADER_BYTES then
+            slot = (first - heap.CHUNK_HEADER_BYTES + slotBytes - 1ULL) // slotBytes
+        end
+        local used = heap.chunkUsed(h, base)
+        while slot < used do
+            local at = heap.CHUNK_HEADER_BYTES + slot * slotBytes
+            if at >= first + CARD_SPAN then
+                return
+            end
+            local o = native.pointer(base + at) as heap.Header*
+            if o.kind as uint64 ~= heap.KIND_FREED then
+                push(h, out, o)
+            end
+            slot = slot + 1ULL
+        end
+    end
+end
+
+-- Adds the objects on the marked cards of the chunk at `base`, then clears them: a
+-- card is cleared only once its objects are in `out`.
+local function takeChunk(h: heap.Heap*, base: uint64, out: heap.Words*): nil
+    @unsafe do
+        local cards = native.pointer((native.pointer(base) as heap.ChunkHeader*).cards)
+        local word: uint64 = 0ULL
+        while word < CARD_WORDS do
+            local marks = native.load64(cards, native.index(word * CARDS_PER_WORD))
+            if marks ~= 0ULL then
+                local card: uint64 = 0ULL
+                while card < CARDS_PER_WORD do
+                    if (marks >> (card * 8ULL)) & 0xffULL ~= 0ULL then
+                        objectsOf(h, base, word * CARDS_PER_WORD + card, out)
+                    end
+                    card = card + 1ULL
+                end
+                native.store64(cards, native.index(word * CARDS_PER_WORD), 0ULL)
+            end
+            word = word + 1ULL
+        end
+    end
+end
+
+--- Adds to `out` every live object made or written since the last take, and
+--- clears the marks. Answers whether that is not every change, since marking was
+--- turned on meanwhile, so that the capture has to be a full one.
+export function take(h: heap.Heap*, out: heap.Words*): boolean
+    if not on(h) then
+        error("heap: stores mark no snapshot cards")
+    end
+    @unsafe do
+        local i: uint64 = 0ULL
+        while i < h.chunks.count do
+            takeChunk(h, heap.wordAt(h.chunks, i), out)
+            i = i + 1ULL
+        end
+        i = 0ULL
+        while i < h.large.count do
+            local address = heap.wordAt(h.large, i)
+            if address ~= 0ULL then
+                local card = native.pointer(address - heap.LARGE_PREFIX + heap.LARGE_CARD)
+                local o = native.pointer(address) as heap.Header*
+                if native.load8(card, 0) ~= 0 then
+                    if o.kind as uint64 ~= heap.KIND_FREED then
+                        push(h, out, o)
+                    end
+                    native.store8(card, 0, 0ULL)
+                end
+            end
+            i = i + 1ULL
+        end
+        local tracking = native.pointer(tracked(h)) as heap.Tracking*
+        local full = tracking.full ~= 0ULL
+        tracking.full = 0ULL
+
+        return full
+    end
+end
+
+--- Marks again what `take` answered for a capture that failed: the objects that
+--- the `count` words at `base` name and are still live, and `full` as it was.
+export function restore(h: heap.Heap*, base: uint64, count: uint64, full: boolean): nil
+    if not on(h) then
+        return
+    end
+    @unsafe do
+        local i: uint64 = 0ULL
+        while i + 1ULL < count do
+            local address = native.load64(native.pointer(base), native.index(i * WORD_BYTES))
+            -- A slot used again was marked when it was: marking it twice is harmless.
+            if heap.isLiveSlot(h, address) then
+                heap.markCard(native.pointer(address) as heap.Header*)
+            end
+            i = i + 2ULL
+        end
+        if full then
+            (native.pointer(tracked(h)) as heap.Tracking*).full = 1ULL
+        end
+    end
+end
+
+--- The identities of the objects freed since `forgetFreed`, as pairs of words, which
+--- the heap keeps until then: a capture reads them and forgets them once it is
+--- accepted. The answer is the address of their heap.Words.
+export function freed(h: heap.Heap*): uint64
+    if not on(h) then
+        error("heap: stores mark no snapshot cards")
+    end
+
+    return @unsafe native.address((native.pointer(tracked(h)) as heap.Tracking*).freed as voidptr)
+end
+
+--- Drops the first `count` words of the freed identities, those a capture took.
+export function forgetFreed(h: heap.Heap*, count: uint64): nil
+    @unsafe do
+        local words = native.pointer(freed(h)) as heap.Words*
+        if count > words.count then
+            error("heap: fewer freed identities than that")
+        end
+        local kept: uint64 = 0ULL
+        while count + kept < words.count do
+            heap.setWordAt(words, kept, heap.wordAt(words, count + kept))
+            kept = kept + 1ULL
+        end
+        words.count = kept
+    end
+end

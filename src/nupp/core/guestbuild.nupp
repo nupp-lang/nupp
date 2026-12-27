@@ -604,7 +604,7 @@ local CASES: {[string]: {
         modules = compilerextras()
     },
     -- The small compiler `nupp fixpoint --runtime core` is checked on before
-    -- the real one can build itself there (tests/core/guests/fixpoint.lua).
+    -- the real one can build itself there (tests/core/guests/fixpoint.nupp).
     fixpointcompiler = {
         fixture = "catalog-fixpoint-compiler",
         version = 8,
@@ -3297,14 +3297,7 @@ export function guest(
 ): any
     local target = runtimeTarget or coretarget.capture()
     assert(not aot or not (catalog or audited), "ahead-of-time code requires the bundled runtime")
-    -- Generated oracle programs (tests/core/guests/oracle.lua) live under build.
     local case = CASES[caseName]
-    if case == nil and caseName:match("^generated%d+$") then
-        case = {
-            fixture = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/build/core-guests/generated/" .. caseName,
-            version = 8
-        }
-    end
     if case ~= nil and case.rooted == true then
         case = {fixture = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. case.fixture, version = case.version}
     elseif case ~= nil and case.generated == true then

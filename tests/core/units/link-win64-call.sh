@@ -8,7 +8,7 @@ root=$(CDPATH= cd -- "$here/../../.." && pwd)
 mkdir -- "$1"
 out=$(CDPATH= cd -- "$1" && pwd)
 export NUPP_COMPILER_ROOT="$root"
-(cd "$here" && "$root/bin/nupp" run emit-win64-call.lua "$out")
+(cd "$here" && "$root/bin/nupp" run emit-win64-call.nupp "$out")
 cd "$out"
 x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror \
     "$here/win64callsmoke.c" "$here/../bridge-abi-win64.S" win64-call.S \

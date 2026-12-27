@@ -2,7 +2,7 @@
 -- every function owner of the core guest fixture, nested ones included, is
 -- built by the evaluator into the tagged guest graph, and the program verifies
 -- whole.
--- The core runs the fixture (tests/core/guests/run.lua, case peClosures).
+-- The core runs the fixture (tests/core/guests/run.nupp, case peClosures).
 local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")

@@ -237,10 +237,10 @@ function validator.problems()
             )
         end
     end
-    for name in slurp("tests/core/units/run.lua"):gmatch('\n    name = "([%w_]+)",') do
+    for name in slurp("tests/core/units/run.nupp"):gmatch('\n    name = "([%w_]+)",') do
         listed("unit", name)
     end
-    for name in slurp("tests/core/guests/run.lua"):gmatch('\n    {%s*"([%w_]+)"') do
+    for name in slurp("tests/core/guests/run.nupp"):gmatch('\n    {%s*"([%w_]+)"') do
         listed("guest", name)
     end
 

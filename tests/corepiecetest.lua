@@ -1,7 +1,4 @@
 local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("nupp.compiler.check")
-local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -10,6 +7,7 @@ local corelink = require("nupp.compiler.vm.corelink")
 local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordfactory = require("tests.helpers.recordfactory")
+local checkedProgram = require("tests.helpers.checkedprogram")
 local M = {}
 
 local ALPHA = [[
@@ -48,53 +46,6 @@ local function apply(f: function(integer): integer, value: integer): integer
 end
 export const result = beta.sixfold(apply(alpha.double, 1))
 ]]
-
--- A program of `sources` ({name, text}), each checked in one environment that
--- holds those before it, its last the entry.
-local function checkedProgram(sources, order, directory)
-    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    local declared = env.ensureProjectIndex(env).declaredModules
-    local modules = {}
-    for index, source in ipairs(sources) do
-        local file = source.name .. ".nupp"
-        local path = directory and directory .. "/" .. file or "=" .. file
-        local parsed = parser.parse(source.text, path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
-        local diagnostics, moduleType = checker.check(parsed, path, env, {
-            moduleName = source.name,
-            strict = false,
-            lints = {["unused-binding"] = "off"}
-        })
-        for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", diagnostic.message)
-        end
-        declared[source.name] = true
-        env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}
-        modules[
-            index
-        ] = {
-            name = source.name,
-            path = path,
-            chunkname = directory and "@" .. file,
-            parsed = parsed,
-            diagnostics = diagnostics
-        }
-    end
-
-    local described = modules
-    if order then
-        described = {}
-        for index, at in ipairs(order) do
-            described[index] = modules[at]
-        end
-    end
-
-    local entry = sources[#sources].name
-
-    -- Keep dependency indexes stable and the entry initializer last.
-
-    return program.describe(recordfactory.inputs(described, entry), entry)
-end
 
 local function sources(alpha)
     return {
@@ -911,15 +862,17 @@ function M.typedPiecesCallEachOtherByDeclaredEntries()
         test.eq(entryCalled(beta, "Counter:double"), "vi>i")
         test.eq(entryCalled(beta, "Counter:first"), "")
         test.eq(entryCalled(beta, "Counter:count"), "")
-        local typedCalls = 0
+        local calls = {}
         for _, fn in ipairs(beta.functions) do
             for _, call in ipairs(fn.calls) do
-                if call.target >= #beta.owners and fn.instructions[call.pc + 1][1] == "CALLT" then
-                    typedCalls = typedCalls + 1
+                if call.target >= #beta.owners then
+                    local name = fn.instructions[call.pc + 1][1]
+                    calls[name] = (calls[name] or 0) + 1
                 end
             end
         end
-        test.eq(typedCalls, 1, "beta's typed calls of alpha")
+        test.eq(calls.CALLT, 1, "beta's calls of alpha's typed entries")
+        test.eq(calls.CALLIMPORT, 2, "beta's calls of alpha's functions with no entry it knows")
         -- What a module publishes beside its initializer's kind is only the entries its
         -- declarations don't give.
         local published = corepiece.initializerResult(alpha)
@@ -952,7 +905,6 @@ end
 -- A generic each other module calls: `total` directly and through `again`, which
 -- exports it once more, and `Box.sum`, a method of a generic record.
 local GENERIC_SUMS = [[
-module pieces.sums
 export function total<T is number>(items: {T}, start: T): T
     local sum = start
     for _, item in ipairs(items) do
@@ -977,17 +929,17 @@ local function genericSources(sums)
         {name = "pieces.sums", text = sums or GENERIC_SUMS},
         {
             name = "pieces.again",
-            text = "module pieces.again\nlocal sums = require(\"pieces.sums\")\nexport const total = sums.total\n"
+            text = "local sums = require(\"pieces.sums\")\nexport const total = sums.total\n"
         },
         {
             name = "pieces.left",
-            text = "module pieces.left\nlocal sums = require(\"pieces.sums\")\n"
+            text = "local sums = require(\"pieces.sums\")\n"
             .. "export function run(): integer\n    local box = sums.Box(items = {4, 5})\n"
             .. "    return sums.total({1, 2}, 0) + box:sum(1)\nend\n"
         },
         {
             name = "pieces.main",
-            text = "module pieces.main\nlocal again = require(\"pieces.again\")\nlocal left = require(\"pieces.left\")\n"
+            text = "local again = require(\"pieces.again\")\nlocal left = require(\"pieces.left\")\n"
             .. "export const result = left.run() + again.total({3}, 1)\n"
             .. "export const half = again.total({0.5}, 1.5)\n"
         }

@@ -7,6 +7,7 @@
 -- opcode for and the answer it gives. Those marked pending wait
 -- for the lowering to write their opcode (`interp-conformance-run`).
 local conformance = require("tests.helpers.conformance")
+local test = require("assert")
 
 local INTERPRETER = {pending = "core-interpreter"}
 
@@ -43,25 +44,6 @@ local function run(): float64
     return scale.factor
 end
 return run()
-]]
-
--- A record kept past its function: collected, with a reference field.
-local KEPT = [[
-local record Node
-    value: int64
-    next: Node?
-end
-local kept: {Node} = {}
-local function push(value: int64): int64
-    local node = Node(value = value, next = nil)
-    if #kept > 0 then
-        node.next = kept[#kept]
-    end
-    kept[#kept + 1] = node
-    return #kept
-end
-push(1)
-return push(2)
 ]]
 
 -- A sum over an array whose loop proves every index inside it.
@@ -191,6 +173,64 @@ conformance.case("typed-bytecode#typed-opcodes", "LOADF and STOREF.FRAME each wo
     end
 end)
 
+-- One frame holds a string, a list, a closure, a coroutine, a boxed float, a record of
+-- its own that holds a string alone, and a region's table, and collects between each
+-- table's writes and its reads.
+const EVERY_KIND = [[
+local record Tag
+    name: string
+    size: float64
+end
+local function churn(): nil
+    collectgarbage("collect")
+    local filler: {{string}} = {}
+    for i = 1, 200 do
+        filler[i] = {"other" .. tostring(i)}
+    end
+end
+local function hold(n: int64): string
+    local text = "text" .. tostring(n)
+    local list: {string} = {"list" .. tostring(n)}
+    local closed = {"closed" .. tostring(n)}
+    local function closure(): string
+        return closed[1]
+    end
+    local waiting = coroutine.create(function(first: any): any
+        local kept = {"waited" .. tostring(first)}
+        coroutine.yield(nil)
+        return kept[1]
+    end)
+    coroutine.resume(waiting, n)
+    local boxed: any = (n as float64) + 0.5
+    local tag = Tag(name = "tag" .. tostring(n), size = 1.5)
+    local sum: int64 = 0
+    for i = 1, 3 do
+        local pair: {int64} = {}
+        for j = 1, 2 do
+            pair[j] = i * j
+        end
+        churn()
+        sum = sum + pair[1] + pair[2]
+    end
+    tag.size = tag.size + 1
+    local _, waited = coroutine.resume(waiting)
+    return table.concat({
+        text, list[1], closure(), tostring(waited), tostring(boxed), tag.name, tostring(tag.size), tostring(sum)
+    }, " ")
+end
+return hold(7)
+]]
+
+conformance.case(
+    "placement-and-collector#safepoints",
+    "NEW.FRAME and NEWTABLE.REGION a collection keeps what a frame holds of every kind",
+    function(): nil
+        const HELD = "text7 list7 closed7 waited7 7.5 tag7 2.5 18"
+        conformance.lowersTo("NEW.FRAME", EVERY_KIND, HELD)
+        conformance.lowersTo("NEWTABLE.REGION", EVERY_KIND, HELD)
+    end
+)
+
 conformance.case("placement-and-collector#storage-classes", "NEW.FRAME a borrowed record lives in its frame", function(): nil
     conformance.lowersTo("NEW.FRAME", BORROWED, 2)
 end)
@@ -213,55 +253,105 @@ conformance.case(
     end
 )
 
-conformance.case(
-    "placement-and-collector#storage-classes",
-    "NEW.GC a record kept past its function is collected",
-    function(): nil
-        conformance.lowersTo("NEW.GC", KEPT, 2)
-    end,
-    INTERPRETER
-)
+-- Makes a collected object of one reference and one raw word, gives it the argument
+-- and 41, and forgets the argument, so that the object alone holds it. Then yields.
+local HOLDING: {
+    {any}
+} = {
+    {"ENTER", 1, 0, 0, 0, 0},
+    {"NEW.GC", 2, 1, 1, 0},
+    {"KINT", 0, 41},
+    {"STOREF.I64.GC", 2, 0, 1},
+    {"STOREF.V.GC", 2, 1, 0},
+    {"Nil", 1},
+    {"KINT", 0, 0},
+    {"YIELD.V", 3, 1}
+}
+
+-- What `body` answers for a table nothing else holds, collecting while it waits.
+local COLLECTED = [[
+local waiting = coroutine.create(body)
+coroutine.resume(waiting, {"held"})
+collectgarbage("collect")
+local filler: {{string}} = {}
+for i = 1, 100 do
+    filler[i] = {"other"}
+end
+local _, answer = coroutine.resume(waiting)
+]]
+
+-- `HOLDING`, then `rest`.
+local function holding(rest: {{any}}): {{any}}
+    local code: {{any}} = {}
+    for _, part in ipairs({HOLDING, rest}) do
+        for _, instruction in ipairs(part) do
+            code[#code + 1] = instruction
+        end
+    end
+
+    return code
+end
+
+-- The lowering makes a record that outlives its function a table, which every reader
+-- knows, so these three write the opcodes themselves.
+conformance.case("placement-and-collector#storage-classes", "NEW.GC a collected object outlives a collection", function(): nil
+    local code = holding({{"LOADF.I64", 0, 2, 1}, {"BOX.I", 1, 0}, {"Ret", 1}})
+    test.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 41)
+end)
 
 conformance.case(
     "placement-and-collector#pointer-direction",
-    "STOREF.V.GC a reference field of a collected record",
+    "STOREF.V.GC a reference field of a collected object keeps what it holds",
     function(): nil
-        conformance.lowersTo("STOREF.V.GC", KEPT, 2)
-        conformance.lowersTo("LOADF.V", KEPT, 2)
-    end,
-    INTERPRETER
+        local code = holding({{"LOADF.V", 1, 2, 0}, {"Ret", 1}})
+        test.eq(conformance.runCode(code, COLLECTED .. "return (answer as {string})[1]\n"), "held")
+    end
 )
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "STOREF.I64.GC an integer field of a collected record",
-    function(): nil
-        conformance.lowersTo("STOREF.I64.GC", KEPT, 2)
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#typed-opcodes", "STOREF.I64.GC an integer field of a collected object", function(): nil
+    local code = holding({
+        {"KINT", 0, 7},
+        {"STOREF.I64.GC", 2, 0, 1},
+        {"KINT", 0, 0},
+        {"LOADF.I64", 0, 2, 1},
+        {"BOX.I", 1, 0},
+        {"Ret", 1}
+    })
+    test.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 7)
+end)
 
 conformance.case(
     "placement-and-collector#storage-classes",
-    "NEW.OWNED and DROP an affine value is freed at its cleanup",
+    "NEW.FRAME an affine value that stays in its function is cleaned up once",
     function(): nil
-        local source = [[
-local record Handle
+        conformance.lowersTo(
+            "NEW.FRAME",
+            [[
+local log = ""
+local record File
     id: int64
+    size: float64
 
-    function __close(self): nil
+    constructor(self, id: int64): affine(File, File.close)
+        self.id = id
+        self.size = 0.5
+    end
+
+    function close(takes self): nil
+        log = log .. "closed " .. tostring(self.id) .. ";"
     end
 end
-local function use(): int64
-    local handle = Handle(id = 7)
-    return handle.id
+local function use(n: int64): float64
+    local file = File(n)
+    log = log .. "using;"
+    return (file.id as float64) + file.size
 end
-return use()
-]]
-        conformance.lowersTo("NEW.OWNED", source, 7)
-        conformance.lowersTo("DROP", source, 7)
-    end,
-    INTERPRETER
+local answer = use(7)
+return log .. tostring(answer)
+]],
+            "using;closed 7;7.5"
+        )
+    end
 )
 
 conformance.case(

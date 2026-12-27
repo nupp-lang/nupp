@@ -86,8 +86,11 @@ export const RET: uint64 = 56ULL
 export const NEW_TABLE: uint64 = 58ULL
 export const GET_IDX: uint64 = 59ULL
 export const SET_IDX: uint64 = 60ULL
+export const TYPED_CALL: uint64 = 61ULL
+export const TYPED_CALLIMPORT: uint64 = 62ULL
 export const TYPED_CALLF: uint64 = 63ULL
 export const TYPED_CALLI: uint64 = 64ULL
+export const TYPED_CALLC: uint64 = 65ULL
 export const NOT: uint64 = 86ULL
 export const LEN: uint64 = 88ULL
 export const NEW_CLOSURE: uint64 = 100ULL
@@ -243,22 +246,22 @@ export function shape(op: uint64): uint64
         return 0x300EULL
     elseif op == SET_IDX then
         return 0x300EULL
-    elseif op == 61ULL then -- TYPED_CALL
-        return 0x50000007002ULL
-    elseif op == 62ULL then -- TYPED_CALLIMPORT
-        return 0x50000007002ULL
+    elseif op == TYPED_CALL then
+        return 0x7102ULL
+    elseif op == TYPED_CALLIMPORT then
+        return 0x7102ULL
     elseif op == TYPED_CALLF then
         return 0x7002ULL
     elseif op == TYPED_CALLI then
         return 0x7002ULL
-    elseif op == 65ULL then -- TYPED_CALLC
+    elseif op == TYPED_CALLC then
         return 0x60000007002ULL
     elseif op == 66ULL then -- TYPED_PANIC
         return 0x6002ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
-        return 0x40000027004ULL
+        return 0x27004ULL
     elseif op == 68ULL then -- TYPED_ANYCAST_F64
-        return 0x40002007004ULL
+        return 0x2007004ULL
     elseif op == 69ULL then -- TYPED_LOADF_I64
         return 0x27004ULL
     elseif op == 70ULL then -- TYPED_LOADF_F64
@@ -701,16 +704,16 @@ export function objects(op: uint64): uint64
         return 0x200000202ULL
     elseif op == SET_IDX then
         return 0x102ULL
-    elseif op == 61ULL then -- TYPED_CALL
-        return 0x11ULL
-    elseif op == 62ULL then -- TYPED_CALLIMPORT
-        return 0xDULL
+    elseif op == TYPED_CALL then
+        return 0x103ULL
+    elseif op == TYPED_CALLIMPORT then
+        return 0x103ULL
     elseif op == TYPED_CALLF then
         return 0x103ULL
     elseif op == TYPED_CALLI then
         return 0x103ULL
-    elseif op == 65ULL then -- TYPED_CALLC
-        return 0x11ULL
+    elseif op == TYPED_CALLC then
+        return 0x103ULL
     elseif op == 66ULL then -- TYPED_PANIC
         return 0x11ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
@@ -1055,4 +1058,10 @@ export function borrows(id: uint64): boolean
         or id == 257ULL
         or id == 258ULL
         or id == 277ULL
+end
+
+-- Whether opcode `op` stores a raw word into an object that may be collected, whose
+-- value slot is its first byte (nupp.core.stencils.variants).
+export function storesRaw(op: uint64): boolean
+    return op == 72ULL or op == 73ULL or op == 89ULL or op == 90ULL or op == 95ULL or op == 96ULL
 end

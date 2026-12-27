@@ -1,14 +1,13 @@
 --[[
 A function of the running program as the stitcher takes it (nupp.core.stitch):
 its 16-byte instructions, where the runtime has them. Typed instructions
-interleave with today's there, so one that is not typed is where stitched code
-leaves for the interpreter. Those that mean the same as a typed one are the
+interleave with today's there, and stitched code has the interpreter's handler run
+one that is not typed (`STEP`). Those that mean the same as a typed one are the
 exception (`TODAYS`), and so are forward jumps, `Jmp` as `JMP`; one that tests what
-a typed comparison left is stitched as the comparison that jumps. A jump back
-stays the interpreter's, since that is where it stops a cancelled program and
-runs finalizers. A typed call also leaves: the runtime makes it
-(nupp.runtime.core.stitching), since that is where the function it calls is
-stitched.
+a typed comparison left is stitched as the comparison that jumps. The runtime
+makes a jump back, since that is where it stops a cancelled program and runs
+finalizers, and a typed call, since that is where the function it calls is
+stitched (nupp.runtime.core.stitching).
 ]]
 
 const opcodes = require("nupp.core.bytecode.opcodes")
@@ -34,6 +33,26 @@ const PLACES: {[integer]: string} = {[1] = "a", [2] = "b", [3] = "c", [4] = "d",
 const LIBRARY_CALL: integer = bytecode.describe("LibCall").id as integer
 const LANDED: integer = corelibrary.id("LANDED") as integer
 
+-- The library calls the runtime makes for stitched code at once
+-- (`library` in nupp.runtime.core.stitchindex).
+const DIRECT: {[integer]: boolean} = {}
+for _, name in ipairs({
+    "BAND",
+    "BOR",
+    "BXOR",
+    "SHL",
+    "SHR",
+    "BNOT",
+    "EXACT_INTEGER_CHAIN",
+    "LANDED",
+    "STRING_BYTE",
+    "STRING_SUB",
+    "TYPE"
+}) do
+    DIRECT[corelibrary.id(name) as integer] = true
+end
+
+const CONSTANT: integer = bytecode.describe("K").id as integer
 const JMP: integer = bytecode.describe("Jmp").id as integer
 const JMP_IF: integer = bytecode.describe("JmpIf").id as integer
 const JMP_IF_NOT: integer = bytecode.describe("JmpIfNot").id as integer
@@ -133,10 +152,7 @@ local function comparison(
         index -= 1
         local before = instructions[index]
         -- A call's results land in slots its operands do not name.
-        if before.opcode == variants.LEAVE
-            or before.opcode.flow ~= "next"
-            or before.opcode.role:find("^call") ~= nil
-        then
+        if before.opcode.flow ~= "next" or before.opcode.role:find("^call") ~= nil then
             return nil
         end
         for _, given in ipairs(before.opcode.fields) do
@@ -198,6 +214,10 @@ export function read(
             opcode = byName[TODAYS[number] as string]
         elseif (number == JMP_IF or number == JMP_IF_NOT) and onward > index then
             opcode = byName[number == JMP_IF and "JT.V" or "JF.V"]
+        elseif number == CONSTANT then
+            opcode = variants.CONSTANT
+        elseif number == LIBRARY_CALL and DIRECT[signed(low)] then
+            opcode = variants.LIBRARY
         elseif opcode == byName.CALLT then
             opcode = nil
         elseif opcode == byName.ENTER and signed(low) ~= 0 then
@@ -219,7 +239,7 @@ export function read(
         end
         instructions[
             index
-        ] = {opcode = opcode or variants.LEAVE, operands = operands, target = target, address = address}
+        ] = {opcode = opcode or variants.STEP, operands = operands, target = target, address = address}
         if number == JMP or number == JMP_IF or number == JMP_IF_NOT then
             joins[onward] = true
             if onward <= index then

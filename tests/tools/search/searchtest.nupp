@@ -86,7 +86,7 @@ export const LIMIT = 4
 
 local OUTSIDE = [==[
 export interface Shut
-    close: function(takes self): nil
+    close: function(self): nil
     both: function(self): nil
 end
 export record Door is Shut
@@ -96,7 +96,7 @@ function Door.constructor(self, name: string)
     self.name = name
 end
 --- Shuts it.
-function Door.close(takes self): nil
+function Door.close(self): nil
     print(self.name)
 end
 function Door.open(name: string): Door
@@ -287,7 +287,7 @@ function M.methodsOutsideTheBlockBelongToTheirType(): nil
         test.eq(result.definitions[1].kind, kind, name)
     end
     local shown = assert(search.find("Door.close", {show = true})).definitions[1]
-    test.eq(shown.source, "--- Shuts it.\nfunction Door.close(takes self): nil\n    print(self.name)\nend")
+    test.eq(shown.source, "--- Shuts it.\nfunction Door.close(self): nil\n    print(self.name)\nend")
     local result = assert(search.find("Door.close", {}))
     test.deepeq(result.incomplete, {})
     test.deepeq(listed(result.definitions[1]), {
@@ -575,7 +575,7 @@ function M.textGroupsUsesByHowTheyReachIt(): nil
         table.concat(parts),
         table.concat(
             {
-                "shapes.nupp:10    function close(self)",
+                "shapes.nupp:9    function close(self)",
                 "",
                 "pool.nupp:4    file:close()",
                 "",

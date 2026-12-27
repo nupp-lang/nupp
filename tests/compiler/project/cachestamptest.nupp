@@ -154,7 +154,7 @@ function M.aTableIsWrittenOnlyWhenSomethingChanged(): nil
     local last = store.openTable(path, "stamp")
     assert(last.get("a") == nil and last.get("b").x == 4 and last.head.version == 2)
     assert(store.openTable(path, "other").head == nil, "another compiler's state is not this one's")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Two compilers used on one project -- `bin/nupp` and the binary it builds -- stamp

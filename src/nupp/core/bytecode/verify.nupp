@@ -43,8 +43,8 @@ It checks:
   safepoint before it is written again;
 - that a function whose may-suspend flag is clear holds no opcode that
   suspends and calls no function whose flag is set;
-- call signatures, against the callee's or the import's signature, or the C
-  signature a `callc` names;
+- that a call names a function of the image or an import, and a `callc` takes and
+  gives what the C signature it names does;
 - placement provenance on every store: a store names its destination's
   storage class, its object operand is a slot of that class, and a store into
   a collected object holds no `ref.frame`, `ref.region`, `ref.held`, `ref.owned`,
@@ -77,13 +77,14 @@ boundary:
   arguments, in value slots `a + 1` up, and `c` the number of results,
   landing from `a + 1`; a call wanting none still writes slot `a + 1`, so
   every slot from `a` to `a + max(b, c, 1)` is in the value window;
-- a `call` or `callimport`'s `k` operand names a `function` entry, whose id
-  is a function of the image for a `call`, below the image's function count,
-  and an import for a `callimport`, above it; a `callc`'s names a `csig`
-  entry indexing the image's C signatures. What it calls takes `b` value
-  parameters and gives `c` value results: every parameter and result of its
-  signature is of class `v`. A `callf` calls a function value, whose type the
-  checker has held it to;
+- a `call` or `callimport`'s `fn` operand names the function it calls: one of the
+  image, or for a `callimport` one the image imports, whose ids follow the
+  image's own. It enters the callee as today's calls do, which checks each
+  argument, so the callee's typed signature says nothing of the window;
+- a `callc`'s `k` operand names a `csig` entry indexing the image's C
+  signatures. The C function takes `b` value parameters and gives `c` value
+  results: every parameter and result of its signature is of class `v`. A `callf`
+  calls a function value, whose type the checker has held it to;
 - liveness counts a call as reading `a` and its arguments and defining the
   slots its results land in.
 
@@ -388,41 +389,15 @@ local function same(a: {string}, b: {string}): boolean
     return true
 end
 
--- The signature the call `item` calls through, by its constant `entry`.
-local function callee(fn: Function, item: Decoded, entry: pool.Entry, image: Image?): Signature
+-- The C signature the call `item` calls through, by its constant `entry`.
+local function foreignSignature(fn: Function, item: Decoded, entry: pool.Entry, image: Image?): Signature
     if image == nil then
         refuse(fn, item.at, item.opcode.name .. " calls outside an image")
     end
-    local known = image as Image
-    local id = entry.value
-    if item.opcode.role == "callc" then
-        local csigs = known.csigs or {}
-        local found = csigs[id + 1]
-        if found == nil then
-            refuse(fn, item.at, ("calls C signature %d of %d"):format(id, #csigs))
-        end
-
-        return found as Signature
-    end
-    local functions = known.functions
-    if item.opcode.role == "call" and id >= #functions then
-        refuse(fn, item.at, ("calls function %d of %d"):format(id, #functions))
-    end
-    if item.opcode.role == "callimport" and id < #functions then
-        refuse(fn, item.at, ("imports function %d, one of the image's %d"):format(id, #functions))
-    end
-    if id < #functions then
-        local target = functions[id + 1]
-        if target.signature == nil then
-            refuse(fn, item.at, ("calls function %d, which has no signature"):format(id))
-        end
-
-        return target.signature as Signature
-    end
-    local imports = known.imports or {}
-    local found = imports[id - #functions + 1]
+    local csigs = (image as Image).csigs or {}
+    local found = csigs[entry.value + 1]
     if found == nil then
-        refuse(fn, item.at, ("calls function %d of %d and %d imports"):format(id, #functions, #imports))
+        refuse(fn, item.at, ("calls C signature %d of %d"):format(entry.value, #csigs))
     end
 
     return found as Signature
@@ -436,6 +411,31 @@ const DESTINATION_MASK = 7
 const HELD_DESTINATION = 4
 const HELD_SHIFT = 16
 const BYTE = 0xff
+
+-- Checks the call `item` (`CALL` or `CALLIMPORT`) of function `id`: one of the
+-- image, or one it imports for a `CALLIMPORT`, that suspends only where the caller
+-- may.
+local function knownCall(fn: Function, item: Decoded, image: Image?, id: integer): nil
+    if image == nil then
+        refuse(fn, item.at, item.opcode.name .. " calls outside an image")
+    end
+    local functions = (image as Image).functions
+    local imports = (image as Image).imports or {}
+    local signature: Signature?
+    if id < #functions then
+        signature = functions[id + 1].signature
+    elseif item.opcode.role == "call" then
+        refuse(fn, item.at, ("calls function %d of %d"):format(id, #functions))
+    else
+        signature = imports[id - #functions + 1]
+        if signature == nil then
+            refuse(fn, item.at, ("calls function %d of %d and %d imports"):format(id, #functions, #imports))
+        end
+    end
+    if signature ~= nil and signature.suspends and not fn.layout.suspends then
+        refuse(fn, item.at, item.opcode.name .. " calls a function that may suspend in a function that may not")
+    end
+end
 
 -- Checks the typed call `item` (`CALLT`) of function `id`: a function of the
 -- image whose parameters and results, each class's consecutive from the slot
@@ -506,9 +506,9 @@ local function callWindow(fn: Function, item: Decoded, windows: Windows): nil
     end
 end
 
--- Checks the call `item` against what it calls.
-local function call(fn: Function, item: Decoded, entry: pool.Entry, image: Image?): nil
-    local signature = callee(fn, item, entry, image)
+-- Checks the C call `item` against the signature it names.
+local function foreignCall(fn: Function, item: Decoded, entry: pool.Entry, image: Image?): nil
+    local signature = foreignSignature(fn, item, entry, image)
     local _, nargs, wanted = callShape(item)
     local args = boxed(nargs)
     local results = boxed(wanted)
@@ -529,9 +529,6 @@ local function call(fn: Function, item: Decoded, entry: pool.Entry, image: Image
                 "takes (%s) from a function giving (%s)"
             ):format(table.concat(results, ", "), table.concat(signature.results, ", "))
         )
-    end
-    if signature.suspends and not fn.layout.suspends then
-        refuse(fn, item.at, item.opcode.name .. " calls a function that may suspend in a function that may not")
     end
 end
 
@@ -1070,9 +1067,11 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
                     ):format(index, value, entry.kind, opcode.name, opcode.pool == "" and "none" or opcode.pool)
                 )
             end
-            if CALLS[opcode.role] then
-                call(fn, item, entry, image)
+            if opcode.role == "callc" then
+                foreignCall(fn, item, entry, image)
             end
+        elseif class == "fn" and CALLS[opcode.role] then
+            knownCall(fn, item, image, value)
         elseif class == "fn" then
             typedCall(fn, item, windows, image, value)
             heldResult(fn, item, windows)

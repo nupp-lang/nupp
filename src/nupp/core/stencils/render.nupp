@@ -451,7 +451,8 @@ local function transfer(callee: string): string
 end
 
 -- Leaves a stencil: the window, context and frame the handler dispatched
--- with, then its continuation.
+-- with, then its continuation. Where that is another frame, the runtime says
+-- whether it has code to go on in.
 local function appendContinuation(out: {string}, stencil: any, term: any, written: {[string]: boolean}): nil
     local args = term.args
     if args[6] ~= 6 then
@@ -463,13 +464,16 @@ local function appendContinuation(out: {string}, stencil: any, term: any, writte
     if args[5] ~= 5 then
         out[#out + 1] = "  ctx = " .. value(args[5]) .. ";"
     end
-    if term.to == "EXIT" then
-        out[#out + 1] = "  i0 = (uint64_t)" .. value(args[1]) .. ";"
-        out[#out + 1] = "  i1 = (uint64_t)" .. value(args[3]) .. ";"
-        out[#out + 1] = "  i2 = (uint64_t)" .. value(args[4]) .. ";"
-        written = {i0 = true, i1 = true, i2 = true}
+    local leaves = term.to == "EXIT"
+    if leaves then
+        out[
+            #out + 1
+        ] = (
+            "  i0 = (uint64_t)nuppstitchonward(ctx, frame, %s, (void *)NUPP_WORD64(NUPP_HOLE_PC));"
+        ):format(value(args[1]))
+        written = {i0 = true}
     end
-    if stencil.clobbers or term.to == "EXIT" then
+    if stencil.clobbers or leaves then
         for _, register in ipairs(CACHE) do
             if not written[register] then
                 local class = register:sub(1, 1) == "f" and "FLOAT" or "WORD"
@@ -477,7 +481,7 @@ local function appendContinuation(out: {string}, stencil: any, term: any, writte
             end
         end
     end
-    out[#out + 1] = "  " .. transfer("NUPP_HOLE_" .. term.to)
+    out[#out + 1] = "  " .. transfer(leaves and "nuppstitchedgo" or "NUPP_HOLE_" .. term.to as string)
 end
 
 -- The tail call of failure path `cold` along `edge`, whose arguments cross in

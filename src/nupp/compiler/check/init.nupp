@@ -437,11 +437,15 @@ local function reportUnwritten(c: state.Checker, body: any, what: string): nil
             and not parameter.vararg
             and not (index == 1 and name.text == "self" and what ~= "an exported function")
         then
-            c.diag("NUPP2106", name, what .. " must write every public parameter type")
+            c.diag("NUPP2106", name, what .. " must write every public parameter type", nil, {
+                help = ("write `%s: T`, where T is the type callers pass"):format(name.text)
+            })
         end
     end
     if not S.field(view, body, "rets") and not S.field(view, body, "returnPack") then
-        c.diag("NUPP2106", body, what .. " must write its public result type")
+        c.diag("NUPP2106", body, what .. " must write its public result type", nil, {
+            help = "write `: T` after the parameters, or `: nil` when it returns nothing"
+        })
     end
 end
 

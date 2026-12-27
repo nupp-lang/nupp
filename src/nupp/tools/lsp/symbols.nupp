@@ -15,6 +15,7 @@ local text = require("nupp.tools.lsp.text")
 local Block = syntaxtree.Block
 local Chunk = syntaxtree.Chunk
 local ConstructorDecl = syntaxtree.ConstructorDecl
+local ExportStmt = syntaxtree.ExportStmt
 local FieldDecl = syntaxtree.FieldDecl
 local FuncStmt = syntaxtree.FuncStmt
 local Funcname = syntaxtree.Funcname
@@ -171,8 +172,16 @@ export function documentSymbols(result: tree.Parse, source: string): {Symbol}
     for _, block in ipairs(Chunk.blocks(syntax, postorder.root(syntax))) do
         for _, raw in ipairs(Block.stats(syntax, block)) do
             local stat: integer? = raw
-            while stat and syntax.kinds[stat] == PragmaStmt.KIND do
-                stat = PragmaStmt.stat(syntax, stat)
+            while stat do
+                -- `export` and an annotation each hold the declaration they are written
+                -- on.
+                if syntax.kinds[stat] == PragmaStmt.KIND then
+                    stat = PragmaStmt.stat(syntax, stat)
+                elseif syntax.kinds[stat] == ExportStmt.KIND then
+                    stat = ExportStmt.stat(syntax, stat)
+                else
+                    break
+                end
             end
             local kind = stat and syntax.kinds[stat]
             if not stat then

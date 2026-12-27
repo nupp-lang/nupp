@@ -157,8 +157,15 @@ end
 
 export function insertionBarrier(h: heap.Heap*, parent: heap.Header*, child: uint64): nil
     @unsafe do
-        if h.marking as uint64 == 0 then
+        local on = h.marking as uint64
+        if on == 0 then
             return
+        end
+        if on & heap.MARKING_CARDS ~= 0ULL then
+            heap.markCard(parent)
+            if on & heap.MARKING_CYCLE == 0ULL then
+                return
+            end
         end
         if parent.color as uint64 == heap.COLOR_BLACK then
             barrierShade(h, child)

@@ -13,9 +13,10 @@ local route: any = loader("nupp.compiler.pe.route")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local writer: any = loader("nupp.compiler.vm.coreartifact")
+local variablerows: any = loader("nupp.compiler.vm.variablerows")
 local genericversions: any = loader("nupp.compiler.vm.genericversions")
-local recordfactory: any = loader("helpers.recordfactory")
-local fixture: any = loader("helpers.projectfixture")
+local recordfactory: any = loader("tests.helpers.recordfactory")
+local fixture: any = loader("tests.helpers.projectfixture")
 local {
     same,
     run,
@@ -110,9 +111,7 @@ end
 ]]
 
 function M.eachKindHasOneVersionWithTypedArithmetic(): nil
-    local code = derived({"app"}, {
-        app = "module app\n" .. TOTAL .. "print(total({1, 2}, 0), total({3}, 1), total({1.5}, 0.5))\n"
-    })
+    local code = derived({"app"}, {app = TOTAL .. "print(total({1, 2}, 0), total({3}, 1), total({1.5}, 0.5))\n"})
     local found, count = versionsOf(code)
     test.eq(count, 2, "one for integers and one for floats")
     local ints, floats = found["app:total[T=int64]"], found["app:total[T=float64]"]
@@ -124,14 +123,35 @@ function M.eachKindHasOneVersionWithTypedArithmetic(): nil
     test.eq(callsOf(code, floats), 1)
 end
 
+-- A debug build's report finds a version's variables where that version holds them.
+function M.aVersionHasDebugRowsOfItsOwn(): nil
+    local code = variablerows.during(true, function(): any
+        return derived({"app"}, {app = TOTAL .. "print(total({1, 2}, 0), total({1.5}, 0.5))\n"})
+    end)
+    local found = versionsOf(code)
+    for key, kind in pairs({["app:total[T=int64]"] = "integer", ["app:total[T=float64]"] = "float"}) do
+        local debug = found[key].debug
+        test.eq(debug.name, "total", "it is named as its source names it")
+        test(#debug.positions > 0, "its instructions have places")
+        local kinds: {[string]: boolean} = {}
+        for _, variable in ipairs(debug.variables) do
+            for _, range in ipairs(variable.declared.name == "sum" and variable.ranges or {}) do
+                kinds[range.where.kind] = true
+            end
+        end
+        test(kinds[kind], "`sum` is in " .. kind .. " registers")
+        test(not kinds[kind == "float" and "integer" or "float"], "and in no other kind")
+    end
+end
+
 function M.modulesShareAVersion(): nil
     local code = derived({"sums", "left", "app"}, {
-        sums = "module sums\nexport function total<T is number>(items: {T}, start: T): T\n"
+        sums = "export function total<T is number>(items: {T}, start: T): T\n"
         .. "    local sum = start\n    for _, item in ipairs(items) do\n        sum = sum + item\n    end\n"
         .. "    return sum\nend\n",
-        left = "module left\nconst sums = require(\"sums\")\nexport function run(): integer\n"
+        left = "const sums = require(\"sums\")\nexport function run(): integer\n"
         .. "    return sums.total({1, 2}, 0)\nend\n",
-        app = "module app\nconst {total} = require(\"sums\")\nconst left = require(\"left\")\n"
+        app = "const {total} = require(\"sums\")\nconst left = require(\"left\")\n"
         .. "print(left.run(), total({3, 4}, 0))\n",
     })
     local found, count = versionsOf(code)
@@ -141,9 +161,9 @@ end
 
 function M.aGenericExportedAgainKeepsItsVersion(): nil
     local code = derived({"sums", "facade", "app"}, {
-        sums = "module sums\nexport function double<T is number>(value: T): number\n    return value + value\nend\n",
-        facade = "module facade\nconst sums = require(\"sums\")\nexport const twice = sums.double\n",
-        app = "module app\nconst facade = require(\"facade\")\nconst sums = require(\"sums\")\n"
+        sums = "export function double<T is number>(value: T): number\n    return value + value\nend\n",
+        facade = "const sums = require(\"sums\")\nexport const twice = sums.double\n",
+        app = "const facade = require(\"facade\")\nconst sums = require(\"sums\")\n"
         .. "for index = 1, 2 do\n    print(facade.twice(index), sums.double(index))\nend\n",
     })
     local found, count = versionsOf(code)
@@ -154,7 +174,7 @@ end
 function M.callsThatGainNothingRunTheOrdinaryBody(): nil
     local _, moving = versionsOf(
         derived({"app"}, {
-            app = "module app\nlocal function pick<T>(a: T, b: T, first: boolean): T\n"
+            app = "local function pick<T>(a: T, b: T, first: boolean): T\n"
             .. "    if first then\n        return a\n    end\n    return b\nend\n"
             .. "for index = 1, 3 do\n    print(pick(index, 2, true))\nend\n"
         })
@@ -162,37 +182,34 @@ function M.callsThatGainNothingRunTheOrdinaryBody(): nil
     test.eq(moving, 0, "a body that only moves its values")
     local _, cold = versionsOf(
         derived({"app"}, {
-            app = "module app\n"
-            .. TOTAL
-            .. "local function fail(): nil\n    error(tostring(total({1}, 0)))\nend\nprint(fail)\n"
+            app = TOTAL .. "local function fail(): nil\n    error(tostring(total({1}, 0)))\nend\nprint(fail)\n"
         })
     )
     test.eq(cold, 0, "a call that can only fail")
     local _, once = versionsOf(
         derived({"app"}, {
-            app = "module app\nlocal function double<T is number>(value: T): number\n    return value + value\nend\n"
+            app = "local function double<T is number>(value: T): number\n    return value + value\nend\n"
             .. "print(double(2))\n"
         })
     )
     test.eq(once, 0, "a call that runs once, of a body with no loop")
     local _, boxed = versionsOf(
         derived({"app"}, {
-            app = "module app\n" .. TOTAL .. "local mixed: {number} = {1, 2.5}\nprint(total(mixed, 0))\n"
+            app = TOTAL .. "local mixed: {number} = {1, 2.5}\nprint(total(mixed, 0))\n"
         })
     )
     test.eq(boxed, 0, "a type argument that is either kind of number")
 end
 
 function M.aReplaceableProgramHasNoVersions(): nil
-    local source = "module app\n" .. TOTAL .. "print(total({1, 2}, 0))\n"
+    local source = TOTAL .. "print(total({1, 2}, 0))\n"
     local _, count = versionsOf(derived({"app"}, {app = source}, true))
     test.eq(count, 0)
 end
 
 function M.aVersionCallsVersions(): nil
     local code = derived({"app"}, {
-        app = "module app\n"
-        .. TOTAL
+        app = TOTAL
         .. "local function twice<T is number>(items: {T}, start: T): T\n"
         .. "    return total(items, total(items, start))\nend\n"
         .. "for index = 1, 2 do\n    print(twice({index}, 0))\nend\n"
@@ -204,7 +221,6 @@ end
 
 function M.aGenericHasALimitedNumberOfVersions(): nil
     local lines = {
-        "module app",
         "local function mix<A is number, B is number, C is number, D is number>(a: A, b: B, c: C, d: D): number",
         "    local left, right = a + a, b + b",
         "    local third, last = c + c, d + d",
@@ -224,13 +240,41 @@ function M.aGenericHasALimitedNumberOfVersions(): nil
     test.eq(count, genericversions.PER_GENERIC, "calls past the limit run the ordinary body")
 end
 
+-- Ten versions of a thousand additions each hold more operations than a module may.
+function M.aModulesVersionsHaveALimitedSizeTogether(): nil
+    local lines: {string} = {}
+    local calls: {string} = {}
+    for index = 1, 5 do
+        local name = "sum" .. tostring(index)
+        lines[#lines + 1] = "local function " .. name .. "<T is number>(value: T, by: T): T"
+        lines[#lines + 1] = "    local held = value"
+        for _ = 1, 1000 do
+            lines[#lines + 1] = "    held = held + by"
+        end
+        lines[#lines + 1] = "    return held\nend"
+        calls[#calls + 1] = ("    print(%s(step, 1), %s(0.5, 0.25))"):format(name, name)
+    end
+    lines[#lines + 1] = "for step = 1, 2 do"
+    lines[#lines + 1] = table.concat(calls, "\n")
+    lines[#lines + 1] = "end"
+    local code = derived({"app"}, {app = table.concat(lines, "\n") .. "\n"})
+    local found, count = versionsOf(code)
+    test(count > 0, "versions are made up to the limit")
+    test(count < 10, "and calls past it run the ordinary body")
+    local typed = 0
+    for _, version in pairs(found) do
+        typed = typed + callsOf(code, version)
+    end
+    test.eq(typed, count, "each version that was made is called, and no other")
+end
+
 function M.methodsOfGenericRecordsHaveVersions(): nil
     local code = derived({"boxes", "app"}, {
-        boxes = "module boxes\nexport record Sum<T is number>\n    value: T\n"
+        boxes = "export record Sum<T is number>\n    value: T\n"
         .. "    function add(self, by: T, times: integer): T\n        local held = self.value\n"
         .. "        for _ = 1, times do\n            held = held + by\n        end\n"
         .. "        self.value = held\n        return held\n    end\nend\n",
-        app = "module app\nconst {Sum} = require(\"boxes\")\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
+        app = "const {Sum} = require(\"boxes\")\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
     })
     local found, count = versionsOf(code)
     test.eq(count, 1)
@@ -335,7 +379,6 @@ end
 -- A module's generic, and a program that puts another function in its place through
 -- `any`. The calls the compiler gave a version of it run what is there now.
 const CLIMB = [[
-module sums
 export function climb<T is number>(value: T, by: T, times: integer): T
     local held = value
     for _ = 1, times do
@@ -345,7 +388,6 @@ export function climb<T is number>(value: T, by: T, times: integer): T
 end
 ]]
 const REPLACED = [[
-module app
 const sums = require("sums")
 const open: any = sums
 local seen: {string} = {}
@@ -632,6 +674,58 @@ return tostring(climb(9223372036854775800, 5, 4))
 ]],
         "-9223372036854775796"
     )
+end
+
+-- `//` and negation, whose typed forms trap on the one quotient and the one negative
+-- that don't fit, each on the arguments and on what the version made of them.
+const LEAST = [[
+local function negated<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached + by
+    end
+    return -reached
+end
+local function divided<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for _ = 1, times do
+        reached = reached * by
+    end
+    return reached // by
+end
+local least = -9223372036854775807 - 1
+]]
+
+function M.theLeastIntegerNegatedInAVersionWraps(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local least = "-9223372036854775808"
+    same(LEAST .. "return tostring(negated(least, 0, 0))", least)
+    same(LEAST .. "return tostring(negated(least + 3, -1, 3))", least)
+    same(LEAST .. "return tostring(negated(5, 1, 2))", "-7")
+end
+
+function M.theLeastIntegerDividedByMinusOneInAVersionWraps(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local least = "-9223372036854775808"
+    same(LEAST .. "return tostring(divided(least, -1, 0))", least)
+    same(LEAST .. "return tostring(divided(least, -1, 2))", least)
+    same(LEAST .. "return tostring(divided(7, 2, 1))", "7")
+end
+
+function M.whatMustWrapAndCannotIsUntypedInAVersion(): nil
+    local code = derived({"main"}, {
+        main = LEAST .. "return tostring(negated(least, 1, 2)) .. tostring(divided(least, 1, 2))\n"
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 2)
+    for name, version in pairs(found) do
+        test(holds(version, "WADD.I64") or holds(version, "WMUL.I64"), name .. " has typed arithmetic")
+        test(not holds(version, "NEG.I64") and not holds(version, "IDIV.I64"), name .. " can't trap")
+    end
 end
 
 function M.anErrorInAVersionNamesItsLine(): nil

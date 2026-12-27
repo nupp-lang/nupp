@@ -1,0 +1,20 @@
+-- A type and its restore policy, for snapshotrecordtest, which loads this module only
+-- through a policy's name.
+local snapshot = require("nupp.snapshot")
+
+export record Late
+    name: string
+end
+
+export record LateState
+    name: string
+end
+
+export const policy = snapshot.policy<Late, LateState>({
+    capture = function(value: Late): LateState
+        return LateState(name = value.name)
+    end,
+    prepare = function(state: LateState, _: snapshot.RestoreContext): Late
+        return Late(name = state.name)
+    end,
+})

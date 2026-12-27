@@ -233,7 +233,10 @@ configuration the runner reads. `cichangeclassifiertest` and
 
 The runner reads `.lua` suites only for those the triage record marks
 `retire-with`. Each such suite leaves with the phase that deletes its
-code, so the last `.lua` test goes with the last deletion.
+code, so the last `.lua` test goes with the last deletion. The other Lua
+files under `tests/` are the `tests/compiler/pe/` harness, which goes with
+its suites; `nupp.lua` manifests, which `editions-and-migration` replaces;
+and five files a test loads because plain Lua is its subject.
 
 <!-- task-graph -->
 ```mermaid
@@ -318,5 +321,5 @@ graph TD
     - `tests/run.lua`, `tests/groups.lua`, `tests/cache.lua`, `tests/deal.lua` and `tests/helpers/*.lua` are replaced by Nupp modules, and every `nupp test` option, `--json` and `--schema` behave as before on the runner's own tests.
     - `scripts/worktree` seeds the new timing record, and `cichangeclassifiertest` and `testcachetest` pass against `.github/ci-coverage.json`.
   - [ ] `suite-reset-lua-remaining` Limit Lua suites to the scheduled deletions
-    - Every `.lua` file under `tests/` belongs to a suite marked `retire-with`, and the runner refuses a `.lua` suite the triage record does not mark so.
+    - Every `.lua` file under `tests/` belongs to a suite marked `retire-with`, is a `nupp.lua` manifest or is Lua input that `suitetriagetest` names, and the runner refuses a `.lua` suite the triage record does not mark so.
     - The phase PR records the time of a fresh `./bin/nupp test --jobs=6` run beside the eventual target of 600 s.

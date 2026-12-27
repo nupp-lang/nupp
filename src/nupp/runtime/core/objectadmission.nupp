@@ -635,7 +635,14 @@ end
 -- Whether the instruction at `at`, whose opcode is `op`, calls a closure in frame
 -- storage.
 local function callsFramed(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
-    return (op == opcodes.CALL_K or op == opcodes.CALL_V or op == opcodes.P_CALL or op == opcodes.TYPED_CALLT)
+    return (
+        op == opcodes.CALL_K
+        or op == opcodes.CALL_V
+        or op == opcodes.P_CALL
+        or op == opcodes.TYPED_CALLT
+        or op == opcodes.TYPED_CALL
+        or op == opcodes.TYPED_CALLF
+    )
         and classIn(w, byteAt(d, at, BYTE_A)) == CLASS_CLOSURE
 end
 
