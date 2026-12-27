@@ -135,14 +135,12 @@ end
 --- @param c the run's state
 --- @param node the expression
 export function peek(c: state.Checker, node: Node): T.Type
-    local count = #c.diags
-    local found, moves = first(c, node)
-    undo(c, moves)
-    for index = #c.diags, count + 1, -1 do
-        c.diags[index] = nil
-    end
+    return c.unreported(function(): any
+        local found, moves = first(c, node)
+        undo(c, moves)
 
-    return found
+        return found
+    end)
 end
 
 --- Runs `body` with each of `nodes` keeping the type its last check gave it, for
