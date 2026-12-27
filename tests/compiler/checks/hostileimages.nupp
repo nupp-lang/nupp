@@ -99,12 +99,6 @@ local function donor(f: any, n: int64, s: any, scaled: Scaled): any
         total = total + 1
         return s
     end
-    -- A function that holds no number, not even a list's index, keeps today's
-    -- instructions. Its constant is the one `requiring` changes, since a string in a
-    -- typed function is a KSTR.
-    local untyped = function(): any
-        return s == "kept"
-    end
     nothing(n)
     local ok, problem = pcall(f, n)
     local all = {many(f(n))}
@@ -115,7 +109,7 @@ local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local foreign = labs(n)
     local size = scaled:scale(n) + 1
     local text = string.format("%d", total)
-    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, untyped, plain, size, gathered, foreign, spare)
+    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, plain, size, gathered, foreign, spare)
 end
 
 return donor as any
@@ -724,7 +718,7 @@ local function returning(place: Place, name: string, results: integer): string
     })
 end
 
--- The donor with the constant load at `place` made a `Require` of its own module:
+-- The donor with the string load at `place` made a `Require` of its own module:
 -- a loaded chunk's compiler writes none, since a chunk is one module. The
 -- operand is relocated, so its relocation joins the others, in the code's order.
 local function requiring(place: Place): string
@@ -801,6 +795,10 @@ local donations: {[string]: function(Place): Donated} = {
         local held = capturesOf(place.id)
 
         return {
+            -- The compiler writes a typed function's own form, of the same operands.
+            from = altered(donor, {
+                operand(place, 0, bytecode.opcodeIds()["GetUpval"] as integer)
+            }),
             within = {{operand(place, SIGNED, held - 1, 4)}},
             past = {{operand(place, SIGNED, held, 4)}, {operand(place, SIGNED, -1, 4)}}
         }
@@ -874,8 +872,11 @@ local donations: {[string]: function(Place): Donated} = {
 
 -- Where the donor holds what is made into each opcode the compiler writes none of.
 local converted: {[string]: function(): Place?} = {
+    GetUpval = function(): Place?
+        return (places[bytecode.typedIds()["GETUPVAL.V"] as integer] ?? {} as {Place})[1]
+    end,
     Require = function(): Place?
-        return (places[bytecode.opcodeIds()["K"] as integer] ?? {} as {Place})[1]
+        return (places[bytecode.typedIds()["KSTR"] as integer] ?? {} as {Place})[1]
     end,
     CALL = gatheredCall,
     CALLIMPORT = gatheredCall,
