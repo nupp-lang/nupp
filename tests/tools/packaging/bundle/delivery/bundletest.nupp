@@ -1745,6 +1745,8 @@ export function plan(text: string): (Plan?, string?)
 end
 
 print("ready")
+-- A bundled program can't yet end by returning what its entry exports.
+os.exit(0)
 ]],
         [
             "src/app/other.nupp"
