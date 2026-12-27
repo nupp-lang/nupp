@@ -870,7 +870,7 @@ export function install(c: state.Checker): state.ExprHandlers
             elseif node.fixedWidthPhysicalStore and after and fixedWidth.isPhysical(after) then
                 -- The store converted the value to the slot's width, so what reads
                 -- back is the slot's loaded type: an int64 box, a wrapped byte.
-                node.postWriteType = fixedWidth.loaded(after)
+                node.postWriteType = c.fixedWidth.loaded(after)
             elseif after ~= ft then
                 node.postWriteType = after
             end
@@ -1145,7 +1145,7 @@ export function install(c: state.Checker): state.ExprHandlers
         elseif base.tag == "ptr" or aggregateValue(base) then
             c.own.checkSourceLoanAccess(target, node, writing)
         end
-        if not writing and fixedWidth.isValue(out) then
+        if not writing and fixedWidth.isTracked(out) then
             if not (base.tag == "nominal" and base.declKind == "record") or target.fixedWidthTrusted == true then
                 c.fixedWidth.mark(node, out)
             else
@@ -1319,8 +1319,8 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             node.containerTag = view.adapter
             node.fixedWidthPhysicalStore = writing
-            local result = not writing and fixedWidth.loaded(view.element) or view.element
-            if not writing and fixedWidth.isValue(result) then
+            local result = not writing and c.fixedWidth.loaded(view.element) or view.element
+            if not writing and fixedWidth.isTracked(result) then
                 c.fixedWidth.markLoaded(node, view.element)
                 c.fixedWidth.trust(node, result)
             end
@@ -1385,7 +1385,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 if mt == T.any or mt == T.table_ then
                     outs[#outs + 1] = T.any
                 elseif mt.tag == "array" or mt.tag == "carray" then
-                    outs[#outs + 1] = mt.tag == "carray" and not writing and fixedWidth.loaded(mt.elem) or mt.elem
+                    outs[#outs + 1] = mt.tag == "carray" and not writing and c.fixedWidth.loaded(mt.elem) or mt.elem
                 elseif mt.tag == "map" then
                     if writing and mt.writeValue then
                         outs[#outs + 1] = mt.writeValue
@@ -1430,7 +1430,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 local keyType, valueType, optional = nil, nil, false
                 if mt.tag == "array" or mt.tag == "carray" then
                     keyType = T.integer
-                    valueType = mt.tag == "carray" and not writing and fixedWidth.loaded(mt.elem) or mt.elem
+                    valueType = mt.tag == "carray" and not writing and c.fixedWidth.loaded(mt.elem) or mt.elem
                 elseif mt.tag == "tuple" then
                     keyType, valueType = T.integer, T.union(mt.elems)
                 elseif mt.tag == "map" then
@@ -1483,11 +1483,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 if aggregateValue(elem) then
                     node.postWriteType = false
                 elseif fixedWidth.isPhysical(elem) then
-                    node.postWriteType = fixedWidth.loaded(elem)
+                    node.postWriteType = c.fixedWidth.loaded(elem)
                 end
                 return elem
             end
-            local loaded = fixedWidth.loaded(elem)
+            local loaded = c.fixedWidth.loaded(elem)
             c.fixedWidth.markLoaded(node, elem)
             return referenceRead(node, target, loaded)
         end
@@ -1510,11 +1510,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 if aggregateValue(ot.elem) then
                     node.postWriteType = false
                 elseif fixedWidth.isPhysical(ot.elem) then
-                    node.postWriteType = fixedWidth.loaded(ot.elem)
+                    node.postWriteType = c.fixedWidth.loaded(ot.elem)
                 end
                 return ot.elem
             end
-            local loaded = fixedWidth.loaded(ot.elem)
+            local loaded = c.fixedWidth.loaded(ot.elem)
             c.fixedWidth.markLoaded(node, ot.elem)
             return referenceRead(node, target, loaded)
         end

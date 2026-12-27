@@ -235,6 +235,14 @@ return a[1] .. middle[0] .. middle[1] .. #middle .. #rest .. #a:slice(4)
     )
 end
 
+function M.sizedNumbersKeepTheirWidth(): nil
+    answers(
+        "local a: Array<i8> = {100, 27}\na[0] += a[1]\nlocal b: Array<f32> = {1, 0.1}\nreturn a[0] .. tostring(b[0] == 1)\n",
+        "127true"
+    )
+    raises("local a: Array<i8> = {100, 28}\na[0] += a[1]\nreturn a[0]\n", "i8")
+end
+
 function M.aLongOrNestedLiteralBuildsAnArray(): nil
     local numbers: {string} = {}
     for index = 1, 1000 do

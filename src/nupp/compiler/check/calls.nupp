@@ -821,11 +821,11 @@ export function install(c: state.Checker): Ops
                 and owner.fieldDefs
                 and owner.fieldDefs[name]
             then
-                ft = fixedWidth.loaded(ft)
+                ft = c.fixedWidth.loaded(ft)
             end
             local element = owner and indexedViews.spanElement(owner) or nil
             if element and name == "get" then
-                ft = T.withFirstResult(ft, fixedWidth.loaded(element))
+                ft = T.withFirstResult(ft, c.fixedWidth.loaded(element))
             end
             return ft, entry.definition, entry.definitions
         end

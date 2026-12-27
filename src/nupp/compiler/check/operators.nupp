@@ -132,6 +132,7 @@ local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
+local editionwidths = require("nupp.compiler.check.editionwidths")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local capabilities = require("nupp.compiler.capabilities")
 
@@ -509,6 +510,10 @@ export function install(c: state.Checker): state.ExprHandlers
                 return T.any
             end
             c.numericOperand(t, node, op)
+            local held = c.edition == 2 and editionwidths.unary(c, node, t) or nil
+            if held then
+                return held
+            end
             if t.tag == "int64" or t.tag == "uint64" then
                 capabilities.demand(c, "int64", opTok)
                 node.wideArithmetic = true
@@ -543,6 +548,10 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.wideArithmetic = true
             end
             c.numericOperand(t, node, op)
+            local held = c.edition == 2 and editionwidths.unary(c, node, t) or nil
+            if held then
+                return held
+            end
             if not wide and (t.tag == "int32" or t.tag == "uint32") and c.fixedWidth.established(operand, t) then
                 local target = t
                 if target == T.uint32 then
@@ -786,6 +795,10 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             c.numericOperand(lt, lhs, op)
             c.numericOperand(rt, rhs, op)
+            local held = c.edition == 2 and editionwidths.binary(c, node, lt, rt) or nil
+            if held then
+                return held
+            end
             if lt == T.any or rt == T.any then
                 -- Arithmetic over a gradual operand may dispatch a metamethod whose
                 -- result is not numeric. Keep the useful numeric approximation, but
@@ -891,6 +904,10 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             c.numericOperand(lt, lhs, op)
             c.numericOperand(rt, rhs, op)
+            local held = c.edition == 2 and editionwidths.binary(c, node, lt, rt) or nil
+            if held then
+                return held
+            end
             checkShiftCount(node, lt, rt)
             local target = not wide and fixedArithmeticTarget(lt, rt, lhs, rhs) or nil
             if target ~= nil then
@@ -940,6 +957,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 (node as any).simdIntrinsic = op
                 return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, "__eq")
+            end
+            if c.edition == 2 then
+                editionwidths.compared(c, node, lt, rt)
             end
             if lt.tag == "int64" or lt.tag == "uint64" or rt.tag == "int64" or rt.tag == "uint64" then
                 capabilities.demand(c, "int64", opTok)
@@ -1016,7 +1036,7 @@ export function install(c: state.Checker): state.ExprHandlers
             local established: Type? = nil
             -- The current node has not been memoized by infer yet.
             (node as any).inferredType = result
-            for _, target in ipairs({T.uint32, T.int32, T.float32}) do
+            for _, target in ipairs(c.edition == 2 and fixedWidth.TRACKED or {T.uint32, T.int32, T.float32}) do
                 local hasWidth = false
                 for _, member in ipairs(members) do
                     hasWidth = hasWidth or member.tag == target.tag

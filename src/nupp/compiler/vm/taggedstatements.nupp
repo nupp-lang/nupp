@@ -63,6 +63,10 @@ const UNSIGNED_FLOAT_OPERATION: {
     ["//"] = "FLOOR_DIVIDE",
     ["^"] = "POW"
 }
+-- Edition 2's operators over two int64s, whose results never wrap.
+const CHECKED_ARITHMETIC: {
+    [string]: string
+} = {["+"] = "CHECKED_ADD", ["-"] = "CHECKED_SUBTRACT", ["*"] = "CHECKED_MULTIPLY"}
 -- 2^63, the distance between a uint64 past it and the int64 it is held as.
 const SIGN_MAGNITUDE = 9223372036854775808.0
 const MIN_INTEGER = "-9223372036854775808"
@@ -71,14 +75,18 @@ local function floatKind(kind: string): boolean
     return kind == "float64" or kind == "float32"
 end
 
--- The kinds of checked number a comparison beside a uint64 reads by value.
-local function staticNumberKind(kind: string): boolean
-    return floatKind(kind) or kind == "int64" or kind == "uint64" or kind == "int32" or kind == "uint32"
+-- The kinds of checked integer. A uint64 divides or is divided by one as bits.
+const INTEGER_KINDS: {
+    [string]: boolean
+} = {int8 = true, int16 = true, int32 = true, int64 = true, uint8 = true, uint16 = true, uint32 = true, uint64 = true,}
+
+local function integerKind(kind: string): boolean
+    return INTEGER_KINDS[kind] == true
 end
 
--- The kinds of checked integer a uint64 divides or is divided by as bits.
-local function integerKind(kind: string): boolean
-    return kind == "int64" or kind == "uint64" or kind == "int32" or kind == "uint32"
+-- The kinds of checked number a comparison beside a uint64 reads by value.
+local function staticNumberKind(kind: string): boolean
+    return floatKind(kind) or integerKind(kind)
 end
 
 -- How a binary operator over a checked uint64 reads it: "compare", "float"
@@ -139,7 +147,7 @@ local function exactWidth(node: any): boolean
 end
 
 local function exactOperator(node: any): (integer?, any, any)
-    if node.fixedArithmetic or not exactWidth(node) then
+    if node.fixedArithmetic or node.checkedArithmetic or not exactWidth(node) then
         return nil, nil, nil
     end
     if node.kind == "call" then
@@ -536,6 +544,10 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
             local logical = fixed == "shiftRightLogical"
             return scalar(ctx, node, (logical and "u32." or "i32.") .. fixed, {node.lhs, node.rhs}, logical)
         end
+    end
+    local checked = node.checkedArithmetic and CHECKED_ARITHMETIC[operation]
+    if checked then
+        return libraryCall(ctx, node, corelibrary.id(checked), {node.lhs, node.rhs})
     end
     local unsigned = unsignedOperation(node, operation)
     if unsigned == "compare" then

@@ -132,6 +132,7 @@ conformanceincrementaltest    | keep        | -                     | the increm
 conformancelanguagetest       | keep        | -                     | the language core contract, a case or more for each of its sections
 conformancememorytest         | keep        | -                     | the typed bytecode contract's field, element and allocation opcodes, a case for each declaration of their families
 conformancemodetest           | keep        | -                     | that a run asked for the typed interpreter or for stitched code compiled and ran programs on it
+conformancenumberstest        | keep        | -                     | the language core contract's numbers: every width as a value, its arithmetic at both ends, and every conversion between two of them
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
 conformancescalartest         | keep        | -                     | the typed bytecode contract's scalar opcodes, a case for each declaration of the control, arithmetic, compare and convert families
 conformancesuspendtest        | keep        | -                     | the typed bytecode contract's suspension opcodes, a case for each declaration of their family and the frames they suspend

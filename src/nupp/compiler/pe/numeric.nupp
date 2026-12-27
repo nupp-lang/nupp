@@ -219,8 +219,30 @@ export function widened(node: any, op: string, left: any, right: any): (any, any
     return op == ">>" and left & 0xffffffff or left, right & 31
 end
 
---- `binary` for the checked expression `node`.
+-- Whether `left op right` over 64-bit integers leaves the width.
+local function overflows(op: string, left: any, right: any): boolean
+    if math.type(left) ~= "integer" or math.type(right) ~= "integer" then
+        return false
+    end
+    local a, b = left as integer, right as integer
+    if op == "+" then
+        local result = a + b
+        return (a ~ result) & (b ~ result) < 0
+    elseif op == "-" then
+        return (a ~ b) & (a ~ (a - b)) < 0
+    elseif op == "*" and a ~= 0 then
+        return a == -1 and b == math.mininteger or a ~= -1 and (a * b) // a ~= b
+    end
+
+    return false
+end
+
+--- `binary` for the checked expression `node`. Raises for edition 2's arithmetic
+--- where it does when it runs, so it is left to run.
 export function checked(node: any, op: string, left: any, right: any): any
+    if node ~= nil and node.checkedArithmetic and overflows(op, left, right) then
+        error("integer overflow", 0)
+    end
     local a, b = widened(node, op, left, right)
 
     return established(node, binary(op, a, b))
