@@ -55,6 +55,7 @@ export const GRAPH_HEADER = 21
 const CHECKSUM_AT = 18
 const CHECKSUM_BYTES = 4
 const DIGEST_BYTES = 32
+const WORD_BYTES = 8
 
 --- The bytes of the code flag and digest.
 export const CODE_BYTES = DIGEST_BYTES + 1
@@ -77,6 +78,7 @@ const KIND_STORAGE_VIEW = 17
 const KIND_THREAD = 18
 const KIND_MAIN = 19
 const KIND_SET = 20
+const KIND_TYPED_OBJECT = 21
 
 --- An object that is its base's, whose number follows. No graph the codec writes
 --- has one (nupp.runtime.basedsave).
@@ -102,7 +104,8 @@ const TAG_THREAD = 13
 const TAG_MAIN = 14
 -- A base's object: how far its number is past the one after the last such.
 const TAG_BASE = 15
-const TAG_RECORD = 16
+const TAG_TYPED_OBJECT = 16
+const TAG_RECORD = 18
 
 -- A value's lowest bits: an even one is an integer, `OBJECT` an object's number
 -- and `OTHER` one of `VALUE_`, in the bits above them.
@@ -615,6 +618,19 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
             put(TAG_CELL)
             value("")
             return "captured variable"
+        elseif kind == KIND_TYPED_OBJECT then
+            put(TAG_TYPED_OBJECT)
+            local count = u32()
+            put(count)
+            for index = 1, count do
+                value("<field " .. tostring(index) .. ">")
+            end
+            local bytes = u32()
+            put(bytes // WORD_BYTES)
+            for _ = 1, bytes // WORD_BYTES do
+                signed(takeBits())
+            end
+            return "record"
         elseif kind == KIND_THREAD then
             put(TAG_THREAD)
             value("<coroutine>")
@@ -935,6 +951,18 @@ export function decode(bytes: string, based: boolean?): string
         elseif tag == TAG_CELL then
             put(string.char(KIND_CELL))
             value()
+        elseif tag == TAG_TYPED_OBJECT then
+            put(string.char(KIND_TYPED_OBJECT))
+            local references = count("a reference count")
+            put(u32bytes(references))
+            for _ = 1, references do
+                value()
+            end
+            local words = count("a count of numbers")
+            put(u32bytes(words * WORD_BYTES))
+            for _ = 1, words do
+                put(elementBytes(varints.unzigzag(wide("a number")), WORD_BYTES))
+            end
         elseif tag == TAG_THREAD then
             put(string.char(KIND_THREAD))
             value()

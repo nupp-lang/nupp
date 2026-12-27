@@ -51,7 +51,7 @@ local callables: codec.CallableBindings = {
     newObject = function(id: integer, count: integer): any
         return hostcalls.snapshotnewobject(id, count)
     end,
-    fill = function(value: any, captures: {any}): nil
+    fill = function(value: any, captures: {[integer]: any}): nil
         hostcalls.snapshotfill(value, captures)
     end
 }

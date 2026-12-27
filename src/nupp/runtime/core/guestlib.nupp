@@ -478,7 +478,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == snapshotlibrary.SNAPSHOT_NEW_OBJECT then
         return guestsnapshot.newObject(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_CAPTURE then
-        return guestsnapshot.capture(a, b)
+        return guestsnapshot.capture(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_FILL then
         return guestsnapshot.fill(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_THREAD_STATE then

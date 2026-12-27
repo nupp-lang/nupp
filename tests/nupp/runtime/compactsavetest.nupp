@@ -5,6 +5,7 @@ local loader: any = require
 local saves: any = loader("nupp.runtime.compactsave")
 local host: any = loader("nupp.vm.snapshot")
 local storage: any = loader("nupp.runtime.storage")
+local codec: any = loader("nupp.compiler.project.plaincodec")
 
 local M = {}
 
@@ -97,6 +98,62 @@ function M.functionsAndWhatTheyCaptureReturn(): nil
         end,
         print = print
     })
+end
+
+-- What the codec asks of a typed object, answered for functions that stand in for
+-- them: `held` has each one's references, how many under 0 and its raw words'
+-- bytes under -1.
+local function typedObjects(): (any, {[any]: any})
+    local held: {[any]: any} = {}
+
+    return {
+        strict = true,
+        callables = {
+            codeIdentity = || -> ("c"):rep(32),
+            functionId = |value: any| -> held[value] ~= nil and -3 or nil,
+            capture = |value: any, slot: integer| -> held[value][slot],
+            newObject = function(id: integer, size: integer): any
+                test.eq(id, -3)
+                local made = function(): integer
+                    return size
+                end
+                held[made] = {[0] = size & 0xffffff}
+
+                return made
+            end,
+            fill = function(value: any, captures: any): nil
+                local object = held[value]
+                for slot = 1, object[0] do
+                    object[slot] = captures[slot]
+                end
+                object[-1] = captures[0]
+            end
+        }
+    }, held
+end
+
+function M.aTypedObjectKeepsItsReferencesAndItsNumbers(): nil
+    local options, held = typedObjects()
+    local inner = || -> 1
+    local outer = || -> 2
+    local numbers = storage.encodeUint64(5ULL) .. storage.encodeFloat64(-0.0) .. storage.encodeUint64(~0ULL)
+    held[inner] = {[0] = 0, [-1] = numbers}
+    held[outer] = {[0] = 2, "name", inner, [-1] = ""}
+    local graph = codec.encode({outer, inner}, false, options)
+    test.eq(saves.decode(saves.encode(graph)), graph)
+
+    local list = codec.decode(graph, options)
+    local object, number = held[list[1]], held[list[2]]
+    test.eq(object[1], "name")
+    test.eq(object[2], list[2], "both name one object")
+    test.eq(object[-1], "")
+    test.eq(number[0], 0)
+    test.eq(number[-1], numbers)
+    test.eq(list[1](), 2)
+    test.eq(list[2](), 3 << 24)
+
+    local base = loader("nupp.runtime.basedsave")
+    test(base.baseOf(graph) ~= nil, "a base reads one")
 end
 
 function M.numericStorageReturnsAndItsIntegersAreAColumn(): nil

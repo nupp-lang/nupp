@@ -133,6 +133,7 @@ const KIND_STORAGE_VIEW: uint64 = 17ULL
 const KIND_CHECKPOINT_THREAD: uint64 = 18ULL
 const KIND_CHECKPOINT_MAIN: uint64 = 19ULL
 const KIND_SET: uint64 = 20ULL
+const KIND_TYPED_OBJECT: uint64 = 21ULL
 
 -- Reference tags.
 const REF_BITS: uint64 = 0ULL
@@ -796,8 +797,25 @@ end
 
 -- ---- closures, cells and storage --------------------------------------------------
 
--- A closure or cell the guest's callables would number: ASK for one they
--- would refuse.
+-- A typed object: its `length` references at `slots`, then the bytes of its
+-- `raws` raw words.
+local function writeTypedObject(e: voidptr, slots: uint64, length: uint64, raws: uint64): uint64
+    needCode(e)
+    putByte(e, KIND_TYPED_OBJECT)
+    putWord(e, length)
+    local index: uint64 = 0ULL
+    while index < length do
+        local _ = putRef(e, native.load64(native.pointer(slots), native.index(index * 8ULL)))
+        index = index + 1ULL
+    end
+    putWord(e, raws * 8ULL)
+    putBytes(e, slots + length * 8ULL, raws * 8ULL)
+
+    return WRITTEN
+end
+
+-- A closure, cell or typed object the guest's callables would number: ASK for
+-- one they would refuse.
 local function writeCallable(ctx: voidptr, e: voidptr, value: uint64): uint64
     local header = native.pointer(value & values.PAYLOAD)
     if native.load32(header, native.fieldOffset<heap.Header>("aux")) ~= 0 then
@@ -806,8 +824,9 @@ local function writeCallable(ctx: voidptr, e: voidptr, value: uint64): uint64
     local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
     local slots = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
     if guestvalues.objkind(value) == heap.KIND_CELL then
-        if length ~= 1ULL then
-            return REFUSED
+        local raws = guestsnapshot.rawWords(header)
+        if raws ~= 0ULL or length ~= 1ULL then
+            return writeTypedObject(e, slots, length, raws)
         end
         needCode(e)
         putByte(e, KIND_CELL)
@@ -1045,7 +1064,7 @@ local function writeAnswer(ctx: voidptr, e: voidptr, answer: uint64): uint64
             index = index + 1ULL
         end
         writeRecord(e, source & values.PAYLOAD, answered(answer, 2ULL) & values.PAYLOAD, count)
-    elseif kind == KIND_CLOSURE or kind == KIND_CELL then
+    elseif kind == KIND_CLOSURE or kind == KIND_CELL or kind == KIND_TYPED_OBJECT then
         local objectKind = guestvalues.objkind(value)
         if objectKind ~= heap.KIND_CLOSURE and objectKind ~= heap.KIND_CELL then
             return REFUSED

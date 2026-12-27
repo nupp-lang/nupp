@@ -47,6 +47,7 @@ const KIND_STORAGE_VIEW = 17
 const KIND_THREAD = 18
 const KIND_MAIN = 19
 const KIND_SET = 20
+const KIND_TYPED_OBJECT = 21
 
 -- One object of a graph. `first` is where its contents start, past its kind and
 -- a record's shape, and `stop` where the next object does. `places` is where
@@ -224,6 +225,12 @@ local function readGraph(bytes: string): Graph
             for _ = 1, item.heads do
                 value(item)
             end
+        elseif kind == KIND_TYPED_OBJECT then
+            item.heads = u32()
+            for _ = 1, item.heads do
+                value(item)
+            end
+            skipText()
         elseif kind == KIND_CELL or kind == KIND_THREAD then
             item.heads = 1
             value(item)
