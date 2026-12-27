@@ -82,6 +82,9 @@ const GUESTOPS = "nupp.runtime.core.guestops"
 const FRAMES = "nupp.runtime.core.frames"
 const ACCESS = "nupp.runtime.core.frameaccess"
 
+-- What a call says of a callee the compiler knows nothing of (guestops.ANY_CALLEE).
+const ANY_CALLEE = 0xffffffff
+
 -- What a call that could not be made records (guestops.INVALID).
 const INVALID = 4
 
@@ -109,7 +112,7 @@ const PREPARE = runtime(
 const CALL_VALUE = runtime(
     GUESTOPS,
     "callValue",
-    {"voidptr", "voidptr", "voidptr", "uint64", "uint64", "uint64"},
+    {"voidptr", "voidptr", "voidptr", "uint64", "uint64", "uint64", "uint64"},
     "uint64",
     "write"
 )
@@ -200,7 +203,8 @@ local function called(b: Builder, pc: integer, at: integer): integer
         at,
         word(b, staged.readByte(b, pc, 1)),
         word(b, staged.readByte(b, pc, 2)),
-        word(b, wantedBy(b, pc))
+        word(b, wantedBy(b, pc)),
+        word(b, ANY_CALLEE)
     })
     staged.flush(b, b.graph.definitions[started], b.scope)
     requireDone(b, started)
