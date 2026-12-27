@@ -1,5 +1,3 @@
-module nupp.core.catalogsqliterecords
-
 -- Rows decoded into records, and parameters bound from them, through serde
 -- bindings on the core: members met by their declared names whatever a
 -- binding's options rename them to, defaults honored, a missing column and a

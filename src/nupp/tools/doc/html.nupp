@@ -27,7 +27,6 @@ the source. A heading a generated page ends with the kind of what it names --
 renders it as the badge the module pages carry, so the outline beside the page
 lists the declaration rather than the declaration and its kind.
 ]]
-module nupp.tools.doc.html
 
 const {type Links} = require("nupp.tools.doc.urls")
 

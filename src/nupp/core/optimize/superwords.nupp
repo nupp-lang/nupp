@@ -1,5 +1,3 @@
-module nupp.core.optimize.superwords
-
 --[[
 Superword vectorization (Larsen and Amarasinghe, "Exploiting Superword Level
 Parallelism with Multimedia Instruction Sets", 2000).

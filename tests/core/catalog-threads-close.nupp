@@ -1,5 +1,3 @@
-module nupp.core.catalogthreadsclose
-
 -- coroutine.close: a suspended thread's affine owners are destroyed, the
 -- innermost first, and a protected call in it does not take the closing;
 -- a fresh or finished one closes at once, and one an error ended answers it.

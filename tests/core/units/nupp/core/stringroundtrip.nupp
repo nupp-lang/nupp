@@ -1,5 +1,3 @@
-module nupp.core.stringroundtrip
-
 -- The checks a unit makes on a string it built and filled itself: the string
 -- is the length it reserved, registering it is the one handle it takes, a
 -- minor or full cycle keeps it while the handle holds it, and once released

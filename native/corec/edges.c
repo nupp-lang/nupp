@@ -1,6 +1,5 @@
 /* edges.c: the native core's routines that are not Nupp: the foreign walk's
    collector, called back through a libffi closure. */
-#include "servicescope.h"
 #include "nuppedges.h"
 
 #ifndef _WIN32
@@ -9,6 +8,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+
+#ifdef NUPP_CORE_OWNED_RUNTIME
+_Static_assert(OS_IMPORT_COUNT == RUNTIME_IMPORT_COUNT, "the bridge's imports");
+#endif
 
 /* Appends a walked item's words to the record the walk fills: its userdata
    holds the record's address, the expected self, the item's words and the

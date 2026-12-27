@@ -3,7 +3,6 @@ Hot-reload cases' projects, sessions and watching runs. A case wrapped by
 `guard` closes the watching runs it opened, leaves the project it entered,
 restores the core compiler's environment and removes the projects it made.
 ]]
-module tests.helpers.hotreload
 
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")

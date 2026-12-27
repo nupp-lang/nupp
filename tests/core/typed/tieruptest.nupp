@@ -10,7 +10,7 @@ local legacy: any = loader("tests.helpers.legacymetatables")
 local optimizer: any = loader("nupp.core.optimize.service")
 local phases: any = loader("nupp.core.optimize.phases")
 local stitcher: any = loader("nupp.core.stitch.service")
-local writes: any = loader("nupp.runtime.provider.snapshotwrites")
+local writes: any = loader("tests.helpers.snapshotwrites")
 
 const JIT = "NUPP_CORE_JIT"
 
@@ -30,7 +30,7 @@ local M = {}
 local serial = 0
 
 -- Sets the variable the bridge reads each time it is asked for code. The suite has its
--- process to itself (PROCESS_ISOLATED in tests/run.lua).
+-- process to itself (PROCESS_ISOLATED in src/nupp/tools/test/lanes.nupp).
 local function allow(value: string): nil
     local calls = legacy.rawget(_G, "__NUPP_TEST_HOST_CALLS")
     if calls.setenv ~= nil then

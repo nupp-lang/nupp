@@ -1,5 +1,3 @@
-module nupp.core.projectbundlecache
-
 local fs = require("nupp.compiler.fs")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)

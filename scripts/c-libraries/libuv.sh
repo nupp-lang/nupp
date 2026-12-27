@@ -11,6 +11,7 @@ fi
 case "$TARGET" in
     x86_64-pc-windows-msvc | aarch64-pc-windows-gnullvm) set -- -G Ninja ;;
 esac
+if [ -n "$floor" ]; then set -- "$@" -DCMAKE_C_FLAGS="${CFLAGS:+$CFLAGS }$floor"; fi
 cmake "$@" -S "$source" -B "$staged/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$CC" \
     -DCMAKE_OSX_ARCHITECTURES="$architecture" \
     -DCMAKE_INSTALL_PREFIX="$install" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_NAME_DIR=@rpath \

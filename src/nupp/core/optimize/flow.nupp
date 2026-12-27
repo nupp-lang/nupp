@@ -1,5 +1,3 @@
-module nupp.core.optimize.flow
-
 --[[
 What a graph's blocks say of where control goes: which are reached, which
 dominate which, and the loops they make.

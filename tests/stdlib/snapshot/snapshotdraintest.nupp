@@ -1,0 +1,192 @@
+local test = require("assert")
+local snapshot = require("nupp.snapshot")
+local loader: any = require
+local operations: any = loader("nupp.runtime.operations")
+local scheduler: any = loader("nupp.runtime.scheduler")
+local M = {}
+
+-- Keeps the list of operations, as a supervised game does, while `body` runs.
+local function supervised(body: function(): nil): nil
+    operations.track(true)
+    local ok, problem = pcall(body)
+    operations.drain(false)
+    operations.track(false)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+function M.aDrainHoldsNewOperationsUntilItEnds(): nil
+    supervised(function(): nil
+        local order: {string} = {}
+        operations.drain(true)
+        local scope = coroutine.scope()
+        local held = scope:spawn(function(): nil
+            order[#order + 1] = "asks"
+            operations.hold()
+            order[#order + 1] = "starts"
+        end)
+        scope:spawn(function(): nil
+            order[#order + 1] = "ends the drain"
+            operations.drain(false)
+        end):await()
+        held:await()
+        test.eq(table.concat(order, ", "), "asks, ends the drain, starts")
+    end)
+end
+
+function M.anAtomicStepGoesOnThroughADrain(): nil
+    supervised(function(): nil
+        local order: {string} = {}
+        local scope = coroutine.scope()
+        local step = scope:spawn(function(): nil
+            snapshot.atomic(function(): nil
+                order[#order + 1] = "first"
+                coroutine.yield()
+                -- Its own operations and nested steps are not held, and neither
+                -- are those of a task it starts.
+                operations.hold()
+                snapshot.atomic(function(): nil
+                    order[#order + 1] = "nested"
+                end)
+                local inner = coroutine.scope()
+                local child = inner:spawn(function(): nil
+                    operations.hold()
+                    order[#order + 1] = "child"
+                end)
+                child:await()
+                order[#order + 1] = "last"
+            end)
+            order[#order + 1] = "closed"
+        end)
+        scope:spawn(function(): nil
+            operations.drain(true)
+            test.eq(scheduler.pendingOperations()[1].kind, "atomic")
+            assert(scheduler.waitProblem():find("atomic", 1, true) ~= nil, "a capture inside a step is refused")
+        end):await()
+        step:await()
+        test.eq(table.concat(order, ", "), "first, nested, child, last, closed")
+        test.eq(#scheduler.pendingOperations(), 0)
+    end)
+end
+
+function M.anAtomicStepAnswersAndRaisesAsItsBodyDoes(): nil
+    local function twice(): (integer, string)
+        return snapshot.atomic(function(): (integer, string)
+            return 2, "two"
+        end)
+    end
+
+    local function check(): nil
+        local count, name = twice()
+        assert(count == 2 and name == "two")
+        local ok, problem = pcall(function(): nil
+            snapshot.atomic(function(): nil
+                error("no luck", 0)
+            end)
+        end)
+        assert(not ok and problem == "no luck")
+    end
+
+    check()
+    supervised(function(): nil
+        check()
+        test.eq(#scheduler.pendingOperations(), 0)
+    end)
+end
+
+function M.anOperationIsListedWithWhereItStarted(): nil
+    supervised(function(): nil
+        local live = true
+        local first = operations.begin("HTTP GET", "request", nil)
+        operations.begin("nupp.io.net write", "request", function(): boolean
+            return live
+        end)
+        local pending = operations.list()
+        test.eq(#pending, 2)
+        assert(pending[1].where:find("snapshotdraintest%.nupp:%d+$") ~= nil, pending[1].where)
+        live = false
+        operations.finish(first)
+        test.eq(#operations.list(), 0)
+    end)
+    test.eq(operations.begin("HTTP GET", "request", nil), nil)
+end
+
+function M.aRestoreFailsAnInterruptedWait(): nil
+    supervised(function(): nil
+        local scope = coroutine.scope()
+        local withdrawn = 0
+        local waiting = scope:spawn(function(): string
+            local ok, problem = pcall(function(): nil
+                coroutine.suspend("nupp.io.net read", function(_: function(nil): nil): function(): nil
+                    return function(): nil
+                        withdrawn += 1
+                    end
+                end)
+            end)
+
+            return ok and "answered" or tostring(problem)
+        end)
+        scope:spawn(function(): nil
+            local pending = scheduler.pendingOperations()
+            test.eq(pending[1].kind, "stream")
+            assert(scheduler.waitProblem() ~= nil)
+            operations.interrupt(true)
+            assert(scheduler.waitProblem() == nil)
+            operations.interrupt(false)
+            -- What a restored game does with what its capture kept.
+            scheduler.adoptDrained(scheduler.captureDrained())
+        end):await()
+        test.eq(waiting:await(), "nupp: nupp.io.net read was interrupted by restore")
+        test.eq(withdrawn, 1)
+    end)
+end
+
+local record Game is snapshot.Capturable
+    left: {snapshot.PendingOperation}
+    interrupts: boolean = false
+    waited: number = 0
+
+    function drain(borrows self, milliseconds: number, interrupt: boolean): (string?, {
+        elapsed: number,
+        pending: {snapshot.PendingOperation}
+    })
+        self.waited = milliseconds
+        self.interrupts = interrupt
+        local image: string? = nil
+        if #self.left == 0 or interrupt then
+            image = "image"
+        end
+
+        return image, {elapsed = 250, pending = self.left}
+    end
+end
+
+function M.aCaptureReportsWhatItLeft(): nil
+    local idle = Game(left = {})
+    local image, report = snapshot.capture(idle)
+    assert(image == "image" and report == nil and idle.waited == 2000 and not idle.interrupts)
+
+    local busy = Game(
+        left = {
+            {operation = "HTTP GET", kind = "request", where = "game.nupp:7"},
+            {operation = "io.net flush", kind = "request", where = ""}
+        }
+    )
+    image, report = snapshot.capture(busy, {drain = 0.5})
+    assert(image == nil and report ~= nil and not report.captured and busy.waited == 500)
+    test.eq(
+        tostring(report),
+        "2 operations were in flight after 0.250 s; nothing was captured\n"
+        .. "  HTTP GET, started at game.nupp:7\n"
+        .. "  io.net flush, started at an unknown place"
+    )
+    image, report = snapshot.capture(busy, {ontimeout = "capture"})
+    assert(image == "image" and report ~= nil and report.captured and busy.interrupts)
+    assert(tostring(report):find("a restore fails each one", 1, true) ~= nil)
+
+    local ok, problem = pcall(snapshot.capture, idle, {drain = -1})
+    assert(not ok and tostring(problem):find("drain must be a finite number", 1, true) ~= nil)
+end
+
+return M

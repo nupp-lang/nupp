@@ -1,5 +1,3 @@
-module nupp.core.catalognonreturningbodies
-
 -- Checked functions whose bodies end in a call that never returns: nothing
 -- follows that call, so none of them answers a made-up nil, and the result
 -- each declares holds of the returns it does have. Each check adds a bit.
@@ -55,9 +53,10 @@ end)
 check(not ok4 and (e4 as {code: integer}).code == 9)
 
 -- 5: a boolean closure.
-local raise = function(): boolean
+local function raise(): boolean
     error("closure", 0)
 end
+
 local ok5, e5 = pcall(raise)
 check(not ok5 and e5 == "closure")
 

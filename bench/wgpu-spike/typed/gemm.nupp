@@ -1,5 +1,3 @@
-module gemm
-
 const assert2 = assert
 
 -- Naive GEMM over row-major binary32 matrices: c[m x n] = a[m x k] * b[k x n].

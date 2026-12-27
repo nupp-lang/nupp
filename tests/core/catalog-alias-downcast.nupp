@@ -1,5 +1,3 @@
-module nupp.core.catalogaliasdowncast
-
 -- An alias that crossed `any` comes back through `own.recoveralias`, and
 -- `alias:downcast<T>()` checks the cell's cleanup policy against T's: the
 -- matching type answers the alias, any other answers nil and NUPP2613.

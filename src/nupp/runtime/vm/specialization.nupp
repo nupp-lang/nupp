@@ -1,5 +1,3 @@
-module nupp.runtime.vm.specialization
-
 -- These functions have ordinary interpreter meanings. Their checked metadata
 -- lets the Nupp semantic pipeline impose requirements when deriving guest code.
 -- Context balance, exceptional exits and resume roots remain graph obligations.

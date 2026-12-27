@@ -1,5 +1,4 @@
 @!internal
-module nupp.digest.checksum
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.checksum"
 

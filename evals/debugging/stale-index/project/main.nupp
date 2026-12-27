@@ -1,0 +1,16 @@
+local book = require("book")
+local edits = require("edits")
+
+local people = book.open()
+for line in edits.TEXT:gmatch("[^\n]+") do
+    local what, name, rest = line:match("^(%a+) (%a+) ?(%S*)$")
+    if what == "add" then
+        people:add(name as string, rest as string)
+    elseif what == "remove" then
+        people:remove(name as string)
+    elseif what == "rename" then
+        people:rename(name as string, rest as string)
+    elseif what == "call" then
+        print(tostring(name) .. ": " .. people:call(name as string))
+    end
+end

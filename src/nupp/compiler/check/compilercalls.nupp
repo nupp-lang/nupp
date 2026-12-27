@@ -7,7 +7,6 @@ work (compiler.internal.units), which takes the type as one more argument. Lower
 fills that in with an encoded interface image (nupp.compiler.vm.unitcontracts),
 because a packaged program has no source to look a type up in.
 ]]
-module nupp.compiler.check.compilercalls
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local syntax = require("nupp.compiler.check.editionsyntax")

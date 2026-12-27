@@ -11,7 +11,6 @@ local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local TARGET = "aarch64-apple-darwin"
 
 local MODEL = [[
-module model
 export struct Box
     base: uint64
 end
@@ -31,7 +30,6 @@ export function view(value: Box*): uint64
 end
 ]]
 local CLIENT = [[
-module client
 const api = require("model")
 const other = api
 export function use(value: uint64): uint64
@@ -464,12 +462,10 @@ function M.syntheticValueExportAliasIsExplicitlyUnsupported()
             )
         end,
         [[
-module model
 local function implementation(value: uint64): uint64 return value end
 export const alias = implementation
 ]],
         [[
-module client
 const api = require("model")
 export function use(value: uint64): uint64 return api.alias(value) end
 ]]
@@ -501,12 +497,12 @@ end
 function M.aClosedSessionReadsOnlyWhatItsModulesRequire()
     project(function(dir)
         local other = dir .. "/src/other.nupp"
-        write(other, "module other\nexport const ONE: uint64 = 1ULL\n")
+        write(other, "export const ONE: uint64 = 1ULL\n")
         local modules = {{path = clientPath(dir), moduleName = "client"}}
         local whole = unit.session(dir, modules, TARGET, {"src"})
         local closed = unit.session(dir, modules, TARGET, {"src"}, false, true)
         assert(closed.module("client").exports.use)
-        write(other, "module other\nexport const ONE: uint64 = 2ULL\n")
+        write(other, "export const ONE: uint64 = 2ULL\n")
         refuses(whole.validate, "sealed source changed")
         assert(closed.validate())
         write(dir .. "/src/model.nupp", MODEL .. "\n-- new revision\n")
@@ -581,7 +577,6 @@ function M.checkedIntrinsicsOutsideTheBodyBatchRetainTheirContracts()
         end,
         nil,
         [[
-module nupp.test.client
 const native = require("nupp.runtime.vm.intrinsics")
 export function use(value: uint64): uint64 return native.word(native.index(value)) end
 ]],
@@ -853,7 +848,6 @@ local function externalBatchFixture(callback)
         end,
         nil,
         [[
-module nupp.test.client
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 export function use(value: uint64): int64 return native.index(value) end

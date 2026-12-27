@@ -1,5 +1,3 @@
-module nupp.graphics.transport.nativetest
-
 local fixture = require("nupp.graphics.transport.fixture")
 local packet = require("nupp.graphics.transport.packet")
 local replay = require("nupp.graphics.transport.replay")

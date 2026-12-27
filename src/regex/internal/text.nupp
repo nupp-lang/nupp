@@ -7,7 +7,6 @@ Unlike [](utf8), a malformed sequence decodes to -1 rather than to the
 replacement character, because a regex must tell a real U+FFFD in the input
 from a byte that is no scalar at all.
 ]]
-module regex.internal.text
 
 --- The scalar starting at byte `at` of `s` and its length in bytes, or -1 and
 --- one for a malformed sequence and -1 and zero past the end.

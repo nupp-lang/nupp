@@ -1,5 +1,3 @@
-module nupp.build.declarations.layouts
-
 --[[
 Where the runtime's structs hold their fields, read from the module that declares
 them. Compiled code names a field by its module, its struct and its own name

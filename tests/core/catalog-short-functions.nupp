@@ -1,5 +1,3 @@
-module nupp.core.catalogshortfunctions
-
 -- Short function literals passed as arguments and kept as values, and `_ =`
 -- discards, whose values are evaluated and dropped.
 local function apply(f: function(integer): integer, n: integer): integer

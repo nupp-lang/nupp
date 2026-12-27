@@ -20,10 +20,10 @@ here, under Lua's `os.execute` and `io.popen`.
   folded into one integer. A wait parks the calling task; a task cancelled
   while it waits cancels the wait, and the child goes on.
 ]]
-module nupp.runtime.processes
 
 const processcalls = require("nupp.runtime.processcalls")
 const reactor = require("nupp.runtime.reactor")
+const operations = require("nupp.runtime.operations")
 const files = require("nupp.runtime.files")
 const system = require("nupp.runtime.provider.coresystem")
 
@@ -305,7 +305,14 @@ export function wait(process: Process): Exit
         return process.exit as Exit
     end
 
-    return settle(process, reactor.await(exitoperation(process)))
+    local entry = operations.begin("process wait", "file")
+    local ok, done = pcall(reactor.await, exitoperation(process))
+    operations.finish(entry)
+    if not ok then
+        error(done, 0)
+    end
+
+    return settle(process, done as reactor.Completion)
 end
 
 --- Submits a wait for `process` to end, whose outcome is handed to `done`

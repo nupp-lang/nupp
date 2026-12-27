@@ -1,9 +1,7 @@
-module nupp.runtime.core.stitchindex
-
 --[[
 The typed instructions that index and compare values of any type
-(nupp.runtime.typed.handlers.index), and today's load of a constant, as stitched code
-runs them. Each is one
+(nupp.runtime.typed.handlers.index), today's load of a constant, and today's library
+calls that answer at once, as stitched code runs them. Each is one
 function that every place in the code calls, since a copy of its handler is several
 hundred bytes and these are most of what code whose types are not known does.
 
@@ -16,6 +14,15 @@ const native = require("nupp.runtime.vm.intrinsics")
 const program = require("nupp.runtime.vm.program")
 const values = require("nupp.runtime.vm.values")
 const slots = require("nupp.runtime.vm.slots")
+const bitlibrary = require("nupp.runtime.core.bitlibrary")
+const ints = require("nupp.runtime.core.coreintegers")
+const strings = require("nupp.runtime.core.corestrings")
+const exactintegerlibrary = require("nupp.runtime.core.exactintegerlibrary")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestnumbers = require("nupp.runtime.core.guestnumbers")
+const gueststrings = require("nupp.runtime.core.gueststrings")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const access = require("nupp.runtime.core.frameaccess")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const context = require("nupp.runtime.core.context")
@@ -30,6 +37,9 @@ export const DONE: uint64 = 0ULL
 
 export const FAILED: uint64 = 1ULL
 export const CALLED: uint64 = 2ULL
+
+--- What `library` answers when it did nothing, for the interpreter's handler to do.
+export const STEP: uint64 = 3ULL
 
 -- Where an instruction has its operands.
 const A: int64 = 1
@@ -170,4 +180,66 @@ export function eq(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): ui
     end
 
     return land(ctx, frame, pc, regs, result)
+end
+
+-- Whether `value` is an integer, or an argument left out.
+local function position(value: uint64): boolean
+    return value == values.NIL or ints.isInteger(value)
+end
+
+-- Whether library call `id` of `a`, `b` and `c` answers with nothing of the
+-- program's called and no error but for want of memory.
+local function direct(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64): boolean
+    if id >= bitlibrary.BITS_FIRST and id <= bitlibrary.BITS_LAST then
+        return ints.isInteger(a) and (id == bitlibrary.BNOT or ints.isInteger(b))
+    elseif id == librarycalls.STRING_BYTE or id == librarycalls.STRING_SUB then
+        return strings.header(a) ~= 0ULL and position(b) and position(c)
+    elseif id == librarycalls.LANDED then
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+
+        return native.load64(services, native.fieldOffset<guestscope.Services>("landed")) == 0ULL
+    end
+
+    return id == exactintegerlibrary.EXACT_INTEGER_CHAIN or id == librarycalls.TYPE
+end
+
+--- Today's `LibCall`, for the calls `nupp.core.stitch.program` names.
+export function library(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    local id = native.word(program.readSigned32(pc, D))
+    local base = program.readByte(pc, B)
+    local count = native.word(program.readByte(pc, C)) & librarylayouts.COUNT_MASK
+    local a = slots.readValue(frame, regs, base + 1)
+    local b = values.NIL
+    local c = values.NIL
+    local d = values.NIL
+    if count >= 2ULL then
+        b = slots.readValue(frame, regs, base + 2)
+    end
+    if count >= 3ULL then
+        c = slots.readValue(frame, regs, base + 3)
+    end
+    if count >= 4ULL then
+        d = slots.readValue(frame, regs, base + 4)
+    end
+    if not direct(ctx, id, a, b, c) then
+        return STEP
+    end
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    local answer = values.TRUE
+    if id >= bitlibrary.BITS_FIRST and id <= bitlibrary.BITS_LAST then
+        answer = guestnumbers.bitcall(ctx, id, a, b)
+    elseif id == exactintegerlibrary.EXACT_INTEGER_CHAIN then
+        answer = guestnumbers.exactIntegerChain(ctx, a, b, c, d)
+    elseif id == librarycalls.STRING_BYTE then
+        answer = gueststrings.bytes(ctx, a, b, c, guestscope.RESULTS_ONE)
+    elseif id == librarycalls.STRING_SUB then
+        answer = gueststrings.sub(ctx, a, b, c)
+    elseif id == librarycalls.TYPE then
+        answer = guesterrors.typeName(ctx, a)
+    end
+    slots.writeValue(frame, regs, program.readByte(pc, A), answer)
+
+    return DONE
 end

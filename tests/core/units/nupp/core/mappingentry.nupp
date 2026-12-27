@@ -1,5 +1,3 @@
-module nupp.core.mappingentry
-
 const native = require("nupp.runtime.vm.intrinsics")
 const pages = require("nupp.runtime.core.pagemappings")
 const servicescope = require("nupp.runtime.core.servicescope")

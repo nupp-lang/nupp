@@ -1,0 +1,28 @@
+local bank = require("bank")
+
+local accounts = bank.open({a = 100, b = 100, c = 0})
+do
+    local scope = coroutine.scope()
+    for index = 1, 30 do
+        scope:spawn(function(): nil
+            accounts:transfer(index % 2 == 0 and "a" or "b", "c", 5)
+        end)
+    end
+end
+assert(accounts:total() == 200, "money was made or lost: " .. tostring(accounts:total()))
+assert(accounts.balances.a == 25 and accounts.balances.b == 25, "each withdrawal counts")
+assert(#accounts.log == 60, "each half of a transfer is logged")
+
+-- Two that together ask for more than there is.
+local short = bank.open({a = 10, b = 0})
+local made = 0
+do
+    local scope = coroutine.scope()
+    for _ = 1, 2 do
+        scope:spawn(function(): nil
+            made = made + (short:transfer("a", "b", 8) and 1 or 0)
+        end)
+    end
+end
+assert(made == 1, "an account can't go below nothing")
+assert(short.balances.a == 2 and short.balances.b == 8)

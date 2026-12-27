@@ -1,9 +1,8 @@
-module nupp.runtime.core.guestcatalog
-
 const native = require("nupp.runtime.vm.intrinsics")
 const frames = require("nupp.runtime.core.frames")
 const values = require("nupp.runtime.vm.values")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const debugrows = require("nupp.runtime.core.debugrows")
 
 const INSTRUCTION_BYTES: uint64 = 16ULL
 
@@ -150,10 +149,39 @@ export struct DescriptorV5
     typed: uint64
 end
 
+--- The debug envelope adds one offset to the debug block, which names what the
+--- program's frames hold (nupp.runtime.core.debugrows). It preserves every
+--- DescriptorV5 field, and its `typed` is zero for a program with no typed
+--- functions. Only a program run with `--debug` has one.
+export struct DescriptorV6
+    version: uint64
+    bytes: uint64
+    ownerCount: uint64
+    entry: uint64
+    records: uint64
+    signatures: uint64
+    signatureCount: uint64
+    contracts: uint64
+    contractCount: uint64
+    targets: uint64
+    instanceBound: uint64
+    frameDepth: uint64
+    dispatch: uint64
+    handlerCount: uint64
+    moduleCount: uint64
+    modules: uint64
+    format: uint64
+    diagnostics: uint64
+    diagnosticCount: uint64
+    identities: uint64
+    typed: uint64
+    debug: uint64
+end
+
 --- The native envelope adds the offset of the native code section, functions
 --- of the program compiled ahead of time (nupp.core.native.section). It
---- preserves every DescriptorV5 field. `debug` is where the envelope before it, the
---- debugger's, has its rows, and is zero. Only a release build writes one.
+--- preserves every DescriptorV6 field, and its `debug` is zero for a program
+--- without a debug block. Only a release build writes one.
 export struct DescriptorV7
     version: uint64
     bytes: uint64
@@ -233,7 +261,7 @@ export const TYPE_RECORD: uint64 = 6ULL
 const TYPE_STRUCT: uint64 = 7ULL
 -- A layout's slot kinds (nupp.core.bytecode.layout.KINDS) and cleanup kinds
 -- (CLEANUPS), by code; the kinds pack four to a word, a byte each.
-const LAYOUT_KIND_LAST: uint64 = 9ULL
+const LAYOUT_KIND_LAST: uint64 = 10ULL
 const LAYOUT_KINDS_PER_WORD: uint64 = 4ULL
 const LAYOUT_BITS_PER_WORD: uint64 = 32ULL
 const CLEANUP_DEFER: uint64 = 1ULL
@@ -710,10 +738,14 @@ local function typedStrings(data: voidptr, bytes: uint64, at: uint64, owners: ui
 end
 
 -- What a profile-8 artifact carries, by the offset of its records, which is
--- its descriptor's size: the typed image's tables, its functions' identities,
--- and room for diagnostics.
+-- its descriptor's size: room for a debug block, for the typed image's tables,
+-- its functions' identities, and room for diagnostics.
+local function debugEnvelope(records: uint64): boolean
+    return records == native.sizeOf<DescriptorV6>() or records == native.sizeOf<DescriptorV7>()
+end
+
 local function typedEnvelope(records: uint64): boolean
-    return records == native.sizeOf<DescriptorV5>() or records == native.sizeOf<DescriptorV7>()
+    return records == native.sizeOf<DescriptorV5>() or debugEnvelope(records)
 end
 
 local function identityEnvelope(records: uint64): boolean
@@ -740,6 +772,14 @@ local function nativeBytes(data: voidptr, bytes: uint64, at: uint64): uint64
     return size
 end
 
+-- Whether the debug block at `block` describes function `owner` of `size`
+-- instructions, or says nothing of it.
+local function debugMatches(block: uint64, owner: uint64, size: uint64): boolean
+    local described = debugrows.instructions(block, owner)
+
+    return described == 0ULL or described == size
+end
+
 -- All embedded addresses below are formed only inside the actual borrowed data
 -- range. Canonical packed ordering also proves metadata/payload disjointness.
 local function valid(data: voidptr, bytes: uint64): uint64
@@ -761,12 +801,20 @@ local function valid(data: voidptr, bytes: uint64): uint64
     local diagnosticFormat: uint64 = 0ULL
     local identified = false
     local typed = false
+    local debugged = false
     local recordsAt = native.load64(data, native.fieldOffset<Descriptor>("records"))
+    local compiled = false
     if version == 8ULL and diagnosticEnvelope(recordsAt) then
+        debugged = debugEnvelope(recordsAt)
         typed = typedEnvelope(recordsAt)
         identified = identityEnvelope(recordsAt)
+        compiled = recordsAt == native.sizeOf<DescriptorV7>()
         if bytes < recordsAt then
             return 0ULL
+        end
+        if debugged then
+            typed = native.load64(data, native.fieldOffset<DescriptorV6>("typed")) ~= 0ULL
+            debugged = not compiled or native.load64(data, native.fieldOffset<DescriptorV6>("debug")) ~= 0ULL
         end
         diagnosticFormat = native.load64(data, native.fieldOffset<DescriptorV3>("format"))
         if diagnosticFormat ~= DIAGNOSTIC_FORMAT
@@ -855,10 +903,20 @@ local function valid(data: voidptr, bytes: uint64): uint64
         end
         cursor = cursor + blockBytes
     end
-    if typed and recordsAt == native.sizeOf<DescriptorV7>() then
-        if native.load64(data, native.fieldOffset<DescriptorV7>("debug")) ~= 0ULL
-            or native.load64(data, native.fieldOffset<DescriptorV7>("native")) ~= cursor
-        then
+    local debugAt: uint64 = 0ULL
+    if debugged then
+        debugAt = native.load64(data, native.fieldOffset<DescriptorV6>("debug"))
+        if debugAt ~= cursor then
+            return 0ULL
+        end
+        local blockBytes = debugrows.admitted(native.address(data) + debugAt, bytes - debugAt, count)
+        if blockBytes == 0ULL then
+            return 0ULL
+        end
+        cursor = cursor + blockBytes
+    end
+    if compiled then
+        if native.load64(data, native.fieldOffset<DescriptorV7>("native")) ~= cursor then
             return 0ULL
         end
         local size = nativeBytes(data, bytes, cursor)
@@ -949,6 +1007,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
             or total > instructionbound - size
             or nv == 0ULL
             or nv > opcodes.REGISTER_CAPACITY
+            or debugged and not debugMatches(native.address(data) + debugAt, i, size)
             or constants > 65536ULL
             or nextCall > nc
             or callCount > nc - nextCall
@@ -1299,13 +1358,28 @@ end
 -- The typed block of the validated artifact at `d`, or zero when it carries
 -- none.
 local function descriptorTyped(d: voidptr): uint64
+    local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
     if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or not typedEnvelope(native.load64(d, native.fieldOffset<Descriptor>("records")))
+        or not typedEnvelope(records)
+        or native.load64(d, native.fieldOffset<DescriptorV5>("typed")) == 0ULL
     then
         return 0ULL
     end
 
     return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV5>("typed"))
+end
+
+--- The debug block of the validated artifact at `d` (nupp.runtime.core.debugrows),
+--- or zero when it carries none.
+export function descriptorDebug(d: voidptr): uint64
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or not debugEnvelope(native.load64(d, native.fieldOffset<Descriptor>("records")))
+        or native.load64(d, native.fieldOffset<DescriptorV6>("debug")) == 0ULL
+    then
+        return 0ULL
+    end
+
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV6>("debug"))
 end
 
 -- The typed rows by function id of the validated artifact at `d`, or zero

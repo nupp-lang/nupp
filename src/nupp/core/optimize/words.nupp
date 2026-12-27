@@ -1,5 +1,3 @@
-module nupp.core.optimize.words
-
 --- What a graph's word operations make of a value: the constants, casts and
 --- sums the passes that reason about indexes and addresses look through.
 const flat = require("nupp.compiler.vm.graphflat")

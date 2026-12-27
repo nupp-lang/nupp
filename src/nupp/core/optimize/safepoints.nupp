@@ -1,5 +1,3 @@
-module nupp.core.optimize.safepoints
-
 --[[
 Where a collection finds what compiled code holds
 (specs/todo/compiler/optimizing-tier.md, "Checking compiled code").

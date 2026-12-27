@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesmirror
-
 -- Requires itself as it starts, which answers its own export table, published
 -- before its body runs. What it copies out of that table before a function's
 -- statement has run is the function's forwarder.

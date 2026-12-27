@@ -1,5 +1,3 @@
-module nupp.core.optimize.guesses
-
 --[[
 What tier 2 guesses at a function's `assume` sites, from the profile the lower
 tiers keep of it (nupp.runtime.core.profiles). It guesses that a site which has

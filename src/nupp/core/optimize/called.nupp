@@ -1,5 +1,3 @@
-module nupp.core.optimize.called
-
 --[[
 Which functions may be built into the one that calls them
 (specs/todo/compiler/optimizing-tier.md, "Devirtualization and inlining"): the small ones

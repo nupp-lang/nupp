@@ -4,8 +4,6 @@ One function's code, made ahead of time (specs/todo/compiler/optimizing-tier.md,
 guesses nothing and has no guard, unless a profile says what to expect. It holds no
 address: the same bytes run wherever they are put (nupp.core.native.section).
 ]]
-module nupp.core.native.compile
-
 const compile = require("nupp.core.optimize.compile")
 const entries = require("nupp.core.optimize.entries")
 const flatverify = require("nupp.compiler.vm.graphflatverify")

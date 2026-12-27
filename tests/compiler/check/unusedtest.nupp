@@ -1,5 +1,5 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 -- unused-binding: a `local` this file introduces that nothing reads. The
 -- interesting half is what it declines to say -- a parameter, a loop variable,

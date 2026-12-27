@@ -1,5 +1,3 @@
-module nupp.runtime.core.guesttables
-
 -- Lua's table library on the core: concat, insert, remove, move, unpack,
 -- sort (a comparator stepped through its state), Luau's freeze and
 -- isfrozen, and which of them run in replay over a table with a metatable.

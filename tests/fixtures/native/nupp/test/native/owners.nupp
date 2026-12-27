@@ -1,5 +1,3 @@
-module nupp.test.native.owners
-
 -- Lexical owners: a local holding an affine value runs its cleanup at every
 -- way out of its scope, newest first, and not once it has been moved out.
 -- Each owner is a tally's address with its digit in the low bits; releasing

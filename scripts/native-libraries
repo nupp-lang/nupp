@@ -190,6 +190,7 @@ build() (
             version=$LIBFFI_VERSION; sourceHash=$LIBFFI_SHA256; url=$LIBFFI_URL; asset="libffi-$version.tar.gz"; sourceName="libffi-$version"; notice=libffi-core-LICENSE.txt
             dependencies="layout=$(filehash "$ROOT/scripts/c-libraries/libffiprobe.c")"
             ;;
+        icu) version=$ICU_VERSION; sourceHash=$ICU_SHA256; url=$ICU_URL; asset="icu4c-$version-sources.tgz"; sourceName=icu; notice=ICU-LICENSE.txt ;;
         openssl)
             version=$OPENSSL_VERSION; sourceHash=$OPENSSL_SHA256; url=$OPENSSL_URL; asset="openssl-$version.tar.gz"; sourceName="openssl-$version"; notice=OpenSSL-LICENSE.txt
             if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
@@ -227,6 +228,13 @@ build() (
             ;;
         *) die "unknown component $component" ;;
     esac
+    # The Linux libraries that travel with the core stay loadable on a glibc
+    # older than the one that builds them. The path of the header is no input.
+    floor=
+    if [ "$SYSTEM" = linux ]; then
+        floor="-include$ROOT/scripts/c-libraries/glibcfloor.h"
+        dependencies="$dependencies $(filehash "$ROOT/scripts/c-libraries/glibcfloor.h")"
+    fi
     key=$(printf '%s\n' "$component" "$version" "$sourceHash" "$TOOLCHAIN" "$(filehash "$ROOT/scripts/c-libraries/$component.sh")" "$dependencies" | hash)
     destination="$CACHE/c-libraries/$component/$TARGET-$key"
     if valid "$destination" "$key"; then printf '%s\n' "$destination"; exit 0; fi
@@ -305,5 +313,5 @@ build() (
     valid "$destination" "$key" || die 'installed artifact verification failed'
     printf '%s\n' "$destination"
 )
-[ "$#" -gt 0 ] || die 'usage: scripts/native-libraries zlib|zstd|openssl|libcurl|libffi|libuv|isal|cmark|libyaml|sqlite ...'
+[ "$#" -gt 0 ] || die 'usage: scripts/native-libraries zlib|zstd|openssl|libcurl|icu|libffi|libuv|isal|cmark|libyaml|sqlite ...'
 for component in "$@"; do build "$component"; done

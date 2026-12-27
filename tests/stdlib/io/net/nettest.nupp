@@ -10,7 +10,7 @@ local loader: any = require
 local net
 
 local function install(provider: any)
-    net = loader("helpers.providerstate").load("net", provider)
+    net = loader("tests.helpers.providerstate").load("net", provider)
 end
 
 local io_: any = loader("io")
@@ -212,7 +212,7 @@ function M.publicNetworkImportDoesNotInitializeTls(): nil
         connect = function()
         end
     }
-    local load = loader("helpers.providerstate").instance({["io.net"] = true}, {["nupp.io.net"] = underlying,}, {
+    local load = loader("tests.helpers.providerstate").instance({["io.net"] = true}, {["nupp.io.net"] = underlying,}, {
         ["io.net.internal.tls"] = function()
             error("plain network import initialized TLS")
         end,

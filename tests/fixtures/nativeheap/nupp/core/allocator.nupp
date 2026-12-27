@@ -1,5 +1,3 @@
-module nupp.core.allocator
-
 -- The allocator alone (`nupp.runtime.vm.heap`): the header at its
 -- offsets, size classes, chunks touched as they are used, large objects on
 -- mappings of their own, the live-slot check the root walk relies on, reuse

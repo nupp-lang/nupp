@@ -1,6 +1,5 @@
 -- The C entry of a test unit: it opens a service scope, calls the fixture input
 -- word 0 names and answers its result and error (nupp.core.unitrunner).
-module nupp.compiler.backend.arm64.unitentry
 
 const {type Unit} = require("nupp.compiler.backend.backend")
 local arm = require("nupp.compiler.backend.arm64.encode")

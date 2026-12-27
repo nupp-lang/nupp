@@ -4,7 +4,7 @@
 -- (nupp.compiler.vm.corebytecode), so a change that moves an id fails here
 -- however consistently the encoder, admission and dispatch move with it.
 local test = require("assert")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local guestlayout = require("nupp.core.guestlayout")

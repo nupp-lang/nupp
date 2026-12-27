@@ -1,5 +1,3 @@
-module nupp.compiler.vm.programcontract
-
 local kinds = {
     uint8 = {result = "int64", width = 1},
     int32 = {result = "int64", width = 4},

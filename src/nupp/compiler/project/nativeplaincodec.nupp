@@ -1,5 +1,4 @@
 @!internal
-module nupp.compiler.project.nativeplaincodec
 
 local plain = require("nupp.compiler.project.plaincodec")
 

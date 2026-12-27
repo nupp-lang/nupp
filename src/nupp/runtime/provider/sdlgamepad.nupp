@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.sdlgamepad
 
 --[[
 The SDL3 gamepad provider.

@@ -3,7 +3,6 @@ Collision detection between simulated aircraft, over red-black trees. Ported
 from Are We Fast Yet's CD, derived from the CDx benchmark (see
 bench/awfy/notices/).
 ]]
-module awfy.cd
 
 local {type Runnable} = require("awfy.benchmark")
 local som = require("awfy.som")

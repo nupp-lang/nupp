@@ -1,0 +1,81 @@
+-- Running many evaluation tasks at once, and counting what came of them.
+
+local harness = require("harness")
+local tasks = require("coroutine")
+local json = require("serde.json")
+
+--- What `body` answers for each of `values`, in their order, with `jobs` at once.
+--- `completed` is told of each as it ends.
+export function parallel(
+    values: {string},
+    jobs: integer,
+    body: function(string): any,
+    completed: (function(integer, any): nil)?
+): {any}
+    local answers: {any} = {}
+    local nextIndex: integer = 1
+    local doneCount: integer = 0
+
+    local function worker(): nil
+        while true do
+            local index = nextIndex
+            nextIndex = nextIndex + 1
+            local value = values[index]
+            if value == nil then
+                return
+            end
+            local answer = body(value)
+            answers[index] = answer
+            doneCount = doneCount + 1
+            if completed ~= nil then
+                completed(doneCount, answer)
+            end
+        end
+    end
+
+    do
+        const scope = tasks.scope()
+        for _ = 1, math.min(jobs, #values) do
+            scope:spawn(worker)
+        end
+    end
+
+    return answers
+end
+
+--- How many of `records` passed.
+export function rate(records: {any}): any
+    local passed = 0
+    for _, record in ipairs(records) do
+        if record.grade.passed == true then
+            passed = passed + 1
+        end
+    end
+
+    return {
+        tasks = #records,
+        passed = passed,
+        rate = #records > 0 and harness.rounded(passed / #records, 3) or json.NULL,
+    }
+end
+
+--- The middle, ends and sum of `values`.
+export function spread(values: {number}): any
+    if #values == 0 then
+        return json.NULL
+    end
+    table.sort(values)
+    local middle = (#values + 1) // 2
+    local median = #values % 2 == 1 and values[middle] or (values[middle] + values[middle + 1]) / 2
+    local total = 0
+    for _, value in ipairs(values) do
+        total = total + value
+    end
+
+    return {
+        median = harness.rounded(median, 4),
+        min = harness.rounded(values[1], 4),
+        max = harness.rounded(values[#values], 4),
+        total = harness.rounded(total, 4),
+    }
+end

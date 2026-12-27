@@ -1,5 +1,3 @@
-module nupp.compiler.comptime.materialize.derive
-
 -- Closed evaluator surface shared by bundled and package derive recipes.
 -- Provider code can
 -- inspect immutable input handles and assemble forwarding blueprints, but it

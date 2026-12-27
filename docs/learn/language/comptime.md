@@ -5,7 +5,7 @@ order: 120
 # Comptime
 
 `comptime do ... end` is an expression whose value is computed while the file is
-compiled and written into the program as a literal. The block is ordinary Nupp,
+compiled and written into the program as data. The block is ordinary Nupp,
 and none of the work survives into the program.
 
 ```nupp
@@ -57,28 +57,37 @@ A block returns exactly one value, and that value is checked at the site it
 initializes. A result that does not fit its declared type is the ordinary error
 it would have been if you had typed the literal out.
 
-Quotable results are `nil`, booleans, numbers that read back unchanged, strings,
-and acyclic tables of those with no metatable. Every entry commits to a source
-spelling permanently, so the set stops where a literal does: NaN, the
-infinities, functions, threads, and cdata have no spelling to commit to.
+A result is `nil`, a boolean, any number, a string, or a table of those with no
+metatable, keyed by strings, numbers and booleans. A function, a thread or cdata
+exists only while the block runs, so it is refused:
 
-A table the block reaches by two paths is one table while the block runs and
-would be two once quoted, so it is refused rather than quoted twice:
-
-```nupp:refused [shared.nupp]
-local value: {{integer}} = comptime do
-    local shared = {1}
-    return {shared, shared}
+```nupp:refused [visitor.nupp]
+local value = comptime do
+    return {ipairs}
 end
 
 print(value)
 ```
 
-```text [nupp check shared.nupp]
-error: NUPP2413: this table is reachable by more than one path
+```text [nupp check visitor.nupp]
+error: NUPP2413: a function cannot be a comptime result
 ```
 
-Build a separate table for each position, or return the shared part on its own.
+A table the block reaches by two paths is one table in the program too, and a
+table that reaches itself still does:
+
+```nupp
+const pair: {{integer}} = comptime do
+    local shared = {1}
+    return {shared, shared}
+end
+
+print(pair[1] == pair[2]) -- true
+```
+
+A table that comes from a block is frozen, and the program makes it once: every
+evaluation of the block answers the same table, and a store into it raises. Copy
+it to change it.
 
 ## Opaque results materialize at a declaration
 

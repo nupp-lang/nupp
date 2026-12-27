@@ -35,8 +35,6 @@ Its code is after that.
 The digest of the runtime stands for what is built into code and says nothing of
 the backend: the layouts of its structs, and what each handler does.
 ]]
-module nupp.core.native.section
-
 const graphstage = require("nupp.compiler.pe.graphstage")
 const patch = require("nupp.core.stitch.patch")
 const stubs = require("nupp.core.native.stubs")

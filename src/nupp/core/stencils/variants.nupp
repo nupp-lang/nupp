@@ -10,7 +10,6 @@ operand is in is part of the variant: a result lands in `r0` unless `r0`
 still holds something, and an instruction finds its operands in the order
 they were computed.
 ]]
-module nupp.core.stencils.variants
 
 --- The most variants an opcode has besides its generic one.
 export const LIMIT: integer = 8
@@ -50,6 +49,19 @@ export const STEP: any = {
 export const CONSTANT: any = {
     name = "K",
     constant = "K",
+    flow = "next",
+    fields = {{offset = 1, class = "v", mode = "def"}},
+    allocates = true,
+    suspends = false,
+    role = "plain"
+}
+
+--- What the stitcher takes for a library call that answers without calling anything of
+--- the program's (nupp.core.stitch.program): the runtime's one copy of those, which
+--- does what `STEP` does when its arguments are not the usual ones.
+export const LIBRARY: any = {
+    name = "LibCall",
+    constant = "LIBRARY",
     flow = "next",
     fields = {{offset = 1, class = "v", mode = "def"}},
     allocates = true,

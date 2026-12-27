@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.setoperators
 
 local hostcalls = require("nupp.runtime.hostcalls")
 local shapes = require("nupp.runtime.snapshotobjects")

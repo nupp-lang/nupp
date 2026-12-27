@@ -1,0 +1,29 @@
+local book = require("book")
+
+local people = book.open()
+local expected: {[string]: string} = {}
+local names: {string} = {}
+local seed = 7
+for step = 1, 400 do
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    local name = "n" .. tostring(seed // 65536 % 40)
+    if expected[name] == nil then
+        expected[name] = tostring(step)
+        people:add(name, tostring(step))
+        names[#names + 1] = name
+    elseif step % 3 == 0 then
+        local to = "r" .. tostring(step)
+        assert(people:rename(name, to))
+        expected[to] = expected[name] as string
+        expected[name] = nil
+        names[#names + 1] = to
+    else
+        assert(people:remove(name))
+        expected[name] = nil
+    end
+    for _, known in ipairs(names) do
+        local contact = people:find(known)
+        assert((contact ~= nil and contact.number or nil) == expected[known], known .. " after step " .. tostring(step))
+    end
+end
+assert(not people:remove("nobody"))

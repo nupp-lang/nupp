@@ -17,7 +17,6 @@ lost.
 Where the platform has no wake descriptor (Windows), a park sleeps a
 millisecond instead: a poll, which is what the VM's provider does there too.
 ]]
-module nupp.runtime.provider.corewakes
 
 local lanes = require("nupp.runtime.workerlanes")
 local reactor = require("nupp.runtime.reactor")

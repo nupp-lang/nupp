@@ -1,5 +1,3 @@
-module nupp.core.catalogcorecdecl
-
 -- C declarations on the core: the compiler's C declaration client
 -- (nupp.compiler.cinterop.cdecl) over the core's service
 -- (nupp.compiler.corecdecl), which asks libclang through the core's foreign

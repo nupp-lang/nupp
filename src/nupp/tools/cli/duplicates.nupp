@@ -1,5 +1,3 @@
-module nupp.tools.cli.duplicates
-
 local cliModule = require("io.cli")
 local usageError = require("nupp.tools.cli.error").forCommand("duplicates")
 

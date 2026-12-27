@@ -1,15 +1,16 @@
-module nupp.core.catalograndomvalues
-
 -- The public seed API follows main: one seed, ignored extras, no results.
 -- The Lua55 sequence oracle remains in catalog-numbers-random.
 local namespace: any = math
 local stored: any = math.randomseed
-local direct = function(...: any): ...any
+
+local function direct(...: any): ...any
     return (math.randomseed as any)(...)
 end
-local throughNamespace = function(...: any): ...any
+
+local function throughNamespace(...: any): ...any
     return namespace.randomseed(...)
 end
+
 local forms = {direct, stored, throughNamespace}
 
 local function refusal(call: any, value: any, detail: string): nil

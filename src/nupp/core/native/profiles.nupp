@@ -21,8 +21,6 @@ The loops and sites after a function are its own. A site ends with the function 
 called last, 0 and nothing for one that has no name, and the targets after it are the
 functions it usually called, the most usual first. Instructions count from 1.
 ]]
-module nupp.core.native.profiles
-
 const calls = require("nupp.runtime.stitchcalls")
 const guesses = require("nupp.core.optimize.guesses")
 const {type Expected, type Site} = require("nupp.core.optimize.guesses")

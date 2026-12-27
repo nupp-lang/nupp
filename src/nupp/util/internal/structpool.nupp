@@ -6,7 +6,6 @@ Stable C-storage pages for the record and struct pool implementation.
 The common pool loads this allocator only for a struct declaration. Cached row
 references and their backing arrays stay rooted together for the pool's life.
 ]]
-module nupp.util.internal.structpool
 
 local storage = require("nupp.runtime.storage")
 

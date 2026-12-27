@@ -11,7 +11,6 @@ because the useful thing to say is rarely "unknown type": it is that the name
 belongs to a module this file has not required, or that a declaration of it
 exists but is not visible here.
 ]]
-module nupp.compiler.check.resolve
 
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
@@ -32,6 +31,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local imports = require("nupp.compiler.check.imports")
 local capabilities = require("nupp.compiler.capabilities")
 
 --- The ownership type constructors, by the name each is written with.
@@ -1016,6 +1016,11 @@ export function install(c: state.Checker): nil
                             builtinExtensions.type(c, moduleName)
                         end
                     end
+                else
+                    local imported = imports.pathBound(c, calleeParts[1])
+                    if imported then
+                        moduleName = imported .. "." .. table.concat(calleeParts, ".", 2)
+                    end
                 end
                 if moduleaccess.refuse(c, moduleName, callee or node) then
                     return T.any
@@ -1399,7 +1404,8 @@ export function install(c: state.Checker): nil
                     local nested = step and step.tag == "nominal" and step.nestedTypes and step.nestedTypes[typeName]
                         or nil
                     if nested then
-                        c.markToken(lastTok, nil, nested, "type")
+                        c.markToken(lastTok, nil, nested, "type");
+                        (node as any).qualifierDefinition = holder and holder.definition
                         if nested.runtimePath then
                             if nested.declKind == "struct" then
                                 node.reified = ("require(%q).%s"):format(required, nested.runtimePath)
@@ -1430,7 +1436,15 @@ export function install(c: state.Checker): nil
                     local holder = c.lookupEntry(names[1])
                     if holder and holder.requiredModule then
                         moduleName = holder.requiredModule
-                        explicitModuleBinding = true
+                        explicitModuleBinding = true;
+                        (node as any).qualifierDefinition = holder.definition
+                    end
+                else
+                    -- `app.files.File` under `import app`, or under an import of
+                    -- `web.app`, whose last segment stands for the whole path.
+                    local imported = imports.pathBound(c, names[1])
+                    if imported then
+                        moduleName = imported .. "." .. table.concat(names, ".", 2)
                     end
                 end
                 if moduleaccess.refuse(c, moduleName, lastTok) then

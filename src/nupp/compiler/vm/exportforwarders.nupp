@@ -7,7 +7,6 @@ function itself when its statement runs, beside the export table. A partner
 that copied the forwarder calls the function from then on, and calls nil
 before then, as main's forwarder does.
 ]]
-module nupp.compiler.vm.exportforwarders
 
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local values = require("nupp.compiler.vm.taggedvalues")

@@ -6,7 +6,6 @@ The gamepad provider `io.gamepad.open` uses.
 A test installs the deterministic provider for the rest of the process, which
 takes the place of the native provider.
 ]]
-module nupp.gamepad.registry
 
 local contracts = require("nupp.gamepad.contracts")
 local bindings = require("nupp.runtime.bindings.gamepad")

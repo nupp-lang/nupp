@@ -6,8 +6,6 @@ refuses stays bytecode, and the build says how many and why.
 A build that is asked for it by NUPP_CORE_RELEASE=1 (`requested`) keeps the code of
 each function by its bytecode, so the next compiles only what changed.
 ]]
-module nupp.core.native.release
-
 const called = require("nupp.core.optimize.called")
 const compile = require("nupp.core.native.compile")
 const optimize = require("nupp.core.optimize.compile")

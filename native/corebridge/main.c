@@ -1087,23 +1087,24 @@ static int aheadoftime (uint64_t operation) {
  * what goes in the pages and who holds them (nupp.runtime.core.compiledcode).
  *
  * The rest are the channel between a running program and the compiler it
- * carries, refused under the no-JIT gate like the others. CODE_REQUEST
- * queues the request record of `bytes` (at most CODE_RECORD_BYTES) at `code`
- * for this thread and answers 1, or 0 when the queue is full; CODE_TAKE
- * answers the oldest queued record, or 0 for none; CODE_FORGET drops every
- * queued or taken record in the `bytes` at `code`, which are about to be
- * unmapped. CODE_LOAD answers the word at `code`, and CODE_STORE32 and
- * CODE_STORE64 store `bytes` there as a word of that width and answer 1:
- * how a compiler, which is guest code, reads a request and the bytecode it
- * names, fills the pages it mapped and answers the request. A load checks
- * only that `code` is not null. A store is refused, answering 0, unless its
- * word lies wholly in pages CODE_MAP answered and neither CODE_PROTECT nor
- * CODE_FREE has reached since, or in one of the newest CODE_REQUESTS
- * records this thread's CODE_TAKE answered. CODE_CALL answers the address
- * stitched code reaches what its stencils name by the `bytes` at `code`
- * (native/corec/stencilcalls.h), and CODE_HANDLER that of the interpreter's
- * handler that goes into it at site `bytes`. Both answer 0 when this runtime
- * runs none. CODE_COUNT answers what `nuppstitchcount` does for `bytes`.
+ * carries, refused under the no-JIT gate like the others, but for what
+ * `aheadoftime` names. CODE_REQUEST queues the request record of `bytes` (at
+ * most CODE_RECORD_BYTES) at `code` for this thread and answers 1, or 0 when
+ * the queue is full; CODE_TAKE answers the oldest queued record, or 0 for
+ * none; CODE_FORGET drops every queued or taken record in the `bytes` at
+ * `code`, which are about to be unmapped. CODE_LOAD answers the word at
+ * `code`, and CODE_STORE32 and CODE_STORE64 store `bytes` there as a word of
+ * that width and answer 1: how a compiler, which is guest code, reads a
+ * request and the bytecode it names, fills the pages it mapped and answers the
+ * request. A load checks only that `code` is not null. A store is refused,
+ * answering 0, unless its word lies wholly in pages CODE_MAP answered and
+ * neither CODE_PROTECT nor CODE_FREE has reached since, or in one of the
+ * newest CODE_REQUESTS records this thread's CODE_TAKE answered. CODE_CALL
+ * answers the address stitched code reaches what its stencils name by the
+ * `bytes` at `code` (native/corec/stencilcalls.h), and CODE_HANDLER that of
+ * the interpreter's handler that goes into it at site `bytes`. Both answer 0
+ * when this runtime runs none. CODE_COUNT answers what `nuppstitchcount` does
+ * for `bytes`.
  *
  * CODE_ADD puts more code in pages already sealed, so that many functions
  * share them. The first word at `code`, which can be any memory, is where to

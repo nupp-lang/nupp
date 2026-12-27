@@ -5,7 +5,6 @@ A cold worker keeps its checked trees while it discovers and loads foreign
 call targets. Pause between groups of trees so checking support for a large
 program does not have to finish in one worker request.
 ]]
-module nupp.tools.build.catalogsupport
 
 const TREES_PER_REQUEST = 16
 

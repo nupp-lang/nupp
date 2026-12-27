@@ -24,7 +24,6 @@ Record instances are ordinary tables, cleared on release. Struct rows are
 zero-filled on acquisition and occupy pages that never move. Record pools
 work on every backend; struct pools require C storage.
 ]]
-module nupp.util.internal.pool
 
 local metatable = require("nupp.internal.metatable")
 

@@ -11,8 +11,8 @@
 -- `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
 -- build/pe-graphstage-survey.txt.
 local test = require("assert")
-local paths = require("helpers.paths")
-local scratchdir = require("helpers.scratchdir")
+local paths = require("tests.helpers.paths")
+local scratchdir = require("tests.helpers.scratchdir")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local handlers = require("nupp.compiler.pe.handlers")
 local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
@@ -140,7 +140,7 @@ block2:
         local emitted = selector.run(f, true)
         local hasCompare = false
         for reg = 0, 15 do
-            hasCompare = hasCompare or emitted.bytes:find(x64.integerImmediate(reg, 7, 0), 1, true) ~= nil
+            hasCompare = hasCompare or emitted.bytes:find(x64.registers(64, "\x85", reg, reg), 1, true) ~= nil
         end
         test.eq(hasCompare, predicate == "slt", "signed comparison needs more than ZF")
     end

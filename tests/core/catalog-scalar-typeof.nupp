@@ -1,5 +1,3 @@
-module nupp.core.catalogscalartypeof
-
 local ffi = require("ffi")
 
 local function check<T>(witness: ctype<T>, width: integer): nil

@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilerfront
-
 -- The compiler's lexer and parser running on the core, as Lua's `load` runs
 -- them: tokens of a small chunk, then its tree. Each stage runs protected,
 -- so a failure in it reports its own error.

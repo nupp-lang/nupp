@@ -17,7 +17,6 @@ end
 assert(unit:run({i = 32}) == 42)
 ```
 ]]
-module compiler
 
 const diagnosticMod = require("nupp.compiler.diagnostic")
 const diagnosticsMod = require("nupp.compiler.diagnostics")

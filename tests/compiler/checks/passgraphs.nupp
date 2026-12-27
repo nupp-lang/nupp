@@ -7,7 +7,6 @@ Every graph takes the same parameters, the address of a small memory and five
 words, and gives a word. Blocks that go back, to themselves above all, count
 down one of their parameters, so every graph ends.
 ]]
-module tests.compiler.checks.passgraphs
 
 local loader: any = require
 local ir: any = loader("nupp.compiler.backend.ir")

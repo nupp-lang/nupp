@@ -1,0 +1,88 @@
+-- Where a save's bytes go (`nupp.snapshot.sizes`).
+local snapshot = require("nupp.snapshot")
+local test = require("assert")
+
+local M = {}
+
+local record Actor
+    name: string
+    x: number
+    health: integer
+    tags: {string}
+end
+
+local function world(count: integer): any
+    local actors: {Actor} = {}
+    local places: {number} = {}
+    for id = 1, count do
+        actors[id] = Actor(name = "actor" .. tostring(id), x = id * 0.5, health = 100, tags = {"actor", "live"})
+        places[id] = id * 2.0
+    end
+
+    return {actors = actors, places = places}
+end
+
+local function row(sizes: {snapshot.Size}, name: string): snapshot.Size
+    for _, size in ipairs(sizes) do
+        if size.name == name then
+            return size
+        end
+    end
+    error("no row " .. name)
+end
+
+function M.sizesCoverRootsTypesAndPaths(): nil
+    local bytes = snapshot.save(world(100))
+    local sizes = snapshot.sizes(bytes)
+    assert(sizes.bytes == #bytes and sizes.encoded > sizes.bytes)
+    test.eq(#sizes.roots, 1)
+    test.eq(row(sizes.roots, "value").bytes, sizes.encoded)
+    test.eq(row(sizes.types, "Actor").count, 100)
+    test.eq(row(sizes.paths, "value.actors[]").count, row(sizes.paths, "value.actors").count - 1)
+    test.eq(row(sizes.paths, "value.actors[].name").count, 100)
+    test.eq(row(sizes.paths, "value.places").count, 1)
+    assert(row(sizes.paths, "value.actors").bytes > row(sizes.paths, "value.actors[].name").bytes)
+    local total: integer = 0
+    for index, size in ipairs(sizes.types) do
+        total += size.bytes
+        assert(index == 1 or sizes.types[index - 1].bytes >= size.bytes, "the most bytes come first")
+    end
+    assert(total <= sizes.encoded and total * 100 > sizes.encoded * 95, "the types account for the save")
+end
+
+function M.aPathOfAnyLengthIsARow(): nil
+    local chain: any = nil
+    for _ = 1, 500 do
+        chain = {next = chain}
+    end
+    assert(#snapshot.sizes(snapshot.save(chain)).paths < 10)
+end
+
+function M.aDurableSavesSectionsAreRoots(): nil
+    local bytes = snapshot.durable(world(20), {
+        application = "sizes",
+        version = 1,
+        sections = function(value: any): {[string]: any}
+            return {first = value.actors[1]}
+        end
+    })
+    local sizes = snapshot.sizes(bytes)
+    test.eq(#sizes.roots, 2)
+    assert(row(sizes.roots, "root").bytes > row(sizes.roots, "section first").bytes)
+    test.eq(row(sizes.paths, "section first.name").count, 1)
+end
+
+-- What a program's own test does to keep its saves small.
+function M.aSaveStaysWithinItsBytes(): nil
+    local bytes = snapshot.save(world(1000))
+    assert(#bytes <= 12000, ("%d bytes: `nupp snapshot inspect` says where they go"):format(#bytes))
+end
+
+function M.bytesThatAreNoSaveAreRefused(): nil
+    for _, bytes in ipairs({"", "NUPPSAV1", "text", snapshot.saveData({1})}) do
+        local ok, problem = pcall(snapshot.sizes, bytes)
+        assert(not ok and tostring(problem):find("not a save", 1, true), tostring(problem))
+    end
+end
+
+return M

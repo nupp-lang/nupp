@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.wgpumemory
 
 --[[
 The pinned wgpu-native ABI's structs, and the C memory a call passes them in.

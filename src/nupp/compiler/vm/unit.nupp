@@ -11,7 +11,6 @@ What is added goes in as pieces of text with no line break before the source's
 own last line. Lines keep their numbers, and a place is moved back over the
 pieces before it is reported.
 ]]
-module nupp.compiler.vm.unit
 
 local bundled = require("nupp.compiler.bundled")
 local corechunk = require("nupp.compiler.vm.corechunk")

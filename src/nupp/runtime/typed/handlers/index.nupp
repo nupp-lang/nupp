@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.index
-
 --[[
 Indexing and equality of values whose type is known only when the program runs.
 Each means what today's instruction it stands for does, metamethods and errors

@@ -1,5 +1,3 @@
-module nupp.tools.build.requires
-
 --[[
 The modules a Lua chunk requires, read from its syntax.
 

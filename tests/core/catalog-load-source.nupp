@@ -1,5 +1,3 @@
-module nupp.core.catalogloadsource
-
 -- Lua's loaders over source text, which the compiler this program carries
 -- compiles on the core (named below, as the test runner names it): the
 -- chunk's locals, loops, closures, tables, string methods, protected
@@ -162,7 +160,7 @@ end
 
 -- A Nupp module's source compiled on the core as a module instance: each
 -- instance holds its own state and calls what its environment stands in.
-const instancePath = compilerRoot .. "/tests/core/catalog-load-instance.nupp"
+const instancePath = compilerRoot .. "/tests/core/src/nupp/core/loadinstance.nupp"
 local stood: any = setmetatable(
     {
         require = function(name: string): any

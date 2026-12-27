@@ -10,7 +10,6 @@ through `field` here, which answers what the record holds, as the view answers
 a production field, and as a record the checker made, a detached rewrite, or an
 attribute or fact the parser or checker left on the record is read.
 ]]
-module nupp.compiler.check.syntaxreads
 
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 

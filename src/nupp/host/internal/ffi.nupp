@@ -1,5 +1,3 @@
-module nupp.host.internal.ffi
-
 -- The optional host's foreign API. Only a host can supply the operations.
 -- Checking this record must never make an absent host library loadable.
 local record ffi
@@ -38,9 +36,6 @@ local record ffi
     --- Adds C declarations to the global C namespace.
     declare: function(def: string)
 
-    --- The older name of `declare`, until `cdef` is reserved.
-    cdef: function(def: string)
-
     --- Loads a shared library and returns its namespace.
     load: function(name: string, globalValue: boolean?): any
 
@@ -54,4 +49,4 @@ local record ffi
     arch: string
 end
 
-export = ffi
+return ffi

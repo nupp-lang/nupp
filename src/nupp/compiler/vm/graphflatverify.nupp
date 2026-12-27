@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphflatverify
-
 --- The flat graph's verifier, and its view as nested blocks for the readers
 --- that still take nupp.compiler.vm.graph's.
 local graph = require("nupp.compiler.vm.graph")

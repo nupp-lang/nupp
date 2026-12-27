@@ -26,7 +26,6 @@ two `uint32` halves, high first, combined through `nupp.compiler.bitops`.
 Reading input with `string.byte` and assembling little-endian words preserves
 identical digests across host representations.
 ]]
-module nupp.compiler.hash
 
 local sha256Digest = require("nupp.digest.internal.sha256")
 local bitops = require("nupp.compiler.bitops")

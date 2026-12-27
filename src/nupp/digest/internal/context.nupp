@@ -9,7 +9,6 @@ retains ownership of its destination. Dropping an unfinished context also closes
 its provider state. Allocation, encoding, and cleanup use retained module methods;
 context operations perform no provider resolution.
 ]]
-module nupp.digest.internal.context
 
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")

@@ -1,10 +1,9 @@
-module nupp.compiler.vm.taggedprofile
-
 local graph = require("nupp.compiler.vm.graph")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local cst = require("nupp.compiler.syntax.cst")
+local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
 local lexer = require("nupp.compiler.syntax.lexer")
 local indexedviews = require("nupp.compiler.types.indexedviews")
 local indexedaccess = require("nupp.compiler.vm.indexedaccess")
@@ -31,6 +30,8 @@ local recordfacts = require("nupp.compiler.vm.recordfacts")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
 local coverage = require("nupp.compiler.coverage")
+local frozen = require("nupp.core.bytecode.frozen")
+local frozenvalues = require("nupp.compiler.vm.frozenvalues")
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
 local cleanupProfile = taggedstatements.cleanupProfile
@@ -427,23 +428,8 @@ export function valueLiteral(ctx: any, node: any, expected: string?): integer
     return literal(ctx, node, expected)
 end
 
--- The order a comptime table's keys are built in: numbers, then strings,
--- then booleans, each in its own order, so a value builds the same way twice.
-local function keyBefore(a: any, b: any): boolean
-    local ranks: {[string]: integer} = {number = 1, string = 2, boolean = 3}
-    local ra, rb = ranks[type(a)], ranks[type(b)]
-    if ra ~= rb then
-        return ra < rb
-    elseif type(a) == "boolean" then
-        return a == false and b == true
-    end
-
-    return a < b
-end
-
--- Plain data a comptime block produced, built as the program runs: a scalar
--- as its constant, a table as a fresh one holding its keys' values.
-local function comptimeData(ctx: any, node: any, value: any): integer
+-- The constant a scalar comptime result is.
+local function comptimeScalar(ctx: any, node: any, value: any): integer
     local kind = type(value)
     if value == nil then
         return ctx.emit(node, "Nil", {}, "tagged") as integer
@@ -451,34 +437,13 @@ local function comptimeData(ctx: any, node: any, value: any): integer
         return ctx.emit(node, "K", {pool(ctx, value and "true" or "false", "")}, "tagged") as integer
     elseif kind == "string" then
         return ctx.emit(node, "K", {pool(ctx, "str", value)}, "tagged") as integer
-    elseif kind == "number" then
-        if math.type(value) == "integer" then
-            return ctx.emit(node, "K", {pool(ctx, "int64", tostring(value))}, "tagged") as integer
-        end
-        return ctx.emit(node, "K", {pool(ctx, "num", imagebytes.floatbytes(value as number))}, "tagged") as integer
     end
-    need(kind == "table", "a comptime value is plain data")
-    local keys = {}
-    for key in pairs(value) do
-        keys[#keys + 1] = key
+    need(kind == "number", "a comptime value lacks the callsite that reads it")
+    if math.type(value) == "integer" then
+        return ctx.emit(node, "K", {pool(ctx, "int64", tostring(value))}, "tagged") as integer
     end
-    table.sort(keys, keyBefore)
-    local held = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
-    for _, key in ipairs(keys) do
-        local heldKey = ctx.hold(comptimeData(ctx, node, key))
-        local entry = comptimeData(ctx, node, value[key])
-        if ctx.block == nil then
-            ctx.release(heldKey)
-            ctx.release(held)
-            return nil as any
-        end
-        ctx.emit(node, "SetIdx", {ctx.readHeld(held), ctx.readHeld(heldKey), entry}, nil)
-        ctx.release(heldKey)
-    end
-    local result = ctx.readHeld(held)
-    ctx.release(held)
 
-    return result as integer
+    return ctx.emit(node, "K", {pool(ctx, "num", imagebytes.floatbytes(value as number))}, "tagged") as integer
 end
 
 -- The runtime module whose keyed field codec a materialized
@@ -585,18 +550,21 @@ materialized = function(ctx: any, node: any, item: any): integer?
     error("tagged graph: a comptime materialization's " .. tostring(tag) .. " is not lowered on the core yet", 0)
 end
 
--- A `comptime` block the checker ran stands for the value it produced,
--- which the checker quoted as Lua source of plain data, or, materialized,
--- the code it chose to make it.
+-- A `comptime` block the checker ran stands for the value it produced: a
+-- scalar its frozen region holds, anything larger read from that region as
+-- the program runs, or, materialized, the code the checker chose to make it.
 export function comptime(ctx: any, node: any, expected: string?): integer
     need(expected == nil or expected == "tagged", "comptime requires tagged destination")
     if node.materializedIR ~= nil then
         return materialized(ctx, node, node.materializedIR) as integer
     end
-    local text = need(node.comptimeValue, "a comptime block lacks its checked value")
-    local chunk = need(load("return " .. text, "=comptime", "t", {}), "a comptime value does not load")
+    local bytes = need(node.comptimeValue, "a comptime block lacks its checked value")
+    local reader = catalog(ctx).frozenReads[node]
+    if reader ~= nil then
+        return frozenvalues.read(ctx, node, reader) as integer
+    end
 
-    return comptimeData(ctx, node, chunk())
+    return comptimeScalar(ctx, node, frozen.decode(bytes))
 end
 
 export function constant(ctx: any, node: any, expected: string?): integer
@@ -1227,6 +1195,9 @@ export function hooks(keepRecords: boolean?): any
         gpu = true,
         allow = true,
         nosuspend = true,
+        -- What a function written outside its type's block is there.
+        default = true,
+        override = true,
         -- Effect regions the checker holds the body to; nothing runs for them.
         noalloc = true,
         noraise = true,
@@ -1940,6 +1911,42 @@ export function hooks(keepRecords: boolean?): any
     -- instances' metatable, its own __index, so metamethods written on it
     -- apply to them.
     local recordTable: function(any, any): integer?
+
+    -- Makes the closure of the function `entry` and stores it as member `name` of the
+    -- type's table `held`. Answers the closure, held.
+    local function storeMember(ctx: any, entry: any, held: any, name: string): any
+        local func = ctx.hold(closure(ctx, entry))
+        local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
+        ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
+        -- A method named as a cleanup is registered as it is made.
+        local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
+        for _, registration in ipairs(registrations) do
+            local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
+            ctx.emit(entry, "LibCall", {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)}, "tagged")
+        end
+
+        return func
+    end
+
+    -- `function File.close(self)` outside the block that declares `File`: stored in
+    -- the type's table, and an interface's default in each type above it that takes it.
+    local function memberStatement(ctx: any, stat: any): nil
+        local declaration = stat.ownerDeclaration
+        local table = ctx.expression(outsidedefaults.ownerName(declaration), "tagged")
+        if table == nil then
+            return
+        end
+        local held = ctx.hold(table)
+        local func = storeMember(ctx, stat, held, recordcallables.storedMember(declaration, stat))
+        for _, taker in ipairs(catalog(ctx).defaultTakers[stat] or {}) do
+            local owner = ctx.expression(outsidedefaults.ownerName(taker.declaration), "tagged")
+            local key = ctx.emit(stat, "K", {pool(ctx, "str", taker.member)}, "tagged")
+            ctx.emit(stat, "SetIdx", {owner, key, ctx.readHeld(func)}, nil)
+        end
+        ctx.release(func)
+        ctx.release(held)
+    end
+
     profile.recordValue = function(ctx: any, stat: any): integer?
         if catalog(ctx).byDefinition[stat.name.definition] == nil then
             return nil
@@ -2014,16 +2021,7 @@ export function hooks(keepRecords: boolean?): any
                 or entry.kind == "constructorDecl" and "\0new" .. tostring(entry.constructorIndex)
                 or nil
             if name then
-                local func = ctx.hold(closure(ctx, entry))
-                local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
-                ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
-                -- A method named as a cleanup is registered as it is made.
-                local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
-                for _, registration in ipairs(registrations) do
-                    local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
-                    ctx.emit(entry, "LibCall", {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)}, "tagged")
-                end
-                ctx.release(func)
+                ctx.release(storeMember(ctx, entry, held, name))
             elseif entry.kind == "recordDecl" and entry.name and ctx.bound(entry.name.definition) then
                 -- The nested record was made first; its table is reached
                 -- through the declaration's, as `R.Nested`.
@@ -2137,6 +2135,10 @@ export function hooks(keepRecords: boolean?): any
         end
     end
     profile.functionStatement = function(ctx: any, stat: any): nil
+        if outsidedefaults.isMember(stat) then
+            memberStatement(ctx, stat)
+            return
+        end
         local name = stat.name
         local fields = {}
         for _, part in ipairs(name) do

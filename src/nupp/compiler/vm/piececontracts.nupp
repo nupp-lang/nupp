@@ -1,5 +1,3 @@
-module nupp.compiler.vm.piececontracts
-
 -- What a module piece (nupp.compiler.vm.corepiece) kept from an earlier build
 -- must still hold when it is loaded again: the store seals a piece's bytes,
 -- not its meaning, so a piece is revalidated before a link reads it. Each of

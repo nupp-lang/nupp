@@ -1,5 +1,3 @@
-module nupp.core.bytecode.objectrules
-
 --[[
 What each opcode may do with a typed object, a record `NEW.<CLASS>` places
 (specs/todo/compiler/core-interpreter.md#checking-objects). The runtime follows
@@ -117,6 +115,8 @@ for _, class in ipairs(STORED) do
 end
 each("LOADF.V", rule("load"))
 each("LOADF.I64 LOADF.F64", rule("load", 0, "", true))
+-- The check follows no region the program holds, and the compiler emits none yet.
+each("NEW.HELD", rule("refused"))
 -- Owned objects are freed by a `DROP` the check does not follow, and nothing
 -- makes a span yet.
 each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP SPANLEN", rule("refused"))

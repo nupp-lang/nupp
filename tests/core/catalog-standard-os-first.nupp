@@ -1,5 +1,3 @@
-module nupp.core.catalogstandardosfirst
-
 -- The os namespace's own module initialized before anything reads Lua's os,
 -- as the compiler CLI's first command does: it finds the core's os library
 -- and extends it. Each check adds a bit.

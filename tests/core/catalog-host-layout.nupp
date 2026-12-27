@@ -1,5 +1,3 @@
-module nupp.core.cataloghostlayout
-
 -- The compiler's host layout key on the native core, which publishes
 -- neither the VM's key nor LuaJIT's `jit`: it comes from the runtime's own
 -- description of the machine, so a build there stamps and signs a binary

@@ -9,7 +9,7 @@
 -- generated C, where the code at the address follows the generated runtime's
 -- handler convention.
 local test = require("assert")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local service = require("nupp.compiler.vm.nativeservice")
 local units = require("nupp.compiler.pe.units")

@@ -3,8 +3,6 @@ How code made ahead of time calls the runtime (nupp.core.native.section): a piec
 each function called, which every caller of it shares. It reads the address from a
 word after it, which is all of the code that differs from one process to the next.
 ]]
-module nupp.core.native.stubs
-
 const arm = require("nupp.compiler.backend.arm64.encode")
 const code = require("nupp.compiler.backend.x64.code")
 const patch = require("nupp.core.stitch.patch")

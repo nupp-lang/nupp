@@ -8,15 +8,23 @@
  */
 #include "nuppcore.h"
 #include "stencilcalls.h"
+
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+#include "ownedruntime.h"
+
+#else
+
 #include "chunkopcodes.h"
 #include "context.h"
 #include "frameaccess.h"
 #include "frames.h"
-#include "guestscope.h"
+#include "heap.h"
 #include "servicescope.h"
 #include "stitching.h"
 #include "stitchindex.h"
-#include "heap.h"
+
+#endif
 
 enum {
   DISPLACEMENT_OFFSET = 4,
@@ -25,12 +33,92 @@ enum {
 
   /* What is counted besides each opcode. */
   ENTRIES = OPCODES,
-  PASSED,
-  LEFT,
-  COUNTS
+  PASSED = OPCODES + 1,
+  LEFT = OPCODES + 2,
+  COUNTS = OPCODES + 3
 };
 
+/* A handler of the dispatch table, by the convention of the runtime's. `GO_ON`
+ * leaves a handler written here for the one of the instruction at `pc`, and
+ * `RUN` calls one that returns here. The names are what the table holds for
+ * each handler written here. */
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+typedef const void *handler;
+
+/* A handler here is called from ownedcall.S, which goes on at the handler it
+ * leaves in this. */
+static _Thread_local struct handlerstate *going;
+
+static uint64_t goon (handler to, void *pc, void *regs, void *ints,
+                      void *floats, void *ctx, void *frame) {
+  going->pc = pc;
+  going->regs = regs;
+  going->ints = ints;
+  going->floats = floats;
+  going->ctx = ctx;
+  going->frame = frame;
+  going->handler = to;
+
+  return 0;
+}
+
+#define HANDLER
+#define HANDLERS nupp_owned_dispatch
+#define GO_ON(handlers, pc, ...)                                               \
+  return goon((handlers)[*(const uint8_t *)(pc)], (pc), __VA_ARGS__)
+#define RUN(handler, ...)                                                      \
+  nuppownedcall(&nuppownedcurrent, (handler), OWNED_ARGUMENTS(__VA_ARGS__))
+
+#define ENTERS_FUNCTION nuppownedsite0
+#define JUMPS nuppownedsite1
+#define STOPS nuppownedsite2
+#define CALLS_TYPED nuppownedsite3
+#define MARKS_STORE nuppownedsite4
+#define RETURNS nuppownedsite5
+#define STEPS_OVER nuppownedsite6
+
+/* The site of `stepover`, which stitching.nupp has no number for. */
+enum { STEPPED_OVER = 6 };
+
+_Static_assert(STITCHING_FIRST_INSTRUCTION == 0, "nuppownedsite0");
+_Static_assert(STITCHING_JUMP == 1, "nuppownedsite1");
+_Static_assert(STITCHING_ANY == 2, "nuppownedsite2");
+_Static_assert(STITCHING_CALL == 3, "nuppownedsite3");
+_Static_assert(STITCHING_STORE == 4, "nuppownedsite4");
+_Static_assert(STITCHING_RETURN == 5, "nuppownedsite5");
+
+#define OFFSET(record, field) FIELD_##record##_##field
+
+#else
+
+typedef nupp_handler handler;
+
 extern const nupp_handler nupp_dispatch[OPCODES];
+
+#define HANDLER NUPP_HANDLER
+#define HANDLERS nupp_dispatch
+#define GO_ON(handlers, pc, ...)                                               \
+  NUPP_MUSTTAIL return (handlers)[*(const uint8_t *)(pc)]((pc), __VA_ARGS__)
+#define RUN(handler, ...) (handler)(__VA_ARGS__)
+
+#define ENTERS_FUNCTION enterfunction
+#define JUMPS jump
+#define STOPS stopat
+#define CALLS_TYPED calltyped
+#define MARKS_STORE markstore
+#define RETURNS returned
+#define STEPS_OVER stepover
+
+static NUPP_HANDLER uint64_t markstore (void *pc, void *regs, void *ints,
+                                        void *floats, void *ctx, void *frame);
+
+#define OFFSET(record, field) offsetof(record, field)
+
+#endif
+
+/* The word `field` of the `record` at `at`. */
+#define WORD(at, record, field) native_load64((at), OFFSET(record, field))
 
 /* What this thread's program has done in stitched code: how often it had the
  * runtime do each opcode, how often it went in, how many instructions it passed
@@ -43,13 +131,13 @@ uint64_t nuppstitchcount (uint64_t which) {
 
 /* What the stencil that marks a snapshot card takes the heap to be. */
 _Static_assert(NUPP_CARD_KIND == HEAP_KIND_CELL, "kind");
-_Static_assert(NUPP_CARD_CLASS == offsetof(heap_Header, sizeClass), "class");
+_Static_assert(NUPP_CARD_CLASS == OFFSET(heap_Header, sizeClass), "class");
 _Static_assert(NUPP_CARD_LARGE == HEAP_CLASS_LARGE, "large");
 _Static_assert(NUPP_CARD_STACKED == HEAP_CLASS_STACKED, "stacked");
 _Static_assert(NUPP_CARD_LARGEBACK == HEAP_LARGE_PREFIX - HEAP_LARGE_CARD,
                "large card");
 _Static_assert(NUPP_CARD_CHUNK == HEAP_CHUNK_MASK, "chunk");
-_Static_assert(NUPP_CARD_TABLE == offsetof(heap_ChunkHeader, cards), "cards");
+_Static_assert(NUPP_CARD_TABLE == OFFSET(heap_ChunkHeader, cards), "cards");
 _Static_assert(NUPP_CARD_SHIFT == HEAP_SNAPSHOT_CARD_SHIFT, "shift");
 
 /* Has `next` name the active frame, where it starts. */
@@ -76,8 +164,8 @@ static _Thread_local struct stitchedexit stepped;
 
 /* Any instruction after that one. It returns to `step`, since each handler goes
  * on to the next by a tail call. */
-static NUPP_HANDLER uint64_t stepover (void *pc, void *regs, void *ints,
-                                       void *floats, void *ctx, void *frame) {
+static HANDLER uint64_t stepover (void *pc, void *regs, void *ints,
+                                  void *floats, void *ctx, void *frame) {
   (void)ctx;
   stepped = (struct stitchedexit){pc, frame, regs, ints, floats};
 
@@ -91,12 +179,9 @@ static NUPP_HANDLER uint64_t stepover (void *pc, void *regs, void *ints,
   SIXTEEN(handler), SIXTEEN(handler), SIXTEEN(handler), SIXTEEN(handler)
 
 /* The dispatch table while one instruction runs. */
-static const nupp_handler steptable[OPCODES] = {
-    SIXTYFOUR(stepover), SIXTYFOUR(stepover), SIXTYFOUR(stepover),
-    SIXTYFOUR(stepover)};
-
-static NUPP_HANDLER uint64_t markstore (void *pc, void *regs, void *ints,
-                                        void *floats, void *ctx, void *frame);
+static const handler steptable[OPCODES] = {
+    SIXTYFOUR(STEPS_OVER), SIXTYFOUR(STEPS_OVER), SIXTYFOUR(STEPS_OVER),
+    SIXTYFOUR(STEPS_OVER)};
 
 /* Has the interpreter run the instruction at `next` and no other, and leaves in
  * `next` where it goes on. When the instruction ended the run, or raised an
@@ -106,15 +191,15 @@ static uint64_t step (void *ctx, struct stitchedexit *next) {
   void *table = native_loadPointer(ctx, CONTEXT_DISPATCH_TABLE);
   uint8_t opcode = *(const uint8_t *)next->pc;
 
-  if (((const nupp_handler *)table)[opcode] == markstore) {
+  if (((const handler *)table)[opcode] == MARKS_STORE) {
     stitching_stored(next->frame, next->pc);
   }
 
   stepped.pc = NULL;
   native_storePointer(ctx, CONTEXT_DISPATCH_TABLE, (void *)steptable);
 
-  uint64_t result = nupp_dispatch[opcode](next->pc, next->regs, next->ints,
-                                          next->floats, ctx, next->frame);
+  uint64_t result = RUN(HANDLERS[opcode], next->pc, next->regs, next->ints,
+                        next->floats, ctx, next->frame);
 
   native_storePointer(ctx, CONTEXT_DISPATCH_TABLE, table);
   *next = stepped;
@@ -135,14 +220,13 @@ static bool follows (const struct stitchedexit *before,
  * returned to. A coroutine ends and yields in frames that are neither. */
 static bool calls (const struct stitchedexit *before, uint64_t caller,
                    const struct stitchedexit *after) {
-  const frames_Frame *frame = after->frame;
-
   if (stitching_returns(*(const uint8_t *)before->pc)) {
-    return (uint64_t)(uintptr_t)frame == caller;
+    return (uint64_t)(uintptr_t)after->frame == caller;
   }
 
-  return frame != before->frame &&
-         frame->previous == (uint64_t)(uintptr_t)before->frame;
+  return after->frame != before->frame &&
+         WORD(after->frame, frames_Frame, previous) ==
+             (uint64_t)(uintptr_t)before->frame;
 }
 
 /* The instruction where this thread's program went into the stitched code it is
@@ -207,7 +291,7 @@ static const struct stitchedmove *onward (uint64_t answer, void *ctx,
     }
     else {
       const struct stitchedexit before = *next;
-      uint64_t caller = ((const frames_Frame *)before.frame)->previous;
+      uint64_t caller = WORD(before.frame, frames_Frame, previous);
 
       step(ctx, next);
 
@@ -230,11 +314,10 @@ static const struct stitchedmove *onward (uint64_t answer, void *ctx,
 
 /* The instruction at `pc` in `at`, with the frame's windows. */
 static struct stitchedexit within (void *at, void *pc) {
-  const frames_Frame *frame = at;
-
-  return (struct stitchedexit){pc, at, (void *)(uintptr_t)frame->values,
-                               (void *)(uintptr_t)frame->integers,
-                               (void *)(uintptr_t)frame->floats};
+  return (struct stitchedexit){
+      pc, at, native_loadPointer(at, OFFSET(frames_Frame, values)),
+      native_loadPointer(at, OFFSET(frames_Frame, integers)),
+      native_loadPointer(at, OFFSET(frames_Frame, floats))};
 }
 
 const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
@@ -263,7 +346,7 @@ const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
   }
 
   const struct stitchedexit before = next;
-  uint64_t caller = ((const frames_Frame *)at)->previous;
+  uint64_t caller = WORD(at, frames_Frame, previous);
 
   step(ctx, &next);
 
@@ -299,14 +382,19 @@ elsewhere (uint64_t status, void *ctx, void *at, void *pc) {
   NUPP_STITCH_SHARED(name) {                                                   \
     servicescope_ServiceScope *scope =                                         \
         native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);                        \
-    void *regs = (void *)(uintptr_t)((const frames_Frame *)at)->values;        \
+    void *regs = native_loadPointer(at, OFFSET(frames_Frame, values));         \
     uint64_t status = stitchindex_##name(ctx, at, pc, regs, scope);            \
                                                                                \
     if (scope->error) {                                                        \
       status = STITCHINDEX_FAILED;                                             \
     }                                                                          \
                                                                                \
-    return status == STITCHINDEX_DONE ? NULL : elsewhere(status, ctx, at, pc); \
+    if (status == STITCHINDEX_DONE) {                                          \
+      return NULL;                                                             \
+    }                                                                          \
+                                                                               \
+    return status == STITCHINDEX_STEP ? nuppstitchstep(ctx, at, pc)            \
+                                      : elsewhere(status, ctx, at, pc);        \
   }
 
 SHARED(getkey)
@@ -315,6 +403,7 @@ SHARED(getidx)
 SHARED(setidx)
 SHARED(eq)
 SHARED(constant)
+SHARED(library)
 
 /* Runs the stitched code at `code` from the instruction at `next`, and leaves
  * in `next` where it left. */
@@ -383,11 +472,8 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
 
 /* Goes on in the interpreter as `follow` leaves it. */
 #define GOON(next)                                                             \
-  const nupp_handler *table =                                                  \
-      (const nupp_handler *)native_loadPointer(ctx, CONTEXT_DISPATCH_TABLE);   \
-                                                                               \
-  NUPP_MUSTTAIL return table[*(const uint8_t *)(next).pc](                     \
-      (next).pc, (next).regs, (next).ints, (next).floats, ctx, (next).frame)
+  GO_ON((const handler *)native_loadPointer(ctx, CONTEXT_DISPATCH_TABLE),      \
+        (next).pc, (next).regs, (next).ints, (next).floats, ctx, (next).frame)
 
 /* Does what `answer` says from here, then goes on in the interpreter. */
 #define FOLLOW(answer)                                                         \
@@ -401,24 +487,22 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
   GOON(next)
 
 /* A typed function's first instruction. */
-static NUPP_HANDLER uint64_t enterfunction (void *pc, void *regs, void *ints,
-                                            void *floats, void *ctx,
-                                            void *frame) {
+static HANDLER uint64_t enterfunction (void *pc, void *regs, void *ints,
+                                       void *floats, void *ctx, void *frame) {
   servicescope_ServiceScope *scope =
       native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
   uint64_t answer = checked(scope, stitching_enter(ctx, frame, pc, scope));
 
   if (answer == STITCHING_INTERPRET) {
-    NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
-        pc, regs, ints, floats, ctx, frame);
+    GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
   }
 
   FOLLOW(answer);
 }
 
 /* A jump, conditional or not, which closes a loop when it goes back. */
-static NUPP_HANDLER uint64_t jump (void *pc, void *regs, void *ints,
-                                   void *floats, void *ctx, void *frame) {
+static HANDLER uint64_t jump (void *pc, void *regs, void *ints, void *floats,
+                              void *ctx, void *frame) {
   int64_t displacement = native_load32(pc, DISPLACEMENT_OFFSET);
   uint64_t answer = STITCHING_INTERPRET;
 
@@ -429,16 +513,15 @@ static NUPP_HANDLER uint64_t jump (void *pc, void *regs, void *ints,
   }
 
   if (answer == STITCHING_INTERPRET) {
-    NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
-        pc, regs, ints, floats, ctx, frame);
+    GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
   }
 
   FOLLOW(answer);
 }
 
 /* A typed call. */
-static NUPP_HANDLER uint64_t calltyped (void *pc, void *regs, void *ints,
-                                        void *floats, void *ctx, void *frame) {
+static HANDLER uint64_t calltyped (void *pc, void *regs, void *ints,
+                                   void *floats, void *ctx, void *frame) {
   servicescope_ServiceScope *scope =
       native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
   uint64_t answer = checked(scope, stitching_typedCall(ctx, frame, pc, scope));
@@ -449,18 +532,16 @@ static NUPP_HANDLER uint64_t calltyped (void *pc, void *regs, void *ints,
 /* A return, which goes on in its caller's code when that has some. A frame that
  * is not the caller's is one a coroutine ended for, where the interpreter goes
  * on. */
-static NUPP_HANDLER uint64_t returned (void *pc, void *regs, void *ints,
-                                       void *floats, void *ctx, void *frame) {
-  const guestscope_Services *services =
+static HANDLER uint64_t returned (void *pc, void *regs, void *ints,
+                                  void *floats, void *ctx, void *frame) {
+  servicescope_ServiceScope *scope =
       native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+  uint64_t caller = WORD(frame, frames_Frame, previous);
 
-  /* Nothing is stitched yet. */
-  if (!services->stitchregion) {
-    NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
-        pc, regs, ints, floats, ctx, frame);
+  if (!caller || !stitching_stitched(ctx, (void *)(uintptr_t)caller)) {
+    GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
   }
 
-  uint64_t caller = ((const frames_Frame *)frame)->previous;
   struct stitchedexit next = {pc, frame, regs, ints, floats};
   uint64_t result = step(ctx, &next);
 
@@ -469,8 +550,6 @@ static NUPP_HANDLER uint64_t returned (void *pc, void *regs, void *ints,
   }
 
   if ((uint64_t)(uintptr_t)next.frame == caller) {
-    servicescope_ServiceScope *scope =
-        native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
     result = follow(
         checked(scope, stitching_resume(ctx, next.frame, next.pc, 0, scope)),
         ctx, &next);
@@ -484,17 +563,16 @@ static NUPP_HANDLER uint64_t returned (void *pc, void *regs, void *ints,
 }
 
 /* A store of a raw word, while stores mark snapshot cards. */
-static NUPP_HANDLER uint64_t markstore (void *pc, void *regs, void *ints,
-                                        void *floats, void *ctx, void *frame) {
+static HANDLER uint64_t markstore (void *pc, void *regs, void *ints,
+                                   void *floats, void *ctx, void *frame) {
   stitching_stored(frame, pc);
 
-  NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](pc, regs, ints,
-                                                           floats, ctx, frame);
+  GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
 }
 
 /* Any instruction, while there are breakpoints. */
-static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
-                                     void *floats, void *ctx, void *frame) {
+static HANDLER uint64_t stopat (void *pc, void *regs, void *ints, void *floats,
+                                void *ctx, void *frame) {
   servicescope_ServiceScope *scope =
       native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
   uint64_t answer = checked(scope, stitching_stop(ctx, frame, pc, scope));
@@ -512,32 +590,57 @@ static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
       case STITCHING_STORE:
         NUPP_MUSTTAIL return markstore(pc, regs, ints, floats, ctx, frame);
       default:
-        NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
-            pc, regs, ints, floats, ctx, frame);
+        GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
     }
   }
 
   FOLLOW(answer);
 }
 
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+void nuppownedsite (struct handlerstate *state, uint64_t site) {
+  static uint64_t (*const handlers[])(void *, void *, void *, void *, void *,
+                                      void *) = {
+      [STITCHING_FIRST_INSTRUCTION] = enterfunction,
+      [STITCHING_JUMP] = jump,
+      [STITCHING_ANY] = stopat,
+      [STITCHING_CALL] = calltyped,
+      [STITCHING_STORE] = markstore,
+      [STITCHING_RETURN] = returned,
+      [STEPPED_OVER] = stepover,
+  };
+  struct runtimecall outer = nuppownedcurrent;
+  struct handlerstate *before = going;
+
+  nuppownedcurrent = state->call;
+  going = state;
+  state->result = handlers[site](state->pc, state->regs, state->ints,
+                                 state->floats, state->ctx, state->frame);
+  going = before;
+  nuppownedcurrent = outer;
+}
+
+#endif
+
 uint64_t nuppstitchhandler (uint64_t site) {
   if (site >= STITCHING_INTERPRETER) {
-    return (uint64_t)(uintptr_t)nupp_dispatch[(uint8_t)site];
+    return (uint64_t)(uintptr_t)HANDLERS[(uint8_t)site];
   }
 
   switch (site) {
     case STITCHING_FIRST_INSTRUCTION:
-      return (uint64_t)(uintptr_t)enterfunction;
+      return (uint64_t)(uintptr_t)ENTERS_FUNCTION;
     case STITCHING_JUMP:
-      return (uint64_t)(uintptr_t)jump;
+      return (uint64_t)(uintptr_t)JUMPS;
     case STITCHING_CALL:
-      return (uint64_t)(uintptr_t)calltyped;
+      return (uint64_t)(uintptr_t)CALLS_TYPED;
     case STITCHING_RETURN:
-      return (uint64_t)(uintptr_t)returned;
+      return (uint64_t)(uintptr_t)RETURNS;
     case STITCHING_ANY:
-      return (uint64_t)(uintptr_t)stopat;
+      return (uint64_t)(uintptr_t)STOPS;
     case STITCHING_STORE:
-      return (uint64_t)(uintptr_t)markstore;
+      return (uint64_t)(uintptr_t)MARKS_STORE;
     default:
       return 0;
   }

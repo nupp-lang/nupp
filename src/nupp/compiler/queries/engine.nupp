@@ -31,7 +31,6 @@ on how they were shared out among workers.
 
 `define` is the explicit registration the generated kind list replaces.
 ]]
-module nupp.compiler.queries.engine
 
 -- Entry states.
 const EMPTY = 0

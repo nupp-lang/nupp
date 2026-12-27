@@ -1,5 +1,3 @@
-module nupp.core.optimize.boundscheck
-
 --[[
 Proves again, from a finished graph, each access to a span's element that has
 no bounds check of its own.

@@ -1,5 +1,3 @@
-module nupp.core.catalogcleanupfunctions
-
 local own = require("own")
 
 local released = 0

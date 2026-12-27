@@ -3,8 +3,6 @@ Pages of code a running program makes, over the bridge's code operations
 (native/corebridge/main.c). They answer 0 unless the process was started with
 NUPP_CORE_JIT=1. An address is the word it is.
 ]]
-module nupp.core.stitch.pages
-
 const codebytes = require("nupp.core.stitch.codebytes")
 const program = require("nupp.core.stitch.program")
 

@@ -1,5 +1,4 @@
 -- Byte offsets and relocations for the x86-64 selector.
-module nupp.compiler.backend.x64.code
 
 local x64 = require("nupp.compiler.backend.x64.encode")
 
@@ -8,9 +7,20 @@ const RELATIVE_LIMIT = 1 << 31
 const RELATIVE_BYTES = 4
 const VENEER_BYTES = 13
 
+-- The opcodes with a form of one byte's displacement, that form and its reach.
+const JUMP = 0xe9
+const SHORT_JUMP = 0xeb
+const ESCAPE = 0x0f
+const CONDITIONAL = 0x80
+const SHORT_CONDITIONAL = 0x70
+const SHORT_REACH = 128
+
 export type Relocation = {
     offset: integer,
-    name: string
+    name: string,
+
+    --- Whether the caller's arena frame stays in use while the callee runs.
+    held: boolean?
 }
 
 export type Code = {
@@ -21,15 +31,31 @@ export type Code = {
 export type Buffer = {
     parts: {string},
     size: integer,
+
+    --- Where each label is: after this many parts.
     labels: {integer},
+
+    --- The parts that branch to a label, and which.
     localBranches: {integer},
     branchTargets: {integer},
-    branchEnds: {integer},
-    calls: {Relocation}
+
+    --- The parts that name a callee, and what of the caller they keep.
+    linked: {integer},
+    names: {string},
+    held: {[integer]: boolean}
 }
 
 export function new(): Buffer
-    return {parts = {}, size = 0, labels = {}, localBranches = {}, branchTargets = {}, branchEnds = {}, calls = {}}
+    return {
+        parts = {},
+        size = 0,
+        labels = {},
+        localBranches = {},
+        branchTargets = {},
+        linked = {},
+        names = {},
+        held = {}
+    }
 end
 
 export function write(b: Buffer, instruction: string): nil
@@ -39,27 +65,88 @@ end
 
 export function label(b: Buffer, label: integer): nil
     assert(b.labels[label] == nil, "x64: label defined twice")
-    b.labels[label] = b.size
+    b.labels[label] = #b.parts
 end
 
 export function branch(b: Buffer, opcode: string, target: integer): nil
     write(b, x64.relative32(opcode, 0))
     local at = #b.localBranches + 1
-    b.localBranches[at], b.branchTargets[at], b.branchEnds[at] = #b.parts, target, b.size
+    b.localBranches[at], b.branchTargets[at] = #b.parts, target
 end
 
-export function link(b: Buffer, opcode: string, name: string): nil
+export function link(b: Buffer, opcode: string, name: string, held: boolean?): nil
     write(b, x64.relative32(opcode, 0))
-    b.calls[#b.calls + 1] = {offset = b.size - RELATIVE_BYTES, name = name}
+    local at = #b.linked + 1
+    b.linked[at], b.names[at], b.held[at] = #b.parts, name, held == true
 end
 
-export function finish(b: Buffer): Code
-    for i, piece in ipairs(b.localBranches) do
-        local target = assert(b.labels[b.branchTargets[i]], "x64: undefined branch label")
-        b.parts[piece] = x64.relative32(b.parts[piece]:sub(1, -RELATIVE_BYTES - 1), target - b.branchEnds[i])
+-- The one-byte-displacement form of a branch `opcode`, if it has one.
+local function shortForm(opcode: string): string?
+    local first, second = string.byte(opcode, 1, 2)
+    if first == JUMP and #opcode == 1 then
+        return string.char(SHORT_JUMP)
+    elseif first == ESCAPE and #opcode == 2 and second ~= nil and second & 0xf0 == CONDITIONAL then
+        return string.char(SHORT_CONDITIONAL | second & 0xf)
     end
 
-    return {bytes = table.concat(b.parts), calls = b.calls}
+    return nil
+end
+
+-- The offset after each part, and before the first at 0.
+local function offsets(b: Buffer, ends: {integer}): nil
+    local at: integer = 0
+    ends[0] = 0
+    for part, bytes in ipairs(b.parts) do
+        at = at + #bytes
+        ends[part] = at
+    end
+end
+
+--- Binds the branches. `short` gives those that reach their label with one
+--- byte of displacement that form, so an offset taken while writing no longer
+--- holds.
+export function finish(b: Buffer, short: boolean?): Code
+    local ends: {integer} = {}
+    offsets(b, ends)
+    local shortened: {[integer]: string} = {}
+    local changed = short == true
+    -- Shortening one branch only brings the others' labels nearer.
+    while changed do
+        changed = false
+        for i, piece in ipairs(b.localBranches) do
+            if shortened[i] == nil then
+                local target = assert(b.labels[b.branchTargets[i]], "x64: undefined branch label")
+                local delta = ends[target] - ends[piece]
+                local opcode = delta >= -SHORT_REACH
+                    and delta < SHORT_REACH
+                    and shortForm(b.parts[piece]:sub(1, -RELATIVE_BYTES - 1))
+                    or nil
+                if opcode ~= nil then
+                    shortened[i], changed = opcode, true
+                    b.parts[piece] = opcode .. "\0"
+                end
+            end
+        end
+        if changed then
+            offsets(b, ends)
+        end
+    end
+    for i, piece in ipairs(b.localBranches) do
+        local target = assert(b.labels[b.branchTargets[i]], "x64: undefined branch label")
+        local delta = ends[target] - ends[piece]
+        local opcode = shortened[i]
+        if opcode ~= nil then
+            b.parts[piece] = opcode .. string.char(delta & 0xff)
+        else
+            b.parts[piece] = x64.relative32(b.parts[piece]:sub(1, -RELATIVE_BYTES - 1), delta)
+        end
+    end
+    local calls: {Relocation} = {}
+    for i, piece in ipairs(b.linked) do
+        calls[i] = {offset = ends[piece] - RELATIVE_BYTES, name = b.names[i], held = b.held[i]}
+    end
+
+    return {bytes = table.concat(b.parts), calls = calls}
 end
 
 -- Reserve enough for a far veneer per relocation. `place` shares veneers
