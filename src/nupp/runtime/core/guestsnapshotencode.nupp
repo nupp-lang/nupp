@@ -370,7 +370,7 @@ local function wrote(e: voidptr, count: uint64): nil
     scratch.setRunLength(body, scratch.runLength(body) + count)
 end
 
-export function putByte(e: voidptr, byte: uint64): nil
+local function putByte(e: voidptr, byte: uint64): nil
     native.store8(native.pointer(room(e, 1ULL)), 0, byte)
     wrote(e, 1ULL)
 end
@@ -422,7 +422,7 @@ end
 
 -- A reference to `value`; answers the number of the object it names, or
 -- NONE for an immediate.
-export function putRef(e: voidptr, value: uint64): uint64
+local function putRef(e: voidptr, value: uint64): uint64
     local at = room(e, REF_BYTES)
     if immediate(value) then
         wrote(e, refAt(e, at, value))

@@ -72,7 +72,7 @@ local type Checksum = function(string): integer
 
 --- The kind and descriptor an ordinary checkpoint gives the worker task of a state,
 --- its continuation and the identities of the continuation's objects.
-export type JoinTask = function(string, string, string): (string, string)
+local type JoinTask = function(string, string, string): (string, string)
 
 local function u32bytes(n: integer): string
     return string.char(n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >> 24) & 0xFF)

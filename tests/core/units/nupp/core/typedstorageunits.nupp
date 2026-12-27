@@ -18,7 +18,6 @@ const collector = require("nupp.runtime.vm.collector")
 const tables = require("nupp.runtime.core.coretables")
 const framedbacking = require("nupp.runtime.core.framedbacking")
 const framedsnapshot = require("nupp.runtime.core.framedsnapshot")
-const storagelayout = require("nupp.runtime.core.storagelayout")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -189,7 +188,7 @@ export function oneLayout(): uint64
                 | bit(storagelayout.referenceWords(captured) ~= 1ULL or storagelayout.rawWords(captured) ~= 0ULL, 16ULL)
             answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 32ULL)
             answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 64ULL)
-            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end
@@ -574,7 +573,7 @@ export function cellSettled(spoil: uint64): uint64
                     | bit(o.kind as uint64 ~= heap.KIND_CELL or o.auxPtr ~= body or o.auxLen ~= 1ULL, 2ULL)
                     | bit(native.load64(native.pointer(body), 0) ~= values.TAG_INTEGER | 48ULL, 4ULL)
             end
-            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end
