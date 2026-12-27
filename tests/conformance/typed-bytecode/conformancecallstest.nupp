@@ -5,6 +5,7 @@
 -- opcode for and the answer it gives. They are pending until the lowering
 -- writes typed calls (`interp-conformance-run`).
 local conformance = require("tests.helpers.conformance")
+local test = require("assert")
 
 local INTERPRETER = {pending = "core-interpreter"}
 
@@ -197,13 +198,10 @@ return checked(-1)
     INTERPRETER
 )
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "ANYCAST.I64 an any narrows to an integer",
-    function(): nil
-        conformance.lowersTo(
-            "ANYCAST.I64",
-            [[
+conformance.case("typed-bytecode#typed-opcodes", "ANYCAST.I64 an any a test proved an integer narrows to it", function(): nil
+    conformance.lowersTo(
+        "ANYCAST.I64",
+        [[
 local function narrow(v: any): int64
     if v is int64 then
         return v + 1
@@ -212,38 +210,43 @@ local function narrow(v: any): int64
 end
 return narrow(41)
 ]],
-            42
-        )
-    end,
-    INTERPRETER
-)
+        42
+    )
+end)
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "ANYCAST.F64 an any narrows to a float, and a string does not",
-    function(): nil
-        conformance.lowersTo(
-            "ANYCAST.F64",
-            [[
+conformance.case("typed-bytecode#typed-opcodes", "ANYCAST.F64 an any a test proved a float narrows to it", function(): nil
+    -- `is float64` holds of an integer too, so the first test has to fail.
+    conformance.lowersTo(
+        "ANYCAST.F64",
+        [[
 local function narrow(v: any): float64
-    return (v as float64) * 2.0
+    if v is int64 then
+        return 0.0
+    elseif v is float64 then
+        return v * 2.0
+    end
+    return -1.0
 end
 return narrow(1.25)
 ]],
-            2.5
-        )
-        conformance.trapsIn(
-            "ANYCAST.F64",
-            [[
-local function narrow(v: any): float64
+        2.5
+    )
+end)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "a cast proves nothing, so it converts and refuses as it does untyped",
+    function(): nil
+        local source = [[
+local function double(v: any): float64
     return (v as float64) * 2.0
 end
-return narrow("1.25")
-]],
-            "attempt to narrow a string value"
-        )
-    end,
-    INTERPRETER
+return double(%s)
+]]
+        test.eq(conformance.opcodes(source:format("3"), true)["ANYCAST.F64"], nil)
+        test.eq(conformance.run(source:format("3"), true), 6.0)
+        conformance.traps(source:format("\"1.25\""), "attempt to perform arithmetic on a string value", true)
+    end
 )
 
 return conformance.suite()

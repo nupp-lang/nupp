@@ -256,9 +256,9 @@ export function shape(op: uint64): uint64
     elseif op == 66ULL then -- TYPED_PANIC
         return 0x6002ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
-        return 0x40000027004ULL
+        return 0x27004ULL
     elseif op == 68ULL then -- TYPED_ANYCAST_F64
-        return 0x40002007004ULL
+        return 0x2007004ULL
     elseif op == 69ULL then -- TYPED_LOADF_I64
         return 0x27004ULL
     elseif op == 70ULL then -- TYPED_LOADF_F64

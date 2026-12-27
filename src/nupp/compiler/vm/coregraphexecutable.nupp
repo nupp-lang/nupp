@@ -16,6 +16,7 @@ local functiontyping = require("nupp.compiler.vm.functiontyping")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
 local frametables = require("nupp.compiler.vm.frametables")
 local callstaging = require("nupp.compiler.vm.callstaging")
+local provednumbers = require("nupp.compiler.vm.provednumbers")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
 local sections = require("nupp.compiler.vm.typedsections")
 local foreignpacks = require("nupp.compiler.vm.foreignpacks")
@@ -251,11 +252,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- opcodes that stand for more than one operation.
     local reads: {[integer]: integer} = typedValues and typedbranches.uses(g, immediateOperands) or {}
     local minus: {[integer]: boolean} = typedValues and typedbranches.minusOnes(g) or {}
+    -- The numbers a type test has proved, by block, which arithmetic narrows.
+    local proved = next(typedClass) ~= nil and provednumbers.of(g) or {}
     -- One scratch register of each class for parallel copies; the float one
-    -- and the next also hold the converted operands of a float operation.
+    -- and the next also hold the converted operands of a float operation, and
+    -- those of either class the narrowed ones.
     local intScratch, floatScratch = intCount, floatCount
     if typedValues then
-        intCount, floatCount = intCount + 1, floatCount + 2
+        intCount, floatCount = intCount + (next(proved) ~= nil and 2 or 1), floatCount + 2
     end
     local maximumArguments: integer = 0
     local metaCalls = false
@@ -648,8 +652,15 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
 
     -- Emits operation `op` of typed form when it has one, answering whether
-    -- it did. A typed destination always has one (coretyping.rule).
-    local function typedOperation(op: string, args: {integer}, dst: integer?, position: integer): boolean
+    -- it did. `known` holds the numbers a test has proved in its block
+    -- (coretyping.narrowing).
+    local function typedOperation(
+        op: string,
+        args: {integer},
+        dst: integer?,
+        position: integer,
+        known: {[integer]: string}?
+    ): boolean
         if not typedValues then
             return false
         end
@@ -670,14 +681,17 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             return true
         end
         local first = immediateOperands[op] or 0
+        local narrowed = coretyping.narrowing(op, args, known)
         local classes: {string?} = {}
         for index = first + 1, #args do
-            classes[index] = typedClass[args[index]]
+            classes[index] = typedClass[args[index]] or narrowed ~= nil and narrowed[args[index]] or nil
         end
         local name, result, converts = coretyping.rule(op, args, classes)
-        if name == nil then
+        if name == nil or result ~= "v" and typedClass[dst as integer] ~= result then
             -- A typed destination here is a number by its checked kind,
-            -- which the operation makes tagged and `unboxMade` unboxes.
+            -- which the operation makes tagged and `unboxMade` unboxes. An
+            -- untyped one is made by an operation that must wrap
+            -- (coretyping.classes) and whose typed form would trap.
             return false
         end
         if dst ~= nil and wrapping[dst as integer] then
@@ -687,26 +701,34 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         if negated ~= nil then
             name, args = result == "i" and "NEG.I64" or "NEG.F64", {negated as integer}
         end
+        -- The register each operand is read from. A tagged one is narrowed into a
+        -- scratch register of its class, and an integer operand of a float operation
+        -- converted into a float one, each once and one for each operand.
         local operands: {integer} = {}
-        local converted: integer = 0
+        local held: {[integer]: integer} = {}
         for index = first + 1, #args do
-            local value = args[index]
-            if converts and typedClass[value] == "i" then
-                -- An integer operand of a float operation: converted into a
-                -- float scratch register, one for each operand.
-                local into = floatScratch + converted
-                converted += 1
-                emit({"I2F", into, register(value)}, position)
-                operands[#operands + 1] = into
-            else
-                operands[#operands + 1] = register(value)
+            local value, spare = args[index], #operands
+            local from = held[value]
+            if from == nil then
+                local integer = (typedClass[value] or (narrowed as {[integer]: string})[value]) == "i"
+                if typedClass[value] ~= nil then
+                    from = register(value)
+                else
+                    from = (integer and intScratch or floatScratch) + spare
+                    emit({integer and "ANYCAST.I64" or "ANYCAST.F64", from, physical(value)}, position)
+                end
+                if converts and integer then
+                    emit({"I2F", floatScratch + spare, from}, position)
+                    from = floatScratch + spare
+                end
+                held[value] = from as integer
             end
+            operands[#operands + 1] = from as integer
         end
         local destination: integer
         if result == "v" then
             destination = physical(dst as integer)
         else
-            need(typedClass[dst as integer] == result, "typed operation result class differs")
             destination = register(dst as integer)
         end
         local instruction: {any} = {name, destination}
@@ -1009,6 +1031,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local native = foreign[block.id]
             -- The test its branch runs as one jump, whose operations it replaces.
             local fused = typedValues and typedbranches.fused(block, typedClass, reads) or nil
+            local known = proved[block.id]
             starts[block.id] = #instructions + 1
             for at, op in ipairs(block.op) do
                 if fused ~= nil and at >= (fused as typedbranches.Fused).from then
@@ -1037,7 +1060,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     emit({table.opcode, physical(dst), made.form, made.sequence, made.entries}, position)
                     continue
                 end
-                if typedOperation(op, args, dst, position) then
+                if typedOperation(op, args, dst, position, known) then
                     continue
                 end
                 -- An operation without a typed form reads its typed operands boxed.
