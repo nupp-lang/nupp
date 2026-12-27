@@ -913,6 +913,19 @@ function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine(): nil
     test.eq(warnings[1], "90 tokens repeated at src/a/x.nupp:18, src/a/z.nupp:1")
 end
 
+function M.aFileAtTheTopOfTheCheckoutIsReadWithTheOthersThere(): nil
+    local c = fixture({["package.nupp"] = "a\n"}, {["package.nupp"] = "a\nb\n"})
+    local listed = {}
+    local inputs, changed = duplicates.inputs(c, function(folder: string): any
+        listed[#listed + 1] = folder
+        return duplicates.within(folder, "bench/x.nupp\nother.nupp\npackage.nupp\n")
+    end)
+    test.eq(table.concat(listed, " "), ".")
+    test.eq(table.concat(inputs, " "), "other.nupp package.nupp")
+    test.eq(table.concat(changed, " "), "package.nupp")
+    test.eq(table.concat(duplicates.within("src/a", "src/a/b/y.nupp\nsrc/a/x.nupp\n"), " "), "src/a/x.nupp")
+end
+
 local doors = dofile("scripts/authorchecks/doors.lua")
 local strength = dofile("scripts/authorchecks/strength.lua")
 
