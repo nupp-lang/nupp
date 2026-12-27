@@ -891,6 +891,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if declaration
             and declaration.privateFields
             and declaration.privateFields[memberName]
+            and not (node as any).ofCompiler
             and declaration.moduleName ~= c.result.moduleName
         then
             c.diag(

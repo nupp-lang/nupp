@@ -572,6 +572,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 }
                 return view.fixedCount or T.integer
             end
+            if protocolrewrite.length(c, node, t) then
+                return c.infer(node)
+            end
             local raw = T.unwrapOwnership(t)
             local nominal = raw as T.Nominal
             local origin = raw.tag == "nominal" and ((nominal.origin or nominal) as T.Nominal) or nil

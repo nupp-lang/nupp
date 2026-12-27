@@ -5,15 +5,27 @@ The collections edition 2 names as root types
 Each is a record of a library module. An edition 2 file that declares no type of the
 name, and imports none, means that record by it, with nothing to import. The module
 is loaded only when a file names one of its types. Edition 1 has none of them.
+
+`a[i]` on an `Array` is written as the element of the list it holds,
+`a.items[slot(a.count, i)]`, whose `slot` is an `@inline` function that stops the
+program outside the array. So an element is read and written as a list's is, with no
+call, and its place is one that a field of a struct in it can be assigned through.
 ]]
 
 local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")
+local syntax = require("nupp.compiler.check.editionsyntax")
 
---- The module that declares each, by name.
-const MODULES: {[string]: string} = {Array = "nupp.runtime.array"}
+--- The module of `Array`.
+export const ARRAYS = "nupp.runtime.array"
+
+--- That module's name, quoted as a `require` the checker inserts takes it.
+export const LIBRARY = "\"nupp.runtime.array\""
 
 const ARRAY = "Array"
+
+-- The module that declares each, by name.
+const MODULES: {[string]: string} = {Array = ARRAYS}
 
 --- The type and the definition a root name means in the file `c` checks, or nil
 --- where it names no collection. The names a scope holds are looked up first.
@@ -35,5 +47,66 @@ export function isArray(t: T.Type?): boolean
     local bare: any = T.unwrapOwnership(t as T.Type)
     local origin = bare.tag == "nominal" and (bare.origin or bare) or nil
 
-    return origin ~= nil and origin.name == ARRAY and origin.moduleName == MODULES[ARRAY]
+    return origin ~= nil and origin.name == ARRAY and origin.moduleName == ARRAYS
+end
+
+-- The field `name` of the array `receiver`, which only its own module may name.
+local function field(at: any, receiver: any, name: string): any
+    local member = syntax.tokenAt(at, "name", name)
+
+    return {
+        receiver,
+        syntax.tokenAt(at, ".", "."),
+        member,
+        kind = "dotIndex",
+        obj = receiver,
+        name = member,
+        ofCompiler = true
+    }
+end
+
+--- The length of the array `receiver`.
+export function length(at: any, receiver: any): any
+    return field(at, receiver, "count")
+end
+
+--- The element at index `key` of the array `first` names, as `second` does too: a
+--- place to read from or assign to.
+export function element(at: any, first: any, second: any, key: any): any
+    local slot = syntax.libraryMember(at, LIBRARY, "slot")
+    local args = syntax.argsNode(at, {length(at, first), key})
+    local items = field(at, second, "items")
+    local position = {slot, args, kind = "call", obj = slot, args = args}
+
+    return {
+        items,
+        syntax.tokenAt(at, "[", "["),
+        position,
+        syntax.tokenAt(at, "]", "]"),
+        kind = "bracketIndex",
+        obj = items,
+        expr = position,
+        editionShifted = true
+    }
+end
+
+--- Whether evaluating `node` calls nothing written in the program, so it can't
+--- change an array it is an index or an element of.
+export function calm(node: any): boolean
+    local kind = node.kind
+    if kind == "name" or kind == "number" or kind == "string" or kind == "nilExpr" then
+        return true
+    elseif kind == "trueExpr" or kind == "falseExpr" or kind == "funcExpr" or kind == "shortfn" then
+        return true
+    elseif kind == "paren" then
+        return calm(node.expr)
+    elseif kind == "dotIndex" then
+        return calm(node.obj)
+    elseif kind == "unop" then
+        return calm(node.operand)
+    elseif kind == "binop" then
+        return calm(node.lhs) and calm(node.rhs)
+    end
+
+    return false
 end

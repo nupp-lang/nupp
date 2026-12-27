@@ -6,7 +6,8 @@ edition 2 module names it as a root type, and a literal where one is expected
 builds it (nupp.compiler.check.protocolrewrite). It is written over the method
 protocol, so nothing in it is closed to a type of a program's own.
 
-Every store of an element goes through `put`.
+`a[i]` and `#a` in an edition 2 module read `items`, `count` and `slot` directly
+(nupp.compiler.check.editioncollections).
 ]]
 
 const compare = require("nupp.protocol").compare
@@ -16,10 +17,23 @@ local function put<T>(items: {T}, at: integer, value: T): nil
     items[at + 1] = value
 end
 
+const OUTSIDE = "index %d is out of bounds for length %d"
+
+--- Where the element at index `at` of an array of `count` is in its list. Stops the
+--- program when there is none.
+@inline
+export function slot(count: integer, at: integer): integer
+    if at < 0 or at >= count then
+        error(OUTSIDE:format(at, count))
+    end
+
+    return at + 1
+end
+
 -- Stops the program unless `at` is the index of one of `count` elements.
 local function within(at: integer, count: integer): nil
     if at < 0 or at >= count then
-        error(("index %d is out of bounds for length %d"):format(at, count), 3)
+        error(OUTSIDE:format(at, count), 3)
     end
 end
 
@@ -127,8 +141,29 @@ export record Array<T>
 
     --- Takes every element out.
     function clear(self): nil
-        self.items = {}
+        local items = self.items
+        for index = self.count, 1, -1 do
+            items[index] = (nil as any) as T
+        end
         self.count = 0
+    end
+
+    --- A new array of the elements from index `first` up to but not `last`, which is
+    --- the length where it isn't given.
+    ---
+    --- @raises string when the two are out of order or outside the array
+    function slice(self, first: integer, last: integer?): Array<T>
+        local count = self.count
+        local stop = last or count
+        if first < 0 or stop < first or stop > count then
+            error(("cannot slice %d to %d of an array of length %d"):format(first, stop, count), 2)
+        end
+        local taken: {T} = {}
+        for index = first, stop - 1 do
+            put(taken, index - first, self.items[index + 1])
+        end
+
+        return Array<T>(items = taken, count = stop - first)
     end
 
     --- The index of the first element equal to `value`, or nil.
@@ -177,6 +212,17 @@ export record Array<T>
             items, spare = spare, items
             width = width * 2
         end
-        self.items = items
+        -- The elements stay in the list they came in, which may hold numbers unboxed.
+        if items ~= self.items then
+            for index = 1, count do
+                spare[index] = items[index]
+            end
+        end
     end
+end
+
+--- The array over the list `items` of `count` elements, which nothing else holds:
+--- what the compiler writes for a literal.
+export function adopt(items: any, count: integer): any
+    return Array(items = items, count = count)
 end
