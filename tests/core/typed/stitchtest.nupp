@@ -555,6 +555,24 @@ function M.aFunctionThatGoesOnAfterFailingKeepsItsFrame(): nil
     end
 end
 
+-- A sum with a constant is cheapest in a register, which nothing keeps past what can
+-- fail in a function that goes on after it.
+function M.aResultOfWhatCanFailReachesTheFrame(): nil
+    local code = read({{"ENTER", 2, 0, 0, 0, 0}, {"KINT", 1, 1}, {"ADD.I64", 0, 0, 1}, {"JMP", -1}}, {"raw", "raw"})
+    code.lands = true
+    for _, machine in ipairs(MACHINES) do
+        local positions = stitched(machine, code).positions
+        local add = stencil(machine, "ADD.I64 " .. positions[3].variant).main
+        local store = stencil(machine, "MOV.I s,r0").main
+        local jump = machine == "x64" and 5 or 4
+        local expected = #add.code - jump
+        if not touches(add, "NUPP_HOLE_SLOT_I_A") then
+            expected += #store.code - jump
+        end
+        test.eq(positions[4].offset - positions[3].offset, expected, machine .. " writes the sum back")
+    end
+end
+
 function M.eachHoleIsFilledAsItsInstructionEncodesIt(): nil
     local cases: {
         {any}
