@@ -98,6 +98,9 @@ export type Store = {
     settings: string,
     digest: function(text: string): string,
 
+    --- Whether a module has been checked already, which this check does not ask for.
+    checked: function(module: string): boolean,
+
     --- What a module looks like to a reader that spells `names`, or nil for one still
     --- being checked.
     seen: function(module: string, names: {[string]: boolean}): string?,
@@ -226,11 +229,9 @@ export function install(c: state.Checker, store: Store): Ops
     local result = c.result
     local split: outlineMod.Outline? = nil
 
-    -- The file's functions, worked out at the first one the walk reaches and not
-    -- sooner. Splitting the file looks at the modules it requires, and one that
-    -- requires this file back is checked against what this file has declared by then.
+    -- The file's functions, worked out at the first one the walk reaches.
     local function outlined(): outlineMod.Outline
-        local known = split or outlineMod.of(result, store.settings, store.digest, store.seen)
+        local known = split or outlineMod.of(result, store.settings, store.digest, store.seen, store.checked)
         split = known
 
         return known
@@ -429,6 +430,7 @@ export function install(c: state.Checker, store: Store): Ops
         if unit == nil or walked[unit] ~= nil or restored[unit] ~= nil then
             return walk(body, selfType)
         end
+        outlineMod.settle(outlined(), unit)
         local record = store.previous[unit.name]
         if record and record.digest == unit.digest and not store.forced[unit.name] and store.replay(record.outside) then
             return restoreBody(unit, record, body, selfType, walk)
@@ -583,10 +585,11 @@ export function install(c: state.Checker, store: Store): Ops
                 rest[key] = value
             end
         end
-        -- Where a function reaches the heap is a place in it, for a reader to be told.
+        -- Where a function reaches the heap is a place in it. A caller repeats why.
         local heap = rest.heap
         if heap then
-            rest.heap = {grows = heap.grows, reaches = heap.reach ~= nil}
+            local reach = heap.reach
+            rest.heap = {grows = heap.grows, reason = reach and reach.reason, rank = reach and reach.rank}
         end
         local copy, ok = plain({rest, info.relations or false, info.paramNames or {}})
 
@@ -655,6 +658,7 @@ export function install(c: state.Checker, store: Store): Ops
         local named: {[string]: Unit} = {}
         local shapes: {[string]: string} = {}
         for _, unit in ipairs(outlined().units) do
+            outlineMod.settle(outlined(), unit)
             named[unit.name] = unit
             local record: any = restored[unit] or walked[unit]
             shapes[unit.name] = record and record.shape or store.digest(

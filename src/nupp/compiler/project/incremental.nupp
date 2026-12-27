@@ -1931,6 +1931,13 @@ export function new(rootDir: string, opts: table?): Inc
 
     recorded = dependencies.new(q, modulePath, apiProjectDependencyFingerprint, externalFingerprint)
     if opts.bodies == true and not functionInspection then
+        -- The file a module name leads to and what this session holds of its check.
+        local function checkOf(name: string): (any, any)
+            local _, target = q:observe(|| -> modulePath(q, name))
+
+            return target, target and q.memo.checkModule and q.memo.checkModule[target]
+        end
+
         bodyRecords = bodyrecords.new(
             q,
             contentDigest,
@@ -1938,15 +1945,15 @@ export function new(rootDir: string, opts: table?): Inc
                 return recorded.fingerprint(name, key, contentDigest)
             end,
             function(name: string): boolean
-                local _, settled = q:observe(function(): boolean
-                    local target = modulePath(q, name)
-                    local held: any = target and q.memo.checkModule and q.memo.checkModule[target]
+                local target, held = checkOf(name)
 
-                    return target == nil
-                    or activeModules[target] == nil and not (held and held.value and held.value.partial)
-                end)
+                return target == nil
+                or activeModules[target] == nil and not (held and held.value and held.value.partial)
+            end,
+            function(name: string): boolean
+                local target, held = checkOf(name)
 
-                return settled as boolean
+                return target == nil or held ~= nil and held.value ~= nil
             end
         )
     end

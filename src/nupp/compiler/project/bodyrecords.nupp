@@ -79,11 +79,13 @@ const EVERY_NAME: {[string]: boolean} = metatable.set({}, {
 --- @param digest hashes a text
 --- @param fingerprint what an answer amounts to, or nil for a query nobody compares
 --- @param finished whether a module has finished saying what it declares
+--- @param checked whether a module has been checked already
 export function new(
     q: query.Q,
     digest: function(text: string): string,
     fingerprint: function(name: string, key: any): string?,
-    finished: function(name: string): boolean
+    finished: function(name: string): boolean,
+    checked: function(name: string): boolean
 ): Records
     local files: {[string]: File} = {}
     local offered: {[string]: string} = {}
@@ -166,6 +168,7 @@ export function new(
             forced = forced,
             settings = stable(settings),
             digest = digest,
+            checked = checked,
             seen = function(module: string, spelled: {[string]: boolean}): string?
                 local exports = q:unrecorded("moduleExports", module)
                 if not finished(module) then

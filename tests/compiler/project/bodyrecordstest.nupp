@@ -31,15 +31,15 @@ module main
 
 local shapes = require("shapes")
 
-local function helper(value: integer): integer
+local function helper(value: number): number
     return value + 1
 end
 
-local function doubled(value: integer): integer
+local function doubled(value: number): number
     return helper(value) * 2
 end
 
-local function counted(value: integer): integer
+local function counted(value: number): number
     @noalloc do
         return helper(value)
     end

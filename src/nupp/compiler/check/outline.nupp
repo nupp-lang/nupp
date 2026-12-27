@@ -54,7 +54,8 @@ export type Unit = {
     --- Every name its text spells.
     spelled: {[string]: boolean},
 
-    --- The modules its digest holds a view of.
+    --- The modules its digest holds a view of, once `settle` has worked it out, as the
+    --- next two are.
     viewed: {[string]: boolean},
 
     --- The other units it can reach, by name.
@@ -68,7 +69,10 @@ export type Unit = {
 --- A file's functions, by body node and in source order.
 export type Outline = {
     units: {Unit},
-    byBody: {[any]: Unit}
+    byBody: {[any]: Unit},
+
+    --- What works each unit out that `settle` has not been asked about.
+    pending: {[Unit]: function(): nil}
 }
 
 -- One top-level statement.
@@ -193,13 +197,15 @@ end
 --- @param digest hashes a text
 --- @param seen answers what a module looks like to a reader that spells `names`, or
 ---     nil for one still being checked
+--- @param checked whether a module has been checked already
 export function of(
     result: any,
     settings: string,
     digest: function(text: string): string,
-    seen: function(module: string, names: {[string]: boolean}): string?
+    seen: function(module: string, names: {[string]: boolean}): string?,
+    checked: function(module: string): boolean
 ): Outline
-    local outline: Outline = {units = {}, byBody = {}}
+    local outline: Outline = {units = {}, byBody = {}, pending = {}}
     local source: string? = result.source
     local block = result.root.blocks and result.root.blocks[1]
     if source == nil or block == nil or #result.root.blocks ~= 1 then
@@ -218,7 +224,7 @@ export function of(
     for index, stat in ipairs(stats) do
         local first, last = cst.firstToken(stat), cst.lastToken(stat)
         if first == nil or last == nil then
-            return {units = {}, byBody = {}}
+            return {units = {}, byBody = {}, pending = {}}
         end
         local to = last.offset + #last.text
         local decl = declarationOf(stat)
@@ -396,16 +402,8 @@ export function of(
         return known as string
     end
 
-    -- Looked at first in the order the file requires them. Where modules import each
-    -- other, what a check finds depends on which of them it reaches first.
-    for _, item in ipairs(items) do
-        if not item.unit then
-            for _, module in ipairs(item.modules) do
-                seen(module, {})
-            end
-        end
-    end
-    for _, item in ipairs(items) do
+    -- Works a unit out, once: which others it reaches and the digest of what it sees.
+    local function read(item: Item): nil
         local unit = item.unit
         -- A module loaded inside a body is read when the body is, and by nothing
         -- the rest of the file would read again.
@@ -433,7 +431,7 @@ export function of(
                         reached[other.index] = reached[other.index] or other.shown
                         see(other.shownNames)
                         for _, module in ipairs(other.modules) do
-                            modules[module] = true
+                            modules[module] = modules[module] or other.index < item.index
                         end
                     end
                 end
@@ -457,14 +455,41 @@ export function of(
             end
             local whole = true
             for _, module in ipairs(sorted(modules)) do
-                local view = seen(module, names)
-                whole = whole and view ~= nil
-                parts[#parts + 1] = module .. "=" .. (view or "")
-                unit.viewed[module] = true
+                if modules[module] or checked(module) then
+                    local view = seen(module, names)
+                    whole = whole and view ~= nil
+                    parts[#parts + 1] = module .. "=" .. (view or "")
+                    unit.viewed[module] = true
+                else
+                    -- Required further down, and nothing has read it yet. The unit does
+                    -- not either: a read of it now would be one the check records.
+                    parts[#parts + 1] = module .. " later"
+                end
             end
             unit.digest = whole and digest(table.concat(parts, "\0")) or nil
         end
     end
 
+    for _, item in ipairs(items) do
+        local unit = item.unit
+        if unit then
+            outline.pending[unit] = function(): nil
+                read(item)
+            end
+        end
+    end
+
     return outline
+end
+
+--- Works out what a unit sees, the first time it is asked for: when the walk of the
+--- file reaches it, so that it looks at no module before the file's own check would.
+--- Where modules import each other, what a check finds depends on which it reaches
+--- first.
+export function settle(outline: Outline, unit: Unit): nil
+    local work = outline.pending[unit]
+    outline.pending[unit] = nil
+    if work then
+        work()
+    end
 end
