@@ -1257,11 +1257,9 @@ export function run(input: any): (any?, string?)
             local reason = tostring(answer.problem or "incomplete batch")
             local diagnostic = answer.diagnostics and answer.diagnostics[1]
             if diagnostic ~= nil then
-                reason = reason .. ": " .. tostring(
-                    diagnostic.filename or ""
-                ) .. ":" .. tostring(
-                    diagnostic.line or 0
-                ) .. " " .. tostring(diagnostic.code or "") .. " " .. tostring(diagnostic.msg or "")
+                reason = reason .. ": " .. require(
+                    "nupp.compiler.diagnostics"
+                ).where(diagnostic) .. " " .. diagnostic.code .. " " .. diagnostic.message
             end
             error(
                 reason .. " [paths " .. table.concat(
@@ -1313,7 +1311,8 @@ export function run(input: any): (any?, string?)
                 coreRecords[name] = record
                 local result = corepiece.initializerResult(piece)
                 assert(
-                    not coreProgram.savedInitializers or coreProgram.ready[name] == result,
+                    not coreProgram.savedInitializers
+                    or corepiece.initializerKind(coreProgram.ready[name]) == corepiece.initializerKind(result),
                     "initializer result changed for core module " .. name
                 )
                 initializerKinds[name] = result

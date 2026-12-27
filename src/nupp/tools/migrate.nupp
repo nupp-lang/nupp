@@ -3,6 +3,7 @@ module nupp.tools.migrate
 -- Shared source migration planner. The CLI and editor adapter consume these exact
 -- edits so they cannot grow separate interpretations of annotated Lua.
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local parser = require("nupp.compiler.syntax.parser")
 local annotated = require("nupp.compiler.annotatedlua")
 local cst = require("nupp.compiler.syntax.cst")
@@ -15,10 +16,14 @@ end
 
 export record Plan
     source: string
+
+    --- The text of `source` the plan was made from.
+    input: string
+
     destination: string
     text: string
     edits: {Edit}
-    warnings: {annotated.Warning}
+    warnings: {diagnosticMod.Diagnostic}
     dialect: string
 end
 
@@ -133,7 +138,7 @@ end
 local function serdePlan(source: string, path: string, given: table?): (Plan?, string?, any)
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
-        return nil, parsed.errors[1].msg, parsed.errors[1]
+        return nil, parsed.errors[1].message, parsed.errors[1]
     end
     local env = given or require("nupp.compiler.project.env").new(".", {cache = false})
     require("nupp.compiler.check").check(parsed, path, env as {[string]: any}, {legacySerializationMigration = true})
@@ -162,15 +167,7 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     local function refuse(node: any, message: string): nil
         local token = cst.firstToken(node)
         problem = problem
-            or {
-                filename = path,
-                code = "NUPP0003",
-                msg = message,
-                line = token and token.line,
-                col = token and token.col,
-                offset = token and token.offset,
-                length = token and #token.text
-            }
+            or diagnosticMod.at(path, token and token.offset or 0, token and #token.text or 0, "NUPP0003", message)
     end
 
     local function replace(node: any, text: string): nil
@@ -551,7 +548,7 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
         end
     end
     if problem ~= nil then
-        return nil, problem.msg, problem
+        return nil, problem.message, problem
     end
     local imports: {string} = {}
     if needsSerde then
@@ -597,13 +594,14 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     for _, edit in ipairs(edits) do
         if edit.offset < finish then
             local message = "migrate nested serialization calls separately"
-            return nil, message, {filename = path, code = "NUPP0003", msg = message}
+            return nil, message, diagnosticMod.about(path, "NUPP0003", message)
         end
         finish = edit.offset + edit.length
     end
 
     return Plan(
         source = path,
+        input = source,
         destination = path,
         text = apply(source, edits),
         edits = edits,
@@ -640,22 +638,22 @@ export function plan(source: string, path: string, dialect: string?, env: table?
     if path:match("%.nupp$") then
         if dialect ~= nil and dialect ~= "auto" and dialect ~= "serde" then
             local message = "a Nupp source migration requires the serde dialect"
-            return nil, message, {filename = path, code = "NUPP0003", msg = message}
+            return nil, message, diagnosticMod.about(path, "NUPP0003", message)
         end
         return serdePlan(source, path, env)
     end
     if not path:match("%.lua$") then
         local message = "unsupported migration source extension in " .. path
-        return nil, message, {filename = path, code = "NUPP0003", msg = message}
+        return nil, message, diagnosticMod.about(path, "NUPP0003", message)
     end
     dialect = dialect or "auto"
     if dialect ~= "auto" and dialect ~= "luacats" and dialect ~= "emmy" and dialect ~= "luadoc" then
         local message = "unsupported annotated Lua dialect " .. dialect
-        return nil, message, {filename = path, code = "NUPP0003", msg = message}
+        return nil, message, diagnosticMod.about(path, "NUPP0003", message)
     end
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
-        return nil, parsed.errors[1].msg, parsed.errors[1]
+        return nil, parsed.errors[1].message, parsed.errors[1]
     end
     local warnings = annotated.decorate(parsed, path, dialect)
     local edits: {Edit} = {}
@@ -677,6 +675,7 @@ export function plan(source: string, path: string, dialect: string?, env: table?
 
     return Plan(
         source = path,
+        input = source,
         destination = destination,
         text = apply(source, edits),
         edits = edits,

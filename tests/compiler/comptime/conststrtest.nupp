@@ -12,7 +12,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env)) do
         out[j] = d.code

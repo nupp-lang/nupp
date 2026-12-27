@@ -4,18 +4,20 @@ module nupp.runtime.stitchcalls
 --- The first compiled tier's calls (nupp.core.stitch.service). A call of one
 --- is the core's own library call, and requiring this module loads nothing.
 local record stitchcalls
-    --- Makes `stitch` the function the runtime calls before it first
-    --- runs a typed function, or none for nil. Answers false, and changes nothing,
-    --- where the runtime runs no stitched code.
-    install: function(stitch: (function(): any)?): boolean
+    --- Makes `stitch` the function the runtime calls when a typed function
+    --- is hot, or none for nil. Answers false, and changes nothing, where the
+    --- runtime runs no stitched code. An integer is how many calls make a
+    --- function hot.
+    install: function(stitch: ((function(): any) | integer)?): boolean
 
     --- What the function being stitched has: 0 asks for the address of its
     --- first instruction, 1 for how many it has, 2 for its frame's value
     --- slots and 3 for its integer slots. 4 asks for the address of the
-    --- instruction the running call was made from, and 5 for a closure of the
-    --- function. For a function that turned hot, 6 asks for the index of the loop
-    --- header it is wanted from, or 0 for its typed entry, 7 for the address of
-    --- its profile, or 0, and 8 for its id.
+    --- instruction the running call was made from, 5 for a closure of the
+    --- function, and 6 for the newest pages of stitched code, or 0. For a function
+    --- that turned hot, 7 asks for the index of the loop header it is wanted from,
+    --- or 0 for its typed entry, 8 for the address of its profile, or 0, and 9 for
+    --- its id.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an

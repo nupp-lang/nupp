@@ -17,10 +17,10 @@ local function checked(source: any)
     trivia.installDefault(provider)
     local path = "=functioncleanup.nupp"
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {lints = {["unused-binding"] = "off"}})) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
 
     return parsed
@@ -224,7 +224,7 @@ local function optionalMethodOwner()
             lints = {["unused-binding"] = "off"}
         })
     ) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local result
 

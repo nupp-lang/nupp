@@ -645,6 +645,7 @@ graph TD
 - [ ] `opt-deletions` Delete the core-form route and generated C (**PHASE**)
   - [ ] `opt-runtime-owned` Build the runtime with the owned backends alone (R10)
     - With generated C absent, the runtime and every bundle build through release code on the owned backends for Linux x64, Linux arm64, macOS arm64, Windows x64 and Windows arm64, and `nupp fixpoint --runtime core` passes.
+    - Every library a Linux bundle ships needs no glibc newer than 2.34, as the core's own do. `libnupp_sqlite.so` built on a newer system still asks for glibc 2.38's `fmod`; `native/corebridge/glibcfloor.c` shows the redirect the core uses.
   - [ ] `opt-scalar-differential` Run the f32, sized and fma cases through tier 2 (R1, R4)
     - Once typed bytecode has f32, sized integer and `fma` operations, the conformance cases of each, `fma` rounding included, give the interpreter's result through tier 2.
   - [ ] `opt-delete-route` Delete the core-form route (R10)

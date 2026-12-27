@@ -10,12 +10,13 @@ jumps that close loops.
 The interpreter's own handlers stay as they are, so a program without the
 stitcher, or without NUPP_CORE_JIT=1, runs nothing of this.
 
-A function's first instruction calls the stitcher, as a loop's back edge
-calls a finalizer (guestfinalizers): from the last slot of its frame's window,
-whose value is kept meanwhile, and the instruction runs again when the call
-returns. Then it takes the code the stitcher made, or marks the function as
-one to interpret. A function already running when the stitcher was installed
-has its back edges counted, and the one that makes it hot stitches it.
+A function is hot after a few calls or some more back edges, counted together,
+and the call or the back edge that makes it hot has it stitched. Its first
+instruction calls the stitcher as a loop's back edge calls a finalizer
+(guestfinalizers): from the last slot of its frame's window, whose value is
+kept meanwhile, and the instruction runs again when the call returns. Then it
+takes the code the stitcher made, or marks the function as one to interpret.
+A back edge does the same.
 
 A typed call enters its function past the first instruction, so it is the call
 that has the function stitched, from the caller's frame, before it is made.
@@ -26,13 +27,14 @@ Stitched code leaves at a back edge, where the interpreter stops a cancelled
 program, charges a budget and runs finalizers (gueststep). It goes on at the
 loop's header at once when there is nothing of that to do.
 
-The code of a function stays mapped until the entry closes: a function's id
-is never reused and its bytecode never moves (guestloader). Its header says
+The stitcher puts the code of many functions in the same pages, which stay
+mapped until the entry closes: a function's id is never reused and its
+bytecode never moves (guestloader). The header of a function's code says
 where each instruction can be entered (compiledcode.Stitched), which is
 wherever the frame holds every slot.
 
 One function is stitched at a time. What the stitcher itself calls meanwhile
-is interpreted, unless it has code already.
+is counted but interpreted, unless it has code already.
 
 While a program records profiles (nupp.runtime.core.profiles), the same three
 handlers count its entries and back edges, with or without a stitcher. An
@@ -82,7 +84,7 @@ const INTERPRET: uint64 = 0ULL
 const STARTED: uint64 = 1ULL
 const FAILED: uint64 = 2ULL
 
--- The back edges a function takes before it is hot.
+-- What a function's state reaches when it is hot. A back edge adds one to it.
 const THRESHOLD: uint64 = 32ULL
 
 const WORD_BYTES: uint64 = 8ULL
@@ -124,6 +126,23 @@ local function stateOf(services: voidptr, frame: voidptr): uint64
     return tiercode.stateAt(services, functionOf(frame))
 end
 
+-- Whether a function with no code, whose state is at `state`, is to be
+-- stitched now that `more` has been added to it.
+local function heated(state: uint64, more: uint64): boolean
+    local held = native.load64(native.pointer(state), 0)
+    if held == compiled.STITCH_REFUSED then
+        return false
+    end
+    if held + more < THRESHOLD then
+        native.store64(native.pointer(state), 0, held + more)
+        return false
+    end
+    -- Hot, but the stitcher may be busy with another function.
+    native.store64(native.pointer(state), 0, THRESHOLD - 1ULL)
+
+    return true
+end
+
 -- The address of the last slot of `frame`'s value window.
 local function staged(frame: voidptr): voidptr
     local slot = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) - 1ULL
@@ -157,7 +176,7 @@ local function number(value: uint64): uint64
 end
 
 -- Takes what the call made from `frame` answered: from the stitcher, the address of
--- the code it filled, or anything else for a function that cannot be stitched, and
+-- the code it published, or anything else for a function that cannot be stitched, and
 -- from the function that asks for tier 2 code, the word its answer will be left in.
 local function finish(services: voidptr, frame: voidptr): nil
     local target = field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
@@ -173,7 +192,13 @@ local function finish(services: voidptr, frame: voidptr): nil
         tiercode.refuse(state)
         return
     end
-    tiercode.publish(state, ints.bitsOf(answer))
+    local at = ints.bitsOf(answer)
+    native.store64(
+        services,
+        native.fieldOffset<guestscope.Services>("stitchregion"),
+        native.load64(native.pointer(at), native.fieldOffset<compiled.Stitched>("region"))
+    )
+    native.store64(native.pointer(state), 0, at)
 end
 
 -- Calls `callee` from the instruction at `pc` of `frame`, which runs again
@@ -219,9 +244,6 @@ local function stitch(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidp
         tiercode.refuse(tiercode.stateAt(services, id))
     elseif answer == STARTED then
         native.store64(services, native.fieldOffset<guestscope.Services>("stitchtarget"), id)
-        if id >= field(services, native.fieldOffset<guestscope.Services>("stitchedcount")) then
-            native.store64(services, native.fieldOffset<guestscope.Services>("stitchedcount"), id + 1ULL)
-        end
     end
 
     return answer
@@ -308,7 +330,9 @@ local function entering(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if tiercode.usable(held) then
         return tiercode.codeAt(frame, pc, held)
     end
-    if tiercode.refused(held) or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL then
+    if not heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
+        or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL
+    then
         return INTERPRET
     end
 
@@ -316,7 +340,8 @@ local function entering(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
 end
 
 --- The first instruction of the typed function `frame` runs, at `pc`: the
---- address of its code, STARTED when the stitcher is to make it first,
+--- address of its code, STARTED when this call makes it hot and the stitcher is to
+--- make that first,
 --- INTERPRET or FAILED.
 export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local answer = entering(ctx, frame, pc)
@@ -391,14 +416,7 @@ local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint
     if tiercode.usable(held) then
         return tiercode.codeAt(frame, native.pointer(header), held)
     end
-    if tiercode.refused(held) then
-        return INTERPRET
-    end
-    if held + 1ULL < THRESHOLD then
-        native.store64(native.pointer(state), 0, held + 1ULL)
-        return INTERPRET
-    end
-    if field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL then
+    if not heated(state, 1ULL) or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL then
         return INTERPRET
     end
 
@@ -486,9 +504,9 @@ export function site(ctx: voidptr, opcode: uint64): uint64
 end
 
 --- The typed call at `pc` in `frame` (nupp.runtime.typed.handlers.call): its
---- function is stitched first when it has not been, and STARTED says that the
---- frame of that call or of this one is the active one. FAILED when the call
---- is refused.
+--- function is stitched first when the call makes it hot, and STARTED says that
+--- the frame of that call or of this one is the active one. FAILED when the
+--- call is refused.
 export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     if returned(services, frame, pc) then
@@ -504,13 +522,14 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
             return asking
         end
         local state = tiercode.stateAt(services, id)
-        if state ~= 0ULL and field(services, native.fieldOffset<guestscope.Services>("stitchframe")) == 0ULL then
-            local held = native.load64(native.pointer(state), 0)
-            if not tiercode.usable(held) and not tiercode.refused(held) then
-                local answer = stitch(ctx, services, frame, pc, id)
-                if answer ~= INTERPRET then
-                    return answer
-                end
+        if state ~= 0ULL
+            and not tiercode.usable(native.load64(native.pointer(state), 0))
+            and heated(state, field(services, native.fieldOffset<guestscope.Services>("stitchcall")))
+            and field(services, native.fieldOffset<guestscope.Services>("stitchframe")) == 0ULL
+        then
+            local answer = stitch(ctx, services, frame, pc, id)
+            if answer ~= INTERPRET then
+                return answer
             end
         end
     end
@@ -623,10 +642,27 @@ local function callable(value: uint64): boolean
     return guestvalues.objkind(value) == heap.KIND_CLOSURE and threads.wrapped(value) == 0ULL
 end
 
+-- Has a function stitched on its call number `calls`, unless its loops make
+-- it hot sooner.
+local function heat(services: voidptr, calls: uint64): nil
+    local more: uint64 = 1ULL
+    if calls == 0ULL then
+        more = THRESHOLD
+    elseif calls < THRESHOLD then
+        more = (THRESHOLD + calls - 1ULL) // calls
+    end
+    native.store64(services, native.fieldOffset<guestscope.Services>("stitchcall"), more)
+end
+
 -- Makes `stitcher` the function that stitches, or none for nil: whether this
--- runtime runs what it makes.
+-- runtime runs what it makes. An integer is the calls a function takes before
+-- it is stitched.
 local function install(ctx: voidptr, stitcher: uint64): boolean
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if ints.isInteger(stitcher) then
+        heat(services, ints.bitsOf(stitcher))
+        return true
+    end
     if stitcher == values.NIL then
         native.store64(services, native.fieldOffset<guestscope.Services>("stitcher"), 0ULL)
         return true
@@ -773,7 +809,9 @@ local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint
     native.store64(services, native.fieldOffset<guestscope.Services>("breakpointcount"), count)
     local states = field(services, native.fieldOffset<guestscope.Services>("stitched"))
     if states ~= 0ULL and actual < tiercode.FUNCTIONS then
-        tiercode.retire(states + actual * WORD_BYTES)
+        -- Its next call or back edge has it stitched again. What it had stays
+        -- mapped, for whoever is in it.
+        native.store64(native.pointer(states), native.index(actual * WORD_BYTES), THRESHOLD - 1ULL)
     end
     redirect(ctx)
 
@@ -783,8 +821,9 @@ end
 -- What the stitcher asks of the function it was called for: `which` is 0 for
 -- the address of its first instruction, 1 for how many it has, 2 and 3 for
 -- its frame's value and integer slots, and 5 for a closure of it. 4 is the
--- address of the instruction the call is from. 6 is the loop header a hot function
--- is wanted from, or 0, 7 where its profile is, or 0, and 8 its id. Nil when none is
+-- address of the instruction the call is from, and 6 that of the newest pages
+-- of stitched code, or 0. For a function that turned hot, 7 is the loop header it is
+-- wanted from, or 0, 8 where its profile is, or 0, and 9 its id. Nil when none is
 -- running.
 local function request(ctx: voidptr, which: uint64): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
@@ -815,10 +854,12 @@ local function request(ctx: voidptr, which: uint64): uint64
     elseif which == 4ULL then
         answer = native.address(pc)
     elseif which == 6ULL then
-        answer = field(services, native.fieldOffset<guestscope.Services>("hotloop"))
+        answer = field(services, native.fieldOffset<guestscope.Services>("stitchregion"))
     elseif which == 7ULL then
-        answer = profiles.addressOf(ctx, field(services, native.fieldOffset<guestscope.Services>("stitchtarget")))
+        answer = field(services, native.fieldOffset<guestscope.Services>("hotloop"))
     elseif which == 8ULL then
+        answer = profiles.addressOf(ctx, field(services, native.fieldOffset<guestscope.Services>("stitchtarget")))
+    elseif which == 9ULL then
         answer = field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
     end
 

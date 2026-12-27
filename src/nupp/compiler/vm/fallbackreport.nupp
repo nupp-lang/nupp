@@ -78,6 +78,7 @@ for _, name in ipairs({
     "TYPE",
     "NEXT",
     "NEXT_STEP",
+    "NEXT_PAIR",
     "FOR_LIMIT",
     "DIVIDE",
     "FLOOR_DIVIDE",

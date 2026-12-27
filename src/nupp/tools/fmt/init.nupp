@@ -66,6 +66,7 @@ indents and breaking one over-long line until that reaches a fixpoint; render.
 ]]
 module nupp.tools.fmt
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local parser = require("nupp.compiler.syntax.parser")
 local lexer = require("nupp.compiler.syntax.lexer")
 local cstflat = require("nupp.compiler.syntax.cstflat")
@@ -1868,16 +1869,14 @@ function Formatter:format(source: string, filename: string?): string, {any}
     local outputTokens = lexer.lex(text, filename)
     if fingerprintTokens(outputTokens) ~= fingerprintTokens(result.tokens, true) then
         return source, {
-            {
-                code = "NUPP4001",
-                msg = "internal error: formatting would change the token stream; "
-                .. "the file was left unchanged (please report this input)",
-                filename = filename,
-                line = 1,
-                col = 1,
-                offset = 1,
-                length = 1,
-            }
+            diagnosticMod.at(
+                filename,
+                1,
+                1,
+                "NUPP4001",
+                "internal error: formatting would change the token stream; "
+                .. "the file was left unchanged (please report this input)"
+            )
         }
     end
 

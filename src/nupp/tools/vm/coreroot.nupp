@@ -18,6 +18,7 @@ const root = require("nupp.tools.vm.root")
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
+@requires-dynamically nupp.compiler.vm.unit
 @requires-dynamically nupp.core.stencils
 @requires-dynamically nupp.core.stitch
 @requires-dynamically nupp.core.stitch.perf
@@ -43,6 +44,12 @@ local index: integer = 1
 while arguments ~= nil and arguments[index] ~= nil do
     argv[index] = arguments[index] as string
     index += 1
+end
+
+-- With NUPP_CORE_JIT=1 the compiler's own typed functions run on stitched
+-- code. A worker starts its own stitcher (nupp.runtime.workerentry).
+if os.getenv("NUPP_CORE_JIT") == "1" then
+    require("nupp.core.stitch.service").start()
 end
 
 local status = root.main(argv)

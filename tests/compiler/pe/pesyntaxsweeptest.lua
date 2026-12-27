@@ -4,6 +4,7 @@
 -- name of that value does there. A run holds a slice of the pairs that has every
 -- place, statement, block and surrounding in it; the whole product is
 -- `NUPP_SYNTAX_SWEEP=all`, which takes hours.
+local places = require("helpers.places")
 local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local parser = require("nupp.compiler.syntax.parser")
@@ -56,7 +57,7 @@ local function rejected(text, first)
     end
     for _, problem in ipairs(errors) do
         if problem.severity == nil or problem.severity == "error" then
-            found[problem.line - first + 1] = problem.msg or problem.message
+            found[places.line(problem, text) - first + 1] = problem.message
         end
     end
 

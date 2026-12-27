@@ -199,43 +199,51 @@ export function of(
     return (machine == ARM64 and arm64Entries or x64Entries)(address, entries, frameBytes, windows)
 end
 
--- What compiledcode.Stitched holds ahead of its instructions' offsets, and the bytes of
--- one.
-const HEADER_WORDS = 4
+-- The words the pages begin with (compiledcode.StitchedRegion), those of the header
+-- after them ahead of its instructions' offsets (compiledcode.Stitched), and the bytes
+-- of an offset.
+const REGION_WORDS = 2
 
+const HEADER_WORDS = 2
 const OFFSET_BYTES = 4
 
+--- How far into the pages the header is, whose address is the code's.
+export const HEADER_AT = REGION_WORDS * WORD
+
 --- How many bytes come ahead of the entries in the pages of a function of
---- `instructions` instructions: its header and their offsets.
+--- `instructions` instructions: the header, what is ahead of it and the offsets.
 export function startOf(instructions: integer): integer
-    local bytes = HEADER_WORDS * WORD + instructions * OFFSET_BYTES
+    local bytes = HEADER_AT + HEADER_WORDS * WORD + instructions * OFFSET_BYTES
 
     return bytes + -bytes % ALIGNMENT
 end
 
 --- The pages of a function of `instructions` instructions, each `instructionBytes`
---- long, as the runtime reads them (compiledcode.Stitched): `mapped` bytes, which
+--- long, as the runtime reads them (nupp.runtime.core.tiercode): `mapped` bytes, which
 --- start with this and hold `body` after it. It goes on in older code where this
---- has no entry.
+--- has no entry, and replaces what tier 2 made before unless it is for one `loop`.
 export function published(
     entries: Entries,
     body: string,
     instructions: integer,
     instructionBytes: integer,
-    mapped: integer
+    mapped: integer,
+    loop: boolean
 ): string
     local start = startOf(instructions)
     local offsets: {string} = {}
     for index = 1, instructions do
         local at = entries.offsets[(index - 1) * instructionBytes]
-        offsets[index] = patch.bytes(at ~= nil and start + at or 0, OFFSET_BYTES)
+        offsets[index] = patch.bytes(at ~= nil and start - HEADER_AT + at or 0, OFFSET_BYTES)
     end
-    -- The bytes mapped, the instructions, the code this replaces, which the runtime
-    -- fills in, and that it runs other code where it has none.
+    -- The runtime fills in the second word, and puts the code below in the third.
     local header = patch.bytes(
         mapped,
         WORD
-    ) .. patch.bytes(instructions, WORD) .. patch.bytes(0, WORD) .. patch.bytes(1, WORD) .. table.concat(offsets)
+    ) .. patch.bytes(
+        0,
+        WORD
+    ) .. patch.bytes(loop and 1 or 3, WORD) .. patch.bytes(instructions, WORD) .. table.concat(offsets)
 
     return header .. ("\0"):rep(start - #header) .. entries.bytes .. body
 end

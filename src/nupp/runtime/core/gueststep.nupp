@@ -693,7 +693,18 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         -- Admission keeps every register operand in the window (chunkadmission).
         local dst, lhs, rhs = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
         local left, right = slots.readValue(frame, regs, lhs), slots.readValue(frame, regs, rhs)
-        local result = guestindex.equal(ctx, frame, pc, left, right, native.word(dst))
+        local result = values.FALSE
+        if left & values.TAG_MASK <= values.QNAN or right & values.TAG_MASK <= values.QNAN then
+            -- A number may equal a float whose word is another.
+            if guestarith.equal(left, right) == 1ULL then
+                result = values.TRUE
+            end
+        elseif left == right then
+            result = values.TRUE
+        elseif left & values.TAG_MASK == values.TAG_OBJ and right & values.TAG_MASK == values.TAG_OBJ then
+            -- Two objects may be equal strings, or have an __eq.
+            result = guestindex.equal(ctx, frame, pc, left, right, native.word(dst))
+        end
         if result == guestindex.FAILED then
             return native.fail()
         elseif result == guestindex.CALLED then
@@ -1319,7 +1330,10 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     ops.fail(ctx, frame, pc, ops.INVALID)
                     return native.fail()
                 elseif answer == threads.REFUSED then
-                    slots.writeValue(frame, regs, dst, tasks.answer(ctx, op, b, c))
+                    -- A task that could not start has put its reason in dst.
+                    if op ~= librarylayouts.TASK_RUN then
+                        slots.writeValue(frame, regs, dst, tasks.answer(ctx, op, b, c))
+                    end
                     switched = false
                 end
             elseif libraryId == librarycalls.COROUTINE_CLOSE then
@@ -1383,9 +1397,11 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         -- `require` of a computed name: the module the image holds by it, as a
         -- static require of it answers or starts it. A loaded chunk's entry
-        -- (`load`) starts as a module does, by its id.
+        -- (`load`) starts as a module does, by its id, and runs again each time
+        -- it is started: every start answers an instance of its own.
         if libraryId == librarycalls.MODULE_REQUIRE or libraryId == loadlibrary.MODULE_START then
             local target: uint64 = 0ULL
+            local loaded: uint64 = 0ULL
             if libraryId == loadlibrary.MODULE_START then
                 if not wide.isInteger(a) or not loader.entry(ctx, wide.bitsOf(a)) then
                     ops.fail(ctx, frame, pc, ops.INVALID)
@@ -1402,8 +1418,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     texts.moduleNotFound(ctx, a)
                 end
                 target = found - 1ULL
+                loaded = modules.cached(ctx, target)
             end
-            local loaded = modules.cached(ctx, target)
             guestscope.libraryReturned(ctx)
             if loaded == 0ULL then
                 ops.checkpoint(ctx, frame, pc)

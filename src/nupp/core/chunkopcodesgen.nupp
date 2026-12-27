@@ -4,6 +4,7 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local typedtable = require("nupp.core.bytecode.opcodes")
 local typedpool = require("nupp.core.bytecode.pool")
 local objectrules = require("nupp.core.bytecode.objectrules")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -77,6 +78,7 @@ const RULE_KINDS = {
     "array",
     "copy",
     "start",
+    "table",
     "new",
     "load",
     "store",
@@ -160,16 +162,16 @@ local function shape(description: any): integer
     return bits
 end
 
--- The typed opcodes the runtime names: chunk admission reads ENTER, the typed calls a
--- chunk may hold and the typed returns, and the opcodes whose number no shape bounds: a
--- capture and KV's choice. A checkpoint reads the YIELD.V a typed frame stopped at or
--- the CALLT one waits on. What an error lands past (nupp.runtime.core.landingchecks) is
--- the copies and KV.
+-- The typed opcodes the runtime names: chunk admission reads ENTER, the calls and the
+-- typed returns, and the opcodes whose number no shape bounds: a capture and KV's
+-- choice. A checkpoint reads the YIELD.V a typed frame stopped at or the CALLT one
+-- waits on. What an error lands past (nupp.runtime.core.landingchecks) is the copies
+-- and KV.
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
 for _, name in ipairs({
+    "CALLT",
     "CALLF",
     "CALLI",
-    "CALLT",
     "RET_I",
     "RET_F",
     "RET_V",
@@ -233,6 +235,31 @@ local function lookup(name: string, rows: {any}, words: function(any): integer):
     lines[#lines + 1] = "    end"
     lines[#lines + 1] = ""
     lines[#lines + 1] = "    return 0ULL"
+    lines[#lines + 1] = "end"
+
+    return lines
+end
+
+-- The lines of `borrows`, which answers whether a library call may take a table in
+-- frame storage as its first argument.
+local function borrowers(): {string}
+    local ids: {integer} = {}
+    for _, subject in ipairs(corelibrary.subjects()) do
+        for _, call in ipairs(subject.calls) do
+            if corelibrary.borrows(call.id) then
+                ids[#ids + 1] = call.id
+            end
+        end
+    end
+    table.sort(ids)
+    local lines = {
+        "-- Whether library call `id` may take a table in frame storage as its first",
+        "-- argument (nupp.compiler.vm.corelibrary).",
+        "export function borrows(id: uint64): boolean"
+    }
+    for index, id in ipairs(ids) do
+        lines[#lines + 1] = (index == 1 and "    return id == " or "        or id == ") .. id .. "ULL"
+    end
     lines[#lines + 1] = "end"
 
     return lines
@@ -322,6 +349,11 @@ export function source(): string
             return objectWord(row.description)
         end)
     ) do
+        lines[#lines + 1] = line
+    end
+
+    lines[#lines + 1] = ""
+    for _, line in ipairs(borrowers()) do
         lines[#lines + 1] = line
     end
 

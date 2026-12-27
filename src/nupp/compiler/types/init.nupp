@@ -4336,6 +4336,19 @@ export function nestedDeclarationKey(owner: Nominal, offset: integer?): string?
     return key .. "\0nested\0" .. tostring(offset or 0)
 end
 
+--- The key a snapshot finds record `declared` by, once its module is checked. A
+--- module and those that import it can hold different declaration keys for one
+--- record: one spells the path otherwise, or names the record where the other
+--- gives its offset. So a module's record goes by its runtime key, and only one
+--- of a file that is no module by its declaration key.
+export function snapshotKey(declared: Nominal): string?
+    if declared.moduleName ~= nil and declared.runtimeDeclarationKey ~= nil then
+        return declared.runtimeDeclarationKey
+    end
+
+    return declared.declarationKey
+end
+
 ---------------------------------------------------------------------------
 -- Rendering for diagnostics
 ---------------------------------------------------------------------------

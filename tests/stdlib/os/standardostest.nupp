@@ -174,7 +174,7 @@ return describe(facts), monotonic, wall, random, ordered, bytes
     local parsed = parser.parse(source, "system-services.nupp")
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "system-services.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     assert(program.names(program.image(parsed, "systemservices"), "nupp.runtime.standardos"))
     assert(
         parsed.effects["runtime.system"]
@@ -211,7 +211,7 @@ function M.onlyLazySystemFieldsCanSuspend(): nil
         local suspensions = 0
         for _, diagnostic in ipairs(diagnostics) do
             if diagnostic.severity == "error" then
-                test.eq(diagnostic.code, "NUPP2701", diagnostic.msg)
+                test.eq(diagnostic.code, "NUPP2701", diagnostic.message)
                 suspensions += 1
             end
         end
@@ -326,7 +326,7 @@ function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
         test.eq(#parsed.errors, 0)
         local env = environment()
         local diagnostics = checker.check(parsed, "file-mutations.nupp", env)
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         assert(parsed.effects["runtime.files"], "file mutations must package their provider path")
     end
 end
@@ -349,7 +349,7 @@ function M.temporaryNamesReportDeprecation(): nil
         assert(#diagnostics > 0, "deprecation was lost: " .. source)
         for _, diagnostic in ipairs(diagnostics) do
             test.eq(diagnostic.code, "NUPP2513", source)
-            assert(diagnostic.msg:find("manual cleanup", 1, true))
+            assert(diagnostic.message:find("manual cleanup", 1, true))
         end
     end
     local source = "local os = {tmpname = function(): string return \"local\" end}\nreturn os.tmpname()"
@@ -384,7 +384,7 @@ function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
         test.eq(#parsed.errors, 0, source)
         local env = environment()
         local diagnostics = checker.check(parsed, "filesystem-surface.nupp", env)
-        test.eq(#diagnostics, 0, (diagnostics[1] and diagnostics[1].msg or "") .. "\n" .. source)
+        test.eq(#diagnostics, 0, (diagnostics[1] and diagnostics[1].message or "") .. "\n" .. source)
     end
     for _, source in ipairs(
         {

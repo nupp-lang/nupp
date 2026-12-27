@@ -343,6 +343,67 @@ return out
     )
 end
 
+-- A span over memory C gave keeps the size of its elements, so a slice of one,
+-- a slice of that and a writable half each start where they should.
+function M.aSliceOfWiderElementsStartsAtItsFirstElement(): nil
+    same(
+        [[
+const span = require("bytes.span")
+]]
+        .. STRUCTS
+        .. [[
+cdef function memcmp(borrows a: voidptr, borrows b: voidptr, n: uint64): int32
+local out = ""
+@unsafe do
+    local ints = m as int32*
+    for i = 0, 15 do
+        ints[i] = 100 + i
+    end
+    local wanted = P()
+    wanted.r[0] = 103
+    wanted.r[1] = 104
+    local whole = span.fromcarray(ints as int32[?], 16)
+    local part = whole:slice(3, 8)
+    local inner = part:slice(2, 4)
+    local p, n = inner:ref()
+    out = tostring(memcmp(p, wanted.r, 8ULL) == 0) .. n
+end
+@unsafe do
+    local ps = m as P*
+    ps[1].x = 9
+    local wanted = P()
+    wanted.r[0] = 9
+    local rows = span.writecarray(ps as P[?], 3)
+    local later = rows:slice(2, 3)
+    local p, n = later:ref()
+    out = out .. tostring(memcmp(p, wanted.r, 4ULL) == 0) .. n
+end
+free(m)
+return out
+]],
+        "true3true2"
+    )
+end
+
+-- A generic function that makes the span does not know the size, and a slice
+-- of what it made stops rather than hand C the wrong memory. The size can be
+-- given.
+function M.aSliceOfElementsOfUnknownSizeStops(): nil
+    const WRAPPED = [[
+const span = require("bytes.span")
+]]
+        .. MEMORY
+        .. [[
+local function sliced<T>(borrows source: T[?], bytes: integer?): integer
+    local part = span.fromcarray(source, 16, bytes):slice(3, 8)
+    local _, n = part:ref()
+    return n
+end
+]]
+    stops(WRAPPED .. "@unsafe do return sliced(m as int32*  as int32[?]) end\n", "its element size isn't known")
+    same(WRAPPED .. "@unsafe do return sliced(m as int32* as int32[?], 4) end\n", 6)
+end
+
 function M.aNullPointerAndAFractionStopClearly(): nil
     stops([[
 @unsafe do

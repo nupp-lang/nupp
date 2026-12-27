@@ -559,7 +559,9 @@ const PLACES: {
     ["NEW.REGION"] = "region",
     ["NEW.OWNED"] = "owned",
     ["NEW.GC"] = "gc",
-    ["NEW.RESULT"] = "result"
+    ["NEW.RESULT"] = "result",
+    ["NEWTABLE.FRAME"] = "frame",
+    ["NEWTABLE.REGION"] = "region"
 }
 
 -- The kind of value slot `slot`.

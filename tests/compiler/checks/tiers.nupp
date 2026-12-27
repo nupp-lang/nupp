@@ -43,6 +43,7 @@ local coverage: any = loader("nupp.compiler.backend.coverage")
 local family: any = loader("nupp.compiler.backend.family")
 local guesses: any = loader("nupp.core.optimize.guesses")
 local handlercalls: any = loader("nupp.core.optimize.handlercalls")
+local service: any = loader("nupp.core.stitch.service")
 local tiercodes = require("tests.compiler.checks.tiercodes")
 local tierfloats = require("tests.compiler.checks.tierfloats")
 
@@ -197,6 +198,14 @@ local function programCase(name: string, source: string): Case?
     return bytes ~= nil and {name = name, source = source, bytes = bytes} or nil
 end
 
+-- One of `tiercodes`' programs, which has to lower to the call it is for.
+local function callingCase(own: any): Case
+    local held = conformance.opcodes(own.source, true)
+    assert((held[own.opcode] or 0) > 0, own.name .. " does not lower to " .. own.opcode)
+
+    return (assert(programCase(own.name, own.source), "the compiler refuses " .. own.name))
+end
+
 local function conformanceCases(): {Case}
     local ran = conformanceRuns()
     local cases: {Case} = {}
@@ -218,6 +227,9 @@ local function conformanceCases(): {Case}
             code = own.code,
             answers = own.answer ~= nil and "answers " .. tostring(own.answer) or nil
         }
+    end
+    for _, own in ipairs(tiercodes.programs()) do
+        cases[#cases + 1] = callingCase(own)
     end
     for _, own in ipairs(tierfloats.all()) do
         local held = conformance.opcodes(own.source, true)
@@ -369,11 +381,14 @@ end
 local guessedAt: integer, guessedEnd: integer = 0, 0
 local held: integer, refused: integer = 0, 0
 
+-- Whether the program running counts its calls, which its first function alone is then
+-- compiled to guess at.
+local counting = false
+
 -- What a call site of function `id` is guessed to call: the function its program
--- declares first, two after it since the hook's comes between, as
--- guestops.heapTarget writes it.
+-- declares next, as guestops.heapTarget writes it.
 local function guessAt(id: integer): integer
-    return id + 3
+    return id + 2
 end
 
 -- This processor's backend, less its vectors and float arithmetic, and what is known
@@ -436,6 +451,9 @@ local function install(id: integer, form: Form): nil
     end
     local assumed: any = nil
     if form == "guessed" or form == "mistaken" then
+        if counting and guessedAt ~= 0 then
+            return
+        end
         local sites: {integer} = {}
         for index, instruction in ipairs(instructions) do
             local opcode = described.BY_NAME[instruction[1] as string]
@@ -537,6 +555,8 @@ end
 local function compareForm(case_: Case, form: Form, expected: string): nil
     local shared = form .. mistaken .. case_.source
     held, refused = 0, 0
+    guessedAt, guessedEnd = 0, 0
+    counting = case_.source:find(tiercodes.CALLED, 1, true) ~= nil
     local count = compiledCount
     local actual = answer(
         case_,
@@ -549,7 +569,7 @@ local function compareForm(case_: Case, form: Form, expected: string): nil
     local optional = form == "partial" or form == "guessed" or form == "mistaken"
     assert(compiledCount > count or optional, case_.name .. " compiled nothing: " .. actual)
     around[shared] = true
-    if case_.source:find(tiercodes.CALLED, 1, true) ~= nil and (form == "guessed" or form == "mistaken") then
+    if counting and (form == "guessed" or form == "mistaken") then
         -- It calls the function guessed four times and another one twice.
         local holds, fails = form == "guessed" and 4 or 0, form == "guessed" and 2 or 6
         assert(
@@ -633,24 +653,25 @@ end
 -- running, and never guesses there again. The runtime may keep no profile.
 local function alternates(): nil
     local own = tiercodes.ALTERNATES
-    local case_: Case = {name = own.name, source = own.source as string, code = own.code}
+    local case_ = callingCase(own)
     local compiled: integer, last: any = 0, nil
     local look: (function(): nil)? = nil
-    local counting = globals[tiercodes.CALLED]
+    local counted = globals[tiercodes.CALLED]
     globals[tiercodes.CALLED] = function(): nil
         if look ~= nil then
             look()
         end
     end
-    globals[tiercodes.GUESSED] = function(_: any, _: any): nil
+    globals[tiercodes.GUESSED] = function(_: any): nil
     end
+    globals[tiercodes.PROFILING] = service.record
     local expected = answer(case_, true, nil)
-    globals[tiercodes.GUESSED] = function(fn: any, calls: any): nil
+    globals[tiercodes.GUESSED] = function(fn: any): nil
         local id = live.idOf(fn)
 
         local function sites(): any
             return guesses.sitesOf(function(index: integer): integer?
-                return calls.profiled(fn, index)
+                return service.recorded(fn, index)
             end)
         end
 
@@ -668,7 +689,8 @@ local function alternates(): nil
     end
     local actual = answer(case_, true, nil)
     look = nil
-    globals[tiercodes.CALLED], globals[tiercodes.GUESSED] = counting, nil
+    globals[tiercodes.CALLED], globals[tiercodes.GUESSED] = counted, nil
+    globals[tiercodes.PROFILING] = nil
     assert(actual == expected, ("%s\ninterpreted: %s\ncompiled:    %s"):format(case_.name, expected, actual))
     if expected == "answers nil" then
         print("this runtime keeps no profile")

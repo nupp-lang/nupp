@@ -165,7 +165,7 @@ local function ordinaryInput(source, name, env)
     env = env or require("nupp.compiler.project.env").new(".", {memoryOnly = true, cache = false})
     local diagnostics, moduleType = require("nupp.compiler.check").check(parsed, path, env, {moduleName = name})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
 
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics, type = moduleType}

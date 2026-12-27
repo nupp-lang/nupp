@@ -1,0 +1,128 @@
+module nupp.core.catalogsqlitesnapshot
+
+-- SQLite connections and statements in a snapshot: one in memory is saved
+-- whole and restored beside the original, with its statements prepared and
+-- bound again; one in a file is opened again, and refused when the file
+-- changed; and what a save would lose is refused. The provider's count of open
+-- handles shows that an abandoned restore closed what it opened. Each check is
+-- a bit of the score.
+const provider = require("nupp.runtime.provider.nativesqlite")
+const snapshot = require("nupp.snapshot")
+
+local score = 0
+local bit = 1
+
+local function check(ok: boolean): nil
+    if ok then
+        score = score | bit
+    end
+    bit = bit << 1
+end
+
+local open: any = sqlite.open
+
+local function copy(value: any): any
+    return snapshot.load(snapshot.save(value))
+end
+
+local function refusal(body: function(): nil): string
+    local ok, problem = pcall(body)
+
+    return ok and "" or tostring(problem)
+end
+
+do
+    local db: any = open(":memory:", {busytimeout = 250})
+    db:exec("create table shows (id integer primary key, title text, art blob)")
+    db:run("insert into shows (title, art) values (?, ?)", "Severance", sqlite.blob("\0art\255"))
+    db:run("insert into shows (title) values (?)", "Andor")
+    local find: any = db:prepare("select title from shows where id = :id and :word is not null")
+    find:bind("id", 2)
+    find:bind("word", "x")
+    local restored = copy({db = db, find = find})
+
+    -- The copy holds everything, and neither sees the other's writes.
+    check(restored.db ~= db and provider.openhandles() == 4)
+    local first = restored.db:first("select title, art from shows where id = 1")
+    check(first.title == "Severance" and first.art == "\0art\255")
+    check(restored.db:lastrowid() == 2)
+    restored.db:exec("delete from shows")
+    check(db:first("select count(*) as n from shows").n == 2)
+    check(restored.db:first("pragma foreign_keys").foreign_keys == 1)
+    check(restored.db:first("pragma busy_timeout").timeout == 250)
+
+    -- The statement kept its parameters, and runs on the restored connection.
+    check(restored.find:step() == false)
+    restored.find:reset()
+    restored.db:run("insert into shows (id, title) values (2, 'Dark')")
+    check(restored.find:step() and restored.find:row().title == "Dark")
+
+    -- A statement in the middle of its rows cannot be taken up again.
+    check(refusal(function(): nil
+        copy(restored)
+    end):find("in the middle of its rows", 1, true) ~= nil)
+    restored.find:close()
+    restored.db:close()
+
+    -- Nor can a transaction, or a table a copy would leave out.
+    db:exec("begin")
+    check(refusal(function(): nil
+        copy(db)
+    end):find("transaction open", 1, true) ~= nil)
+    db:exec("rollback; create temp table scratch (id integer)")
+    check(refusal(function(): nil
+        copy(db)
+    end):find("temporary table", 1, true) ~= nil)
+    find:close()
+    db:close()
+    check(provider.openhandles() == 0)
+
+    -- A closed connection stays closed, and an empty database is empty.
+    local closed = copy(db)
+    check(refusal(function(): nil
+        closed:exec("select 1")
+    end) ~= "" and provider.openhandles() == 0)
+    local empty: any = open(":memory:")
+    local another = copy(empty)
+    another:exec("create table notes (id integer)")
+    check(empty:first("select count(*) as n from sqlite_schema").n == 0)
+    another:close()
+    empty:close()
+end
+
+do
+    local path = os.tmpname()
+    local db: any = open(path)
+    db:exec("create table shows (title text); insert into shows values ('Dark')")
+    local bytes = snapshot.save(db)
+
+    -- The file is opened again, not copied.
+    local restored = snapshot.load(bytes)
+    restored:run("insert into shows values ('Andor')")
+    check(db:first("select count(*) as n from shows").n == 2)
+    restored:close()
+
+    -- Now it is not what the save saw.
+    check(refusal(function(): nil
+        snapshot.load(bytes)
+    end):find("changed since the capture", 1, true) ~= nil)
+    check(provider.openhandles() == 1)
+
+    -- Unless the program takes the file as it is.
+    snapshot.fileStrategy(path, "reopen")
+    local reopening = snapshot.save(db)
+    db:run("insert into shows values ('Severance')")
+    local later = snapshot.load(reopening)
+    check(later:first("select count(*) as n from shows").n == 3)
+    later:close()
+    snapshot.fileStrategy(path, "refuse")
+    check(refusal(function(): nil
+        snapshot.save(db)
+    end):find("refuse strategy", 1, true) ~= nil)
+    db:close()
+    os.remove(path)
+end
+
+check(provider.openhandles() == 0)
+
+export const result = score

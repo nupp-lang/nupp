@@ -154,7 +154,7 @@ local function workspaceCodes(entry: any, which: any): any
         codes[diagnostic.code] = true
     end
     if which == "right" then
-        assert(result == 0, diagnostics[1] and diagnostics[1].msg or "declared workspace import failed")
+        assert(result == 0, diagnostics[1] and diagnostics[1].message or "declared workspace import failed")
     end
 
     return codes

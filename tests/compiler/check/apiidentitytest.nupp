@@ -26,12 +26,12 @@ end
 local function compile(source: any, env: any, filename: any): (any, any, any)
     filename = filename or "api-identity.nupp"
     local parsed = parser.parse(source, filename)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = checker.check(parsed, filename, env or finalEnv())
     local errors = {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
-            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.msg
+            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.message
         end
     end
 
@@ -63,6 +63,49 @@ function M.canonicalizesOnlyRegisteredPublicIdentities(): nil
     test.eq(identities.legacy("io.gpu.internal.Image"), "io.gpu.internal.Image")
     test.eq(identities.canonical("types.array"), "types.array")
     test.eq(identities.canonical("types.derive.array"), "types.derive.array")
+end
+
+-- The library roots whose bare calls the checker has no need to know by name. A root
+-- the checker gives calls a meaning of its own belongs in `PUBLIC_ROOTS` instead.
+const ORDINARY_ROOTS: {
+    [string]: boolean
+} = {
+    assert = true,
+    bytes = true,
+    coroutine = true,
+    os = true,
+    regex = true,
+    serde = true,
+    sqlite = true,
+    utf8 = true,
+    warn = true,
+}
+
+function M.everyLibraryRootIsKnownByNameOrListedAsOrdinary(): nil
+    local roots: {[string]: boolean} = {}
+    for name in pairs(loader("nupp.compiler.project.carried").implementations) do
+        local root = name:match("^[^.]+")
+        if root ~= "nupp" then
+            roots[root] = true
+        end
+    end
+    assert(roots.compiler and roots.regex, "the carried modules were read")
+    for root in pairs(roots) do
+        local checkerState = {
+            env = {globals = {}, bundled = {[root] = {declared = true}}},
+            lookupEntry = function(): any
+                return nil
+            end
+        }
+        local known = identities.path(checkerState, root .. ".member") ~= nil
+        assert(
+            known ~= (ORDINARY_ROOTS[root] == true),
+            root .. ": add it to PUBLIC_ROOTS in apiidentity, or list it here as ordinary, not both"
+        )
+    end
+    for root in pairs(ORDINARY_ROOTS) do
+        assert(roots[root], root .. " is no longer a library root")
+    end
 end
 
 function M.preservesOneNominalAndOneEvaluatorLibrary(): nil
