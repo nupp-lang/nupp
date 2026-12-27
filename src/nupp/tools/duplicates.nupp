@@ -122,7 +122,7 @@ local function indexFile(file, checkpoint)
                     end
                     declaration = declaration.stat
                 end
-                if declaration.kind == "localFuncStmt" or declaration.kind == "funcStmt" then
+                if cst.FUNCTION_DECLARATIONS[declaration.kind] then
                     region = nil
                 elseif a and b and stat.kind ~= "emptyStmt" then
                     if not region then

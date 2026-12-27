@@ -522,6 +522,8 @@ end
 local INLINE_MEMBER = {fieldDecl = true, indexerDecl = true, arrayPart = true, metamethodDecl = true,}
 local DECLARATION_STATEMENT = {
     funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
     localFuncStmt = true,
     recordDecl = true,
     typeAlias = true,

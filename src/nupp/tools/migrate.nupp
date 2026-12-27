@@ -113,7 +113,7 @@ local function collectSemantic(node: any, edits: {Edit})
     end
 end
 
---- `source` with `edits` made, none of which may overlap.
+--- `source` with `edits` made in it.
 export function apply(source: string, edits: {Edit}): string
     table.sort(edits, function(a, b)
         if a.offset == b.offset then
