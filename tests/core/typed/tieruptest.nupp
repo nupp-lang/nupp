@@ -46,7 +46,7 @@ local function run(source: string): any
     local display = ("tierup%d.nupp"):format(serial)
     executable.useTyped(true)
     local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
     assert(ok, bytes)
     assert(bytes, problem)
     local value, failure = load(bytes, "@" .. display, "b")
@@ -771,7 +771,7 @@ return {work = work}
             answers[3] = value.work(10)
         end
     end)
-    executable.useTyped(false)
+    executable.useTyped(nil)
     local counts = optimizer.stop()
     stitcher.stop()
     assert(ok, problem)
@@ -856,7 +856,7 @@ return {work = work}
         local _, after = coroutine.resume(waiting)
         answers = {before, after, value.work(10)}
     end)
-    executable.useTyped(false)
+    executable.useTyped(nil)
     optimizer.stop()
     stitcher.stop()
     assert(ok, problem)

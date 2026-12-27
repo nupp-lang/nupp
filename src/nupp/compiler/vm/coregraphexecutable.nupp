@@ -1796,9 +1796,9 @@ export function useTyped(chosen: boolean?): nil
     typedChosen = chosen
 end
 
---- Whether a build is for the typed interpreter: as `useTyped` chose, and else
---- unless NUPP_CORE_TYPED=0 is in the environment, which lasts as long as the untyped
---- bytecode does. A release build always is (nupp.core.native.release), since only typed
+--- Whether a build is for the typed interpreter: as `useTyped` chose, and else unless
+--- NUPP_CORE_TYPED=0 is in the environment, which lasts as long as the untyped bytecode
+--- does. A release build always is (nupp.core.native.release), since only typed
 --- functions compile ahead of time.
 export function typedRequested(): boolean
     if typedChosen ~= nil then
