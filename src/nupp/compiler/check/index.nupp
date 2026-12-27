@@ -136,8 +136,15 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local registry = c.env.ensureProjectIndex(c.env)
         local candidate = imported and imported .. written:sub(#root + 1) or written
+        -- A built-in table keeps its name: beside a project's own `string.nupp`,
+        -- `string.find` is still the language's. An import reaches the module. A
+        -- built-in that is itself a module the compiler ships is read as one.
+        local keepsName = not imported
+            and builtin ~= nil
+            and builtin.requiredModule == nil
+            and not (c.env.bundled and c.env.bundled[root])
         local suffix: {string} = {}
-        while candidate and candidate ~= imported do
+        while candidate and candidate ~= imported and not (keepsName and candidate == root) do
             -- A module the compiler ships is not in the project index, but it is still
             -- a declared module and a qualified path may name it. Only declared ones: a
             -- legacy return-table module stays unreachable this way, so migration is

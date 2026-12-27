@@ -1404,7 +1404,8 @@ export function install(c: state.Checker): nil
                     local nested = step and step.tag == "nominal" and step.nestedTypes and step.nestedTypes[typeName]
                         or nil
                     if nested then
-                        c.markToken(lastTok, nil, nested, "type")
+                        c.markToken(lastTok, nil, nested, "type");
+                        (node as any).qualifierDefinition = holder and holder.definition
                         if nested.runtimePath then
                             if nested.declKind == "struct" then
                                 node.reified = ("require(%q).%s"):format(required, nested.runtimePath)
@@ -1435,7 +1436,8 @@ export function install(c: state.Checker): nil
                     local holder = c.lookupEntry(names[1])
                     if holder and holder.requiredModule then
                         moduleName = holder.requiredModule
-                        explicitModuleBinding = true
+                        explicitModuleBinding = true;
+                        (node as any).qualifierDefinition = holder.definition
                     end
                 else
                     -- `app.files.File` under `import app`, or under an import of

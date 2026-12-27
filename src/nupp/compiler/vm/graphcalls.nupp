@@ -1389,6 +1389,17 @@ export function exportedStatement(stat: any): any
     return stat
 end
 
+--- Whether a module-level statement gives its module an export by name:
+--- `export` before a declaration, or `export a.b.{x}`, through the annotations
+--- written before it. A module with one answers its export table.
+export function exportsByName(stat: any): boolean
+    while stat and stat.kind == "pragmaStmt" do
+        stat = stat.stat
+    end
+
+    return stat ~= nil and stat.kind == "exportStmt" and (stat.stat ~= nil or stat.published ~= nil)
+end
+
 -- The name a module-level statement exports a function under, which the
 -- checker hoists to the top of its module, or nil for any other statement.
 export function hoistedFunctionName(stat: any): any
