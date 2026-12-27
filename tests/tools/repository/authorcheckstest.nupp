@@ -934,7 +934,7 @@ function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine(): nil
     test.eq(table.concat(changed, " "), "src/a/x.nupp src/a/y.nupp")
     -- A file of the top folder is read beside the others there.
     local top = duplicates.inputs(fixture({}, {["package.nupp"] = "x\n"}), function(folder)
-        return folder == "" and {"other.nupp", "package.nupp"} or {}
+        return folder == "." and {"other.nupp", "package.nupp"} or {}
     end)
     test.eq(table.concat(top, " "), "other.nupp package.nupp")
     local report = json.decode(
