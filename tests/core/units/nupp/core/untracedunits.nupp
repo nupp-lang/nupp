@@ -50,8 +50,9 @@ local function untouched(value: uint64): boolean
     end
 end
 
--- A closure of `slots` leaves in the root slot at `root`.
-local function held(h: heap.Heap*, root: uint64, slots: uint64): heap.Header*
+-- A closure of `slots` leaves in the root slot at `root`: its address, since a function
+-- that may raise can't answer a pointer.
+local function held(h: heap.Heap*, root: uint64, slots: uint64): uint64
     @unsafe do
         local parent = collector.allocate(h, heap.KIND_CLOSURE, slots * 8ULL)
         local i: uint64 = 0ULL
@@ -70,7 +71,7 @@ local function held(h: heap.Heap*, root: uint64, slots: uint64): heap.Header*
             i = i + 1ULL
         end
 
-        return parent
+        return native.address(parent as voidptr)
     end
 end
 
@@ -113,7 +114,7 @@ export function unread(count: uint64): uint64
             local metrics = block as heap.AllocationMetrics*
             h.allocationMetrics = metrics
             local slot = root(a, h)
-            local parent = held(h, slot, count)
+            local parent = native.pointer(held(h, slot, count)) as heap.Header*
             collector.markAll(h)
             wrong = miss(metrics.headerVisits <= FEW_HEADERS and metrics.untraced == count)
             collector.sweepAll(h)
@@ -148,7 +149,7 @@ export function aged(count: uint64): uint64
             h.automatic = false
             h.generational = collector.GENERATIONAL
             local slot = root(a, h)
-            local parent = held(h, slot, count)
+            local parent = native.pointer(held(h, slot, count)) as heap.Header*
             local i: uint64 = 0ULL
             while i < count do
                 leaf(h, i)
@@ -192,7 +193,7 @@ export function stepped(count: uint64, budget: uint64): uint64
             local h = heap.create(a)
             h.automatic = false
             local slot = root(a, h)
-            local parent = held(h, slot, count)
+            local parent = native.pointer(held(h, slot, count)) as heap.Header*
             collector.startCycle(h)
             local i: uint64 = 0ULL
             while h.phase ~= heap.PHASE_IDLE do
