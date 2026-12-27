@@ -29,7 +29,7 @@ requires.
 - R2. A report from optimized code has every frame the program has, with
   inlined functions as frames of their own, at the instruction each was at.
 - R3. A value shown is the one the interpreter would hold there. One the code
-  no longer has reads as `gone`, and is never guessed from another place.
+  does not have reads as `gone`, and is never guessed from another place.
 - R4. A pause stops at a frame that can go on in another tier.
 - R5. Every tier keeps the same variables at the same instruction, so a
   recording made in one replays in another.
