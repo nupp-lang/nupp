@@ -9,7 +9,6 @@ local json: any = loader("serde.json")
 local launch: any = loader("nupp.tools.debug.launch")
 local operations: any = loader("nupp.tools.debug.operations")
 local encoding: any = loader("nupp.tools.cli.report")
-local reporting: any = loader("nupp.tools.debug.reporting")
 local runs: any = loader("nupp.tools.debug.runs")
 local schemas: any = loader("nupp.tools.debug.schemas")
 local scratch: any = loader("tests.helpers.scratchdir")
@@ -299,16 +298,9 @@ local function pretend(host: any, name: string): (any, any)
     function output.close(_: any): nil
     end
 
-    local job = launch.Job(
-        store = host.store,
-        run = host.store:read(name),
-        child = program,
-        output = output,
-        hider = reporting.hiding({}),
-        deadline = os.monotonic() + 60000
-    )
+    local run: any = assert(host.store:find(name))
 
-    return job, program
+    return launch.watch(host.store, run, program, output, 60000), program
 end
 
 function M.oneCallHoldsUpNoOther(): nil

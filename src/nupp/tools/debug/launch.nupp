@@ -194,6 +194,19 @@ export record Job
     end
 end
 
+--- The job of `run`, whose program `child` has `timeout` milliseconds, and whose output
+--- is saved to `output`.
+export function watch(store: runs.Store, run: runs.Run, child: any, output: any, timeout: number): Job
+    return Job(
+        store = store,
+        run = run,
+        child = child,
+        output = output,
+        hider = reporting.hiding(reporting.secrets(reporting.environment())),
+        deadline = os.monotonic() + timeout
+    )
+end
+
 --- Starts `subject` with `timeout` milliseconds to run, or answers why it can't.
 export function start(store: runs.Store, subject: Subject, timeout: number, executable: string?): (Job?, string?)
     local arguments, problem = command(subject)
@@ -252,12 +265,5 @@ export function start(store: runs.Store, subject: Subject, timeout: number, exec
     run.process = (child as any).pid
     store:save(run)
 
-    return Job(
-        store = store,
-        run = run,
-        child = child,
-        output = @unsafe own.release(output),
-        hider = reporting.hiding(reporting.secrets(reporting.environment())),
-        deadline = os.monotonic() + timeout
-    ), nil
+    return watch(store, run, child, @unsafe own.release(output), timeout), nil
 end
