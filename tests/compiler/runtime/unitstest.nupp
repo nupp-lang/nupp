@@ -1,10 +1,13 @@
 -- Source compiled while the program runs: what a unit gives, what refuses to become
 -- one, and what running one can reach.
 const compiler = require("compiler")
+const snapshot = require("nupp.snapshot")
 
 local loader: any = require
 local testAssert: any = loader("assert")
 local unitcompiler: any = loader("nupp.compiler.vm.unit")
+local tasks: any = loader("nupp.tasks")
+local vm: any = loader("nupp.vm.snapshot")
 
 local M = {}
 
@@ -242,6 +245,202 @@ function M.aRecordImportIsTheProgramsOwn(): nil
         end),
         false
     )
+end
+
+function M.aFalseImportIsGiven(): nil
+    const interfaces = compiler.imports<{ready: boolean}>()
+    local unit = assert(compiler.compile<boolean>("ready", "ready", interfaces))
+    testAssert.eq(unit:run({ready = false}), false)
+    testAssert.eq(unit:run({ready = true}), true)
+end
+
+function M.aFailedStartLeavesTheUnitUsable(): nil
+    const interfaces = compiler.imports<{ready: boolean}>()
+    local source = "if not ready then\n    error(\"not ready\", 0)\nend\nreturn 42"
+    local unit = assert(compiler.compile<integer>(source, "starts", interfaces))
+    local ok, raised = pcall(function(): integer
+        return unit:run({ready = false})
+    end)
+    testAssert.eq(ok, false)
+    testAssert.eq(raised, "not ready")
+    testAssert.eq(unit:run({ready = true}), 42)
+end
+
+-- An import is a constant of the instance: a later change to the table it came in
+-- does not reach it, and the next run reads the table again.
+function M.anInstanceKeepsTheImportsItStartedWith(): nil
+    const interfaces = compiler.imports<{i: integer}>()
+    local unit = assert(compiler.compile<function(): integer>("return || -> i", "keeps", interfaces))
+    local given = {i = 1}
+    local first = unit:run(given)
+    given.i = 2
+    testAssert.eq(first(), 1)
+    testAssert.eq(unit:run(given)(), 2)
+    testAssert.eq(first(), 1)
+end
+
+const COUNTER = "local count: integer = 0\nreturn function(): integer\n    count += 1\n    return count\nend\n"
+
+function M.aReturnedFunctionIsSavedWithItsState(): nil
+    local unit = assert(compiler.compile<function(): integer>(COUNTER, "counter"))
+    local first, second = unit:run({}), unit:run({})
+    first()
+    first()
+    local copy: any = snapshot.load(snapshot.save({bump = first})).bump
+    testAssert.eq(copy(), 3)
+    testAssert.eq(copy(), 4)
+    testAssert.eq(first(), 3)
+    testAssert.eq(second(), 1)
+end
+
+function M.aUnitIsSavedWithTheProgramsState(): nil
+    const interfaces = compiler.imports<{i: integer}>()
+    local unit = assert(compiler.compile<integer>("i * 7", "times", interfaces))
+    local copy: any = snapshot.load(snapshot.save({unit = unit})).unit
+    testAssert.eq(copy:run({i = 6}), 42)
+    local ok, raised = pcall(function(): nil
+        copy:run({i = "6"})
+    end)
+    testAssert.eq(ok, false)
+    assert(tostring(raised):find("import i must be integer", 1, true), tostring(raised))
+end
+
+-- A save read by a program that did not compile the source: its unit runs nothing,
+-- though the program has other units.
+function M.aSavedUnitWhoseSourceIsNotCompiledIsRefused(): nil
+    local unit: any = assert(compiler.compile<integer>("6 * 7", "answer"))
+    local bytes = snapshot.save({unit = unit})
+    local key: string = unit.key
+    local other = key:reverse() == key and key:rep(2):sub(2, #key + 1) or key:reverse()
+    local at = assert(bytes:find(key, 1, true)) as integer
+    local copy: any = snapshot.load(bytes:sub(1, at - 1) .. other .. bytes:sub(at + #key)).unit
+    local ok, raised = pcall(function(): nil
+        copy:run({})
+    end)
+    testAssert.eq(ok, false)
+    assert(tostring(raised):find("this program has not compiled its source", 1, true), tostring(raised))
+end
+
+-- Units of one source under two names, or with other imports, stay apart.
+function M.unitsWithOneSourceStayApart(): nil
+    const numbers = compiler.imports<{i: integer}>()
+    const words = compiler.imports<{i: string}>()
+    local first = assert(compiler.compile("i", "same", numbers))
+    local second = assert(compiler.compile("i", "same", words))
+    testAssert.eq(first:run({i = 1}), 1)
+    testAssert.eq(second:run({i = "one"}), "one")
+    local one = assert(compiler.compile("error(\"no\")\nreturn 1", "one"))
+    local two = assert(compiler.compile("error(\"no\")\nreturn 1", "two"))
+    for name, unit in pairs({one = one, two = two}) do
+        local ok, raised = pcall(function(): nil
+            unit:run({})
+        end)
+        testAssert.eq(ok, false)
+        assert(tostring(raised):find(name .. ":1:", 1, true), tostring(raised))
+    end
+end
+
+const PARKS = "return function(): integer\n    coroutine.yield(1)\n    coroutine.yield(2)\n    return 7\nend\n"
+
+function M.aCoroutineParkedInItsFunctionIsSaved(): nil
+    local body = assert(compiler.compile<function(): integer>(PARKS, "parks")):run({})
+    local thread = coroutine.create(body)
+    coroutine.resume(thread)
+    local copy: thread = vm.loadThread(vm.saveThread(thread))
+    coroutine.resume(copy)
+    local _, ended = coroutine.resume(copy)
+    testAssert.eq(ended, 7)
+    local _, still = coroutine.resume(thread)
+    testAssert.eq(still, 2, "the first coroutine is where it was")
+end
+
+-- What a coroutine answers when resumed with `value`.
+local function resumed(thread: thread, value: any): any
+    local ok, answer = coroutine.resume(thread, value)
+    assert(ok, tostring(answer))
+
+    return answer
+end
+
+function M.aSourceParkedAsItStartsIsSaved(): nil
+    local source = "local a: any = coroutine.yield(1)\nlocal b: any = coroutine.yield(2)\nreturn tostring(a) .. tostring(b)\n"
+    local unit = assert(compiler.compile<string>(source, "parks"))
+    local thread = coroutine.create(function(): string
+        return unit:run({})
+    end)
+    testAssert.eq(resumed(thread, nil), 1)
+    local copy: thread = vm.loadThread(vm.saveThread(thread))
+    testAssert.eq(resumed(copy, "x"), 2)
+    testAssert.eq(resumed(copy, "y"), "xy")
+    testAssert.eq(resumed(thread, "p"), 2)
+    testAssert.eq(resumed(thread, "q"), "pq")
+end
+
+-- A module's exports are published as it starts, and here two instances of one
+-- module are starting at once.
+function M.aModuleRestoredAsItStartsKeepsItsOwnState(): nil
+    local source = "local count: integer = 0\n\nexport function bump(): integer\n    count += 1\n    return count\nend\n\nbump()\ncoroutine.yield(\"parked\")\nbump()\n"
+    local unit = assert(compiler.compile<{@readonly bump: function(): integer}>(source, "counter"))
+    local thread = coroutine.create(function(): any
+        return unit:run({})
+    end)
+    testAssert.eq(resumed(thread, nil), "parked")
+    local copy: thread = vm.loadThread(vm.saveThread(thread))
+    local second = resumed(copy, nil)
+    testAssert.eq(second.bump(), 3)
+    testAssert.eq(second.bump(), 4)
+    local first = resumed(thread, nil)
+    testAssert.eq(first.bump(), 3)
+    testAssert.eq(second.bump(), 5)
+end
+
+-- A source paused inside another one's start is saved with both of them.
+function M.aSourceStartedByAnotherOnesStartIsSaved(): nil
+    const interfaces = compiler.imports<{inner: function(): integer}>()
+    local inner = assert(compiler.compile<integer>("coroutine.yield(\"parked\")\nreturn 6", "inner"))
+    local outer = assert(compiler.compile<integer>("inner() * 7", "outer", interfaces))
+    local thread = coroutine.create(function(): integer
+        return outer:run({
+            inner = function(): integer
+                return inner:run({})
+            end
+        })
+    end)
+    testAssert.eq(resumed(thread, nil), "parked")
+    local copy: thread = vm.loadThread(vm.saveThread(thread))
+    testAssert.eq(resumed(copy, nil), 42)
+    testAssert.eq(resumed(thread, nil), 42)
+end
+
+-- Whether a task running `body` ends as cancelled once it is told to.
+local function cancels(body: function(): integer): boolean
+    return tasks.run(function(scope: any): boolean
+        local child = scope:spawn(body)
+        coroutine.checkpoint()
+        child:cancel("enough")
+        local ok, problem = pcall(function(): any
+            return child:await()
+        end)
+
+        return not ok and coroutine.iscancelled(problem)
+    end)
+end
+
+function M.aTaskCancelsWhatASourceReturned(): nil
+    local source = "return function(): integer\n    local n: integer = 0\n    while n >= 0 do\n        coroutine.checkpoint()\n        n += 1\n    end\n    return n\nend\n"
+    testAssert.eq(cancels(assert(compiler.compile<function(): integer>(source, "loops")):run({})), true)
+end
+
+function M.aTaskCancelsASourceAsItStarts(): nil
+    local source = "local n: integer = 0\nwhile n >= 0 do\n    coroutine.checkpoint()\n    n += 1\nend\nreturn n\n"
+    local unit = assert(compiler.compile<integer>(source, "starts"))
+    testAssert.eq(
+        cancels(function(): integer
+            return unit:run({})
+        end),
+        true
+    )
+    testAssert.eq(assert(compiler.compile<integer>("6 * 7", "after")):run({}), 42)
 end
 
 function M.theProgramsGlobalsAreNotSeen(): nil

@@ -59,6 +59,29 @@ Compiling runs nothing. Each `unit:run` starts a fresh instance with its own
 state, so one unit can be compiled once and run many times. What the source
 raises, `run` raises.
 
+A task that runs a source, or a function it returned, can be cancelled as any
+other can. The source stops at its next checkpoint and `run` gives no value. The unit can
+still be run again.
+
+## Saving
+
+`nupp.snapshot` keeps what a unit made: a function it returned is saved with
+its state, and a coroutine paused in one goes on from the same place once restored.
+A coroutine can also be saved while a source is paused in the middle of `run`. Each
+restored instance has its own state.
+
+A `Unit` can be saved too. The save names its source by a digest and does not hold
+its code, so the program that loads the save must compile the same source, under the
+same name and with the same imports, before it calls `run`:
+
+```text
+cannot run the unit: this program has not compiled its source
+```
+
+A function or a paused coroutine can be restored only in the process that saved it. A
+save identifies code by everything the program compiled since it started, so another
+process refuses it with `snapshot: function/compiler digest changed`.
+
 ## Errors
 
 A `CompileError` prints as the report `nupp check` gives. `err.diagnostics` is the
