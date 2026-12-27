@@ -6,7 +6,6 @@ local conformance = require("tests.helpers.conformance")
 
 local EDITIONS = {pending = "editions-and-migration"}
 local COLLECTOR = {pending = "collector-and-barrier"}
-local REGIONS = {pending = "regions"}
 
 -- Runs `body`, statements over `a` and `b`, two `uint64` parameters no fold
 -- knows, with `math.u64`'s functions reached both by name and as values.
@@ -541,24 +540,20 @@ return shared.name
     COLLECTOR
 )
 
-conformance.case(
-    "language-core#regions",
-    "a region's root is borrowed from it",
-    function(): nil
-        local source = [[
+conformance.case("language-core#regions", "a region's root is borrowed from it", function(): nil
+    local source = [[
+local region = require("region")
 local record Level
     name: string
 end
 local function build(name: string): Level
     return Level(name = name)
 end
-local region = Region.create("one", build)
-return region.root.name
+local level = region.create(build, "one")
+return level.root.name
 ]]
-        test.eq(conformance.run(source), "one")
-    end,
-    REGIONS
-)
+    test.eq(conformance.run(source), "one")
+end)
 
 conformance.case("language-core#dynamic-values", "an any narrows before it is used", function(): nil
     local source = [[
