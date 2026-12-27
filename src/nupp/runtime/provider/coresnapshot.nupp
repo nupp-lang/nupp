@@ -256,7 +256,7 @@ local primitive: {[string]: string} = {num = "number", str = "string", bool = "b
 local function namedRecord(shapes: {[any]: any}, name: string, key: string?): any
     local found: any = nil
     for owner, shape in pairs(shapes) do
-        if shape.name == name and (key == nil or shape.key == key) then
+        if shape.name == name and (key == nil or shape.key == key) and not reflection.superseded(owner, shape) then
             assert(found == nil, "snapshot: ambiguous record " .. name)
             found = owner
         end
@@ -322,7 +322,7 @@ const DECLARATION_PREFIX = "declaration:"
 local function nameShared(shapes: {[any]: any}, owner: any): boolean
     local name = shapes[owner].name
     for other, shape in pairs(shapes) do
-        if other ~= owner and shape.name == name then
+        if other ~= owner and shape.name == name and not reflection.superseded(other, shape) then
             return true
         end
     end
@@ -384,7 +384,7 @@ local function recordCodec(
             local found: any = nil
             local key = name:sub(#DECLARATION_PREFIX + 1)
             for owner, shape in pairs(shapes) do
-                if shape.key == key then
+                if shape.key == key and not reflection.superseded(owner, shape) then
                     assert(found == nil, "snapshot: ambiguous record declaration " .. key)
                     found = owner
                 end

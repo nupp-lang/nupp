@@ -1,0 +1,7 @@
+-- Nothing uses this module. The pinned seed.12 reads it when it builds the compiler:
+-- it adds a list of modules by path (`compilerextras` in its own guestbuild.nupp), and
+-- this one is still on that list. nupp.core.ownedruntime does what it did. Delete it
+-- once the pinned seed no longer lists it.
+
+--- The module that replaced this one.
+export const MOVED = "nupp.core.ownedruntime"

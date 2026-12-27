@@ -540,6 +540,30 @@ local function expectedReads(f: ir.Function, a: Allocation, reads: {integer}): n
     end
 end
 
+-- Places the block parameters nothing reads, and answers the rest of `values`,
+-- in their order. No edge moves a value into such a parameter, so it takes a
+-- register from no other: the first of its class names it, whatever is there.
+-- The entry's are among the rest, since the caller does write those.
+local function placeUnread(f: ir.Function, a: Allocation, target: Target, values: {integer}): {integer}
+    local unread: {[integer]: boolean} = {}
+    for b = 2, #f.blockStart do
+        for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
+            unread[f.params[p]] = a.used[f.params[p]] == false
+        end
+    end
+    local rest: {integer} = {}
+    for _, v in ipairs(values) do
+        local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
+        if unread[v] and #list > 0 then
+            a.location[v] = list[1]
+        else
+            rest[#rest + 1] = v
+        end
+    end
+
+    return rest
+end
+
 -- Saving, assigns registers by where values are live rather than by
 -- interval: a register holds every value whose ranges do not meet. A value
 -- no register is free for takes one held by a single value that lasts
@@ -597,7 +621,7 @@ local function shared(
         return lengths[w] == 0 and reads or reads * LENGTH_SCALE // lengths[w]
     end
 
-    for _, v in ipairs(values) do
+    for _, v in ipairs(placeUnread(f, a, target, values)) do
         local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
         local sent = passed[v] ~= 0 and a.location[passed[v]] or 0

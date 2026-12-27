@@ -279,6 +279,7 @@ layouttest                    | keep        | -                     | C interop:
 lexertest                     | keep        | -                     | the parser: trivia arena providers share one contract; packed fields and plain copies
 libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
 librarytextstest              | retire-with | stencil-tier          | holds the current core's generated library texts, which stencil-tier deletes
+libraryimagestest             | keep        | -                     | the project model: a saved library module reads back as its check left it, and one from another compiler or a changed source is not used
 logtest                       | keep        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | keep        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | keep        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
@@ -441,6 +442,7 @@ regexenginetest               | port        | -                     | the standa
 regexparsertest               | port        | -                     | the standard library: the IR the regex parser builds, its character sets and the span of each refusal
 regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
 reifiablerecordtest           | keep        | -                     | the checker: its cases
+rendertest                    | keep        | -                     | comptime and derive: a body rendered to run while a program is compiled keeps every kind and part of what it says, or is refused
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | keep        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors

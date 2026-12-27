@@ -91,6 +91,9 @@ graph TD
     snapshot_size_report["snapshot-size-report Report where a save's bytes go"]
     snapshot_schema_fingerprints["snapshot-schema-fingerprints Require a migration for a changed durable type"]
   end
+  subgraph phase_snapshot_loaded_code["snapshot-loaded-code Save what code loaded at run time makes"]
+    snapshot_chunk_types["snapshot-chunk-types Save records that loaded chunks declare whatever the collector has done"]
+  end
   spec_snapshot_identity[["spec snapshot-identity"]]
   spec_snapshot_cards[["spec snapshot-cards"]]
   snapshot_policy_declarations --> snapshot_capturability
@@ -112,6 +115,7 @@ graph TD
   snapshot_typed_encoding --> snapshot_startup_base
   snapshot_startup_base --> snapshot_size_report
   snapshot_size_report --> snapshot_schema_fingerprints
+  snapshot_schema_fingerprints --> snapshot_chunk_types
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
   spec_snapshot_cards --> snapshot_dirty_tracking
@@ -176,3 +180,7 @@ graph TD
   - [x] `snapshot-schema-fingerprints` Require a migration for a changed durable type
     - Door: one-way: the project records each durable type's fingerprint in a file it commits.
     - A durable type whose recorded fingerprint changes without a `serde.Migration` fails the build.
+- [ ] `snapshot-loaded-code` Save what code loaded at run time makes (**PARALLEL**) (**PHASE**)
+  - [ ] `snapshot-chunk-types` Save records that loaded chunks declare whatever the collector has done
+    - Every chunk `load` compiles is checked as the module `nupp.chunk`, so the first record of each has the same declaration key. The runtime therefore holds their types weakly, and a save of such a record loads only while something else holds its type. Two chunks' types can also make a key ambiguous.
+    - Give each chunk's declarations keys of their own, and hold their types as a program's are held without growing each time a program loads the same text. A test saves a record a chunk declared, drops the chunk, collects and loads the save. Another saves records two chunks declared at the same place, and a third loads one text many times in bounded memory.

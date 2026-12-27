@@ -72,6 +72,8 @@ local function locals(seed: uint64): uint64
         return left.value + right.value + result
     end
 end
+-- A file is a module, which a native unit holds, once it exports something.
+export const REVISION: uint64 = 1ULL
 ]]
 
 local function project(callback)

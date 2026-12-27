@@ -63,7 +63,7 @@ end
 
 -- A variable that is a constant, then a value.
 local function moves(limit: integer): integer
-    local kept = 1
+    local kept: integer = 1
     if limit > 3 then
         kept = limit * 2
         limit = limit + kept
@@ -75,20 +75,33 @@ end
 return sum({Point(x = 1.0, y = 2.0, key = "k")}, 2.0) + next_() + moves(next_()) - next_()
 ]==]
 
--- `source` compiled under one name, with rows or without, or nil where it doesn't
--- compile, as some conformance programs mustn't.
-local function chunkOf(source: string, typed: boolean, rows: boolean): string?
-    return variablerows.during(rows, function(): any
-        local ok, bytes = pcall(function(): any
+-- `source` compiled under one name, with rows or without, or nil and the reason
+-- where it doesn't compile, as some conformance programs mustn't.
+local function compiled(source: string, typed: boolean, rows: boolean): (string?, any)
+    local answer = variablerows.during(rows, function(): any
+        local ok, bytes, problem = pcall(function(): (any, any)
             local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
             executable.useTyped(typed)
 
-            return (loader("nupp.compiler.vm.corechunk").compileProgram(source, "rows.nupp", "@rows.nupp", "main"))
+            return loader("nupp.compiler.vm.corechunk").compileProgram(source, "rows.nupp", "@rows.nupp", "main")
         end)
         loader("nupp.compiler.vm.coregraphexecutable").useTyped(false)
+        if not ok then
+            return {problem = bytes}
+        end
 
-        return ok and bytes or nil
+        return {bytes = bytes, problem = problem}
     end)
+
+    return answer.bytes, answer.problem
+end
+
+-- The same of a program that must compile.
+local function chunkOf(source: string, typed: boolean, rows: boolean): string
+    local bytes, problem = compiled(source, typed, rows)
+    test(bytes ~= nil, "the program doesn't compile: " .. tostring(problem))
+
+    return bytes as string
 end
 
 -- Each function's code and frame, which rows must not change.
@@ -107,7 +120,8 @@ local function codeOf(chunk: string): {string}
 end
 
 local function sameCode(source: string, typed: boolean): boolean
-    local plain, rowed = chunkOf(source, typed, false), chunkOf(source, typed, true)
+    local plain = compiled(source, typed, false)
+    local rowed = compiled(source, typed, true)
     test.eq(plain == nil, rowed == nil, "rows decide nothing about what compiles")
     if plain == nil then
         return false
@@ -123,7 +137,7 @@ local function sameCode(source: string, typed: boolean): boolean
 end
 
 function M.onlyAProgramThatAsksHasRows(): nil
-    local plain, rowed = chunkOf(PROGRAM, false, false) as string, chunkOf(PROGRAM, false, true) as string
+    local plain, rowed = chunkOf(PROGRAM, false, false), chunkOf(PROGRAM, false, true)
     test.eq(word(rowed, HEADER + RECORDS * 8), DEBUG_DESCRIPTOR_BYTES)
     test(#rowed > #plain)
     test(not plain:find("points", 1, true), "an ordinary program doesn't name its variables")
@@ -133,8 +147,10 @@ function M.onlyAProgramThatAsksHasRows(): nil
 end
 
 function M.rowsLeaveCodeAlone(): nil
-    test(sameCode(PROGRAM, false))
-    test(sameCode(PROGRAM, true))
+    for _, typed in ipairs({false, true}) do
+        chunkOf(PROGRAM, typed, false)
+        test(sameCode(PROGRAM, typed))
+    end
 end
 
 function M.rowsLeaveConformanceCodeAlone(): nil
@@ -158,7 +174,7 @@ end
 
 function M.aProgramWithRowsRunsAsItDid(): nil
     local bytes = chunkOf(PROGRAM, false, true)
-    local value, failure = load(bytes as string, "@rows.nupp", "b")
+    local value, failure = load(bytes, "@rows.nupp", "b")
     test.eq(failure, nil)
     test.eq(value, 5)
 end
@@ -182,7 +198,7 @@ end
 
 -- Whether the class rows of `source` mark its field `name`, or nil without one.
 local function marked(source: string, name: string): boolean?
-    local bytes = chunkOf(source, false, true) as string
+    local bytes = chunkOf(source, false, true)
     local block = HEADER + word(bytes, HEADER + DEBUG * 8)
 
     local function text(at: integer): string
@@ -224,7 +240,7 @@ end
 
 -- A program can change the chunks it loads, so rows that don't hold are refused.
 function M.rowsThatDoNotHoldAreRefused(): nil
-    local bytes = chunkOf(PROGRAM, false, true) as string
+    local bytes = chunkOf(PROGRAM, false, true)
     local block = HEADER + word(bytes, HEADER + DEBUG * 8)
 
     local function changed(at: integer, value: string): any

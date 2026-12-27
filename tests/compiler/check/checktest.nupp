@@ -316,7 +316,7 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
                 "\n"
             )
         ),
-        "NUPP2008:6"
+        "NUPP2008:5"
     )
     testAssert.eq(
         diagsOf(
@@ -325,7 +325,7 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
                 "\n"
             )
         ),
-        "NUPP2008:5"
+        "NUPP2008:4"
     )
     testAssert.eq(
         diagsOf(
@@ -334,7 +334,7 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
                 "\n"
             )
         ),
-        "NUPP2008:3",
+        "NUPP2008:2",
         "two exports are reported once"
     )
     assertClean(
@@ -2873,7 +2873,7 @@ function M.untypedExportsAreReported(): nil
     for j, d in ipairs(places.seen(check.check(result, "models.nupp"), source)) do
         codes[j] = d.code .. ":" .. d.line
     end
-    testAssert.eq(table.concat(codes, " "), "NUPP2106:3 NUPP2106:3", "a .nupp file reports both")
+    testAssert.eq(table.concat(codes, " "), "NUPP2106:1 NUPP2106:1", "a .nupp file reports both")
 end
 
 function M.constructionWidensAnInferredLiteral(): nil

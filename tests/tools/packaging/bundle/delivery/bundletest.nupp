@@ -804,7 +804,7 @@ export const policy = snapshot.policy<Identity, IdentityState>({
     assert(builtOk, "the restore mode binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "restore modes\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreReopensAFileWhenReplacingItsGame(): nil
@@ -1260,7 +1260,7 @@ print("drained")
     assert(builtOk, "the draining binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "drained\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreRefusesAnOpenSocket(): nil

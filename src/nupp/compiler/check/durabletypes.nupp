@@ -147,7 +147,9 @@ export function install(c: state.Checker): Ops
         local path = (env.rootDir or ".") .. "/" .. FILE
         local text: string? = nil
         if env.externalFile then
-            text = env.externalFile(env, fs and fs.canonical(fs.absolute(path)) or path)
+            -- Spelled as the project's own files are, links and all, which is how an
+            -- editor names it when it changes.
+            text = env.externalFile(env, fs and fs.absolute(path) or path)
         elseif fs and fs.readFile then
             text = fs.readFile(path)
         end

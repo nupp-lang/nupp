@@ -308,11 +308,12 @@ return assert(value) == nil
     )
 end
 
-local function withProject(source: any, callback: any): any
+-- Calls `callback` with the environment of a project whose module `moduleName`
+-- is `source`.
+local function withProject(moduleName: string, source: any, callback: any): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    local moduleName = assert(source:match("module ([%w_.]+)"))
     local path = dir .. "/src/" .. moduleName:gsub("%.", "/") .. ".nupp"
     assert(loader("nupp.compiler.fs").mkdir(path:match("^(.*)/[^/]+$")))
     local file = assert(io.open(path, "wb"))
@@ -327,6 +328,7 @@ end
 
 function M.mixesImportedRuntimeExportsAndCompilerMembers(): nil
     withProject(
+        "types",
         [[
 export const answer: integer = 17
 export type Debug = nupp.__Debug
@@ -363,7 +365,7 @@ return value:debug(), answer, api.answer
 end
 
 function M.mixesImportedOwnershipIntrinsicsAndRuntimeMembers(): nil
-    withProject([[
+    withProject("own", [[
 export type Closeable = own.Closeable
 export const answer: integer = 23
 ]], function(env)
@@ -416,6 +418,7 @@ end
 
 function M.sealsImportedCompilerNamespacesThroughPersistedHelpers(): nil
     withProject(
+        "types",
         [[
 const builders = require("types")
 @comptime local function list(Element: type): type
@@ -469,6 +472,7 @@ function M.identifiesClosedHelpersIndependentlyOfImportedAliasNames(): nil
     local identity: any
     for _, alias in ipairs({"builders", "constructors"}) do
         withProject(
+            "types",
             (
                 [[
 const ALIAS = require("types")
@@ -527,7 +531,7 @@ end
 end
 
 function M.closesTopLevelCompilerImportsForDirectLocalTypeCalls(): nil
-    withProject("export const answer: integer = 17", function(env)
+    withProject("types", "export const answer: integer = 17", function(env)
         local _, errors = compile(
             [[
 local builders = require("types")
@@ -550,7 +554,7 @@ return #names
 end
 
 function M.closesImportedNamespacesForHelpersCalledFromComptimeBlocks(): nil
-    withProject("export const answer: integer = 17", function(env)
+    withProject("types", "export const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
 local builders = require("types")
@@ -586,7 +590,7 @@ return #names
 end
 
 function M.aBlockCallsAHelperClosedOverItsNamespaces(): nil
-    withProject("export const answer: integer = 17", function(env)
+    withProject("types", "export const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
 local builders = require("types")
@@ -654,7 +658,7 @@ local function accepts(...: unpackof __NuppFindResults("(%a+)", false)): nil end
 accepts(1, 3, "one")
 ]]
     local formatted = loader("nupp.tools.fmt").new():format(table.concat(pieces, "\n"))
-    withProject("export const answer: integer = 17", function(env)
+    withProject("types", "export const answer: integer = 17", function(env)
         local _, errors = compile(formatted, env)
         test.eq(errors, "", errors)
         local shadow = formatted:gsub(
@@ -731,6 +735,7 @@ end
 
 function M.referencedRecipeRefusalsKeepTheirDiagnostic(): nil
     withProject(
+        "types",
         [[
 @comptime
 export function Refuse(info: types.derive.Info): types.derive.Result<any>
@@ -809,7 +814,7 @@ function M.aBindingOutOfScopeNamesNoPublicRoot(): nil
 end
 
 function M.recognizesDeclaredRootsWithoutAnAmbientBinding(): nil
-    withProject([[
+    withProject("types", [[
 export const answer: integer = 17
 ]], function(env)
         env.globals.types = nil
@@ -824,7 +829,7 @@ return api.answer, answer
         )
         test.eq(errors, "", errors)
     end)
-    withProject([[
+    withProject("own", [[
 export const answer: integer = 17
 ]], function(env)
         env.globals.own = nil
@@ -844,7 +849,7 @@ cell:close()
 end
 
 function M.loggingKeepsLazyLoweringThroughCanonicalBindings(): nil
-    withProject([[
+    withProject("debug.log", [[
 export function info(format: string, value: integer?): nil end
 ]], function(env)
         local missingModules = {}
@@ -1195,7 +1200,7 @@ end
 
 -- A record whose `spawn` has an overload for arguments and one for a name, as
 -- `coroutine.Scope.spawn` does, written in the order asked for.
-local function spawnFixture(moduleName: any, namedFirst: any): any
+local function spawnFixture(namedFirst: any): any
     -- Each fixture returns a type of its own. Without the receiver the signatures
     -- name nothing of the record, so two fixtures that agreed on everything else
     -- would share the interned pair, in whichever order the first one built it.
@@ -1241,9 +1246,9 @@ end
     surfaces.generalfirstspawn, surfaces.namedfirstspawn = routing, routing
     local ok, failure = pcall(function()
         for _, case in ipairs({{"generalfirstspawn", false}, {"namedfirstspawn", true}}) do
-            local moduleName = case[1]
+            local moduleName = case[1] as string
             local routed: any
-            withProject(spawnFixture(moduleName, case[2]), function(env)
+            withProject(moduleName, spawnFixture(case[2]), function(env)
                 local _, problems, tree = compile(
                     (
                         [[

@@ -687,11 +687,14 @@ local function annotate(root: integer)
             end
         elseif kind == "localStmt" then
             -- A destructuring pattern is the only `{` a local statement holds itself.
+            -- An import's follows its path's last dot, which it hugs.
+            local previous: any = nil
             for _, child in ipairs(es) do
                 if isTok(child) and child.kind == "{" then
-                    child.spaceBeforeTok = true
+                    child.spaceBeforeTok = previous == nil or previous.kind ~= "."
                     break
                 end
+                previous = isTok(child) and child or nil
             end
         elseif kind == "funcbody" then
             markFinalFunctionReturn(n)

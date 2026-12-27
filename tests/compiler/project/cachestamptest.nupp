@@ -220,7 +220,7 @@ function M.aRunThatReadsOneEntryKeepsALargerProjectsOthers(): nil
     local last = store.open(path, "stamp")
     assert(last.get("round 1 1") == 1 and last.get("round 3 1000") == 1000, "a recent entry was dropped")
     assert(last.get("file 3000") == nil, "the file grows without limit")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A module is checked against the carried declarations as much as against the
@@ -427,7 +427,7 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
         edited ~= nil and edited ~= whole and edited ~= missing,
         "an edited library module left the record as it was"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The stamp covers every carried `.nupp` source by its suffix, and the checked

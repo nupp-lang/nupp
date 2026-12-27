@@ -61,7 +61,10 @@ end
 -- carry.
 local function builderChunk(): string
     local generated = declarations.generate(declarations.sourcesAt("."))
-    local bytes, problem = corechunk.compileModule(generated[declarations.BUILDERS_PATH], "builders.nupp")
+    local bytes, problem = corechunk.compileModule(
+        generated[declarations.BUILDERS_PATH],
+        "src/nupp/core/optimize/builders.nupp"
+    )
 
     return assert(bytes, problem) as string
 end

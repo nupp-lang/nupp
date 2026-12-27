@@ -27,10 +27,11 @@ const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1
 -- runner that ran the case on another thread would be suspended with it.
 const ON_THE_MAIN_THREAD = [[
 local _, main = coroutine.running()
-if not main then
-    return "not on the main thread"
+local answer = "not on the main thread"
+if main then
+    answer = tostring(body(1))
 end
-return body(1)
+return answer
 ]]
 
 conformance.case(

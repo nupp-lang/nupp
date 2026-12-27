@@ -811,8 +811,9 @@ local function runtimeScopes(units: any, audited: boolean): any
         scopes["nupp.runtime.core." .. name] = units.session.module("nupp.runtime.core." .. name)
     end
     scopes["nupp.runtime.vm.values"] = units.session.module("nupp.runtime.vm.values")
-    -- The modules the artifact producer holds to corelibrary's table.
-    for _, name in ipairs({"librarycalls", "corestorage"}) do
+    -- The modules the artifact producer holds to corelibrary's table and to
+    -- debugsections.
+    for _, name in ipairs({"librarycalls", "corestorage", "debugrows"}) do
         scopes["nupp.runtime.core." .. name] = units.session.module("nupp.runtime.core." .. name)
     end
     for _, subject in ipairs(corelibrary.subjects()) do
@@ -3137,9 +3138,9 @@ end
 
 --- Declares a case for the program whose entry is the source at `fixture`, a
 --- path under the checkout without its `.nupp`, and returns the case's name. A
---- program `nupp __core-compiler` is asked to emit is built as one. The entry is
---- the module its path names, and is staged where that name finds it, unless it is
---- a library module under `src/` or staged already.
+--- program `nupp __core-compiler` is asked to emit is built as one. A library
+--- module under `src/`, or an entry staged already, is the module its path names.
+--- Any other is staged as a fixture is, under the name `fixtureModule` gives it.
 export function declareProgram(fixture: string): string
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local stage = PROGRAM_STAGE .. "/"
@@ -3150,8 +3151,10 @@ export function declareProgram(fixture: string): string
     elseif fixture:sub(1, #stage) == stage then
         module = (fixture:sub(#stage + 1):gsub("/", "."))
     else
-        module = (fixture:gsub("/", "."))
-        staged = stage .. fixture
+        -- Its own path would name the copy as it names the original, and one
+        -- project can't hold both.
+        module = fixtureModule(fixture)
+        staged = stage .. module:gsub("%.", "/")
         local directory = (root .. "/" .. staged):match("^(.*)/[^/]+$") as string
         local mkdir: any = (os as any).mkdir
         assert(mkdir(directory), "cannot create " .. directory)
@@ -3359,9 +3362,12 @@ export function guest(
     end
     for _, name in ipairs(case.instances or {}) do
         local display = "tests/core/" .. name .. ".nupp"
-        local bytes, problem = corechunk.compileModule(
+        -- Its path is outside src/, so it can't name the module.
+        local bytes, problem = corechunk.compileProgram(
             read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. display),
             display,
+            nil,
+            fixtureModule(name),
             nil,
             target
         )

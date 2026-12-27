@@ -358,6 +358,7 @@ export const implementations: {
     ["nupp.runtime.restorepolicies"] = "/nupp/runtime/restorepolicies.nupp",
     ["nupp.runtime.operations"] = "/nupp/runtime/operations.nupp",
     ["nupp.runtime.hostfacts"] = "/nupp/runtime/hostfacts.nupp",
+    ["nupp.core.bytecode.varint"] = "/nupp/core/bytecode/varint.nupp",
     ["nupp.runtime.basedsave"] = "/nupp/runtime/basedsave.nupp",
     ["nupp.runtime.compactsave"] = "/nupp/runtime/compactsave.nupp",
     ["nupp.runtime.savesizes"] = "/nupp/runtime/savesizes.nupp",

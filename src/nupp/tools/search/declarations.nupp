@@ -14,6 +14,7 @@ declaration takes the project to answer, so the search answers it.
 
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 
 --- What a declaration declares.
 export type Kind = "constant"
@@ -105,7 +106,6 @@ local type Bindings = {[string]: string}
 
 local type Site = {
     name: lexer.Token?,
-    text: string?,
     kind: Kind,
     path: string,
     owner: string?,
@@ -320,7 +320,7 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
             key = count > 1 and key .. "#" .. count or key
         end
         local declaration: Declaration = {
-            name = site.name and site.name.text or site.text or "",
+            name = site.name and site.name.text or "",
             kind = site.kind,
             path = site.path,
             key = key,
@@ -361,6 +361,25 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
         end
     end
 
+    -- A type's function with a body, in its block or outside it.
+    local function memberFunction(outer: any, node: any, owner: Declaration): nil
+        local name = outsidemembers.nameToken(node)
+        if name == nil then
+            return
+        end
+        local built = node.kind == "constructorDecl"
+        local made = add(outer, {
+            name = name,
+            kind = built and "constructor" or takesSelf(node.body and node.body.params) and "method" or "function",
+            path = owner.path .. "." .. name.text,
+            owner = owner.path,
+            exported = owner.exported,
+            default = not built and owner.kind == "interface" or nil,
+            body = node.body and node.body.body,
+        })
+        nested(node.body, made.path)
+    end
+
     local entry: function(owner: Declaration, node: any): nil
 
     entry = function(owner: Declaration, node: any): nil
@@ -381,17 +400,8 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
             for _, field in ipairs(written ~= nil and written.kind == "tshape" and written.fields or {}) do
                 entry(made, field)
             end
-        elseif kind == "inlineMethod" and node.name then
-            local made = add(node, {
-                name = node.name,
-                kind = takesSelf(node.body and node.body.params) and "method" or "function",
-                path = prefix .. node.name.text,
-                owner = owner.path,
-                exported = owner.exported,
-                default = owner.kind == "interface" or nil,
-                body = node.body and node.body.body,
-            })
-            nested(node.body, made.path)
+        elseif kind == "inlineMethod" or kind == "constructorDecl" then
+            memberFunction(node, node, owner)
         elseif kind == "metamethodDecl" and node.name then
             add(node, {
                 name = node.name,
@@ -400,16 +410,6 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
                 owner = owner.path,
                 exported = owner.exported,
             })
-        elseif kind == "constructorDecl" then
-            local made = add(node, {
-                text = "constructor",
-                kind = "constructor",
-                path = prefix .. "constructor",
-                owner = owner.path,
-                exported = owner.exported,
-                body = node.body and node.body.body,
-            })
-            nested(node.body, made.path)
         elseif kind == "associatedDecl" and node.name then
             add(node, {
                 name = node.name,
@@ -612,6 +612,22 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
         nested(body, made.path)
     end
 
+    -- A type's function written outside its block, such as `function File.close(self)`,
+    -- or an annotated one in it, whose type is `parent`.
+    local function typeFunctionStatement(outer: any, node: any, parent: string?): nil
+        local names: {string} = {}
+        if parent then
+            names[1] = parent
+        end
+        for _, token in ipairs(node.qualifiers or {}) do
+            names[#names + 1] = token.text
+        end
+        local owner = types[table.concat(names, ".")]
+        if owner then
+            memberFunction(outer, node, owner)
+        end
+    end
+
     -- `cdef function` and `cdef struct`.
     local function foreignStatement(outer: any, node: any, exported: boolean): nil
         if not node.name then
@@ -623,6 +639,7 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
             path = node.name.text,
             exported = exported,
         })
+        types[made.path] = made
         for _, item in ipairs(node.entries or {}) do
             entry(made, item)
         end
@@ -668,6 +685,10 @@ export function of(path: string, moduleName: string?, parsed: Parsed): File
             end
             case "funcStmt" -> do
                 functionStatement(outer, node, parent, exported)
+                yield true
+            end
+            case "inlineMethod", "constructorDecl" -> do
+                typeFunctionStatement(outer, node, parent)
                 yield true
             end
             case "localFuncStmt" -> do

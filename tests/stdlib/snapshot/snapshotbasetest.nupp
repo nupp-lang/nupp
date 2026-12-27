@@ -2,6 +2,7 @@
 local snapshot = require("nupp.snapshot")
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local based: any = loader("nupp.runtime.basedsave")
 local host: any = loader("nupp.vm.snapshot")
 local storage: any = loader("nupp.runtime.storage")
@@ -116,7 +117,7 @@ function M.everyKindOfChangeReturns(): nil
         end,
         function(value: any): nil
             value.actors[1].target = value
-            setmetatable(value.places, {name = "places"})
+            legacy.set(value.places, {name = "places"})
         end,
         function(value: any): nil
             local set: any = table.createset()
@@ -218,7 +219,7 @@ function M.sizesCountWhatChanged(): nil
     running.actors[10].health = 1
     running.actors[20].name = "renamed"
     local sizes = snapshot.sizes(snapshot.save(running, {base = base}), base)
-    local rows: {[string]: snapshot.Size} = {}
+    local rows: {[string]: any} = {}
     for _, size in ipairs(sizes.paths) do
         rows[size.name] = size
     end

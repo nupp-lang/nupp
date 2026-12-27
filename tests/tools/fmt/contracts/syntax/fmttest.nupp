@@ -64,7 +64,7 @@ function M.declaredModulesAndExports(): nil
     local source = "export record Thing\nvalue:integer\nend\n"
         .. "export function make(value:integer):Thing\nreturn Thing(value=value)\nend\n"
         .. "const {type External as LocalExternal,value as result}=require(\"other\")\n"
-        .. "export=setmetatable(result,{__call=make})"
+        .. "return setmetatable(result,{__call=make})"
     local expected = "export record Thing\n    value: integer\nend\n"
         .. "export function make(value: integer): Thing\n    return Thing(value = value)\nend\n"
         .. "\nconst {type External as LocalExternal, value as result} = require(\"other\")\n"
@@ -74,17 +74,19 @@ function M.declaredModulesAndExports(): nil
     testAssert.eq(fmt1(formatted), expected, "declared module formatting is idempotent")
 end
 
-function M.moduleHeaderSeparation(): nil
-    testAssert.eq(fmt1("local value=1"), "local value = 1\n")
+function M.moduleDocumentationStaysAboveTheFirstDeclaration(): nil
     testAssert.eq(
         fmt1("--[[Module documentation.]]\nexport const value:integer=1"),
         "--[[Module documentation.]]\nexport const value: integer = 1\n"
     )
-    testAssert.eq(
-        fmt1("module sample -- header\nconst dependency=require(\"dependency\")"),
-        "module sample -- header\n\nconst dependency = require(\"dependency\")\n"
-    )
-    testAssert.eq(fmt1("module sample; local value=1"), "module sample;\n\nlocal value = 1\n")
+end
+
+function M.removedModuleFormsRemainUnchanged(): nil
+    for _, source in ipairs({"module sample\nlocal value=1", "local value=1\nexport=value"}) do
+        local formatted, errors = formatter:format(source, "test.nupp")
+        testAssert.eq(formatted, source)
+        testAssert.eq(errors[1] and errors[1].code, "NUPP1005")
+    end
 end
 
 function M.countedCParameters(): nil

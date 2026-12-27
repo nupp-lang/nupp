@@ -586,4 +586,32 @@ function M.durableBeforeSaveRunsOnCopiedNominalRecords(): nil
     assert(voice.name == "alto")
 end
 
+-- Saves a value of a type that nothing holds once this returns. Each call makes the
+-- type again.
+local function savedByFinishedCode(id: integer): string
+    local record Fading
+        id: integer
+    end
+
+    return snapshot.save({fading = Fading(id = id)})
+end
+
+function M.aSaveLoadsAfterACollectionFreedWhatDeclaredItsType(): nil
+    local bytes = savedByFinishedCode(7)
+    collectgarbage("collect")
+    collectgarbage("collect")
+    assert((snapshot.load(bytes) as any).fading.id == 7)
+end
+
+function M.aDeclarationMadeAgainSavesAndLoadsBeforeACollection(): nil
+    collectgarbage("stop")
+    local ok, problem = pcall(function(): nil
+        local first, second = savedByFinishedCode(7), savedByFinishedCode(8)
+        assert((snapshot.load(first) as any).fading.id == 7)
+        assert((snapshot.load(second) as any).fading.id == 8)
+    end)
+    collectgarbage("restart")
+    assert(ok, tostring(problem))
+end
+
 return M

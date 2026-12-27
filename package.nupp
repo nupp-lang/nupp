@@ -768,6 +768,7 @@ const RESOURCES = {
         output = "nupp/compiler/nupp/compiler/project/coveredgraph.nupp"
     },
     {source = "src/nupp/io/net/restored.nupp", output = "nupp/compiler/nupp/io/net/restored.nupp"},
+    {source = "src/nupp/core/bytecode/varint.nupp", output = "nupp/compiler/nupp/core/bytecode/varint.nupp"},
     {source = "src/nupp/runtime/basedsave.nupp", output = "nupp/compiler/nupp/runtime/basedsave.nupp"},
     {source = "src/nupp/runtime/compactsave.nupp", output = "nupp/compiler/nupp/runtime/compactsave.nupp"},
     {source = "src/nupp/runtime/hostfacts.nupp", output = "nupp/compiler/nupp/runtime/hostfacts.nupp"},

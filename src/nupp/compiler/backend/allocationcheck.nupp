@@ -176,8 +176,12 @@ export function run(f: ir.Function, target: allocate.Target, a: allocate.Allocat
                 place(v)
             end
         end
+        -- An edge into a parameter nothing reads writes nothing, so it has no
+        -- register to itself. The entry's are written by the caller.
         for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
-            place(f.params[p])
+            if b == 1 or read[f.params[p]] then
+                place(f.params[p])
+            end
         end
 
         local function use(v: integer): nil

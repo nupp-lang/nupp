@@ -5,11 +5,11 @@ local test = require("assert")
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local launch: any = loader("nupp.tools.debug.launch")
-local nupp: any = loader("helpers.nuppcommand")
+local nupp: any = loader("tests.helpers.nuppcommand")
 local operations: any = loader("nupp.tools.debug.operations")
 local processcalls: any = loader("nupp.runtime.processcalls")
 local runs: any = loader("nupp.tools.debug.runs")
-local scratch: any = loader("helpers.scratchdir")
+local scratch: any = loader("tests.helpers.scratchdir")
 
 local M = {}
 
@@ -163,7 +163,7 @@ end
 
 function M.aProgramOutOfTimeIsStopped(): nil
     run(
-        "while true do\nend\n",
+        "local turns: integer = 0\nwhile turns >= 0 do\n    turns = turns & 1023\nend\n",
         function(_: any, reply: any, job: any): nil
             test.eq(reply.status, "timedout")
             test(processcalls.signal(job.run.process, 0) ~= 0, "its process is gone")
@@ -211,14 +211,14 @@ function M.aTableItsFunctionKeepsIsRead(): nil
 local function totals(count: integer): integer
     local squares: {integer} = {}
     local named: {[string]: integer} = {}
-    local sum = 0
+    local sum: integer = 0
     for index = 1, count do
         local pair: {integer} = {}
         pair[1] = index
         pair[2] = index * 10
         squares[index] = index * index
         named["last"] = index
-        sum = sum + pair[1] + squares[index] + named["last"]
+        sum = sum + pair[1] + squares[index] + (named["last"] or 0)
         if index == 3 and coroutine.isyieldable() then
             error("three " .. tostring(pair[2]))
         end
@@ -228,7 +228,7 @@ local function totals(count: integer): integer
     end)
     step()
 
-    return sum + squares[1] + named["last"]
+    return sum + squares[1] + (named["last"] or 0)
 end
 print(totals(2))
 ]==],
@@ -260,6 +260,47 @@ print(totals(2))
     )
 end
 
+-- A table of a sized kind packs its elements, and a report reads each as its kind.
+function M.eachKindOfElementIsRead(): nil
+    run(
+        [==[
+local halves: {float32} = {}
+for index, value in ipairs({0.5, -1.25, 0.1}) do
+    halves[index] = math.f32.narrow(value)
+end
+local wholes: {float64} = {0.1, -2.5}
+local signed: {int32} = {}
+signed[1], signed[2] = math.i32.wrap(-2147483648), math.i32.wrap(2147483647)
+local unsigned: {uint32} = {}
+unsigned[1], unsigned[2] = math.u32.wrap(0), math.u32.wrap(4294967295)
+local flags: {boolean} = {true, false}
+error("kinds " .. tostring(#halves + #wholes + #signed + #unsigned + #flags))
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.failures[1].error.text, "kinds 11")
+            local at = reply.failures[1].at
+            for path, expected in pairs({
+                ["halves[1]"] = "0.5",
+                ["halves[2]"] = "-1.25",
+                ["wholes[1]"] = "0.1",
+                ["wholes[2]"] = "-2.5",
+                ["signed[1]"] = "-2147483648",
+                ["unsigned[2]"] = "4294967295",
+                ["flags[1]"] = "true",
+                ["flags[2]"] = "false"
+            }) do
+                local answer = operations.state(host, {at = at, path = path})
+                test(answer.ok, path .. ": " .. tostring(answer.error and answer.error.message))
+                test.eq(tostring(answer.value.value), expected, path)
+            end
+            -- Rounded to 32 bits, then shown as the 64-bit number it is.
+            local answer = operations.state(host, {at = at, path = "halves[3]"})
+            test(tostring(answer.value.value):find("^0%.10000000149"), tostring(answer.value.value))
+        end
+    )
+end
+
 function M.aStackThatOverflowedIsCutInTheMiddle(): nil
     run(
         [==[
@@ -286,10 +327,14 @@ end
 function M.aReportRunsNothingOfTheErrors(): nil
     run(
         [==[
-local metatable = setmetatable
-error(metatable({code = 7}, {__tostring = function(): string
-    error("raised by __tostring")
-end}))
+local record Failure
+    code: integer
+
+    function __tostring(self): string
+        error("raised by __tostring")
+    end
+end
+error(Failure(code = 7))
 ]==],
         function(host: any, reply: any): nil
             test(#reply.failures >= 1, reply.output)

@@ -312,7 +312,7 @@ function M.anExportBindsNothingInItsOwnFile(): nil
             ["src/geom/internal/shapes.nupp"] = SHAPES,
             [
                 "src/geom.nupp"
-            ] = "export geom.internal.shapes.{LIMIT}\n\nexport function twice(): integer\n    return LIMIT * 2\nend\n"
+            ] = "export geom.internal.shapes.{LIMIT}\n\nexport function twice(): number\n    return LIMIT * 2\nend\n"
         },
         "geom",
         "NUPP1010"

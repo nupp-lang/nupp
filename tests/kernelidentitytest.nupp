@@ -245,7 +245,7 @@ function M.unverifiablePrivateInputsDisableKernelReuse(): nil
         write("src/nupp/compiler/syntax/lexer.nupp", "return 1\n")
         write("src/nupp/compiler/computed.nupp", "return require(\"test.outside\")\n")
         write("src/test/outside.nupp", "return 1\n")
-        write("tests/core/units/nupp.lua", "return {}\n")
+        write("tests/core/units/package.nupp", "return Manifest(edition = 1)\n")
         local authorized = true
         local private = true
         local environment: any = legacy.set(

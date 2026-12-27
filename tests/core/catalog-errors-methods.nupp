@@ -34,7 +34,7 @@ local ok16, e16 = pcall(function(): string
     return r("x", half as integer)
 end)
 if not ok16
-    and string.find(tostring(e16), ":36: bad argument #2 to '", 1, true) ~= nil
+    and string.find(tostring(e16), ":34: bad argument #2 to '", 1, true) ~= nil
     and string.sub(tostring(e16), -38) == "(number has no integer representation)"
 then
     score = score + 16

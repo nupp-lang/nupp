@@ -3,8 +3,8 @@ local test = require("assert")
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local incremental: any = loader("nupp.compiler.project.incremental")
-local tempproject: any = loader("helpers.tempproject")
-local scratchdir: any = loader("helpers.scratchdir")
+local tempproject: any = loader("tests.helpers.tempproject")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 local durable: any = loader("nupp.compiler.check.durabletypes")
 
 local M = {}

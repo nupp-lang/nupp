@@ -1,2 +1,1 @@
-local result: integer = 1
-return result
+-- No statement: `loadfile` refuses it (tests/core/runner-chunk-calls.lua).

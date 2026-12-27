@@ -8,7 +8,7 @@ local files: any = loader("nupp.runtime.filesystem")
 local fs: any = loader("nupp.compiler.fs")
 local reporting: any = loader("nupp.tools.debug.reporting")
 local runs: any = loader("nupp.tools.debug.runs")
-local scratch: any = loader("helpers.scratchdir")
+local scratch: any = loader("tests.helpers.scratchdir")
 
 local M = {}
 
