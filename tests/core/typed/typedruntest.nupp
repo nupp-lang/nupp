@@ -1770,7 +1770,7 @@ end
 return table.concat(
     {
         tostring(sorted(function(a: integer, b: integer): boolean return a > b end)),
-        tostring(pcall(sorted, function(): boolean error("no order", 0) end)),
+        tostring((pcall(sorted, function(): boolean error("no order", 0) end))),
         tried(function(x: integer): integer return x + 1 end),
         handled(function(x: integer): integer error("e" .. x, 0) end, function(e: any): any return "h" .. tostring(e) end)
     },
