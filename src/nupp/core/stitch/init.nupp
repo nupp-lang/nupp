@@ -441,13 +441,9 @@ local function instructionAt(state: State, index: integer): nil
     if instruction.target ~= nil then
         targetSide(state, taken, instruction)
     end
-    -- What reaches the frame leaves nothing in a register, and the entry
-    -- after it is one the interpreter can return to.
+    -- The interpreter can return after what reaches the frame, so a result it left in
+    -- a register is written back there, where nothing is known of any slot.
     if reaches then
-        cache.clear(state.cache)
-        if next(state.cache.constants) ~= nil then
-            state.cache.constants = {}
-        end
         state.starts[index + 1] = true
     end
 end

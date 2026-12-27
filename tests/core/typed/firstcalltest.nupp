@@ -711,6 +711,71 @@ function M.aCaptureNamesTheChangedPagesOfALargeBuffer(): nil
     end
 end
 
+-- A finalizer is called from slots of the same frame the stitcher answers in, so a
+-- loop's jump takes the answer before it runs one that came due meanwhile.
+function M.aFinalizerDueWhileStitchingLosesNoAnswer(): nil
+    local spin = run(
+        [[
+local function spin(state: any): integer
+    local turns: integer = 0
+    while not state.asked do
+        turns = turns + 1
+    end
+    return turns
+end
+
+return spin
+]]
+    )
+    local state: any = {asked = false, finalized = false}
+    local weak: any = legacy.set({}, {__mode = "v"})
+
+    local function drop(): nil
+        weak[1] = {}
+        legacy.set({}, {
+            __gc = function(): nil
+                state.finalized = true
+            end
+        })
+    end
+
+    -- Allocates until a collection has run. A loop would run the finalizer itself.
+    local function collect(turns: integer): nil
+        if weak[1] ~= nil and turns > 0 then
+            state.kept = ("x"):rep(1048576 + turns)
+            collect(turns - 1)
+        end
+    end
+
+    -- Refuses every function, `spin` once a finalizer is due.
+    local function refusing(): any
+        if calls.request(5) == spin then
+            state.asked = true
+            drop()
+            collect(4000)
+            state.due = weak[1] == nil and not state.finalized
+        end
+
+        return false
+    end
+
+    allow("1")
+    -- A function is then hot after as many turns of its loop as it can take.
+    if not (calls.install(16384) and calls.install(refusing)) then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local turns = spin(state)
+    local waiting = calls.request(1)
+    calls.install(nil)
+    allow("0")
+    assert(turns > 0, "the loop ran until it was stitched")
+    test.eq(state.due, true, "a finalizer came due while it was")
+    test.eq(state.finalized, true, "and ran after it")
+    test.eq(waiting, nil, "the stitcher is free for the next function")
+end
+
 function M.failuresAreTheInterpretersOwn(): nil
     local source = [[
 local function grow(n: integer): integer
