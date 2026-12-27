@@ -1374,4 +1374,43 @@ function M.anInterruptedCheckLeavesNoWorkers(): nil
     assert(os.remove(directory, true))
 end
 
+-- A build's workers finish in any order. `either` returns one of two results, and
+-- `none` builds the second of them first when its module is checked first.
+function M.theOrderModulesAreCheckedInChangesNothingWritten(): nil
+    local directory = loader("tests.helpers.tempproject").directory()
+    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(
+        directory .. "/src/order/alpha.nupp",
+        [[
+export function either(on: boolean): ((integer, string, true) | (nil, string, true))
+    if on then
+        return 1, "one", true
+    end
+
+    return nil, "none", true
+end
+]]
+    )
+    write(
+        directory .. "/src/order/beta.nupp",
+        [[
+export function none(): (nil, string, true)
+    return nil, "none", true
+end
+]]
+    )
+
+    local function built(first: string, second: string): string
+        local argv = {NUPP, "run", ROOT .. "/tests/compiler/checks/buildorder.nupp", directory, first, second}
+        local code, output = process.capture(argv, {cwd = ROOT})
+        assert(code == 0, output)
+        assert(output:find("order.alpha\t", 1, true), output)
+
+        return output
+    end
+
+    testAssert.eq(built("order.beta", "order.alpha"), built("order.alpha", "order.beta"))
+    assert(os.remove(directory, true))
+end
+
 return M
