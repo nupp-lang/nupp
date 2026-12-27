@@ -15,7 +15,8 @@ local function selected(source: string): string
 end
 
 local function count(bytes: string, sought: string): integer
-    local found, at = 0, bytes:find(sought, 1, true)
+    local found: integer = 0
+    local at = bytes:find(sought, 1, true)
     while at do
         found, at = found + 1, bytes:find(sought, at + 1, true)
     end
