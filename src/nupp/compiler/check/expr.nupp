@@ -87,6 +87,23 @@ export function install(c: state.Checker): nil
         retainInputs(node, c.own.inputDependenciesOf(source, result))
     end
 
+    -- The type `inferred` of function literal `node`, a borrow of the owners `body`
+    -- captured to borrow when there are any.
+    local function capturing(node: any, body: any, inferred: Type): Type
+        local captures = body and body.borrowCaptures or {}
+        if #captures == 0 then
+            return inferred
+        end
+        local roots = {}
+        for _, capture in ipairs(captures) do
+            roots[#roots + 1] = capture.root
+            retainInputDependencies(node, capture.outer or capture.root)
+        end
+        c.own.capabilityFacts(node).roots = roots
+
+        return c.ownershipKind(inferred) and inferred or T.borrowed(inferred)
+    end
+
     local function retainTakenCaptureRoots(node: any, body: any): nil
         if body == nil or body.takenCaptures == nil or #body.takenCaptures == 0 then
             return
@@ -1484,6 +1501,14 @@ export function install(c: state.Checker): nil
                         capture = {name = nameText, token = nameTok, root = c.borrowRoot(state), outer = state,}
                         context.allowed[nameText] = capture
                         context.body.borrowCaptures[#context.body.borrowCaptures + 1] = capture
+                        -- Each function between it and the owner reads the owner too.
+                        for depth = (entry.functionDepth or 0) + 1, #c.closureCaptureStack - 1 do
+                            local around = c.closureCaptureStack[depth]
+                            if around.allowed[nameText] == nil and not around.body.captureBorrows then
+                                around.allowed[nameText] = capture
+                                around.body.borrowCaptures[#around.body.borrowCaptures + 1] = capture
+                            end
+                        end
                     end
                     if capture then
                         c.own.capabilityFacts(node).roots = {capture.root}
@@ -1812,24 +1837,17 @@ export function install(c: state.Checker): nil
             if body and not syntaxview.read(c.view, body, "returnPack") then
                 node.fixedWidthCallableUntrusted = true
             end
-            local captures = body and body.borrowCaptures or {}
-            if #captures > 0 then
-                local roots = {}
-                for _, capture in ipairs(captures) do
-                    roots[#roots + 1] = capture.root
-                    retainInputDependencies(node, capture.outer or capture.root)
-                end
-                c.own.capabilityFacts(node).roots = roots
-                if not c.ownershipKind(inferred) then
-                    inferred = T.borrowed(inferred)
-                end
-            end
+            inferred = capturing(node, body, inferred)
             retainTakenCaptureRoots(node, body)
             return inferred
         elseif kind == "shortfn" then
             local function inferShort(): Type
                 local savedUnsafe = c.unsafeDepth
                 c.unsafeDepth = 0
+                -- What it captures is held to the rules a full function's captures are.
+                node.borrowCaptures = {}
+                c.functionDepth = c.functionDepth + 1
+                c.closureCaptureStack[#c.closureCaptureStack + 1] = {body = node, allowed = {}}
                 c.pushScope()
                 c.scope.completionScope = syntaxview.read(c.view, node, "body") or node
                 local params, paramNames, paramModes = {}, {}, {}
@@ -1934,6 +1952,8 @@ export function install(c: state.Checker): nil
                     node.fixedWidthCallableUntrusted = true
                 end
                 c.popScope()
+                c.closureCaptureStack[#c.closureCaptureStack] = nil
+                c.functionDepth = c.functionDepth - 1
                 c.unsafeDepth = savedUnsafe
 
                 local callable = T.func(
@@ -1965,7 +1985,7 @@ export function install(c: state.Checker): nil
                 return callable
             end
 
-            return inferSendableLiteral(node, inferShort)
+            return capturing(node, node, inferSendableLiteral(node, inferShort))
         elseif kind == "istring" then
             -- every ${...} part is tostring-ed; the whole literal is a string
             for _, e in ipairs(syntaxview.read(c.view, node, "parts")) do

@@ -615,6 +615,9 @@ A function needs no annotation to take such a value: the checker reads its body,
 and refuses the call only when the function may keep the argument. A callback or
 an interface method has no body to read, so its parameter says `borrows`.
 
+A region can't hold a value with a cleanup, such as a file, because dropping the
+region doesn't run it. Keep that value beside the region.
+
 ## Ownership in switch patterns
 
 `case is T as whole` and direct field destructuring introduce const views of the

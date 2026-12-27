@@ -48,6 +48,9 @@ export type Ops = {
     --- Carries the mark of what iterating `source` answers onto a loop's variable.
     @readonly bindElement: function(entry: any, source: any): nil,
 
+    --- Refuses `t`, what call `node` answers, when it is a region of an owner.
+    @readonly made: function(node: any, t: Type): nil,
+
     --- Judges the store of `value` through `target`. Answers whether it settled the
     --- question, so the caller has nothing left to refuse.
     @readonly store: function(target: any, value: any, t: Type?): boolean,
@@ -261,6 +264,23 @@ export function install(c: state.Checker): Ops
             or nil
         if place ~= nil then
             c.own.capabilityFacts(entry).region = place
+        end
+    end
+
+    -- A region's drop runs no cleanup yet, so an owner in one would never be closed.
+    function ops.made(node: any, t: Type): nil
+        local raw = isRegion(t) and T.unwrapOwnership(t) as T.Nominal or nil
+        local root = raw ~= nil and (raw.typeArgs or {})[1] or nil
+        if root ~= nil and c.ownershipKind(root) == "affine" then
+            c.diag(
+                "NUPP2623",
+                node,
+                (
+                    "a region can't hold %s, because dropping the region doesn't run its cleanup"
+                ):format(T.tostring(T.unwrapOwnership(root))),
+                nil,
+                {help = "keep the value with a cleanup beside the region, and give the region the rest"}
+            )
         end
     end
 
