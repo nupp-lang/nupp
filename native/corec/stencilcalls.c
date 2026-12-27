@@ -56,6 +56,9 @@
         CALL(void, guesterrors_fault, "nupp.runtime.core.guesterrors.fault", \
              (void *ctx, uint64_t kind, uint64_t culprit, uint64_t other), \
              (ctx, kind, culprit, other)) \
+        CALL(uint64_t, guestarith_equal, "nupp.runtime.core.guestarith.equal", \
+             (uint64_t left, uint64_t right), \
+             (left, right)) \
         CALL(uint64_t, guestindex_direct, "nupp.runtime.core.guestindex.direct", \
              (void *ctx, void *pc, uint64_t subject, uint64_t key, void *scope), \
              (ctx, pc, subject, key, scope)) \
@@ -68,9 +71,15 @@
         CALL(uint64_t, guestindex_write, "nupp.runtime.core.guestindex.write", \
              (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key, uint64_t value, void *scope), \
              (ctx, frame, pc, subject, key, value, scope)) \
+        CALL(uint64_t, guestops_assume, "nupp.runtime.core.guestops.assume", \
+             (void *ctx, void *frame, void *pc, uint64_t value, void *scope), \
+             (ctx, frame, pc, value, scope)) \
         CALL(uint64_t, guestops_callTable, "nupp.runtime.core.guestops.callTable", \
              (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
              (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
+        CALL(uint64_t, guestops_callValue, "nupp.runtime.core.guestops.callValue", \
+             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, void *scope), \
+             (ctx, frame, pc, base, nargs, wanted, scope)) \
         CALL(uint64_t, guestops_capture, "nupp.runtime.core.guestops.capture", \
              (void *frame, uint64_t index), \
              (frame, index)) \
@@ -131,6 +140,9 @@
         CALL(uint64_t, typedstorage_frameObject, "nupp.runtime.core.typedstorage.frameObject", \
              (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
              (ctx, refs, raws, scope)) \
+        CALL(uint64_t, framedtables_frameTable, "nupp.runtime.core.framedtables.frameTable", \
+             (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
+             (ctx, form, sequence, entries, scope)) \
         CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
              (void *ctx), \
              (ctx)) \
@@ -140,6 +152,9 @@
         CALL(uint64_t, typedstorage_regionObject, "nupp.runtime.core.typedstorage.regionObject", \
              (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
              (ctx, refs, raws, scope)) \
+        CALL(uint64_t, framedtables_regionTable, "nupp.runtime.core.framedtables.regionTable", \
+             (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
+             (ctx, form, sequence, entries, scope)) \
         CALL(void, typedstorage_releaseOwned, "nupp.runtime.core.typedstorage.releaseOwned", \
              (void *ctx, uint64_t object), \
              (ctx, object)) \

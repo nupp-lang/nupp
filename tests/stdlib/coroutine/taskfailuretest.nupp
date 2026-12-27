@@ -42,6 +42,59 @@ local function assertCleanupErrors(problem: any, primary: any, first: any, secon
     test.truthy(seen[first] and seen[second], "the cleanup failures keep their identities")
 end
 
+local function whole(count: int64): int64
+    return count + 1
+end
+
+local WANTS_A_NUMBER = "bad argument #1 (number expected, got table)"
+
+-- The body's typed parameter refuses the first resume's value: the coroutine
+-- ends with that error, and its resumer goes on.
+function M.aBodyThatRefusesItsFirstArgumentEndsOnlyItsCoroutine(): nil
+    local body: any = whole
+    local thread: any = coroutine.create(body)
+    local ok, problem = coroutine.resume(thread, {})
+    test.eq(ok, false)
+    test.eq(problem, WANTS_A_NUMBER)
+    test.eq(coroutine.status(thread), "dead")
+    local again, reason = coroutine.resume(thread, 1)
+    test.eq(again, false)
+    test.eq(reason, "cannot resume dead coroutine")
+    local closed, ended = coroutine.close(thread)
+    test.eq(closed, false)
+    test.eq(ended, WANTS_A_NUMBER)
+    local fine, result = coroutine.resume(coroutine.create(body), 1)
+    test.eq(fine, true)
+    test.eq(result, 2)
+end
+
+function M.aWrappedBodyThatRefusesItsArgumentRaisesInItsCaller(): nil
+    local body: any = whole
+    local wrapped: any = coroutine.wrap(body)
+    local ok, problem = pcall(wrapped, {})
+    test.eq(ok, false)
+    test.eq(problem, WANTS_A_NUMBER)
+    local called: any = coroutine.wrap(body)
+    local raised = tostring(
+        raises(function(): nil
+            called({})
+        end)
+    )
+    test.truthy(raised:find(WANTS_A_NUMBER, 1, true) ~= nil, raised)
+end
+
+function M.aTaskWhoseBodyRefusesItsArgumentFailsItsScope(): nil
+    local body: any = whole
+    local problem = tostring(
+        raises(function(): nil
+            tasks.run(function(scope: any): nil
+                scope:spawn(body, {})
+            end)
+        end)
+    )
+    test.truthy(problem:find(WANTS_A_NUMBER, 1, true) ~= nil, problem)
+end
+
 function M.closeRetainsEverySiblingCleanupFailure(): nil
     local primary, first, second = {}, {}, {}
     local scope: any = tasks.scope()

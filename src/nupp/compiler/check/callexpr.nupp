@@ -571,7 +571,16 @@ export function install(c: state.Checker): state.ExprHandlers
             argTable = syntaxview.read(c.view, callArgs, "table")
         end
         local calleeIdentity = apiidentity.expression(c, callee)
-        if calleeIdentity == snapshotpolicy.IDENTITY and c.snapshotPolicy then
+        if snapshotpolicy.declares(calleeIdentity) and c.snapshotPolicy and c.snapshotPolicy.bind(node) then
+            return handlers.call(node as any)
+        elseif calleeIdentity
+            and snapshotcapture.CAPTURES[calleeIdentity]
+            and c.snapshotCapture
+            and c.snapshotCapture.loadPolicies(node, argExprs[1])
+        then
+            return handlers.call(node as any)
+        end
+        if snapshotpolicy.declares(calleeIdentity) and c.snapshotPolicy then
             (node as any).snapshotPolicyCall = true
             c.snapshotPolicy.called(node)
         elseif calleeIdentity and snapshotcapture.SAVES[calleeIdentity] and c.snapshotCapture then

@@ -42,12 +42,14 @@ export function landsErrors(g: any): boolean
     return false
 end
 
---- The typed entry of `g`, whose typed values are `class` and whose signature takes
---- parameters of `kinds`, or nil when only today's calls enter it: it returns several
---- values, or takes a value whose kind each of today's calls checks. One that types
---- nothing takes and gives values alone.
-export function entryOf(g: any, kinds: {string}, class: {[integer]: string}): Entry?
-    if #kinds ~= g.nparams then
+--- The typed entry of `g`, whose typed values are `class` and whose signature is
+--- `signature`, or nil when only today's calls enter it: it returns several values,
+--- takes a value whose kind each of today's calls checks, or takes any number of
+--- arguments, which today's calls gather in a table for it. One that types nothing
+--- takes and gives values alone.
+export function entryOf(g: any, signature: any, class: {[integer]: string}): Entry?
+    local kinds: {string} = signature.params
+    if signature.variadic or #kinds ~= g.nparams then
         return nil
     end
     local result: string? = nil
@@ -129,6 +131,33 @@ export function called(catalog: any, entries: {[integer]: Entry}, class: {[integ
     end
 
     return entry
+end
+
+--- `entry` as a module names it to those that call its functions: its parameters'
+--- classes, then its result's, as in `ivf>i`. Empty for one that types no number, which
+--- a call from another module gains nothing by, or that passes objects, which only the
+--- functions of one module do (nupp.compiler.vm.functiontyping).
+export function text(entry: Entry?): string
+    if entry == nil or entry.objects ~= nil then
+        return ""
+    end
+    local params = table.concat(entry.params)
+
+    return (params .. entry.result):find("[if]") ~= nil and params .. ">" .. entry.result or ""
+end
+
+--- The entry `text` wrote as `written`, or nil for none.
+export function named(written: string): Entry?
+    local classes, result = written:match("^([ifv]*)>([ifv])$")
+    if classes == nil then
+        return nil
+    end
+    local params: {string} = {}
+    for at = 1, #classes do
+        params[at] = classes:sub(at, at)
+    end
+
+    return {params = params, result = result as string}
 end
 
 -- The parameters of `entry` its signature can say are objects.
