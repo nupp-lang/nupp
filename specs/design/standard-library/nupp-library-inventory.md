@@ -153,6 +153,8 @@ shipped; the rest are proposed.
 | `regex.Match` | Keep | `get`, `span` | `start`, `stop`, `text` |
 | `regex.Options` | Keep |  | `cancelled`, `crlf`, `dotall`, `extended`, `ignorecase`, `lazy`, `multiline`, `nestlimit`, `patternlimit`, `repetitionlimit`, `sizelimit`, `unicode`, `worklimit` |
 | `regex.Regex` | Keep | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
+| `region` | Keep | `create` | `Region` |
+| `region.Region` | Keep | `close` | `root` |
 | `string` | Keep | `byte`, `char`, `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `format`, `fromcodes`, `has`, `index` |  |
 | `string` | Keep | `len`, `lines`, `lower`, `rep`, `replace`, `reverse`, `rindex`, `split`, `startswith`, `sub`, `trim`, `trimend`, `trimstart`, `upper` |  |
 | `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
