@@ -6043,7 +6043,9 @@ return resource
 ]],
         declarationPath
     )
-    local diagnostics, moduleType, exports = check.check(declaration, declarationPath, environment)
+    local diagnostics, moduleType, exports = check.check(declaration, declarationPath, environment, {
+        moduleName = "cleanupcontract",
+    })
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     environment.loaded.cleanupcontract = {type = moduleType, exports = exports, path = declarationPath}
     local consumer = parser.parse(
