@@ -193,7 +193,7 @@ local function open(value: integer): affine(Resource, close)
 end
 local taken = open(7)
 local borrowed = open(5)
-local callback = function(): integer takes (taken) borrows (borrowed)
+local function callback(): integer takes (taken) borrows (borrowed)
     return taken.value + borrowed.value
 end
 print(callback() + os.time())
@@ -1883,7 +1883,7 @@ export const value: table = {Reader = Reader}
     local inputs = {base, dependency}
     if withOs then
         local standardos = checked(
-            'export const stat = function(path: string): string return "file" end\nexport const value: table = {stat = stat}',
+            'export function stat(path: string): string return "file" end\nexport const value: table = {stat = stat}',
             'nupp.runtime.standardos'
         )
         declared[standardos.name] = true
@@ -2474,7 +2474,7 @@ end
 
 function M.checkedBuiltinRequireDoesNotAuthorizeShadowedAliasedOrUnprojectedLoaders()
     for _, source in ipairs({
-        'local require = function(name: string): table return {} end\nreturn require("io")',
+        'local function require(name: string): table return {} end\nreturn require("io")',
         'local loader = require\nreturn loader("io")',
         'return _G.require("io")',
     }) do
@@ -2494,7 +2494,7 @@ function M.checkedBuiltinRequireDoesNotAuthorizeShadowedAliasedOrUnprojectedLoad
 
         walk(input.parsed.root)
     end
-    local input = checked('local require = function(name: string): table return {} end\nreturn require("io")')
+    local input = checked('local function require(name: string): table return {} end\nreturn require("io")')
     local call = input.parsed.root.blocks[1].stats[2].exprs[1]
     call.standardRoot, call.namespacePath = 'io', 'io'
     call.runtimeLoader, call.requiredModule = 'require', 'io'
