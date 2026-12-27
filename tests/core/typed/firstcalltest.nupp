@@ -528,7 +528,7 @@ local function twice(n: integer): integer
 end
 
 return function(times: integer): integer
-    local total = 0
+    local total: integer = 0
     for i = 1, times do
         total = total + twice(i)
     end
@@ -565,9 +565,9 @@ local record Node
 end
 
 local function build(count: integer): Node
-    local head = Node{value = 0, share = 0.0}
+    local head = Node(value = 0, share = 0.0)
     for i = 1, count do
-        head = Node{value = i, share = 0.5, next = head}
+        head = Node(value = i, share = 0.5, next = head)
     end
     return head
 end
