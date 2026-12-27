@@ -626,9 +626,8 @@ export function plan(module: Module): Plan
     for at, owner in ipairs(module.owners) do
         indices[owner] = at
     end
-    local exports = instantiations.newExports()
-    instantiations.addExports(exports, module.name, root)
-    for member, node in pairs(assert(exports.functions[module.name])) do
+    local exports = instantiations.exportsOf(root)
+    for member, node in pairs(exports.functions) do
         local owner = module.catalog.byBody[node.body]
         if owner ~= nil then
             exported[assert(indices[owner])] = true
@@ -637,7 +636,7 @@ export function plan(module: Module): Plan
             end
         end
     end
-    for member, source in pairs(assert(exports.forwarded[module.name])) do
+    for member, source in pairs(exports.forwarded) do
         forwards[member] = source.module .. ":" .. source.member
     end
     for _, version in ipairs(kept) do
