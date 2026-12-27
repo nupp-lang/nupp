@@ -3138,9 +3138,9 @@ end
 
 --- Declares a case for the program whose entry is the source at `fixture`, a
 --- path under the checkout without its `.nupp`, and returns the case's name. A
---- program `nupp __core-compiler` is asked to emit is built as one. The entry is
---- the module its path names, and is staged where that name finds it, unless it is
---- a library module under `src/` or staged already.
+--- program `nupp __core-compiler` is asked to emit is built as one. A library
+--- module under `src/`, or an entry staged already, is the module its path names.
+--- Any other is staged as a fixture is, under the name `fixtureModule` gives it.
 export function declareProgram(fixture: string): string
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local stage = PROGRAM_STAGE .. "/"
@@ -3151,8 +3151,10 @@ export function declareProgram(fixture: string): string
     elseif fixture:sub(1, #stage) == stage then
         module = (fixture:sub(#stage + 1):gsub("/", "."))
     else
-        module = (fixture:gsub("/", "."))
-        staged = stage .. fixture
+        -- Its own path would name the copy as it names the original, and one
+        -- project can't hold both.
+        module = fixtureModule(fixture)
+        staged = stage .. module:gsub("%.", "/")
         local directory = (root .. "/" .. staged):match("^(.*)/[^/]+$") as string
         local mkdir: any = (os as any).mkdir
         assert(mkdir(directory), "cannot create " .. directory)
