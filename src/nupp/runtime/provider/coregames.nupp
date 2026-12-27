@@ -1,6 +1,7 @@
 @!internal
 
 const snapshots = require("nupp.vm.snapshot")
+const checkpoints = require("nupp.runtime.provider.coresnapshot")
 const data = require("nupp.snapshot")
 const restorepolicies = require("nupp.runtime.restorepolicies")
 const lanes = require("nupp.runtime.workerlanes")
@@ -32,6 +33,10 @@ const LIVE_SOCKETS = 37
 
 -- The wait whose socket no value holds yet (`nupp.io.net`).
 const CONNECT_WAIT = "nupp.io.net connect"
+
+-- As the module loads, since by the time the program starts a game it may have run
+-- anything.
+checkpoints.bindRuntime()
 
 local type Event = {
     status: string,
@@ -374,6 +379,10 @@ export record Game is own.Closeable, restorepolicies.Drainable
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
+    if restorepolicies.loading() then
+        -- The program's own first module, say, loaded again for a policy it declares.
+        error("nupp.vm.spawn: this module is loading for a restore policy it declares", 0)
+    end
     local thread = raw.create(body, ...)
 
     return Game.start(data.saveData({continuation = snapshots.saveThread(thread), now = 0}), "resume")
@@ -544,6 +553,8 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
             fileState.restoreFiles(saved.files)
         end
 
+        -- Again, since starting this instance has loaded more. The game hasn't run.
+        checkpoints.bindRuntime()
         local restored = snapshots.loadThread(saved.continuation, nil, mode)
         report = adoptHost(saved, mode)
 

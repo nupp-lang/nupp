@@ -62,7 +62,12 @@ export type Bound = {
 
 local type Registry = {
     byKey: {[string]: Bound},
-    byName: {[string]: Bound}
+    byName: {[string]: Bound},
+
+    --- The names of the policies the program a restored game came from had, by the
+    --- key of the type each covers. The game's instance loads one's module when a
+    --- save first meets a value of the type.
+    given: {[string]: string}
 }
 
 const SEPARATOR = ":"
@@ -71,7 +76,7 @@ const SEPARATOR = ":"
 local function registry(): Registry
     local space: any = reflection.policySpace()
     if space.byKey == nil then
-        space.byKey, space.byName = {}, {}
+        space.byKey, space.byName, space.given = {}, {}, {}
     end
 
     return space as Registry
@@ -211,9 +216,49 @@ export function loaded(_modules: any, saved: string): string
     return saved
 end
 
---- The policy covering the type of declaration `key`, when it has loaded.
-export function covering(key: string): Bound?
-    return registry().byKey[key]
+-- How many policies' modules are loading for `named`.
+local loadingModules: integer = 0
+
+--- Whether a module is loading only for the policy it declares.
+export function loading(): boolean
+    return loadingModules > 0
+end
+
+--- The policies a checkpoint tells the instance that restores it of, each type's key
+--- before its policy's name, or nil when there are none. A game runs in an instance
+--- that has not loaded the program's modules.
+export function carried(): {string}?
+    local known = registry()
+    local names: {[string]: string} = {}
+    for key, name in pairs(known.given) do
+        names[key] = name
+    end
+    for key, bound in pairs(known.byKey) do
+        names[key] = bound.name
+    end
+    local keys: {string} = {}
+    for key in pairs(names) do
+        keys[#keys + 1] = key
+    end
+    if #keys == 0 then
+        return nil
+    end
+    table.sort(keys)
+    local out: {string} = {}
+    for _, key in ipairs(keys) do
+        out[#out + 1] = key
+        out[#out + 1] = names[key] as string
+    end
+
+    return out
+end
+
+--- Takes in what `carried` answered where a checkpoint was made.
+export function adopt(saved: {string}): nil
+    local given = registry().given
+    for at = 1, #saved, 2 do
+        given[saved[at]] = saved[at + 1]
+    end
 end
 
 --- The policy a save calls `name`, loading the module that declares it.
@@ -226,7 +271,9 @@ export function named(name: string): Bound
     local moduleName = name:match("^([%w_%.]+)" .. SEPARATOR .. "[%w_%.]+$")
     if moduleName ~= nil then
         local load: any = require
+        loadingModules += 1
         local _ = pcall(load, moduleName)
+        loadingModules -= 1
         known = registry().byName[name]
     end
     if known == nil then
@@ -234,4 +281,17 @@ export function named(name: string): Bound
     end
 
     return known as Bound
+end
+
+--- The policy covering the type of declaration `key`, when it has loaded or a
+--- checkpoint named it.
+export function covering(key: string): Bound?
+    local known = registry()
+    local bound = known.byKey[key]
+    local name = known.given[key]
+    if bound == nil and name ~= nil then
+        bound = named(name)
+    end
+
+    return bound
 end
