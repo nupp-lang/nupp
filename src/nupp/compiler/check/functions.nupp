@@ -2541,6 +2541,8 @@ export function install(c: state.Checker): state.StatHandlers
         stat.ownerNominal = owner
         if owner and memberTok then
             membersoutside.refuseStranger(c, stat, owner, memberTok)
+        elseif ownerKey and memberTok then
+            membersoutside.refuseImported(c, stat, ownerKey, memberTok)
         end
         if S.field(view, fname, "method") then
             -- The receiver is one of the owner's values, which for a generic owner

@@ -96,6 +96,34 @@ export function refuseConstructor(c: state.Checker, owner: any, name: any): nil
     end
 end
 
+--- Refuses the function statement `stat` when it is written as a method of the type
+--- `path` names in an imported module, as `function shapes.Circle.area(self)` is.
+export function refuseImported(c: state.Checker, stat: any, path: string, member: any): nil
+    if stat.name.method ~= nil
+        or c.plainLua()
+        or not outsidemembers.bareSelf(stat.body)
+        or stat.comptimeFunction ~= nil
+    then
+        return
+    end
+    local base, name = path:match("^([^.]+)%.(.+)$")
+    local holder = base and c.lookupEntry(base as string) or nil
+    local module = holder and holder.requiredModule or nil
+    if module == nil or c.env == nil or c.env.resolveQualifiedType == nil then
+        return
+    end
+    local owner = c.env.resolveQualifiedType(c.env, c.filename, module, name)
+    if owner and owner.tag == "nominal" then
+        c.diag(
+            "NUPP2118",
+            member,
+            ("%s is declared in %s, so it cannot take a method here"):format(owner.name, module),
+            nil,
+            {help = ("write the method in %s, below the block of %s"):format(module, owner.name)}
+        )
+    end
+end
+
 --- Refuses the function statement `stat` when it is written as a method of `owner`,
 --- which its scope does not declare above it.
 export function refuseStranger(c: state.Checker, stat: any, owner: any, member: any): nil

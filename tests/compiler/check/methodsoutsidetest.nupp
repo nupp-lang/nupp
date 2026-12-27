@@ -581,7 +581,7 @@ function M.aTypeTakesFunctionsOnlyWhereItIsDeclared(): nil
     refuses(
         "local shelved = require(\"tests.helpers.shelved\")\nfunction shelved.Shelved.other(self): integer\n    return 1\nend\n",
         "NUPP2118",
-        "same scope"
+        "declared in tests.helpers.shelved"
     )
     refuses(
         "local record R\n    n: integer\nend\nexport function R.get(self): integer\n    return self.n\nend\n",
