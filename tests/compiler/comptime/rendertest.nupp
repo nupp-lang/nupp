@@ -10,7 +10,7 @@ local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local renderer: any = loader("nupp.compiler.comptime.render")
-local ROOT: string = loader("helpers.paths").root
+local ROOT: string = loader("tests.helpers.paths").root
 
 local M = {}
 
