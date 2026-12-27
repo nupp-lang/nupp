@@ -17,7 +17,7 @@ local env = envMod.new(HERE .. "/..")
 local function diagnostics(source: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     return check.check(parsed, "test.nupp", env)
 end
 
@@ -445,12 +445,12 @@ function M.anUninferredResultParameterIsAnError(): nil
     local renamed = body:gsub("<T>%(%): T", "<A>(): A")
     local earlier = diagnostics(renamed .. "local value = make()\n")
     testAssert.eq(#earlier, 1, "one uninferred parameter")
-    assert(earlier[1].msg:find("parameter A ", 1, true), earlier[1].msg)
+    assert(earlier[1].message:find("parameter A ", 1, true), earlier[1].message)
     local found = diagnostics(body .. "local value = make()\n")
     testAssert.eq(#found, 1, "one uninferred parameter")
     testAssert.eq(found[1].code, "NUPP2148")
-    assert(found[1].msg:find("parameter T ", 1, true), "diagnostic names the parameter: " .. found[1].msg)
-    assert(found[1].msg:find("make", 1, true), "diagnostic names the callee")
+    assert(found[1].message:find("parameter T ", 1, true), "diagnostic names the parameter: " .. found[1].message)
+    assert(found[1].message:find("make", 1, true), "diagnostic names the callee")
     assert(found[1].help and found[1].help:find("make<T>(...)", 1, true), "help shows the explicit form")
     clean(body .. "local value = make<string>()\nreturn value\n")
     clean(body .. "local value: string = make()\nreturn value\n")
@@ -721,7 +721,11 @@ end
         retained[index] = parsed
         testAssert.eq(#parsed.errors, 0, "revision syntax")
         local diagnostics = check.check(parsed, "generic-bound-edit.nupp", revisionEnv)
-        testAssert.eq(#diagnostics, 0, "revision " .. index .. ": " .. (diagnostics[1] and diagnostics[1].msg or ""))
+        testAssert.eq(
+            #diagnostics,
+            0,
+            "revision " .. index .. ": " .. (diagnostics[1] and diagnostics[1].message or "")
+        )
     end
     testAssert.eq(#retained, 2, "both checked revisions remain live")
 end

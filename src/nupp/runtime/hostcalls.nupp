@@ -72,7 +72,8 @@ local record hostcalls
     install: function(chunk: string): integer?
 
     --- Runs installed chunk entry `entry` as a require runs a module's
-    --- chunk: the value it answers.
+    --- chunk: the value it answers. Each start runs it again, with state of
+    --- its own, where a require answers what the first one did.
     start: function(entry: integer): any
 
     -- Validate or publish the admitted function bodies of one generation.

@@ -32,7 +32,7 @@ local function moduleTypeOf(src: any, name: any): (any, any, any)
     local diags, moduleType, exports = check.check(result, (name or "test") .. ".nupp", env)
     for _, diag in ipairs(diags) do
         if diag.severity ~= "warning" and diag.severity ~= "note" then
-            error(("unexpected %s: %s"):format(diag.code, diag.msg), 2)
+            error(("unexpected %s: %s"):format(diag.code, diag.message), 2)
         end
     end
 
@@ -600,7 +600,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
             0,
             "the original nominal method is non-suspending: " .. tostring(
                 before.diags[1] and before.diags[1].code
-            ) .. " " .. tostring(before.diags[1] and before.diags[1].msg)
+            ) .. " " .. tostring(before.diags[1] and before.diags[1].message)
         )
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, (QUIET_METHOD:gsub("local n = 1", "coroutine.yield()")))

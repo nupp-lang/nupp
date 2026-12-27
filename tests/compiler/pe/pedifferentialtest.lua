@@ -170,11 +170,11 @@ local function frontEnd(source)
     local parsed = parser.parse(source, NAME .. ".nupp")
     if #parsed.errors > 0 then
         local e = parsed.errors[1]
-        return nil, "syntax: " .. tostring(e.msg or e.message or e)
+        return nil, "syntax: " .. tostring(e.message or e.message or e)
     end
     for _, diagnostic in ipairs(checker.check(parsed, NAME .. ".nupp", env)) do
         if diagnostic.severity == "error" then
-            return nil, diagnostic.code .. ": " .. diagnostic.msg
+            return nil, diagnostic.code .. ": " .. diagnostic.message
         end
     end
     local ok, core = pcall(coreform.desugar, parsed.root, NAME .. ".nupp")

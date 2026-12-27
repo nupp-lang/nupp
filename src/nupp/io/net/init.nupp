@@ -60,6 +60,8 @@ end
 
 const shared = require("nupp.io.net.types")
 local layering = require("nupp.io.net.internal")
+local restorepolicies = require("nupp.runtime.restorepolicies")
+local restored = require("nupp.io.net.restored")
 
 ----------------------------------------------------------------------------
 -- What a socket is described by
@@ -1276,6 +1278,102 @@ require("nupp.io.internal.bytes").readercompat(DirectionView as table)
 require("nupp.io.internal.bytes").readercompat(Stream as table)
 
 layering.takeStreamHandle = takeStreamHandle
+
+----------------------------------------------------------------------------
+-- Snapshots
+----------------------------------------------------------------------------
+
+--- What a snapshot saves of a connection: how much it had done, never the
+--- connection. A restored one fails on first use and does not reconnect.
+local record StreamState
+    closed: boolean
+    shutdown: boolean
+    highWater: integer
+end
+
+--- What a snapshot saves of a view of one direction.
+local record DirectionState
+    writing: boolean
+    ended: boolean
+    highWater: integer
+end
+
+--- What a snapshot saves of a listener.
+local record ListenerState
+    closed: boolean
+    highWater: integer
+end
+
+--- What a snapshot saves of a datagram socket.
+local record DatagramState
+    closed: boolean
+end
+
+-- Tells the capture that a covered value holds this open endpoint.
+local function noted(closed: boolean): boolean
+    if not closed then
+        restorepolicies.noteEndpoint()
+    end
+
+    return closed
+end
+
+@allow("private-export-type")
+export const streamRestore = restorepolicies.policy<Stream, StreamState>({
+    capture = function(value: Stream): StreamState
+        return StreamState(closed = noted(value._closed), shutdown = value._shutdown, highWater = value._highWater)
+    end,
+    prepare = function(state: StreamState, _: restorepolicies.Context): Stream
+        return Stream(
+            _provider = restored.provider,
+            _handle = 0,
+            _closed = state.closed,
+            _shutdown = state.shutdown,
+            _highWater = state.highWater
+        )
+    end,
+})
+
+@allow("private-export-type")
+export const directionRestore = restorepolicies.policy<DirectionView, DirectionState>({
+    capture = function(value: DirectionView): DirectionState
+        return DirectionState(writing = value._writing, ended = value._ended, highWater = value._highWater)
+    end,
+    prepare = function(state: DirectionState, _: restorepolicies.Context): DirectionView
+        return DirectionView(
+            _provider = restored.provider,
+            _handle = 0,
+            _writing = state.writing,
+            _ended = state.ended,
+            _highWater = state.highWater
+        )
+    end,
+})
+
+@allow("private-export-type")
+export const listenerRestore = restorepolicies.policy<Listener, ListenerState>({
+    capture = function(value: Listener): ListenerState
+        return ListenerState(closed = noted(value._closed), highWater = value._highWater)
+    end,
+    prepare = function(state: ListenerState, _: restorepolicies.Context): Listener
+        return Listener(
+            _provider = restored.provider,
+            _handle = 0,
+            _closed = state.closed,
+            _highWater = state.highWater
+        )
+    end,
+})
+
+@allow("private-export-type")
+export const datagramRestore = restorepolicies.policy<Datagram, DatagramState>({
+    capture = function(value: Datagram): DatagramState
+        return DatagramState(closed = noted(value._closed))
+    end,
+    prepare = function(state: DatagramState, _: restorepolicies.Context): Datagram
+        return Datagram(_provider = restored.provider, _handle = 0, _closed = state.closed)
+    end,
+})
 
 --- Advances the selected network reactor.
 --- @raises string when timeoutms is not a non-negative integer

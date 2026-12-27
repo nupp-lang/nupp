@@ -19,6 +19,7 @@ no `package.nupp`. `nupp.tools.build.manifest` checks what either one says.
 ]]
 module nupp.compiler.packagemanifest
 
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local edition = require("nupp.compiler.edition")
 local fs = require("nupp.compiler.fs")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -33,17 +34,18 @@ export const LUA_FILE = "nupp.lua"
 --- The constructor a `package.nupp` returns a call of.
 const CONSTRUCTOR = "Manifest"
 
---- Where part of a manifest was written, 1-based as a token's position is.
+--- Where part of a manifest was written: its first byte, 1-based, and how many.
 export type Position = {
     offset: integer,
-    length: integer,
-    line: integer,
-    col: integer
+    length: integer
 }
 
 --- A manifest's value, and where each key's value was written.
 export type Read = {
     config: {[string]: any},
+
+    --- The text the positions are in, empty for a Lua manifest, which has none.
+    source: string,
 
     --- By key path, `build.targets.app.entries[2]`.
     positions: {[string]: Position}
@@ -104,19 +106,21 @@ end
 local function positionOf(node: any): Position
     local token = firstToken(node)
     if token == nil then
-        return {offset = 1, length = 0, line = 1, col = 1}
+        return {offset = 1, length = 0}
     end
 
-    return {offset = token.offset, length = #token.text, line = token.line, col = token.col}
+    return {offset = token.offset, length = #token.text}
 end
 
---- `message` behind the file and the position it is about.
-export function described(path: string, message: string, at: Position?): string
+--- `message` behind the file and the position it is about in the file's `source`.
+export function described(path: string, message: string, source: string, at: Position?): string
     if at == nil then
         return path .. ": " .. message
     end
 
-    return ("%s:%d:%d: %s"):format(path, at.line, at.col, message)
+    local line, column = lineAndColumn(source, at.offset)
+
+    return ("%s:%d:%d: %s"):format(path, line, column, message)
 end
 
 local function refuse(node: any, message: string): nil
@@ -280,10 +284,7 @@ export function parse(source: string, path: string): (Read?, Refusal?)
     local parsed = parser.parse(source, path)
     local problem = parsed.errors[1]
     if problem ~= nil then
-        return nil, {
-            message = problem.msg,
-            at = {offset = problem.offset, length = problem.length, line = problem.line, col = problem.col}
-        }
+        return nil, {message = problem.message, at = {offset = problem.span.offset, length = problem.span.length}}
     end
     local statements: {any} = {}
     for _, block in ipairs(parsed.root.blocks) do
@@ -305,7 +306,7 @@ export function parse(source: string, path: string): (Read?, Refusal?)
         config.edition = edition.LATEST
     end
 
-    return {config = config, positions = reader.positions}
+    return {config = config, source = source, positions = reader.positions}
 end
 
 -- The table a Lua manifest returns.
@@ -326,7 +327,7 @@ local function readLua(path: string): (Read?, string?)
         return nil, path .. " must return a table"
     end
 
-    return {config = config, positions = {}}
+    return {config = config, source = "", positions = {}}
 end
 
 --- What the manifest at `path` says, before anything has checked it.
@@ -341,5 +342,5 @@ export function read(path: string): (Read?, string?)
 
     local result, refused = parse(source, path)
 
-    return result, refused and described(path, refused.message, refused.at) or nil
+    return result, refused and described(path, refused.message, source, refused.at) or nil
 end

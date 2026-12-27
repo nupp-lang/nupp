@@ -830,22 +830,32 @@ export function buildersFor(sources: Sources, only: {[string]: boolean}?): strin
 end
 
 --- Generates every output from `sources`: each output's path from the
---- repository root, and its text.
+--- repository root, and its text. With `only`, just the outputs at those paths.
 --- @raises string when the declarations, the list and the handlers disagree
-export function generate(sources: Sources): {[string]: string}
+export function generate(sources: Sources, only: {string}?): {[string]: string}
+    local function wanted(path: string): boolean
+        return only == nil or table.concat(only as {string}, "\n"):find(path, 1, true) ~= nil
+    end
+
     local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
     local declared, all = declaredBy(sources, list)
     local stepText = step(declared, all)
-    -- The table is checked in, so it is formatted as `nupp fmt` writes it.
+    local outputs: {[string]: string} = {}
     -- Nobody edits or checks in the step function and the builders, so a
     -- build does not spend the time to lay them out.
-    local formatter: any = require("nupp.tools.fmt")
-    local tableText, problems = formatter.format(compilerTable(list, all), TABLE_PATH)
-    if #problems > 0 then
-        fail(("%s does not format: %s"):format(TABLE_PATH, tostring(problems[1].message or problems[1])))
+    if wanted(STEP_PATH) then
+        outputs[STEP_PATH] = stepText
     end
-    local outputs: {[string]: string} = {[STEP_PATH] = stepText, [TABLE_PATH] = tableText}
-    if sources.runtime ~= nil then
+    if wanted(TABLE_PATH) then
+        -- The table is checked in, so it is formatted as `nupp fmt` writes it.
+        local formatter: any = require("nupp.tools.fmt")
+        local formatted, problems = formatter.format(compilerTable(list, all), TABLE_PATH)
+        if #problems > 0 then
+            fail(("%s does not format: %s"):format(TABLE_PATH, tostring(problems[1].message or problems[1])))
+        end
+        outputs[TABLE_PATH] = formatted
+    end
+    if sources.runtime ~= nil and wanted(BUILDERS_PATH) then
         outputs[BUILDERS_PATH] = builderModule(stepText, all, sources.runtime as {[string]: string}, nil)
     end
 
@@ -904,17 +914,20 @@ end
 -- What the last `write` generated, and from what: a build writes the outputs
 -- before it reads its sources, and again for the runtime it links.
 local lastSources: Sources? = nil
+local lastPaths: string = ""
 local lastOutputs: {[string]: string} = {}
 
-local function outputsOf(sources: Sources): {[string]: string}
+local function outputsOf(sources: Sources, paths: {string}): {[string]: string}
     local last = lastSources
+    local named = table.concat(paths, "\n")
     if last == nil
+        or lastPaths ~= named
         or last.list ~= sources.list
         or not sameTexts(last.families, sources.families)
         or not sameTexts(last.runtime or {}, sources.runtime or {})
     then
-        lastOutputs = generate(sources)
-        lastSources = sources
+        lastOutputs = generate(sources, paths)
+        lastSources, lastPaths = sources, named
     end
 
     return lastOutputs
@@ -925,7 +938,7 @@ end
 --- @raises string when the sources cannot be read or generated, or an output
 --- cannot be written
 export function write(root: string, paths: {string}): {string}
-    local outputs = outputsOf(sourcesAt(root))
+    local outputs = outputsOf(sourcesAt(root), paths)
     local targets: {string} = {}
     for index, path in ipairs(paths) do
         local text = outputs[path]

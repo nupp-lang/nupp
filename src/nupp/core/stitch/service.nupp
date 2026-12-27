@@ -145,9 +145,12 @@ local function place(source: Code, made: Stitched): (integer, integer)
     return at, at + start
 end
 
--- The function the stitcher was called for, as Lua names it.
-local function called(): string
-    local info = debug.getinfo(calls.request(CLOSURE), "S")
+-- The function the stitcher was called for, as Lua names it. A program's own
+-- body has no closure to ask about, and is only ever stitched from its own frame,
+-- which `caller` describes.
+local function called(caller: any): string
+    local closure = calls.request(CLOSURE)
+    local info = type(closure) == "function" and debug.getinfo(closure, "S") or caller
 
     return ("%s:%d"):format(info.short_src, info.linedefined)
 end
@@ -155,8 +158,11 @@ end
 -- What the runtime calls for the function it is about to run: the address of
 -- its code, or false when it is to be interpreted.
 local function stitchFunction(): any
-    local name = perf.path() ~= nil and called() or nil
+    -- The frame it was called from. All else is protected: an error would leave
+    -- the call unfinished, and the runtime stitches nothing until it finishes.
+    local caller = perf.path() ~= nil and debug.getinfo(2, "S") or nil
     local ok, answer = pcall(function(): integer
+        local name = caller ~= nil and called(caller) or nil
         local held = stencils
         if held == nil then
             held = tables.of(MACHINES[system.architecture] as string)

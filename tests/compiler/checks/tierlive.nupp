@@ -162,8 +162,10 @@ end
 
 local structs: {[string]: {[string]: integer}} = {}
 
--- The byte of `field_` in struct `name` of the runtime module `moduleName`,
--- whose fields are all words, read from its source.
+const FIELD_BYTES: {[string]: integer} = {uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD}
+
+-- The byte of `field_` in struct `name` of the runtime module `moduleName`, read
+-- from its source.
 local function offsetOf(moduleName: string, name: string, field_: string): integer
     local key = moduleName .. "." .. name
     local offsets = structs[key]
@@ -175,15 +177,18 @@ local function offsetOf(moduleName: string, name: string, field_: string): integ
         for line in (body .. "\n"):gmatch("([^\n]*)\n") do
             local declared, kind = line:match("^    ([%w_]+): (%w+)$")
             if declared ~= nil then
-                found[declared as string] = kind == "uint64" and offset or -1
-                offset += kind == "uint64" and WORD or 1 << 40
+                -- One of another type leaves those after it unknown.
+                local bytes = FIELD_BYTES[kind as string] or 1 << 40
+                offset = (offset + bytes - 1) // bytes * bytes
+                found[declared as string] = offset
+                offset += bytes
             end
         end
         offsets = found
         structs[key] = found
     end
     local offset = (offsets as {[string]: integer})[field_] or -1
-    assert(offset >= 0 and offset < 1 << 20, "no word " .. key .. "." .. field_)
+    assert(offset >= 0 and offset < 1 << 20, "no field " .. key .. "." .. field_)
 
     return offset
 end

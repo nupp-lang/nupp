@@ -3,6 +3,7 @@
 -- with a single change that breaks it, which `load` refuses before it runs.
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
+const typedchunks = require("tests.helpers.typedchunks")
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -30,16 +31,24 @@ local function needsTypedRuntime(): nil
     end
 end
 
+-- Runs `body` in a coroutine: the main thread has no data stacks, where frame
+-- and region objects go.
+const IN_A_COROUTINE = [[
+return coroutine.wrap(function(): any
+    return body(1)
+end)()
+]]
+
 -- Raises unless `code` loads and answers `expected`.
 local function accepted(name: string, code: Code, expected: any): nil
-    local ok, value = pcall(conformance.runCode, code)
+    local ok, value = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
     test(ok, name .. ": " .. tostring(value))
     test.eq(value, expected, name)
 end
 
 -- Raises unless `load` refuses `code`.
 local function refused(name: string, code: Code): nil
-    local ok, problem = pcall(conformance.runCode, code)
+    local ok, problem = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
     test(not ok, name .. " is admitted")
     test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
@@ -223,11 +232,72 @@ function M.nothingElseReadsAnObject(): nil
     refused("a return of several", changed(code, 7, {"RetN", 1, 2}))
 end
 
+-- A table in frame storage is read, written and measured, lent to a library call that
+-- keeps it nowhere, and put nowhere else.
+function M.aTableInFrameStorageStaysThere(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEWTABLE.FRAME", 2, 0, 4, 0},
+        {"NewTable", 3},
+        {"SetIdx", 2, 1, 1},
+        {"SetIdx", 3, 1, 1},
+        {"GetIdx", 1, 2, 1},
+        {"Len", 0, 2},
+        {"Ret", 1}
+    }
+    accepted("a table beside another", code, 1)
+    accepted("its length", changed(code, 8, {"Ret", 0}), 1)
+    refused("a return", changed(code, 8, {"Ret", 2}))
+    refused("a store in another table", changed(code, 5, {"SetIdx", 3, 1, 2}))
+    refused("a store in itself", changed(code, 4, {"SetIdx", 2, 1, 2}))
+    refused("a key", changed(code, 5, {"SetIdx", 3, 2, 1}))
+    refused("a cell", changed(code, 5, {"NewCell", 3, 2}))
+    refused("a comparison", changed(code, 5, {"Eq", 3, 2, 1}))
+    refused("a test", changed(code, 5, {"Not", 3, 2}))
+    refused("a yield", changed(code, 5, {"YIELD.V", 3, 2}))
+    refused("a read as an object", changed(code, 6, {"LOADF.V", 1, 2, 0}))
+end
+
+function M.aLibraryCallMayBorrowATable(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEWTABLE.FRAME", 2, 0, 4, 0},
+        {"SetIdx", 2, 1, 1},
+        {"Move", 7, 2},
+        {"Nil", 8},
+        {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 6, 2},
+        {"GetIdx", 1, 2, 0},
+        {"Ret", 1}
+    }
+    accepted("a step over its keys", code, 1)
+    refused("the slot it was lent in", changed(code, 7, {"GetIdx", 1, 7, 0}))
+    refused("a call that keeps it", changed(code, 6, {"LibCall", 0, corelibrary.id("SETMETATABLE"), 6, 2}))
+    refused("its second argument", changed(changed(code, 4, {"Move", 8, 2}), 5, {"Nil", 7}))
+    refused("the slot before its arguments", changed(code, 6, {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 7, 2}))
+end
+
+function M.aTableInARegionEndsWithIt(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"REGION.OPEN", 0},
+        {"NEWTABLE.REGION", 2, 0, 1, 0},
+        {"SetIdx", 2, 1, 1},
+        {"GetIdx", 1, 2, 1},
+        {"REGION.CLOSE", 0},
+        {"Ret", 1}
+    }
+    accepted("a table read before its region closes", code, 1)
+    refused("a read after", changed(changed(code, 5, {"REGION.CLOSE", 0}), 6, {"GetIdx", 1, 2, 1}))
+end
+
 -- A metamethod's call is staged in the frame's last slots, which the
 -- instruction that makes it does not name.
 function M.noObjectSitsWhereACallIsStaged(): nil
     needsTypedRuntime()
-    local slots = conformance.valueSlots()
+    local slots = conformance.bodyShape(IN_A_COROUTINE, "objects").values
 
     local function parked(slot: integer): Code
         return {ENTER, {"NEW.FRAME", slot, 0, 1, 0}, {"Add", 1, 1, 1}, {"Ret", 1}}
@@ -245,14 +315,12 @@ end
 function M.aHandlersPackIsATable(): nil
     needsTypedRuntime()
     for _, value in ipairs({{"BOX.I", 2, 0}, {"Nil", 2}, {"BOX.F", 2, 0}} as Code) do
-        local ok, problem = pcall(conformance.runCode, {
-            ENTER,
-            {"KINT", 0, 4096},
-            {"KF64", 0, 0},
-            value,
-            {"XPHandle", 2, 1, 0},
-            {"Ret", 1}
-        })
+        local ok, problem = pcall(
+            conformance.runCode,
+            {ENTER, {"KINT", 0, 4096}, {"KF64", 0, 0}, value, {"XPHandle", 2, 1, 0}, {"Ret", 1}},
+            IN_A_COROUTINE,
+            "objects"
+        )
         test(not ok and tostring(problem):find("attempt to index", 1, true) ~= nil, tostring(problem))
     end
 end
@@ -405,10 +473,252 @@ function M.aLoopClosesItsRegionEachPass(): nil
     refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
 end
 
+-- A loop that closes a region around a typed call which answers a float, with room in
+-- its frame for one result more.
+const AROUND_A_CALL = [[
+local record Pair
+    left: integer
+    right: integer
+end
+
+local function weigh(a: float64): float64
+    return a * 2.0 + 0.5
+end
+
+local function run(count: integer): integer
+    local total: integer = 0
+    local scale: float64 = 1.5
+    for i = 1, count do
+        local pair = Pair(left = i, right = 1)
+        scale = weigh(scale)
+        for _ = 1, 2 do
+            total = total + pair.left * pair.right
+        end
+    end
+    if total < 0 then
+        print(total, count, total)
+    end
+    if scale > 1.0 then
+        total = total + 1
+    end
+    return total
+end
+
+return run
+]]
+
+-- Bytes of a typed instruction: its slots by class, and of ENTER's word the one that
+-- holds how many results there are and the classes of the first two.
+const INTEGER_BYTE = 2
+const FLOAT_BYTE = 3
+const RESULTS_BYTE = 12
+-- The words of an artifact's descriptor, of a function record and of a call-site row
+-- that find a call's row and say how many results it wants (guestcatalog).
+const SITES_WORD = 7
+const FIRST_CALL_WORD = 10
+const CALLS_WORD = 11
+const SITE_WORDS = 11
+const SITE_PC_WORD = 2
+const SITE_WANTED_WORD = 8
+
+-- AROUND_A_CALL with its callee answering the float and then a result of class
+-- `second`, 1 an integer and 2 a float, both from its first slots on; and the chunk's
+-- name. The call names integer slot 0, so an integer lands where the region's start may
+-- be.
+local function answeringTwo(second: integer): (string, string)
+    local chunk, name, functions = typedchunks.typedChunk(AROUND_A_CALL)
+    local ids: any = bytecode.typedIds()
+
+    local function put(at: integer, value: integer): nil
+        chunk = chunk:sub(1, at) .. string.char(value) .. chunk:sub(at + 2)
+    end
+
+    local calls, returns, closes = 0, 0, 0
+    for _, fn in ipairs(functions) do
+        local code: integer, count: integer, record: integer = fn.code, fn.count, fn.record
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["CALLT"] then
+                calls = calls + 1
+                put(at + INTEGER_BYTE, 0)
+                put(code + 2, chunk:byte(code + 3) + 1)
+                local sites = typedchunks.HEADER + typedchunks.word(chunk, typedchunks.HEADER + SITES_WORD * 8)
+                local first = typedchunks.word(chunk, record + FIRST_CALL_WORD * 8)
+                for index = first, first + typedchunks.word(chunk, record + CALLS_WORD * 8) - 1 do
+                    local site = sites + index * SITE_WORDS * 8
+                    if typedchunks.word(chunk, site + SITE_PC_WORD * 8) == pc then
+                        put(site + SITE_WANTED_WORD * 8, 2)
+                    end
+                end
+            elseif op == ids["REGION.CLOSE"] then
+                closes = closes + 1
+            elseif op == ids["RET.F"] then
+                returns = returns + 1
+                local slot = chunk:byte(at + 2)
+                put(at, ids["RET.N"])
+                put(at + 1, 0)
+                put(at + INTEGER_BYTE, 0)
+                put(at + FLOAT_BYTE, slot)
+                put(code + 1, chunk:byte(code + 2) + 1)
+                put(code + 2, chunk:byte(code + 3) + 1)
+                put(code + RESULTS_BYTE, 2 | 2 << 4 | second << 6)
+            end
+        end
+    end
+    test(calls == 1 and returns == 1 and closes > 0, "no typed call in a loop's region to alter")
+
+    return chunk, name
+end
+
+-- A call that answers an integer writes the caller's slot, wherever the integer is
+-- among its results, so a region's start there is known no more.
+function M.aCallsIntegerResultWritesOverARegionsStart(): nil
+    needsTypedRuntime()
+    typedchunks.same((AROUND_A_CALL:gsub("return run\n$", "return run(4)\n")), 21)
+    local kept, name = answeringTwo(2)
+    local value, problem = load(kept, "@" .. name, "b")
+    test.eq(problem, nil, "a second float")
+    test.eq((value as any)(4), 21, "a second float")
+    local lost, other = answeringTwo(1)
+    local refusal: any = nil
+    value, refusal = load(lost, "@" .. other, "b")
+    test.eq(value, nil, "an integer after a float")
+    test(tostring(refusal):find("bad binary format", 1, true) ~= nil, tostring(refusal))
+end
+
+-- A long array a loaded chunk makes is a table, not a reservation on the
+-- values stack: a copy of its slot that outlives the array names no storage a
+-- frame object can be made over, whatever its raw words spell.
+function M.aChunksArrayNamesNoStackStorage(): nil
+    needsTypedRuntime()
+    const LENGTH = 40
+    -- What a reservation's leading word would be: an integer whose second byte
+    -- is the length, here one that reaches past the object it is in.
+    const FORGED = (0x7fff << 48) | (LENGTH << 8)
+    -- Were the arrays reservations, the second's address would be one of the
+    -- raw words of the object made where both were.
+    local code: Code = {
+        ENTER,
+        {"DataNew", 4, LENGTH},
+        {"DataNew", 2, LENGTH},
+        {"Move", 3, 2},
+        {"DataGet", 2, 2, 1, LENGTH, 1},
+        {"DataGet", 4, 4, 1, LENGTH, 1},
+        {"NEW.FRAME", 2, 0, 60, 0},
+        {"KI64", 0, FORGED}
+    }
+    for word = 0, 59 do
+        code[#code + 1] = {"STOREF.I64.FRAME", 2, 0, word}
+    end
+    code[#code + 1] = {"NEW.FRAME", 4, 0, 1, 0}
+    code[#code + 1] = {"KINT", 0, 7}
+    code[#code + 1] = {"STOREF.I64.FRAME", 4, 0, 0}
+    for position = 15, 35 do
+        code[#code + 1] = {"DataPut", 3, 1, position}
+    end
+    code[#code + 1] = {"LOADF.I64", 1, 4, 0}
+    code[#code + 1] = {"BOX.I", 1, 1}
+    code[#code + 1] = {"Ret", 1}
+    accepted("a write through the copy", code, 7)
+
+    local copied: Code = {
+        ENTER,
+        {"DataNew", 2, LENGTH},
+        {"Move", 3, 2},
+        {"DataGet", 4, 2, 1, LENGTH, 1},
+        {"DataPut", 3, 1, 1},
+        {"Len", 4, 3},
+        {"Ret", 4}
+    }
+    accepted("a table's length", copied, 1)
+end
+
+-- The instructions on tagged values, each reading slot 2.
+const READING: {
+    Code
+} = {
+    {{"GETCELL.V", 3, 2}},
+    {{"SETCELL.V", 2, 1}, {"SETCELL.V", 1, 2}},
+    {{"JT.V", 2, 0}, {"JF.V", 2, 0}, {"NOT.V", 3, 2}, {"ISNIL.V", 3, 2}},
+    {{"GETKEY.V", 3, 2, 1}, {"SETKEY.V", 2, 1, 1}, {"SETKEY.V", 1, 2, 1}},
+    {{"GETIDX.V", 3, 2, 1}, {"GETIDX.V", 3, 1, 2}},
+    {{"SETIDX.V", 2, 1, 1}, {"SETIDX.V", 1, 2, 1}, {"SETIDX.V", 1, 1, 2}},
+    {{"EQ.V", 3, 2, 1}, {"EQ.V", 3, 1, 2}}
+}
+
+-- None of them takes an object, since a table, a cell or a metamethod could keep it;
+-- the same instruction is admitted once the slot holds a plain value. The code jumps
+-- over it, so only the check of the chunk answers.
+function M.aValueInstructionTakesNoObject(): nil
+    needsTypedRuntime()
+    for _, class in ipairs({"GC", "RESULT", "FRAME", "REGION"}) do
+        for _, instructions in ipairs(READING) do
+            for _, instruction in ipairs(instructions) do
+                local name = instruction[1] .. " of a " .. class .. " object"
+                local open: {any} = class == "REGION" and {"REGION.OPEN", 0} or {"KINT", 0, 0}
+                local close: {any} = class == "REGION" and {"REGION.CLOSE", 0} or {"KINT", 0, 0}
+                local code: Code = {
+                    ENTER,
+                    {"KV", 4, 2},
+                    open,
+                    {"NEW." .. class, 2, 1, 0, 0},
+                    {"KV", 2, 0},
+                    {"JT.V", 4, 1},
+                    instruction,
+                    close,
+                    {"Ret", 1}
+                }
+                accepted(name, code, 1)
+                refused(name, changed(code, 5, {"KV", 3, 0}))
+            end
+        end
+    end
+end
+
+-- What defines a plain value ends what an object's slot held.
+function M.aValueInstructionEndsAnObject(): nil
+    needsTypedRuntime()
+    for _, instruction in ipairs(
+        {{"KV", 2, 0}, {"KSTR", 2, 1}, {"NOT.V", 2, 1}, {"ISNIL.V", 2, 1}, {"EQ.V", 2, 1, 1}} as Code
+    ) do
+        local code: Code = {ENTER, {"NEW.FRAME", 2, 0, 1, 0}, instruction, {"NOT.V", 3, 2}, {"Ret", 1}}
+        accepted(instruction[1] as string, code, 1)
+        refused(instruction[1] as string, changed(code, 4, {"LOADF.I64", 0, 2, 0}))
+    end
+end
+
+-- One that may call a metamethod stages it in the frame's last slots, which hold no
+-- object then.
+function M.aMetamethodsSlotsHoldNoObject(): nil
+    needsTypedRuntime()
+    local last = conformance.bodyShape(IN_A_COROUTINE, "objects").values - 1
+    for _, instruction in ipairs(
+        {
+            {"GETKEY.V", 3, 1, 1},
+            {"SETKEY.V", 1, 1, 1},
+            {"GETIDX.V", 3, 1, 1},
+            {"SETIDX.V", 1, 1, 1},
+            {"EQ.V", 3, 1, 1}
+        } as Code
+    ) do
+        local code: Code = {
+            ENTER,
+            {"KV", 4, 2},
+            {"NEW.FRAME", last - 4, 0, 1, 0},
+            {"JT.V", 4, 1},
+            instruction,
+            {"Ret", 1}
+        }
+        accepted(instruction[1] as string, code, 1)
+        refused(instruction[1] as string, changed(code, 3, {"NEW.FRAME", last - 3, 0, 1, 0}))
+    end
+end
+
 -- Where errors land, `code` is refused, and it is accepted anywhere else.
 local function refusedWhereErrorsLand(name: string, code: Code, expected: any): nil
     accepted(name .. " where no error lands", code, expected)
-    local ok, problem = pcall(conformance.runCode, code, nil, true)
+    local ok, problem = pcall(conformance.runCode, code, nil, nil, true)
     test(not ok, name .. " is admitted where errors land")
     test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
@@ -431,11 +741,13 @@ function M.anErrorLeavesASlotWhatItHeld(): nil
         {"Ret", 1}
     }
     accepted("a sum beside an object", code, 7)
-    test.eq(conformance.runCode(code, nil, true), 7)
+    test.eq(conformance.runCode(code, nil, nil, true), 7)
+    -- A constant is as much a copy as today's Nil.
+    test.eq(conformance.runCode(changed(code, 8, {"KV", 5, 0}), nil, nil, true), 7)
     local over = changed(code, 6, {"Add", 2, 1, 1})
     refusedWhereErrorsLand("a sum over an object, read", changed(over, 11, {"Ret", 2}), 2)
     accepted("a sum over an object, not read", over, 7)
-    test.eq(conformance.runCode(over, nil, true), 7)
+    test.eq(conformance.runCode(over, nil, nil, true), 7)
     refusedWhereErrorsLand("an object a check follows", changed(code, 6, {"NEW.FRAME", 3, 0, 1, 0}), 7)
     local opened = changed(changed(code, 6, {"REGION.OPEN", 1}), 7, {"MOV.I", 0, 0})
     refusedWhereErrorsLand("a region a check follows", opened, 7)

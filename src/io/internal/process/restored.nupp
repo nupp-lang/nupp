@@ -1,0 +1,55 @@
+@!internal
+
+--[[
+The backend a child process has after a snapshot is restored.
+
+A child cannot be saved, and starting it again would repeat whatever it did. A
+restored process keeps its pid, what was read from it and how it ended if it
+had, and otherwise fails on first use with an error that says why. Killing it
+settles it as killed, which is what lets its owner drop it.
+]]
+module io.internal.process.restored
+
+local contract = require("io.internal.process.contracts")
+local taskcalls = require("nupp.runtime.taskcalls")
+local {type Exit} = require("io.internal.process.types")
+
+const LOST = "the child process did not survive a snapshot restore"
+
+--- The handle of a restored child.
+export type Handle = {killed: boolean}
+
+--- Answers every operation on a restored child and its pipes.
+export const provider: contract.Provider = {
+    spawn = function(): (any?, any?, any?, any?, integer, string?, integer?)
+        return nil, nil, nil, nil, -1, LOST, nil
+    end,
+    poll = function(_: contract.Provider, child: any): Exit?
+        if (child as Handle).killed then
+            return {exitcode = 0, killed = true, timedout = false}
+        end
+        error(LOST, 0)
+    end,
+    kill = function(_: contract.Provider, child: any, _: boolean): nil
+        local handle = child as Handle
+        handle.killed = true
+    end,
+    read = function(): string?
+        error(LOST, 0)
+    end,
+    write = function(): (integer, boolean)
+        error(LOST, 0)
+    end,
+    closestream = function(): (boolean, string?)
+        return true, nil
+    end,
+    reap = function(): (boolean, string?)
+        return true, nil
+    end,
+    now = function(): number
+        return taskcalls.now() as number
+    end,
+    waitready = function(): integer
+        return 0
+    end
+}
