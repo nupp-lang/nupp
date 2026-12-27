@@ -58,30 +58,38 @@ do
     check(restored.find:step() and restored.find:row().title == "Dark")
 
     -- A statement in the middle of its rows cannot be taken up again.
-    check(refusal(function(): nil
-        copy(restored)
-    end):find("in the middle of its rows", 1, true) ~= nil)
+    check(
+        refusal(function(): nil
+            copy(restored)
+        end):find("in the middle of its rows", 1, true) ~= nil
+    )
     restored.find:close()
     restored.db:close()
 
     -- Nor can a transaction, or a table a copy would leave out.
     db:exec("begin")
-    check(refusal(function(): nil
-        copy(db)
-    end):find("transaction open", 1, true) ~= nil)
+    check(
+        refusal(function(): nil
+            copy(db)
+        end):find("transaction open", 1, true) ~= nil
+    )
     db:exec("rollback; create temp table scratch (id integer)")
-    check(refusal(function(): nil
-        copy(db)
-    end):find("temporary table", 1, true) ~= nil)
+    check(
+        refusal(function(): nil
+            copy(db)
+        end):find("temporary table", 1, true) ~= nil
+    )
     find:close()
     db:close()
     check(provider.openhandles() == 0)
 
     -- A closed connection stays closed, and an empty database is empty.
     local closed = copy(db)
-    check(refusal(function(): nil
-        closed:exec("select 1")
-    end) ~= "" and provider.openhandles() == 0)
+    check(
+        refusal(function(): nil
+            closed:exec("select 1")
+        end) ~= "" and provider.openhandles() == 0
+    )
     local empty: any = open(":memory:")
     local another = copy(empty)
     another:exec("create table notes (id integer)")
@@ -103,9 +111,11 @@ do
     restored:close()
 
     -- Now it is not what the save saw.
-    check(refusal(function(): nil
-        snapshot.load(bytes)
-    end):find("changed since the capture", 1, true) ~= nil)
+    check(
+        refusal(function(): nil
+            snapshot.load(bytes)
+        end):find("changed since the capture", 1, true) ~= nil
+    )
     check(provider.openhandles() == 1)
 
     -- Unless the program takes the file as it is.
@@ -116,9 +126,11 @@ do
     check(later:first("select count(*) as n from shows").n == 3)
     later:close()
     snapshot.fileStrategy(path, "refuse")
-    check(refusal(function(): nil
-        snapshot.save(db)
-    end):find("refuse strategy", 1, true) ~= nil)
+    check(
+        refusal(function(): nil
+            snapshot.save(db)
+        end):find("refuse strategy", 1, true) ~= nil
+    )
     db:close()
     os.remove(path)
 end
