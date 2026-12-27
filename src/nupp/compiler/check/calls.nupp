@@ -1606,6 +1606,7 @@ export function install(c: state.Checker): Ops
         end
         if declarationCall then
             node.construction = true
+            c.snapshotPolicy.constructed(node, calleeT)
             local affineValues = {}
             local deferredAffineRoots: {[string]: {
                 binding: any,

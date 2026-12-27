@@ -83,6 +83,8 @@ export type Ops = {
     bind: function(node: any): boolean,
     exported: function(nameTok: any, expr: any),
     resolve: function(target: T.Type): Policy?,
+    constructed: function(node: any, target: T.Type),
+    mark: function(),
     packageOf: function(moduleName: string): string,
     sweep: function(queries: any),
     settle: function()
@@ -150,6 +152,10 @@ export function install(c: state.Checker): Ops
     local bound: {{
         token: any,
         target: T.Nominal
+    }} = {}
+    local constructions: {{
+        node: any,
+        target: T.Type
     }} = {}
 
     local function currentModule(): string
@@ -259,6 +265,52 @@ export function install(c: state.Checker): Ops
         end
 
         return cached or nil
+    end
+
+    --- Notes that `node` builds a `target`, for `mark`.
+    function ops.constructed(node: any, target: T.Type)
+        constructions[#constructions + 1] = {node = node, target = target}
+    end
+
+    -- The names of the types a package's own modules spell policies for.
+    local function coveredNames(package: string): {[string]: boolean}
+        local names: {[string]: boolean} = {}
+        local env = c.env
+        if env and env.authoredPolicySites then
+            for _, site in ipairs(env.authoredPolicySites(env, package)) do
+                names[site.target] = true
+            end
+        end
+
+        return names
+    end
+
+    --- Marks each construction of a type a policy may cover, which placement keeps
+    --- on the collected heap (nupp.compiler.placement). Goes by the names policies
+    --- are written with: resolving one would make a module that builds a record
+    --- depend on the module with its policy. Another type of the same name is marked
+    --- too, which costs it its frame storage and nothing else.
+    function ops.mark()
+        local own: {[string]: boolean} = {}
+        for _, binding in ipairs(bound) do
+            own[assert(identityOf(binding.target))] = true
+        end
+        local covered: {[string]: {[string]: boolean}} = {}
+        for _, made in ipairs(constructions) do
+            local key = identityOf(made.target)
+            local owner = ownerOf(made.target)
+            local marked = key ~= nil and own[key] == true
+            if key ~= nil and not marked and owner ~= nil then
+                local package = packageOf(owner)
+                local names = covered[package]
+                if names == nil then
+                    names = coveredNames(package)
+                    covered[package] = names
+                end
+                marked = names[declaredName(made.target)] == true
+            end
+            made.node.restored = marked or nil
+        end
     end
 
     --- The covered types a descriptor reaches, in field order. A covered type is

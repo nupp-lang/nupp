@@ -608,7 +608,9 @@ export function new(rootDir: string, opts: table?): Inc
         q:define(
             name,
             function(self, key)
-                return (self:get("projectIndex", "root")[field] or {})[key]
+                local index = self:get("projectIndex", "root")
+
+                return field == "restorePolicies" and envMod.policySitesIn(env, index, key) or (index[field] or {})[key]
             end,
             sameStable
         )

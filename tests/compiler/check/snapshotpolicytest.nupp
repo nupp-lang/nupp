@@ -105,6 +105,55 @@ function M.resolvesAUserTypesPolicyAndPreparesWhatItsDescriptorReachesFirst(): n
     end)
 end
 
+-- The construction of each record in `source`, by the record's name: whether the
+-- checker marked it as one a restore policy covers.
+local function markedIn(dir: any, path: string): any
+    local marked: any = {}
+
+    local function walk(node: any): nil
+        if node.construction then
+            marked[node.inferredType.name] = node.restored == true
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    walk(checked(dir, path, "NUPP2833").root)
+
+    return marked
+end
+
+function M.aConstructionIsMarkedWhenAnotherModuleHoldsItsTypesPolicy(): nil
+    project(
+        {
+            ["game/world.nupp"] = WORLD,
+            ["game/restore.nupp"] = RESTORE,
+            [
+                "game/main.nupp"
+            ] = [[
+local world = require("game.world")
+
+local record Score
+    points: integer
+end
+
+export function run(): integer
+    local handle = world.Handle(id = 1)
+    local score = Score(points = handle.id)
+    return score.points
+end
+]],
+        },
+        function(dir: any): nil
+            local marked = markedIn(dir, "game/main.nupp")
+            testAssert.eq(marked.Handle, true, "the policy is found without requiring its module")
+            testAssert.eq(marked.Score, false, "a type with no policy")
+            testAssert.eq(markedIn(dir, "game/restore.nupp").Atlas, true, "beside the policy itself")
+        end
+    )
+end
+
 -- What a file's functions do is worked out again when a function elsewhere changes
 -- what it does, and its policies are resolved again with it.
 function M.resolvingPoliciesAgainAnswersTheSame(): nil
