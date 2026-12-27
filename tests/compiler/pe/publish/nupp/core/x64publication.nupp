@@ -52,10 +52,12 @@ const PARAMETERS_AT: uint64 = 2112ULL
 const VALUES_AT: uint64 = 2128ULL
 const RETURN_AT: uint64 = 2144ULL
 const FFI_TYPE_UINT64: uint64 = 11ULL
--- The packet adapter keeps the harness output in R14. Its last ordinary
--- output word is the parked instruction, so the entry jump uses the next.
+-- The harness keeps its scratch memory in R14, and the output's address in that
+-- memory. The output's last ordinary word is the parked instruction, so the entry
+-- code marks the next. Every handler may overwrite R10 and R11.
 const ENTERED: uint64 = 136ULL
-const OUTPUT_REGISTER = 14
+const SCRATCH_REGISTER = 14
+const OUTPUT_REGISTER = 10
 const JUMP_REGISTER = 11
 const TRUE: integer = 0x7ffb000000000000
 
@@ -88,10 +90,13 @@ local headByte = start * graphstage.INSTRUCTION_BYTES + 1
 assert(input:byte(headByte) == harness.opcode("Not"), "the loop header must toggle a slot")
 local loopRegister = input:byte(headByte + 1) as integer
 assert(loopRegister < 8 and loopRegister == input:byte(headByte + 2), "the loop must toggle a harness register")
-local mark = x64.moveImmediate(
-    JUMP_REGISTER,
-    1
-) .. x64.memory(64, "\x89", JUMP_REGISTER, OUTPUT_REGISTER, ENTERED as integer)
+local mark = x64.memory(
+    64,
+    "\x8b",
+    OUTPUT_REGISTER,
+    SCRATCH_REGISTER,
+    harness.OUTPUT_ADDRESS
+) .. x64.moveImmediate(JUMP_REGISTER, 1) .. x64.memory(64, "\x89", JUMP_REGISTER, OUTPUT_REGISTER, ENTERED as integer)
 -- Reserve the full width of movabs here. The bridge chooses the address only
 -- after it takes the request, so the entry is filled before sealing it.
 local link = mark .. "\x49\xbb" .. string.rep("\0", 8) .. x64.registers(32, "\xff", 4, JUMP_REGISTER)
