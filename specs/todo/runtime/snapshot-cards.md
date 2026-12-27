@@ -21,13 +21,16 @@ card table beside this one later. It follows the
 - R1. Each type has one layout description, and every walk of an object reads
   only it, in every storage class.
 - R2. While marking is on, every store into a collected object or a held region
-  marks the snapshot card its field lies on, scalar and vector stores included.
+  marks the snapshot card its object's header lies on, scalar and vector stores
+  included. A store of the value already there marks it too.
 - R3. While marking is off, a store in the program's code does no extra test
   and no extra write, no card table is mapped, and the code is the same bytes
   as in a compiler without snapshot cards.
 - R4. A capture takes the marks, an accepted one clears them and a failed one
-  puts them back.
-- R5. Large buffers and writable native borrows report the ranges written.
+  puts them back. What a capture took stays readable after the next one clears
+  its own marks.
+- R5. Large buffers report the ranges written, and one C can write is reported
+  whole.
 - R6. The collector reports each identity it frees while history is on.
 - R7. Everything this spec adds to `src/` uses only what the pinned seed
   understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
@@ -46,22 +49,30 @@ walks call one walk over it.
 ### Snapshot cards
 
 While marking is on, each chunk maps one byte per card beside its slots, cards
-starting at 512 bytes. A marking store writes the byte of the card its field
-lies in, with no load or test first, beside today's barrier. A held region's
-pages carry the same table. Frame storage is part of a suspended task's frame,
-which a capture walks whole, so its stores mark nothing.
+starting at 512 bytes. A card stands for the objects whose headers lie in it, so
+a store marks the card of its object's header wherever its field lies, and one
+card names everything a capture has to copy. A chunk's header holds the address
+of its table, so a marking store loads that and writes one byte. A large object
+has its own mark in the prefix before its header. A held region's pages carry
+the same table. Frame storage is part of a suspended task's frame, which a
+capture walks whole, so its stores mark nothing.
+
+An allocation marks the new object, so what was made since the last capture is
+on the cards as well.
 
 ### When stores mark
 
-Marking is on while a program records, keeps history to rewind, or saves
-against the start-up base. It is decided when a function is compiled, not by
-the store, so an ordinary program runs the code it runs today. The bytecode is
-the same either way, and each tier has a marking form of its store handlers:
+Marking is on while a program records or keeps history to rewind. The bytecode
+is the same either way, and an ordinary program runs the code it runs today:
 
-- **The interpreter** has a second dispatch table, whose store entries mark.
-  Every other entry is the ordinary handler.
-- **Stencils and optimized code** take the marking form as an option of
-  compiling a function.
+- **A store with a barrier**, of a reference or into a table, already tests one
+  byte of the heap for a running collection. Marking is another bit of that
+  byte, so such a store tests nothing more while it is off.
+- **A store of a raw word** has no barrier and no test. While marking is on, the
+  interpreter's dispatch table sends those opcodes to a handler that marks the
+  object and then runs the ordinary one. No opcode is added.
+- **Stencils and optimized code** take the mark as an option of compiling a
+  function. The stitcher puts a stencil that marks before each such store.
 - **Code compiled ahead of time** takes the option from the build. A program
   built without it drops its native code when it turns marking on, and its
   tiers compile the marking form.
@@ -69,11 +80,13 @@ the same either way, and each tier has a marking form of its store handlers:
   the flag once for each call. It is outside the program's compiled code.
 
 Turning marking on in a running program happens at a safepoint. It maps the
-card tables, switches the dispatch table and retires the functions compiled
+card tables, changes the dispatch table and retires the functions compiled
 without marks, as [invalidation](../compiler/optimizing-tier.md#tasks) retires
 code whose assumptions changed. A frame still inside such a function leaves it
-at its next poll or call and never re-enters it. Marks are complete only once
-no such frame is left, so the first capture after that is a full one. Turning
+at its next poll, call or return and never re-enters it. The frame that turns
+marking on is the only one that can be inside such code then, so a program does
+it from a function of its own, and marks are complete once that returns. The
+first capture afterward is a full one. Turning
 marking off goes the same way back.
 
 Card size is measured again with the collector's own table in place, by
@@ -82,13 +95,25 @@ Card size is measured again with the collector's own table in place, by
 ### Captures
 
 A capture takes the dirty cards of every chunk and held region and the live
-objects on them, by identity. Moderate untraced storage is compared byte for
-byte against the preceding accepted capture, which the snapshot spec does. A
-large buffer, from 64 KiB to start with and a measured parameter, gets its own
-pages, which a capture write-protects. The first write to a page records its
-4 KiB range and unprotects it. A writable native borrow dirties its borrowed
-range when it ends. Wasm has no page protection, so there a large buffer is
-compared byte for byte too.
+objects on them, by identity, into a list of its own. It clears a card only once
+its objects are on the list, and the list stays as it was while later captures
+clear theirs, so a consumer such as the debugger's history can read it any time
+later. A capture that fails gives its list back, which marks those objects
+again. The objects the collector freed since the last accepted capture are a
+second list, which the heap keeps until the capture is accepted. Moderate
+untraced storage is compared byte for byte against the preceding accepted
+capture, which the snapshot spec does.
+
+A large buffer, from 64 KiB to start with and a measured parameter, has a table
+with a byte for each 4 KiB page. Every write the runtime makes into its bytes
+marks the pages it touches, and a capture is told the changed ranges. The table
+is made once a capture has the whole buffer, so one that can't be made costs a
+copy of the buffer and never loses a write.
+
+A write C makes is seen by no store, and C may keep a pointer after the call
+that lent it. So a buffer whose address C was ever given counts as changed at
+every capture, and its bytes are compared with the preceding capture's. Compiled
+code that writes a buffer directly marks its page the same way, inline.
 
 ### What moved here
 
@@ -109,8 +134,17 @@ Later tiers take the same store forms when they land, and
   slices or pacing.
 - **A store that always marks, into a page nobody reads while history is off.**
   Every program would pay for a store that only rewind uses.
-- **A test of the history flag at each store.** It is a load and a branch on
-  the same path.
+- **A test of the history flag at each store of a raw word.** It is a load and a
+  branch on the same path.
+- **The card of the field.** An object wider than a card would have marks on cards
+  that hold none of its header, and a capture would search back for the object.
+- **Marking forms of the opcodes.** They need numbers, stencils and verifier rules
+  of their own, for what one handler in the dispatch table does.
+- **Write-protecting a large buffer's pages.** It needs a fault handler on each
+  platform that works beside a debugger's and the program's own, the system
+  refuses to read a file or a socket into a protected page, and Wasm has no page
+  protection. The runtime's writes already go through a few functions.
+- **Marking a borrowed range when the borrow ends.** C can keep the pointer.
 - **Comparing every object at each capture.** It reads the whole heap to find
   what a one-byte store already knows.
 
@@ -124,7 +158,7 @@ graph TD
   end
   subgraph phase_cards_captures["cards-captures Give captures what changed"]
     cards_captured["cards-captured Take cards per capture and keep them on failure (R4)"]
-    cards_page_ranges["cards-page-ranges Record dirty ranges for large buffers and native borrows (R5)"]
+    cards_page_ranges["cards-page-ranges Record dirty ranges for large buffers (R5)"]
     cards_freed_identities["cards-freed-identities Report freed identities while history is on (R6)"]
   end
   spec_core_interpreter[["spec core-interpreter"]]
@@ -155,8 +189,9 @@ graph TD
 - [ ] `cards-captures` Give captures what changed (**PHASE**)
   - [ ] `cards-captured` Take cards per capture and keep them on failure (R4)
     - A capture takes every chunk's dirty snapshot cards and the identities of the live objects on them, an accepted capture clears them, and a failed one puts them back, each by an in-process test.
-  - [ ] `cards-page-ranges` Record dirty ranges for large buffers and native borrows (R5)
-    - A buffer from 64 KiB gets its own pages, and after a capture write-protects them, the first write to a page records its 4 KiB range, shown by an in-process test on Linux, macOS and Windows.
-    - A writable native borrow dirties its borrowed range when it ends, and where page protection is unavailable, as on Wasm, a large buffer falls back to byte comparison, each by an in-process test.
+  - [ ] `cards-page-ranges` Record dirty ranges for large buffers (R5)
+    - After a capture has a buffer of 64 KiB or more, the next one is told the 4 KiB ranges written since and nothing else, and a failed capture gives its ranges back, each by an in-process test.
+    - A buffer whose address C was given, before marking was on or after, is reported whole at every capture until it is freed, by an in-process test.
+    - A randomized in-process test finds every write into a buffer, by the interpreter, compiled code, a copy, a fill, a byte buffer's commit and a file or socket read, in a reported range.
   - [ ] `cards-freed-identities` Report freed identities while history is on (R6)
     - While history is on, the sweep reports each identity it frees since the last capture, and with history off it records none, each by an in-process test.

@@ -404,6 +404,15 @@ export function adoptRegion(named: uint64, child: uint64): uint64
     return regionpages.adopt(parent, region)
 end
 
+--- Marks the snapshot card of the object or span `object`, which a raw word is
+--- about to be stored into, when it is a collected one. Only while stores mark.
+export function markStored(object: uint64): nil
+    local address = object & values.PAYLOAD
+    if native.word(native.load8(native.pointer(address), 0)) & 0xffULL == heap.KIND_CELL then
+        @unsafe heap.markCard(native.pointer(address) as heap.Header*)
+    end
+end
+
 --- An owned object of `raws` raw words, each zero, in a host block of its
 --- own; 0 when the host refuses it.
 export function ownedObject(ctx: voidptr, raws: uint64): uint64
