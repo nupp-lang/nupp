@@ -152,8 +152,9 @@ end
 
 --- The native envelope adds the offset of the native code section, functions
 --- of the program compiled ahead of time (nupp.core.native.section). It
---- preserves every DescriptorV5 field. No build writes one yet.
-export struct DescriptorV6
+--- preserves every DescriptorV5 field. `debug` is where the envelope before it, the
+--- debugger's, has its rows, and is zero. Only a release build writes one.
+export struct DescriptorV7
     version: uint64
     bytes: uint64
     ownerCount: uint64
@@ -175,6 +176,7 @@ export struct DescriptorV6
     diagnosticCount: uint64
     identities: uint64
     typed: uint64
+    debug: uint64
     native: uint64
 end
 
@@ -711,7 +713,7 @@ end
 -- its descriptor's size: the typed image's tables, its functions' identities,
 -- and room for diagnostics.
 local function typedEnvelope(records: uint64): boolean
-    return records == native.sizeOf<DescriptorV5>() or records == native.sizeOf<DescriptorV6>()
+    return records == native.sizeOf<DescriptorV5>() or records == native.sizeOf<DescriptorV7>()
 end
 
 local function identityEnvelope(records: uint64): boolean
@@ -853,8 +855,10 @@ local function valid(data: voidptr, bytes: uint64): uint64
         end
         cursor = cursor + blockBytes
     end
-    if typed and recordsAt == native.sizeOf<DescriptorV6>() then
-        if native.load64(data, native.fieldOffset<DescriptorV6>("native")) ~= cursor then
+    if typed and recordsAt == native.sizeOf<DescriptorV7>() then
+        if native.load64(data, native.fieldOffset<DescriptorV7>("debug")) ~= 0ULL
+            or native.load64(data, native.fieldOffset<DescriptorV7>("native")) ~= cursor
+        then
             return 0ULL
         end
         local size = nativeBytes(data, bytes, cursor)
@@ -1270,12 +1274,12 @@ export function nativeSection(c: voidptr, id: uint64): uint64
     local d = native.pointer(data)
     if base(c, id) ~= data
         or native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV6>()
+        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV7>()
     then
         return 0ULL
     end
 
-    return data + native.load64(d, native.fieldOffset<DescriptorV6>("native"))
+    return data + native.load64(d, native.fieldOffset<DescriptorV7>("native"))
 end
 
 -- The address of function `id`'s line table, or zero when it has none.

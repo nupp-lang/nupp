@@ -173,7 +173,7 @@ export const fields = {
         "identities",
         "typed"
     },
-    DescriptorV6 = {
+    DescriptorV7 = {
         "version",
         "bytes",
         "ownerCount",
@@ -195,6 +195,7 @@ export const fields = {
         "diagnosticCount",
         "identities",
         "typed",
+        "debug",
         "native"
     },
     CallDiagnostic = {"method", "name", "forward"},
@@ -368,7 +369,7 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     end
     if compiled ~= nil then
         assert(typedBlock ~= nil and #compiled % WORD_BYTES == 0, "compiled code is of typed functions")
-        descriptorName = "DescriptorV6"
+        descriptorName = "DescriptorV7"
     end
     local cursor = layouts[descriptorName].size
     local recordOffset = cursor
@@ -593,6 +594,7 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         descriptor.typed = typedOffset
     end
     if compiled ~= nil then
+        descriptor.debug = 0
         descriptor.native = nativeOffset
     end
     record(descriptorName, 0, descriptor)
