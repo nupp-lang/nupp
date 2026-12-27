@@ -122,7 +122,8 @@ local function waitSource(): boolean
             break
         end
         suspendCursor = suspendCursor % count + 1
-        if readiness.waitOnce(suspended[suspendCursor].waiting) then
+        local entry = suspended[suspendCursor]
+        if entry ~= nil and readiness.waitOnce(entry.waiting) then
             return true
         end
     end
@@ -175,9 +176,12 @@ local function releaseHeld(): nil
     end
 end
 
-local function failInterrupted(waits: {any}): nil
+local function failInterrupted(): nil
+    operations.change()
+    local waits = interrupted
     interrupted = nil
-    for _, entry in ipairs(waits) do
+    operations.changed()
+    for _, entry in ipairs(waits or {}) do
         entry.interrupt()
     end
 end
@@ -186,7 +190,7 @@ end
 -- due. Raises when nothing could ever wake the caller.
 local function step(): nil
     if interrupted ~= nil then
-        failInterrupted(interrupted as {any})
+        failInterrupted()
     end
     if #held > 0 and not operations.draining() then
         releaseHeld()
@@ -216,7 +220,10 @@ local function step(): nil
             and not readiness.hosted()
             and not readiness.hasActiveSources()
         then
-            suspended[1].refuse()
+            local first = suspended[1]
+            if first ~= nil then
+                first.refuse()
+            end
             return
         end
         if polling or owner ~= nil then
@@ -296,7 +303,9 @@ local function openedScopes(record: any): {any}
     local opened = coroutinescopes[thread]
     if opened == nil then
         opened = {}
+        operations.change()
         coroutinescopes[thread] = opened
+        operations.changed()
     end
 
     return opened
@@ -482,24 +491,30 @@ local INTERRUPTED = reactor.Completion(value = -2)
 local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
     while not waiting:ready() do
         local answer = reactor.suspend(function(resume: reactor.Waker): function(): nil
+            operations.change()
             local entry: any = {waiting = waiting, index = #suspended + 1}
             suspended[entry.index] = entry
+            operations.changed()
             const record = current()
             if record ~= nil then
                 record.inspectionWait = waiting
             end
 
+            -- A restored game's entry is not in its scheduler's list, whatever its
+            -- index.
             local function settle(): boolean
-                local index = entry.index
-                if index == 0 then
+                if entry.index == 0 then
                     return false
                 end
-                local last = #suspended
-                local moved = suspended[last]
-                suspended[index] = moved
-                moved.index = index
-                suspended[last] = nil
+                operations.change()
+                if suspended[entry.index] == entry then
+                    const moved = suspended[#suspended]
+                    suspended[entry.index] = moved
+                    moved.index = entry.index
+                    suspended[#suspended] = nil
+                end
                 entry.index = 0
+                operations.changed()
                 if record ~= nil then
                     record.inspectionWait = nil
                 end
@@ -507,30 +522,17 @@ local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Wa
                 return true
             end
 
-            waiting:onresume(function(): nil
-                if settle() then
-                    resume(WOKEN)
-                end
-            end)
-            entry.refuse = function(): nil
-                if settle() then
-                    resume(NO_SOURCE)
+            local function ending(completion: reactor.Completion): function(): nil
+                return function(): nil
+                    if settle() then
+                        resume(completion)
+                    end
                 end
             end
 
-            -- A restored game's entry is not in its scheduler's list.
-            entry.interrupt = function(): nil
-                if suspended[entry.index] == entry then
-                    settle()
-                elseif entry.index == 0 then
-                    return
-                end
-                entry.index = 0
-                if record ~= nil then
-                    record.inspectionWait = nil
-                end
-                resume(INTERRUPTED)
-            end
+            waiting:onresume(ending(WOKEN))
+            entry.refuse = ending(NO_SOURCE)
+            entry.interrupt = ending(INTERRUPTED)
 
             return function(): nil
                 settle()
@@ -645,6 +647,9 @@ local function parkFrame(
         end
     )
     while not waiting:ready() do
+        if #frame.ready > 0 then
+            readiness.beginning(waiting)
+        end
         if not serviceRaw(frame) then
             local parked, problem = pcall(outward, handler, combined, cancel)
             frame.wake = nil
@@ -686,7 +691,7 @@ local function entered(body: any): any
     local canpark = suspensionHost.delegatedCanPark()
 
     return function(...: any): ...any
-        local handling = suspensionHost.installDriver(frameDriver(rawFrame(), suspendpark, canpark))
+        local handling = readiness.installscheduler(frameDriver(rawFrame(), suspendpark, canpark))
         local results = packed(pcall(body, ...))
         handling:close()
         if not results[1] then
@@ -1367,7 +1372,7 @@ local function run(...: any): ...any
         parkOutward(waiting, cancel)
     end
 
-    local handling = suspensionHost.installDriver(frameDriver(rawFrame(), outward, suspensionHost.delegatedCanPark()))
+    local handling = readiness.installscheduler(frameDriver(rawFrame(), outward, suspensionHost.delegatedCanPark()))
     local installation: any = @unsafe own.release(handling)
     local answer = packed(pcall(body, scope))
     local released, releaseProblem = pcall(installation.close, installation)
@@ -1715,7 +1720,7 @@ local function iowaker(): reactor.Waker?
     end
 end
 
-local function iopark(): reactor.Completion
+local function iopark(parked: function(): nil): reactor.Completion
     local box = arming
     arming = nil
     if box.done then
@@ -1725,6 +1730,7 @@ local function iopark(): reactor.Completion
     return park(
         function(waiter: any): nil
             box.waiter = waiter
+            parked()
         end,
         false
     )
@@ -1783,7 +1789,9 @@ local function holdWhileDraining(): nil
     while operations.draining() and sectionHere() == nil do
         park(
             function(waiter: any): nil
+                operations.change()
                 held[#held + 1] = waiter
+                operations.changed()
             end,
             false,
             "a capture's drain"
@@ -1792,16 +1800,6 @@ local function holdWhileDraining(): nil
 end
 
 operations.install(holdWhileDraining)
-
-local function closeSection(section: any): nil
-    section.open = false
-    for index = 1, #sections do
-        if sections[index] == section then
-            table.remove(sections, index)
-            break
-        end
-    end
-end
 
 --- Runs `body` as one section no capture falls inside, and answers what it
 --- returned. Inside another, it is part of that one.
@@ -1812,22 +1810,24 @@ export function atomic(body: any): ...any
     holdWhileDraining()
     local record = current()
     local section = {open = true, where = operations.origin()}
-    local before: any = nil
+    local before = rootSection
+    operations.change()
     if record ~= nil then
         before = record.section
         record.section = section
     else
-        before = rootSection
         rootSection = section
     end
     sections[#sections + 1] = section
+    operations.changed()
     local results: any = packed(pcall(body))
     if record ~= nil then
         record.section = before
     else
         rootSection = before
     end
-    closeSection(section)
+    section.open = false
+    operations.remove(sections, section)
     if not results[1] then
         error(results[2], 0)
     end
@@ -1866,11 +1866,16 @@ end
 --- interrupts and the tasks the drain holds. Nil when there is neither.
 export function captureDrained(): any
     local blocked = readiness.blocked()
-    if #suspended == 0 and #blocked == 0 and #held == 0 then
+    -- A restored game captured before its next step still has waits to fail.
+    local parked: {any} = {table.unpack(interrupted or {})}
+    for _, entry in ipairs(suspended) do
+        parked[#parked + 1] = entry
+    end
+    if #parked == 0 and #blocked == 0 and #held == 0 then
         return nil
     end
 
-    return {parked = {table.unpack(suspended)}, blocked = blocked, held = {table.unpack(held)}}
+    return {parked = parked, blocked = blocked, held = {table.unpack(held)}}
 end
 
 --- Takes in what `captureDrained` answered: the restored game's next step fails
@@ -1915,10 +1920,13 @@ export function snapshotTables(): {[any]: string}
     return {[taskqueue.timers] = "scheduler timers"}
 end
 
---- Why a capture cannot stop here, or nil: inside an `atomic` section, or in a
---- wait that something outside ends, unless the capture interrupts those.
+--- Why a capture cannot stop here, or nil: inside an `atomic` section or a change to
+--- the waits, or in a wait that something outside ends, unless the capture interrupts
+--- those.
 export function waitProblem(): string?
-    if #sections > 0 then
+    if operations.changing() then
+        return "the scheduler is changing its waits"
+    elseif #sections > 0 then
         return "a nupp.snapshot.atomic section is running"
     elseif not operations.interrupting() and (#suspended > 0 or #readiness.blocked() > 0) then
         return "a task waits on a suspension source"
@@ -1959,7 +1967,9 @@ end
 --- ready queue and the timers. The scheduler must have no ready task or timer
 --- of its own when the game has one.
 export function adopt(scopes: {[thread]: any}, queue: any, pending: any): nil
-    if queue ~= nil and queue.count > 0 and taskqueue.ready() ~= 0 then
+    -- One stopped as its first task joined it counts none yet.
+    local queued = queue ~= nil and (queue.first ~= nil or queue.count > 0)
+    if queued and taskqueue.ready() ~= 0 then
         error("snapshot: a game with ready tasks needs a scheduler with none ready", 0)
     end
     if pending ~= nil then
@@ -1968,7 +1978,7 @@ export function adopt(scopes: {[thread]: any}, queue: any, pending: any): nil
     for thread, opened in pairs(scopes) do
         coroutinescopes[thread] = opened
     end
-    if queue ~= nil and queue.count > 0 then
+    if queued then
         taskqueue.adoptQueue(queue)
     end
 end

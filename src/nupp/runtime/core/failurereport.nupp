@@ -18,6 +18,7 @@ const values = require("nupp.runtime.vm.values")
 const hashes = require("nupp.runtime.vm.objecttable")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
+const guesterrors = require("nupp.runtime.core.guesterrors")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const guestscope = require("nupp.runtime.core.guestscope")
 const strings = require("nupp.runtime.core.corestrings")
@@ -104,13 +105,21 @@ const HIDDEN: uint64 = 1ULL
 const FRAMED: uint64 = 2ULL
 
 -- How a resumer takes what a thread raises (`threads`' MODE_ words).
+const MODE_PACK: uint64 = 1ULL
 const MODE_CALL: uint64 = 2ULL
 const MODE_DRIVE: uint64 = 5ULL
 const MODE_STEP: uint64 = 6ULL
 
--- "__name" as a little-endian byte word.
-const NAME_WORD: uint64 = 0x656d616e5f5fULL
-const NAME_BYTES: uint64 = 6ULL
+-- Keys as little-endian byte words: "__name", what a metatable calls its values, and
+-- "__nuppdecl", a record type's declaration, whose "name" is the type's in its source
+-- (nupp.runtime.provider.corereflection).
+const NAME_KEY: uint64 = 0x656d616e5f5fULL
+const NAME_KEY_BYTES: uint64 = 6ULL
+const DECLARATION_KEY: uint64 = 0x65647070756e5f5fULL
+const DECLARATION_KEY_REST: uint64 = 0x6c63ULL
+const DECLARATION_KEY_BYTES: uint64 = 10ULL
+const TYPE_KEY: uint64 = 0x656d616eULL
+const TYPE_KEY_BYTES: uint64 = 4ULL
 -- EINVAL, negated: what `start` answers for anything but two strings.
 const INVALID: uint64 = 0xffffffffffffffeaULL
 const FNV_OFFSET: uint64 = 0xcbf29ce484222325ULL
@@ -146,6 +155,8 @@ local struct Writer
     data: uint64
     frame: uint64
     ordinal: uint64
+    -- The function every function of `coroutine.wrap` runs, plus one, or 0.
+    wrapping: uint64
 end
 
 local function load(at: uint64): uint64
@@ -602,18 +613,10 @@ local function putElement(w: Writer*, kind: uint64, base: uint64, index: uint64)
     end
 end
 
--- The class name in a table's metatable, read raw: its `__name`'s string address, or
--- 0. Found by its bytes, since making the key would allocate.
-local function className(w: Writer*, address: uint64): uint64
+-- What the table at `owner` has, read raw, for the key of `count` bytes that `first`
+-- and `rest` hold, or 0. Found by its bytes, since making the key would allocate.
+local function fieldOf(owner: uint64, first: uint64, rest: uint64, count: uint64): uint64
     @unsafe do
-        local meta = tables.meta(address)
-        if meta & values.TAG_MASK ~= values.TAG_OBJ or not live(w, meta) then
-            return 0ULL
-        end
-        local owner = meta & values.PAYLOAD
-        if kindOf(owner) ~= heap.KIND_TABLE then
-            return 0ULL
-        end
         local t = native.pointer(
             owner + heap.HEADER_BYTES + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
         ) as heap.ValueTable*
@@ -624,20 +627,53 @@ local function className(w: Writer*, address: uint64): uint64
         while position ~= NO_ENTRY do
             local entry = t.ptr + hashes.tableOwnedEntryBucket(t, position) * 16ULL
             local key = strings.header(load(entry))
-            if key ~= 0ULL and strings.length(key) == NAME_BYTES then
+            if key ~= 0ULL and strings.length(key) == count then
                 local bytes = strings.bytes(key)
                 local index: uint64 = 0ULL
-                while index < NAME_BYTES and byteAt(bytes + index) == (NAME_WORD >> index * 8ULL) & 255ULL do
+                while index < count
+                    and byteAt(bytes + index) == native.chooseWord(index < 8ULL, first, rest) >> (index & 7ULL) * 8ULL
+                    & 255ULL do
                     index = index + 1ULL
                 end
-                if index == NAME_BYTES then
-                    return strings.header(load(entry + 8ULL))
+                if index == count then
+                    return load(entry + 8ULL)
                 end
             end
             position = hashes.tableOwnedNextPosition(t, position + 1ULL)
         end
         return 0ULL
     end
+end
+
+-- The table `value` names, or 0.
+local function tableOf(w: Writer*, value: uint64): uint64
+    if value & values.TAG_MASK ~= values.TAG_OBJ or not live(w, value) then
+        return 0ULL
+    end
+    if kindOf(value & values.PAYLOAD) ~= heap.KIND_TABLE then
+        return 0ULL
+    end
+
+    return value & values.PAYLOAD
+end
+
+-- What a table's metatable calls it: the string address of its `__name`, or of the name
+-- its record type is declared by, or 0.
+local function className(w: Writer*, address: uint64): uint64
+    local meta = tableOf(w, tables.meta(address))
+    if meta == 0ULL then
+        return 0ULL
+    end
+    local name = strings.header(fieldOf(meta, NAME_KEY, 0ULL, NAME_KEY_BYTES))
+    if name ~= 0ULL then
+        return name
+    end
+    local declaration = tableOf(w, fieldOf(meta, DECLARATION_KEY, DECLARATION_KEY_REST, DECLARATION_KEY_BYTES))
+    if declaration == 0ULL then
+        return 0ULL
+    end
+
+    return strings.header(fieldOf(declaration, TYPE_KEY, 0ULL, TYPE_KEY_BYTES))
 end
 
 -- A table: its class's name, how many elements and other entries it has, then how
@@ -828,8 +864,91 @@ local function threadBody(thread: uint64): uint64
     return (thread & values.PAYLOAD) + heap.HEADER_BYTES
 end
 
--- Moves the walk to the frame beneath, through the call of a wrapped function; false
--- where the error would stop.
+-- `frame`, or one of the `within` frames beneath it, that runs a function of
+-- `coroutine.wrap` (nupp.runtime.coroutineconstructors), or 0.
+local function wrapper(w: Writer*, frame: uint64, within: uint64): uint64
+    @unsafe do
+        local at = frame
+        local left = within
+        while at ~= 0ULL and w.wrapping ~= 0ULL do
+            if word(at, native.fieldOffset<frames.Frame>("functionId")) + 1ULL == w.wrapping then
+                return at
+            end
+            if left == 0ULL or frames.isprotected(native.pointer(at)) then
+                return 0ULL
+            end
+            at = word(at, native.fieldOffset<frames.Frame>("previous"))
+            left = left - 1ULL
+        end
+        return 0ULL
+    end
+end
+
+-- Whether `value` is `ended`, or its text with a position before it.
+local function follows(value: uint64, ended: uint64): boolean
+    if value == ended then
+        return true
+    end
+    local text, original = strings.header(value), strings.header(ended)
+    if text == 0ULL or original == 0ULL then
+        return false
+    end
+    local count, longer = strings.length(original), strings.length(text)
+    if count > longer then
+        return false
+    end
+    local bytes, from = strings.bytes(original), strings.bytes(text) + longer - count
+    local index: uint64 = 0ULL
+    while index < count and byteAt(bytes + index) == byteAt(from + index) do
+        index = index + 1ULL
+    end
+
+    return index == count
+end
+
+-- Whether a function of `coroutine.wrap` raises `value` again for its caller, with the
+-- walk at its first frame: the error that ended its coroutine, which was reported where
+-- it was raised, or was one the program takes. A coroutine that could not start raised
+-- none.
+local function rethrown(w: Writer*, value: uint64): boolean
+    @unsafe do
+        -- Beneath the raising call and the function that makes it.
+        local frame = wrapper(w, w.frame, 2ULL)
+        if frame == 0ULL then
+            return false
+        end
+        local closure = word(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+        if closure & values.TAG_MASK ~= values.TAG_OBJ or not live(w, closure) then
+            return false
+        end
+        local header = closure & values.PAYLOAD
+        local count = word(header, native.fieldOffset<heap.Header>("auxLen"))
+        local captured = word(header, native.fieldOffset<heap.Header>("auxPtr"))
+        local index: uint64 = 0ULL
+        while index < count do
+            local held = load(captured + index * 8ULL)
+            if held & values.TAG_MASK == values.TAG_OBJ
+                and live(w, held)
+                and kindOf(held & values.PAYLOAD) == heap.KIND_CELL
+            then
+                held = cellValue(held & values.PAYLOAD)
+            end
+            if held & values.TAG_MASK == values.TAG_OBJ
+                and live(w, held)
+                and kindOf(held & values.PAYLOAD) == heap.KIND_THREAD
+            then
+                local body = threadBody(held)
+                return word(body, native.fieldOffset<heap.ThreadBody>("resumerstate")) ~= 0ULL
+                    and follows(value, word(body, native.fieldOffset<heap.ThreadBody>("transfer")))
+            end
+            index = index + 1ULL
+        end
+        return false
+    end
+end
+
+-- Moves the walk to the frame beneath, through the call of a wrapped function, which
+-- raises again what its coroutine did; false where the error would stop.
 local function beneath(w: Writer*): boolean
     @unsafe do
         if frames.isprotected(native.pointer(w.frame)) then
@@ -845,7 +964,13 @@ local function beneath(w: Writer*): boolean
         end
         local body = threadBody(w.thread)
         local waiting = word(body, native.fieldOffset<heap.ThreadBody>("resumerframe"))
-        if word(body, native.fieldOffset<heap.ThreadBody>("mode")) ~= MODE_CALL or waiting == 0ULL then
+        local mode = word(body, native.fieldOffset<heap.ThreadBody>("mode"))
+        if waiting == 0ULL then
+            return false
+        end
+        -- The frame waiting is the wrapped function's, or its call of
+        -- `coroutine.resume`.
+        if mode ~= MODE_CALL and (mode ~= MODE_PACK or wrapper(w, waiting, 1ULL) == 0ULL) then
             return false
         end
         w.thread = word(body, native.fieldOffset<heap.ThreadBody>("resumer"))
@@ -1081,6 +1206,35 @@ local function putVariable(w: Writer*, block: uint64, owner: uint64, index: uint
     end
 end
 
+-- What the walk's frame was called by, for a library function, which has no name of its
+-- own: the string the call that made it is recorded with, or 0 where there is none.
+local function calledAs(w: Writer*, id: uint64): uint64
+    @unsafe do
+        local frame = native.pointer(w.frame)
+        local own = native.load64(functionOf(w, id), native.fieldOffset<catalog.Function>("lines"))
+        local parent = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+        if own ~= 0ULL or parent == 0ULL or frames.isprotected(frame) or frames.ishandler(frame) then
+            return 0ULL
+        end
+        local caller = word(parent, native.fieldOffset<frames.Frame>("functionId"))
+        if caller >= functions(w)
+            or native.load64(functionOf(w, caller), native.fieldOffset<catalog.Function>("lines")) == 0ULL
+        then
+            return 0ULL
+        end
+        local row = guesterrors.waitingrow(native.pointer(w.catalog), parent)
+        if row == 0ULL then
+            return 0ULL
+        end
+        local name = word(row, native.fieldOffset<catalog.CallDiagnostic>("name"))
+        if name == 0ULL then
+            return 0ULL
+        end
+
+        return native.load64(native.pointer(w.catalog), native.fieldOffset<catalog.Catalog>("data")) + name
+    end
+end
+
 -- The walk's frame and its variables. `instruction` is where it is when `placed`.
 local function putFrame(w: Writer*, instruction: uint64, placed: boolean): nil
     @unsafe do
@@ -1120,7 +1274,16 @@ local function putFrame(w: Writer*, instruction: uint64, placed: boolean): nil
             end
         end
         put(w, at)
-        putFunction(w, id)
+        local called: uint64 = 0ULL
+        if block == 0ULL then
+            called = calledAs(w, id)
+        end
+        if called ~= 0ULL then
+            putName(w, called)
+            putName(w, 0ULL)
+        else
+            putFunction(w, id)
+        end
         close(w, start)
         if block == 0ULL or not placed then
             return
@@ -1257,6 +1420,7 @@ local function take(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, loca
         0ULL,
         0ULL,
         0ULL,
+        0ULL,
         0ULL
     )
     @unsafe do
@@ -1266,7 +1430,11 @@ local function take(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, loca
         if hostreports.marksize() >= 24ULL then
             w.marks = hostreports.marks()
         end
-        if not restart(w, ctx) then
+        w.wrapping = native.load64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("wrapping")
+        )
+        if not restart(w, ctx) or rethrown(w, value) then
             return
         end
         local total: uint64 = 1ULL

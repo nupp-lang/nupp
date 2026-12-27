@@ -151,13 +151,13 @@ end
 ---
 --- The identity of the core compiler running, or nil when it cannot say.
 ---
---- The core carries no debug library, so the compiler cannot name its own
---- bundle the way a module tree names its files. What can is the directory
---- scripts/core-cli, scripts/toolchain and a packaged compiler
---- (`nupp.tools.build.package`) keep it in: a generation or a seed directory is
---- named by the digest of what it holds and never changes, and the launcher names
---- the bundle it runs in NUPP_CORE_COMPILER. A bundle kept anywhere else is
---- unidentified, which costs every store and no answer.
+--- A chunk of the core is named for the source it was built from, so the compiler
+--- cannot name its own bundle the way a module tree names its files. What can is the
+--- directory scripts/core-cli, scripts/toolchain and a packaged compiler
+--- (`nupp.tools.build.package`) keep it in: a generation or a seed directory is named
+--- by the digest of what it holds and never changes, and the launcher names the bundle
+--- it runs in NUPP_CORE_COMPILER. A bundle kept anywhere else is unidentified, which
+--- costs every store and no answer.
 local function coreBundleIdentity(): string?
     local bundle = os.getenv("NUPP_CORE_COMPILER") or ""
     local kept = bundle:match("/%.nupp/core%-cli/(%x+)/compiler%.bundle$")
@@ -187,6 +187,19 @@ local function runtimeParts(root: string, files: {string}, digest: function(stri
     return parts
 end
 
+--- The stamp of a compiler that is one file and that nothing else names, from
+--- `source`, its chunk name.
+---
+--- Only a file that was loaded says what is running. On the core a chunk is named for
+--- the module source it was built from: that file is a checkout's, or nowhere, and
+--- the same for every compiler, so an answer one of them kept passed for another's.
+export function bundleStamp(source: string?, digest: function(string): string): string
+    local file = source and source:match("^@(.*)$") or nil
+    local loaded = file ~= nil and not file:match("%.nupp$") and hashFile(file, digest) or nil
+
+    return digest(loaded ~= nil and "nupp-bundle\0" .. loaded or unidentified())
+end
+
 export function toolFingerprint(contentDigest: (function(string): string)?): string
     if toolFingerprintMemo then
         return toolFingerprintMemo
@@ -198,25 +211,20 @@ export function toolFingerprint(contentDigest: (function(string): string)?): str
 
         return toolFingerprintMemo
     end
+    if bundled() then
+        toolFingerprintMemo = bundleStamp(chunkSource(), digest)
+
+        return toolFingerprintMemo
+    end
     -- The toolchain is two trees, the compiler and the tools built on it, and both
     -- decide what a build writes: `nupp.tools.build` is where an artifact is put
     -- together. Named from the directory holding both.
     local dir = dirname(compilerDir())
     local files: {string} = {}
-    if bundled() then
-        local source = chunkSource()
-        if source == nil then
-            toolFingerprintMemo = digest(unidentified())
-
-            return toolFingerprintMemo
-        end
-        files = {(source:gsub("^@", ""))}
-    else
-        for _, path in ipairs(treeFiles(dir)) do
-            local relative = relativeTo(dir, path)
-            if relative:match("^compiler/") or relative:match("^tools/") then
-                files[#files + 1] = path
-            end
+    for _, path in ipairs(treeFiles(dir)) do
+        local relative = relativeTo(dir, path)
+        if relative:match("^compiler/") or relative:match("^tools/") then
+            files[#files + 1] = path
         end
     end
     -- Named relative to that directory, so the answer describes the compiler rather
@@ -1000,5 +1008,12 @@ end
 --- The identity of the core compiler running, or nil off the core or when its
 --- bundle is kept where nothing names it.
 export const coreCompilerIdentity = coreBundleIdentity
+
+--- Names the compiler running, for a process to compare with one it started: two
+--- that run the same bundle answer the same, and one started without its launcher
+--- answers unlike any the launcher starts.
+export function runningCompiler(): string
+    return coreBundleIdentity() or os.getenv("NUPP_CORE_COMPILER") or ""
+end
 
 export const contentDigest = selectDigest

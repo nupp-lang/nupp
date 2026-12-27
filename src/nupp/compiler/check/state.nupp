@@ -231,6 +231,10 @@ export record Binding
     --- The fields a consuming function was audited for discharging, and whether it was.
     auditedFields: any
 
+    --- The optional owned fields an exclusive parameter lends, which its body may take
+    --- and refill: the parameter's name, the fields, and the owner a move names.
+    lentFields: any
+
     auditedConsumer: boolean?
 
     --- Flow capability facts, for the binding as a whole and per result.
@@ -514,6 +518,9 @@ export record Checker
     --- inference settles.
     nogc: any
 
+    --- The values that live in a region, and where a program puts them.
+    regions: any
+
     falseDefault: any
     inlining: any
 
@@ -632,6 +639,14 @@ export record Checker
     --- signatures, and anything wrong with them is reported when the declaration itself
     --- is checked, so saying it twice helps nobody.
     hoisting: boolean
+
+    --- Set while `unreported` reads. What such a reading refuses is not remembered as
+    --- reported, since a later reading has to report it.
+    readingAhead: boolean
+
+    --- What `read` answers, without what it reports: a later reading of the same nodes
+    --- reports it.
+    unreported: function(read: function(): any): any
 
     --- Set while hoisting reads the ownership an `is` list claims. Resolution then
     --- leaves alone what it would have to settle early: a pending alias, and an
@@ -821,11 +836,20 @@ export record Checker
 
     checkFuncbody: function(body: any, selfType: Type?): Type
 
+    --- Keeps and restores the checks of single functions, in a run that records them
+    --- (nupp.compiler.check.bodies).
+    bodies: any
+
     --- The `ffi.C` namespace as the program has declared it.
     cNamespaceType: function(): Type
 
     recordCDeclarations: function({[string]: any}?)
     cDeclared: {[string]: boolean}
+
+    --- How many times the walk declared to the C namespace or read it. One function's
+    --- declarations are another's `ffi.C`, so neither's check stands by itself.
+    cNamespaceUses: integer
+
     cDefinedFunctions: {[string]: Type}
 
     --- What a condition proves, on each side of it.
@@ -856,6 +880,10 @@ export record Checker
     --- `local M = {}` and filled in one statement at a time, so what it exports is what
     --- was added to it rather than what the constructor said.
     moduleFields: {[string]: Type}
+
+    --- How many assignments have been folded into `moduleFields`. A function whose body
+    --- makes one says something of the module that its signature does not.
+    moduleWrites: integer
 
     --- Where each `moduleFields` entry was written. A field's export diagnostic points
     --- here rather than at the module's `return`, which is often lines away from the

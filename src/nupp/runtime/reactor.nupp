@@ -32,6 +32,7 @@ on a thread it cannot park, `await` drives the reactor where it stands until
 its operation completes.
 ]]
 
+const operations = require("nupp.runtime.operations")
 const pollcalls = require("nupp.runtime.pollcalls")
 const poolcalls = require("nupp.runtime.poolcalls")
 const filecalls = require("nupp.runtime.filecalls")
@@ -106,8 +107,9 @@ export record Parker
 
     --- Parks the current task until its waker is called, answering the
     --- completion it was given. A task cancelled while parked raises here,
-    --- and the reactor cancels its operation.
-    park: function(): Completion
+    --- and the reactor cancels its operation. It calls `parked` once waking the
+    --- waker would reach the task, and may leave that to the reactor.
+    park: function(parked: function(): nil): Completion
 end
 
 -- Interest and readiness, as `pollcalls` encodes them.
@@ -730,6 +732,15 @@ local function waitNanos(deadline: number?): integer
     return 0
 end
 
+-- Raises what a wait on `descriptor` answered. A checkpoint can stop a game between
+-- reading the poller and waiting on it: the restored game then waits on the poller of
+-- the instance it was saved in, which this one refuses, and only has to look again.
+local function failed(descriptor: integer, event: integer): nil
+    if descriptor == poller then
+        error("reactor: the poller failed: " .. filecalls.reason(-event), 0)
+    end
+end
+
 export type OwnerWait = function(integer, integer): integer
 
 -- The scheduler gets one owner turn, including when no legacy event is ready.
@@ -743,7 +754,7 @@ export function waitOwner(poll: OwnerWait, deadline: number?): nil
     end
     local event = poll(descriptor, nanos)
     if event < 0 then
-        error("reactor: the poller failed: " .. filecalls.reason(-event), 0)
+        failed(descriptor, event)
     elseif event > 0 then
         dispatch(event)
     end
@@ -756,7 +767,6 @@ end
 --- has passed makes this one turn that does not wait.
 export function wait(deadline: number?): integer
     local before = delivered
-    local descriptor = openpoller()
     if #early > 0 then
         deliverEarly()
         return delivered - before
@@ -765,10 +775,11 @@ export function wait(deadline: number?): integer
         if deadline == nil and count == 0 then
             return 0
         end
+        local descriptor = openpoller()
         local nanos = waitNanos(deadline)
         local event = pollcalls.wait(descriptor, nanos)
         if event < 0 then
-            error("reactor: the poller failed: " .. filecalls.reason(-event), 0)
+            failed(descriptor, event)
         end
         local taken = 0
         while event > 0 and taken < BATCH do
@@ -798,6 +809,18 @@ end
 --- drives the reactor until then. A task cancelled while it waits withdraws
 --- and raises what its park raised.
 export function suspend(start: function(Waker): function(): nil): Completion
+    -- One change until the task is parked: a capture before then would lose what
+    -- `start` put in the runtime's lists.
+    local starting = true
+
+    local function started(): nil
+        if starting then
+            starting = false
+            operations.changed()
+        end
+    end
+
+    operations.change()
     local scheduler = parker
     local waker: Waker? = nil
     if scheduler ~= nil then
@@ -805,11 +828,15 @@ export function suspend(start: function(Waker): function(): nil): Completion
     end
     local result: Completion? = nil
     if scheduler == nil or waker == nil then
-        start(function(completion: Completion): nil
+        local ok, problem = pcall(start, function(completion: Completion): nil
             if result == nil then
                 result = completion
             end
         end)
+        started()
+        if not ok then
+            error(problem, 0)
+        end
         while result == nil do
             if count == 0 then
                 error("reactor: a wait that nothing pending can end", 2)
@@ -819,13 +846,18 @@ export function suspend(start: function(Waker): function(): nil): Completion
         return result as Completion
     end
     local ended = false
-    local withdraw = start(function(completion: Completion): nil
+    local begun, withdraw = pcall(start, function(completion: Completion): nil
         if not ended then
             ended = true
             (waker as Waker)(completion)
         end
     end)
-    local ok, got = pcall(scheduler.park)
+    if not begun then
+        started()
+        error(withdraw, 0)
+    end
+    local ok, got = pcall(scheduler.park, started)
+    started()
     if not ok then
         ended = true
         withdraw()

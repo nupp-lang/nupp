@@ -812,6 +812,82 @@ function M.decodesApplicationsThroughGenerics(): nil
     assert(recursive, "recursive application")
 end
 
+-- A result that keeps an argument in one of its fields says which. The fields of an
+-- applied generic are filled in after the function is, so the image says it.
+function M.aFunctionKeepsTheFieldItsResultPreservesAnArgumentIn(): nil
+    local element = T.typevar("Element", "preserve:box")
+    local box = indexed("PreservedBox", "/project/sample.nupp")
+    box.typeParams = {element}
+    box.byname = {held = element}
+    box.writeByname = {held = element}
+    box.fieldOrder = {"held"}
+    box.fieldDefs = {held = {name = "held"}}
+    box.typeBounds = {}
+    box.writeFieldDefs = box.fieldDefs
+    local value = T.typevar("Value", "preserve:make")
+    local made = generics.instantiate(box, {[element] = value})
+    local make = T.funcWith(T.func({value}, {made}, false, nil, nil, {value}), {preservesResults = {1}})
+    testAssert.eq(stable(make.preservesPaths), stable({{"held"}}), "the function made here")
+    local loaded, image = roundTrip(make)
+    testAssert.eq(stable(loaded.preservesPaths), stable({{"held"}}), "the function read back")
+    local _, again = roundTrip(loaded)
+    testAssert.eq(stable(again.descriptor), stable(image.descriptor), "the image written from it")
+end
+
+-- Another session builds the same packs in another order, and has to write the same
+-- interface for a function that returns one or the other.
+function M.alternativeResultsAreOrderedByWhatTheyAre(): nil
+    local function alternatives(first: string, second: string): string
+        local made: {any} = {}
+        for index, name in ipairs({first, second}) do
+            made[index] = T.pack({T.nominal(name, "record", "/project/sample.nupp\0" .. name)})
+        end
+        local names: {string} = {}
+        for index, pack in ipairs(T.packUnion(made).alternatives) do
+            names[index] = pack.head[1].name
+        end
+
+        return table.concat(names, " ")
+    end
+
+    testAssert.eq(alternatives("ResultA", "ResultB"), "ResultA ResultB", "built in order")
+    testAssert.eq(alternatives("ResultD", "ResultC"), "ResultC ResultD", "built the other way round")
+end
+
+-- Alternatives alike but for one detail are ordered by that detail, however they were
+-- built. `make` answers one of two such types for the name it is given.
+function M.alternativesAlikeButForADetailAreOrderedByIt(): nil
+    local function held(kind: string, make: function(string, boolean): any): nil
+        local function order(name: string, first: boolean): string
+            local made: {[string]: any} = {}
+            for _, on in ipairs({first, not first}) do
+                made[tostring(on)] = T.pack({make(name, on)})
+            end
+            local union = T.packUnion({made["true"], made["false"]})
+            testAssert.eq(#union.alternatives, 2, kind .. " are two types")
+
+            return tostring(union.alternatives[1] == made["true"])
+        end
+
+        testAssert.eq(order("Later", false), order("Early", true), kind .. " built in either order")
+    end
+
+    held("functions that may and may not collect", function(name: string, on: boolean): any
+        local result = T.nominal(name .. "NoGc", "record", "/project/sample.nupp\0" .. name .. "NoGc")
+        local pack = T.pack({result})
+
+        local arguments: {any} = {[1] = {}, [2] = {result}, [15] = pack, [32] = on or nil}
+        local func: any = T.func
+
+        return func(table.unpack(arguments, 1, 32))
+    end)
+    held("owners with different cleanups", function(name: string, on: boolean): any
+        local inner = T.nominal(name .. "Owned", "record", "/project/sample.nupp\0" .. name .. "Owned")
+
+        return T.affine(inner, {T.methodCleanup(on and "close" or "release")})
+    end)
+end
+
 function M.completesSharedRecursiveApplicationsInOneDecodeWalk(): nil
     local count = 16
     local parameter = T.typevar("Element", "interface-image:refresh-batch")

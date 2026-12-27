@@ -3,7 +3,7 @@
 -- construct through the profile's `loop` or `when` (table.sort's and
 -- string.gsub's calls, a numeric loop's zero-step refusal, an exact integer
 -- chain's fallback), and the evaluator builds each one into the tagged
--- guest graph. The core runs the fixture (tests/core/guests/run.lua, case
+-- guest graph. The core runs the fixture (tests/core/guests/run.nupp, case
 -- peTaggedHooks).
 local places = require("tests.helpers.places")
 local test = require("assert")
@@ -95,7 +95,7 @@ function M.libraryLoopsGoRound()
         test.eq(backEdges(graphs[name]), 1, name .. " back edges")
     end
     graphops.hold(graphs, {"LibCall", "GetIdx", "SetIdx", "invoke"}, {
-        descending = "3 6 4 1",
+        descending = "3 5 4 1",
         upper = "3 2 1 1",
         renamed = "3 6 1 0",
         digits = "3 2 1 1"

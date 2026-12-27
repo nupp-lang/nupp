@@ -60,8 +60,10 @@ export record Window is contracts.MutableWindow
         end)
     end
 
-    function frames(borrows self): types.FrameSource
-        return || -> self:nextFrame()
+    function frames(borrows self): types.FrameSource borrows (self)
+        return function(): number?
+            return self:nextFrame()
+        end
     end
 
     function shutdown(borrows self): nil

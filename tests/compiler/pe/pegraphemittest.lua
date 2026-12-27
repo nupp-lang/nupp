@@ -259,7 +259,7 @@ function M.anX64AllocationKeepsValuesLiveThroughNestedLoops()
     local checker = require("nupp.compiler.backend.allocationcheck")
     local selector = require("nupp.compiler.backend.x64.select")
     local target = require("nupp.compiler.backend.x64.target")
-    local cases = dofile(paths.tests .. "/core/s0/cases.lua")({arm = arm})
+    local cases = dofile(paths.tests .. "/core/s0/cases.nupp")({arm = arm})
     local source
     for _, case in ipairs(cases) do
         if case.name == "ssum" then
@@ -341,7 +341,7 @@ function M.allocationKeepsValuesLiveThroughNestedLoopsWhileSpilling()
     local reader = require("nupp.compiler.backend.reader")
     local allocate = require("nupp.compiler.backend.allocate")
     local checker = require("nupp.compiler.backend.allocationcheck")
-    local cases = dofile(paths.tests .. "/core/s0/cases.lua")({arm = arm})
+    local cases = dofile(paths.tests .. "/core/s0/cases.nupp")({arm = arm})
     local source
     for _, case in ipairs(cases) do
         if case.name == "ssum" then

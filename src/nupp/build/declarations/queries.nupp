@@ -1,0 +1,438 @@
+--[[
+The generator of the query engine's closed tables (specs/todo/compiler/
+incremental-core.md, "Query kinds"). It reads the kind files under
+`src/nupp/compiler/queries/kinds/` and `kinds.list` beside them, and writes
+
+- `src/nupp/compiler/queries/kindnumbers.nupp`, each kind's number as a constant,
+  which a kind names to read another;
+- `src/nupp/compiler/queries/dispatch.nupp`, the calls the engine makes into a
+  kind and its record codec, each one a branch on the kind's number.
+
+Both are checked in, so the pinned seed builds the compiler from its sources
+alone, and tests/nupp/compiler/queries/querykindstest.nupp holds them to this
+generator. `nupp run src/nupp/build/declarations/main.nupp` writes them.
+
+A kind file declares, at the start of a line:
+
+- `export function contentKey(...): string`, the key of a query from what names
+  it, spelled by content;
+- `export function compute(e: Engine, key: string): any`, or
+  `export const INPUT: boolean = true` for a kind set from outside;
+- `export function encode(value: any): string` and
+  `export function decode(text: string): any`, its record codec, or
+  `export const UNWRITTEN: string = "why"` for a kind that has none;
+- optionally `export function equal(a: any, b: any): boolean`, which decides the
+  cutoff in place of plain equality, and `export function initial(key: string):
+  any`, where a recursive group starts it.
+]]
+
+local fs = require("nupp.compiler.fs")
+
+--- Where the kind files are, from the repository root.
+export const DIRECTORY = "src/nupp/compiler/queries/kinds"
+
+--- The list that numbers them.
+const LIST_PATH = "src/nupp/compiler/queries/kinds.list"
+
+--- The generated numbers.
+export const NUMBERS_PATH = "src/nupp/compiler/queries/kindnumbers.nupp"
+
+--- The generated dispatch.
+export const DISPATCH_PATH = "src/nupp/compiler/queries/dispatch.nupp"
+
+--- What the generator reads: the list's text, each kind file's text by kind
+--- name, and the numbers it wrote last, if any.
+export type Sources = {
+    list: string,
+    kinds: {[string]: string},
+    numbers: string?
+}
+
+--- One kind, as the list and its file give it.
+export type Kind = {
+    name: string,
+    number: integer,
+    input: boolean,
+    written: boolean,
+    equal: boolean,
+    initial: boolean
+}
+
+--- The kinds in number order, and the format version their numbers belong to.
+export type Kinds = {
+    format: integer,
+    kinds: {Kind}
+}
+
+local function fail(message: string): never
+    error(message, 0)
+end
+
+local function constantOf(name: string): string
+    return name:upper()
+end
+
+-- The names the list numbers, in order, and its format version.
+local function readList(text: string): (integer, {string})
+    local version: integer? = nil
+    local names: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        local content = line:gsub("#.*$", ""):match("^%s*(.-)%s*$") or ""
+        if content == "" then
+            continue
+        end
+        if version == nil then
+            version = math.tointeger(tonumber(content:match("^format (%d+)$")))
+            if version == nil then
+                fail(LIST_PATH .. ": the first line is `format VERSION`")
+            end
+            continue
+        end
+        if not content:match("^%l[%l%d]*$") then
+            fail(LIST_PATH .. ": a kind's name is lower case letters and digits: " .. content)
+        end
+        if seen[content] then
+            fail(LIST_PATH .. ": " .. content .. " is numbered twice")
+        end
+        seen[content] = true
+        names[#names + 1] = content
+    end
+    if version == nil then
+        fail(LIST_PATH .. ": the list has no `format VERSION` line")
+    end
+
+    return version as integer, names
+end
+
+local function declares(text: string, what: string): boolean
+    return ("\n" .. text):find("\nexport " .. what .. "%f[^%w_]") ~= nil
+end
+
+-- What `name`'s file declares, or a refusal that says what it lacks.
+local function readKind(name: string, number: integer, text: string): Kind
+    local path = DIRECTORY .. "/" .. name .. ".nupp"
+
+    local function has(functionName: string): boolean
+        return declares(text, "function " .. functionName)
+    end
+
+    local input = declares(text, "const INPUT")
+    local unwritten = declares(text, "const UNWRITTEN")
+    if not has("contentKey") then
+        fail(path .. ": the kind has no `contentKey`")
+    end
+    if input == has("compute") then
+        fail(path .. ": a kind has either `compute` or `INPUT`")
+    end
+    if has("encode") ~= has("decode") or has("encode") == unwritten then
+        fail(path .. ": a kind has either `encode` and `decode` or `UNWRITTEN`")
+    end
+
+    return {
+        name = name,
+        number = number,
+        input = input,
+        written = not unwritten,
+        equal = has("equal"),
+        initial = has("initial")
+    }
+end
+
+-- Refuses a list that moves a kind the last generation numbered, unless the
+-- list has a new format version.
+local function checkNumbers(previous: string, version: integer, kinds: {Kind})
+    local before = math.tointeger(tonumber(previous:match("\nexport const FORMAT: integer = (%d+)\n")))
+    if before == nil or before ~= version then
+        return
+    end
+    local now: {[string]: integer} = {}
+    for _, kind in ipairs(kinds) do
+        now[constantOf(kind.name)] = kind.number
+    end
+    for constant, digits in previous:gmatch("\nexport const ([%u%d]+): integer = (%d+)") do
+        local number = math.tointeger(tonumber(digits))
+        if constant ~= "FORMAT" and constant ~= "COUNT" and now[constant] ~= number then
+            fail(
+                (
+                    "%s: %s was number %s in format %d; a list that renumbers a kind takes a new format version"
+                ):format(LIST_PATH, constant:lower(), digits, version)
+            )
+        end
+    end
+end
+
+--- Reads and checks every kind.
+---
+--- @raises string when the list and the files disagree, a file lacks a part, or a
+---     kind was renumbered within a format version
+export function read(sources: Sources): Kinds
+    local version, names = readList(sources.list)
+    local kinds: {Kind} = {}
+    local listed: {[string]: boolean} = {}
+    for number, name in ipairs(names) do
+        local text = sources.kinds[name]
+        if text == nil then
+            fail(LIST_PATH .. ": " .. name .. " has no file in " .. DIRECTORY)
+        end
+        listed[name] = true
+        kinds[number] = readKind(name, number as integer, text as string)
+    end
+    local unlisted: {string} = {}
+    for name in pairs(sources.kinds) do
+        if not listed[name] then
+            unlisted[#unlisted + 1] = name
+        end
+    end
+    table.sort(unlisted)
+    if #unlisted > 0 then
+        fail(LIST_PATH .. ": no line for " .. table.concat(unlisted, ", "))
+    end
+    local previous = sources.numbers
+    if previous ~= nil then
+        checkNumbers(previous as string, version, kinds)
+    end
+
+    return {format = version, kinds = kinds}
+end
+
+local GENERATED = [[
+
+Generated by `nupp.build.declarations.queries` from `kinds.list` and the kind
+files in `src/nupp/compiler/queries/kinds/`. Edit those and run
+`nupp run src/nupp/build/declarations/main.nupp` rather than editing this file.
+]]
+
+local function numbersText(all: Kinds): string
+    local lines: {
+        string
+    } = {
+        "--[[",
+        "The number of every query kind.",
+        GENERATED .. "]]",
+        "",
+        "--- The version of the numbering, which records on disk carry.",
+        "export const FORMAT: integer = " .. all.format,
+        "",
+        "--- How many kinds there are.",
+        "export const COUNT: integer = " .. #all.kinds
+    }
+    for _, kind in ipairs(all.kinds) do
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = ("--- `kinds/%s.nupp`."):format(kind.name)
+        lines[#lines + 1] = ("export const %s: integer = %d"):format(constantOf(kind.name), kind.number)
+    end
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+-- One dispatching function: a branch for each kind `applies` to, then `last`.
+local function branches(
+    lines: {string},
+    kinds: {Kind},
+    applies: function(kind: Kind): boolean,
+    call: string,
+    last: string
+)
+    local word = "if"
+    for _, kind in ipairs(kinds) do
+        if applies(kind) then
+            lines[#lines + 1] = ("    %s number == %d then"):format(word, kind.number)
+            lines[#lines + 1] = "        return " .. call:format(kind.name .. "Kind")
+            word = "elseif"
+        end
+    end
+    if word ~= "if" then
+        lines[#lines + 1] = "    end"
+        lines[#lines + 1] = ""
+    end
+    lines[#lines + 1] = "    " .. last
+    lines[#lines + 1] = "end"
+end
+
+local function dispatchText(all: Kinds): string
+    local lines: {
+        string
+    } = {
+        "--[[",
+        "What the query engine calls in each kind, by the kind's number.",
+        GENERATED .. "]]",
+        "",
+        "const engine = require(\"nupp.compiler.queries.engine\")",
+        "const {type Dispatch, type Engine} = require(\"nupp.compiler.queries.engine\")"
+    }
+    for _, kind in ipairs(all.kinds) do
+        local used = not kind.input or kind.written or kind.equal or kind.initial
+        if used then
+            lines[
+                #lines + 1
+            ] = ("const %sKind = require(\"nupp.compiler.queries.kinds.%s\")"):format(kind.name, kind.name)
+        end
+    end
+
+    local function flags(name: string, value: function(kind: Kind): string, element: string)
+        local parts: {string} = {}
+        for index, kind in ipairs(all.kinds) do
+            parts[index] = value(kind)
+        end
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = ("const %s: {%s} = {%s}"):format(name, element, table.concat(parts, ", "))
+    end
+
+    flags(
+        "NAMES",
+        function(kind: Kind): string
+            return ("%q"):format(kind.name)
+        end,
+        "string"
+    )
+    flags(
+        "DERIVED",
+        function(kind: Kind): string
+            return tostring(not kind.input)
+        end,
+        "boolean"
+    )
+    flags(
+        "RECURSIVE",
+        function(kind: Kind): string
+            return tostring(kind.initial)
+        end,
+        "boolean"
+    )
+    flags(
+        "WRITTEN",
+        function(kind: Kind): string
+            return tostring(kind.written)
+        end,
+        "boolean"
+    )
+
+    local function define(signature: string, applies: function(kind: Kind): boolean, call: string, last: string)
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "local function " .. signature
+        branches(lines, all.kinds, applies, call, last)
+    end
+
+    define(
+        "compute(number: integer, e: Engine, key: string): any",
+        function(kind: Kind): boolean
+            return not kind.input
+        end,
+        "%s.compute(e, key)",
+        "error(\"query kind \" .. number .. \" is an input\", 0)"
+    )
+    define(
+        "equal(number: integer, a: any, b: any): boolean",
+        function(kind: Kind): boolean
+            return kind.equal
+        end,
+        "%s.equal(a, b)",
+        "return a == b"
+    )
+    define(
+        "initial(number: integer, key: string): any",
+        function(kind: Kind): boolean
+            return kind.initial
+        end,
+        "%s.initial(key)",
+        "error(\"query kind \" .. number .. \" has no initial value\", 0)"
+    )
+    define(
+        "encode(number: integer, value: any): string",
+        function(kind: Kind): boolean
+            return kind.written
+        end,
+        "%s.encode(value)",
+        "error(\"query kind \" .. number .. \" is not written\", 0)"
+    )
+    define(
+        "decode(number: integer, text: string): any",
+        function(kind: Kind): boolean
+            return kind.written
+        end,
+        "%s.decode(text)",
+        "error(\"query kind \" .. number .. \" is not written\", 0)"
+    )
+
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "--- Every kind of query the compiler has."
+    lines[#lines + 1] = "export const KINDS: Dispatch = engine.Dispatch("
+    for _, name in ipairs({"names", "derived", "recursive", "written"}) do
+        lines[#lines + 1] = ("    %s = %s,"):format(name, name:upper())
+    end
+    lines[#lines + 1] = "    compute = compute,"
+    lines[#lines + 1] = "    equal = equal,"
+    lines[#lines + 1] = "    initial = initial,"
+    lines[#lines + 1] = "    encode = encode,"
+    lines[#lines + 1] = "    decode = decode"
+    lines[#lines + 1] = ")"
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+--- Generates both modules from `sources`, formatted: each one's path from the
+--- repository root, and its text.
+---
+--- @raises string when `read` refuses the sources
+export function generate(sources: Sources): {[string]: string}
+    local all = read(sources)
+    local outputs: {[string]: string} = {[NUMBERS_PATH] = numbersText(all), [DISPATCH_PATH] = dispatchText(all)}
+    local formatter: any = require("nupp.tools.fmt")
+    for path, text in pairs(outputs) do
+        local formatted, problems = formatter.format(text, path)
+        if #problems > 0 then
+            fail(("%s does not format: %s"):format(path, tostring(problems[1].message or problems[1])))
+        end
+        outputs[path] = formatted
+    end
+
+    return outputs
+end
+
+--- The sources under repository root `root`.
+---
+--- @raises string when a file cannot be read
+export function sourcesAt(root: string): Sources
+    local function textAt(path: string): string
+        local text, problem = fs.readFile(path)
+        if text == nil then
+            fail("queries: cannot read " .. path .. ": " .. tostring(problem))
+        end
+
+        return text as string
+    end
+
+    local sources: Sources = {
+        list = textAt(fs.join(root, LIST_PATH)),
+        kinds = {},
+        numbers = fs.readFile(fs.join(root, NUMBERS_PATH))
+    }
+    for _, path in ipairs(fs.listFiles(fs.join(root, DIRECTORY))) do
+        local name = fs.basename(path):match("^(.*)%.nupp$")
+        if name ~= nil then
+            sources.kinds[name as string] = textAt(path)
+        end
+    end
+
+    return sources
+end
+
+--- Writes both modules under `root`, unless they already hold what the generator
+--- gives, and answers their full paths.
+---
+--- @raises string when the sources are refused or a file cannot be written
+export function write(root: string): {string}
+    local outputs = generate(sourcesAt(root))
+    local targets: {string} = {}
+    for index, path in ipairs({NUMBERS_PATH, DISPATCH_PATH}) do
+        local target = fs.join(root, path)
+        local wrote, problem = fs.writeFileIfChanged(target, assert(outputs[path]))
+        if not wrote then
+            fail("queries: cannot write " .. target .. ": " .. tostring(problem))
+        end
+        targets[index] = target
+    end
+
+    return targets
+end

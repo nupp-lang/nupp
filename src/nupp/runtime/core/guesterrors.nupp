@@ -346,9 +346,13 @@ local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint
             | strings.appendWord(h, b, 0x726f6d656d206867ULL, 8ULL)
             | strings.appendWord(h, b, 0x79ULL, 1ULL)
     elseif id == PHRASE_OVERFLOW then
-        -- "integer overflow"
+        -- "integer overflow (uint64 arithmetic wraps)"
         return strings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
             | strings.appendWord(h, b, 0x776f6c667265766fULL, 8ULL)
+            | strings.appendWord(h, b, 0x3436746e69752820ULL, 8ULL)
+            | strings.appendWord(h, b, 0x656d687469726120ULL, 8ULL)
+            | strings.appendWord(h, b, 0x7061727720636974ULL, 8ULL)
+            | strings.appendWord(h, b, 0x2973ULL, 2ULL)
     elseif id == PHRASE_NOINT then
         -- "number has no integer representation"
         return strings.appendWord(h, b, 0x68207265626d756eULL, 8ULL)

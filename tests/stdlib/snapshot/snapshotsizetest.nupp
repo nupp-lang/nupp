@@ -1,5 +1,6 @@
 -- Where a save's bytes go (`nupp.snapshot.sizes`).
 local snapshot = require("nupp.snapshot")
+local channelpolicy = require("tests.stdlib.snapshot.channelpolicy")
 local test = require("assert")
 
 local M = {}
@@ -9,6 +10,11 @@ local record Actor
     x: number
     health: integer
     tags: {string}
+end
+
+-- channelpolicy declares another.
+local record Marker
+    label: string
 end
 
 local function world(count: integer): any
@@ -48,6 +54,27 @@ function M.sizesCoverRootsTypesAndPaths(): nil
         assert(index == 1 or sizes.types[index - 1].bytes >= size.bytes, "the most bytes come first")
     end
     assert(total <= sizes.encoded and total * 100 > sizes.encoded * 95, "the types account for the save")
+end
+
+-- What else the process has loaded changes neither name.
+function M.typesAreNamedAsTheProgramNamesThem(): nil
+    local own, other = Marker(label = "verse"), channelpolicy.Marker(beat = 4)
+    local alone = snapshot.sizes(snapshot.save({own, own, Marker(label = "bridge")}))
+    test.eq(row(alone.types, "Marker").count, 2)
+
+    local both = snapshot.sizes(snapshot.save({own, other}))
+    local markers: integer = 0
+    local imported: integer = 0
+    for _, size in ipairs(both.types) do
+        assert(size.name:find("%z") == nil, "a name is text")
+        if size.name:find("^Marker %(") ~= nil then
+            markers += size.count
+        end
+        if size.name:find("channelpolicy)", 1, true) ~= nil then
+            imported += size.count
+        end
+    end
+    assert(markers == 2 and imported == 1, "each is named with its module")
 end
 
 function M.aPathOfAnyLengthIsARow(): nil

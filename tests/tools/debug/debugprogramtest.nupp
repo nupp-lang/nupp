@@ -7,7 +7,9 @@ local fs: any = loader("nupp.compiler.fs")
 local launch: any = loader("nupp.tools.debug.launch")
 local nupp: any = loader("tests.helpers.nuppcommand")
 local operations: any = loader("nupp.tools.debug.operations")
+local process: any = loader("nupp.compiler.process")
 local processcalls: any = loader("nupp.runtime.processcalls")
+local reporting: any = loader("nupp.tools.debug.reporting")
 local runs: any = loader("nupp.tools.debug.runs")
 local scratch: any = loader("tests.helpers.scratchdir")
 
@@ -111,13 +113,138 @@ function M.aFailureIsReadAsItWasRaised(): nil
         test.eq(value("state.password").missing, "withheld")
         test.eq(value("held.name").text, "first", "no cleanup had run")
         local stack = operations.state(host, {at = at})
+        test.contains(reply.failures[1].position, "main.nupp:")
         local names: {string} = {}
         for index, frame in ipairs(stack.frames) do
             names[index] = frame["function"]
+            test(not (names[index]:find("^<function>") ~= nil and frame.at == nil), "a built-in has a name")
         end
-        test.contains(table.concat(names, " "), "check")
+        test.eq(names[1], "check", "the `error` that raised it is not among the frames")
         test.contains(table.concat(names, " "), "play")
     end)
+end
+
+-- A built-in function's frame is named as its caller names it, and has no place. A
+-- direct call of `table.sort` has none, since its loop is compiled into the caller.
+function M.aBuiltInFrameHasTheNameItWasCalledBy(): nil
+    run(
+        [==[
+local function order(
+    values: {integer},
+    sort: function(list: {integer}, before: function(a: integer, b: integer): boolean): nil
+): nil
+    sort(values, function(a: integer, b: integer): boolean
+        error("no order")
+    end)
+    print(#values)
+end
+order({3, 1, 2}, table.sort)
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.failures[1].position, "main.nupp:6")
+            local found = false
+            for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
+                if frame["function"] == "sort" then
+                    found = true
+                    test.eq(frame.at, nil)
+                end
+            end
+            test(found, "table.sort is among the frames")
+        end
+    )
+end
+
+-- Fails in its generic at integers when it is given an argument, and at floats without.
+const GENERIC = [==[
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for step = 1, times do
+        reached = reached + by
+        if step == 3 then
+            error("reached " .. tostring(reached))
+        end
+    end
+    print(value, by)
+
+    return reached
+end
+
+local whole = ...
+if whole ~= nil then
+    print(climb(1, 5, 4))
+end
+print(climb(1.5, 0.25, 4))
+]==]
+
+-- Typed code runs a body of its own for each, whose numbers are in registers
+-- (`genericversionstest` checks that), and ordinary code one body for both.
+function M.aFailureInAGenericIsOfTheInstanceThatFailed(): nil
+    local cases = {
+        {args = {"whole"}, type = "integer", value = "1", by = "5", reached = "16"},
+        {args = {}, type = "number", value = "1.5", by = "0.25", reached = "2.25"}
+    }
+    local folder = scratch.make()
+    local ok, problem = pcall(function(): nil
+        fs.writeFile(fs.join(folder, "main.nupp"), GENERIC)
+        local store = runs.open(folder, fs.join(folder, "state"))
+        local host = {store = store, policy = {}}
+        for _, options in ipairs({{}, {"--core", "typed"}} as {{string}}) do
+            for _, case in ipairs(cases) do
+                -- As `launch.start` does, which has no way to ask for typed code.
+                local made = store:create({
+                    version = 1,
+                    name = "",
+                    program = "main.nupp",
+                    args = case.args,
+                    startedBy = "agent",
+                    startedAt = 0.0,
+                    root = store.root
+                })
+                local command: {string} = {nupp.path, "run", "--debug"}
+                for _, list in ipairs({options, {"--", "main.nupp"}, case.args} as {{string}}) do
+                    for _, argument in ipairs(list) do
+                        command[#command + 1] = argument
+                    end
+                end
+                local code, output = process.captureIsolated(command, {
+                    cwd = folder,
+                    env = {[reporting.RUN_VARIABLE] = store:folderOf(made.name)},
+                    timeoutMs = TIMEOUT
+                })
+                made.exitCode = code
+                launch.conclude(store, made)
+                local reply = operations.overview(host, made.name)
+                test.eq(reply.status, "failed", output)
+                test.eq(#reply.failures, 1)
+                test.contains(reply.failures[1].error.text, "reached " .. case.reached)
+                test.eq(reply.failures[1].position, "main.nupp:6")
+                local found: any = nil
+                for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
+                    if frame["function"] == "climb" then
+                        test.eq(found, nil, "one frame runs it")
+                        found = frame
+                    end
+                end
+                test(found ~= nil, "the generic's frame is named as the source names it")
+                test.eq(found.at, "main.nupp:6")
+                local held: {[string]: any} = {}
+                for _, variable in ipairs(found.variables) do
+                    held[variable.name] = variable.value
+                end
+                for _, name in ipairs({"value", "by", "reached"}) do
+                    test.eq(held[name].value, (case as any)[name], name)
+                    test.eq(held[name].type, case.type, name)
+                end
+                test.eq(held.step.value, "3")
+                test.eq(held.times.value, "4")
+            end
+        end
+    end)
+    scratch.remove(folder)
+    if not ok then
+        error(problem, 0)
+    end
 end
 
 function M.noSecretIsSaved(): nil
@@ -196,10 +323,67 @@ step()
         function(host: any, reply: any): nil
             test.eq(reply.status, "failed", reply.output)
             test.eq(#reply.failures, 1)
-            test.contains(reply.failures[1].error.text, "deep")
+            test.contains(reply.failures[1].error.text, "main.nupp:3: deep")
+            test.eq(reply.failures[1].position, "main.nupp:3", "where it was raised, not where it was raised again")
             local stack = operations.state(host, {at = reply.failures[1].at})
             test.eq(stack.frames[1].variables[1].value.value, "0")
             test(stack.framesTotal >= 5, "the frames that resumed it are there")
+        end
+    )
+end
+
+-- Only what the coroutine itself raised is reported there: what the program takes at
+-- the call, and what the call raises by itself, are as they are for any function.
+function M.aWrappedCallThatIsTakenOrRefused(): nil
+    run(
+        [==[
+local first = coroutine.wrap(function(): nil
+    error("taken")
+end)
+assert(not pcall(first))
+local outer = coroutine.wrap(function(): nil
+    local inner = coroutine.wrap(function(): nil
+        error("nested")
+    end)
+    inner()
+end)
+assert(not pcall(outer))
+first()
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1)
+            test.contains(reply.failures[1].error.text, "dead coroutine")
+        end
+    )
+    run(
+        [==[
+local outer = coroutine.wrap(function(): nil
+    local inner = coroutine.wrap(function(): nil
+        error("nested")
+    end)
+    inner()
+end)
+outer()
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1, "raised three times, and one failure")
+            test.eq(reply.failures[1].position, "main.nupp:3")
+        end
+    )
+    run(
+        [==[
+local function untyped(value: any): any
+    return value
+end
+untyped(coroutine.wrap(function(count: integer): nil
+    print(count)
+end))("none")
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1, "a coroutine that never ran raised nothing itself")
         end
     )
 end
@@ -223,6 +407,7 @@ local function totals(count: integer): integer
         if index == 3 and coroutine.isyieldable() then
             error("three " .. tostring(pair[2]))
         end
+        sum = sum + pair[2]
     end
     local step = coroutine.wrap(function(): nil
         totals(5)

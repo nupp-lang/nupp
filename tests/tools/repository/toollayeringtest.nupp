@@ -208,4 +208,51 @@ function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
     assert(count("-- require(\"nupp.compiler.vm.legacylower\")") == 0, "comments are not imports")
 end
 
+-- The modules `text` names in a literal require.
+local function required(text: any, path: any): {string}
+    local found: {string} = {}
+    local tokens = lexer.lex(text, path)
+    for index, token in ipairs(tokens) do
+        local following = tokens[index + 1]
+        if token.kind == "name" and token.text == "require" and following and following.text == "(" then
+            local value = literal(tokens[index + 2])
+            if value then
+                found[#found + 1] = value
+            end
+        end
+    end
+
+    return found
+end
+
+-- Every checker module reaches `nupp.compiler.diagnostic`. If that reaches the
+-- terminal styles, a change to an exported type there rechecks the whole checker:
+-- 349 modules in a self-build, where 76 need it.
+function M.aDiagnosticDoesNotReachTheTerminal(): nil
+    local from: {[string]: string} = {["nupp.compiler.diagnostic"] = ""}
+    local pending: {string} = {"nupp.compiler.diagnostic"}
+    local read = 0
+    while #pending > 0 do
+        local name = table.remove(pending) as string
+        local base = ROOT .. "/src/" .. name:gsub("%.", "/")
+        local text = fs.readFile(base .. ".nupp") or fs.readFile(base .. "/init.nupp")
+        if text ~= nil then
+            read = read + 1
+            for _, value in ipairs(required(text, name)) do
+                if from[value] == nil then
+                    from[value] = (from[name] or "") .. name .. " > "
+                    pending[#pending + 1] = value
+                end
+            end
+        end
+    end
+    assert(read > 3, "the diagnostic's sources were not found under " .. ROOT)
+    for name, path in pairs(from) do
+        assert(
+            name ~= "io.cli" and name:sub(1, 9) ~= "nupp.cli.",
+            "a diagnostic reaches the terminal: " .. path .. name
+        )
+    end
+end
+
 return M

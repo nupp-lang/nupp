@@ -2,11 +2,10 @@
 -- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes): a case
 -- for each declaration of the control, arithmetic, compare and convert
 -- families (src/nupp/runtime/typed/handlers), each a program the lowering
--- writes that opcode for and the answer it gives. A pending one waits
--- for the lowering to write its opcode (`interp-conformance-run`).
+-- writes that opcode for and the answer it gives. An opcode no
+-- source operation lowers to yet has a case that runs the instruction itself.
+local test = require("assert")
 local conformance = require("tests.helpers.conformance")
-
-local INTERPRETER = {pending = "core-interpreter"}
 
 conformance.case(
     "typed-bytecode#typed-opcodes",
@@ -693,37 +692,60 @@ return words()
     )
 end
 
-conformance.case("typed-bytecode#typed-opcodes", "SADD.I64 is declared beside the trapping and wrapping sums", function(): nil
-    -- No source operation lowers to it until the explicit saturating
-    -- operations of the language core's Arithmetic and conversion
-    -- section have a surface, so the declaration is what the case holds.
-    conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "SADD.I64")
-    conformance.holds("src/nupp/runtime/typed/handlers/arith.nupp", "export function saddI64")
+conformance.case("typed-bytecode#typed-opcodes", "SADD.I64 a sum stops at the integer it passes", function(): nil
+    -- No source operation lowers to it until the explicit saturating operations of
+    -- the language core's Arithmetic and conversion section have a surface, so the
+    -- case holds the instruction itself.
+    local function sum(a: integer, b: integer): any
+        return conformance.runCode({
+            {"ENTER", 3, 0, 0, 0, 0},
+            {"KI64", 0, a},
+            {"KI64", 1, b},
+            {"SADD.I64", 2, 0, 1},
+            {"BOX.I", 1, 2},
+            {"Ret", 1}
+        })
+    end
+
+    test.eq(sum(9223372036854775800, 7), math.maxinteger)
+    test.eq(sum(9223372036854775800, 8), math.maxinteger)
+    test.eq(sum(math.mininteger + 7, -7), math.mininteger)
+    test.eq(sum(math.mininteger + 7, -9), math.mininteger)
+    test.eq(sum(math.mininteger, math.maxinteger), -1)
+    test.eq(sum(9007199254740993, -2), 9007199254740991)
 end)
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "POPCNT.I32 a 32-bit population count counts the bits set",
-    function(): nil
-        conformance.lowersTo(
-            "POPCNT.I32",
-            [[
-local function bits(x: uint32): integer
-    return math.u32.popcount(x)
-end
-return bits(math.u32.wrap(0xF0F0))
-]],
-            8
-        )
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#typed-opcodes", "POPCNT.I32 a 32-bit population count counts the bits set", function(): nil
+    -- Library code makes it for the call `math.u32.popcount` ends in, which no
+    -- program can name, so the case holds the instruction itself. The word's bits
+    -- above the low 32 are not counted.
+    test.eq(
+        conformance.runCode({
+            {"ENTER", 2, 0, 0, 0, 0},
+            {"KI64", 0, 0x70000F0F0},
+            {"POPCNT.I32", 1, 0},
+            {"BOX.I", 1, 1},
+            {"Ret", 1}
+        }),
+        8
+    )
+end)
 
 conformance.case("typed-bytecode#typed-opcodes", "POPCNT.I64 counts all 64 bits beside the 32-bit form", function(): nil
-    -- No source operation counts a 64-bit integer's bits until the language
-    -- core gives one a surface, so the declaration is what the case holds.
-    conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "POPCNT.I64")
-    conformance.holds("src/nupp/runtime/typed/handlers/arith.nupp", "export function popcntI64")
+    -- No source operation counts a 64-bit integer's bits until the language core
+    -- gives one a surface, so the case holds the instruction itself.
+    for word, bits in pairs({[-1] = 64, [0x70000F0F0] = 11, [math.mininteger] = 1, [0] = 0}) do
+        test.eq(
+            conformance.runCode({
+                {"ENTER", 2, 0, 0, 0, 0},
+                {"KI64", 0, word},
+                {"POPCNT.I64", 1, 0},
+                {"BOX.I", 1, 1},
+                {"Ret", 1}
+            }),
+            bits
+        )
+    end
 end)
 
 return conformance.suite()

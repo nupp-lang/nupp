@@ -282,6 +282,8 @@ local INTS, CALL_SP, DEPTH = VARS + 48, VARS + 56, VARS + 64
 -- `isb`, and `mrs` of the virtual counter and its frequency, register zero.
 local ISB, MRS_CNTVCT, MRS_CNTFRQ = 0xd5033fdf, 0xd53be040, 0xd53be000
 local SPILL, SCRATCH = 0x10000, 0x100000
+-- Where the x86-64 image keeps the output's address in its scratch memory.
+local OUTPUT_ADDRESS = VARS + 80
 -- An array a suite's handler may read: DATA_WORDS words, word i holding
 -- (i + 1) * DATA_WORD, so that a sum which kept only half of each shows.
 -- Its address is the context's word at DATA_POINTER, past what the runtime
@@ -673,7 +675,7 @@ local function imageX64(s, entered, instructions, stopOpcode, measure)
         body = BODY,
         spill = SPILL,
         returned = VARS + 72,
-        output = VARS + 80,
+        output = OUTPUT_ADDRESS,
         exit = EXIT,
         charges = CHARGES,
         fails = FAILS,
@@ -1201,6 +1203,7 @@ end
 H.compiled, H.target, H.imageX64 = compiled, target, imageX64
 H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
+H.OUTPUT_ADDRESS = OUTPUT_ADDRESS
 H.DATA_WORDS, H.DATA_WORD, H.DATA_POINTER = DATA_WORDS, DATA_WORD, DATA_POINTER
 
 return H

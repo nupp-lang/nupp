@@ -8,6 +8,7 @@
 #include "../../native/corebridge/main.c" /* NOLINT(bugprone-suspicious-include) */
 #undef wmain
 
+#include "mappingcontract.h"
 #include <assert.h>
 
 /* An entry answering 7 in the host's instructions (only the native machine
@@ -352,6 +353,22 @@ static void compiler_package_environment (void) {
   assert(!_putenv_s(key, ""));
 }
 
+static void file_mapping (void *self) {
+  char *template = _strdup(nupptemporarytemplate());
+  assert(template);
+  int descriptor = nuppwinmkstemp(template);
+  assert(descriptor >= 0 && !_close(descriptor));
+
+  char path[1024], beside[1024];
+  snprintf(path, sizeof(path), "%s.map", template);
+  snprintf(beside, sizeof(beside), "%s.new", template);
+  mappingcontract(path, beside, "C:/Windows");
+  assert(!remove(template));
+  free(template);
+  assert(find_symbol(self, "nupp_core_map_file") ==
+         (void *)(uintptr_t)nuppwinmapfile);
+}
+
 int main (void) {
   /* The host's own instruction set loads, and the other Windows one does
    * not. */
@@ -373,6 +390,7 @@ int main (void) {
   startup_pipes(self);
 #endif
   file_completions(self);
+  file_mapping(self);
   assert(!close_library(kernel));
   assert(!close_library(self));
 

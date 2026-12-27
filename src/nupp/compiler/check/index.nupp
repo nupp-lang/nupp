@@ -1098,6 +1098,9 @@ export function install(c: state.Checker): state.ExprHandlers
         if not writing and aggregateValue(base) then
             out = referenceRead(node, target, out)
         end
+        if not writing then
+            out = c.regions.read(node, target, base, out)
+        end
         node.resolvedType = out
         if kind == "dotIndex" and target.indexedAccess then
             local access = target.indexedAccess
@@ -1216,10 +1219,10 @@ export function install(c: state.Checker): state.ExprHandlers
             repeated.again(c, target, moves)
         end
         if not node.writeContext and rawType(held).tag == "const" then
-            return members.constRead(out)
+            out = members.constRead(out)
         end
 
-        return out
+        return c.regions.read(node, target, held, out)
     end
 
     bracketIndex = function(node: cst.BracketIndex | cst.SafeBracket): Type

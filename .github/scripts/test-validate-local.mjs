@@ -665,7 +665,7 @@ echo selected > .nupp/core-cli/current
 exit "$RESULT"`);
     install('bin/nupp', 'case "$1" in --version|fmt|fixpoint) echo "$1" >> "$CALLS" ;; esac');
     write('tests/tools/packaging/pages-current.test.mjs');
-    write('tests/core/guests/run.lua');
+    write('tests/core/guests/run.nupp');
     install('scripts/core-bridge', ':');
     install('scripts/toolchain', 'echo /corpus');
     install('.github/scripts/run-suite-shard.sh', ':');

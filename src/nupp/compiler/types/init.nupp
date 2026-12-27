@@ -322,6 +322,9 @@ export record CapabilityFacts
     --- before its owner is discharged and must be refused afterward.
     capturedBorrowRoots: boolean?
 
+    --- The `Region<T>` this value lives in, as `nupp.compiler.check.regions` places it.
+    region: any?
+
     exclusive: boolean?
     regionRoot: any
     regionPath: string?
@@ -1252,6 +1255,7 @@ local TEXTS: {
     func = {
         "noreturn",
         "noYield",
+        "noGc",
         "sendable",
         "unsafeCall",
         "comptimeOnly",
@@ -1311,6 +1315,94 @@ local LISTS: {
         "borrowsParams",
     },
 }
+
+-- What else a function says of itself, each a table of texts, numbers, flags and types.
+local DETAILS: {
+    string
+} = {"predicate", "equalities", "preservesResults", "explicitPreserves", "preservesPaths", "partitionResults", "ffiOut"}
+
+local function keysOf(value: any): {any}
+    local keys: {any} = {}
+    for key in pairs(value) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys, function(a: any, b: any): boolean
+        return compareText(a, b) < 0
+    end)
+
+    return keys
+end
+
+-- The first difference between two of a function's details.
+local function compareDetail(a: any, b: any): integer
+    if a == b then
+        return 0
+    elseif type(a) ~= "table" or type(b) ~= "table" then
+        return compareText(type(a) == "table" and "" or a, type(b) == "table" and "" or b)
+    elseif a.tag ~= nil and b.tag ~= nil then
+        return comparePart(a, b)
+    end
+    local left, right = keysOf(a), keysOf(b)
+    if #left ~= #right then
+        return #left < #right and -1 or 1
+    end
+    for j, key in ipairs(left) do
+        local order = compareText(key, right[j])
+        if order == 0 then
+            order = compareDetail(a[key], b[key])
+        end
+        if order ~= 0 then
+            return order
+        end
+    end
+
+    return 0
+end
+
+-- The first difference between two cleanups. One an open const parameter names has the
+-- parameter's id in its own, which says when it was built.
+local function compareCleanup(a: Cleanup?, b: Cleanup?): integer
+    if a == nil or b == nil then
+        return a == b and 0 or a == nil and -1 or 1
+    end
+    local order = compareText(a.kind, b.kind)
+    if order == 0 and a.constTerm ~= nil and b.constTerm ~= nil then
+        return comparePart(a.constTerm, b.constTerm)
+    elseif order == 0 then
+        order = compareText(a.field, b.field)
+    end
+    if order == 0 and (a.cleanup ~= nil or b.cleanup ~= nil) then
+        return compareCleanup(a.cleanup, b.cleanup)
+    end
+
+    return order == 0 and compareText(a.id, b.id) or order
+end
+
+-- The first difference in what the owners of two types owe.
+local function compareObligation(a: Obligation?, b: Obligation?): integer
+    if a == nil or b == nil then
+        return a == b and 0 or a == nil and -1 or 1
+    end
+    local order = compareText(a.kind, b.kind)
+    if order == 0 then
+        order = compareText(a.component, b.component)
+    end
+    if order == 0 then
+        order = compareCleanup(a.cleanup, b.cleanup)
+    end
+    local left, right = a.children or {}, b.children or {}
+    if order == 0 and #left ~= #right then
+        order = #left < #right and -1 or 1
+    end
+    for j = 1, order == 0 and #left or 0 do
+        order = compareObligation(left[j], right[j])
+        if order ~= 0 then
+            break
+        end
+    end
+
+    return order
+end
 
 -- The first difference between two types, packs or const terms, or 0 when they are
 -- alike in everything looked at. Interning makes parts that are the same the same
@@ -1381,6 +1473,28 @@ comparePart = function(a: any, b: any): integer
             return order
         end
     end
+    if a.tag == "func" then
+        for _, name in ipairs(DETAILS) do
+            local order = compareDetail(a[name], b[name])
+            if order ~= 0 then
+                return order
+            end
+        end
+    elseif a.tag == "affine" then
+        local order: integer = #a.cleanups - #b.cleanups
+        for j = 1, order == 0 and #a.cleanups or 0 do
+            order = compareCleanup(a.cleanups[j], b.cleanups[j])
+            if order ~= 0 then
+                break
+            end
+        end
+        if order == 0 then
+            order = compareObligation(a.obligation, b.obligation)
+        end
+        if order ~= 0 then
+            return order
+        end
+    end
     local known: {[string]: boolean} = alike or {}
     alike = known
     known[pair] = true
@@ -1405,6 +1519,18 @@ local function canonicalOrder(a: Type, b: Type): boolean
     if a.tag ~= b.tag then
         return a.tag < b.tag
     end
+    alike = nil
+    local order = comparePart(a, b)
+    if order ~= 0 then
+        return order < 0
+    end
+
+    return a.id < b.id
+end
+
+--- Orders the alternatives of a pack union the same way: by what they are made of. An
+--- id says when a pack was built, so another session would write another interface.
+local function packOrder(a: Pack, b: Pack): boolean
     alike = nil
     local order = comparePart(a, b)
     if order ~= 0 then
@@ -3132,9 +3258,7 @@ export function packUnion(alternatives: {Pack}): Pack
             end
         end
     end
-    table.sort(flat, function(a: Pack, b: Pack): boolean
-        return a.id < b.id
-    end)
+    table.sort(flat, packOrder)
     if #flat == 1 then
         return flat[1]
     end
@@ -3341,7 +3465,8 @@ export function func(
     borrowsResult: integer?,
     equalities: {TypeEquality}?,
     unsafeCall: boolean?,
-    noGc: boolean?
+    noGc: boolean?,
+    knownPaths: {[integer]: {string}}?
 ): Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3468,7 +3593,14 @@ export function func(
             local source = preservesResults[result]
             if source then
                 key = key .. "|preserves" .. tostring(result) .. ":" .. tostring(source)
-                local path = params[source] and preservationPath(rets[result], params[source]) or nil
+                -- An interface read back says its paths: a result that is an applied
+                -- generic has no fields to look through until the whole of it is read.
+                local path: {string}? = nil
+                if knownPaths then
+                    path = knownPaths[result]
+                elseif params[source] then
+                    path = preservationPath(rets[result], params[source])
+                end
                 if path then
                     preservesPaths = preservesPaths or {}
                     preservesPaths[result] = path

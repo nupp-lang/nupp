@@ -1,0 +1,72 @@
+-- Edits function bodies in FILE and compares each check with one that keeps nothing.
+-- `bin/nupp run tests/compiler/checks/bodyedits.nupp FILE` must print `differ 0`.
+local loader: any = require
+
+local function read(at: string): string
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("*a")
+    file:close()
+    return text as string
+end
+
+local args: any = {...}
+local incremental: any = loader("nupp.compiler.project.incremental")
+local stable: any = loader("nupp.compiler.stable")
+local target = args[1] as string
+local config: any = dofile("nupp.lua")
+
+local function session(bodies: any): any
+    return incremental.new(".", {config = config, cache = false, bodies = bodies})
+end
+
+local warm: any, plainly: any = session(true), session(nil)
+local source = read(target)
+
+local function said(result: any): string
+    local lines: {string} = {}
+    for _, d in ipairs(result.diags) do
+        lines[#lines + 1] = stable({d.code, d.message, d.severity, d.span})
+    end
+
+    return table.concat(lines, "\n") .. stable(result.exports and result.exports.callGuarantees or {})
+end
+
+warm.openDocument(target, source)
+plainly.openDocument(target, source)
+warm.checkFile(target)
+plainly.checkFile(target)
+local places: {any} = {}
+local at = 1
+while true do
+    local from, to, name = source:find("\nfunction ([%w_]+[%.:][%w_]+)%([^\n]*%)[^\n]*\n", at)
+    if from == nil then
+        break
+    end
+    places[#places + 1] = {name, to}
+    at = to as integer
+end
+assert(#places > 0, "no function in the file is named as a field or a method")
+local tried, differ, walked, functions = 0, 0, 0, 0
+local step = math.max(1, #places // 6)
+for index = 1, #places, step do
+    local place = places[index]
+    for _, added in ipairs({"    local probe = 1\n", "    local probe = {}\n", "    error('probe')\n"}) do
+        local text = source:sub(1, place[2]) .. added .. source:sub(place[2] + 1)
+        for _, version in ipairs({text, source}) do
+            warm.changeDocument(target, version)
+            plainly.changeDocument(target, version)
+            local a, b = said(warm.checkFile(target)), said(plainly.checkFile(target))
+            tried += 1
+            local counts: any = warm.bodies.counts[target]
+            if version == text and added:find("= 1") then
+                walked += counts.body
+                functions += counts.functions
+            end
+            if a ~= b then
+                differ += 1
+                print("DIFFER", place[1], added)
+            end
+        end
+    end
+end
+print(target, "checks", tried, "differ", differ, "harmless edits walked", walked, "of", functions)

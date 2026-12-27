@@ -86,9 +86,9 @@ local function lands(displacement: uint64, pc: uint64, size: uint64): boolean
     return SIGNED_MASK - displacement <= pc
 end
 
--- A NewClosure at `at` in function `owner`: of a function nested directly
--- in it, its captures inside the window. When `keeps`, keeps in `captures`
--- the fewest any closure of the function gives, plus one.
+-- A NewClosure or NEWCLOSURE.FRAME at `at` in function `owner`: of a function nested
+-- directly in it, its captures inside the window. When `keeps`, keeps in `captures` the
+-- fewest any closure of the function gives, plus one.
 local function closure(d: voidptr, owner: uint64, at: uint64, nv: uint64, captures: voidptr, keeps: boolean): boolean
     local target = native.load64(d, native.index(at + FUNCTION_FIELD))
     if target >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount")) then
@@ -480,7 +480,7 @@ local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts:
     end
     local fn = catalog.functionRecord(d, target)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
-    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
+    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.INITIALIZER
         or byteAt(d, code, 0ULL) ~= opcodes.TYPED_ENTER
         or signedAt(d, code) == 0ULL
     then
@@ -575,7 +575,12 @@ local function scan(
     local nk = native.load64(fn, native.fieldOffset<catalog.Function>("constantCount"))
     local held: uint64 = 0ULL
     if phase == UPVALUES then
-        held = native.load64(captures, native.index(owner * WORD))
+        local made = owner
+        -- A version reads the captures of its generic's closure.
+        if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.VERSION then
+            made = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne")) - 1ULL
+        end
+        held = native.load64(captures, native.index(made * WORD))
     end
     local sites = native.load64(d, native.fieldOffset<catalog.Descriptor>("contracts"))
     local site = native.load64(fn, native.fieldOffset<catalog.Function>("firstCall"))
@@ -597,6 +602,16 @@ local function scan(
         entry = signedAt(d, code)
         signature = native.load64(d, native.index(code + FUNCTION_FIELD))
         if not entered(d, owner, code, size, nv, counts) then
+            return 0ULL
+        end
+        -- A version passes its arguments on to whatever replaced its generic
+        -- (guestops.prepareTyped), which takes no typed object.
+        if objectadmission.objectCount(signature) ~= 0ULL
+            and native.load64(
+                catalog.functionRecord(d, owner),
+                native.fieldOffset<catalog.Function>("kind")
+            ) == catalog.VERSION
+        then
             return 0ULL
         end
     end
@@ -630,7 +645,7 @@ local function scan(
             if relocated then
                 next = next + 1ULL
             end
-            if op == opcodes.NEW_CLOSURE then
+            if op == opcodes.NEW_CLOSURE or op == opcodes.TYPED_NEWCLOSURE_FRAME then
                 if not closure(d, owner, at, nv, captures, relocating) then
                     return 0ULL
                 end
@@ -676,7 +691,7 @@ local function scan(
                 end
             elseif op == opcodes.GET_UPVAL or op == opcodes.TYPED_GETUPVAL_V then
                 -- A module's chunk runs with no closure to read.
-                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) ~= catalog.FUNCTION then
+                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) == catalog.INITIALIZER then
                     return 0ULL
                 end
             end

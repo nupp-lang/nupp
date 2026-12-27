@@ -1,6 +1,7 @@
 @!internal
 
 local suspension = require("nupp.suspension")
+local operations = require("nupp.runtime.operations")
 
 export function create(clock: any): any
     local time = {}
@@ -68,22 +69,18 @@ export function create(clock: any): any
         if #pending >= MAX_PENDING_TIMERS then
             error(("nupp: more than %d timers are pending"):format(MAX_PENDING_TIMERS), 3)
         end
+        operations.change()
         local index = #pending + 1
         while index > 1 and pending[index - 1].deadline < entry.deadline do
             pending[index] = pending[index - 1]
             index = index - 1
         end
         pending[index] = entry
+        operations.changed()
     end
 
     const function remove(entry: any): nil
-        for index = #pending, 1, -1 do
-            if pending[index] == entry then
-                table.remove(pending, index)
-
-                return
-            end
-        end
+        operations.remove(pending, entry)
     end
 
     --- Milliseconds until the soonest deadline, or nil when nothing is pending.

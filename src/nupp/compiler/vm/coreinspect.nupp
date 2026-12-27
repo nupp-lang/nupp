@@ -274,7 +274,10 @@ end
 -- `mapping`.
 local function describeFunction(fn: any, owner: any, module: string, rows: {string}, mapping: {ImageMapping}): Function
     local isChunk = owner.kind == "module"
-    local name = isChunk and module or tostring(owner.name)
+    -- A version of a generic names the kinds it is for
+    -- (nupp.compiler.vm.genericversions).
+    local kinds = fn.version ~= nil and (fn.version as string):match("%[.*%]$") or ""
+    local name = isChunk and module or tostring(owner.name) .. kinds
     local instructions: {Instruction} = {}
     local texts: {string} = {}
     for index, instruction in ipairs(fn.instructions as {any}) do
@@ -440,7 +443,7 @@ export function list(catalog: any, path: string, typed: boolean?): (Listing?, Pr
     local rows: {string} = {}
     local mapping: {ImageMapping} = {}
     for index, fn in ipairs(code.functions as {any}) do
-        local owner = catalog.owners[(fn.owner as integer) + 1]
+        local owner = catalog.owners[(fn.generic or fn.owner as integer) + 1]
         functions[index] = describeFunction(fn, owner, module, rows, mapping)
     end
 

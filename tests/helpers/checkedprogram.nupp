@@ -1,0 +1,57 @@
+local loader: any = require
+local test = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local checker: any = loader("nupp.compiler.check")
+local environment: any = loader("nupp.compiler.project.env")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local recordfactory: any = loader("tests.helpers.recordfactory")
+
+-- A program of `sources` ({name, text}), each checked in one environment that
+-- holds those before it, its last the entry. `order` lists the places of `sources` in
+-- the order the program describes them, and `directory` is where their paths are.
+local function checkedProgram(sources: {any}, order: {integer}?, directory: string?): {[string]: any}
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    local declared = env.ensureProjectIndex(env).declaredModules
+    local modules: {any} = {}
+    for index, source in ipairs(sources) do
+        local file = source.name .. ".nupp"
+        local path = directory ~= nil and directory .. "/" .. file or "=" .. file
+        local parsed = parser.parse(source.text, path)
+        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
+        local diagnostics, moduleType = checker.check(parsed, path, env, {
+            moduleName = source.name,
+            strict = false,
+            lints = {["unused-binding"] = "off"}
+        })
+        for _, diagnostic in ipairs(diagnostics) do
+            assert(diagnostic.severity ~= "error", diagnostic.message)
+        end
+        declared[source.name] = true
+        env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}
+        modules[
+            index
+        ] = {
+            name = source.name,
+            path = path,
+            chunkname = directory ~= nil and "@" .. file or nil,
+            parsed = parsed,
+            diagnostics = diagnostics
+        }
+    end
+
+    local described = modules
+    if order ~= nil then
+        described = {}
+        for index, at in ipairs(order) do
+            described[index] = modules[at]
+        end
+    end
+
+    local entry = sources[#sources].name
+
+    -- Keep dependency indexes stable and the entry initializer last.
+
+    return program.describe(recordfactory.inputs(described, entry), entry) as {[string]: any}
+end
+
+return checkedProgram

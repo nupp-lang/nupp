@@ -78,11 +78,12 @@ export function word(chunk: string, at: integer): integer
 end
 
 --- A chunk's header, whose bytes its artifact follows.
-export const HEADER = 24
+export const HEADER: integer = 24
 
--- The words of an artifact's function record, which name its code, and the word of its
--- descriptor that finds the typed block (guestcatalog).
-const RECORD_WORDS = 15
+--- The words of an artifact's function record, which name its code (guestcatalog).
+export const RECORD_WORDS: integer = 15
+
+-- The word of its descriptor that finds the typed block.
 const TYPED_WORD = 20
 
 --- Each typed function of `chunk`: its record, code, instruction and value counts, and

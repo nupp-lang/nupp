@@ -29,18 +29,26 @@ const TIMER_WAIT = 6
 const DRAIN_SLICE = 8192
 const DRAIN_REST_MS = 1
 
--- How often a capture tries again where the game stopped at a point no checkpoint
--- resumes from, and how many instructions the game runs between two tries.
-const SETTLE_TRIES = 256
+-- How many instructions a capture lets the game run past a point no checkpoint resumes
+-- from, and how many between two tries.
+const SETTLE_LIMIT = 4096
 const SETTLE_SLICE = 16
 
--- What a checkpoint refuses such a point with (`nupp.runtime.core.threads`): inside a
--- call the library makes, which ends as the game goes on.
+-- The end of the refusal of a socket no `io.net` value holds. The library may be about
+-- to put it in one, or have just taken it from one. A try copies the whole game to
+-- learn it, so there are few.
+const OPEN_SOCKETS = " live socket endpoints"
+const SOCKET_SLICE = 256
+
+-- What a checkpoint refuses such a point with (`nupp.runtime.core.threads` and
+-- `scheduler.waitProblem`): inside a call the library makes, which ends as the game
+-- goes on.
 const PASSING = {
     "waits on a call a checkpoint cannot resume",
     "holds object or spill storage",
     "must use coroutine.resume",
-    "must be driven by its scheduler"
+    "must be driven by its scheduler",
+    "the scheduler is changing its waits"
 }
 const MAX_EXACT_TIME = 9007199254740991
 const LIVE_SOCKETS = 37
@@ -49,7 +57,7 @@ const LIVE_SOCKETS = 37
 const CONNECT_WAIT = "nupp.io.net connect"
 
 -- As the module loads, since by the time the program starts a game it may have run
--- anything.
+-- anything. `spawn` answers for what ran before that.
 checkpoints.bindRuntime()
 
 local type Event = {
@@ -198,9 +206,12 @@ local function retire(lane: Lane): string?
     return not ok and tostring(reason) or failure
 end
 
-local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
+-- `again` makes a checkpoint of a game that hasn't started, given what a fresh instance
+-- names of the runtime.
+local function candidate(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): Lane
     local scope: any = {}
     local worker: integer? = nil
+    local names: {string}? = nil
     local ok, result = pcall(function(): Lane
         local sender, inbound = channels.create(scope, 1, CHANNEL_BYTES)
         local outbound, receiver = channels.create(scope, 1, CHANNEL_BYTES)
@@ -220,7 +231,8 @@ local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
             worker = nil
             error(endedWith(lanes.finish(started).failure), 0)
         end
-        assert(ready.ok, ready.value)
+        names = ready.names as {string}?
+        answer(ready)
 
         return Lane(
             channelScope = scope,
@@ -238,6 +250,9 @@ local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
         channels.closeScope(scope)
         if worker ~= nil then
             local _ = lanes.finish(worker)
+        end
+        if names ~= nil and again ~= nil then
+            return candidate(again(names), mode)
         end
         error(result, 0)
     end
@@ -302,11 +317,11 @@ end
 export record Game is own.Closeable, restorepolicies.Drainable
     @private _state: State
 
-    function start(checkpoint: string, mode: restorepolicies.Mode): affine(Game)
+    function start(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): affine(Game)
         local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
         nextGame = nextGame + 1
         local game: affine(Game) = Game(_state = state)
-        state.lane = candidate(checkpoint, mode)
+        state.lane = candidate(checkpoint, mode, again)
 
         return game
     end
@@ -437,7 +452,18 @@ export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine
     end
     local thread = raw.create(body, ...)
 
-    return Game.start(data.saveData({continuation = snapshots.saveThread(thread), now = 0}), "resume")
+    local function checkpoint(): string
+        return data.saveData({continuation = snapshots.saveThread(thread), now = 0})
+    end
+
+    -- A program that ran before it loaded this module may have put functions of its own
+    -- in the runtime's reach. The game's instance then says what it has instead.
+
+    return Game.start(checkpoint(), "resume", function(names: {string}): string
+        checkpoints.nameOnly(names)
+
+        return checkpoint()
+    end)
 end
 
 local function progress(thread: thread, slice: integer): (Event, number?)
@@ -508,19 +534,24 @@ local function image(session: Session, interrupted: {operations.PendingOperation
             sockets -= 1
         end
     end
-    assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. " live socket endpoints")
+    assert(sockets <= 0, "snapshot: cannot capture " .. tostring(sockets) .. OPEN_SOCKETS)
 
     return saved
 end
 
-local function passing(problem: string): boolean
+-- How many instructions may take the game past what `problem` says, or nil when it
+-- won't go away by itself.
+local function passing(problem: string): integer?
+    if problem:find(OPEN_SOCKETS, 1, true) ~= nil then
+        return SOCKET_SLICE
+    end
     for _, refusal in ipairs(PASSING) do
         if problem:find(refusal, 1, true) ~= nil then
-            return true
+            return SETTLE_SLICE
         end
     end
 
-    return false
+    return nil
 end
 
 -- The session's checkpoint, once the game stands where one can resume it: a slice stops
@@ -528,18 +559,21 @@ end
 -- checkpoint leaves out those in flight.
 local function settledImage(session: Session, interrupting: boolean): string
     local problem = ""
-    for _ = 1, SETTLE_TRIES do
+    local left = SETTLE_LIMIT
+    while true do
         local saved, bytes = pcall(image, session, interrupting and scheduler.pendingOperations() or {})
         if saved then
             return bytes as string
         end
         problem = tostring(bytes)
-        if session.terminal ~= nil or session.wakeAt ~= nil or not passing(problem) then
+        local slice = passing(problem)
+        if slice == nil or left <= 0 or session.terminal ~= nil or session.wakeAt ~= nil then
             break
         end
         operations.drain(interrupting)
-        local _ = run(session, SETTLE_SLICE)
+        local _ = run(session, slice)
         operations.drain(false)
+        left -= slice
     end
     error(problem, 0)
 end
@@ -652,7 +686,13 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
 
         return restored, saved.terminal, now, wakeAt
     end)
-    reply(outbound, {ok = opened, value = not opened and tostring(root) or nil, now = initialNow, report = report})
+    reply(outbound, {
+        ok = opened,
+        value = not opened and tostring(root) or nil,
+        names = not opened and checkpoints.namesInstead() or nil,
+        now = initialNow,
+        report = report
+    })
     if not opened then
         return
     end
