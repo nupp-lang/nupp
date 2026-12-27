@@ -705,7 +705,7 @@ function M.aDeclarationsKeySaysWhichModuleMakesIt(): nil
     local reflection: any = loader("nupp.runtime.provider.corereflection")
     local libraries: any = loader("nupp.runtime.libraryvalues")
     assert(reflection.declaringModule("app.world\0runtime\0" .. "2") == "app.world")
-    assert(reflection.declaringModule("nupp.chunk\0runtime\0" .. "2") == nil, "every chunk of load has this name")
+    assert(reflection.declaringModule("nupp.unit:0123\0runtime\0" .. "2") == nil, "a source is no module")
     assert(reflection.declaringModule("src/app/world.nupp\0nested\0" .. "40") == nil)
     assert(libraries.imageModule("nupp.runtime.provider.corereflection") ~= nil)
     -- This project has the file, and the program running the suite doesn't carry it.
