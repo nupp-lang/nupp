@@ -322,6 +322,8 @@ checks that the closure in slot `a` is of function `w` or a reload of it, as
 today's calls check their hint, and a reload refuses a replacement whose
 parameter counts or result word differ, or whose objects do
 (`guestreload.sameConvention`).
+A function declared with `...` has no typed entry, and one with an entry is
+refused: it reads its extra arguments from a table only today's calls make.
 
 **What does not change.** `Frame`, the window order and the resume point stay
 as they are, so the collector, tracebacks, snapshots and suspension walk a
