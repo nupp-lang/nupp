@@ -576,8 +576,11 @@ export function compileChecked(job: CompileJob): Compiled
     -- one is not that file, so its answer is dropped and the one the policy
     -- took from the file as written is reported instead. The lint is not
     -- lost, and it is not answered twice.
+    -- A library source staged for the link is the compiler's, so what it warns of is
+    -- nothing the project can act on. An error still stops the build.
+    local carried = envMod.isRuntimeSourcePath(inc.env, path)
     for _, diag in ipairs(result.diags or {}) do
-        if not (job.rewritten and diag.code == "NUPP2507") then
+        if not (job.rewritten and diag.code == "NUPP2507") and not (carried and not isFatal(diag)) then
             checkedDiags[#checkedDiags + 1] = diag
         end
     end

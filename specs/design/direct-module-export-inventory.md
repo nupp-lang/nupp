@@ -83,8 +83,10 @@ that protects it. Remove the entry when converting the module.
 - `src/nupp/vm/files.nupp` — retained, true alias. The public service and its packaged core provider are one module value. Protected by `bundleddeclstest.vmSourcesAndPackagedProvidersUseTheSameModule`.
 - `src/nupp/vm/http.nupp` — retained, true alias. The public service and its packaged core provider are one module value. Protected by `bundleddeclstest.vmSourcesAndPackagedProvidersUseTheSameModule`.
 - `src/nupp/vm/net.nupp` — retained, true alias. The public service and its packaged core provider are one module value. Protected by `bundleddeclstest.vmSourcesAndPackagedProvidersUseTheSameModule`.
+- `src/nupp/vm/process.nupp` — retained, true alias. The public service and its packaged core provider are one module value. Protected by `bundleddeclstest.vmSourcesAndPackagedProvidersUseTheSameModule`.
 - `src/nupp/vm/storagebinding.nupp` — retained, true alias. The storage facade uses the provider the runtime installed, by identity. Protected by `hostfacadestest.hostAndVmBindingsSelectTheTargetImplementationOnce`.
 - `src/nupp/vm/systembinding.nupp` — retained, true alias. The target bindings compare the selected provider with this table by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
 - `src/nupp/vm/uri.nupp` — retained, true alias. The public service and its packaged core provider are one module value. Protected by `bundleddeclstest.vmSourcesAndPackagedProvidersUseTheSameModule`.
 - `src/nupp/workers/init.nupp` — retained, dynamic registry. Worker scopes and the scheduler use the selected provider through private hooks on the facade. Protected by `hostfacadestest.hostAndVmBindingsSelectTheTargetImplementationOnce`.
+- `src/nupp/workers/native.nupp` — retained, true alias. The worker facade and scheduler share the core provider's module value. Protected by `bundleddeclstest.vmSourcesAndPackagedProvidersUseTheSameModule`.
 - `src/warn.nupp` — retained, true alias. The global and the module are the same debug logger function and share the warning controls. Protected by `warntest.checkedGlobalAndRequireShareOneFunction`.
