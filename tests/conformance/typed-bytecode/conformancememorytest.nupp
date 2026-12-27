@@ -148,6 +148,64 @@ conformance.case("typed-bytecode#typed-opcodes", "LOADF and STOREF.FRAME each wo
     end
 end)
 
+-- One frame holds a string, a list, a closure, a coroutine, a boxed float, a record of
+-- its own that holds a string alone, and a region's table, and collects between each
+-- table's writes and its reads.
+const EVERY_KIND = [[
+local record Tag
+    name: string
+    size: float64
+end
+local function churn(): nil
+    collectgarbage("collect")
+    local filler: {{string}} = {}
+    for i = 1, 200 do
+        filler[i] = {"other" .. tostring(i)}
+    end
+end
+local function hold(n: int64): string
+    local text = "text" .. tostring(n)
+    local list: {string} = {"list" .. tostring(n)}
+    local closed = {"closed" .. tostring(n)}
+    local closure = function(): string
+        return closed[1]
+    end
+    local waiting = coroutine.create(function(first: any): any
+        local kept = {"waited" .. tostring(first)}
+        coroutine.yield(nil)
+        return kept[1]
+    end)
+    coroutine.resume(waiting, n)
+    local boxed: any = (n as float64) + 0.5
+    local tag = Tag(name = "tag" .. tostring(n), size = 1.5)
+    local sum: int64 = 0
+    for i = 1, 3 do
+        local pair: {int64} = {}
+        for j = 1, 2 do
+            pair[j] = i * j
+        end
+        churn()
+        sum = sum + pair[1] + pair[2]
+    end
+    tag.size = tag.size + 1
+    local _, waited = coroutine.resume(waiting)
+    return table.concat({
+        text, list[1], closure(), tostring(waited), tostring(boxed), tag.name, tostring(tag.size), tostring(sum)
+    }, " ")
+end
+return hold(7)
+]]
+
+conformance.case(
+    "placement-and-collector#safepoints",
+    "NEW.FRAME and NEWTABLE.REGION a collection keeps what a frame holds of every kind",
+    function(): nil
+        const HELD = "text7 list7 closed7 waited7 7.5 tag7 2.5 18"
+        conformance.lowersTo("NEW.FRAME", EVERY_KIND, HELD)
+        conformance.lowersTo("NEWTABLE.REGION", EVERY_KIND, HELD)
+    end
+)
+
 conformance.case("placement-and-collector#storage-classes", "NEW.FRAME a borrowed record lives in its frame", function(): nil
     conformance.lowersTo("NEW.FRAME", BORROWED, 2)
 end)
