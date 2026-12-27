@@ -53,7 +53,7 @@ local function refuses(source: string, code: string, text: string): nil
     end
     test.eq(#found, 1, "one error: " .. table.concat(all, "\n"))
     test.eq(found[1].code, code, all[1])
-    test.ok(all[1]:find(text, 1, true), all[1] .. "\nlacks " .. text)
+    test.truthy(all[1]:find(text, 1, true), all[1] .. "\nlacks " .. text)
 end
 
 function M.methodsAndStaticFunctionsRun(): nil
@@ -297,7 +297,7 @@ return tostring(closed) .. Point():show() .. Point(3):show("t") .. Point():show(
 end
 
 function M.constructorIsNoOrdinaryName(): nil
-    test.ok(
+    test.truthy(
         #problems(
             [[
 local record File

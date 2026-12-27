@@ -8,7 +8,7 @@ local M = {}
 
 local function moved(source: string): (string, any)
     local plan: any, why: any = movemethods.plan(source, "test.nupp")
-    test.ok(plan, tostring(why))
+    test.truthy(plan, tostring(why))
     local text: string = (fmt.format(plan.text, "test.nupp"))
     test.eq(#parser.parse(text, "test.nupp").errors, 0, text)
     local again: any = movemethods.plan(text, "test.nupp")
@@ -340,11 +340,11 @@ end
     test.eq(#plan.left, 3)
     test.eq(plan.left[1].name, "File.odd")
     test.eq(plan.left[1].line, 4)
-    test.ok(plan.left[1].reason:find("any", 1, true), plan.left[1].reason)
+    test.truthy(plan.left[1].reason:find("any", 1, true), plan.left[1].reason)
     test.eq(plan.left[2].name, "Reader.read")
-    test.ok(plan.left[2].reason:find("no written type", 1, true), plan.left[2].reason)
+    test.truthy(plan.left[2].reason:find("no written type", 1, true), plan.left[2].reason)
     test.eq(plan.left[3].name, "File.other")
-    test.ok(plan.left[3].reason:find("another scope", 1, true), plan.left[3].reason)
+    test.truthy(plan.left[3].reason:find("another scope", 1, true), plan.left[3].reason)
 end
 
 return M
