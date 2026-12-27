@@ -5,7 +5,6 @@
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
-local INTERPRETER = {pending = "core-interpreter"}
 local COLLECTOR = {pending = "collector-and-barrier"}
 local REGIONS = {pending = "regions"}
 
@@ -206,8 +205,7 @@ end
 return squares[1] == squares[2] and squares[2][9]
 ]]
         test.eq(conformance.run(source), 81)
-    end,
-    INTERPRETER
+    end
 )
 
 conformance.case(

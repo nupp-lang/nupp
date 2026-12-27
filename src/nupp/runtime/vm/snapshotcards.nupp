@@ -27,6 +27,11 @@ export function on(h: heap.Heap*): boolean
     return @unsafe(h.marking as uint64) & heap.MARKING_CARDS ~= 0ULL
 end
 
+--- The address of `h`'s heap.Tracking, once `trackStores` has made one.
+export function tracked(h: heap.Heap*): uint64
+    return @unsafe native.load64(h as voidptr, native.fieldOffset<heap.Heap>("tracking"))
+end
+
 --- Turns snapshot identity on for the heap whose stable identity is `owner`:
 --- every chunk gets its reuse counts and every large object a serial. Off,
 --- the allocator pays nothing for it.
@@ -86,7 +91,7 @@ export function trackStores(h: heap.Heap*, borrows a: arena.Arena*, tracks: bool
             made.limit = 0ULL
             h.tracking = made
         end
-        local tracking = h.tracking as heap.Tracking*
+        local tracking = native.pointer(tracked(h)) as heap.Tracking*
         local i: uint64 = 0
         while i < h.chunks.count do
             heap.mapCards(tracking, native.pointer(heap.wordAt(h.chunks, i)) as heap.ChunkHeader*)
@@ -181,7 +186,7 @@ export function take(h: heap.Heap*, out: heap.Words*): boolean
             end
             i = i + 1ULL
         end
-        local tracking = h.tracking as heap.Tracking*
+        local tracking = native.pointer(tracked(h)) as heap.Tracking*
         local full = tracking.full ~= 0ULL
         tracking.full = 0ULL
 
@@ -206,26 +211,26 @@ export function restore(h: heap.Heap*, base: uint64, count: uint64, full: boolea
             i = i + 2ULL
         end
         if full then
-            (h.tracking as heap.Tracking*).full = 1ULL
+            (native.pointer(tracked(h)) as heap.Tracking*).full = 1ULL
         end
     end
 end
 
 --- The identities of the objects freed since `forgetFreed`, as pairs of words, which
 --- the heap keeps until then: a capture reads them and forgets them once it is
---- accepted.
-export function freed(h: heap.Heap*): heap.Words*
+--- accepted. The answer is the address of their heap.Words.
+export function freed(h: heap.Heap*): uint64
     if not on(h) then
         error("heap: stores mark no snapshot cards")
     end
 
-    return @unsafe(h.tracking as heap.Tracking*).freed
+    return @unsafe native.address((native.pointer(tracked(h)) as heap.Tracking*).freed as voidptr)
 end
 
 --- Drops the first `count` words of the freed identities, those a capture took.
 export function forgetFreed(h: heap.Heap*, count: uint64): nil
     @unsafe do
-        local words = freed(h)
+        local words = native.pointer(freed(h)) as heap.Words*
         if count > words.count then
             error("heap: fewer freed identities than that")
         end
