@@ -452,7 +452,8 @@ local function sourceIdentity(kind: string, source: string): string
 end
 
 -- What checking a chunk's tree as module `name` finds. Its declaration keys name
--- `source` for the module, when that is given.
+-- `source` for the module, when that is given. It is checked by `edition`, or by its
+-- package's.
 local function checked(
     tree: any,
     path: string,
@@ -460,9 +461,11 @@ local function checked(
     moduleInstance: boolean?,
     strict: boolean?,
     closed: boolean?,
-    source: string?
+    source: string?,
+    edition: integer?
 ): {any}
     local options = {
+        edition = edition,
         moduleName = name,
         declarationModule = source,
         strict = strict == true,
@@ -648,7 +651,8 @@ end
 -- environment. `display` names it in errors and `source` is its Lua source,
 -- "@" and `display` without it. A source with no module statement outside a
 -- checkout's src/ is module `named`, where it is given: a program run as one.
--- Without that, it is the module its file is (fileModule).
+-- Without that, it is the module its file is (fileModule). It is checked by
+-- `edition` where that is given, and by its package's otherwise.
 export function describeModule(
     text: string,
     display: string,
@@ -657,7 +661,8 @@ export function describeModule(
     commandLine: boolean?,
     stableCaptures: boolean?,
     pinLibraries: (function(any): nil)?,
-    strict: boolean?
+    strict: boolean?,
+    edition: integer?
 ): (any, string?)
     local path = string.sub(display, -#NUPP_SUFFIX) == NUPP_SUFFIX and display or display .. NUPP_SUFFIX
     -- The environment is declared where the module statement ends, on its
@@ -741,7 +746,7 @@ export function describeModule(
     local factory = factorySource
         and locatedFactory(tree, factoryName as string, factorySource, (openingAt as integer) + openingBytes)
         or nil
-    local diagnostics = checked(tree, path, name as string, true, strict)
+    local diagnostics = checked(tree, path, name as string, true, strict, nil, nil, edition)
     assert(type(deriveruntime.register) == "function", "derive factory implementation missing")
     assert(type(foreignruntime.bind) == "function", "foreign factory implementation missing")
     assert(type(managedruntime.create) == "function", "managed cell factory implementation missing")
@@ -924,7 +929,8 @@ end
 --- Compile the Nupp program `text` as compileModule does, as module `name`
 --- where it declares none: what `nupp run` runs on the core. Answers the
 --- chunk, or nil and a message. Runtime requires of project source set
---- `strict` to enforce the same name and export rules as a project check.
+--- `strict` to enforce the same name and export rules as a project check. `edition`
+--- is as describeModule takes it.
 export function compileProgram(
     text: string,
     display: string,
@@ -932,11 +938,22 @@ export function compileProgram(
     name: string,
     commandLine: boolean?,
     target: coretarget.Snapshot?,
-    strict: boolean?
+    strict: boolean?,
+    edition: integer?
 ): (string?, string?)
     return compiled(
         function(programText: string, programDisplay: string, programSource: string?): (any, string?)
-            return describeModule(programText, programDisplay, programSource, name, commandLine, nil, nil, strict)
+            return describeModule(
+                programText,
+                programDisplay,
+                programSource,
+                name,
+                commandLine,
+                nil,
+                nil,
+                strict,
+                edition
+            )
         end,
         text,
         display,

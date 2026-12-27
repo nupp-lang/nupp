@@ -238,7 +238,7 @@ conformance.case(
             "local record Handle\n    id: i64\n\n    function __gc(self): nil\n    end\nend\nreturn Handle\n"
         )
     end,
-    {pending = "editions-and-migration"}
+    {pending = "editions-and-migration", edition = 2}
 )
 
 conformance.case(

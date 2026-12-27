@@ -4,8 +4,9 @@
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
-local EDITIONS = {pending = "editions-and-migration"}
-local TYPES = {pending = "edition-two-types"}
+local EDITIONS = {pending = "editions-and-migration", edition = 2}
+local TYPES = {pending = "edition-two-types", edition = 2}
+local EDITION_TWO = {edition = 2}
 local COLLECTOR = {pending = "collector-and-barrier"}
 
 -- Runs `body`, statements over `a` and `b`, two `uint64` parameters no fold
@@ -53,7 +54,7 @@ conformance.case(
     function(): nil
         conformance.refuses("local n: i64 = 1\nreturn n\n", "local n: number = 1\nreturn n\n")
     end,
-    EDITIONS
+    EDITION_TWO
 )
 
 conformance.case(
@@ -108,7 +109,7 @@ conformance.case(
     function(): nil
         conformance.traps("local function divide(a: i64, b: i64): i64\n    return a // b\nend\nreturn divide(1, 0)\n")
     end,
-    EDITIONS
+    EDITION_TWO
 )
 
 conformance.case("language-core#arithmetic-and-conversion", "a uint64 counts its set bits", function(): nil
