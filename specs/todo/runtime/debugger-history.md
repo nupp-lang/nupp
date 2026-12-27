@@ -59,6 +59,11 @@ the program's start. After that one is taken at the first event 100 ms of
 running after the last, and not while a C function or a cleanup is on the
 stack.
 
+Some runtimes have no stores that mark: one built without clang, and any
+runtime while it traces allocation sites. `record` is refused there before
+the program starts, with that reason, and the program can still run without
+it.
+
 ### What an outside operation gives
 
 A result isn't all a call leaves behind. For each call to a provider, the
@@ -114,7 +119,14 @@ two snapshots:
    is always taken whole, so an interval in which the function that owns it
    ran is never skipped for it.
 3. Any other interval is replayed once in the interpreter with a watch on the
-   dependencies, and the last store that changed the value is the answer.
+   dependencies, and the last store that changed the value is the answer. With
+   no change, the search goes on with the dependencies at the interval's start.
+   A copy's objects have other addresses, so these are named by the identities
+   the interval's first snapshot saved, which a restore keeps for each object.
+
+A write is a reason to replay, never an answer. A card covers its neighbors,
+and a buffer whose address C has seen counts as written in every interval. An
+interval with no capture at its end, or with a full one, is always replayed.
 
 A store of the value already there isn't a change, but is what `--stores`
 lists. Comparing a snapshot with the next can't skip an interval, because a
