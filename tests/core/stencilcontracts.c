@@ -185,7 +185,7 @@ ABSENT(uint64_t, guestindex_write,
 ABSENT(uint64_t, guestindex_count, (uint64_t subject))
 ABSENT(bool, guestindex_storeWord,
        (void *ctx, uint64_t subject, uint64_t kind, uint64_t index,
-        uint64_t bits, void *scope))
+        uint64_t bits))
 ABSENT(bool, guestindex_storeElement,
        (void *ctx, uint64_t subject, uint64_t index, uint64_t value,
         void *scope))
