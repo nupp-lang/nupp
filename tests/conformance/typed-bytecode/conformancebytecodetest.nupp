@@ -88,30 +88,26 @@ conformance.case("typed-bytecode#frame-layout-table", "each function carries a f
     conformance.present("src/nupp/core/bytecode/layout.nupp")
 end)
 
--- A type parameter bounded by `number` is held unboxed where the body computes with it.
--- A call that runs once takes the ordinary body (nupp.compiler.vm.genericversions), so
--- these are in a loop.
+-- A type parameter bounded by `number` is held unboxed where the body computes with it
+-- (nupp.compiler.vm.genericversions). The chunk and `mixed` return floats of their own.
 conformance.case("typed-bytecode#generic-instantiations", "a generic compiles once per instantiation", function(): nil
     local source = [[
-local function raised<T is number>(raises: boolean, a: T, b: T): T
-    local out = b
-    if raises then
-        out = out + a
+local function raised<T is number>(a: T, b: T): T
+    local out = a
+    for _ = 1, 2 do
+        out = out + b
     end
     return out
 end
 local function mixed(n: int64, x: float64): float64
-    local sum = 0.0
-    for i = 1, 4 do
-        sum = sum + raised(i > 2, n, 2) + raised(i > 3, x, 1.5)
-    end
-    return sum
+    return raised(n, 2) + raised(n, 3) + raised(x, 1.5) + raised(x, 2.5)
 end
 return mixed(5, 0.25)
 ]]
-    test.eq(conformance.run(source, true), 24.25)
+    test.eq(conformance.run(source, true), 28.5)
     local counts = conformance.opcodes(source, true)
-    test(counts["RET.I"] ~= nil and (counts["RET.F"] or 0) > 1, "each instantiation has its own typed body")
+    test.eq(counts["RET.I"], 1, "both integer calls share one body")
+    test.eq(counts["RET.F"], 3, "both float calls share another")
 end)
 
 conformance.case("typed-bytecode#placement-in-the-bytecode", "an allocation opcode names its storage class", function(): nil
