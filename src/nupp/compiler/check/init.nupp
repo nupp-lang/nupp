@@ -3856,7 +3856,7 @@ export function check(
             ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
         end
         c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
-        editions.report(c)
+        editions.report(c, result.root)
         protocolrefusals.report(c)
         result.moduleExports = c.moduleExports
         result.cNamespaceType = c.cNamespaceType()

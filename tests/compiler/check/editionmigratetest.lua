@@ -108,9 +108,9 @@ function M.anExpressionOfAPositionThatMovesIsFlaggedRatherThanShifted()
             "\n"
         )
     )
-    contains(plan.text, "    print(u[i + 1], v)", "an index into another array is left")
+    contains(plan.text, "    print(u[i + 1], v)", "a position keys another array alike")
     contains(plan.text, "return at and s:sub(0, at - 1)", "and so is a reported position's arithmetic")
-    testAssert.eq(rules(plan.flagged), "loop@3 position@4 position@7 position@8", "each is flagged")
+    testAssert.eq(rules(plan.flagged), "position@7 position@8", "the reported one is flagged")
 end
 
 function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
@@ -123,6 +123,31 @@ function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
     contains(plan.text, "t[#t] = \"a\"", "the append")
     testAssert.eq(rules(plan.rewrites), "append@2", "is the append rule")
     testAssert.eq(rules(plan.flagged), "position@4", "a counter the tool cannot follow is flagged")
+end
+
+function M.aTableFilledAtALoopsPositionsIsAList()
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {string} = {\"a\"}",
+                "local out, seen = {}, {}",
+                "for i, v in ipairs(t) do",
+                "    out[i] = v",
+                "end",
+                "for i = 1, #t do",
+                "    seen[i] = out[i]",
+                "end",
+                "return out[1], seen",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "local out: {string}, seen: {any} = {}, {}", "both are lists")
+    contains(plan.text, "    out[i] = v", "the index counts from 0 on both sides")
+    contains(plan.text, "for i = 0, #t - 1 do", "and so does the counter once it moves")
+    contains(plan.text, "return out[0], seen", "a constant position into one moves")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.anEmptyTableAppendedToTakesTheArrayAnnotation()
@@ -175,6 +200,28 @@ function M.thePositionsFindReportsAreFollowedToTheLibraryPositionsTheyFeed()
     )
     contains(plan.text, "    print(s:sub(a, b))", "followed positions are left as they are")
     testAssert.eq(rules(plan.flagged), "position@6", "a reported position used as a number is flagged")
+end
+
+function M.aTableMeasuredByItsOwnLengthIsAList()
+    local plan = planned(
+        table.concat(
+            {
+                "local seen, stack = {}, {}",
+                "for _, name in ipairs({\"a\", \"b\"}) do",
+                "    seen[name], stack[#stack + 1] = true, name",
+                "end",
+                "local top = stack[#stack]",
+                "stack[#stack] = nil",
+                "return seen, top",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "seen: {[string]: boolean}, stack: {string} = {}, {}", "each table by its own use")
+    contains(plan.text, "seen[name], stack[#stack] = true, name", "an append beside another assignment")
+    contains(plan.text, "local top = stack[#stack - 1]\nstack[#stack - 1] = nil", "the last value read and taken away")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.numberAndSizedNamesTakeTheTypesEditionTwoNames()
