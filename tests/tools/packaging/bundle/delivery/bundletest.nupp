@@ -1745,8 +1745,6 @@ export function plan(text: string): (Plan?, string?)
 end
 
 print("ready")
--- A bundled program can't yet end by returning what its entry exports.
-os.exit(0)
 ]],
         [
             "src/app/other.nupp"
@@ -1763,6 +1761,38 @@ end
     local answer = run(dir, EXECUTABLE)
     loader("tests.helpers.scratchdir").remove(dir)
     test.eq(answer, "ready\n")
+end
+
+-- What a program's entry returns is read by nothing, and a table would have to outlive
+-- the heap it is in.
+function M.aProgramEndsWhateverItsEntryReturns(): nil
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {
+   include = {"src"},
+   build = {default = "app", targets = {app = {
+      kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
+   }}},
+}
+]],
+    })
+    for name, source in pairs({
+        exports = "export const result = {1}\nexport function plan(): integer return 1 end\nprint(\"exports\")\n",
+        table = "print(\"table\")\nreturn {}\n",
+        text = "print(\"text\")\nreturn \"kept\"\n",
+        several = "local function pair(): (integer, string) return 1, \"b\" end\nprint(\"several\")\nreturn pair()\n",
+        early = "print(\"early\")\nif #arg == 0 then return {1} end\nprint(\"late\")\n"
+    }) do
+        fs.writeFile(fs.join(dir, "src/main.nupp"), source)
+        local out, ok = run(dir, "'" .. NUPP .. "' build")
+        assert(ok, name .. " builds: " .. out)
+        out, ok = run(dir, EXECUTABLE)
+        assert(ok, name .. " ends well: " .. out)
+        test.eq(out, name .. "\n")
+    end
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aBinaryNamesTheNuppRuntimeAsItsStub(): nil

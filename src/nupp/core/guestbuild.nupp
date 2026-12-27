@@ -2768,6 +2768,7 @@ local function programCatalog(
     catalog.openingRequests = names
     -- A fixture exports `result`, which is what its program answers.
     catalog.entryExport = ENTRY_EXPORT
+    catalog.entryUnread = projectEntry ~= nil
 
     return catalog, nil
 end
