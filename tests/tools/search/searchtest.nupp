@@ -210,24 +210,24 @@ function M.aQualifiedNameFindsItsUsesAndNoOthers(): nil
     local definition = only("foo.gpu.install")
     test.eq(definition.file, "foo/gpu.nupp")
     test.eq(definition.kind, "function")
-    test.eq(definition.range.start.line, 3)
+    test.eq(definition.range.start.line, 2)
     test.eq(definition.range.start.column, 17)
     test.eq(definition.text, "export function install(): nil")
     test.deepeq(listed(definition), {
-        "call foo/gpu.nupp:6 install()",
-        "reference app.nupp:3 local {install as setup} = require(\"foo.gpu\")",
+        "call foo/gpu.nupp:5 install()",
+        "reference app.nupp:2 local {install as setup} = require(\"foo.gpu\")",
+        "call app.nupp:4 gpu.install()",
         "call app.nupp:5 gpu.install()",
-        "call app.nupp:6 gpu.install()",
-        "reference app.nupp:9 const onReady = gpu.install",
-        "local app.nupp:10 onReady() through onReady",
-        "reference app.nupp:11 local again = gpu.install",
-        "local app.nupp:12 again() through again",
-        "local app.nupp:13 setup() through setup",
+        "reference app.nupp:8 const onReady = gpu.install",
+        "local app.nupp:9 onReady() through onReady",
+        "reference app.nupp:10 local again = gpu.install",
+        "local app.nupp:11 again() through again",
+        "local app.nupp:12 setup() through setup",
         -- `changing` is assigned again, so only what it first holds is listed. So is a
         -- function passed on or stored in a table.
-        "reference app.nupp:16 local changing = gpu.install",
-        "reference app.nupp:22 run(gpu.install)",
-        "reference app.nupp:23 local handlers = {ready = gpu.install}",
+        "reference app.nupp:15 local changing = gpu.install",
+        "reference app.nupp:21 run(gpu.install)",
+        "reference app.nupp:22 local handlers = {ready = gpu.install}",
     })
 end
 
@@ -241,14 +241,14 @@ end
 
 function M.typesOfOneMethodNameShareNoUse(): nil
     local file = only("File.close")
-    test.deepeq(listed(file), {"interface pool.nupp:4 item:close()", "call pool.nupp:5 file:close()",})
+    test.deepeq(listed(file), {"interface pool.nupp:3 item:close()", "call pool.nupp:4 file:close()",})
     test.eq(file.uses[1].name, "shapes.Closeable.close")
-    test.deepeq(listed((only("Other.close"))), {"call pool.nupp:6 other:close()"})
+    test.deepeq(listed((only("Other.close"))), {"call pool.nupp:5 other:close()"})
 end
 
 function M.anInterfaceMethodListsWhatImplementsIt(): nil
     local definition = only("Closeable.close")
-    test.deepeq(listed(definition), {"call pool.nupp:4 item:close()"})
+    test.deepeq(listed(definition), {"call pool.nupp:3 item:close()"})
     test.deepeq(namesOf(definition.implementations), {"shapes.File.close"})
 end
 
@@ -393,9 +393,9 @@ function M.aBrokenFileIsNamedAndTheRestAnswered(): nil
     table.sort(result.incomplete)
     test.deepeq(result.incomplete, {"bad.nupp", "torn.nupp"})
     test.deepeq(listed(result.definitions[1]), {
-        "call bad.nupp:4 x:close()",
-        "interface pool.nupp:4 item:close()",
-        "call pool.nupp:5 file:close()",
+        "call bad.nupp:3 x:close()",
+        "interface pool.nupp:3 item:close()",
+        "call pool.nupp:4 file:close()",
     })
 end
 
@@ -488,12 +488,12 @@ function M.textGroupsUsesByHowTheyReachIt(): nil
         table.concat(parts),
         table.concat(
             {
-                "shapes.nupp:10    function close(self)",
+                "shapes.nupp:9    function close(self)",
                 "",
-                "pool.nupp:5    file:close()",
+                "pool.nupp:4    file:close()",
                 "",
                 "through an interface:",
-                "pool.nupp:4    item:close()    Closeable.close",
+                "pool.nupp:3    item:close()    Closeable.close",
                 "",
                 "1 call of this name on values of unknown type. --any lists them.",
                 "",

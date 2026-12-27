@@ -2331,7 +2331,8 @@ Options:
   --dry-run          Print the migration plan without changing files.
   --dialect DIALECT  Select the source migration dialect.
   --edition EDITION  Migrate a package to this edition.
-  --methods          Move the functions in each type's block to after the block.
+  --methods          Move the functions in each type's block to after the
+                     block.
   --format FORMAT, --json, --text
                      Select the report representation.
   --schema           Print the JSON Schema of JSON output and exit.
