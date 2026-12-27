@@ -24,7 +24,7 @@ local deps = require("nupp.tools.build.deps")
 local generators = require("nupp.tools.build.generators")
 local modules = require("nupp.tools.build.modules")
 local buildPlatform = require("nupp.tools.build.platform")
-local storeMod = require("nupp.compiler.project.store")
+local checkstate = require("nupp.tools.build.checkstate")
 local libraryConfig = require("nupp.compiler.project.libraries")
 local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
 local progressMod = require("nupp.tools.build.progress")
@@ -135,12 +135,6 @@ export type FixpointOptions = {
     --- Where a `--json` run gathers why it stopped, instead of stderr.
     diagnostics: {any}?
 }
-
--- The check state's own shape. The module compiler that wrote a record is added to
--- this where the store is opened, so each compiler finds its own record; the config
--- still lives inside the record and is compared there, the same way the build state
--- compares it.
-local CHECK_STATE_STAMP = "checks/1"
 
 local normalize, join = fs.normalize, fs.join
 local readFile, writeFile = fs.readFile, fs.writeFile
@@ -500,11 +494,8 @@ local function buildOne(
     -- one's record rather than replacing it, and alternating them no longer
     -- rechecks everything each time.
     if checkOnly then
-        checkState = storeMod.openValue(
-            join(root, join(outDir, "cache/checks.buf")),
-            CHECK_STATE_STAMP .. "\0" .. newState.moduleCompilerHash
-        )
-        oldState = cache.adoptState(checkState.value)
+        checkState = checkstate.open(join(root, join(outDir, "cache")), assert(newState.moduleCompilerHash))
+        oldState = checkState.state
     else
         oldState = loadState(statePath)
     end

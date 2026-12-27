@@ -1,6 +1,7 @@
 local loader: any = require
 local testAssert = require("assert")
 local cache: any = loader("nupp.tools.build.cache")
+local checkstate: any = loader("nupp.tools.build.checkstate")
 local fingerprint: any = loader("nupp.compiler.project.fingerprint")
 local fs: any = loader("nupp.compiler.fs")
 local json: any = loader("testjson")
@@ -197,15 +198,22 @@ local function checkState(directory: any): ...any
             reader,
             [[
 local cache = require("nupp.tools.build.cache")
+local checkstate = require("nupp.tools.build.checkstate")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local store = require("nupp.compiler.project.store")
 local stable = require("nupp.compiler.stable")
 local directory = assert(arg[1])
 local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
 local moduleHash = cache.moduleRecordFingerprint(contentCache, fingerprint.contentDigest(true))
-local saved = store.openValue(directory .. "/build/cache/checks.buf", "checks/1\0" .. moduleHash).value
-assert(saved, "the check did not persist its state")
-print(stable(saved))
+local saved = checkstate.open(directory .. "/build/cache", moduleHash)
+assert(#saved.names > 0, "the check did not persist its state")
+local modules = {}
+for _, name in ipairs(saved.names) do
+    local record = saved.state.modules[name]
+    local bodies = record.sourcePath and saved.bodiesOf(record.sourcePath, saved.state.configHash)
+    modules[name] = {record, bodies and store.plain.decode(bodies) or false}
+end
+print(stable({saved.state.configHash, saved.state.dependencies, modules}))
 ]]
         )
         local code, output = process.capture({NUPP, "run", reader, directory}, {cwd = directory})
@@ -214,10 +222,16 @@ print(stable(saved))
     end
     local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
     local moduleHash = cache.moduleRecordFingerprint(contentCache, fingerprint.contentDigest(true))
-    local saved = store.openValue(directory .. "/build/cache/checks.buf", "checks/1\0" .. moduleHash).value
-    assert(saved, "the check did not persist its state")
+    local saved = checkstate.open(directory .. "/build/cache", moduleHash)
+    assert(#saved.names > 0, "the check did not persist its state")
+    local found: {[string]: any} = {}
+    for _, name in ipairs(saved.names) do
+        local record = saved.state.modules[name]
+        local bodies = record.sourcePath and saved.bodiesOf(record.sourcePath, saved.state.configHash)
+        found[name] = {record, bodies and store.plain.decode(bodies) or false}
+    end
 
-    return stable(saved)
+    return stable({saved.state.configHash, saved.state.dependencies, found})
 end
 
 local function workerPids(path: any): any

@@ -45,6 +45,10 @@ export type Records = {
     --- Offers what an earlier process kept of the file at a path.
     offer: function(path: string, text: string?): nil,
 
+    --- Offers what `source` answers for any file nothing was offered of. It is asked
+    --- when a file is checked and not before.
+    from: function(source: function(path: string): string?): nil,
+
     --- What a later process should be offered.
     text: function(path: string): string?,
 
@@ -83,6 +87,7 @@ export function new(
 ): Records
     local files: {[string]: File} = {}
     local offered: {[string]: string} = {}
+    local kept: (function(path: string): string?)? = nil
     local counts: {[string]: {[string]: integer}} = {}
 
     local function declarationsOf(module: string): any
@@ -100,6 +105,9 @@ export function new(
 
     local function previousOf(path: string): File
         local text = offered[path]
+        if files[path] == nil and text == nil and kept ~= nil then
+            text = (kept as function(path: string): string?)(path)
+        end
         if files[path] == nil and text ~= nil then
             local ok, decoded = pcall(storeMod.plain.decode, text)
             if ok and type(decoded) == "table" then
@@ -301,6 +309,9 @@ export function new(
             if files[path] == nil then
                 offered[path] = text as string
             end
+        end,
+        from = function(source: function(path: string): string?): nil
+            kept = source
         end,
         text = function(path: string): string?
             local file = files[path]

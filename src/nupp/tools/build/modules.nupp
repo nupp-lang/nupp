@@ -18,7 +18,7 @@ const {type Resource} = require("nupp.tools.build.manifest")
 const {type DependencyRecord} = require("nupp.tools.build.cache")
 const {type Reporter} = require("nupp.tools.build.progress")
 const {type Observer} = require("nupp.compiler.project.incremental")
-const {type Value} = require("nupp.compiler.project.store")
+const {type CheckState} = require("nupp.tools.build.checkstate")
 
 local envMod = require("nupp.compiler.project.env")
 local requires = require("nupp.tools.build.requires")
@@ -690,7 +690,7 @@ end
 
 local function buildModules(root: string, outDir: string, config: Config, target: Target, oldState: State, newState: State, stats: Stats?, diagnostics: {
     any
-}?, checkState: Value?,
+}?, checkState: CheckState?,
 
     --- Set when a check was asked about named files rather than about the project. Only
     --- a check narrows: a build compiles the whole source set, because a module nobody
@@ -799,12 +799,11 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- had to say, so replaying it says the same thing the check would have.
     local cacheCompatible = oldState.moduleCompilerHash == newState.moduleCompilerHash
         and oldState.configHash == newState.configHash
-    if cacheCompatible and inc.bodies then
-        for _, record in pairs(oldState.modules or {}) do
-            if record.sourcePath and record.bodies then
-                inc.bodies.offer(record.sourcePath as string, record.bodies as string)
-            end
-        end
+    if cacheCompatible and inc.bodies and checkState then
+        local kept, configuration = checkState.bodiesOf, assert(newState.configHash)
+        inc.bodies.from(function(path: string): string?
+            return kept(path, configuration)
+        end)
     end
 
     --- What a module's record is keyed on: its substitute when it has one, and the
@@ -1108,7 +1107,9 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- the cache candidate the validator below consumes, as an earlier run's would. It
     -- runs before runtime linking, which then reads the dependencies those records
     -- carry instead of checking each runtime module here to discover them.
-    if workspace == nil and narrow == nil and next(oldState.modules or {}) == nil and next(overlays or {}) == nil then
+    local nothingKept = next(oldState.modules or {}) == nil
+        and (checkState == nil or checkState.state ~= oldState or #checkState.names == 0)
+    if workspace == nil and narrow == nil and nothingKept and next(overlays or {}) == nil then
         local parallelcheck = require("nupp.tools.build.parallelcheck")
         local linked: {string} = {}
         for name in pairs(linkedModules) do
@@ -1727,12 +1728,11 @@ local function buildModules(root: string, outDir: string, config: Config, target
             end
         end
     end
-    local queryAccount = modulequeries.account(
-        (oldState.modules or {}) as {[string]: any},
-        records,
-        accounted,
-        checkedAgain
-    )
+    local before: {[string]: any} = {}
+    for _, name in ipairs(accounted) do
+        before[name] = oldState.modules[name]
+    end
+    local queryAccount = modulequeries.account(before, records, accounted, checkedAgain)
     local compiledModules = queryAccount.compiled
     stats.reusedModules = stats.reusedModules + queryAccount.reused
     local queryCounts: {progress.QueryCount} = {}
@@ -1807,7 +1807,6 @@ local function buildModules(root: string, outDir: string, config: Config, target
     report:step("saving what this run worked out")
     inc.persist()
     if checkState then
-        local checked = {}
         -- A run that looked at the whole source set keeps only what it looked at, which
         -- is how a module that was deleted stops being remembered. A run asked about
         -- named files looked at a corner of the project on purpose, so it carries the
@@ -1825,17 +1824,17 @@ local function buildModules(root: string, outDir: string, config: Config, target
         -- store was deleted by hand. Records the running compiler could not reuse
         -- itself are not records to hand on, so a run whose reuse gate is shut carries
         -- nothing forward.
-        if asked and cacheCompatible then
-            for name, record in pairs(oldState.modules or {}) do
-                checked[name] = record
-            end
-        end
+        local unchanged: {[string]: boolean} = {}
         for _, name in ipairs(order) do
-            checked[name] = records[name]
+            local record, previous = records[name], oldState.modules[name]
+            unchanged[name] = reused[name] == true
+                and not parallelChecked[name]
+                and not carriedRuntime[name]
+                and previous ~= nil
+                and record.output == previous.output
+                and record.external == previous.external
         end
-        newState.modules = checked
-        checkState.set(newState)
-        checkState.save()
+        checkState.save(newState, order, records, unchanged, asked ~= nil and cacheCompatible)
     end
 
     -- Everything gathered is said, in the order the modules were reached, so the report

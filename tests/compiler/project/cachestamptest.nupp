@@ -129,6 +129,34 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
     loader("helpers.scratchdir").remove(dir)
 end
 
+-- A check of one file reads and writes a few of a project's thousands of records, so a
+-- save that would leave the file as it is writes nothing, and one that changes an entry
+-- leaves the text of the others alone.
+function M.aTableIsWrittenOnlyWhenSomethingChanged(): nil
+    local store = loader("nupp.compiler.project.store")
+    local dir = tempProject({})
+    local path = dir .. "/table.buf"
+    local first = store.openTable(path, "stamp")
+    assert(first.head == nil and #first.names() == 0, "a missing file holds nothing")
+    assert(first.save({version = 1}, {"a", "b"}, {a = {x = 1, y = 2}, b = {x = 3}}), "a new state is written")
+
+    local again = store.openTable(path, "stamp")
+    assert(again.head.version == 1 and table.concat(again.names(), " ") == "a b")
+    assert(again.get("a").y == 2 and again.get("absent") == nil)
+    assert(not again.save({version = 1}, {"b", "a"}, {}), "nothing changed")
+    assert(not again.save({version = 1}, {"a", "b"}, {a = {y = 2, x = 1}}), "an equal value is no change")
+
+    assert(again.save({version = 1}, {"a", "b"}, {b = {x = 4}}), "a changed entry is written")
+    local changed = store.openTable(path, "stamp")
+    assert(changed.get("b").x == 4 and changed.get("a").x == 1, "the other entry is kept")
+    assert(changed.save({version = 2}, {"a", "b"}, {}), "a changed head is written")
+    assert(store.openTable(path, "stamp").save({version = 2}, {"b"}, {}), "a dropped entry is written")
+    local last = store.openTable(path, "stamp")
+    assert(last.get("a") == nil and last.get("b").x == 4 and last.head.version == 2)
+    assert(store.openTable(path, "other").head == nil, "another compiler's state is not this one's")
+    loader("helpers.scratchdir").remove(dir)
+end
+
 -- Two compilers used on one project -- `bin/nupp` and the binary it builds -- stamp
 -- their caches differently. Each used to find the other's stamp, discard the file and
 -- write its own, so alternating them rechecked the whole project every time. A file
@@ -818,8 +846,7 @@ end
 -- whole-project check believed all of them and reported the previous checker's
 -- messages, and deleting `checks.buf` by hand was the only way out.
 --
--- `checks/1` is `CHECK_STATE_STAMP` in nupp.tools.build.project, where the store
--- is opened.
+-- The file is `nupp.tools.build.checkstate`'s.
 function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
@@ -846,19 +873,22 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     end
 
     local function stored(): any
-        return store.openValue(path, stamp()).value
+        return store.openTable(path, stamp())
     end
 
     local passed, output = check()
     assert(passed, "the project itself has to check clean: " .. output)
     local state = assert(stored(), "the check wrote no state under the stamp this reads")
-    assert(state.modules.one and state.modules.two, "both modules were recorded")
+    assert(state.get("one") and state.get("two"), "both modules were recorded")
 
     -- The state another compiler would have left behind: its own records, under a stamp
     -- that is not this compiler's. `two` is given something to say that this compiler,
     -- checking the same source, never would.
-    state.moduleCompilerHash = "written by a compiler that is not this one"
-    state.modules.two.diags = {
+    local head, two = state.head, state.get("two")
+    head = codec.decode(codec.encode(head))
+    head.moduleCompilerHash = "written by a compiler that is not this one"
+    two = codec.decode(codec.encode(two))
+    two.diags = {
         {
             code = "NUPP2129",
             severity = "error",
@@ -870,15 +900,13 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
             length = 5,
         }
     }
-    local doctored = store.openValue(path, stamp())
-    doctored.set(state)
-    doctored.save()
+    assert(state.save(head, {"one", "two"}, {two = two}), "the doctored state was not written")
 
     passed, output = check("src/one.nupp")
     assert(passed, "a narrow check of a clean file passes: " .. output)
     local narrowed = assert(stored(), "the narrow check wrote no state")
-    assert(narrowed.modules.one, "the file it was asked about is recorded")
-    assert(not narrowed.modules.two, "a record this compiler could not reuse was handed on as one it had written")
+    assert(narrowed.get("one"), "the file it was asked about is recorded")
+    assert(not narrowed.get("two"), "a record this compiler could not reuse was handed on as one it had written")
 
     passed, output = check()
     assert(
