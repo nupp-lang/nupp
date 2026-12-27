@@ -4,7 +4,6 @@ The JSON Schema of each operation's answer, for `nupp debug --schema` and the MC
 An operation that can't answer says so in the same shape, with `ok` false and an
 `error`, so only `ok` is always there.
 ]]
-module nupp.tools.debug.schemas
 
 local type Schema = {[string]: any}
 

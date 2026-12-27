@@ -1,5 +1,4 @@
 -- Splits a settings file into tokens.
-module tokens
 
 export record Token
     kind: "name" | "text" | "number" | "sign"

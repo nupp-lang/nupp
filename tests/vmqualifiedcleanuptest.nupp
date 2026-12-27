@@ -21,10 +21,6 @@ end
 
 local function run(name: string, body: string): integer
     local source = [[
-module ]]
-        .. name
-        .. [[
-
 local resources = {closed = 0}
 local interface Token end
 local record Value<T> is Token

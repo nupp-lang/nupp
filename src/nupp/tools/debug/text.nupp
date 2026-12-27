@@ -1,5 +1,4 @@
 --[[Lays an answer out for a reader rather than a program.]]
-module nupp.tools.debug.text
 
 local view = require("nupp.tools.debug.view")
 

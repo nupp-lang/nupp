@@ -7,7 +7,6 @@ through the comptime host (nupp.compiler.comptime.execute), against the
 evaluation's own budget. One that needs anything the program has only as it
 runs is not run, and the caller compiles the call instead.
 ]]
-module nupp.compiler.comptime.fold
 
 local comptime = require("nupp.compiler.comptime")
 local execute = require("nupp.compiler.comptime.execute")

@@ -7,7 +7,6 @@ The region keeps a value's identity, so a table reached by two paths stays one
 table and a cycle stays a cycle. A NaN and the infinities are values like any
 other. What a region cannot hold is refused at the block that returned it.
 ]]
-module nupp.compiler.comptime.results
 
 local T = require("nupp.compiler.types")
 local execute = require("nupp.compiler.comptime.execute")

@@ -1,7 +1,6 @@
 -- Bodies put in place of calls (nupp.compiler.backend.inline): the function
 -- answers what it did and leaves the same bytes, run by the machine form's
 -- interpreter (nupp.compiler.backend.oracle), and both allocators take it.
-module nupp.compiler.backend.inlinetest
 
 const allocate = require("nupp.compiler.backend.allocate")
 const arm64 = require("nupp.compiler.backend.arm64.target")

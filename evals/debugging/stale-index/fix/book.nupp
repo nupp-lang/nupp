@@ -1,5 +1,4 @@
 -- A phone book: contacts in one array, and where each is by name.
-module book
 
 export record Contact
     name: string

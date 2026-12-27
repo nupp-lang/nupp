@@ -1,5 +1,3 @@
-module nupp.compiler.backend.inline
-
 --[[
 Puts the bodies of small functions in place of the calls of them, in the machine
 form every backend selects from. Lowering has already turned checks, views and

@@ -5,7 +5,6 @@ levels of what they hold, and how much more there is.
 At the `structure` level this is where a program's values stop: a value is its type and
 its size, and the only names from the program are ones its source has.
 ]]
-module nupp.tools.debug.view
 
 local paths = require("nupp.tools.debug.paths")
 local reports = require("nupp.tools.debug.report")

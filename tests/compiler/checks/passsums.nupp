@@ -8,7 +8,6 @@ in the forms a compiler gives them: tested at the top or at the bottom, in one
 block or two, of either kind of word, with bounds that are constants or are not,
 over memory as it is or over a span that is counted.
 ]]
-module tests.compiler.checks.passsums
 
 local loader: any = require
 local flat: any = loader("nupp.compiler.vm.graphflat")

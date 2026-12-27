@@ -1,5 +1,3 @@
-module nupp.core.optimize.addresses
-
 --[[
 Where a graph's memory operations read and write: each address as a sum of
 values, each times a constant, and a constant distance. Two accesses whose sums

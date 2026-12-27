@@ -15,9 +15,11 @@ function M.keepsTheHostTableAndExistingMove(): nil
     end
     test.eq(loader("table"), host)
     test.eq(standard.install(host), host)
-    local existing = function(): string
+
+    local function existing(): string
         return "existing"
     end
+
     local custom = {move = existing, marker = 1}
     test.eq(standard.install(custom), custom)
     test.eq(custom.move, existing)

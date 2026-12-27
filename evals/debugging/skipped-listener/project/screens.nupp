@@ -1,6 +1,5 @@
 -- The app's screens. Each follows which document is open, and one that shows a
 -- document closes when another opens.
-module screens
 
 const signals = require("signal")
 

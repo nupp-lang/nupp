@@ -757,7 +757,10 @@ local RESOURCES = {
     {source = "src/nupp/runtime/storage.nupp", output = "nupp/compiler/nupp/runtime/storage.nupp"},
     {source = "src/nupp/runtime/managed.nupp", output = "nupp/compiler/nupp/runtime/managed.nupp"},
     {source = "src/nupp/runtime/provider/zstd.nupp", output = "nupp/compiler/nupp/runtime/provider/zstd.nupp"},
-    {source = "src/nupp/runtime/schedulerinspection.nupp", output = "nupp/compiler/nupp/runtime/schedulerinspection.nupp"},
+    {
+        source = "src/nupp/runtime/schedulerinspection.nupp",
+        output = "nupp/compiler/nupp/runtime/schedulerinspection.nupp"
+    },
     {source = "src/nupp/runtime/stringhelpers.nupp", output = "nupp/compiler/nupp/runtime/stringhelpers.nupp"},
     {source = "src/nupp/workers/inspection.nupp", output = "nupp/compiler/nupp/workers/inspection.nupp"},
     {source = "src/nupp/workers/progress.nupp", output = "nupp/compiler/nupp/workers/progress.nupp"},

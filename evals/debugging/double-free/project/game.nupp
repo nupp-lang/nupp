@@ -1,5 +1,4 @@
 -- One lane: rocks fall toward the ship, and the ship's shots climb to meet them.
-module game
 
 const pools = require("pool")
 

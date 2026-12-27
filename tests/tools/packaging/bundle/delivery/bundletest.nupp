@@ -711,7 +711,6 @@ end
 function M.aRestoredGameIsToldWhetherItForksAndKeepsItsRandomSequence(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
 local clock = require("nupp.vm.clock")
@@ -779,7 +778,6 @@ print("restore modes")
     local identity = assert(io.open(dir .. "/src/nupp/internal/identity.nupp", "wb"))
     identity:write(
         [[
-module nupp.internal.identity
 local snapshot = require("nupp.snapshot")
 
 export record Identity
@@ -1128,7 +1126,6 @@ end
 function M.aCaptureDrainsAGamesOperations(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
 local clock = require("nupp.vm.clock")

@@ -1,5 +1,3 @@
-module nupp.compiler.backend.folding
-
 --[[
 What every selector asks before it folds one operation into another: how often
 each value is read, which operations make nothing anyone reads, and whether an

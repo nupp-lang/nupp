@@ -72,7 +72,7 @@ local function moves(limit: integer): integer
     return kept + limit
 end
 
-export = sum({Point(x = 1.0, y = 2.0, key = "k")}, 2.0) + next_() + moves(next_()) - next_()
+return sum({Point(x = 1.0, y = 2.0, key = "k")}, 2.0) + next_() + moves(next_()) - next_()
 ]==]
 
 -- `source` compiled under one name, with rows or without, or nil where it doesn't
@@ -213,7 +213,7 @@ local record Account
     token: string
 end
 
-export = Account(name = "a", token = "t").name
+return Account(name = "a", token = "t").name
 ]==]
     test.eq(marked(RECORD, "token"), true)
     test.eq(marked(RECORD, "name"), false)

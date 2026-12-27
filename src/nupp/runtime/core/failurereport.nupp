@@ -1,5 +1,3 @@
-module nupp.runtime.core.failurereport
-
 -- What a program run with `--debug` leaves behind when it fails
 -- (specs/todo/runtime/debugger.md#reports): the frames of the failing thread, their
 -- variables, and the objects those reach, written before anything unwinds

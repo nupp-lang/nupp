@@ -867,8 +867,9 @@ function M.aStoreStaysInOneRegion(): nil
         9,
         APART
     )
+
     -- Two paths bring slot 3 an object of one region or of either.
-    local joining = function(second: integer): any
+    local function joining(second: integer): any
         return holding(
             {
                 first,
@@ -880,6 +881,7 @@ function M.aStoreStaysInOneRegion(): nil
             kinds
         )
     end
+
     test.eq(refusalIn(joining(0)), "")
     local problem = refusalIn(joining(1))
     test(problem:find(APART, 1, true) ~= nil, problem)

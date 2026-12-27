@@ -6,7 +6,6 @@ a program an agent started in its project shows its values, one a person started
 its structure, and only the command line can say otherwise. A manifest can lower the
 level and never raise it, and no operation takes it as an input.
 ]]
-module nupp.tools.debug.disclosure
 
 local runs = require("nupp.tools.debug.runs")
 local view = require("nupp.tools.debug.view")

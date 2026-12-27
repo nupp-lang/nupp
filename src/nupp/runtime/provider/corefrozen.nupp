@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.corefrozen
 
 -- The values a program's `comptime` blocks produced, read from the frozen
 -- regions its image holds (nupp.core.bytecode.frozen). A block's value is read

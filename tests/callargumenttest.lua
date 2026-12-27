@@ -202,10 +202,9 @@ function M.diagnosticObjectsCannotBecomeSemanticCallAuthority()
     )
 end
 
-local function forwardingSource(name, member)
+local function forwardingSource(member)
     return (
         [[
-module %s
 const host = require("nupp.runtime.hostcalls")
 local original: any = rawget(_G, "io")
 local luaRead = original.%s
@@ -223,12 +222,12 @@ readFile("x")
 failure()
 return nil
 ]]
-    ):format(name, member)
+    ):format(member)
 end
 
 function M.onlyCheckedStandardWrapperHostBindingsForwardDiagnostics()
     local _, rows = contracts.normalize(
-        checked(forwardingSource('nupp.runtime.standardio', 'read'), 'nupp.runtime.standardio'),
+        checked(forwardingSource('read'), 'nupp.runtime.standardio'),
         8
     )
     local plain, receiver = 0, 0
@@ -243,7 +242,7 @@ function M.onlyCheckedStandardWrapperHostBindingsForwardDiagnostics()
     end
     assert(plain == 1 and receiver == 1)
     for _, spec in ipairs({{'nupp.core.callarguments', 'read'}, {'nupp.runtime.standardio', 'write'}}) do
-        local _, negative = contracts.normalize(checked(forwardingSource(spec[1], spec[2]), spec[1]), 8)
+        local _, negative = contracts.normalize(checked(forwardingSource(spec[2]), spec[1]), 8)
         for _, row in ipairs(negative) do
             -- A receiver insertion is independent of the different plain binding.
             assert(row.forward == 0 or spec[1] == 'nupp.runtime.standardio' and row.forward == 2)
@@ -252,7 +251,7 @@ function M.onlyCheckedStandardWrapperHostBindingsForwardDiagnostics()
 end
 
 function M.forwardingRowsCannotChangeSemanticAuthorityOrIssuedContext()
-    local input = checked(forwardingSource('nupp.runtime.standardio', 'read'), 'nupp.runtime.standardio')
+    local input = checked(forwardingSource('read'), 'nupp.runtime.standardio')
     local output = executable.fromChecked(input, 8)
     local found
     for _, row in ipairs(output.diagnostics) do

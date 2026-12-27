@@ -97,9 +97,10 @@ function suite.throughputTakesTheFasterManagedRuntime(): nil
 end
 
 function suite.nativeThroughputAllowsAFifthOverTheNativeReference(): nil
-    local benchmarks = function(nupp: number): {[string]: any}
+    local function benchmarks(nupp: number): {[string]: any}
         return {["benchmarks-game"] = awfy(nupp, {rust = 10.0})}
     end
+
     expect(status("native-throughput", benchmarks(12.0), nil), "passed", "at")
     expect(status("native-throughput", benchmarks(11.9), nil), "passed", "under")
     expect(status("native-throughput", benchmarks(12.1), nil), "failed", "over")

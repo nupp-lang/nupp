@@ -1,5 +1,3 @@
-module nupp.compiler.vm.debugsections
-
 --[[
 The debug block of a program's artifact: what names its variables, places its
 instructions and describes its records, for a report of a failure

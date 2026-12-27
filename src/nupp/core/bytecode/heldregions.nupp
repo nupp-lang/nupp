@@ -1,5 +1,3 @@
-module nupp.core.bytecode.heldregions
-
 --[[
 Which region each value slot's object is in, through a typed function
 (specs/todo/runtime/regions.md#where-values-go), for the verifier's rule that no

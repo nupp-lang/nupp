@@ -1205,13 +1205,12 @@ local function spawnFixture(moduleName: any, namedFirst: any): any
 
     return (
         [[
-module %s
 export record Scope
     spawn: %s
         & %s
 end
 ]]
-    ):format(moduleName, namedFirst and named or general, namedFirst and general or named)
+    ):format(namedFirst and named or general, namedFirst and general or named)
 end
 
 function M.routesASpawnOverloadByItsParameterWhateverTheCandidateOrder(): nil

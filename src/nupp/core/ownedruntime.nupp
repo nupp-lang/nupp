@@ -3,7 +3,6 @@ The native core's runtime as Nupp's own backends build it: every function the
 interpreter reaches, selected for one platform and written as assembler text,
 with the constants and layouts the bridge's C reads it by.
 ]]
-module nupp.core.ownedruntime
 
 const {type RuntimeCode} = require("nupp.compiler.backend.backend")
 const context = require("nupp.runtime.core.context")

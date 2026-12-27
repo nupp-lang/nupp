@@ -1,5 +1,4 @@
 -- A list of functions to call when something happens.
-module signal
 
 export type Listener = function(string): nil
 

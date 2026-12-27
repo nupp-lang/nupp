@@ -21,7 +21,6 @@ A name or version that is no literal is not checked either. `serde.Options` can
 write a type otherwise than its fields say, and the fingerprint does not see it.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#record-what-is-saved).
 ]]
-module nupp.compiler.check.durabletypes
 
 local T = require("nupp.compiler.types")
 local F = require("nupp.compiler.syntax.syntaxfields")

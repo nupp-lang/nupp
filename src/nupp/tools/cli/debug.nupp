@@ -6,7 +6,6 @@ once, here: its record is the command's grammar, and the tool's input schema is 
 from the same record (`nupp.tools.mcp.toolset`). `list`, `keep` and `delete` manage the
 saved runs, which is for a person alone.
 ]]
-module nupp.tools.cli.debug
 
 local cliError = require("nupp.tools.cli.error")
 local cliModule = require("io.cli")

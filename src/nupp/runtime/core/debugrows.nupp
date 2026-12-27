@@ -1,5 +1,3 @@
-module nupp.runtime.core.debugrows
-
 -- The debug block of an artifact built with debug rows
 -- (specs/todo/runtime/debugger.md#debug-rows), which names its variables, places
 -- its instructions and describes its records. nupp.compiler.vm.debugsections

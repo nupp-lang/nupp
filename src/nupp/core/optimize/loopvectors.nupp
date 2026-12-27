@@ -1,5 +1,3 @@
-module nupp.core.optimize.loopvectors
-
 --[[
 Loop vectorization: a counted loop that sums a contiguous array of 64-bit
 integers, wrapping, is entered through a loop that sums it two lanes at a time,

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.debugsource
-
 -- What a debug image says of its source that the graphs don't
 -- (nupp.compiler.vm.debugsections): where each variable is in scope, and the
 -- records and structs a module declares.

@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostreports
-
 -- Where a program's failure reports go (native/corebridge/reports.h): a folder
 -- named once for the process, and one buffer its workers take in turns.
 const native = require("nupp.runtime.vm.intrinsics")

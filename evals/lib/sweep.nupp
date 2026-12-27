@@ -1,5 +1,3 @@
-module sweep
-
 -- Running many evaluation tasks at once, and counting what came of them.
 
 local harness = require("harness")

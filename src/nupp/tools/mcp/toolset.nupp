@@ -6,7 +6,6 @@ what JSON it prints. So a tool is that record, the fields of it an agent may set
 how a call is carried out: in this process for the debugger's operations, and by the
 command itself for the compiler's, whose answers are then the ones it prints.
 ]]
-module nupp.tools.mcp.toolset
 
 local cliModule = require("io.cli")
 local debugCommands = require("nupp.tools.cli.debug")

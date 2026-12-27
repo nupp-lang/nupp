@@ -1,5 +1,3 @@
-module nupp.compiler.backend.saves
-
 --[[
 Where the values a call would clobber are, as a selector goes. A value with a
 save slot keeps its register (Allocation.saveSlot): a call that clobbers the

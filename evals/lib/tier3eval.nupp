@@ -1,5 +1,3 @@
-module tier3eval
-
 -- Tier 3: give an agent a program with a planted bug and what a person says of
 -- it, and grade the repair by a check it never saw. Half the runs have the
 -- debugger, and nothing else differs between them.
@@ -293,4 +291,4 @@ function tier3.summarize(records: {any}): any
     }
 end
 
-export = tier3
+return tier3

@@ -7,7 +7,6 @@ counted once, at the path the walk first met it by, which is a shortest one. A
 path stands for every entry of a sequence and every key that is no string, so
 `world.actors[].name` is the name of any actor.
 ]] @!internal
-module nupp.runtime.savesizes
 
 const compactsave = require("nupp.runtime.compactsave")
 

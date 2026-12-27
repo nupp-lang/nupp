@@ -35,7 +35,6 @@ A sequence that holds only integers, or only floats, is a column. An integer in
 a column is its difference from the one before it. Numeric storage is a column
 too, when that is shorter than its bytes.
 ]] @!internal
-module nupp.runtime.compactsave
 
 const varints = require("nupp.core.bytecode.varint")
 const storage = require("nupp.runtime.storage")

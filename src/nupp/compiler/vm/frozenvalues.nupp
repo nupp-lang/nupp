@@ -8,7 +8,6 @@ one constant, is read from its region by
 `nupp.runtime.provider.corefrozen`, called through `any` at a callsite the
 program graph issues for the block.
 ]]
-module nupp.compiler.vm.frozenvalues
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphcalls = require("nupp.compiler.vm.graphcalls")

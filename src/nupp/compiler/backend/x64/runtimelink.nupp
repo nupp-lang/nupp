@@ -4,7 +4,6 @@ are bound by the assembler, and what they reach outside goes through a stub
 here: one per import of the bridge, and one per foreign symbol, which resolves
 it on its first call and keeps it in the bridge's table.
 ]]
-module nupp.compiler.backend.x64.runtimelink
 
 const {type RuntimeCode} = require("nupp.compiler.backend.backend")
 const code = require("nupp.compiler.backend.x64.code")

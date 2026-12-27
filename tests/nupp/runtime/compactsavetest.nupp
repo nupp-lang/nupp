@@ -114,9 +114,11 @@ local function typedObjects(): (any, {[any]: any})
             capture = |value: any, slot: integer| -> held[value][slot],
             newObject = function(id: integer, size: integer): any
                 test.eq(id, -3)
-                local made = function(): integer
+
+                local function made(): integer
                     return size
                 end
+
                 held[made] = {[0] = size & 0xffffff}
 
                 return made

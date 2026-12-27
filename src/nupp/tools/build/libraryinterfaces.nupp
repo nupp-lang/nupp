@@ -7,7 +7,6 @@ A packaged compiler carries the file (see `nupp.compiler.project.libraryimages`)
 written by the compiler it is for: a compiler's own answers are the only ones that
 compiler may be given back.
 ]]
-module nupp.tools.build.libraryinterfaces
 
 local carried = require("nupp.compiler.project.carried")
 local envMod = require("nupp.compiler.project.env")

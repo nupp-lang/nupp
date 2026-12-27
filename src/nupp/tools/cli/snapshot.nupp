@@ -5,7 +5,6 @@
 by field path. The sizes come from `nupp.snapshot.sizes`, which reads the save
 without restoring it, so none of the program that wrote it is needed.
 ]]
-module nupp.tools.cli.snapshot
 
 const cliModule = require("io.cli")
 const report = require("nupp.tools.cli.report")

@@ -1,5 +1,4 @@
 -- The morning's edits, one a line: what to do, and to whom.
-module edits
 
 export const TEXT = [==[
 add Ada 555-0101

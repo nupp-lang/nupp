@@ -10,7 +10,6 @@ says what changed. An object counted as written may not have changed: a mark cov
 neighbors, and memory a C function has the address of counts as written every time. So
 a write is only ever a reason to replay an interval, never an answer.
 ]]
-module nupp.tools.debug.changes
 
 -- What `nupp.runtime.provider.snapshotwrites` answers: a word that is not zero when the
 -- capture was a full one, then each object's identity, its address and its serial.

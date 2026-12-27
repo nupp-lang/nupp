@@ -8,7 +8,6 @@ neither has any state here: a run is named in the request, and is on disk.
 `receive` takes a message and `step` moves the calls that are waiting along, so one
 that runs a program holds up no other. Neither reads or writes a stream; `serve` does.
 ]]
-module nupp.tools.mcp.server
 
 const json = require("serde.json")
 local commands = require("nupp.tools.mcp.command")

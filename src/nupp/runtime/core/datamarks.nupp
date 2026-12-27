@@ -1,5 +1,3 @@
-module nupp.runtime.core.datamarks
-
 --[[
 A frame's data mark (`frames.Frame.dataMark`), one word: how much its task's data
 stacks held when it was called, and where its result goes. A return pops the stacks

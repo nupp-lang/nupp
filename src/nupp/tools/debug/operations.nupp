@@ -6,7 +6,6 @@ An answer is a table every caller gives as it is: `nupp debug --json` prints it,
 MCP tool returns it. It says what it leaves out, and is cut to fit `REPLY_BYTES` by
 showing less of each value before it shows fewer frames.
 ]]
-module nupp.tools.debug.operations
 
 local disclosure = require("nupp.tools.debug.disclosure")
 local encoding = require("nupp.tools.cli.report")

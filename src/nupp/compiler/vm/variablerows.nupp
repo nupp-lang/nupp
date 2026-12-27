@@ -1,5 +1,3 @@
-module nupp.compiler.vm.variablerows
-
 --[[
 Where a graph's variables are, for the debug rows of `nupp run --debug`
 (specs/todo/runtime/debugger.md#debug-rows).

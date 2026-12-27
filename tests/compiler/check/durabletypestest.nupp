@@ -9,11 +9,6 @@ local durable: any = loader("nupp.compiler.check.durabletypes")
 
 local M = {}
 
-const HEAD = [[
-module game.settings
-
-]]
-
 const MIGRATION = [[
 local record Upgrade is serde.document.Migration
     function apply(self, _: integer, value: serde.document.Document): serde.document.Document
@@ -37,8 +32,7 @@ end
 ]]
 
 local function registering(record: string, arguments: string): string
-    return HEAD
-        .. MIGRATION
+    return MIGRATION
         .. record
         .. "local settings: types.Key<Settings> = types.Key()\n"
         .. "serde.document.storeregistry():register("
@@ -61,7 +55,7 @@ local type Project = {
 local function project(): Project
     local dir: string = tempproject.create({
         ["nupp.lua"] = "return {include = {\".\"}}",
-        ["game/settings.nupp"] = "module game.settings\n"
+        ["game/settings.nupp"] = "return {}\n"
     })
     local path = dir .. "/game/settings.nupp"
     local record = dir .. "/nupp.schemas"

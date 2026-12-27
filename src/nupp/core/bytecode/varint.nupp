@@ -1,5 +1,3 @@
-module nupp.core.bytecode.varint
-
 --[[
 Integers whose length follows their size: seven bits to a byte, the lowest
 first, with the top bit of every byte but the last set. An image's frozen data

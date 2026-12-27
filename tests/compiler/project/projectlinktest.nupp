@@ -168,7 +168,6 @@ end
 
 function M.foreignMethodsKeepTheirDeclaredContract(): nil
     local provider = [[
-module %s
 local model = require("model")
 export type Item = model.Item
 export const Item = model.Item
@@ -185,8 +184,8 @@ export record Item
     length: @nosuspend function(Item): integer
 end
 ]],
-            ["src/provider.nupp"] = provider:format("provider", ""),
-            ["src/unsafeprovider.nupp"] = provider:format("unsafeprovider", "coroutine.yield()"),
+            ["src/provider.nupp"] = provider:format(""),
+            ["src/unsafeprovider.nupp"] = provider:format("coroutine.yield()"),
         },
         function(dir)
             local env = projectEnv(dir)

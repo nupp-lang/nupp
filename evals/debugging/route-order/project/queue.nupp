@@ -1,5 +1,4 @@
 -- A priority queue: the entry with the lowest cost comes out first.
-module queue
 
 export record Entry
     place: string

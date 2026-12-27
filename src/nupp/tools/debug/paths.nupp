@@ -2,7 +2,6 @@
 Names a value the way source does: a variable, then its fields, indexes and keys, as in
 `state.players[3]["high score"]`.
 ]]
-module nupp.tools.debug.paths
 
 --- One step of a path: a field or string key, or a number's key.
 export type Step = {

@@ -6,7 +6,6 @@ A checkpoint may leave the machine, and what a user set may be private, so no
 argument or environment variable is kept: only a 32-bit checksum of its value,
 which tells that it changed and not what it was.
 ]] @!internal
-module nupp.runtime.hostfacts
 
 const systeminfo = require("nupp.runtime.systeminfo")
 const clock = require("nupp.runtime.clockcalls")

@@ -1,5 +1,4 @@
 -- The cheapest way between two places.
-module routes
 
 const queues = require("queue")
 

@@ -1,5 +1,4 @@
 -- Accounts, and transfers between them that are written to a log as they are made.
-module bank
 
 export record Bank
     balances: {[string]: integer}

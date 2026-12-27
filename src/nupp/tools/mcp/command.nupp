@@ -2,7 +2,6 @@
 Runs one of the compiler's commands for a tool call, a piece at a time, so the server
 has other calls to look at while it works.
 ]]
-module nupp.tools.mcp.command
 
 const json = require("serde.json")
 local launch = require("nupp.tools.debug.launch")

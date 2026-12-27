@@ -1,6 +1,5 @@
 -- A cache that holds a fixed number of values and drops the one used longest ago.
 -- Entries are a list from the newest to the oldest.
-module cache
 
 export record Entry
     key: string

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.reportcalls
 
 --- The failure reports' call (nupp.tools.debug.reporting). It is the core's own
 --- library call, and requiring this module loads nothing.
@@ -12,4 +11,4 @@ local record reportcalls
     start: function(folder: string, marks: string): integer
 end
 
-export = reportcalls
+return reportcalls

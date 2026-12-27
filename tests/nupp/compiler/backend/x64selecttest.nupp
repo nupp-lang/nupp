@@ -1,7 +1,6 @@
 -- What the x86-64 selector writes for small functions
 -- (nupp.compiler.backend.x64.select): the operations it folds together, the
 -- registers it puts aside and the values it saves around a call.
-module nupp.compiler.backend.x64selecttest
 
 const code = require("nupp.compiler.backend.x64.code")
 const reader = require("nupp.compiler.backend.reader")

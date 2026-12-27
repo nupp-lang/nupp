@@ -1,5 +1,4 @@
 -- Reads settings: `name = value` lines, where a value is a number or a text.
-module settings
 
 const tokens = require("tokens")
 

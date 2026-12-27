@@ -14,7 +14,6 @@ written under. A module is taken from it only while the source of that module, a
 every module it needs, is what was checked, and while the project provides none of
 them itself. Anything else is checked from source, as it always was.
 ]]
-module nupp.compiler.project.libraryimages
 
 const FORMAT = "nupp library interfaces 1"
 

@@ -5,7 +5,6 @@ for the suites that read them without running a program.
 The states and kinds are the numbers the format has, so a reader and a writer that agree
 with each other and not with it are both caught (`debugprogramtest` runs the real one).
 ]]
-module tests.helpers.failurereports
 
 const NIL = 0x7ff9 << 48
 const OBJECT = 0x7ffd << 48

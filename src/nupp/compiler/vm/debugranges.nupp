@@ -1,5 +1,3 @@
-module nupp.compiler.vm.debugranges
-
 --[[
 Where each variable of a function is while each of its instructions runs
 (specs/todo/runtime/debugger.md#debug-rows). It reads what the lowering wrote

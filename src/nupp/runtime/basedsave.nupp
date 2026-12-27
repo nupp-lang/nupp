@@ -21,7 +21,6 @@ them again.
 Before its graph, a save has its base's id, each record type as the base's
 number for it, and that list.
 ]] @!internal
-module nupp.runtime.basedsave
 
 const compactsave = require("nupp.runtime.compactsave")
 const varints = require("nupp.core.bytecode.varint")

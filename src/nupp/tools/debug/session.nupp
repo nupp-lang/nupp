@@ -5,7 +5,6 @@ Has a command's own process report its failures: `nupp run --debug`, and the pro
 A launcher that already made a run names it in the environment, and the process reports
 there. Otherwise a person typed the command, and the run is made and ended here.
 ]]
-module nupp.tools.debug.session
 
 local fs = require("nupp.compiler.fs")
 local launch = require("nupp.tools.debug.launch")

@@ -6,7 +6,6 @@ the program goes to it first: which modules take a program's errors for a tool, 
 field names hold what no report may show, and the values of the environment's
 variables, which are where a program's secrets usually come from.
 ]]
-module nupp.tools.debug.reporting
 
 local calls = require("nupp.runtime.reportcalls")
 local fs = require("nupp.compiler.fs")

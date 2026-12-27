@@ -6,7 +6,6 @@ apart into the frames of the failing thread, their variables, and the objects th
 reach. The file may be cut short or altered, so every length is checked against what
 is left, and a report that doesn't hold is refused with what is wrong.
 ]]
-module nupp.tools.debug.report
 
 --- What a variable, a field or an element has. `object` names something in the
 --- report's `objects` by its number, and `text` is a constant string.

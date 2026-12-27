@@ -13,7 +13,6 @@ A run is a folder in the user's state folder, never in the project:
 The folders are their owner's alone. A deleted run's name goes in the project's `names`
 file first, so asking for it answers that it expired and it is never given out again.
 ]]
-module nupp.tools.debug.runs
 
 const json = require("serde.json")
 local calls = require("nupp.runtime.filesystemcalls")

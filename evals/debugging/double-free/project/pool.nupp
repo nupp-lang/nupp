@@ -1,5 +1,4 @@
 -- A fixed set of slots for the things in a game, handed out and taken back.
-module pool
 
 export record Thing
     kind: string
