@@ -170,10 +170,10 @@ local function libraryOwnerOf(registry: any, library: any): any
     return nil
 end
 
---- Every place `text` reaches a builtin it is not part of, as `path:line` lines:
---- a require of one of its modules, static or literal dynamic, an import or a
---- qualified path of one, an `@requires-dynamically` naming one, and a `cdef` binding one
---- of its libraries.
+--- Every place `text` reaches a builtin it is not part of, as `path:line` lines: a
+--- require of one of its modules, static or literal dynamic, an import or a qualified
+--- path of one, an `@requires-dynamically` naming one, and a `cdef` binding one of its
+--- libraries.
 local function reaches(registry: any, text: any, path: any, display: any): any
     local own = ownerOf(registry, moduleOf(text, path))
     local found = {}

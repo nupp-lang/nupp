@@ -319,10 +319,10 @@ function M.everyLintIsWellFormed(): nil
         assert(lint.code and lint.code:match("^NUPP%d+$"), at .. ": code must be NUPPnnnn")
         assert(check.lintCategories[lint.category], at .. ": no such category: " .. tostring(lint.category))
         categoryMembers[lint.category] = true
-        -- `off` is a legal default for an opt-in category or lint only. Everywhere else it
-        -- would make a lint nothing reports and nobody meets, which is the same as
-        -- not writing it; where a lint is opt-in being quiet is the entry's point,
-        -- and `nupp lints` is where it is still met.
+        -- `off` is a legal default for an opt-in category or lint only. Everywhere else
+        -- it would make a lint nothing reports and nobody meets, which is the same as
+        -- not writing it; where a lint is opt-in being quiet is the entry's point, and
+        -- `nupp lints` is where it is still met.
         assert(check.lintLevels[lint.level], at .. ": no such default level: " .. tostring(lint.level))
         assert(
             lint.level ~= "off" or check.lintOptIn[lint.category] or lint.optIn,

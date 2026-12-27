@@ -246,7 +246,8 @@ local function runsAsModule(result: any, module: any): boolean
     local value = loader("nupp.compiler.syntax.cst").moduleValue(result.root)
     local kind = value and value.kind
 
-    return hasModuleSyntax(result) or kind ~= "call" and kind ~= "methodCall" and kind ~= "safeCall" and kind ~= "vararg"
+    return hasModuleSyntax(result)
+        or kind ~= "call" and kind ~= "methodCall" and kind ~= "safeCall" and kind ~= "vararg"
 end
 
 --- Loads a checked parse as a function that runs the fragment's body and
