@@ -246,7 +246,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
     local intReg, floatReg = (registers as Registers).ints, (registers as Registers).floats
     local intCount, floatCount = (registers as Registers).intCount, (registers as Registers).floatCount
-    local typedValues = next(typedClass) ~= nil or typedPlan.count > 0 or doubled
+    -- Every function a typed build writes is typed, one that holds no number too, so
+    -- compiled code can take it and a call into it stays in that code.
+    local typedValues = typing ~= nil
     local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g, typing and typing.wraps) or {}
     -- How often each value is read, and those that are minus one, for the
     -- opcodes that stand for more than one operation.
