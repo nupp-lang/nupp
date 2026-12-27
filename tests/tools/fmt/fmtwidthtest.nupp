@@ -8,7 +8,7 @@ local displayWidth: any = loader("nupp.tools.fmt.displaywidth")
 
 local function fmt1(src: any): any
     local text, errors = formatter:format(src, "test")
-    assert(#errors == 0, "unexpected format errors: " .. (errors[1] and errors[1].msg or ""))
+    assert(#errors == 0, "unexpected format errors: " .. (errors[1] and errors[1].message or ""))
     return text
 end
 
@@ -113,7 +113,7 @@ function M.customWidthBreaksALineThatFitsTheDefault(): nil
 
     local narrow = fmt.new({width = 40})
     local got, errors = narrow:format(src, "test")
-    assert(#errors == 0, "unexpected format errors: " .. (errors[1] and errors[1].msg or ""))
+    assert(#errors == 0, "unexpected format errors: " .. (errors[1] and errors[1].message or ""))
     testAssert.eq(
         got,
         lines(

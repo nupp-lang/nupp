@@ -214,7 +214,7 @@ function M.arenaLowersThroughTheStorageContract(): nil
     testAssert.eq(
         #diags,
         0,
-        "an arena checks through the storage contract" .. (diags[1] and (": " .. diags[1].msg) or "")
+        "an arena checks through the storage contract" .. (diags[1] and (": " .. diags[1].message) or "")
     )
 end
 
@@ -387,7 +387,7 @@ return useFile
         local parsed = parser.parse(source, "file-view-effects.nupp")
         testAssert.eq(#parsed.errors, 0)
         for _, diagnostic in ipairs(check.check(parsed, "file-view-effects.nupp", env) or {}) do
-            testAssert.ne(diagnostic.severity, "error", diagnostic.msg)
+            testAssert.ne(diagnostic.severity, "error", diagnostic.message)
         end
         assert(parsed.effects["runtime.file_views"], "checking a parameter-only " .. method .. " records its feature")
         assert(native.expand(parsed.effects)["stdlib.io"], "the view carries its byte-stream runtime")

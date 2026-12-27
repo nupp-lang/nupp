@@ -388,6 +388,7 @@ local rules = {
         {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
             ["tests/stdlib/io/gpu/gpudevicetest.nupp"] = true,
+            ["tests/stdlib/io/gpu/gpusnapshottest.nupp"] = true,
             ["tests/stdlib/io/gpu/gpuspirvtest.nupp"] = true,
             ["tests/stdlib/io/gpu/gpusupport.nupp"] = true,
             ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
@@ -462,6 +463,7 @@ local rules = {
         }
     },
     {"^nupp%.lua$", {"everything"}},
+    {"^package%.nupp$", {"everything"}},
 }
 
 -- Every job `required-ci` can wait on. Adding one here without adding it to the

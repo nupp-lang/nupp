@@ -16,9 +16,9 @@ local M = {}
 local function checked(name: string, source: string): (any, string)
     local path: string = fs.absolute(HERE .. "/" .. name .. ".nupp")
     local parsed: any = parser.parse(source, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg or "syntax errors")
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message or "syntax errors")
     local diagnostics: any = check.check(parsed, path, env, {moduleName = name, strict = false})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "diagnostics")
 
     return parsed, path
 end

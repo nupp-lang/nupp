@@ -1,4 +1,7 @@
+-- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
 return {
+    -- No edition: the pinned compiler does not know the key.
+    -- The typed kernels.
     include = {"typed"},
     build = {
         targets = {
@@ -20,5 +23,5 @@ return {
                 aot = "off",
             }
         }
-    },
+    }
 }

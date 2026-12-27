@@ -520,7 +520,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 c.fixedWidth.markLiteral(node, value)
                 return T.literal(value, t.base)
             end
-            return (t == T.any or fixedWidth.isValue(t)) and T.number or t
+            if t == T.any then
+                -- Edition 2 has no `number` to say the result is some number.
+                return c.edition == 2 and T.any or T.number
+            end
+            return fixedWidth.isValue(t) and T.number or t
         elseif op == "~" then
             local family = simdFamily(t)
             if family == "Vector" or family == "Mask" then
@@ -813,6 +817,9 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             if floating(lt) or floating(rt) then
                 return T.float
+            end
+            if c.edition == 2 and (lt == T.any or rt == T.any) then
+                return T.any
             end
             return T.number
 

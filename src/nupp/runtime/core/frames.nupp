@@ -103,7 +103,7 @@ end
 -- bump storage from `base` to `limit`, the guard gap past it, the next
 -- free byte at `cursor`, the bytes the reservation maps from `base`, and
 -- the end of what is committed. A base of zero is a stack not yet
--- reserved (`stacks.reserveData`).
+-- reserved (`datastacks.reserveData`).
 export struct DataStack
     base: uint64
     limit: uint64
@@ -172,7 +172,7 @@ local function depth(stack: voidptr): uint64
     ) - native.load64(stack, native.fieldOffset<DataStack>("base"))
 end
 
--- Data stack `which` (stacks.VALUES, OTHER or RAW) of the stacks at `data`.
+-- Data stack `which` (datastacks.VALUES, OTHER or RAW) of the stacks at `data`.
 local function stackOf(data: uint64, which: uint64): voidptr
     return native.pointer(data + which * native.sizeOf<DataStack>())
 end

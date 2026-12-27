@@ -13,7 +13,7 @@ const EXECUTABLE = "vm-column-simd"
 -- Fails on any diagnostic that is not a warning.
 local function onlyWarnings(diagnostics: any): nil
     for _, diagnostic in ipairs(diagnostics) do
-        testAssert.eq(diagnostic.severity, "warning", diagnostic.code .. ": " .. diagnostic.msg)
+        testAssert.eq(diagnostic.severity, "warning", diagnostic.code .. ": " .. diagnostic.message)
     end
 end
 

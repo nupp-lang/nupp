@@ -35,8 +35,9 @@ export type Declaration = {
     comptimeOnly: boolean?,
 
     --- A constant written as a restore policy, `M.policy<T, D>(...)`. The checker
-    --- decides whether it is one; the header only says where to look.
-    restorePolicy: boolean?,
+    --- decides whether it is one; the header only says where to look, and for
+    --- which type: the last part of the name `T` is written with.
+    restorePolicy: string?,
     deprecated: any?,
 
     --- The token it was named at. `any` because it is a copy of a token rather than
@@ -68,14 +69,19 @@ local function declarationKind(stat): string
     return "type"
 end
 
---- Whether an initializer is spelled as a restore policy declaration. Only
---- `M.policy<T, D>(...)` declares one, which the checker holds every call of
---- `nupp.snapshot.policy` to, so this syntactic test finds every declaration.
-local function spelledRestorePolicy(expr): boolean
+--- The name of the type an initializer written as a restore policy declaration
+--- covers, or nil for any other. Only `M.policy<T, D>(...)` declares one, which
+--- the checker holds every call of `nupp.snapshot.policy` to, so this syntactic
+--- test finds every declaration.
+local function spelledRestorePolicy(expr): string?
     local callee = expr and expr.kind == "call" and expr.typeArgs and expr.obj or nil
     local member = callee and callee.kind == "dotIndex" and callee.name or nil
 
-    return member ~= nil and member.text == "policy"
+    if not member or member.text ~= "policy" then
+        return nil
+    end
+
+    return cst.writtenTypeName(expr.typeArgs[1])
 end
 
 local function annotationString(expr): string?
@@ -286,7 +292,7 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
                         signature = declarationSignature(stat, declaration),
                         isAnnotation = isAnnotation,
                         deprecated = deprecated,
-                        restorePolicy = spelledRestorePolicy(initializer) or nil,
+                        restorePolicy = initializer and spelledRestorePolicy(initializer) or nil,
                     }
                 end
             end

@@ -5,7 +5,7 @@ A file is planned in two passes, each from the checker's types:
 
 1. Checked by edition 1, the positions it counts from 1 are moved to count from
    0. `for i = 1, #t do` becomes `for i = 0, #t - 1 do` when every use of `i` in
-   the body indexes `t`; `t[#t + 1] = v` becomes the append `t[#t] = v`; a
+   the body indexes `t` or another array; `t[#t + 1] = v` becomes the append `t[#t] = v`; a
    constant key or position argument, `#t`, and `k + n` or `k - n` are written
    one less; and the positions a library function reports are left alone where
    the tool can follow them from the call to the library position they feed.
@@ -25,6 +25,8 @@ package and changes nothing. See specs/todo/language/editions-and-migration.md.
 ]]
 module nupp.tools.editionmigrate
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local diagnosticsource = require("nupp.compiler.diagnosticsource")
 local packagemanifest = require("nupp.compiler.packagemanifest")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
@@ -33,6 +35,7 @@ local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editiontypes = require("nupp.compiler.check.editiontypes")
+local editiongroups = require("nupp.tools.editiongroups")
 local migrate = require("nupp.tools.migrate")
 
 --- The code every flagged site is reported under.
@@ -48,6 +51,16 @@ export record Rewrite
     col: integer
 end
 
+--- A site the tool left for a person, by the rule that stopped it and its place.
+export record Flag
+    rule: string
+    line: integer
+    col: integer
+
+    --- What `nupp migrate` reports for it.
+    diagnostic: diagnosticMod.Diagnostic
+end
+
 --- One file's plan: the text it becomes, the edits that make it, and what the
 --- tool rewrote and flagged.
 export record FilePlan
@@ -56,7 +69,7 @@ export record FilePlan
     text: string
     edits: {migrate.Edit}
     rewrites: {Rewrite}
-    flagged: {any}
+    flagged: {Flag}
 end
 
 --- A package's plan: its files, and the manifest edit that names edition 2.
@@ -66,7 +79,10 @@ export record PackagePlan
     manifestText: string?
     edition: integer
     files: {FilePlan}
-    flagged: {any}
+    flagged: {Flag}
+
+    --- The test groups to rename, when nothing is in the way.
+    groups: editiongroups.Plan?
 end
 
 --- Which arguments of each library function are positions, by the 1-based
@@ -173,7 +189,7 @@ local function offsetBy(node: any, op: string): integer?
 end
 
 --- The planner for one source file.
-local function planner(path: string, source: string, flags: {any}, rewrites: {Rewrite}, edits: {migrate.Edit}): any
+local function planner(path: string, source: string, flags: {Flag}, rewrites: {Rewrite}, edits: {migrate.Edit}): any
     local self: any = {}
 
     local function at(node: any): any
@@ -185,18 +201,19 @@ local function planner(path: string, source: string, flags: {any}, rewrites: {Re
         local last = cst.lastToken(node)
         flags[
             #flags + 1
-        ] = {
-            filename = path,
-            code = FLAGGED,
-            severity = "warning",
-            msg = reason,
-            line = first and first.line,
-            col = first and first.col,
-            offset = first and first.offset,
-            length = first and last and last.offset + #last.text - first.offset or nil,
+        ] = Flag(
             rule = rule,
-            notes = {"rule: " .. rule},
-        }
+            line = first and first.line or 1,
+            col = first and first.col or 1,
+            diagnostic = diagnosticMod.at(
+                path,
+                first and first.offset or 0,
+                first and last and last.offset + #last.text - first.offset or 0,
+                FLAGGED,
+                reason,
+                {severity = "warning", notes = {"rule: " .. rule}}
+            )
+        )
     end
 
     function self.rewrote(node: any, rule: string): nil
@@ -363,25 +380,22 @@ local function usesOf(root: any, definition: any, parents: {[any]: any}): {any}
     return found
 end
 
---- The index `use` keys into the array written `array`, when `use` is that key
---- or that key plus or minus a constant; nil otherwise.
-local function keyedIndex(use: any, parents: {[any]: any}, array: string): any
+--- The index `use` keys, when `use` is that key or that key plus or minus a
+--- constant, into an array or an open table a local names; nil otherwise. A
+--- position keys any array alike, whichever one it was counted in.
+local function keyedIndex(use: any, parents: {[any]: any}): any
     local key = use
     local parent = parents[use]
     if parent and parent.kind == "binop" and parent.lhs == use and (offsetBy(parent, "+") or offsetBy(parent, "-")) then
         key = parent
         parent = parents[parent]
     end
-    if parent
-        and parent.kind == "bracketIndex"
-        and parent.expr == key
-        and parent.obj
-        and shape(parent.obj) == array
-    then
-        return parent
+    if not parent or parent.kind ~= "bracketIndex" or parent.expr ~= key or not parent.obj then
+        return nil
     end
+    local objType = parent.obj.inferredType
 
-    return nil
+    return (positional(objType) or open(objType) and definitionOf(parent.obj) ~= nil) and parent or nil
 end
 
 --- The most byte values a `string.char` is rewritten for, one write each.
@@ -637,19 +651,36 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
         handled[node] = true
     end
 
-    -- Each use of a loop's index must key the array the loop walks.
-    local function indexesOnly(body: any, definition: any, array: string): {any}?
-        local sites: {any} = {}
+    -- The untyped locals filled at the positions a loop counts, which makes them
+    -- lists, by definition.
+    local listed: {[any]: boolean} = {}
+
+    -- Marks each array a loop's index keys as handled, since the index and the
+    -- array both count from 0 in edition 2. Answers whether every use of the index
+    -- is such a key. An open table is known to be a list once `moves` or that
+    -- answer says that the index counts from 0.
+    local function keysOnly(body: any, definition: any, moves: boolean): boolean
+        local all = true
+        local filled: {any} = {}
         local localParents: {[any]: any} = {}
         for _, use in ipairs(usesOf(body, definition, localParents)) do
-            local site = keyedIndex(use, localParents, array)
-            if not site then
-                return nil
+            local site = keyedIndex(use, localParents)
+            if site then
+                handled[site] = true
+                if open(site.obj.inferredType) then
+                    filled[#filled + 1] = definitionOf(site.obj)
+                end
+            else
+                all = false
             end
-            sites[#sites + 1] = site
+        end
+        if all or moves then
+            for _, table_ in ipairs(filled) do
+                listed[table_] = true
+            end
         end
 
-        return sites
+        return all
     end
 
     -- The reported positions of a local the tool follows: every use a library
@@ -729,30 +760,17 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
             local array = lengthOf(node.stop)
             if literal(node.start) == 1 and node.step == nil and array and node.var and node.body then
                 local arrayType = array.inferredType
-                local sites = arrayType
-                    and (positional(arrayType) or open(arrayType))
-                    and indexesOnly(node.body, node.var.definition, shape(array))
-                    or nil
-                if sites then
+                local walks = arrayType and (positional(arrayType) or open(arrayType))
+                if walks and keysOnly(node.body, node.var.definition, false) then
                     p.replace(node.start, "0")
                     p.append(node.stop, " - 1")
                     p.rewrote(node, "loop")
-                    for _, site in ipairs(sites) do
-                        handled[site] = true
-                    end
                 else
                     p.flag(
                         node,
                         "loop",
                         ("`%s` is used other than as an index of `%s`"):format(node.var.text, p.text(array))
                     )
-                    local loopParents: {[any]: any} = {}
-                    for _, use in ipairs(usesOf(node.body, node.var.definition, loopParents)) do
-                        local site = keyedIndex(use, loopParents, shape(array))
-                        if site then
-                            handled[site] = true
-                        end
-                    end
                 end
             end
         elseif node.kind == "forinStmt" then
@@ -765,19 +783,7 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     if index.definition then
                         moving[index.definition] = true
                     end
-                    local sites = indexesOnly(node.body, index.definition, shape(walked))
-                    if sites then
-                        for _, site in ipairs(sites) do
-                            handled[site] = true
-                        end
-                    else
-                        local loopParents: {[any]: any} = {}
-                        for _, use in ipairs(usesOf(node.body, index.definition, loopParents)) do
-                            local site = keyedIndex(use, loopParents, shape(walked))
-                            if site then
-                                handled[site] = true
-                            end
-                        end
+                    if not keysOnly(node.body, index.definition, true) then
                         p.flag(
                             node,
                             "loop",
@@ -788,15 +794,16 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     end
                 end
             end
-        elseif node.kind == "assignStmt" and #node.targets == 1 and #node.exprs == 1 then
-            local target = node.targets[1]
-            local key = target.kind == "bracketIndex" and target.expr or nil
-            local counted = key and offsetBy(key, "+") == 1 and lengthOf(key.lhs) or nil
-            local objType = target.obj and target.obj.inferredType
-            if counted and (positional(objType) or open(objType)) and shape(counted) == shape(target.obj) then
-                p.replace(key, "#" .. p.text(counted))
-                p.rewrote(node, "append")
-                handled[target] = true
+        elseif node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets) do
+                local key = target.kind == "bracketIndex" and target.expr or nil
+                local counted = key and offsetBy(key, "+") == 1 and lengthOf(key.lhs) or nil
+                local objType = target.obj and target.obj.inferredType
+                if counted and (positional(objType) or open(objType)) and shape(counted) == shape(target.obj) then
+                    p.replace(key, "#" .. p.text(counted))
+                    p.rewrote(node, "append")
+                    handled[target] = true
+                end
             end
         elseif node.kind == "localStmt" and node.exprs and #node.exprs == 1 and reportedCall(node.exprs[1]) then
             for _, name in ipairs(node.names) do
@@ -822,10 +829,26 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
         end
     end)
 
+    -- Whether the key of `node` is a position whatever type its table has: the
+    -- table is filled as a list, or the key is measured by its length, as `t[#t]`
+    -- and `t[#t - 1]` are.
+    local function measured(node: any): boolean
+        local definition = definitionOf(node.obj)
+        if definition and listed[definition] then
+            return true
+        end
+        local by = lengthOf(node.expr)
+        if not by and (offsetBy(node.expr, "+") or offsetBy(node.expr, "-")) then
+            by = lengthOf(node.expr.lhs)
+        end
+
+        return by ~= nil and shape(by) == shape(node.obj)
+    end
+
     eachNode(root, function(node: any, parent: any): nil
         if node.kind == "bracketIndex" and not handled[node] and node.expr and node.expr.kind ~= "string" then
             local objType = node.obj and node.obj.inferredType
-            if open(objType) and numeric(node.expr.inferredType) then
+            if open(objType) and numeric(node.expr.inferredType) and not measured(node) then
                 p.flag(
                     node,
                     "position",
@@ -839,7 +862,7 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     "position",
                     ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(node.expr))
                 )
-            elseif positional(objType) then
+            elseif positional(objType) or open(objType) and measured(node) then
                 local moved = lessOne(p, node.expr)
                 if moved then
                     p.replace(node.expr, moved)
@@ -991,24 +1014,21 @@ local function flagAt(
     rule: string,
     reason: string,
     notes: {string}
-): any
-    local line, col = nil, nil
+): Flag
+    local line: integer, col: integer = 1, 1
     if offset then
         line, col = lineAndColumn(source, offset as integer)
     end
 
-    return {
-        filename = path,
-        code = FLAGGED,
-        severity = "warning",
-        msg = reason,
+    return Flag(
+        rule = rule,
         line = line,
         col = col,
-        offset = offset,
-        length = length,
-        rule = rule,
-        notes = notes,
-    }
+        diagnostic = diagnosticMod.at(path, offset or 0, offset and length or 0, FLAGGED, reason, {
+            severity = "warning",
+            notes = notes
+        })
+    )
 end
 
 --- An annotation an edition 2 fix writes, with each long sized name short.
@@ -1026,10 +1046,10 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
     local check = require("nupp.compiler.check")
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
-        return nil, parsed.errors[1].msg, parsed.errors[1]
+        return nil, parsed.errors[1].message, parsed.errors[1]
     end
     check.check(parsed, path, env, {edition = 1})
-    local flags: {any} = {}
+    local flags: {Flag} = {}
     local rewrites: {Rewrite} = {}
     local edits: {migrate.Edit} = {}
     local p = planner(path, source, flags, rewrites, edits)
@@ -1057,25 +1077,32 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
 
     local again = parser.parse(moved, path)
     if #again.errors > 0 then
-        return nil, ("%s: the moved positions do not parse: %s"):format(path, again.errors[1].msg), again.errors[1]
+        return nil, ("%s: the moved positions do not parse: %s"):format(path, again.errors[1].message), again.errors[1]
     end
     local fixes: {migrate.Edit} = {}
     for _, diagnostic in ipairs((check.check(again, path, env, {edition = TARGET}))) do
         local rule = FIXED[diagnostic.code]
         local fix = rule and diagnostic.fixes and diagnostic.fixes[1]
-        local original = diagnostic.offset and backward(diagnostic.offset, first) or nil
+        local place = diagnostic.span
+        local original = place.offset > 0 and backward(place.offset, first) or nil
         if fix then
             for _, edit in ipairs(fix.edits) do
                 fixes[
                     #fixes + 1
-                ] = migrate.Edit(offset = edit.offset, length = edit.length, newText = shortNames(edit.newText))
+                ] = migrate.Edit(
+                    offset = edit.span.offset,
+                    length = edit.span.length,
+                    newText = shortNames(edit.newText)
+                )
             end
-            rewrites[
-                #rewrites + 1
-            ] = Rewrite(rule = rule as string, line = diagnostic.line or 0, col = diagnostic.col or 0)
+            local line: integer, col: integer = 0, 0
+            if place.offset > 0 then
+                line, col = lineAndColumn(moved, place.offset)
+            end
+            rewrites[#rewrites + 1] = Rewrite(rule = rule as string, line = line, col = col)
         elseif rule or REFUSED[diagnostic.code] then
             local refused = (rule or REFUSED[diagnostic.code]) as string
-            flags[#flags + 1] = flagAt(path, source, original, diagnostic.length, refused, diagnostic.msg, {
+            flags[#flags + 1] = flagAt(path, source, original, place.length, refused, diagnostic.message, {
                 "rule: " .. refused,
                 "edition 2 reports " .. diagnostic.code,
             })
@@ -1149,8 +1176,48 @@ export function manifestWithEdition(text: string): string?
     return nil
 end
 
+--- The first thing edition 2 reads differently in `source`, by rule and
+--- position, or nil when it reads as it did.
+local function firstDifference(source: string, path: string, env: any): (string?, integer?)
+    local plan, why, diagnostic = planSource(source, path, env)
+    if not plan then
+        return tostring(why), diagnostic and diagnostic.span.offset
+    end
+    local rewrite, flag = plan.rewrites[1], plan.flagged[1]
+    if rewrite then
+        local read = diagnosticsource.sourceReader({[path] = source})(path)
+
+        return rewrite.rule, diagnosticsource.offsetAt(read, rewrite.line, rewrite.col)
+    elseif flag then
+        return flag.rule, flag.diagnostic.span.offset
+    end
+
+    return nil, nil
+end
+
+-- Why the test groups `planned` stay where they are.
+local function groupFlags(planned: editiongroups.Plan): {Flag}
+    local flags: {Flag} = {}
+    for _, problem in ipairs(planned.problems) do
+        flags[
+            #flags + 1
+        ] = flagAt(
+            planned.source,
+            planned.text,
+            problem.offset > 0 and problem.offset or nil,
+            0,
+            editiongroups.RULE,
+            ("%s stays `groups.lua`: %s"):format(editiongroups.LUA_FILE, problem.message),
+            {"rule: " .. editiongroups.RULE, "reported as " .. problem.code}
+        )
+    end
+
+    return flags
+end
+
 --- Plan the migration of the package rooted at `root`: every module under its
---- include roots, and its manifest.
+--- include roots, its test groups, and its manifest. Only the test groups are left
+--- to move in a package that is edition 2 already.
 export function planPackage(root: string): (PackagePlan?, string?, any)
     local envMod = require("nupp.compiler.project.env")
     local fs = require("nupp.compiler.fs")
@@ -1159,18 +1226,26 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     local manifestSource = fs.readFile(manifestPath)
     if not manifestSource then
         local message = manifestPath .. " is not a package manifest"
-        return nil, message, {filename = manifestPath, code = "NUPP0001", msg = message}
+        return nil, message, diagnosticMod.about(manifestPath, "NUPP0001", message)
     end
     local env: any = envMod.new(root, {cache = false})
     local current = edition.of(env.config)
-    local flags: {any} = {}
+    local flags: {Flag} = {}
+    local groups = editiongroups.plan(root, env, function(source: string, path: string): (string?, integer?)
+        return firstDifference(source, path, env)
+    end)
+    if groups and #groups.problems > 0 then
+        flags = groupFlags(groups as editiongroups.Plan)
+        groups = nil
+    end
     if current == TARGET then
         return PackagePlan(
             root = root,
             manifestPath = manifestPath,
             edition = current,
             files = {},
-            flagged = flags
+            flagged = flags,
+            groups = groups
         ), nil
     end
     local files: {FilePlan} = {}
@@ -1178,9 +1253,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
         if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
             local source, readErr = fs.readFile(path)
             if not source then
-                return nil, path .. ": " .. tostring(
-                    readErr
-                ), {filename = path, code = "NUPP0001", msg = tostring(readErr)}
+                return nil, path .. ": " .. tostring(readErr), diagnosticMod.about(path, "NUPP0001", tostring(readErr))
             end
             local plan, why, diagnostic = planSource(source as string, path, env)
             if not plan then
@@ -1196,14 +1269,17 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     if not manifestText then
         flags[
             #flags + 1
-        ] = {
-            filename = manifestPath,
-            code = FLAGGED,
-            severity = "warning",
-            msg = "the manifest returns no table literal to add `edition = 2` to",
+        ] = Flag(
             rule = "manifest",
-            notes = {"rule: manifest"},
-        }
+            line = 1,
+            col = 1,
+            diagnostic = diagnosticMod.about(
+                manifestPath,
+                FLAGGED,
+                "the manifest returns no table literal to add `edition = 2` to",
+                {severity = "warning", notes = {"rule: manifest"}}
+            )
+        )
     end
 
     return PackagePlan(
@@ -1212,11 +1288,13 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
         manifestText = manifestText,
         edition = current,
         files = files,
-        flagged = flags
+        flagged = flags,
+        groups = groups
     ), nil
 end
 
---- Write a package plan: each changed file, then the manifest.
+--- Write a package plan: each changed file, the test groups' new name, then the
+--- manifest.
 ---
 --- @return nil, or the path that could not be written and why
 export function write(plan: PackagePlan): (string?, string?)
@@ -1227,6 +1305,12 @@ export function write(plan: PackagePlan): (string?, string?)
             if not wrote then
                 return file.path, tostring(err)
             end
+        end
+    end
+    if plan.groups then
+        local path, problem = editiongroups.move(plan.groups as editiongroups.Plan)
+        if path then
+            return path, problem
         end
     end
     if plan.manifestText then
@@ -1269,7 +1353,7 @@ export function counts(plan: PackagePlan): {[string]: {
         end
     end
     for _, flag in ipairs(plan.flagged) do
-        local found = entry(flag.rule as string)
+        local found = entry(flag.rule)
         found.flagged += 1
     end
 

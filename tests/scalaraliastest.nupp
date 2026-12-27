@@ -12,13 +12,13 @@ local M = {}
 
 local function checked(source: string): any
     local parsed: any = parser.parse(source, "=scalar_alias.nupp")
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics: any = checker.check(parsed, "=scalar_alias.nupp", env, {
         moduleName = "scalar_alias",
         strict = false
     })
     for _, diagnostic in ipairs(diagnostics) do
-        test.ne(diagnostic.severity, "error", diagnostic.msg)
+        test.ne(diagnostic.severity, "error", diagnostic.message)
     end
 
     return parsed
