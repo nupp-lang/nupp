@@ -84,7 +84,7 @@ do
 end
 
 -- The direction a popen file does not have fails, and a pipe does not seek.
--- Main answers these without C's errno, where Lua's twin has 9 and 29.
+-- Main answers these without C's errno, where Lua gives 9 and 29.
 do
     local w = assert(popen("cat > /dev/null", "w"))
     local nothing, message, code = w:read("a")
@@ -112,7 +112,7 @@ do
     local r = assert(io.open(base .. "-big", "r"))
     check(r:read("a") == big)
     r:close()
-    -- os.execute answers main's Lua 5.1 status (5bafa3970), where the twin has true.
+    -- os.execute answers main's Lua 5.1 status (5bafa3970), where Lua gives true.
     check(os.execute("rm " .. base .. "-big " .. base .. "-written") as integer == 0)
 end
 

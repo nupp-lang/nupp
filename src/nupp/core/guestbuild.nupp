@@ -610,7 +610,7 @@ local CASES: {[string]: {
         modules = compilerextras()
     },
     -- The small compiler `nupp fixpoint --runtime core` is checked on before
-    -- the real one can build itself there (tests/core/guests/fixpoint.lua).
+    -- the real one can build itself there (tests/core/guests/fixpoint.nupp).
     fixpointcompiler = {
         fixture = "catalog-fixpoint-compiler",
         version = 8,
@@ -1271,49 +1271,57 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
     return answer
 end
 
--- The module that keeps `library` from being carried and the one it needs that has no
--- answer on the core, or that module alone when its source cannot be read.
-local function rejected(root: string, library: string, seen: {[string]: boolean}): (string, string?)
-    seen[library] = true
+-- Why `library` cannot be carried: the first module it reaches that does not parse, or
+-- that needs one the core has no answer for. Modules that require one another all fail
+-- `portable` when one of them does, so this looks at each for a reason of its own.
+local function rejected(root: string, library: string): string
     local graph: any = require("nupp.compiler.vm.graph")
-    local source = read(root .. "/" .. library .. (library:sub(-4) == ".lua" and "" or ".nupp"))
-    local parsed = parser.parse(source, root .. "/" .. library)
-    local declared = cst.declaredModule(parsed.root)
-    local needed: {string} = {}
-    local backend = declared and require("nupp.compiler.native").backend(declared)
-    if backend and (librarypath(root, backend) ~= nil or not graph.corecallmodule(backend)) then
-        needed[1] = backend
-    end
-    for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
-        needed[#needed + 1] = name
-    end
-    for _, name in ipairs(needed) do
-        local found = librarypath(root, name)
-        if found == nil then
-            if name == backend or unansweredhost(name) then
-                return declared or library, name
+    local queue: {string} = {library}
+    local queued: {[string]: boolean} = {[library] = true}
+    local at = 1
+    while queue[at] ~= nil do
+        local module = queue[at]
+        at += 1
+        local source = read(root .. "/" .. module .. (module:sub(-4) == ".lua" and "" or ".nupp"))
+        local parsed = parser.parse(source, root .. "/" .. module)
+        local declared = cst.declaredModule(parsed.root) or libraryName(root, module)
+        local problem = parsed.errors[1]
+        if problem ~= nil then
+            local _, breaks = source:sub(1, problem.span.offset):gsub("\n", "")
+
+            return ("%s does not parse: line %d: %s"):format(declared, breaks + 1, problem.message)
+        end
+        local needed: {string} = {}
+        local backend = require("nupp.compiler.native").backend(declared)
+        if backend and (librarypath(root, backend) ~= nil or not graph.corecallmodule(backend)) then
+            needed[1] = backend
+        end
+        for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+            needed[#needed + 1] = name
+        end
+        for _, name in ipairs(needed) do
+            local found = librarypath(root, name)
+            local host = found == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/") and not portable(root, found)
+            if host or found == nil and (name == backend or unansweredhost(name)) then
+                return ("%s needs %s, which the core does not answer"):format(declared, name)
+            elseif found ~= nil and not queued[found] then
+                queued[found] = true
+                queue[#queue + 1] = found
             end
-        elseif found == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/") and not portable(root, found) then
-            return declared or library, name
-        elseif not seen[found] and not portable(root, found) then
-            return rejected(root, found, seen)
         end
     end
 
-    return declared or library, nil
+    return libraryName(root, library) .. " cannot be carried"
 end
 
 --- Why a program that compiles source as it runs cannot carry the compiler, whose
 --- module `library` is. A package that left one of its modules out would fail far
 --- from the build that made it.
 export function compilerProblem(root: string, library: string): string
-    local module, needed = rejected(root, library, {})
-    local why = needed and " needs " .. needed .. ", which the core does not answer" or " cannot be carried"
-
-    return "the program uses `compiler`, and "
-        .. module
-        .. why
-        .. ". Build it with `--without compiler` to leave the compiler out"
+    return "the program uses `compiler`, and " .. rejected(
+        root,
+        library
+    ) .. ". Build it with `--without compiler` to leave the compiler out"
 end
 
 -- Whether `path` names a file from the root of a file system, Windows' drive
@@ -3303,14 +3311,7 @@ export function guest(
 ): any
     local target = runtimeTarget or coretarget.capture()
     assert(not aot or not (catalog or audited), "ahead-of-time code requires the bundled runtime")
-    -- Generated oracle programs (tests/core/guests/oracle.lua) live under build.
     local case = CASES[caseName]
-    if case == nil and caseName:match("^generated%d+$") then
-        case = {
-            fixture = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/build/core-guests/generated/" .. caseName,
-            version = 8
-        }
-    end
     if case ~= nil and case.rooted == true then
         case = {fixture = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. case.fixture, version = case.version}
     elseif case ~= nil and case.generated == true then

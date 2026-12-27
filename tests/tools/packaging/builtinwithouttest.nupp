@@ -196,6 +196,21 @@ function M.aCompilerModuleTheCoreCannotCarryIsNamed(): nil
     scratchdir.remove(root)
 end
 
+-- Modules that require one another all fail for the one that does not parse.
+function M.aCompilerModuleThatDoesNotParseIsNamed(): nil
+    local root = scratch()
+    assert(loader("nupp.compiler.fs").mkdir(root .. "/src"))
+    write(root .. "/src/service.nupp", "const part = require(\"part\")\nreturn part\n")
+    write(
+        root .. "/src/part.nupp",
+        "const service = require(\"service\")\nconst broken = require(\"broken\")\nreturn {service, broken}\n"
+    )
+    write(root .. "/src/broken.nupp", "module broken\n\nconst service = require(\"service\")\nreturn service\n")
+    local problem = loader("nupp.core.guestbuild").compilerProblem(root, "src/service")
+    assert(problem:find("broken does not parse: line 1: ", 1, true), problem)
+    scratchdir.remove(root)
+end
+
 function M.aHostThatCannotProvideItFailsTheSameWay(): nil
     if skipped() then
         return

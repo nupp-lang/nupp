@@ -84,7 +84,7 @@ parser and table implementation.
 
 ```sh
 cd tests/core/guests
-NUPP_COMPILER_ROOT="$PWD/../../.." ../../../bin/nupp run run.lua markdown clihosts
+NUPP_COMPILER_ROOT="$PWD/../../.." ../../../bin/nupp run run.nupp markdown clihosts
 ```
 
 The five-target C library workflow blocks Rust tools, checks cold/warm

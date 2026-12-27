@@ -496,7 +496,7 @@ function M.theNativeCoreSelectsWhatNativeCodeDoes(): nil
             "fixpoint",
         })
     end
-    selects("tests/core/guests/run.lua", {
+    selects("tests/core/guests/run.nupp", {
         "fast-checks",
         "linux-integration",
         "macos-integration",
@@ -513,7 +513,7 @@ function M.theCoreSurfaceNamesWhatTheCoreRegressionStepRuns(): nil
         "src/nupp/compiler/vm/programgraph.nupp",
         "src/nupp/compiler/backend/arm64/select.nupp",
         "tests/core/guests/inventory.json",
-        "tests/core/units/run.lua"
+        "tests/core/units/run.nupp"
     }) do
         local selection = classifier().classify({path})
         test(selection.surfaces.core, path .. " should reach the core surface")

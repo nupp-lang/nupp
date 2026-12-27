@@ -216,12 +216,21 @@ export function loaded(_modules: any, saved: string): string
     return saved
 end
 
--- How many policies' modules are loading for `named`.
+-- How many modules are loading for `loadFor`.
 local loadingModules: integer = 0
 
---- Whether a module is loading only for the policy it declares.
+--- Whether a module is loading only for a type or policy it declares, which a restore
+--- needs.
 export function loading(): boolean
     return loadingModules > 0
+end
+
+--- Has `load` load module `name` for what it declares. A module that raises may have
+--- declared that first, so the caller looks for it rather than at an outcome.
+export function loadFor(load: function(string): any, name: string): nil
+    loadingModules += 1
+    local _ = pcall(load, name)
+    loadingModules -= 1
 end
 
 --- The policies a checkpoint tells the instance that restores it of, each type's key
@@ -271,9 +280,7 @@ export function named(name: string): Bound
     local moduleName = name:match("^([%w_%.]+)" .. SEPARATOR .. "[%w_%.]+$")
     if moduleName ~= nil then
         local load: any = require
-        loadingModules += 1
-        local _ = pcall(load, moduleName)
-        loadingModules -= 1
+        loadFor(load, moduleName)
         known = registry().byName[name]
     end
     if known == nil then

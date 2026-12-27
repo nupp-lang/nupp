@@ -1556,9 +1556,10 @@ struct nuppmapping *nuppwinmapfile (const char *path) {
   }
 
   /* Shared for deletion too, so a mapped file can still be replaced. */
-  HANDLE file = CreateFileW(
-      full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-      NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  HANDLE file =
+      CreateFileW(full, GENERIC_READ,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 
   if (file == INVALID_HANDLE_VALUE) {
     failpath(full);

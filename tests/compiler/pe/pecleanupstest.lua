@@ -5,7 +5,7 @@
 -- break or continue leaves it, and each temporary as its statement ends;
 -- an owner dropped releases at the drop, and one refilled releases its new
 -- value. Every other cleanup construct is a compile error that names it. The
--- core runs the fixture (tests/core/guests/run.lua, case peCleanups), whose
+-- core runs the fixture (tests/core/guests/run.nupp, case peCleanups), whose
 -- result records the order the owners closed in.
 -- Closures that take what they capture, adopted owners, fields taken out
 -- of a record and owners a protected call answers are built too.

@@ -22,6 +22,7 @@ struct nuppmapping {
 };
 
 #ifndef _WIN32
+
 /** Maps a regular file's bytes read-only, or answers NULL and sets errno. */
 struct nuppmapping *nupp_core_map_file (const char *path);
 
