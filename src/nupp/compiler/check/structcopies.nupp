@@ -20,7 +20,10 @@ local structwrites = require("nupp.compiler.check.structwrites")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local S = require("nupp.compiler.check.syntaxreads")
 
-local type Site = {node: any, use: structvalues.Use}
+local type Site = {
+    node: any,
+    use: structvalues.Use
+}
 
 --- Whether only its own function can reach the variable name token `name` stands for.
 local function own(facts: structwrites.Writes, name: any): boolean

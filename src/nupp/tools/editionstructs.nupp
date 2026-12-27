@@ -25,16 +25,21 @@ export const RULE = "struct"
 --- Reports the source a flagged site stands at, its rule and its reason.
 export type Report = function(any, string, string): nil
 
+-- Why a site of each kind is flagged, by what gives the struct its new place.
+const REASONS: {
+    binding: string,
+    argument: string,
+    store: string
+} = {
+    binding = "`%s` is copied here in edition 2, and one of the two is changed afterward",
+    argument = "`%s` is copied for the call in edition 2, and one of the two is changed afterward",
+    store = "`%s` is copied when it is stored in edition 2, and one of the two is changed afterward"
+}
+
 --- Flags through `report` each site of `parsed`, checked as edition 1, that edition 2
 --- gives another meaning. `textOf` answers a node's source.
 export function flag(parsed: any, textOf: function(any): string, report: Report): nil
     local facts = structwrites.read(parsed.root)
-    local reasons: {[string]: string} = {
-        binding = "`%s` is copied here in edition 2, and one of the two is changed afterward",
-        argument = "`%s` is copied for the call in edition 2, and one of the two is changed afterward",
-        store = "`%s` is copied when it is stored in edition 2, and one of the two is changed afterward"
-    }
-
     structvalues.each(syntaxview.begin(parsed), parsed.root, function(node: any, use: structvalues.Use): nil
         local source = facts.placeOf(node)
         if source == nil then
@@ -61,7 +66,8 @@ export function flag(parsed: any, textOf: function(any): string, report: Report)
             or facts.after(facts.destination(node), node)
             or param and param.name and facts.ever(facts.nameOf(param.name))
         then
-            report(node, RULE, reasons[use]:format(textOf(node)))
+            local reason = use == "argument" and REASONS.argument or use == "store" and REASONS.store or REASONS.binding
+            report(node, RULE, reason:format(textOf(node)))
         end
     end)
 

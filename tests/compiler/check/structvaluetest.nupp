@@ -171,10 +171,7 @@ end
 function M.aClosureSharesTheStructItCaptures(): nil
     gives("local a = Point(x = 1)\nlocal function read(): i64\n    return a.x\nend\na.x = 2\nreturn read()", 2)
     gives("local a = Point(x = 1)\nlocal function set(): nil\n    a.x = 2\nend\nset()\nreturn a.x", 2)
-    gives(
-        "local a = Point(x = 1)\nlocal function read(): i64\n    return a.x\nend\na = Point(x = 5)\nreturn read()",
-        5
-    )
+    gives("local a = Point(x = 1)\nlocal function read(): i64\n    return a.x\nend\na = Point(x = 5)\nreturn read()", 5)
 end
 
 function M.aStructAGenericFunctionGivesIsACopy(): nil

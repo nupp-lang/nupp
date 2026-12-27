@@ -58,7 +58,10 @@ end
 
 function M.aResultThatOutlivesTheCallIsFlaggedAtItsReturn(): nil
     test.eq(flagged("local held = Point(1)\nlocal function get(): Point\n    return held\nend\nreturn get"), "3")
-    test.eq(flagged("local function made(): Point\n    local p = Point(1)\n    p.x = 2\n    return p\nend\nreturn made"), "")
+    test.eq(
+        flagged("local function made(): Point\n    local p = Point(1)\n    p.x = 2\n    return p\nend\nreturn made"),
+        ""
+    )
 end
 
 return M

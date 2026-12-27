@@ -16,23 +16,33 @@ another function, counts as after it.
 local cst = require("nupp.compiler.syntax.cst")
 local structvalues = require("nupp.compiler.check.structvalues")
 
-local type Span = {first: integer, last: integer}
+local type Span = {
+    first: integer,
+    last: integer
+}
 
 -- `whole` is a write that may reach any field of the place.
-local type Write = {offset: integer, within: any, whole: boolean}
+local type Write = {
+    offset: integer,
+    within: any,
+    whole: boolean
+}
 
 const FUNCTIONS: {
     [string]: boolean
-} = {localFuncStmt = true, funcStmt = true, inlineMethod = true, constructorDecl = true, funcExpr = true, shortfn = true}
+} = {
+    localFuncStmt = true,
+    funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
+    funcExpr = true,
+    shortfn = true
+}
 
-const LOOPS: {
-    [string]: boolean
-} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
+const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
 
 --- What passes the value of one operand on.
-const PASSES: {
-    [string]: boolean
-} = {paren = true, castExpr = true, ternary = true, binop = true, orExitExpr = true}
+const PASSES: {[string]: boolean} = {paren = true, castExpr = true, ternary = true, binop = true, orExitExpr = true}
 
 --- Operators that read both their operands in place.
 const COMPARES: {[string]: boolean} = {["=="] = true, ["~="] = true}
@@ -433,9 +443,7 @@ export function read(root: any): Writes
             return false
         end
         local at, parent = node, parents[node]
-        while parent ~= nil
-            and (parent.kind == "paren" or isPath(parent) and parent.obj == at)
-        do
+        while parent ~= nil and (parent.kind == "paren" or isPath(parent) and parent.obj == at) do
             at, parent = parent, parents[parent]
         end
         if structvalues.named(at.inferredType) == nil then

@@ -2717,7 +2717,11 @@ local function guestEval(ev: any, e: any): any
         local node = checkedNode(ev, e, "isExpr")
         return guest.lower(ev, "typeTest", node, {[node.expr] = lift(ev, e, eval(ev, e.operand))}, nil)
     elseif kind == "copy" then
-        return guestTyped(ev, guest.lower(ev, "structCopy", e.node, {[e.node] = lift(ev, e, eval(ev, e.operand))}, nil), e.type)
+        return guestTyped(
+            ev,
+            guest.lower(ev, "structCopy", e.node, {[e.node] = lift(ev, e, eval(ev, e.operand))}, nil),
+            e.type
+        )
     elseif kind == "lowered" then
         -- A construct the profile lowers whole from its checked node, each
         -- operand evaluated as the lowering asks for it.
