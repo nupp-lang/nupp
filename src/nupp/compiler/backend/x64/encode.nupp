@@ -110,7 +110,12 @@ export function loadVector(dst: integer, base: integer, offset: integer, index: 
     return memory(32, "\x0f\x6f", dst, base, offset, "\xf3")
 end
 
-export function storeVector(src: integer, base: integer, offset: integer): string
+--- Unaligned 128-bit vector store, addressed as a load is.
+export function storeVector(src: integer, base: integer, offset: integer, index: integer?): string
+    if index ~= nil then
+        return indexed(32, "\x0f\x7f", src, base, index, 0, offset, "\xf3")
+    end
+
     return memory(32, "\x0f\x7f", src, base, offset, "\xf3")
 end
 
@@ -121,6 +126,22 @@ end
 --- Adds two 64-bit lanes to the existing destination lanes, with wrapping.
 export function addI64x2(dst: integer, src: integer): string
     return registers(32, "\x0f\xd4", dst, src, "\x66")
+end
+
+--- `dst` with `src` combined into it lane by lane by the SSE2 operation
+--- `opcode` names, all of which have the operand-size prefix.
+export function combineVector(opcode: string, dst: integer, src: integer): string
+    return registers(32, "\x0f" .. opcode, dst, src, "\x66")
+end
+
+--- Copies all 128 bits.
+export function copyVector(dst: integer, src: integer): string
+    return registers(32, "\x0f\x28", dst, src)
+end
+
+--- Puts the low lane of `src` in the high lane of `dst`.
+export function joinLanes(dst: integer, src: integer): string
+    return registers(32, "\x0f\x14", dst, src, "\x66")
 end
 
 --- Swaps the two halves into a spare XMM register, adds them and takes the low word.

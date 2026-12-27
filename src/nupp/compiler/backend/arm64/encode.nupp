@@ -466,6 +466,17 @@ export function ldp_q(rt: integer, rt2: integer, rn: integer, offset: integer): 
     return pair(0xad400000, 16, rt, rt2, rn, offset, 0)
 end
 
+-- STR Qt, [Xn, #offset]: a vector at an unsigned offset, a multiple of 16.
+export function str_q(rt: integer, rn: integer, offset: integer): integer
+    assert(offset % 16 == 0, "ARM64: misaligned vector store offset")
+    return r2(0x3d800000 | (unsigned(offset // 16, 4096) << 10), rt, rn)
+end
+
+-- STR Qt, [Xn, Xm]: a vector at a byte offset in a register.
+export function str_q_reg(rt: integer, rn: integer, rm: integer): integer
+    return r3(0x3ca06800, rt, rn, rm)
+end
+
 -- MOVI Vd.2D, #0: every bit clear.
 export function movi_zero(rd: integer): integer
     return 0x6f00e400 | reg(rd)
@@ -474,6 +485,56 @@ end
 -- ADD Vd.2D, Vn.2D, Vm.2D: two wrapping 64-bit sums.
 export function add_2d(rd: integer, rn: integer, rm: integer): integer
     return r3(0x4ee08400, rd, rn, rm)
+end
+
+-- SUB Vd.2D, Vn.2D, Vm.2D: two wrapping 64-bit differences.
+export function sub_2d(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x6ee08400, rd, rn, rm)
+end
+
+-- AND, ORR and EOR Vd.16B, Vn.16B, Vm.16B: bitwise over all 128 bits.
+export function and_16b(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x4e201c00, rd, rn, rm)
+end
+
+export function orr_16b(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x4ea01c00, rd, rn, rm)
+end
+
+export function eor_16b(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x6e201c00, rd, rn, rm)
+end
+
+-- FADD, FSUB, FMUL and FDIV Vd.2D, Vn.2D, Vm.2D: two doubles.
+export function fadd_2d(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x4e60d400, rd, rn, rm)
+end
+
+export function fsub_2d(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x4ee0d400, rd, rn, rm)
+end
+
+export function fmul_2d(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x6e60dc00, rd, rn, rm)
+end
+
+export function fdiv_2d(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x6e60fc00, rd, rn, rm)
+end
+
+-- ZIP1 Vd.2D, Vn.2D, Vm.2D: the low lanes of two vectors.
+export function zip1_2d(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x4ec03800, rd, rn, rm)
+end
+
+-- DUP Vd.2D, Xn: one word in both lanes.
+export function dup_2d(rd: integer, rn: integer): integer
+    return r2(0x4e080c00, rd, rn)
+end
+
+-- INS Vd.D[1], Xn: a word in the high lane, the low one kept.
+export function ins_high(rd: integer, rn: integer): integer
+    return r2(0x4e181c00, rd, rn)
 end
 
 -- ADDP Dd, Vn.2D: the wrapping sum of the two 64-bit lanes.

@@ -796,20 +796,41 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         assert(
             contract.source == (g.native.abi == "leaf" and "borrowed" or "live")
             and contract.write == false
-            and contract.kind == "int64x2"
+            and nativeVectorLanes[contract.kind] ~= nil
             and contract.width == 16
-            and kind == "int64x2",
+            and kind == contract.kind,
             "invalid native vector load contract"
         )
         hasKind(args[1], "voidptr")
         hasKind(args[2], "int64")
+    elseif op == "NativeVStore" then
+        local contract = args[4]
+        nativeContract(contract, {source = true, kind = true, width = true, write = true})
+        assert(
+            contract.source == (g.native.abi == "leaf" and "borrowed" or "live")
+            and contract.write == true
+            and nativeVectorLanes[contract.kind] ~= nil
+            and contract.width == 16,
+            "invalid native vector store contract"
+        )
+        hasKind(args[1], "voidptr")
+        hasKind(args[2], "int64")
+        hasKind(args[3], contract.kind)
+    elseif op == "NativeVPair" then
+        local lanes = nativeVectorLanes[kind]
+        assert(lanes ~= nil, "native vector pair requires an exact vector kind")
+        for _, lane in ipairs({args[1], args[2]}) do
+            local held = kinds[lane]
+            assert(held == lanes or lanes == "int64" and held == "uint64", "native vector pair lane kind")
+        end
     elseif op == "NativeVSplat" then
-        assert(nativeVectorLanes[kind] ~= nil, "native vector splat requires an exact vector kind")
+        assert(kind == "int64x2", "native vector splat requires an exact vector kind")
         nativeInteger(args[1], nativeVectorLanes[kind] as string)
         -- Zero is the one literal the backends make a vector of.
         assert(tonumber(args[1]) == 0, "native vector splat requires a zero literal")
     elseif op == "NativeVBinary" then
-        assert(nativeVectorLanes[kind] ~= nil and args[3] == "add", "invalid native vector operation")
+        local operators = graphsignatures.nativeVectorOperators[kind]
+        assert(operators ~= nil and operators[args[3]] == true, "invalid native vector operation")
         hasKind(args[1], kind)
         hasKind(args[2], kind)
     elseif op == "NativeVReduceI" then

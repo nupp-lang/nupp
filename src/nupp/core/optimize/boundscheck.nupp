@@ -20,6 +20,9 @@ const COUNT_AT = 32
 const ELEMENTS_AT = 40
 const ELEMENT = 8
 
+-- The words a vector access reads or writes.
+const LANES = 2
+
 -- How deep an address is compared, more than any handler builds.
 const DEPTH = 12
 
@@ -244,16 +247,78 @@ local function ordered(
     return false
 end
 
+-- The value `id` is a constant more or less than, and that constant.
+local function shifted(p: Proof, id: integer): (integer, integer)
+    local amount: integer = 0
+    id = bare(p, id)
+    for _ = 1, DEPTH do
+        local definition = p.g.definitions[id]
+        local name = definition ~= 0 and p.g.operations[definition] or ""
+        local constant = (name == "IAdd" or name == "ISub") and literal(p, operand(p, definition, 2)) or nil
+        if constant == nil then
+            break
+        end
+        amount += name == "IAdd" and constant as integer or -(constant as integer)
+        id = bare(p, operand(p, definition, 1))
+    end
+
+    return id, amount
+end
+
+-- Whether `more` is a span's count and no more than `amount` over, so that
+-- `amount` and one can be added to what is below it: a span's elements are in
+-- memory, so its count is far below the largest integer.
+local function leavesRoom(p: Proof, more: integer, amount: integer): boolean
+    local count, less = shifted(p, more)
+    local load = giving(p, count, "NativeLoad")
+
+    return load ~= 0
+        and flat.argument(p.g, load, 3) == ELEMENT
+        and literal(p, operand(p, load, 2)) == COUNT_AT
+        and less <= 0
+        and amount <= -less
+end
+
+local atLeastZero: function(Proof, integer, {[integer]: boolean}): boolean
+
+-- Whether what `edge` gives is at least zero, where the parameters `assumed` are:
+-- a value that is, or one and `step` more where a signed compare had put it far
+-- enough below another integer. That is any other for one more, and a span's
+-- count less the rest for several.
+local function givesNoLess(p: Proof, edge: integer, given: integer, assumed: {[integer]: boolean}): boolean
+    local g = p.g
+    local before, step = shifted(p, given)
+    if step == 0 then
+        return atLeastZero(p, given, assumed)
+    end
+
+    local function leaves(less: integer, more: integer, words: boolean): boolean
+        return not words and bare(p, less) == before and (step == 1 or leavesRoom(p, more, step - 1))
+    end
+
+    for compare = 1, step > 0 and #g.operations or 0 do
+        if g.owners[compare] ~= 0 and ordered(p, compare, p.leaves[edge] as integer, leaves) then
+            return atLeastZero(p, before, assumed)
+        end
+    end
+
+    return false
+end
+
 -- Whether `id` is at least zero wherever it is read: a constant, or a parameter
--- each edge gives such a constant, itself, or itself and one more where a signed
--- compare had put it below another integer.
-local function atLeastZero(p: Proof, id: integer): boolean
+-- that every edge gives such a value. One of `assumed` is, being what is asked
+-- about: the first turn of a loop gives it a value that is, and each after that
+-- gives it one that is if the last did.
+atLeastZero = function(p: Proof, id: integer, assumed: {[integer]: boolean}): boolean
     local g = p.g
     local value = literal(p, id)
     if value ~= nil then
         return (value as integer) >= 0
     end
     id = bare(p, id)
+    if assumed[id] then
+        return true
+    end
     local home = g.homes[id]
     if g.definitions[id] ~= 0 or id <= g.parameterCount then
         return false
@@ -263,53 +328,53 @@ local function atLeastZero(p: Proof, id: integer): boolean
             return false
         end
     end
+    assumed[id] = true
     for index = 1, g.parameterCounts[home] do
         if flat.parameterOf(g, home, index) == id then
             for _, edge in ipairs(p.into[home]) do
-                local given = flat.carriedOf(g, edge, index)
-                local start = literal(p, given)
-                local fine = bare(p, given) == id or start ~= nil and (start as integer) >= 0
-                local before = fine and 0 or beside(p, given, "IAdd", 1)
-                if before ~= 0 and bare(p, before) == id then
-                    for compare = 1, #g.operations do
-                        fine = fine or g.owners[compare] ~= 0 and ordered(
-                            p,
-                            compare,
-                            p.leaves[edge] as integer,
-                            function(less: integer, _: integer, words: boolean): boolean
-                                return not words and bare(p, less) == id
-                            end
-                        )
-                    end
-                end
-                if not fine then
+                if not givesNoLess(p, edge, flat.carriedOf(g, edge, index), assumed) then
                     return false
                 end
             end
-
-            return #p.into[home] > 0
         end
     end
 
-    return false
+    return #p.into[home] > 0
 end
 
--- Whether compare `compare` puts `index` inside the span at `span` in block
--- `at`.
-local function proves(p: Proof, compare: integer, at: integer, span: integer, index: integer): boolean
+-- What an access reads or writes: the element `ahead` of `index` in `span`, and
+-- the `elements` that follow from there.
+local type Element = {
+    span: integer,
+    index: integer,
+    ahead: integer,
+    elements: integer
+}
+
+-- Whether compare `compare` puts the element `ahead` of `index` inside the span
+-- at `span` in block `at`. One of words does where it orders that very index. One
+-- of signed integers does where `index` is not below zero and it orders that below
+-- the count, less at least `ahead`.
+local function proves(p: Proof, compare: integer, at: integer, span: integer, index: integer, ahead: integer): boolean
     local signed = false
+    local root, amount = shifted(p, index)
     local held = ordered(p, compare, at, function(less: integer, more: integer, words: boolean): boolean
-        local count = giving(p, more, "NativeLoad")
+        local from, further = shifted(p, less)
+        local whole, over = shifted(p, more)
+        local count = giving(p, whole, "NativeLoad")
         signed = not words
+        local reaches = words and further == amount + ahead and over == 0
+            or not words and further == amount and over <= -ahead
 
         return count ~= 0
-            and equal(p, less, index, DEPTH)
+            and reaches
+            and equal(p, from, root, DEPTH)
             and flat.argument(p.g, count, 3) == ELEMENT
             and literal(p, operand(p, count, 2)) == COUNT_AT
             and equal(p, operand(p, count, 1), span, DEPTH)
     end)
 
-    return held and (not signed or atLeastZero(p, index))
+    return held and (not signed or atLeastZero(p, index, {}))
 end
 
 -- Whether `offset` is as far into an object as a span's elements start and then
@@ -319,6 +384,58 @@ local function ofElement(p: Proof, offset: integer): boolean
 
     return after ~= 0 and literal(p, offset) == nil and literal(p, after) == nil
 end
+
+-- What access `id` is of a span, or nil when it is of none. A vector's may be a
+-- number of whole elements past an address made for the first of a round.
+local function elementOf(p: Proof, id: integer): Element?
+    local g = p.g
+    local name = g.operations[id]
+    local writes = name == "NativeStore" or name == "NativeVStore"
+    local vector = name == "NativeVLoad" or name == "NativeVStore"
+    local width = flat.argument(g, id, writes and 4 or 3)
+    if width ~= (vector and LANES * ELEMENT or ELEMENT) then
+        return nil
+    end
+    local span, offset = operand(p, id, 1), operand(p, id, 2)
+    local ahead: integer = 0
+    local moved = vector and giving(p, span, "PointerOffset") or 0
+    if moved ~= 0 then
+        local distance = literal(p, offset)
+        if distance == nil or (distance as integer) % ELEMENT ~= 0 then
+            return nil
+        end
+        ahead = (distance as integer) // ELEMENT
+        span, offset = operand(p, moved, 1), operand(p, moved, 2)
+    end
+    local scaled = beside(p, offset, "IAdd", ELEMENTS_AT)
+    local index = scaled ~= 0 and beside(p, scaled, "NativeIMul", ELEMENT) or 0
+    if index == 0 then
+        return nil
+    end
+
+    return {span = span, index = index, ahead = ahead, elements = vector and LANES or 1}
+end
+
+-- Whether every element of `element` is inside its span in block `at`: by compare
+-- `cited`, or by any of the graph's where that is 0 or proves only another of
+-- the elements.
+local function proved(p: Proof, at: integer, element: Element, cited: integer): boolean
+    for ahead = element.ahead, element.ahead + element.elements - 1 do
+        local found = cited ~= 0 and proves(p, cited, at, element.span, element.index, ahead)
+        if cited == 0 or element.elements > 1 then
+            for compare = 1, #p.g.operations do
+                found = found or p.g.owners[compare] ~= 0 and proves(p, compare, at, element.span, element.index, ahead)
+            end
+        end
+        if not found then
+            return false
+        end
+    end
+
+    return true
+end
+
+const ACCESSES: {[string]: boolean} = {NativeLoad = true, NativeStore = true, NativeVLoad = true, NativeVStore = true}
 
 --- Refuses `g` unless each access to a span's element is proved inside it: by
 --- the compare it cites, or, where it cites none, by one of the graph's. An
@@ -333,24 +450,9 @@ export function check(g: Graph, citedOnly: boolean?): nil
         local id = live[at] and g.heads[at] or 0
         while id ~= 0 do
             local name, cited = g.operations[id], g.facts[id]
-            if (name == "NativeLoad" or name == "NativeStore")
-                and (cited ~= 0 or not citedOnly and ofElement(p, operand(p, id, 2)))
-            then
-                local width = flat.argument(g, id, name == "NativeLoad" and 3 or 4)
-                local scaled = beside(p, operand(p, id, 2), "IAdd", ELEMENTS_AT)
-                local index = scaled ~= 0 and beside(p, scaled, "NativeIMul", ELEMENT) or 0
-                local proved = false
-                if index ~= 0 and width == ELEMENT then
-                    local span = operand(p, id, 1)
-                    if cited ~= 0 then
-                        proved = proves(p, cited, at, span, index)
-                    else
-                        for compare = 1, #g.operations do
-                            proved = proved or g.owners[compare] ~= 0 and proves(p, compare, at, span, index)
-                        end
-                    end
-                end
-                if not proved then
+            if ACCESSES[name] and (cited ~= 0 or not citedOnly and ofElement(p, operand(p, id, 2))) then
+                local element = elementOf(p, id)
+                if element == nil or not proved(p, at, element as Element, cited) then
                     error(
                         (
                             "bounds: block %d: %s %d is not proved inside its span%s"

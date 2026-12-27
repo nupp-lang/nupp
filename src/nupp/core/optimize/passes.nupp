@@ -4,8 +4,11 @@
 const cleanup = require("nupp.core.optimize.cleanup")
 
 const hoisting = require("nupp.core.optimize.hoisting")
+const joining = require("nupp.core.optimize.joining")
+const loopvectors = require("nupp.core.optimize.loopvectors")
 const numbering = require("nupp.core.optimize.numbering")
 const ranges = require("nupp.core.optimize.ranges")
+const superwords = require("nupp.core.optimize.superwords")
 
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
@@ -23,6 +26,9 @@ export const PASSES: {
     {name = "number-values", run = numbering.run},
     {name = "hoist-invariants", run = hoisting.run},
     {name = "remove-decided", run = ranges.run},
+    {name = "join-blocks", run = joining.run},
+    {name = "vectorize-loops", run = loopvectors.run},
+    {name = "pack-words", run = superwords.run},
     {name = "remove-unread", run = cleanup.removeUnread}
 }
 
