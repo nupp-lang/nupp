@@ -139,7 +139,7 @@ end
 
 local function changingGraph(): any
     local counted: integer = 0
-    local count = function(): integer
+    local function count(): integer
         counted += 1
 
         return counted
