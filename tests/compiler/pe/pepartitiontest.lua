@@ -4,7 +4,7 @@
 -- by the evaluator and run on the core. An assignment of the parts to names
 -- never reaches the evaluator: the checker refuses it, since the parts are
 -- borrowed from the parent.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -12,7 +12,7 @@ local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local artifact = require("nupp.compiler.vm.coreartifact")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local route = require("nupp.compiler.pe.route")
 local M = {}

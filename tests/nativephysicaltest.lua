@@ -359,7 +359,7 @@ end
         graph.verify(g)
         refuseTypedClone()
     end)
-    require("helpers.scratchdir").remove(dir)
+    require("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

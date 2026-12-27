@@ -1,0 +1,164 @@
+--[[
+The JSON codec the test runner reads and writes its records with.
+
+It is taken once, before any suite loads. A suite may clear `package.loaded` to
+prove something loads lazily, and one that fails part way through such a proof
+leaves it cleared. Taking the codec after the run would lose every other suite's
+result to one misbehaving suite.
+]]
+module nupp.tools.test.json
+
+const native = require("serde.json")
+
+--- Decodes `text`, raising what is wrong with it.
+export function decode(text: string): any
+    local value, reason = native.decodevalue(text, native.NULL)
+    if reason ~= nil then
+        error(reason, 2)
+    end
+
+    return value
+end
+
+local function pull(text: any, shape: any): any
+    local library: any = native
+    local value, reason = library.pull(text, shape, library.NULL)
+    if reason ~= nil then
+        error(reason, 2)
+    end
+
+    return value
+end
+
+export function encode(value: any): string
+    return native.encodevalue(value)
+end
+
+--- `value` marked as an array, so an empty one is written `[]`.
+export function asArray(value: any): any
+    return native.asarray(value)
+end
+
+export function isArray(value: any): boolean
+    return native.isarray(value)
+end
+
+--- The decoded document at `path`, and otherwise why there is none.
+export function readFile(path: string): (any, "missing" | "invalid" | "valid")
+    local file = io.open(path, "rb")
+    if file == nil then
+        return nil, "missing"
+    end
+    local text = file:read("*a") or ""
+    file:close()
+    local ok, value = pcall(decode, text)
+    if not ok then
+        return nil, "invalid"
+    end
+
+    return value, "valid"
+end
+
+-- How long the UTF-8 sequence that byte `lead` starts is, or 0 for none.
+local function sequenceLength(lead: integer): integer
+    if lead < 0x80 then
+        return 1
+    elseif lead >= 0xC2 and lead <= 0xDF then
+        return 2
+    elseif lead >= 0xE0 and lead <= 0xEF then
+        return 3
+    elseif lead >= 0xF0 and lead <= 0xF4 then
+        return 4
+    end
+
+    return 0
+end
+
+-- Whether the `length` bytes of `text` from `first` are one UTF-8 sequence:
+-- every later byte continues it, and it is neither overlong, a surrogate nor
+-- past the last code point.
+local function wellFormed(text: string, first: integer, length: integer): boolean
+    if length == 0 or first + length - 1 > #text then
+        return false
+    end
+    for at = first + 1, first + length - 1 do
+        local byte = text:byte(at)
+        if byte < 0x80 or byte > 0xBF then
+            return false
+        end
+    end
+    if length < 3 then
+        return true
+    end
+    local lead, second = text:byte(first), text:byte(first + 1)
+
+    return not (lead == 0xE0 and second < 0xA0)
+        and not (lead == 0xED and second > 0x9F)
+        and not (lead == 0xF0 and second < 0x90)
+        and not (lead == 0xF4 and second > 0x8F)
+end
+
+--- `text` with each byte outside a well-formed UTF-8 sequence written `\xNN`. A
+--- failure message may quote whatever bytes a case produced, and one such message
+--- used to lose the whole report.
+export function utf8Text(text: string): string
+    if text:find("[\128-\255]") == nil then
+        return text
+    end
+    local out: {string} = {}
+    local at: integer = 1
+    while at <= #text do
+        local byte = text:byte(at)
+        local length = sequenceLength(byte)
+        if wellFormed(text, at, length) then
+            out[#out + 1] = text:sub(at, at + length - 1)
+            at = at + length
+        else
+            out[#out + 1] = ("\\x%02X"):format(byte)
+            at = at + 1
+        end
+    end
+
+    return table.concat(out)
+end
+
+--- Rewrites every string `value` holds with `utf8Text`, in place.
+export function utf8Strings(value: any, visited: {[any]: boolean}?): any
+    if type(value) == "string" then
+        return utf8Text(value as string)
+    elseif type(value) ~= "table" then
+        return value
+    end
+    local seen: {[any]: boolean} = visited or {}
+    if seen[value] then
+        return value
+    end
+    seen[value] = true
+    for key, item in pairs(value) do
+        if type(item) == "string" or type(item) == "table" then
+            value[key] = utf8Strings(item, seen)
+        end
+    end
+
+    return value
+end
+
+--- Makes `require("testjson")` answer the codec under the names suites use.
+export function preload(): nil
+    local library: any = native
+    package.preload.testjson = package.preload.testjson or function(): any
+        return {
+            NULL = library.NULL,
+            EMPTY_ARRAY = library.EMPTY_ARRAY,
+            EMPTY_OBJECT = library.EMPTY_OBJECT,
+            arrayOf = library.arrayof,
+            asArray = library.asarray,
+            asObject = library.asobject,
+            isArray = library.isarray,
+            encode = library.encodevalue,
+            newWriter = library.Writer.of,
+            decode = decode,
+            pull = pull,
+        }
+    end
+end

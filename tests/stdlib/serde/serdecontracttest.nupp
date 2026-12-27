@@ -3,7 +3,7 @@
 -- this process on one project environment; the few whose answer needs a
 -- process of their own say so where they run.
 local loader: any = require
-local contract: any = loader("helpers.serdecontract")
+local contract: any = loader("tests.helpers.serdecontract")
 local call = contract.call
 local json: any = loader("testjson")
 local M = {}
@@ -178,7 +178,7 @@ local FRESH: any = {
 
 for name, files in pairs(FRESH) do
     M[name] = function()
-        local nupp = loader("nupp.compiler.fs").absolute(loader("helpers.paths").tests .. "/../bin/nupp")
+        local nupp = loader("nupp.compiler.fs").absolute(loader("tests.helpers.paths").tests .. "/../bin/nupp")
         for _, file in ipairs(files) do
             local status, output = loader("nupp.compiler.process").capture({nupp, "run", file}, {
                 cwd = contract.PROJECT

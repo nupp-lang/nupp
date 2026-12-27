@@ -1,12 +1,12 @@
 local test = require("assert")
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local providerstate: any = loader("helpers.providerstate")
+local providerstate: any = loader("tests.helpers.providerstate")
 local M = {}
 local sharedEnv
 
 local function environment()
-    sharedEnv = sharedEnv or loader("nupp.compiler.project.env").new(loader("helpers.paths").root)
+    sharedEnv = sharedEnv or loader("nupp.compiler.project.env").new(loader("tests.helpers.paths").root)
     return sharedEnv
 end
 
@@ -158,8 +158,8 @@ end
 
 function M.checkedInfoAndServicesUseThePrivateContract(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local program = loader("program")
+    local checker = loader("tests.helpers.fragment")
+    local program = loader("tests.program")
     local env = environment()
     local source = [[
 local function describe(value: os.Info): string return value.platform end
@@ -197,8 +197,8 @@ end
 
 function M.onlyLazySystemFieldsCanSuspend(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     local env = environment()
     for _, field in ipairs({"platform", "arch", "endianness", "pointerbits", "parallelism", "fs"}) do
         local source = "local function read(facts: os.Info): nil\n"
@@ -314,8 +314,8 @@ end
 
 function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     for _, source in ipairs(
         {
             "local path: io.Path = io.Path.of(\"tree\")\nreturn os.remove(path, true)",
@@ -333,8 +333,8 @@ end
 
 function M.temporaryNamesReportDeprecation(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     local env = environment()
     for _, source in ipairs(
         {
@@ -360,8 +360,8 @@ end
 
 function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     local accepted: any = {
         "local kind, size, modified, readonly, err = os.stat(\"a\")\n"
         .. "if kind ~= nil then\n"

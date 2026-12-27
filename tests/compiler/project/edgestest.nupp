@@ -35,7 +35,7 @@ local function fixture(callback: any): any
     root = fs.canonical(root)
     local records = {directory = root .. "/records", stamp = "test-stamp"}
     local ok, problem = pcall(callback, root, records)
-    loader("helpers.scratchdir").remove(root)
+    loader("tests.helpers.scratchdir").remove(root)
     assert(ok, problem)
 end
 

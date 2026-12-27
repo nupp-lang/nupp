@@ -323,10 +323,10 @@ export record Release
     value: integer
 end
 
--- The releases of graph `g`, in order.
-local function releasesOf(g: any): {Release}
+-- The releases of graph `g`, in order, where `cleaners` are the functions that clean up
+-- what it owns, by the value that holds each.
+local function releasesOf(g: any, cleaners: {[integer]: integer}): {Release}
     local out: {Release} = {}
-    local cleaners = constructionsites.cleanupsOf(g)
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             local cleaner = op == "Destroy" and cleaners[block.args[at][1]] or nil
@@ -442,8 +442,9 @@ local function nameParameters(g: any, names: {[integer]: string}): nil
     end
 end
 
---- Reads graph `g` for tracing.
-export function reader(g: any, immediates: {[string]: integer}, lands: boolean): Reader
+--- Reads graph `g` for tracing. `cleaners` are the functions that clean up what it
+--- owns, by the value that holds each: those the evaluator recorded by default.
+export function reader(g: any, immediates: {[string]: integer}, lands: boolean, cleaners: {[integer]: integer}?): Reader
     local names: {[integer]: string} = {}
     local where: {[integer]: {integer}} = {}
     for _, block in ipairs(g.blocks) do
@@ -469,7 +470,7 @@ export function reader(g: any, immediates: {[string]: integer}, lands: boolean):
         where = where,
         names = names,
         setmetatable = corelibrary.id("SETMETATABLE"),
-        releases = releasesOf(g),
+        releases = releasesOf(g, cleaners or constructionsites.cleanupsOf(g)),
         immediates = immediates,
         lands = lands
     )

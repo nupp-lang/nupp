@@ -1,0 +1,49 @@
+--[[
+`nupp fmt` over a whole project, driven through the real binary.
+
+Naming files formats those files; naming none asks about the project. The
+second is the one with teeth: it decides which files a `-w` is allowed to
+rewrite, and a tree holds plenty that nobody writes by hand.
+]]
+module tests.helpers.formatcli
+
+local loader: any = require
+export const HERE: any = loader("tests.helpers.paths").absoluteTests
+export const NUPP: any = HERE .. "/../bin/nupp"
+
+export const tempProject: any = loader("tests.helpers.tempproject").create
+
+export function readFile(path: any): ...any
+    local f = assert(io.open(path, "rb"))
+    local text = f:read("*a")
+    f:close()
+    return text
+end
+
+--- Runs the binary in `dir` and returns its output and whether it succeeded.
+-- With the store where the project keeps it. This suite is about that store --
+-- what a warm run reuses, and what a damaged file costs -- so it has to be the
+-- one the run reads, not whichever shared directory the whole test run named.
+export function run(dir: any, argv: any): ...any
+    local incli = loader("tests.helpers.incli")
+    local status, _, _, out = incli.run(incli.words(argv), {cwd = dir, env = {NUPP_CACHE_DIR = ""}})
+
+    return out, status == 0
+end
+
+export function lines(text: any): ...any
+    local out: any = {}
+    for line in text:gmatch("([^\n]+)") do
+        out[#out + 1] = line
+    end
+    table.sort(out)
+
+    return table.concat(out, " ")
+end
+
+export const UNFORMATTED: any = "local  x   =  1\n"
+export const FORMATTED: any = "local x = 1\n"
+
+export const WIDE_SIGNATURE: any = "function addAndDouble(firstNumber: integer, secondNumber: integer): integer\n"
+    .. "    return (firstNumber + secondNumber) * 2\n"
+    .. "end\n"

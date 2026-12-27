@@ -1,0 +1,290 @@
+--[[
+Starts test workers and reads what they leave.
+
+A worker is this program started again, under a shell that puts it in a process
+group of its own and ends the whole group once it is done. A case that starts a
+process which outlives it (a server left running, one spinning in a native loop)
+otherwise outlived the run as well, for days, on a core nobody knew was taken.
+]]
+module nupp.tools.test.workers
+
+const console = require("nupp.tools.test.console")
+const files = require("io.internal.files")
+const shell = require("nupp.tools.test.shell")
+const tempnames = require("nupp.tools.test.tempnames")
+const workerreport = require("nupp.tools.test.workerreport")
+
+-- How long a worker may go without starting a case. One that never finished held
+-- its lane, and the run with it, for six and a half hours.
+const DEFAULT_STALL_SECONDS = 60 * 60
+const WATCH_INTERVAL_SECONDS = 2
+const STALLED_STATUS = 124
+-- How long a group is given to end when asked, before it is made to.
+const GRACE_SECONDS = 6
+-- How much of what a dead worker wrote its failure quotes.
+const STDOUT_QUOTED = 1000
+const STDERR_QUOTED = 2000
+
+--- How many workers this process is inside.
+export const depth: integer = math.tointeger(tonumber(os.getenv("NUPP_TEST_GROUP_DEPTH") or "")) or 0
+
+-- Only the outermost workers are watched: what a nested one writes reaches the
+-- log of the one that started it.
+const STALL_SECONDS: number = depth > 0 and 0
+    or math.max(0, math.floor(tonumber(os.getenv("NUPP_TEST_STALL_SECONDS") or "") or DEFAULT_STALL_SECONDS))
+
+--- Where one worker writes. The files stay after the run, so a failure can be
+--- looked into.
+export type Files = {
+    report: string,
+    stdout: string,
+    stderr: string,
+    status: string
+}
+
+--- What to start.
+export type Request = {
+    --- Assignments put before the command.
+    environment: string,
+
+    --- Its arguments, quoted for the shell.
+    arguments: string,
+    color: string,
+    verbose: boolean,
+
+    --- Whether its standard error is also this process's, which lets a watch over
+    --- this one see the cases it starts.
+    forward: boolean
+}
+
+--- A worker that was started. `pipe` is nil when it could not be.
+export type Worker = {
+    files: Files,
+    pipe: shell.Pipe?
+}
+
+--- Starts workers that keep their files below one directory.
+export type Pool = {
+    cacheRoot: string,
+    directory: string?,
+    started: integer
+}
+
+export function pool(cacheRoot: string): Pool
+    return {cacheRoot = cacheRoot, started = 0}
+end
+
+-- Makes `path` and what it is in, or raises.
+local function makeDirectory(path: string, what: string): nil
+    local made, problem = files.mkdir(path)
+    if not made then
+        error(("cannot create %s: %s"):format(what, tostring(problem)), 0)
+    end
+end
+
+--- Makes a directory below the pool's that no other run is given.
+export function reserve(cacheRoot: string, kind: string): string
+    local directory = ("%s/%s-%d-%s"):format(cacheRoot, kind, os.time(), tempnames.unique())
+    makeDirectory(directory, "the test " .. kind)
+
+    return directory
+end
+
+local function filesFor(from: Pool): Files
+    if from.directory == nil then
+        from.directory = reserve(from.cacheRoot, "reports")
+    end
+    from.started = from.started + 1
+    local prefix = ("%s/worker-%d"):format(from.directory as string, from.started)
+
+    return {
+        report = prefix .. ".json",
+        stdout = prefix .. ".out",
+        stderr = prefix .. ".err",
+        status = prefix .. ".status"
+    }
+end
+
+-- The shell function that ends group `$1`: asked first, because a nested
+-- worker's shell has a group of its own to end in turn, and then made to. Each
+-- level is given a second less than the one that started it, or the outer could
+-- end a shell part way through ending its own group.
+local function reaper(): string
+    return (
+        "nupp_reap() { kill -0 -$1 2>/dev/null || return 0; kill -TERM -$1 2>/dev/null; nupp_waited=0;"
+        .. " while kill -0 -$1 2>/dev/null && [ $nupp_waited -lt %d ]; do sleep 1;"
+        .. " nupp_waited=$((nupp_waited + 1)); done; kill -KILL -$1 2>/dev/null; }"
+    ):format(math.max(1, GRACE_SECONDS - depth))
+end
+
+-- The watch's step for a worker that has gone quiet. It counts its own sleeps
+-- since the log last grew, since a clock is not something every shell has, and
+-- not while the worker is stopped (SIGSTOP), which is paused rather than quiet.
+-- Every case a worker starts is named in its log.
+local function stallStep(errors: string, mark: string): string
+    if STALL_SECONDS <= 0 then
+        return ""
+    end
+
+    return (
+        " nupp_size=$(wc -c < %s 2>/dev/null || echo 0);"
+        .. " nupp_state=$(ps -o stat= -p $nupp_worker 2>/dev/null | tr -d ' ');"
+        .. " case $nupp_state in T*) ;;"
+        .. " *) if [ \"$nupp_size\" = \"$nupp_seen\" ]; then nupp_idle=$((nupp_idle + %d));"
+        .. " else nupp_seen=$nupp_size; nupp_idle=0; fi ;; esac;"
+        .. " if [ $nupp_idle -ge %d ]; then : > %s; nupp_reap $nupp_worker;"
+        .. " kill -KILL $nupp_worker 2>/dev/null; exit 0; fi;"
+    ):format(shell.quote(errors), WATCH_INTERVAL_SECONDS, STALL_SECONDS, shell.quote(mark))
+end
+
+-- Says why the worker ended when the watch was what ended it.
+local function stallNote(mark: string): string
+    if STALL_SECONDS <= 0 then
+        return ":"
+    end
+
+    return (
+        "if [ -f %s ]; then rm -f %s;"
+        .. " echo 'the worker wrote nothing for %d seconds and was ended (NUPP_TEST_STALL_SECONDS)' >&2;"
+        .. " nupp_status=%d; fi"
+    ):format(shell.quote(mark), shell.quote(mark), STALL_SECONDS, STALLED_STATUS)
+end
+
+-- Shell text that runs `command` in a group of its own, ends that group, and
+-- leaves the command's status in `$nupp_status`. The group also ends when this
+-- shell is told to stop and when the runner that started it is gone.
+--
+-- A shell cannot put a background command in a group everywhere (`dash` declines
+-- `set -m` without a terminal), so the worker leads one itself when
+-- `NUPP_TEST_PROCESS_GROUP` says to. Windows has no process groups to end.
+local function grouped(command: string, errors: string): string
+    if shell.windows then
+        return command .. "; nupp_status=$?"
+    end
+    local mark = errors .. ".stalled"
+
+    return table.concat(
+        {
+            reaper(),
+            ("NUPP_TEST_PROCESS_GROUP=1 NUPP_TEST_GROUP_DEPTH=%d %s & nupp_worker=$!"):format(depth + 1, command),
+            "trap 'nupp_reap $nupp_worker; kill -KILL $nupp_worker 2>/dev/null; exit 143' HUP INT TERM",
+            (
+                "( nupp_idle=0; nupp_seen=-1; while kill -0 $PPID 2>/dev/null && kill -0 $nupp_worker 2>/dev/null; do"
+                .. " sleep %d;%s done;"
+                .. " kill -0 $PPID 2>/dev/null || { nupp_reap $nupp_worker; kill -KILL $nupp_worker 2>/dev/null; } )"
+                .. " </dev/null >/dev/null 2>&1 & nupp_watch=$!"
+            ):format(WATCH_INTERVAL_SECONDS, stallStep(errors, mark)),
+            "wait $nupp_worker; nupp_status=$?",
+            "kill $nupp_watch 2>/dev/null",
+            "nupp_reap $nupp_worker",
+            stallNote(mark),
+        },
+        "; "
+    )
+end
+
+-- `command` with its standard error kept in a file. A Windows worker marks
+-- progress through the standard error it inherits, so there it is forwarded too.
+local function keepingErrors(command: string, errors: string, forward: boolean): string
+    if forward or shell.windows then
+        return ("{ { %s; } 2>&1 1>&3 | tee %s >&2; } 3>&1"):format(command, shell.quote(errors))
+    end
+
+    return ("{ %s; } 2>%s"):format(command, shell.quote(errors))
+end
+
+--- Starts one worker.
+export function start(from: Pool, request: Request): Worker
+    local kept = filesFor(from)
+    -- Read when a worker starts: a project's configuration may name another.
+    local invocation = assert(rawget(_G, "__NUPP_TEST_RUNNER_COMMAND"), "nothing says how to start a test worker")
+    local command = (
+        "%sNUPP_TEST_PROGRESS_FD=%d %s --json --worker-report=%s %s --color=%s%s"
+    ):format(
+        request.environment,
+        console.descriptorForWorker(),
+        invocation as string,
+        shell.quote(kept.report),
+        request.arguments,
+        request.color,
+        request.verbose and " --verbose" or ""
+    )
+    -- The shell records the status because `close` does not say on every host what
+    -- became of the process behind a pipe.
+    local supervised = ("%s; echo $nupp_status >%s"):format(grouped(command, kept.stderr), shell.quote(kept.status))
+    -- A descendant can hold standard output open after the worker has exited. In a
+    -- file it holds up nobody.
+    local whole = (
+        "{ %s; } >%s"
+    ):format(keepingErrors(supervised, kept.stderr, request.forward), shell.quote(kept.stdout))
+
+    return {files = kept, pipe = shell.popen(whole, "r")}
+end
+
+local function readText(path: string): string
+    local file = io.open(path, "rb")
+    if file == nil then
+        return ""
+    end
+    local text = file:read("*a") or ""
+    file:close()
+
+    return text
+end
+
+-- What the last line of `text` behind `prefix` says.
+local function lastNamed(text: string, prefix: string): string?
+    local found: string? = nil
+    for name in text:gmatch(prefix .. "([^\n]*)") do
+        found = name
+    end
+
+    return found
+end
+
+-- Everything known of a worker that left no usable report. The files keep all of
+-- what it wrote; this quotes enough to say which suite and case it was in.
+local function explain(kept: Files, status: integer?, problem: string): string
+    local why: {string} = {problem}
+    local written = readText(kept.stdout)
+    why[#why + 1] = status ~= nil and ("exit %d"):format(status) or "unreported exit status"
+    why[#why + 1] = ("%d bytes on stdout"):format(#written)
+    why[#why + 1] = ("artifacts: %s, %s, %s"):format(kept.report, kept.stdout, kept.stderr)
+    if #written > 0 then
+        why[#why + 1] = "stdout head: " .. written:sub(1, STDOUT_QUOTED)
+        if #written > STDOUT_QUOTED then
+            why[#why + 1] = "stdout tail: " .. written:sub(-STDOUT_QUOTED)
+        end
+    end
+    local said = readText(kept.stderr)
+    local suite, case = lastNamed(said, "__suite__:"), lastNamed(said, "__case__:")
+    if suite ~= nil or case ~= nil then
+        why[#why + 1] = "last reported " .. (suite or "") .. (case ~= nil and " / " .. case or "")
+    end
+    -- There is a mark per case, which would bury the message they qualify.
+    said = said:gsub("__suite__:[^\n]*\n?", ""):gsub("__case__:[^\n]*\n?", "")
+    if #said > 0 then
+        why[#why + 1] = "stderr: " .. said:sub(-STDERR_QUOTED)
+    end
+
+    return "the worker wrote no report (" .. table.concat(why, "; ") .. ")"
+end
+
+--- Waits for a worker, and answers its report.
+---
+--- @return the report
+--- @return why there is none
+export function collect(worker: Worker): (any, string?)
+    if worker.pipe == nil then
+        return nil, "the worker could not be started; artifacts: " .. worker.files.report
+    end
+    worker.pipe:read("*a")
+    worker.pipe:close()
+    local status = math.tointeger(tonumber(readText(worker.files.status):match("%d+") or ""))
+    local report, problem = workerreport.read(worker.files.report, status)
+    if problem ~= nil then
+        return nil, explain(worker.files, status, problem)
+    end
+
+    return report, nil
+end

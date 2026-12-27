@@ -1,0 +1,66 @@
+--[[
+What a run can record of its cases beside their results: which case started each
+`nupp build` (NUPP_BUILD_TRACE_DIR) and the compiler work each case does
+(NUPP_TEST_WORKTRACE), to find work that is repeated.
+]]
+module nupp.tools.test.casetrace
+
+const host = require("nupp.tools.test.host")
+const json = require("nupp.tools.test.json")
+const tempnames = require("nupp.tools.test.tempnames")
+
+const CASE = "NUPP_BUILD_TRACE_CASE"
+
+local buildTraces: string? = nil
+local inheritedCase: string? = nil
+local work: any = nil
+
+local function setting(name: string): string?
+    local value = os.getenv(name)
+
+    return value ~= "" and value or nil
+end
+
+--- Starts whichever traces the environment asks for.
+export function start(): nil
+    buildTraces = setting("NUPP_BUILD_TRACE_DIR")
+    inheritedCase = os.getenv(CASE)
+    local directory = setting("NUPP_TEST_WORKTRACE")
+    if directory ~= nil then
+        -- The project's own, since it wraps the compiler modules its suites reach.
+        local loadHelper: any = require
+        work = loadHelper("tests.helpers.worktrace")
+        work.install(directory)
+    end
+end
+
+--- Says that `suite` is being loaded and set up.
+export function setup(suite: string): nil
+    if work ~= nil then
+        work.case(suite, "<setup>")
+    end
+end
+
+--- Says that a case is starting.
+export function begin(suite: string, case: string): nil
+    if buildTraces ~= nil then
+        host.setEnvironment(CASE, suite .. "/" .. case)
+    end
+    if work ~= nil then
+        work.case(suite, case)
+    end
+end
+
+--- Says that a case took `ms` milliseconds.
+export function finish(suite: string, case: string, ms: number): nil
+    if buildTraces == nil then
+        return
+    end
+    host.setEnvironment(CASE, inheritedCase)
+    local pid = tempnames.processId
+    local file = io.open(("%s/cases-%s.jsonl"):format(buildTraces as string, tostring(pid)), "ab")
+    if file ~= nil then
+        file:write(json.encode({kind = "case", case = suite .. "/" .. case, pid = pid, durationMs = ms}), "\n")
+        file:close()
+    end
+end

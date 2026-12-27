@@ -7,7 +7,7 @@
 -- interpreter's handlers, and without NUPP_CORE_JIT=1 the bridge's no-JIT
 -- gate refuses to publish it.
 local test = require("assert")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local runner = require("nupp.core.unitrunner")
 local sharedcache = require("nupp.core.sharedcache")
 local process = require("nupp.compiler.process")
@@ -106,7 +106,7 @@ function M.aRunningProgramInstallsRunsAndFreesCompiledCode()
         end
     end
     test(compiled > #programs // 2, "most programs start in compiled code, not " .. compiled)
-    require("helpers.scratchdir").remove(dir)
+    require("tests.helpers.scratchdir").remove(dir)
 end
 
 -- base-passes: this case runs in the dedicated Linux x64 CI job.

@@ -1,0 +1,56 @@
+--[[
+A directory of a test's own, made and removed in this process: a shell
+`mkdir` or `rm -rf` is a process start, and a suite makes one per case.
+]]
+module tests.helpers.scratchdir
+
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+
+-- A fresh, empty directory.
+export function make(): ...any
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(fs.mkdir(dir), "no scratch directory at " .. dir)
+
+    return dir
+end
+
+-- A fresh directory holding `files`, a map from a name directly in it to the
+-- file's text.
+export function holding(files: any): ...any
+    local dir = make()
+    for name, text in pairs(files) do
+        assert(fs.writeFile(dir .. "/" .. name, text))
+    end
+
+    return dir
+end
+
+-- Copies every file under `source` to the same place under `destination`, as
+-- `cp -R source/. destination` does, making the directories it needs.
+export function copyTree(source: any, destination: any): nil
+    assert(fs.mkdir(destination), "no directory at " .. destination)
+    for _, path in ipairs(fs.listFiles(source)) do
+        local target = destination .. path:sub(#fs.normalize(source) + 1)
+        assert(fs.mkdir(fs.dirname(target)), "no directory at " .. fs.dirname(target))
+        assert(fs.copyFile(path, target))
+    end
+end
+
+-- Removes `dir` and everything in it, such as the cache a check leaves there.
+export function remove(dir: any): nil
+    local entries: any = {}
+    for name, kind in fs.children(dir) do
+        entries[#entries + 1] = {name, kind}
+    end
+    for _, entry in ipairs(entries) do
+        local path = dir .. "/" .. entry[1]
+        if entry[2] == "directory" then
+            remove(path)
+        else
+            os.remove(path)
+        end
+    end
+    os.remove(dir)
+end

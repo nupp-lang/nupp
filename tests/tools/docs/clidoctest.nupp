@@ -9,9 +9,9 @@ local loader: any = require
 
 local cli: any = loader("nupp.tools.cli")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 local PAGE = HERE .. "/../docs/reference/cli.md"
 
 local M = {}
@@ -236,7 +236,7 @@ function M.everyCommandBlockIsWhatTheCommandPrintsInTheExampleProject(): nil
             end
         end
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(#stale == 0, "docs/reference/cli.md is stale:\n" .. table.concat(stale, "\n\n"))
 end
 

@@ -1,10 +1,10 @@
 local loader: any = require
-local fixture: any = loader("helpers.bundlefixture")
+local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
 local run: any = fixture.run
 
-local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
+local EXECUTABLE: any = loader("tests.helpers.bundlefixture").EXECUTABLE
 
 local M = {}
 
@@ -88,7 +88,7 @@ print(owing)
         ranOk and output == "true\ttrue\n" .. owed .. "\n",
         "settled worker tasks left the scope and the unconsumed moved result stayed: " .. output
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

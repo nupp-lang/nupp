@@ -1,0 +1,302 @@
+--[[
+What each suite and case last took, kept beside the build, and the plan a
+parallel run makes from it.
+
+Nothing about a suite says in advance how long it takes, so the only honest
+estimate is what happened last time. A first run with no record is guessed evenly
+and slow; every one after it is planned from measurement.
+]]
+module nupp.tools.test.timings
+
+const deals = require("nupp.tools.test.deal")
+const files = require("io.internal.files")
+const fs = require("nupp.compiler.fs")
+const json = require("nupp.tools.test.json")
+const {type Suite} = require("nupp.tools.test.suites")
+
+-- What is kept, below the build directory.
+const RECORD = ".nupp-test-times.json"
+
+local type Durations = {[string]: number}
+
+--- What the last runs measured, in milliseconds.
+export type Timings = {
+    path: string,
+    suites: Durations,
+    cases: {[string]: Durations}
+}
+
+--- What a plan says its phase cannot finish under, for the report to put beside
+--- what the phase took.
+export type Prediction = {
+    --- The work planned.
+    planned: number,
+    lanes: integer,
+
+    --- The costliest piece.
+    heaviest: number,
+
+    --- The larger of a lane's fair share and the costliest piece.
+    floor: number
+}
+
+-- The entries of `from` that are durations. One that is not would stop the
+-- planner, and every run after it, with an arithmetic error.
+local function durations(from: any): Durations
+    local kept: Durations = {}
+    if type(from) == "table" then
+        for name, ms in pairs(from as {[any]: any}) do
+            if type(name) == "string" and type(ms) == "number" then
+                kept[name] = ms
+            end
+        end
+    end
+
+    return kept
+end
+
+--- Reads what runs with this build directory have measured.
+export function read(build: string): Timings
+    local path = build .. "/" .. RECORD
+    local timings: Timings = {path = path, suites = {}, cases = {}}
+    local recorded = json.readFile(path)
+    if type(recorded) ~= "table" then
+        return timings
+    end
+    timings.suites = durations(recorded.suites)
+    if type(recorded.cases) == "table" then
+        for suite, cases in pairs(recorded.cases as {[any]: any}) do
+            if type(suite) == "string" and type(cases) == "table" then
+                timings.cases[suite] = durations(cases)
+            end
+        end
+    end
+
+    return timings
+end
+
+local function sum(costs: Durations): (number, integer)
+    local total: number, count: integer = 0.0, 0
+    for _, ms in pairs(costs) do
+        total = total + ms
+        count = count + 1
+    end
+
+    return total, count
+end
+
+-- What to guess for a name nobody measured: the average, so a new one is not
+-- packed as though it were free.
+local function average(costs: Durations): number
+    local total, count = sum(costs)
+
+    return count > 0 and total / count or 1
+end
+
+--- Which of `count` slices each case is in, counted from 0, and what each slice
+--- is expected to cost, indexed from 1.
+---
+--- The parent asks to know what a slice will cost and the child to know which
+--- cases are its own. The record they both read is rewritten once every child has
+--- finished, so the two cannot disagree within a run.
+export function slices(cases: {string}, costs: Durations, count: integer): ({[string]: integer}, {number})
+    local guess = average(costs)
+    local items: {deals.Item} = {}
+    for _, name in ipairs(cases) do
+        items[#items + 1] = {name = name, cost = costs[name] or guess}
+    end
+    local bins, loads = deals.deal(items, count)
+    local where: {[string]: integer} = {}
+    for name, bin in pairs(bins) do
+        where[name] = bin - 1
+    end
+
+    return where, loads
+end
+
+local type Piece = {
+    spec: string,
+    cost: number
+}
+
+local function sortedNames(costs: Durations): {string}
+    local names: {string} = {}
+    for name in pairs(costs) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+-- Adds a suite to the plan, in slices when it costs more than `target`.
+--
+-- No more slices than cases: a suite whose weight is one case is not made lighter
+-- by being cut in four. Whatever a suite costs beyond its cases is loading it,
+-- which every slice does again.
+local function addPieces(pieces: {Piece}, suite: string, cost: number, target: number, cases: Durations): nil
+    local names = sortedNames(cases)
+    local count: integer = 1
+    if target > 0 and cost > target then
+        count = math.tointeger(math.ceil(cost / target)) or 1
+        if #names > 0 then
+            count = #names < count and #names or count
+        end
+    end
+    if count == 1 then
+        pieces[#pieces + 1] = {spec = suite, cost = cost}
+        return
+    end
+    local loads: {number}? = nil
+    local overhead = 0.0
+    if #names > 0 then
+        local _, filled = slices(names, cases, count)
+        loads = filled
+        overhead = math.max(0, cost - (sum(cases)))
+    end
+    for index = 1, count do
+        pieces[
+            #pieces + 1
+        ] = {
+            spec = ("%s#%d/%d"):format(suite, index - 1, count),
+            cost = loads ~= nil and loads[index] + overhead or cost / count
+        }
+    end
+end
+
+--- Orders the suites longest first for `lanes` lanes to take from, slicing the
+--- ones too heavy to be left whole.
+---
+--- The order is all the plan is: a lane takes the next piece when it is free, and
+--- longest first leaves the pieces that could unbalance the run other work to
+--- hide behind. A suite is sliced at half a fair share rather than a whole one, or
+--- the pieces would be the size of a bin and leave the packer nothing to fit
+--- around them.
+---
+--- @param whole says whether a suite must not be sliced
+export function plan(
+    timings: Timings,
+    suites: {Suite},
+    lanes: integer,
+    whole: function(suite: Suite): boolean
+): ({string}, Prediction)
+    local guess = average(timings.suites)
+    local planned = 0.0
+    for _, suite in ipairs(suites) do
+        planned = planned + (timings.suites[suite.name] or guess)
+    end
+    local target = planned / lanes / 2
+    local pieces: {Piece} = {}
+    for _, suite in ipairs(suites) do
+        addPieces(
+            pieces,
+            suite.name,
+            timings.suites[suite.name] or guess,
+            whole(suite) and 0 or target,
+            timings.cases[suite.name] or {}
+        )
+    end
+    table.sort(pieces, function(a: Piece, b: Piece): boolean
+        if a.cost ~= b.cost then
+            return a.cost > b.cost
+        end
+
+        return a.spec < b.spec
+    end)
+    local order: {string} = {}
+    for index, piece in ipairs(pieces) do
+        order[index] = piece.spec
+    end
+    -- A planned slice is a piece of real parallel work, so the lanes are counted
+    -- from the pieces rather than from the suites.
+    local heaviest = #pieces > 0 and pieces[1].cost or 0
+
+    return order, {planned = planned, lanes = lanes, heaviest = heaviest, floor = math.max(planned / lanes, heaviest)}
+end
+
+--- `prediction` for the lanes a phase got rather than the ones it was planned for.
+export function onLanes(prediction: Prediction, lanes: integer): Prediction
+    return {
+        planned = prediction.planned,
+        lanes = lanes,
+        heaviest = prediction.heaviest,
+        floor = math.max(prediction.planned / lanes, prediction.heaviest)
+    }
+end
+
+-- What each suite costs a lane, from a run's suite rows.
+--
+-- Loading is counted with it: it is where a Nupp suite is compiled, and no case's.
+-- Its slices are added up except for loading, taken at its maximum: each slice
+-- pays it again, but recording that would ask for more slices, which raises it
+-- again, every time the run is repeated.
+local function measuredSuites(rows: {any}): Durations
+    local work: Durations, load: Durations = {}, {}
+    for _, row in ipairs(rows) do
+        local suite = row.suite as string
+        work[suite] = (work[suite] or 0) + (tonumber(row.casesMs) or 0) + (tonumber(row.hooksMs) or 0)
+        load[suite] = math.max(load[suite] or 0, tonumber(row.loadMs) or 0)
+    end
+    for suite, ms in pairs(load) do
+        work[suite] = (work[suite] or 0) + ms
+    end
+
+    return work
+end
+
+-- What each case took, from a run's test rows.
+local function measuredCases(rows: {any}): {[string]: Durations}
+    local measured: {[string]: Durations} = {}
+    for _, row in ipairs(rows) do
+        local suite = row.suite as string
+        local cases = measured[suite] or {}
+        measured[suite] = cases
+        cases[row.name] = tonumber(row.durationMs) or 0
+    end
+
+    return measured
+end
+
+--- Records what a run measured, over what was there: a run of part of the suites
+--- knows nothing about the rest.
+---
+--- @param exists says whether a suite is still in the tree
+--- @param partial says whether only some cases of a suite were selected
+export function remember(
+    timings: Timings,
+    suiteRows: {any},
+    testRows: {any},
+    exists: function(suite: string): boolean,
+    partial: function(suite: string): boolean
+): nil
+    local suites: Durations, cases: {[string]: Durations} = {}, {}
+    for suite, ms in pairs(timings.suites) do
+        if exists(suite) then
+            suites[suite] = ms
+        end
+    end
+    for suite, measured in pairs(timings.cases) do
+        if exists(suite) then
+            cases[suite] = measured
+        end
+    end
+    for suite, ms in pairs(measuredSuites(suiteRows)) do
+        if not partial(suite) then
+            suites[suite] = ms
+        end
+    end
+    for suite, measured in pairs(measuredCases(testRows)) do
+        if partial(suite) then
+            local merged = cases[suite] or {}
+            cases[suite] = merged
+            for name, ms in pairs(measured) do
+                merged[name] = ms
+            end
+        else
+            cases[suite] = measured
+        end
+    end
+    files.mkdir(fs.dirname(timings.path))
+    -- A record that cannot be written costs the next run its plan, not this one.
+    fs.writeFile(timings.path, json.encode({suites = suites, cases = cases}) .. "\n")
+end

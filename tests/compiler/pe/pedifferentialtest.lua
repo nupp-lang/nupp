@@ -23,9 +23,9 @@
 -- skipped, saying so, when there is none.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local fs = require("nupp.compiler.fs")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")

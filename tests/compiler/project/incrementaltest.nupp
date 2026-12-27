@@ -238,7 +238,7 @@ function M.interfaceCutoffAcrossModules(): nil
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 3, "dep AND main rechecked after an interface edit")
     testAssert.eq(r3.diags[1] and r3.diags[1].code, "NUPP2001", "dependent sees the new interface")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Text that has not changed is not an edit: the check is the same result, and
@@ -360,7 +360,7 @@ function M.aRequireChainDeeperThanTheStackIsChecked(): nil
     local bottom = inc.checkFile(dir .. "/m1.nupp")
     testAssert.eq(bottom.diags[1] and bottom.diags[1].code, "NUPP2003", "the edit reaches the module above it")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
@@ -444,7 +444,7 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
     )
     testAssert.eq(#changed.diags, 0, "the recursive derive remains coherent after all three modules recheck")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.changingADeriveProviderReplansItsClaim(): nil
@@ -488,7 +488,7 @@ function M.changingADeriveProviderReplansItsClaim(): nil
         "the reused nominal drops the old provider contract"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.countedPointerLogicalSignaturesCrossModuleSummaries(): nil
@@ -551,7 +551,7 @@ function M.countedPointerLogicalSignaturesCrossModuleSummaries(): nil
     local warm = incremental.new(dir)
     testAssert.eq(#warm.checkFile(mainPath).diags, 0, "a fresh graph reconstructs the counted-pointer module interface")
     assert(warm.headerStore.stats.hits >= 2, "the fresh graph reads both module headers from the persistent cache")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.deriveRecipesMemoizeAndPublishBehaviorChanges(): nil
@@ -612,7 +612,7 @@ function M.deriveRecipesMemoizeAndPublishBehaviorChanges(): nil
         "the checked result publishes the changed behavior envelope"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.deriveDocumentationChangesInvalidateGeneratedBehavior(): nil
@@ -686,7 +686,7 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior(): nil
         "changed documentation kept the generated behavior envelope"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Each of these is part of a module's interface without being a field or a function
@@ -780,7 +780,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents(): nil
         else
             testAssert.eq(#changed, 0, case.label .. ": stays clean")
         end
-        loader("helpers.scratchdir").remove(dir)
+        loader("tests.helpers.scratchdir").remove(dir)
     end
 end
 
@@ -817,7 +817,7 @@ function M.aSessionReadsAFileOnce(): nil
     inc.diskChanged(path, 2)
     testAssert.eq(inc.fileText(path), "return { ok = 2 }\n", "a watcher event re-reads it")
     testAssert.eq(incremental.new(dir).fileText(path), "return { ok = 2 }\n", "and the next session starts from disk")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.diskWatcherChangesInvalidateQueriesAndProjectFiles(): nil
@@ -848,11 +848,11 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles(): nil
     os.remove(watchedPath)
     inc.diskChanged(watchedPath, 3)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "deleted disk file leaves the project index")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.diskWatcherNeverResolvesARetiredCompanion(): nil
-    local fixture = loader("helpers.projectfixture")
+    local fixture = loader("tests.helpers.projectfixture")
     local dir = fixture.tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
         ["src/main.nupp"] = "local outside = require(\"outside\")\nreturn outside.value + 1\n",
@@ -930,7 +930,7 @@ function M.aReaderFollowsAnAliasToAnotherModulesRecord(): nil
     inc.diskChanged(dir .. "/second.nupp", 2)
     local diags = inc.checkFile(mainPath).diags
     testAssert.eq(diags[1] and diags[1].code, "NUPP2004", "the new record's renamed field is reported")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.diskWatcherPreservesOpenOverlay(): nil
@@ -953,7 +953,7 @@ function M.diskWatcherPreservesOpenOverlay(): nil
     testAssert.eq(#inc.checkFile(path).diags, 0, "disk event does not replace an editor overlay")
     inc.closeDocument(path)
     testAssert.eq(inc.checkFile(path).diags[1].code, "NUPP2001", "closing the overlay observes the changed disk file")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.projectIndexTracksOverlaysAndDependents(): nil
@@ -990,7 +990,7 @@ function M.projectIndexTracksOverlaysAndDependents(): nil
     inc.closeDocument(modelPath)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "closing the overlay restores disk visibility")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.newOverlayFilesJoinProjectIndex(): nil
@@ -1014,7 +1014,7 @@ function M.newOverlayFilesJoinProjectIndex(): nil
         "closing new unsaved file removes it from project index"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.reflectionDependsOnlyOnTheExportedTypeItReads(): nil
@@ -1093,7 +1093,7 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads(): nil
         "the declaring and reflecting modules recheck after a reflected field changes"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.bundledModuleTypesResolveThroughTheIncrementalGraph(): nil
@@ -1121,7 +1121,7 @@ function M.bundledModuleTypesResolveThroughTheIncrementalGraph(): nil
     local result = inc.checkFile(path)
     testAssert.eq(#result.diags, 0, "bundled type exports survive an earlier value-side lookup")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A bundled module is loaded when something asks for it. Together they cost
@@ -1241,7 +1241,7 @@ function M.stagingAGeneratedModuleRechecksNothingElse(): nil
     inc.closeDocument(rivalPath)
     testAssert.eq(#inc.checkFile(depPath).diags, 0, "and stops being reported once the rival is gone")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 --- A file in a require cycle checked first, the way a build walks its files, is the
@@ -1293,7 +1293,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents(): nil
     testAssert.eq(user[1] and user[1].code, "NUPP2001", "the dependent sees the member's real result type")
     testAssert.eq(#user, 1, "and nothing else")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 --- Entered at `calls`, the cycle reaches `graph` while `calls` is still being
@@ -1345,7 +1345,7 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
     end
     testAssert.eq(inc.q.stats.checkModule, checks, "a settled cycle is not checked again")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 --- Validating a memo brings each of its dependencies up to date, and a `require`
@@ -1394,7 +1394,7 @@ function M.aRecheckSeesOnlyTheMembersItsSourceDeclares(): nil
     testAssert.eq(#rechecked, #fresh, "and so does a recheck")
     testAssert.eq(rechecked[1] and rechecked[1].code, fresh[1] and fresh[1].code, "with the same diagnostic")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A record method's signature is resolved in the first pass over its block, before
@@ -1446,7 +1446,7 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire(): nil
     local diags = inc.checkFile(dir .. "/pkg/b.nupp").diags
     testAssert.eq(#diags, 0, "the methods take pkg.dep's types: " .. tostring(diags[1] and diags[1].message))
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The ownership a record claims through `is` is read in the first pass too, and
@@ -1491,7 +1491,7 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
     local diags = inc.checkFile(dir .. "/main.nupp").diags
     testAssert.eq(#diags, 0, "pkg.b's exports are whole: " .. tostring(diags[1] and diags[1].message))
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A signature read in the first pass can name an alias, whose value reads the same
@@ -1528,7 +1528,7 @@ function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
         assert(not path:find("/alias.nupp", 1, true), "a local's name loads no module")
     end
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.validationTerminatesOnADependencyCycle(): nil
@@ -1633,13 +1633,13 @@ function M.stagingACarriedModuleChecksNothingAgain(): nil
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "the edited copy still checks")
     assert(inc.q.stats.checkModule > checks, "a copy that differs is checked, and so is what requires it")
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- What `consumer` learns of `service` is one thing, whichever module of the cycle
 -- `service` is in was checked first.
 function M.aReaderOutsideACycleSeesItsFactsInAnyOrder(): nil
-    local fixture = loader("helpers.projectfixture")
+    local fixture = loader("tests.helpers.projectfixture")
     local dir = fixture.tempProject({
         [
             "service.nupp"

@@ -3,7 +3,7 @@
 -- as its directory.
 local test = require("assert")
 local loader: any = require
-local fixture: any = loader("helpers.templatefixture")
+local fixture: any = loader("tests.helpers.templatefixture")
 local template: any = fixture.template
 local ROOT: string = fixture.ROOT
 local M = {}

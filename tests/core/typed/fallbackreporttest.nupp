@@ -5,7 +5,7 @@ local M = {}
 local loader: any = require
 local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
 local fallbackreport: any = loader("nupp.compiler.vm.fallbackreport")
-local scratchdir: any = loader("helpers.scratchdir")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 local test = loader("assert")
 
 const SOURCE = [[

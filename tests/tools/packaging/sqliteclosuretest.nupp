@@ -7,9 +7,9 @@
 -- Set NUPP_BUILTIN_CLOSURE_RECORD to a path to keep the run's package sizes.
 local test = require("assert")
 local loader: any = require
-local closure: any = loader("tools.packaging.builtinclosure")
-local scratchdir: any = loader("helpers.scratchdir")
-local FIXTURES = tostring(loader("helpers.paths").absoluteTests) .. "/tools/packaging/fixtures/sqliteclosure"
+local closure: any = loader("tests.tools.packaging.builtinclosure")
+local scratchdir: any = loader("tests.helpers.scratchdir")
+local FIXTURES = tostring(loader("tests.helpers.paths").absoluteTests) .. "/tools/packaging/fixtures/sqliteclosure"
 local M = {}
 
 -- Skips the case when the harness cannot run here.

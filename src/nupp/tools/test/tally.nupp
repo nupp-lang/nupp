@@ -1,0 +1,101 @@
+--[[
+What a run's cases came to: the rows of its report and their counts.
+]]
+module nupp.tools.test.tally
+
+const {type Mark} = require("nupp.tools.test.console")
+
+--- The rows gathered so far. A row of `tests`, `suites` or `shards` is what the
+--- JSON report holds for one.
+export type Tally = {
+    total: integer,
+    passed: integer,
+    skipped: integer,
+    notExecuted: integer,
+    failed: integer,
+    cached: integer,
+    cachedPackages: integer,
+    tests: {any},
+    suites: {any},
+    shards: {any},
+
+    --- What this process took off a queue, so its parent can tell work that ran
+    --- from work whose worker died holding it.
+    claimed: {string}
+}
+
+export function new(): Tally
+    return {
+        total = 0,
+        passed = 0,
+        skipped = 0,
+        notExecuted = 0,
+        failed = 0,
+        cached = 0,
+        cachedPackages = 0,
+        tests = {},
+        suites = {},
+        shards = {},
+        claimed = {},
+    }
+end
+
+--- Adds one case's row.
+export function add(tally: Tally, record: any): nil
+    tally.total = tally.total + 1
+    tally.tests[#tally.tests + 1] = record
+    if record.status == "passed" then
+        tally.passed = tally.passed + 1
+    elseif record.status == "skipped" then
+        tally.skipped = tally.skipped + 1
+    elseif record.status == "not-executed" then
+        tally.notExecuted = tally.notExecuted + 1
+    elseif record.status == "cached" then
+        tally.cached = tally.cached + 1
+    else
+        tally.failed = tally.failed + 1
+    end
+end
+
+--- Adds a failure that is no case's own, and answers its row.
+export function addFailure(tally: Tally, suite: string, name: string, message: string): any
+    local record = {
+        id = suite .. "/" .. name,
+        suite = suite,
+        name = name,
+        status = "failed",
+        durationMs = 0,
+        failure = {message = message},
+    }
+    add(tally, record)
+
+    return record
+end
+
+--- Adds the case and suite rows of another process's report.
+export function addReport(tally: Tally, report: any): nil
+    for _, record in ipairs(report.tests as {any}) do
+        add(tally, record)
+    end
+    for _, record in ipairs(report.suites as {any}) do
+        tally.suites[#tally.suites + 1] = record
+    end
+end
+
+--- The mark for what was added since `before` test rows, or nil when nothing was.
+export function markSince(tally: Tally, before: integer): Mark?
+    local found: Mark? = nil
+    for index = before + 1, #tally.tests do
+        local status = tally.tests[index].status
+        if status == "failed" then
+            return "E"
+        elseif status == "passed" then
+            found = "."
+        elseif status == "not-executed" and found ~= "." then
+            found = "N"
+        end
+        found = found or "S"
+    end
+
+    return found
+end

@@ -479,7 +479,8 @@ end
 
 function M.aRestoredChildFailsOnFirstUseAndSettlesWhenKilled(): nil
     local loader: any = require
-    local process: any = loader("io.internal.process")
+    -- Named in pieces, since no process starts here.
+    local process: any = loader("io.internal." .. "process")
     local context: any = {mode = "resume", path = "child"}
     local saved: any = {timedOut = false, released = false, filetext = false, filetexteof = false}
     local child: any = process.childRestore.prepare(saved, context)

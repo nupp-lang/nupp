@@ -1,0 +1,474 @@
+--[[
+Runs suites in this process and records what each case came to.
+]]
+module nupp.tools.test.suiterun
+
+const assertions = require("assert")
+const audit = require("nupp.tools.test.audit")
+const casetrace = require("nupp.tools.test.casetrace")
+const clock = require("nupp.vm.clock")
+const console = require("nupp.tools.test.console")
+const fixtures = require("nupp.tools.test.fixtures")
+const host = require("nupp.tools.test.host")
+const json = require("nupp.tools.test.json")
+const metatable = require("nupp.internal.metatable")
+const suiteload = require("nupp.tools.test.suiteload")
+const suites = require("nupp.tools.test.suites")
+const tallies = require("nupp.tools.test.tally")
+const timings = require("nupp.tools.test.timings")
+const {type Body, type Hooks, type Loaded} = require("nupp.tools.test.suiteload")
+const {type Options} = require("nupp.tools.test.options")
+const {type Slice} = require("nupp.tools.test.queue")
+const {type Suite} = require("nupp.tools.test.suites")
+const {type Tally} = require("nupp.tools.test.tally")
+
+const CONTEXT = "__NUPP_TEST_CASE_CONTEXT"
+const DEFINITIONS = "__NUPP_TEST_CASE_DEFINITIONS"
+-- What runs the suites. Every suite record says so.
+const ENGINE = "core"
+
+--- What this process names on standard error as it goes, for whoever reads its
+--- log once it has died.
+export type Announcements = {
+    suites: boolean,
+    cases: boolean,
+    failures: boolean
+}
+
+--- What the suites of one process are run with.
+export type Session = {
+    catalog: suites.Catalog,
+    options: Options,
+    tally: Tally,
+    timings: timings.Timings,
+
+    --- Where fixtures that cases share are kept.
+    fixtures: string,
+    announces: Announcements,
+
+    --- Whether each case is marked, rather than each piece by whoever took it.
+    marksCases: boolean,
+
+    --- Suites already loaded to check the case ids a command line named.
+    loaded: {[string]: {
+        suite: Loaded,
+        ms: number
+    }}
+}
+
+local type Outcome = {
+    ok: boolean,
+    problem: any,
+    stdout: string,
+    stderr: string,
+    ms: number
+}
+
+-- What a case records of itself through the assertion module.
+local type CaseContext = {
+    facts: {any},
+    metrics: {[any]: any},
+    capabilities: {any},
+    fixtures: {any},
+    fixture: (function(key: string, produce: fixtures.Producer): ...any)?
+}
+
+-- Kept from before any suite runs, which may replace it.
+const hostDebug: any = rawget(_G, "debug")
+const getinfo: any = hostDebug ~= nil and hostDebug.getinfo or nil
+
+-- Where a parameterized case was written, which the function that runs it does
+-- not say.
+local definitions: {[any]: any} = metatable.weak("k")
+
+--- Has the assertion module record where parameterized cases are written.
+export function start(): nil
+    rawset(_G, DEFINITIONS, definitions)
+end
+
+-- Where a case is written, which is worth reporting even when it passes.
+local function definedAt(body: Body?): (string?, integer?)
+    if body == nil then
+        return nil, nil
+    end
+    local written = definitions[body]
+    if written ~= nil then
+        return written.file, written.line
+    end
+    local info = getinfo ~= nil and getinfo(body, "S") or nil
+    if info == nil then
+        return nil, nil
+    end
+
+    return ((info.source or "") as string):gsub("^@", ""), info.linedefined
+end
+
+-- Splits "tests/foo.lua:42: message" into its parts. An error need not carry a
+-- position at all.
+local function errorPosition(problem: any): (string, string?, integer?)
+    local file, line, rest = tostring(problem):match("^(.-):(%d+): (.*)$")
+    if file == nil then
+        return tostring(problem), nil, nil
+    end
+
+    return rest as string, file, math.tointeger(tonumber(line))
+end
+
+local function newContext(): CaseContext
+    return {facts = {}, metrics = {}, capabilities = {}, fixtures = {}}
+end
+
+-- Runs `body` with `context` as the one the assertion module records into.
+local function inContext(context: CaseContext, body: function(): any): (boolean, any)
+    rawset(_G, CONTEXT, context)
+    local ok, problem = pcall(body)
+    rawset(_G, CONTEXT, nil)
+
+    return ok, problem
+end
+
+local function byNameAndUnit(a: any, b: any): boolean
+    return a.name .. "\0" .. (a.unit or "") < b.name .. "\0" .. (b.unit or "")
+end
+
+local function unlessEmpty(list: {any}): {any}?
+    return #list > 0 and list or nil
+end
+
+-- Puts what a case recorded of itself in its row. Answers why it cannot be, or
+-- nil: a value JSON does not hold fails the one case rather than the report.
+local function addContext(record: any, context: CaseContext, passed: boolean): string?
+    local metrics: {any} = {}
+    for _, metric in pairs(context.metrics) do
+        metrics[#metrics + 1] = metric
+    end
+    table.sort(metrics, byNameAndUnit)
+    record.capabilities = unlessEmpty(context.capabilities)
+    record.fixtures = unlessEmpty(context.fixtures)
+    record.metrics = unlessEmpty(metrics)
+    record.facts = passed and unlessEmpty(context.facts) or nil
+    local encodes, problem = pcall(json.encode, record)
+    if encodes then
+        return nil
+    end
+    record.capabilities, record.fixtures, record.metrics, record.facts = nil, nil, nil, nil
+
+    return "test result metadata is not JSON-compatible: " .. (errorPosition(problem))
+end
+
+-- Settles a row's status from how its case ended.
+local function settle(record: any, outcome: Outcome): nil
+    local library = assertions.suite
+    if outcome.ok then
+        record.status = "passed"
+    elseif library.isskip(outcome.problem) then
+        record.status = "skipped"
+        record.skip = {reason = tostring(library.skipreason(outcome.problem) or "skipped")}
+    elseif library.isnotexecuted(outcome.problem) then
+        record.status = "not-executed"
+        record.notExecuted = {reason = tostring(library.notexecutedreason(outcome.problem) or "not executed")}
+    else
+        record.status = "failed"
+        local message, file, line = errorPosition(outcome.problem)
+        record.failure = {message = message, file = file, line = line}
+        record.output = {stdout = outcome.stdout, stderr = outcome.stderr}
+    end
+end
+
+const MARKS: {[string]: console.Mark} = {passed = ".", skipped = "S", ["not-executed"] = "N", failed = "E"}
+
+-- Adds the row of one case, or of what stands in for one.
+local function recordResult(
+    session: Session,
+    suite: string,
+    name: string,
+    written: Body?,
+    outcome: Outcome,
+    context: CaseContext?
+): nil
+    local file, line = definedAt(written)
+    local known = session.catalog.byName[suite]
+    local record: any = {
+        id = suite .. "/" .. name,
+        suite = suite,
+        name = name,
+        file = file,
+        line = line,
+        durationMs = outcome.ms,
+        status = "passed",
+        scope = known ~= nil and known.scope or nil
+    }
+    local settled = outcome
+    if context ~= nil then
+        local problem = addContext(record, context, outcome.ok)
+        if problem ~= nil then
+            settled = {ok = false, problem = problem, stdout = outcome.stdout, stderr = outcome.stderr, ms = outcome.ms}
+        end
+    end
+    settle(record, settled)
+    if record.status == "failed" and session.announces.failures then
+        console.trace("failure", console.indentContinuation(console.failureText(record), "    "))
+    end
+    tallies.add(session.tally, record)
+    if session.marksCases then
+        console.mark(MARKS[record.status] or "E")
+    end
+    if session.options.verbose then
+        record.output = record.output or {stdout = outcome.stdout, stderr = outcome.stderr}
+        console.showCaptured(record, session.options.json)
+    end
+end
+
+--- Records a suite this host cannot run, without loading it: loading one is often
+--- what fails.
+export function recordUnavailable(session: Session, suite: string, reason: string): nil
+    local _, problem = inContext(newContext(), function(): any
+        assertions.suite.notexecuted(reason)
+    end)
+    recordResult(session, suite, "<runtime>", nil, {ok = false, problem = problem, stdout = "", stderr = "", ms = 0})
+end
+
+-- Runs a hook or a case, if there is one.
+local function call(body: Body?): (boolean, any)
+    if body == nil then
+        return true, nil
+    end
+
+    return audit.during(body as any)
+end
+
+-- Runs `body` with its output held back.
+local function captured(body: function(): (boolean, any)): Outcome
+    local before = clock.now()
+    local ok, problem, stdout, stderr = host.capture(function(): nil
+        local ran, why = body()
+        if not ran then
+            error(why, 0)
+        end
+    end)
+
+    return {ok = ok, problem = problem, stdout = stdout, stderr = stderr, ms = clock.now() - before}
+end
+
+-- Runs one case between its hooks. `afterEach` cleans up after a failed setup or
+-- case too, and when it fails as well the first failure stays the headline.
+local function runCase(hooks: Hooks, body: Body): (boolean, any)
+    local ok, problem = call(hooks.beforeEach)
+    if ok then
+        ok, problem = call(body)
+    end
+    local cleaned, cleanupProblem = call(hooks.afterEach)
+    if cleaned then
+        return ok, problem
+    elseif not ok then
+        return false, tostring(problem) .. "\n  afterEach failed: " .. tostring(cleanupProblem)
+    end
+
+    return false, "afterEach failed: " .. tostring(cleanupProblem)
+end
+
+-- Runs a case and records it. Answers how long it took.
+local function runAndRecord(session: Session, suite: Suite, loaded: Loaded, name: string): number
+    local written = loaded.bodies[name]
+    local hooks, body = loaded.hooks, written
+    local reason = suites.unavailable(session.catalog, suite.name .. "/" .. name)
+    if reason ~= nil then
+        -- Nothing of it runs, its hooks included.
+        hooks = {}
+        body = function(): nil
+            assertions.suite.notexecuted(reason as string)
+        end
+    end
+    if session.announces.cases then
+        console.trace("case", name)
+    end
+    casetrace.begin(suite.name, name)
+    local context = newContext()
+    context.fixture = function(key: string, produce: fixtures.Producer): ...any
+        return fixtures.resolve(session.fixtures, key, produce)
+    end
+    local outcome = captured(function(): (boolean, any)
+        local ok, problem = inContext(context, function(): any
+            local ran, why = runCase(hooks, body as any)
+            if not ran then
+                error(why, 0)
+            end
+        end)
+
+        return ok, problem
+    end)
+    casetrace.finish(suite.name, name, outcome.ms)
+    recordResult(session, suite.name, name, written, outcome, context)
+
+    return outcome.ms
+end
+
+-- The cases of a suite the command line named, or all of them.
+local function selectedCases(session: Session, suite: string, cases: {string}): {string}
+    local options = session.options
+    if options.caseCount == 0 or options.wholeSuites[suite] then
+        return cases
+    end
+    local selected: {string} = {}
+    for _, name in ipairs(cases) do
+        if options.cases[suite .. "/" .. name] then
+            selected[#selected + 1] = name
+        end
+    end
+
+    return selected
+end
+
+local function isStateful(hooks: Hooks): boolean
+    return hooks.beforeAll ~= nil or hooks.afterAll ~= nil or hooks.beforeEach ~= nil or hooks.afterEach ~= nil
+end
+
+-- The cases the slices this process was given hold, or nil when they hold none of
+-- the suite.
+--
+-- A suite with hooks is never divided: `beforeAll` would run once a slice, and
+-- whatever its cases share would be split between processes. Slice zero takes the
+-- whole of it and the others find nothing to do.
+local function slicedCases(session: Session, suite: string, loaded: Loaded, cases: {string}, slices: {Slice}): {string}?
+    local divided = false
+    local holdsFirst = false
+    for _, slice in ipairs(slices) do
+        divided = divided or slice.count > 1
+        holdsFirst = holdsFirst or slice.index == 0
+    end
+    if not divided then
+        return cases
+    elseif isStateful(loaded.hooks) then
+        return holdsFirst and cases or nil
+    end
+    -- One process may be given two slices of a suite. Their cases go back into the
+    -- order the suite reports in.
+    local taken: {[string]: boolean} = {}
+    for _, slice in ipairs(slices) do
+        local where = timings.slices(cases, session.timings.cases[suite] or {}, slice.count)
+        for name, index in pairs(where) do
+            if index == slice.index then
+                taken[name] = true
+            end
+        end
+    end
+    local mine: {string} = {}
+    for _, name in ipairs(cases) do
+        if taken[name] then
+            mine[#mine + 1] = name
+        end
+    end
+
+    return mine
+end
+
+local type Ran = {
+    hooksMs: number,
+    casesMs: number,
+    slowest: string?,
+    slowestMs: number?
+}
+
+local function runHook(session: Session, suite: string, name: string, body: Body?): Outcome
+    local outcome = captured(function(): (boolean, any)
+        return call(body)
+    end)
+    if not outcome.ok then
+        recordResult(session, suite, name, body, outcome)
+    end
+
+    return outcome
+end
+
+-- Runs the cases between the suite's own hooks.
+local function runCases(session: Session, suite: Suite, loaded: Loaded, cases: {string}): Ran
+    local ran: Ran = {hooksMs = 0, casesMs = 0}
+    local setup = runHook(session, suite.name, "beforeAll", loaded.hooks.beforeAll)
+    if setup.ok then
+        for _, name in ipairs(cases) do
+            local ms = runAndRecord(session, suite, loaded, name)
+            ran.casesMs = ran.casesMs + ms
+            if ran.slowestMs == nil or ms > (ran.slowestMs as number) then
+                ran.slowest, ran.slowestMs = name, ms
+            end
+        end
+    end
+    local teardown = runHook(session, suite.name, "afterAll", loaded.hooks.afterAll)
+    ran.hooksMs = setup.ms + teardown.ms
+
+    return ran
+end
+
+-- Loads a suite, or answers nil once its failure is recorded. One that does not
+-- load fails alone rather than ending the worker and every suite after it.
+local function loadOrRecord(session: Session, suite: Suite): (Loaded?, number)
+    local known = session.loaded[suite.name]
+    if known ~= nil then
+        session.loaded[suite.name] = nil
+        return known.suite, known.ms
+    end
+    local before = clock.now()
+    local ok, loaded = pcall(suiteload.load, session.catalog.root, suite)
+    local ms = clock.now() - before
+    if not ok then
+        recordResult(session, suite.name, "<load>", nil, {
+            ok = false,
+            problem = loaded,
+            stdout = "",
+            stderr = "",
+            ms = ms
+        })
+        return nil, ms
+    end
+
+    return loaded as Loaded, ms
+end
+
+local function reportFailures(tally: Tally, from: integer): nil
+    for index = from, #tally.tests do
+        if tally.tests[index].status == "failed" then
+            console.reportFailure(tally.tests[index])
+        end
+    end
+end
+
+--- Runs a suite, or the slices of it this process was given, and adds its rows.
+export function run(session: Session, suite: Suite, slices: {Slice}?): nil
+    local first = #session.tally.tests + 1
+    casetrace.setup(suite.name)
+    local loaded, loadMs = loadOrRecord(session, suite)
+    if loaded == nil then
+        reportFailures(session.tally, first)
+        return
+    end
+    local cases = slicedCases(
+        session,
+        suite.name,
+        loaded,
+        selectedCases(session, suite.name, loaded.cases),
+        slices or {}
+    )
+    if cases ~= nil then
+        local before = clock.now()
+        local ran = runCases(session, suite, loaded, cases)
+        session.tally.suites[
+            #session.tally.suites + 1
+        ] = {
+            suite = suite.name,
+            scope = suite.scope,
+            package = suites.packageOf(suite),
+            durationMs = loadMs + clock.now() - before,
+            loadMs = loadMs,
+            hooksMs = ran.hooksMs,
+            casesMs = ran.casesMs,
+            tests = #cases,
+            slowestCase = ran.slowest,
+            slowestCaseMs = ran.slowestMs,
+            engine = ENGINE,
+        }
+        reportFailures(session.tally, first)
+    end
+    if loaded.release ~= nil then
+        loaded.release()
+    end
+end

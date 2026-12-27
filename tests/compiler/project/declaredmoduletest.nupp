@@ -1,15 +1,15 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 local header: any = loader("nupp.compiler.project.header")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local fs: any = loader("nupp.compiler.fs")
-local scratchdir: any = loader("helpers.scratchdir")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 
 local function diagnosticContaining(diags: any, text: any): any
     for _, diag in ipairs(diags) do

@@ -4,8 +4,8 @@
 local test = require("assert")
 local loader: any = require
 local project: any = loader(
-    "helpers.contractproject"
-).open(loader("helpers.paths").absoluteTests .. "/fixtures/allocator-contract")
+    "tests.helpers.contractproject"
+).open(loader("tests.helpers.paths").absoluteTests .. "/fixtures/allocator-contract")
 local M = {}
 
 function M.growableStorageUsesBothProviders(): nil
