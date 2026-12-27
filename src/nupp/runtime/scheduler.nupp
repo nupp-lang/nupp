@@ -33,7 +33,9 @@ local taskCancellation = require("nupp.suspension.cancellation")
 local coroutines = require("nupp.suspension.internal.coroutines")
 local readiness = require("nupp.suspension.internal.provider")
 local suspensionHost = require("nupp.suspension.host")
+local taskfailures = require("nupp.runtime.taskfailures")
 local taskownership = require("nupp.runtime.taskownership")
+local taskqueue = require("nupp.runtime.taskqueue")
 local inspection = require("nupp.workers.inspection")
 local schedulerInspection = require("nupp.runtime.schedulerinspection")
 local progress = require("nupp.workers.progress")
@@ -72,178 +74,15 @@ local CANCEL: any = {}
 local cancellation = taskCancellation.create
 local iscancelled = taskCancellation.is
 
---- A failure with the cleanups that failed after it.
-local record Failure
-    primary: any
-    suppressed: {any}
-    suppressedCount: integer
-
-    function __tostring(self): string
-        local text = tostring(self.primary)
-        for index = 1, self.suppressedCount do
-            text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
-        end
-
-        return text
-    end
-end
-
-local function withFailures(primary: any, suppressed: {any}, count: integer): any
-    if count == 0 then
-        return primary
-    end
-
-    return Failure(primary = primary, suppressed = suppressed, suppressedCount = count)
-end
-
 ----------------------------------------------------------------------------
--- The run queue and the timers
+-- Waiting and running
 ----------------------------------------------------------------------------
-
--- The tasks that may run, oldest first. A cancellation can remove a task
--- that never started without keeping it until the driver next runs.
-local firstReady: any = nil
-local lastReady: any = nil
-local readyCount: integer = 0
-
--- The deadline heap: entries ordered by `at`, then by `seq`.
-local timers: {any} = {}
-local sequence: integer = 0
-
-local function earlier(a: any, b: any): boolean
-    if a.at ~= b.at then
-        return a.at < b.at
-    end
-
-    return a.seq < b.seq
-end
-
-local function addtimer(entry: any): nil
-    sequence = sequence + 1
-    entry.seq = sequence
-    local at = #timers + 1
-    timers[at] = entry
-    while at > 1 do
-        local parent = at // 2
-        if not earlier(timers[at], timers[parent]) then
-            break
-        end
-        timers[at], timers[parent] = timers[parent], timers[at]
-        at = parent
-    end
-end
-
-local function poptimer(): any
-    local top = timers[1]
-    local last: integer = #timers
-    timers[1] = timers[last]
-    timers[last] = nil
-    last = last - 1
-    local at: integer = 1
-    while true do
-        local left, right = at * 2, at * 2 + 1
-        local least = at
-        if left <= last and earlier(timers[left], timers[least]) then
-            least = left
-        end
-        if right <= last and earlier(timers[right], timers[least]) then
-            least = right
-        end
-        if least == at then
-            break
-        end
-        timers[at], timers[least] = timers[least], timers[at]
-        at = least
-    end
-
-    return top
-end
-
-local function enqueue(record: any, value: any): nil
-    if record.queued then
-        return
-    end
-    record.queued = true
-    record.wake = value
-    record.previousReady = lastReady
-    if lastReady == nil then
-        firstReady = record
-    else
-        lastReady.nextReady = record
-    end
-    lastReady = record
-    readyCount = readyCount + 1
-end
-
-local function removeReady(record: any): nil
-    if not record.queued then
-        return
-    end
-    local before, after = record.previousReady, record.nextReady
-    if before == nil then
-        firstReady = after
-    else
-        before.nextReady = after
-    end
-    if after == nil then
-        lastReady = before
-    else
-        after.previousReady = before
-    end
-    record.previousReady = nil
-    record.nextReady = nil
-    record.queued = false
-    readyCount = readyCount - 1
-end
-
--- A waiter: a parked task's record and the ticket its park holds, or the
--- main stack's box.
-local function wake(waiter: any, value: any): nil
-    local record = waiter.record
-    if record == nil then
-        if not waiter.done then
-            waiter.done = true
-            waiter.value = value
-        end
-        return
-    end
-    -- A stale ticket is a park this one no longer waits in.
-    if record.ticket == waiter.ticket then
-        record.ticket = record.ticket + 1
-        enqueue(record, value)
-    end
-end
-
-local function stale(entry: any): boolean
-    local waiter = entry.waiter
-    if waiter ~= nil then
-        local record = waiter.record
-        if record == nil then
-            return waiter.done
-        end
-        return record.ticket ~= waiter.ticket
-    end
-
-    local scope = entry.scope
-
-    return scope.closed or (scope.live + scope.forks == 0 and not scope.bodyActive)
-end
-
-local function timerWaits(): boolean
-    for _, entry in ipairs(timers) do
-        if not stale(entry) then
-            return true
-        end
-    end
-
-    return false
-end
 
 local deadlinepassed: function(any): nil
 
 local function fire(entry: any): nil
     if entry.waiter ~= nil then
-        wake(entry.waiter, true)
+        taskqueue.wake(entry.waiter, true)
     else
         deadlinepassed(entry.scope)
     end
@@ -315,21 +154,13 @@ end
 local runone: function(any): nil
 
 local function runReady(): nil
-    local record = firstReady
-    removeReady(record)
-    runone(record)
-end
-
-local function discardStaleTimers(): nil
-    while #timers > 0 and stale(timers[1]) do
-        poptimer()
-    end
+    runone(taskqueue.takeReady())
 end
 
 local function fireDueTimers(now: number): nil
-    while #timers > 0 and timers[1].at <= now do
-        local entry = poptimer()
-        if not stale(entry) then
+    while #taskqueue.timers > 0 and taskqueue.timers[1].at <= now do
+        local entry = taskqueue.poptimer()
+        if not taskqueue.stale(entry) then
             fire(entry)
         end
     end
@@ -340,7 +171,7 @@ local function releaseHeld(): nil
     local waiters = held
     held = {}
     for _, waiter in ipairs(waiters) do
-        wake(waiter, true)
+        taskqueue.wake(waiter, true)
     end
 end
 
@@ -361,10 +192,10 @@ local function step(): nil
         releaseHeld()
     end
     local poll = ownerWait
-    if readyCount > 0 and poll ~= nil and ownerWork() then
+    if taskqueue.ready() > 0 and poll ~= nil and ownerWork() then
         ownerTurn(poll, calls.now() as number)
     end
-    if readyCount > 0 then
+    if taskqueue.ready() > 0 then
         runReady()
         return
     end
@@ -372,13 +203,13 @@ local function step(): nil
     local polling = #suspended > 0 or nativeTimers.hasPending()
     if polling then
         suspension.poll()
-        if readyCount > 0 then
+        if taskqueue.ready() > 0 then
             return
         end
     end
     local owner = poll ~= nil and ownerWork() and poll or nil
-    discardStaleTimers()
-    if #timers == 0 then
+    taskqueue.discardStaleTimers()
+    if #taskqueue.timers == 0 then
         if #suspended > 0
             and reactor.pending() == 0
             and not nativeOwnerWork()
@@ -404,7 +235,7 @@ local function step(): nil
         error("nupp: nothing can wake this wait: every task is parked", 0)
     end
     local now = calls.now() as number
-    local at = timers[1].at as number
+    local at = taskqueue.timers[1].at as number
     if at > now and not polling and owner == nil and reactor.pending() == 0 and #held == 0 and calls.hasclock() then
         -- A supervised game's clock is its driver's, which steps it again then.
         calls.waituntil(at)
@@ -518,9 +349,9 @@ local function hostPark(operation: string, box: any): nil
             elseif reactor.pending() > 0 then
                 reactor.wait(now)
             end
-            discardStaleTimers()
+            taskqueue.discardStaleTimers()
             fireDueTimers(calls.now() as number)
-            if box.done or readyCount > 0 then
+            if box.done or taskqueue.ready() > 0 then
                 signalled = true
                 resume(true)
                 return 1
@@ -538,7 +369,7 @@ local function drive(box: any, operation: string): nil
     while not box.done do
         if not readiness.hosted() then
             step()
-        elseif readyCount == 0 then
+        elseif taskqueue.ready() == 0 then
             hostPark(operation, box)
         elseif suspensionHost.turnAvailable() then
             suspensionHost.consumeTurn()
@@ -622,7 +453,7 @@ local function sleepuntil(deadline: number): nil
     end
     park(
         function(waiter: any): nil
-            addtimer({at = deadline, waiter = waiter})
+            taskqueue.addtimer({at = deadline, waiter = waiter})
         end,
         false,
         "coroutine.sleepuntil"
@@ -888,7 +719,7 @@ end
 
 local function wakeall(waiters: {any}): nil
     for index = 1, #waiters do
-        wake(waiters[index], true)
+        taskqueue.wake(waiters[index], true)
     end
 end
 
@@ -906,7 +737,7 @@ local function ownfailure(scope: any, problem: any): nil
 end
 
 local function settle(record: any, status: string, value: any): nil
-    removeReady(record)
+    taskqueue.removeReady(record)
     record.wake = nil
     record.status = status
     if record.times ~= nil then
@@ -1002,7 +833,7 @@ runone = function(record: any): nil
     elseif code == YIELDED then
         -- It gave up its turn: last in line.
         record.status = "queued"
-        enqueue(record, nil)
+        taskqueue.enqueue(record, nil)
     end
 end
 
@@ -1031,7 +862,7 @@ local function cancelrecord(record: any, cancelled: any): boolean
     end
     if record.status == "parked" then
         record.ticket = record.ticket + 1
-        enqueue(record, CANCEL)
+        taskqueue.enqueue(record, CANCEL)
     end
 
     return true
@@ -1054,7 +885,7 @@ cancelscope = function(scope: any, reason: any, deliberate: boolean): nil
         scope.workerScope:_cancelAll(scope.cancellation.reason)
     end
     if scope.bodyWaiter ~= nil then
-        wake(scope.bodyWaiter, nil)
+        taskqueue.wake(scope.bodyWaiter, nil)
     end
 end
 
@@ -1119,7 +950,7 @@ local function open(limit: integer?, timeoutms: number?, inspect: boolean?, obse
         cancelscope(scope, owner.cancelled.reason, false)
     end
     if deadline ~= nil then
-        addtimer({at = deadline, scope = scope})
+        taskqueue.addtimer({at = deadline, scope = scope})
     end
 
     return scope
@@ -1191,7 +1022,7 @@ local function start(scope: any, name: any, body: any, arguments: any, releaseOn
         if releaseOnRefusal then
             local released, problem = pcall(taskownership.release, body)
             if not released then
-                error(withFailures(thread, {problem}, 1), 0)
+                error(taskfailures.withFailures(thread, {problem}, 1), 0)
             end
         end
         error(thread, 0)
@@ -1223,7 +1054,7 @@ local function start(scope: any, name: any, body: any, arguments: any, releaseOn
     if scope.cancellation ~= nil then
         cancelrecord(record, scope.cancellation)
     else
-        enqueue(record, nil)
+        taskqueue.enqueue(record, nil)
     end
     if lender ~= nil then
         local reclaimed, problem = pcall(function(): nil
@@ -1511,7 +1342,7 @@ ScopeMethods.close = function(scope: any): nil
             scope.suppressed[1] = scope.failure
             scope.failureCount = scope.failureCount + 1
         end
-        error(withFailures(problem, scope.suppressed, scope.failureCount), 0)
+        error(taskfailures.withFailures(problem, scope.suppressed, scope.failureCount), 0)
     end
     if record ~= nil and record.requested then
         error(record.cancelled, 0)
@@ -1567,10 +1398,10 @@ local function run(...: any): ...any
         for index = 1, count do
             suppressed[index + 1] = scope.suppressed[index]
         end
-        error(withFailures(problem, suppressed, count + 1), 0)
+        error(taskfailures.withFailures(problem, suppressed, count + 1), 0)
     end
 
-    error(withFailures(problem, {settleProblem}, 1), 0)
+    error(taskfailures.withFailures(problem, {settleProblem}, 1), 0)
 end
 
 -- A racing scope records the first settlement and drains through the same
@@ -1823,13 +1654,13 @@ local function checkpoint(phase: string?, completed: number?, total: number?, un
         if nativeTimers.hasPending() then
             suspension.poll()
         end
-        local count = readyCount
+        local count = taskqueue.ready()
         local poll = ownerWait
         if count == 0 and poll ~= nil and ownerWork() then
             ownerTurn(poll, calls.now() as number)
         end
         for _ = 1, count do
-            if readyCount > 0 then
+            if taskqueue.ready() > 0 then
                 step()
             end
         end
@@ -1841,7 +1672,7 @@ local function checkpoint(phase: string?, completed: number?, total: number?, un
     updateReport(record, phase, completed, total, unit)
     park(
         function(waiter: any): nil
-            wake(waiter, true)
+            taskqueue.wake(waiter, true)
         end,
         false
     )
@@ -1876,7 +1707,7 @@ local function iowaker(): reactor.Waker?
 
     return function(completion: any): nil
         if box.waiter ~= nil then
-            wake(box.waiter, completion)
+            taskqueue.wake(box.waiter, completion)
         else
             box.done = true
             box.value = completion
@@ -1928,7 +1759,7 @@ end
 
 --- Wakes a waiter `waitfor` armed.
 export function wakewaiter(waiter: any): nil
-    wake(waiter, true)
+    taskqueue.wake(waiter, true)
 end
 
 --- Waits `milliseconds`, as `waitfor` waits.
@@ -1936,7 +1767,7 @@ export function pause(milliseconds: number, shielded: boolean): nil
     local deadline = (calls.now() as number) + milliseconds
     park(
         function(waiter: any): nil
-            addtimer({at = deadline, waiter = waiter})
+            taskqueue.addtimer({at = deadline, waiter = waiter})
         end,
         shielded
     )
@@ -2064,13 +1895,18 @@ end
 
 --- The tables whose functions reach this module's state.
 export function snapshotRoots(): {any}
-    return {methods, ScopeMethods, ScopeMT, {runone, step, drive, park, wake, enqueue, removeReady}}
+    return {
+        methods,
+        ScopeMethods,
+        ScopeMT,
+        {runone, step, drive, park, taskqueue.wake, taskqueue.enqueue, taskqueue.removeReady}
+    }
 end
 
 --- The tables here a stopped frame may hold, by the name a checkpoint binds
 --- each to the running instance's by.
 export function snapshotTables(): {[any]: string}
-    return {[timers] = "scheduler timers"}
+    return {[taskqueue.timers] = "scheduler timers"}
 end
 
 --- Why a capture cannot stop here, or nil: inside an `atomic` section, or in a
@@ -2092,7 +1928,7 @@ end
 export function captureProblem(carriesTimers: boolean): string?
     -- Reads the timers and changes nothing: a dedicated worker's driver asks
     -- this while its entry may be stopped inside a change to them.
-    if not carriesTimers and timerWaits() then
+    if not carriesTimers and taskqueue.timerWaits() then
         return "a task or scope waits on a timer"
     end
     local problem = waitProblem()
@@ -2113,67 +1949,21 @@ export function istask(thread: thread): boolean
     return calls.data(thread) ~= nil
 end
 
---- The ready queue, which a checkpoint captures as it stands: tasks a
---- park or a yield queued, in order.
-export function captureQueue(): any
-    return {first = firstReady, last = lastReady, count = readyCount}
-end
-
---- The timers, which a checkpoint captures as they stand, since a game may be
---- stopped inside a change to them, and the clock they were set by. A passed
---- one keeps its place but nothing it named. Nil when there are none.
-export function captureTimers(): any
-    if #timers == 0 then
-        return nil
-    end
-    local entries: {any} = {}
-    for index, entry in ipairs(timers) do
-        entries[index] = stale(entry) and {at = entry.at, seq = entry.seq, waiter = {done = true}} or entry
-    end
-
-    return {entries = entries, sequence = sequence, now = calls.now()}
-end
-
--- Sets a restored game's timers. A deadline keeps its distance from now: a
--- supervised game's clock goes on from the captured time, and any other
--- process has its own.
-local function adoptTimers(saved: any): nil
-    if timerWaits() then
-        error("snapshot: a game with timers needs a scheduler with none", 0)
-    end
-    local shift = (calls.now() as number) - (saved.now as number)
-    for index = #timers, 1, -1 do
-        timers[index] = nil
-    end
-    local moved: {[any]: boolean} = {}
-    for index, entry in ipairs(saved.entries) do
-        if shift ~= 0 and not moved[entry] then
-            moved[entry] = true
-            entry.at = entry.at + shift
-            if entry.scope ~= nil then
-                entry.scope.deadline = entry.at
-            end
-        end
-        timers[index] = entry
-    end
-    sequence = saved.sequence
-end
-
 --- Takes in what a restored game kept here: each coroutine's scopes, the
 --- ready queue and the timers. The scheduler must have no ready task or timer
 --- of its own when the game has one.
 export function adopt(scopes: {[thread]: any}, queue: any, pending: any): nil
-    if queue ~= nil and queue.count > 0 and readyCount ~= 0 then
+    if queue ~= nil and queue.count > 0 and taskqueue.ready() ~= 0 then
         error("snapshot: a game with ready tasks needs a scheduler with none ready", 0)
     end
     if pending ~= nil then
-        adoptTimers(pending)
+        taskqueue.adoptTimers(pending)
     end
     for thread, opened in pairs(scopes) do
         coroutinescopes[thread] = opened
     end
     if queue ~= nil and queue.count > 0 then
-        firstReady, lastReady, readyCount = queue.first, queue.last, queue.count as integer
+        taskqueue.adoptQueue(queue)
     end
 end
 

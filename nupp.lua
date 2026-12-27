@@ -671,7 +671,9 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/runtime/provider/coreworkersnative.nupp"
     },
     {source = "src/nupp/runtime/scheduler.nupp", output = "nupp/compiler/nupp/runtime/scheduler.nupp"},
+    {source = "src/nupp/runtime/taskfailures.nupp", output = "nupp/compiler/nupp/runtime/taskfailures.nupp"},
     {source = "src/nupp/runtime/taskownership.nupp", output = "nupp/compiler/nupp/runtime/taskownership.nupp"},
+    {source = "src/nupp/runtime/taskqueue.nupp", output = "nupp/compiler/nupp/runtime/taskqueue.nupp"},
     {
         source = "src/nupp/suspension/internal/coroutines.nupp",
         output = "nupp/compiler/nupp/suspension/internal/coroutines.nupp"

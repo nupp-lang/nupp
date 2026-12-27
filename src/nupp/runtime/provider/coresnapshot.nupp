@@ -88,11 +88,12 @@ local threadBindings: codec.ThreadBindings = {
             return state
         end
         local scheduler = require("nupp.runtime.scheduler")
+        local taskqueue = require("nupp.runtime.taskqueue")
         local scopes = scheduler.threadScopes(value)
         local root = value == active.root
         -- The timers are the game's when its own thread runs tasks. Otherwise
         -- they may belong to tasks outside the graph.
-        local timers = root and (scopes ~= nil or scheduler.istask(value)) and scheduler.captureTimers() or nil
+        local timers = root and (scopes ~= nil or scheduler.istask(value)) and taskqueue.captureTimers() or nil
         if timers ~= nil then
             active.timers = true
         end
@@ -105,7 +106,7 @@ local threadBindings: codec.ThreadBindings = {
             end
         end
         local installation = require("nupp.suspension.internal.provider").installedOn(value)
-        local queue = root and scheduler.captureQueue() or nil
+        local queue = root and taskqueue.captureQueue() or nil
         local defaults = root and files.captureDefaults() or nil
         local drained = root and scheduler.captureDrained() or nil
         if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil or drained ~= nil then
