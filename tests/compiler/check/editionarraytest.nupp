@@ -1,0 +1,198 @@
+--[[
+Edition 2's `Array<T>` as a program uses it: named with nothing imported, built from a
+literal, indexed from 0, bounded, looped over, and grown only by its methods.
+]]
+local loader: any = require
+local test = require("assert")
+
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+
+local M = {}
+
+-- What the edition 2 program `source` returns, or raises its message.
+local function run(source: string, typed: boolean): any
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(
+        corechunk.compileProgram,
+        source,
+        "arrays.nupp",
+        "@arrays.nupp",
+        "arrays",
+        nil,
+        nil,
+        true,
+        2
+    )
+    executable.useTyped(false)
+    if not ok then
+        error(bytes, 0)
+    elseif bytes == nil then
+        error("does not compile: " .. tostring(problem), 0)
+    end
+    local value, failure = load(bytes as string, "@arrays.nupp", "b")
+    if failure ~= nil then
+        error(failure, 0)
+    end
+
+    return value
+end
+
+-- What `source` answers, the same on both forms of the bytecode.
+local function answers(source: string, expected: any): nil
+    test.eq(run(source, false), expected)
+    test.eq(run(source, true), expected, "typed")
+end
+
+local function raises(source: string, needle: string): nil
+    for _, typed in ipairs({false, true}) do
+        test.raises(
+            function(): any
+                return run(source, typed)
+            end,
+            needle
+        )
+    end
+end
+
+function M.aLiteralIsIndexedFromZero(): nil
+    answers(
+        "local a: Array<i64> = {10, 20, 30}\na[1] = a[1] + a[0]\nreturn a[0] .. \" \" .. a[1] .. \" \" .. a[#a - 1]\n",
+        "10 30 30"
+    )
+    answers("local a: Array<f64> = {1, 2}\nreturn math.type(a[1])\n", "float")
+end
+
+function M.anArrayIsAFieldAParameterAndAResult(): nil
+    answers(
+        [[
+local record Team
+    names: Array<string>
+end
+local function renamed(names: Array<string>): Array<string>
+    names[0] = "ada"
+    return names
+end
+local team = Team(names = {"bob", "cy"})
+local same = renamed(team.names)
+same:push("dee")
+return team.names[0] .. #team.names
+]],
+        "ada3"
+    )
+end
+
+function M.anElementMayBeNil(): nil
+    answers(
+        "local a: Array<string?> = {nil, \"b\", nil}\na:push(nil)\nreturn #a .. tostring(a[0]) .. tostring(a[1])\n",
+        "4nilb"
+    )
+end
+
+function M.anIndexOutsideStopsTheProgram(): nil
+    local opening = "local a: Array<i64> = {1, 2}\nlocal at: i64 = "
+    raises(opening .. "2\nreturn a[at]\n", "index 2 is out of bounds for length 2")
+    raises(opening .. "-1\nreturn a[at]\n", "index -1 is out of bounds for length 2")
+    raises(opening .. "2\na[at] = 3\nreturn #a\n", "index 2 is out of bounds for length 2")
+    raises(opening .. "3\na:insert(at, 3)\nreturn #a\n", "cannot insert at index 3 of an array of length 2")
+    raises(opening .. "2\nreturn a:remove(at)\n", "index 2 is out of bounds for length 2")
+end
+
+function M.aLoopCountsTheElementsItStartsWith(): nil
+    answers(
+        [[
+local a: Array<string> = {"x", "y", "z"}
+local seen = ""
+for i, v in a do
+    if i == 1 then
+        continue
+    end
+    a:push(v)
+    i = i + 10
+    seen = seen .. i .. v
+end
+for _, v in a do
+    seen = seen .. v
+end
+for i in a do
+    seen = seen .. i
+end
+local empty: Array<i64> = {}
+for _ in empty do
+    seen = "never"
+end
+return seen
+]],
+        "10x12zxyzxz01234"
+    )
+    raises(
+        "local a: Array<i64> = {1, 2, 3}\nfor i, v in a do\n    a:pop()\nend\nreturn 1\n",
+        "index 2 is out of bounds for length 1"
+    )
+end
+
+function M.itsMethodsGrowAndShrinkIt(): nil
+    answers(
+        [[
+local a: Array<i64> = {}
+for i = 0, 4 do
+    a:push(i * i)
+end
+a:insert(0, 100)
+a:insert(#a, 200)
+a:insert(3, 300)
+local text = ""
+for _, v in a do
+    text = text .. v .. " "
+end
+text = text .. a:remove(3) .. " " .. tostring(a:pop()) .. " " .. #a
+text = text .. " " .. tostring(a:find(9)) .. " " .. tostring(a:find(300))
+a:clear()
+return text .. " " .. #a .. " " .. tostring(a:pop())
+]],
+        "100 0 1 300 4 9 16 200 300 200 6 4 nil 0 nil"
+    )
+end
+
+function M.itSortsInOrderAndKeepsEqualElementsInPlace(): nil
+    answers(
+        [[
+local a: Array<i64> = {}
+for i = 1, 1000 do
+    a:push((i * 7919) % 1009)
+end
+a:sort()
+for i = 1, #a - 1 do
+    assert(a[i - 1] <= a[i])
+end
+local words: Array<string> = {"bb", "a", "cc", "d", "ee", "f"}
+words:sort(function(x: string, y: string): boolean return #x < #y end)
+local text = ""
+for _, word in words do
+    text = text .. word .. " "
+end
+return text
+]],
+        "a d f bb cc ee "
+    )
+end
+
+function M.aProgramsOwnTypeOfTheNameIsThatType(): nil
+    answers("local record Array\n    size: i64\nend\nreturn Array(size = 3).size\n", 3)
+end
+
+function M.editionOneHasNoSuchType(): nil
+    local bytes, problem = corechunk.compileProgram(
+        "local a: Array<integer> = {1}\nreturn a\n",
+        "arrays.nupp",
+        "@arrays.nupp",
+        "arrays",
+        nil,
+        nil,
+        true
+    )
+    test.eq(bytes, nil)
+    test(tostring(problem):find("unknown type name \"Array\"", 1, true) ~= nil, tostring(problem))
+end
+
+return M

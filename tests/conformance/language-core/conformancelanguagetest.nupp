@@ -218,7 +218,7 @@ return scores[#scores - 1]
         )
         test.eq(last, 30)
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(
@@ -227,7 +227,7 @@ conformance.case(
     function(): nil
         conformance.traps("local scores: Array<i32> = {10, 20, 30}\nlocal at: i64 = 3\nreturn scores[at]\n")
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case("language-core#nil-and-optionals", "a type does not include nil", function(): nil
@@ -489,7 +489,7 @@ return #items + items[99]
 ]]
         test.eq(conformance.run(source), 199)
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case("language-core#errors", "a failed assert panics with its message", function(): nil

@@ -7,7 +7,8 @@ the checker writes the call in place of the source before typing it:
 
 - `x[k]` on a type with an `__index` method is `x:__index(k)`, and `x[k] = v` is
   `x:__newindex(k, v)`, so a key never reaches a member of the same name;
-- `for a, b in x do` is a loop over `x:__iter()`'s `__next`;
+- `for a, b in x do` is a loop over `x:__iter()`'s `__next`, and one over an
+  `Array<T>` counts its indexes;
 - `{...}` where a type with `__literal` is expected builds one of those;
 - a type variable's `<`, `:__eq`, `:__hash` and `:__cmp` go through
   `nupp.runtime.protocol` and `nupp.protocol`, which answer for primitives too.
@@ -25,6 +26,7 @@ local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local repeated = require("nupp.compiler.check.repeated")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
+local editioncollections = require("nupp.compiler.check.editioncollections")
 
 const RUNTIME = "\"nupp.runtime.protocol\""
 const PUBLIC = "\"nupp.protocol\""
@@ -42,6 +44,7 @@ const RECEIVER, KEY, VALUE = "__protocolReceiver", "__protocolKey", "__protocolV
 const MANY: {[string]: boolean} = {call = true, methodCall = true, safeCall = true, vararg = true}
 
 const ITERATOR = "__protocolIterator"
+const POSITION = "__protocolPosition"
 
 local firstToken = syntax.firstToken
 local tokenAt = syntax.tokenAt
@@ -279,6 +282,56 @@ export function compound(c: state.Checker, stat: any): boolean
     return true
 end
 
+-- Rewrites the loop `stat` over the array `source` as one that counts the indexes the
+-- array has when it starts, so its bounds are a numeric loop's. A body that takes
+-- elements out reads past the end, which stops the program, and one that adds some
+-- does not visit them.
+local function countedLoop(c: state.Checker, stat: any, source: any): nil
+    local at = firstToken(c.view, source)
+    local names: {any}, body = stat.names, stat.body
+    if #names > 2 then
+        c.diag("NUPP2002", names[3], "a loop over an array has an index and an element")
+    end
+    local position = nameNode(at, POSITION)
+    local values = {position, methodCall(at, nameNode(at, ITERATOR), "__index", {nameNode(at, POSITION)})}
+    -- What the body names, each a local of its own that it may assign.
+    local bindings: {any} = {}
+    for index = 1, math.min(#names, 2) do
+        local value = values[index]
+        if names[index].text ~= "_" then
+            bindings[
+                #bindings + 1
+            ] = {names[index], value, kind = "localStmt", names = {names[index]}, types = {}, exprs = {value}}
+        end
+    end
+    for index, binding in ipairs(bindings) do
+        table.insert(body.stats, index, binding)
+        table.insert(body, index, binding)
+    end
+    local variable = tokenAt(at, "name", POSITION)
+    local start = syntax.numberNode(at, 0)
+    local count = methodCall(at, nameNode(at, ITERATOR), "__len", {})
+    local stop = syntax.binop(count, "-", syntax.numberNode(at, 1), at)
+    local counted: any = {
+        tokenAt(at, "for", "for"),
+        variable,
+        tokenAt(at, "=", "="),
+        start,
+        tokenAt(at, ",", ","),
+        stop,
+        tokenAt(at, "do", "do"),
+        body,
+        tokenAt(at, "end", "end"),
+        kind = "fornumStmt",
+        var = variable,
+        start = start,
+        stop = stop,
+        body = body
+    }
+    syntaxview.detach(c.view, body)
+    becomeBlock(c.view, stat, firstToken(c.view, stat), {localStatement(at, ITERATOR, source), counted})
+end
+
 --- Rewrites a loop over one value that iterates by method, and answers whether
 --- it did. A value of type `any` may be one, so it is asked as the loop starts.
 export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
@@ -302,6 +355,10 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         end
         stat.protocolLoop = true
         return false
+    elseif editioncollections.isArray(inferred) then
+        countedLoop(c, stat, source)
+
+        return true
     elseif methodOf(inferred, "__iter") == nil then
         return false
     end
