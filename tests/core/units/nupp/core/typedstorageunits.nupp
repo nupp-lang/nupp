@@ -501,7 +501,7 @@ export function cellSettled(spoil: uint64): uint64
                     | bit(o.kind as uint64 ~= heap.KIND_CELL or o.auxPtr ~= body or o.auxLen ~= 1ULL, 2ULL)
                     | bit(native.load64(native.pointer(body), 0) ~= values.TAG_INTEGER | 48ULL, 4ULL)
             end
-            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end

@@ -224,11 +224,11 @@ local lintFixtures = {
             "return m"
         ),
     },
-    -- `harness` is a declared module of this project that the compiler does not
-    -- carry, so a path to it is the file's own dependency.
+    -- `sweep` is a module of this project that exports and that the compiler does
+    -- not carry, so a path to it is the file's own dependency.
     NUPP2520 = {
-        reports = "return harness.parent(\"a/b\")",
-        quiet = source("const harness = require(\"harness\")", "return harness.parent(\"a/b\")"),
+        reports = "return sweep.rate({})",
+        quiet = source("const sweep = require(\"sweep\")", "return sweep.rate({})"),
     },
     NUPP2521 = {
         reports = source(

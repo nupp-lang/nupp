@@ -639,7 +639,11 @@ export function install(c: state.Checker): Ops
         if c.validatedCleanupContracts[contractKey] then
             return
         end
-        c.validatedCleanupContracts[contractKey] = true
+        -- What a reading ahead of the check finds is found again by the check.
+        local ahead = c.hoisting or c.readingAhead
+        if not ahead then
+            c.validatedCleanupContracts[contractKey] = true
+        end
         for j, cleanup in ipairs(cleanups or {}) do
             if cleanup.kind == "function" then
                 local function validateFunctionCleanup()
@@ -662,7 +666,9 @@ export function install(c: state.Checker): Ops
                         cleanup.visibleBody = localDefinition
                             and (not c.declarationFile or c.result.moduleName == "nupp.prelude")
                             or nil
-                        c.nosuspend.cleanup(cleanup, at)
+                        if not ahead then
+                            c.nosuspend.cleanup(cleanup, at)
+                        end
                     end
                     local firstParam = cleanupFunc and cleanupFunc.params[1] or nil
                     local genericBound = nil
@@ -691,9 +697,11 @@ export function install(c: state.Checker): Ops
                             }
                         })
                     elseif genericBound and not isA(cleanupValue, genericBound) then
-                        pendingGenericCleanupBounds[
-                            #pendingGenericCleanupBounds + 1
-                        ] = {cleanup = cleanup, value = cleanupValue, bound = genericBound, at = at, code = code,}
+                        if not ahead then
+                            pendingGenericCleanupBounds[
+                                #pendingGenericCleanupBounds + 1
+                            ] = {cleanup = cleanup, value = cleanupValue, bound = genericBound, at = at, code = code,}
+                        end
                     elseif cleanupT and cleanupT ~= T.any and not cleanupFunc then
                         c.diag(code, at, ("terminal %q must be a function"):format(cleanup.name))
                     elseif cleanupFunc

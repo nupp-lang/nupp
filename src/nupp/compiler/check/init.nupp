@@ -1300,6 +1300,7 @@ export function check(
         allowed = {},
         nextStat = nil,
         hoisting = false,
+        readingAhead = false,
         -- Set while a hoisted alias is being resolved, so an alias that names
         -- itself reports rather than recurses forever.
         resolvingAlias = {},
@@ -1553,6 +1554,18 @@ export function check(
 
     c.keep = function(value: diagnosticMod.Diagnostic): nil
         c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf, storedFixes)
+    end
+
+    c.unreported = function(read: function(): any): any
+        local reported, wasAhead = #c.diags, c.readingAhead
+        c.readingAhead = true
+        local answer = read()
+        c.readingAhead = wasAhead
+        for index = #c.diags, reported + 1, -1 do
+            c.diags[index] = nil
+        end
+
+        return answer
     end
 
     c.placeOf = function(value: diagnosticMod.Stored): integer
@@ -1848,7 +1861,9 @@ export function check(
             and def.token.offset == tok.offset
             and (not def.filename or def.filename == filename)
         if deprecated and not declaration and deprecationsReported[tok] ~= def then
-            deprecationsReported[tok] = def
+            if not c.hoisting and not c.readingAhead then
+                deprecationsReported[tok] = def
+            end
             local label = def.name or tok.text
             local msg = label .. " is deprecated"
             if deprecated.reason and deprecated.reason ~= "" then
@@ -3538,12 +3553,10 @@ export function check(
     --- where the functions above are bound. The modes its body gives a parameter come
     --- from what they take, which the first pass could not ask.
     local function publishWritten(name: any, body: any): Type
-        local reported = #c.diags
-        local signature = c.signatureOf(body, nil)
-        -- The check of the statement reports these itself.
-        for index = #c.diags, reported + 1, -1 do
-            c.diags[index] = nil
-        end
+        -- The check of the statement reports what is wrong with it.
+        local signature = c.unreported(function(): any
+            return c.signatureOf(body, nil)
+        end)
         c.moduleFields[name.text] = signature
         c.moduleExports.values[name.text] = signature
         local definition = c.moduleFieldDefs[name.text]
