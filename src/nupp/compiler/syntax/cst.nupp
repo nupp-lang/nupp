@@ -2124,6 +2124,9 @@ export record Shortfn is Hints
 
     --- The result expression, for the `-> e` form.
     expr: Node?
+
+    --- The owners it captures, which the checker found it borrows.
+    borrowCaptures: any
 end
 
 --- An interpolated string.

@@ -61,7 +61,7 @@ export record Window is contracts.MutableWindow
         end)
     end
 
-    function frames(borrows self): types.FrameSource
+    function frames(borrows self): types.FrameSource borrows (self)
         return || -> self:nextFrame()
     end
 

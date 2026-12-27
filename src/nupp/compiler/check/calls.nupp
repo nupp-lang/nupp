@@ -3817,6 +3817,9 @@ export function install(c: state.Checker): Ops
             calleeT.noGc
         )
 
+        for _, result in ipairs(retPack.head) do
+            c.regions.made(node, result)
+        end
         if node.regionArgument then
             local results: {Type} = {}
             for slot, result in ipairs(retPack.head) do

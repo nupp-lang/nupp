@@ -404,8 +404,8 @@ local scope = tasks.scope()
 local child = scope:spawn(|| -> level.root.enemies[1].hp)
 print(child:await())
 ]],
-        "NUPP2621",
-        "a child cannot retain a capture borrowed from another scope"
+        "NUPP2602",
+        "a taking parameter cannot retain a borrowed value"
     )
 end
 
@@ -447,11 +447,14 @@ function M.valuesOfOneRegionMayNameEachOther(): nil
     local result = accepts(
         [[
 local level = region.create(load, "cave")
-local first, second = level.root.enemies[1], level.root.enemies[2]
-first.target = second
-second.target = first
-local target = first.target
-local back = target ~= nil and target.target ~= nil and target.target.hp or 0
+local back = 0
+do
+    local first, second = level.root.enemies[1], level.root.enemies[2]
+    first.target = second
+    second.target = first
+    local target = first.target
+    back = target ~= nil and target.target ~= nil and target.target.hp or 0
+end
 own.drop(level)
 return back
 ]]
@@ -460,52 +463,25 @@ return back
 end
 
 local PART = [[
-local closed: integer = 0
 local record Part is own.Closeable
     id: integer
     function close(takes self): nil
-        closed = closed * 10 + self.id
     end
+end
+local record Kit
+    part: Part
 end
 local function make(id: integer): Part
     return Part(id = id)
 end
+local function pack(id: integer): Kit
+    return Kit(part = Part(id = id))
+end
 ]]
 
-function M.anOwnedRootIsClosedOnceAtTheDrop(): nil
-    local result = accepts(
-        PART .. [[
-local part = region.create(make, 4)
-local before = closed
-own.drop(part)
-return before, closed
-]]
-    )
-    local before, after = program.run(result, "region")
-    testAssert.eq(before, 0)
-    testAssert.eq(after, 4)
-end
-
-function M.aFailedBuildClosesWhatItMade(): nil
-    local result = accepts(
-        PART
-        .. [[
-local function fail(id: integer): Part
-    local part = Part(id = id)
-    if id > 0 then
-        error("stop")
-    end
-    return part
-end
-local function attempt(): nil
-    local part = region.create(fail, 5)
-    print(part.root.id)
-end
-pcall(attempt)
-return closed
-]]
-    )
-    testAssert.eq(program.run(result, "region"), 5)
+function M.aRegionCannotHoldAValueWithACleanup(): nil
+    refuses(PART .. "local part = region.create(make, 4)\nown.drop(part)", "NUPP2623", "a region can't hold Part")
+    refuses(PART .. "local kit = region.create(pack, 4)\nown.drop(kit)", "NUPP2623", "a region can't hold Kit")
 end
 
 return M

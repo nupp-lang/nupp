@@ -61,6 +61,10 @@ end
 | `level.root` | Borrows the root of `level`. The region cannot be dropped while the borrow is live |
 | `own.drop(level)` | Runs the cleanups of owned values inside it in reverse order, then frees its pages |
 
+Until [`regions-owned-values`](#tasks) lands, a region's values are on the
+collected heap and its drop only ends their use, so `create` refuses a value with a
+cleanup and takes no limit.
+
 It is the mutable, uniquely owned partner of `Frozen<T>`. A region is an
 ordinary owned value, so a field, a collection or a suspended task can hold
 one, and a region can own other regions. Dropping it drops those too.
@@ -87,8 +91,8 @@ region a loop's pass opens, and has no region to name.
 
 The verifier follows which region each slot's object is in, and refuses a store that
 may put a reference into one region in another. The handle of an owned region is the
-one reference it accepts. `load` refuses `NEW.HELD` in a chunk until `regions-create`
-gives it a check.
+one reference it accepts. `load` refuses `NEW.HELD` in a chunk until
+`regions-owned-values` gives it a check.
 
 ### What the checker proves
 
@@ -207,8 +211,9 @@ graph TD
   end
   subgraph phase_regions_type["regions-type Make Region<T> public"]
     regions_questions_answered["regions-questions-answered Answer the open questions"]
-    regions_create["regions-create Add Region<T>, create, root and drop (R1, R2, R4)"]
+    regions_create["regions-create Add Region<T>, create, root and drop (R1)"]
     regions_escape["regions-escape Refuse a value that outlives its region (R3)"]
+    regions_owned_values["regions-owned-values Keep a region's values in its own pages (R2, R4)"]
     regions_workers["regions-workers Move a region between workers"]
   end
   subgraph phase_regions_bytes["regions-bytes Hold bytes and retire the allocator"]
@@ -232,7 +237,8 @@ graph TD
   regions_cards --> regions_questions_answered
   regions_questions_answered --> regions_create
   regions_create --> regions_escape
-  regions_escape --> regions_workers
+  regions_escape --> regions_owned_values
+  regions_owned_values --> regions_workers
   regions_workers --> regions_byte_stores
   regions_byte_stores --> regions_delete_allocator
   regions_delete_allocator --> regions_snapshots
@@ -265,13 +271,16 @@ graph TD
 - [ ] `regions-type` Make `Region<T>` public (**PHASE**)
   - [ ] `regions-questions-answered` Answer the open questions (**MANUAL**)
     - [Working decisions](#working-decisions) records the owner's answer to each, and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#regions) agrees with it.
-  - [ ] `regions-create` Add `Region<T>`, `create`, `root` and drop (R1, R2, R4)
-    - Door: one-way: `Region<T>`, `region.create`, its limit and `root` become public.
-    - In-process tests hold a level in a field across calls and drop it, run an owned value's cleanup once at the drop, drop the region when `build` panics, free a cyclic graph, and panic at the limit with the region dropped.
-    - `level.root` borrowed across `own.drop(level)` does not compile.
-  - [ ] `regions-escape` Refuse a value that outlives its region (R3)
+  - [x] `regions-create` Add `Region<T>`, `create`, `root` and drop (R1)
+    - Door: one-way: `Region<T>`, `region.create` and `root` become public.
+    - In-process tests hold a level in a field across calls and drop it.
+    - `level.root` borrowed across `own.drop(level)` does not compile, and neither does a region of a value with a cleanup.
+  - [x] `regions-escape` Refuse a value that outlives its region (R3)
     - In-process tests refuse a store into a collected object, a module variable, another region and a longer-lived task, each naming the value, the region and the place, with a `nupp explain` entry.
     - A borrow live across a suspension passes only in a task whose scope ends before the drop, by an in-process test of both.
+  - [ ] `regions-owned-values` Keep a region's values in its own pages (R2, R4)
+    - Door: one-way: the limit `region.create` takes becomes public.
+    - In-process tests run an owned value's cleanup once at the drop, drop the region when `build` panics, free a cyclic graph, and panic at the limit with the region dropped.
   - [ ] `regions-workers` Move a region between workers
     - A worker builds a region and hands it over, and the receiver reads the root at its original address, by an in-process test. A region whose `T` is not `Send` is refused.
 - [ ] `regions-bytes` Hold bytes and retire the allocator (**PHASE**)
