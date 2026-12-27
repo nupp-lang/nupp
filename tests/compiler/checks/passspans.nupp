@@ -43,6 +43,9 @@ export type Shape = {
     --- The count the loop first gives the span.
     count: integer?,
 
+    --- Whether the total is of the elements alone, which a vector can make.
+    sum: boolean?,
+
     --- The bytes of an element, whether the access reads another span than the
     --- counted one, and whether it is ahead of the compare.
     scale: integer?,
@@ -147,7 +150,7 @@ export function loop(shape: Shape): any
         access,
         "IAdd",
         "int64",
-        emit(g, access, "NativeIMul", "int64", total, constant(g, access, 3)),
+        shape.sum and total or emit(g, access, "NativeIMul", "int64", total, constant(g, access, 3)),
         element
     )
     jump(g, access, header, {add(g, access, counter, shape.step or 1), count, total})

@@ -405,8 +405,8 @@ legs.
 - [ ] Select and test the graph stage's native-only vector operations:
       NEON on ARM64 (`graph-vectorize`) and SSE2 on x86-64
       (`vector-x86-64`) first, AVX when a measured workload needs it.
-- [ ] Select float lanes and vector stores (`vector-loop-shapes`), and the
-      operations explicit `nupp.simd` values need (`simd-native-route`).
+- [ ] Select float lanes and vector stores (`opt-slp`), narrower integer lanes
+      (`vector-loop-shapes`), and the operations explicit `nupp.simd` values need (`simd-native-route`).
 
 Exit: the SIMD correctness matrix passes on both target architectures.
 
