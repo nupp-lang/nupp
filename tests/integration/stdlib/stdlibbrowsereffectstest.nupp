@@ -28,7 +28,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
     end
     returned = {buffer = 4294967295}
     local buffer = context:buffer(element, 1)
-    assert(buffer._handle == 4294967295)
+    assert(buffer._state.handle == 4294967295)
     local duplicateBuffer, duplicateBufferProblem = pcall(context.buffer, context, element, 1)
     assert(
         not duplicateBuffer and tostring(duplicateBufferProblem):find("duplicate buffer handle", 1, true),
@@ -96,7 +96,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
     context:close()
     assert(host.closed.kind == "gpu")
     assert(host.closed.payload.operation == "runtime-close")
-    assert(host.closed.payload.buffers[1] == buffer._handle)
+    assert(host.closed.payload.buffers[1] == buffer._state.handle)
     assert(host.closed.payload.kernels[1] == kernel._handle)
     assert(#host.closed.payload.buffers == 1)
     assert(#host.closed.payload.kernels == 1)
@@ -214,7 +214,7 @@ function M.browserGpuProtectsCancelledResourcesAndTransferLeases(): nil
     input:close()
     assert(input._state.released, "a closed buffer is unavailable")
     for _, handle in ipairs(context._buffers) do
-        assert(handle ~= input._handle, "a closed buffer leaves context cleanup")
+        assert(handle ~= input._state.handle, "a closed buffer leaves context cleanup")
     end
 
     failure = "runtime-destroy-kernel"
@@ -227,7 +227,7 @@ function M.browserGpuProtectsCancelledResourcesAndTransferLeases(): nil
     for _, request in ipairs(host.requests) do
         queued[request.payload.operation] = request.payload
     end
-    testAssert.eq(queued["runtime-destroy-buffer"].buffer, input._handle)
+    testAssert.eq(queued["runtime-destroy-buffer"].buffer, input._state.handle)
     testAssert.eq(queued["runtime-destroy-kernel"].kernel, kernel._handle)
     failure = nil
     context:close()
