@@ -40,8 +40,8 @@ const LANE_OPCODES: {
 }
 
 local function vectorDestination(s: state.State, result: integer): integer
-    local a = s.a
-    local location = a.location[result]
+    local location = s.a.location[result]
+
     return location > 0 and target.register(location) or FPTMP
 end
 
@@ -57,9 +57,9 @@ end
 
 local function vectorStore(s: state.State, src: integer, base: integer, offset: integer): nil
     if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
-        assert(base ~= RDX, "x64: large vector address s.uses its displacement register")
-        state.emit(s, encoding.moveImmediate(RDX, offset))
-        state.emit(s, encoding.storeVector(src, base, 0, RDX))
+        assert(base ~= RAX, "x64: large vector address uses its displacement register")
+        state.emit(s, encoding.loadImmediate(RAX, offset))
+        state.emit(s, encoding.storeVector(src, base, 0, RAX))
     else
         state.emit(s, encoding.storeVector(src, base, offset))
     end
