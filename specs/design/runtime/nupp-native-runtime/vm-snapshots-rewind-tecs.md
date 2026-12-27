@@ -503,14 +503,24 @@ A restore either **resumes** the captured game or **forks** a copy:
 - **Resume** continues the same program: rewind, quick load, crash recovery.
   `math.Random` streams and every identity restore exactly, so replay holds.
 - **Fork** creates another program from the image: test fixtures, start-up
-  images, branches that run on. Providers of identities and secrets
-  regenerate them on fork: cryptographic random generators reseed, TLS
-  session state is dropped, and node and UUID generators draw fresh state.
-  A provider that cannot regenerate refuses the fork.
+  images, branches that run on. `math.Random` streams continue here too,
+  since their seeds are the program's own. Providers of identities and
+  secrets regenerate them on fork: cryptographic random bytes and UUIDs
+  always come from the operating system, TLS session state is never saved,
+  and a provider that holds an identity makes a new one in its `prepare`.
+  A provider that cannot regenerate refuses the fork by raising there.
 
-Both modes report how far wall-clock time moved and which host facts changed
-since the capture: host name, environment, CPU features and configuration
-inputs. Scheduler time still restores timers. State a program derives from
+`mode` in a load's options picks one, `"resume"` by default. A game's `fork`
+forks and its `prepareRestore` resumes. Every restored game continues
+`math.random`'s sequence from the capture.
+
+A restored game's `report()` says how far wall-clock time moved and which
+host facts changed since the capture: platform, architecture, byte order,
+pointer width, processor count, program arguments, and the environment
+variables that name the host, the user, the search path, the locale and the
+time zone. A checkpoint may travel, so it keeps checksums of arguments and
+variables, never their text. CPU features are not compared, because no
+restored value depends on them: compiled code is made again. Scheduler time still restores timers. State a program derives from
 wall-clock time reads the clock again through its provider.
 
 #### Encoding and size

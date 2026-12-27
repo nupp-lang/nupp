@@ -12,6 +12,7 @@ const fileState = require("nupp.vm.files")
 const streams = require("nupp.runtime.luastreams")
 const taskcalls = require("nupp.runtime.taskcalls")
 const netcalls = require("nupp.runtime.netcalls")
+const hostfacts = require("nupp.runtime.hostfacts")
 
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
@@ -28,6 +29,20 @@ local type Event = {
     payload: string?
 }
 
+--- What a restore found different from the capture.
+---
+--- @field mode whether it resumed the captured game or forked a copy
+--- @field elapsed how far the wall clock moved, in milliseconds. The game's own
+---     clock goes on from the captured time.
+--- @field changed the facts of the host that differ, by name: its platform and
+---     processors, the program's arguments, and the environment variables
+---     `nupp.runtime.hostfacts` lists
+export type RestoreReport = {
+    mode: restorepolicies.Mode,
+    elapsed: number,
+    changed: {string}
+}
+
 local record Lane
     channelScope: any
     sender: any
@@ -35,6 +50,9 @@ local record Lane
     worker: integer
     pending: boolean = false
     now: number
+
+    --- Nil for a game no capture made.
+    report: RestoreReport?
 end
 
 local record State
@@ -123,7 +141,7 @@ local function retire(lane: Lane): string?
     return not ok and tostring(reason) or outcome.failure
 end
 
-local function candidate(checkpoint: string): Lane
+local function candidate(checkpoint: string, mode: restorepolicies.Mode): Lane
     local scope: any = {}
     local worker: integer? = nil
     local ok, result = pcall(function(): Lane
@@ -132,7 +150,7 @@ local function candidate(checkpoint: string): Lane
         local packet = lanes.request(
             "nupp.vm",
             "_serve",
-            {values = {inbound, outbound, checkpoint}, count = 3},
+            {values = {inbound, outbound, checkpoint, mode}, count = 4},
             nil,
             channels.REQUEST
         )
@@ -143,7 +161,14 @@ local function candidate(checkpoint: string): Lane
         local ready = receive(receiver)
         assert(ready.ok, ready.value)
 
-        return Lane(channelScope = scope, sender = sender, receiver = receiver, worker = started, now = ready.now)
+        return Lane(
+            channelScope = scope,
+            sender = sender,
+            receiver = receiver,
+            worker = started,
+            now = ready.now,
+            report = ready.report
+        )
     end)
     if not ok then
         if worker ~= nil then
@@ -172,8 +197,23 @@ local function capture(thread: thread, terminal: Event?, files: any, now: number
         terminal = terminal,
         files = files,
         now = now,
-        wakeAt = wakeAt
+        wakeAt = wakeAt,
+        random = snapshots.randomSequence(),
+        host = hostfacts.read()
     })
+end
+
+-- Continues `math.random`'s sequence where the capture left it, and says what
+-- the host has that the capture's did not. A new game has neither.
+local function adoptHost(saved: any, mode: restorepolicies.Mode): RestoreReport?
+    if saved.host == nil then
+        return nil
+    end
+    snapshots.randomSequence(saved.random as string)
+    local before = saved.host as hostfacts.Facts
+    local after = hostfacts.read()
+
+    return {mode = mode, elapsed = after.walltime - before.walltime, changed = hostfacts.changed(before, after)}
 end
 
 export record PreparedVm is own.Closeable
@@ -189,16 +229,23 @@ export record PreparedVm is own.Closeable
             local _ = retire(lane)
         end
     end
+
+    --- What the restore found different from the capture.
+    function report(borrows self): RestoreReport?
+        local lane = self._candidate
+
+        return lane ~= nil and lane.report or nil
+    end
 end
 
 export record Game is own.Closeable
     @private _state: State
 
-    function start(checkpoint: string): affine(Game)
+    function start(checkpoint: string, mode: restorepolicies.Mode): affine(Game)
         local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
         nextGame = nextGame + 1
         local game: affine(Game) = Game(_state = state)
-        state.lane = candidate(checkpoint)
+        state.lane = candidate(checkpoint, mode)
 
         return game
     end
@@ -248,10 +295,21 @@ export record Game is own.Closeable
         return exchange(self._state, {kind = "capture"}) as string
     end
 
+    --- Another game from a capture of this one. It draws identities and
+    --- secrets of its own: every restore policy is told `"fork"`, and one whose
+    --- type cannot be made anew refuses.
     function fork(borrows self, checkpoint: string): affine(Game)
         assert(self._state.lane ~= nil, "game is closed")
 
-        return Game.start(checkpoint)
+        return Game.start(checkpoint, "fork")
+    end
+
+    --- What the restore that made this game found different from the capture,
+    --- or nil for a game no capture made.
+    function report(borrows self): RestoreReport?
+        local lane = self._state.lane
+
+        return lane ~= nil and lane.report or nil
     end
 
     function prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
@@ -262,7 +320,7 @@ export record Game is own.Closeable
         local ok, staged = pcall(function(): Lane
             settle(state, lane)
 
-            return candidate(checkpoint)
+            return candidate(checkpoint, "resume")
         end)
         state.exchanging = false
         if not ok then
@@ -303,7 +361,7 @@ end
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
     local thread = raw.create(body, ...)
 
-    return Game.start(capture(thread, nil, nil, 0, nil))
+    return Game.start(data.saveData({continuation = snapshots.saveThread(thread), now = 0}), "resume")
 end
 
 local function progress(thread: thread): (Event, number?)
@@ -321,13 +379,14 @@ local function progress(thread: thread): (Event, number?)
 end
 
 -- Enters without running the application. Commands drive the restored root.
-export function _serve(inbound: any, outbound: any, checkpoint: string): nil
+export function _serve(inbound: any, outbound: any, checkpoint: string, mode: restorepolicies.Mode): nil
     -- The driver has its own slices and a close command. Its control loop
     -- runs without the normal one-shot job's worker cancellation counter.
     hostcalls.workercancellation(nil)
     local _ = require("nupp.runtime.luaio")
     streams.enableCheckpointFiles()
     fileState.carryWholeTable(true)
+    local report: RestoreReport? = nil
     local opened, root, outcome, initialNow, initialWake = pcall(function(): (thread, Event?, number, number?)
         local saved = data.loadData(checkpoint)
         assert(type(saved) == "table" and type(saved.continuation) == "string", "invalid game checkpoint")
@@ -341,9 +400,12 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
             fileState.restoreFiles(saved.files)
         end
 
-        return snapshots.loadThread(saved.continuation), saved.terminal, now, wakeAt
+        local restored = snapshots.loadThread(saved.continuation, nil, mode)
+        report = adoptHost(saved, mode)
+
+        return restored, saved.terminal, now, wakeAt
     end)
-    outbound:send({ok = opened, value = not opened and tostring(root) or nil, now = initialNow})
+    outbound:send({ok = opened, value = not opened and tostring(root) or nil, now = initialNow, report = report})
     if not opened then
         return
     end

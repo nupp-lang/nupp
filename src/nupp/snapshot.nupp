@@ -84,16 +84,23 @@ export type Resource = {
     discard: (function(object: any): nil)?
 }
 
+--- What a restore makes. `"resume"` continues the captured program, so every
+--- identity is the one captured. `"fork"` makes another from the same image, so
+--- the restore policy of an identity or a secret makes a new one, or refuses.
+export type Mode = restorepolicies.Mode
+
 --- What a save or restore applies.
 ---
 --- @field policies per-shape policies
 --- @field resources registrations for the tracked tables a value reaches
 --- @field shape the runtime shape name the restored root must have
+--- @field mode what a restore makes, `"resume"` unless given
 --- @field validate checks the candidate before publication; raising aborts it
 export type Options = {
     policies: {Policy}?,
     resources: {Resource}?,
     shape: string?,
+    mode: Mode?,
     validate: (function(value: any): nil)?
 }
 
@@ -126,6 +133,7 @@ export type DurableLoad = {
     policies: {Policy}?,
     resources: {Resource}?,
     shape: string?,
+    mode: Mode?,
     validate: (function(value: any): nil)?
 }
 
@@ -184,7 +192,8 @@ local function prepareValue(graph: string, options: Options?, executable: boolea
     local shape = options ~= nil and options.shape or nil
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value, staged = host.prepare(graph, shape, policies, resources, executable)
+    local mode = options ~= nil and options.mode or nil
+    local value, staged = host.prepare(graph, shape, policies, resources, executable, mode)
     local validate = options ~= nil and options.validate or nil
     if validate ~= nil then
         local ok, problem = pcall(validate, value)
@@ -218,7 +227,13 @@ end
 export function loadInto(bytes: string, target: any, options: Options?): any
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value = host.loadInto(compactsave.unpack(bytes), target, policies, resources)
+    local value = host.loadInto(
+        compactsave.unpack(bytes),
+        target,
+        policies,
+        resources,
+        options ~= nil and options.mode or nil
+    )
 
     return value
 end
@@ -351,6 +366,7 @@ export function prepareDurable(bytes: string, options: DurableLoad): affine(Prep
             policies = options.policies,
             resources = options.resources,
             shape = options.shape,
+            mode = options.mode,
             validate = options.validate,
         },
         false
@@ -376,7 +392,7 @@ export function section(bytes: string, name: string, options: DurableLoad): any
 
     local prepared = prepareValue(
         compactsave.unpack(saved as string),
-        {policies = options.policies, resources = options.resources},
+        {policies = options.policies, resources = options.resources, mode = options.mode},
         false
     )
 
@@ -437,7 +453,7 @@ end
 --- program from the same image
 --- @field path the field path the value was captured at, for messages
 export type RestoreContext = {
-    mode: "resume" | "fork",
+    mode: Mode,
     path: string
 }
 

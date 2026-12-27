@@ -146,6 +146,30 @@ A host that supervises a game never holds an object inside it. It holds the
 game's handle and the generation it is routing to, and publishing a restore
 retires the previous generation: stepping or polling it fails.
 
+## Resume or fork
+
+A restore either resumes the captured program or forks another one from it.
+`mode` in the load options chooses, and `"resume"` is the default:
+
+```nupp
+local snapshot = require("nupp.snapshot")
+
+local bytes = snapshot.save({score = 3})
+local copy = snapshot.load(bytes, {mode = "fork"})
+```
+
+- **Resume** continues the same program, as a quick load or a crash recovery
+  does. Every identity is the one captured.
+- **Fork** makes another program that runs beside the first, such as a test
+  fixture. `prepare` finds `"fork"` in `RestoreContext.mode`, and the policy of an
+  identity or a secret makes a new one. If it cannot, it raises, and the restore
+  is abandoned.
+
+`math.Random` streams continue from where they were in both modes: they are
+seeded on purpose, so a program that wants another sequence seeds one. Random
+bytes and UUIDs from `os` come from the operating system, so a fork never
+repeats them. No connection is saved in either mode.
+
 ## Standard types
 
 The types of the standard library that stand for something outside the heap have

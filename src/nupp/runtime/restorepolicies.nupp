@@ -13,9 +13,12 @@ module nupp.runtime.restorepolicies
 local reflection = require("nupp.runtime.provider.corereflection")
 local metatable = require("nupp.internal.metatable")
 
+--- What a restore makes: the captured program again, or another from its image.
+export type Mode = "resume" | "fork"
+
 --- What `prepare` is told: `nupp.snapshot.RestoreContext`.
 export type Context = {
-    mode: "resume" | "fork",
+    mode: Mode,
     path: string
 }
 

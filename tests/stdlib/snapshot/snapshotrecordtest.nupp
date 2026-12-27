@@ -198,6 +198,32 @@ function M.aSaveKeepsACoveredValueThroughItsPolicy(): nil
     assert(copy.again == restored and copy[restored] == "key")
 end
 
+function M.aRestorePolicyIsToldWhetherItForks(): nil
+    local _ = channelpolicy.takeEvents()
+
+    local function world(name: string): any
+        return {channel = channelpolicy.Channel(name = name, volume = 1, open = true)}
+    end
+
+    local bytes = snapshot.save(world("music"))
+    snapshot.load(bytes)
+    snapshot.load(bytes, {mode = "resume"})
+    snapshot.load(bytes, {mode = "fork"})
+    assert(channelpolicy.takeEvents() == "prepare:music@channel prepare:music@channel fork:music@channel")
+
+    local durable = snapshot.durable(world("music"), {application = "forks", version = 1})
+    snapshot.loadDurable(durable, {application = "forks", mode = "fork"})
+    assert(channelpolicy.takeEvents() == "fork:music@channel")
+
+    -- A policy whose value cannot be made anew refuses, and a resume still works.
+    local session = snapshot.save(world("session"))
+    fails("a session cannot be forked", function(): nil
+        snapshot.load(session, {mode = "fork"})
+    end)
+    snapshot.load(session)
+    assert(channelpolicy.takeEvents() == "prepare:session@channel")
+end
+
 function M.aDescriptorsCoveredValuesArePreparedFirstAndDiscardedLast(): nil
     local _ = channelpolicy.takeEvents()
     local channel = channelpolicy.Channel(name = "music", volume = 1, open = true)

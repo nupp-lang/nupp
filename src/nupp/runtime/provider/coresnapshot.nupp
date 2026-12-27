@@ -2,6 +2,7 @@ module nupp.runtime.provider.coresnapshot
 
 local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
+local restorepolicies = require("nupp.runtime.restorepolicies")
 local hostcalls = require("nupp.runtime.hostcalls")
 local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local admittedCode = require("nupp.runtime.coderecipe")
@@ -33,7 +34,7 @@ end
 
 local callables: codec.CallableBindings = {
     codeIdentity = function(): string
-        local hex = hostcalls.snapshotcode(nil)
+        local hex = assert(hostcalls.snapshotcode(nil))
         local digest = hex:gsub("..", function(pair: string): string
             return string.char(assert(tonumber(pair, 16)) as integer)
         end)
@@ -343,12 +344,14 @@ local function nativeCheck(tag: string, target: any): any
     return nil
 end
 
--- `stage` is told each value a restore policy prepared, with its `discard`.
+-- `stage` is told each value a restore policy prepared, with its `discard`,
+-- and `mode` is what the policies are told.
 local function recordCodec(
     policies: any,
     isolated: boolean?,
     checkpoint: boolean?,
-    stage: (function(any, any): nil)?
+    stage: (function(any, any): nil)?,
+    mode: restorepolicies.Mode?
 ): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
@@ -488,7 +491,7 @@ local function recordCodec(
             return fields
         end,
         bindRecord = function(saved: codec.RecordSchema): codec.RecordBinding
-            local covered = coveredvalues.binding(saved, runHook, stage)
+            local covered = coveredvalues.binding(saved, runHook, stage, mode)
             if covered ~= nil then
                 return covered as codec.RecordBinding
             end
@@ -1009,13 +1012,20 @@ local function prepareGraph(
     executable: boolean,
     carried: ResourceDescriptors?,
     prepareTables: (function(any, {[integer]: any}): nil)?,
-    checkpoint: boolean?
+    checkpoint: boolean?,
+    mode: restorepolicies.Mode?
 ): (any, {any})
     local byKind = registrations(resources)
     local staged: {any} = {}
-    local record = recordCodec(policies, nil, checkpoint, function(object: any, discard: any): nil
-        staged[#staged + 1] = {object = object, discard = discard}
-    end)
+    local record = recordCodec(
+        policies,
+        nil,
+        checkpoint,
+        function(object: any, discard: any): nil
+            staged[#staged + 1] = {object = object, discard = discard}
+        end,
+        mode
+    )
     local expected: any = nil
     if shape ~= nil then
         expected = assert(record.expectedOwner(shape), "snapshot: unknown shape " .. shape)
@@ -1092,9 +1102,10 @@ export function prepare(
     shape: string?,
     policies: any,
     resources: any,
-    executable: boolean?
+    executable: boolean?,
+    mode: restorepolicies.Mode?
 ): (any, {any})
-    return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false)
+    return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false, nil, nil, nil, mode)
 end
 
 -- A portable continuation for the supervised checkpoint provider. `mode`
@@ -1147,6 +1158,15 @@ export function saveThread(value: thread, mode: CheckpointMode?): string
     return bytes as string
 end
 
+--- The state of `math.random`'s sequence, or with one, continues it from there.
+export function randomSequence(state: string?): string?
+    if state == nil then
+        return hostcalls.snapshotcode(true)
+    end
+
+    return hostcalls.snapshotcode(state)
+end
+
 -- Outcome tags match the coroutine driver's result pack: returned,
 -- failed, yielded, or paused. Values, when present, follow the tag.
 export function stepThread(value: thread, instructions: integer): {[integer]: any}
@@ -1156,8 +1176,8 @@ end
 --- The stopped chain driver checkpoint `bytes` holds, made again: its
 --- channels under new identities, or those `keys` gives for the channels a
 --- coordinated restore made already, and its live dedicated workers
---- started again.
-export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
+--- started again. Restore policies are told `mode`, `"resume"` by default.
+export function loadThread(bytes: string, keys: {[integer]: integer}?, mode: restorepolicies.Mode?): thread
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
     local bindings, objects = runtimeBindings()
@@ -1181,7 +1201,7 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
         workers.adoptTasks(values, active.tasks, channels.identities(active.channels))
     end
 
-    local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true)
+    local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true, mode)
     checkpointing = previous
     if not loaded then
         workers.discardTasks(active.tasks)
@@ -1231,13 +1251,19 @@ export function discard(staged: {any}, _resources: any): nil
     end
 end
 
-export function loadInto(bytes: string, target: any, policies: any, resources: any): (any, {any})
+export function loadInto(
+    bytes: string,
+    target: any,
+    policies: any,
+    resources: any,
+    mode: restorepolicies.Mode?
+): (any, {any})
     assert(
         type(target) == "table" and reflection.snapshotShapes()[metatable.get(target)] ~= nil,
         "snapshot: loadInto needs a record target"
     )
 
-    return prepareGraph(bytes, nil, policies, resources, target, true)
+    return prepareGraph(bytes, nil, policies, resources, target, true, nil, nil, nil, mode)
 end
 
 export function track(object: any, requested: string): nil

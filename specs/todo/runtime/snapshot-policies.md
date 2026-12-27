@@ -159,9 +159,9 @@ graph TD
   - [ ] `snapshot-drain` Drain external operations within a deadline
     - Door: one-way: `nupp.snapshot.capture`, its `drain` and `ontimeout` options and `nupp.snapshot.atomic` become public.
     - New external operations outside an admitted atomic section park while a capture drains. Local file operations must finish before capture. At the deadline `"abort"` captures nothing and reports each request with where it started, and `"capture"` fails each caller with "interrupted by restore" after a restore. No test observes a request sent twice. A drain between two writes in `nupp.snapshot.atomic` lets the second write finish. If the section or a file operation misses the deadline, neither timeout mode takes a snapshot, and parked callers resume. History captures do not drain.
-  - [ ] `snapshot-restore-modes` Resume or fork a captured game
+  - [x] `snapshot-restore-modes` Resume or fork a captured game
     - Door: one-way: resume and fork expose different identity and clock guarantees.
-    - A resume restores `math.Random` streams and identities exactly. A fork reseeds cryptographic randomness, drops TLS session state and regenerates identity generators, and a provider that cannot regenerate refuses it. Both report the wall-clock jump and changed host facts.
+    - A resume restores `math.Random` streams and identities exactly. A fork draws cryptographic randomness and UUIDs afresh, carries no TLS session state and tells each restore policy to regenerate its identity, and a provider that cannot regenerate refuses it. Both report the wall-clock jump and changed host facts.
 - [ ] `snapshot-compact-saves` Keep durable saves small and accounted for (**PHASE**)
   - [x] `snapshot-typed-encoding` Encode saves by schema and type
     - Door: one-way: changes the one current save format.

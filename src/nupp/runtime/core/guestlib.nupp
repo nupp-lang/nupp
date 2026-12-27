@@ -461,6 +461,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == tablelibrary.SNAPSHOT_METATABLE then
         return guestmeta.snapshotMetatable(a)
     elseif id == snapshotlibrary.SNAPSHOT_CODE_IDENTITY then
+        if a ~= values.NIL then
+            return guestnumbers.randomSequence(ctx, a)
+        end
+
         return guestsnapshot.codeIdentity(ctx)
     elseif id == snapshotlibrary.SNAPSHOT_CHUNK then
         if a == (values.TAG_INTEGER | values.PAYLOAD) then

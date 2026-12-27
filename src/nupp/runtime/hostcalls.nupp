@@ -18,8 +18,10 @@ local record hostcalls
     -- The metatable attached to a table the snapshot codec is visiting.
     snapshotmetatable: function(borrows object: any): any
 
-    -- The digest and closure identities of the packaged program.
-    snapshotcode: function(unused: nil): string
+    -- The digest and closure identities of the packaged program. Given true,
+    -- the state of math.random's sequence instead, and given such a state,
+    -- continues the sequence from it.
+    snapshotcode: function(sequence: (true | string)?): string
     snapshotchunk: function(cursor: integer?): string?
     snapshotfunctionid: function(value: any): integer?
     snapshotnewobject: function(id: integer, size: integer): any
