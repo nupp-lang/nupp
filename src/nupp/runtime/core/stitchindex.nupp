@@ -1,0 +1,171 @@
+--[[
+The typed instructions that index and compare values of any type
+(nupp.runtime.typed.handlers.index), and today's load of a constant, as stitched code
+runs them. Each is one
+function that every place in the code calls, since a copy of its handler is several
+hundred bytes and these are most of what code whose types are not known does.
+
+Each does what its handler does and answers whether the program goes on at the
+instruction after it (`DONE`), failed (`FAILED`), or is in the frame of a
+metamethod's call (`CALLED`).
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const program = require("nupp.runtime.vm.program")
+const values = require("nupp.runtime.vm.values")
+const slots = require("nupp.runtime.vm.slots")
+const access = require("nupp.runtime.core.frameaccess")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guestarith = require("nupp.runtime.core.guestarith")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestscope = require("nupp.runtime.core.guestscope")
+const ops = require("nupp.runtime.core.guestops")
+
+--- What each function answers.
+export const DONE: uint64 = 0ULL
+
+export const FAILED: uint64 = 1ULL
+export const CALLED: uint64 = 2ULL
+
+-- Where an instruction has its operands.
+const A: int64 = 1
+
+const B: int64 = 2
+const C: int64 = 3
+const D: int64 = 4
+
+-- A word of a function's constants, and what in it says that it names one the
+-- catalog's data holds.
+const WORD_BYTES: uint64 = 8ULL
+const CONSTANT_TAG: uint64 = 0xffff000000000000ULL
+
+local function read(frame: voidptr, pc: voidptr, regs: voidptr, at: int64): uint64
+    return slots.readValue(frame, regs, program.readByte(pc, at))
+end
+
+-- The string the instruction at `pc` indexes by.
+local function named(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    return ops.pooledString(ctx, frame, native.word(program.readSigned32(pc, D)))
+end
+
+-- What the instruction did, given what `guestindex` answered in place of a value.
+local function outcome(ctx: voidptr, answer: uint64): uint64
+    if answer == guestindex.FAILED then
+        return FAILED
+    elseif answer == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        access.refresh(s, native.pointer(access.active(s)), ctx)
+
+        return CALLED
+    end
+
+    return DONE
+end
+
+-- Puts `answer`, a value or one of `guestindex`'s in its place, in slot `a`.
+local function land(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr, answer: uint64): uint64
+    local status = outcome(ctx, answer)
+    if status == DONE then
+        slots.writeValue(frame, regs, program.readByte(pc, A), answer)
+    end
+
+    return status
+end
+
+local function get(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr, key: uint64): uint64
+    local subject = read(frame, pc, regs, B)
+    local value = guestindex.direct(ctx, pc, subject, key)
+    if value == guestindex.MISSING then
+        value = guestindex.read(ctx, frame, pc, subject, key, native.word(program.readByte(pc, A)))
+    end
+
+    return land(ctx, frame, pc, regs, value)
+end
+
+--- `GETKEY.V`.
+export function getkey(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+
+    return get(ctx, frame, pc, regs, named(ctx, frame, pc))
+end
+
+--- `GETIDX.V`.
+export function getidx(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+
+    return get(ctx, frame, pc, regs, read(frame, pc, regs, C))
+end
+
+--- `SETKEY.V`.
+export function setkey(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    local key = named(ctx, frame, pc)
+
+    return outcome(ctx, guestindex.write(ctx, frame, pc, read(frame, pc, regs, A), key, read(frame, pc, regs, B)))
+end
+
+--- `SETIDX.V`.
+export function setidx(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+
+    return outcome(
+        ctx,
+        guestindex.write(ctx, frame, pc, read(frame, pc, regs, A), read(frame, pc, regs, B), read(frame, pc, regs, C))
+    )
+end
+
+--- Today's `K`, whose handler keeps the string made already inline.
+export function constant(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local fn = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner")))
+    local offset = native.load64(
+        fn,
+        native.fieldOffset<catalog.Function>("constants")
+    ) + native.word(program.readSigned32(pc, D)) * WORD_BYTES
+    local value = native.load64(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data")),
+        native.index(offset)
+    )
+    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+    if value & CONSTANT_TAG == catalog.STRING_CONSTANT then
+        value = values.TAG_OBJ | guestscope.stringConstant(ctx, owner, value)
+    elseif value & CONSTANT_TAG == catalog.INTEGER_CONSTANT then
+        value = guestscope.integerConstant(ctx, owner, value)
+    end
+    slots.writeValue(frame, regs, program.readByte(pc, A), value)
+
+    return DONE
+end
+
+--- `EQ.V`.
+export function eq(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    local left = read(frame, pc, regs, B)
+    local right = read(frame, pc, regs, C)
+    local result = values.FALSE
+    if left & values.TAG_MASK <= values.QNAN or right & values.TAG_MASK <= values.QNAN then
+        -- A number may equal a float whose word is another.
+        if guestarith.equal(left, right) == 1ULL then
+            result = values.TRUE
+        end
+    elseif left == right then
+        result = values.TRUE
+    elseif left & values.TAG_MASK == values.TAG_OBJ and right & values.TAG_MASK == values.TAG_OBJ then
+        -- Two objects may be equal strings, or have an __eq.
+        result = guestindex.equal(ctx, frame, pc, left, right, native.word(program.readByte(pc, A)))
+    end
+
+    return land(ctx, frame, pc, regs, result)
+end

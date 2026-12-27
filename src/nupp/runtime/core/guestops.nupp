@@ -386,7 +386,7 @@ local function argumentRefused(ctx: voidptr): boolean
 end
 
 -- What a call that knows no callee names as its function.
-const ANY_CALLEE: uint64 = 0xffffffffULL
+export const ANY_CALLEE: uint64 = 0xffffffffULL
 
 -- A call cache entry's words (guestscope.CALL_BYTES apart, one cache line):
 -- its key, the instruction's address, the callee's id plus one and the call's
@@ -1365,17 +1365,19 @@ export function callTable(
 end
 
 --- A call of the value staged at `base` in the frame's window, with `nargs` arguments
---- after it: what today's `CallK` does where the compiler knows no callee, for the
---- typed calls that know none (nupp.runtime.typed.handlers.call). The callee's untyped
---- entry checks each argument, and the first of the `wanted` results, at least one,
---- lands after `base`. Answers CALL_STARTED or CALL_FAILED.
+--- after it: what today's `CallK` does, for the calls that enter a function as it does
+--- (nupp.runtime.typed.handlers.call). `hint` is the function the compiler knows it
+--- calls, or ANY_CALLEE. The callee's untyped entry checks each argument, and the first
+--- of the `wanted` results, at least one, lands after `base`. Answers CALL_STARTED or
+--- CALL_FAILED.
 export function callValue(
     ctx: voidptr,
     frame: voidptr,
     pc: voidptr,
     base: uint64,
     nargs: uint64,
-    wanted: uint64
+    wanted: uint64,
+    hint: uint64
 ): uint64
     local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
     local callee = native.load64(window, native.index(base * 8ULL))
@@ -1383,7 +1385,7 @@ export function callValue(
         return callTable(ctx, frame, pc, base, nargs, wanted, 0ULL)
     end
     checkpoint(ctx, frame, pc)
-    local child = prepare(ctx, frame, pc, callee, base, nargs | wanted << 32ULL, ANY_CALLEE)
+    local child = prepare(ctx, frame, pc, callee, base, nargs | wanted << 32ULL, hint)
     if child == 0ULL then
         if prepareRefused(ctx, frame, pc, base, wanted, 0ULL) ~= CALL_FAILED then
             fail(ctx, frame, pc, INVALID)

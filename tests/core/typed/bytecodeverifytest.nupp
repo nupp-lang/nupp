@@ -476,19 +476,18 @@ local function refusedIn(image: any, word: integer, why: string): nil
     test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
 end
 
--- An image whose first function calls `opcode` with constant `entry`: the
--- callee in value slot 0, one argument after it and one result landing
--- there. Its second function takes and gives one value.
-local function calling(opcode: string, entry: any, edit: (function(any): nil)?): any
+-- An image whose first function calls with `instruction`, and whose second takes a
+-- value and gives one.
+local function calling(instruction: {any}, edit: (function(any): nil)?): any
     local caller = framed(
         {
             {"ENTER", 0, 0, 0, 0, 0},
-            {opcode, 0, 1, 1, 0},
+            instruction,
             {"JMP", "@3"}
         },
         {"box", "box"},
         function(made: any): nil
-            made.pool = {entry}
+            made.pool = {{kind = "csig", value = 0}, {kind = "i64", value = 0}}
             made.layout.safepoints = {{position = 4, live = {}}}
         end
     )
@@ -496,7 +495,11 @@ local function calling(opcode: string, entry: any, edit: (function(any): nil)?):
         made.name = "callee"
         made.signature = {params = {"v"}, results = {"v"}, suspends = false}
     end)
-    local image = {functions = {caller, callee}, imports = {}, csigs = {}}
+    local image = {
+        functions = {caller, callee},
+        imports = {},
+        csigs = {{params = {"v"}, results = {"v"}, suspends = false}}
+    }
     if edit ~= nil then
         edit(image)
     end
@@ -504,74 +507,67 @@ local function calling(opcode: string, entry: any, edit: (function(any): nil)?):
     return image
 end
 
-function M.callsMatchTheSignaturesTheyCall(): nil
-    local known = {kind = "function", value = 1}
-    test.eq(refusalIn(calling("CALL", known)), "")
-    verify.verifyImage(FIXTURES, calling("CALL", known))
-    refusedIn(
-        calling("CALL", known, function(image: any): nil
-            image.functions[2].signature.params = {"f"}
-        end),
-        4,
-        "passes (v) to a function taking (f)"
+function M.callsNameWhatTheyCall(): nil
+    test.eq(refusalIn(calling({"CALL", 0, 1, 1, 1})), "")
+    verify.verifyImage(FIXTURES, calling({"CALL", 0, 1, 1, 1}))
+    -- The callee checks its arguments as it starts, so its signature says nothing of
+    -- the window, and one with none is called too.
+    test.eq(
+        refusalIn(
+            calling({"CALL", 0, 1, 1, 1}, function(image: any): nil
+                image.functions[2].signature = nil
+            end)
+        ),
+        ""
     )
-    refusedIn(
-        calling("CALL", known, function(image: any): nil
-            image.functions[2].signature.results = {}
-        end),
-        4,
-        "takes (v) from a function giving ()"
-    )
-    refusedIn(
-        calling("CALL", known, function(image: any): nil
-            image.functions[2].signature = nil
-        end),
-        4,
-        "calls function 1, which has no signature"
-    )
-
+    refusedIn(calling({"CALL", 0, 1, 1, 2}), 4, "calls function 2 of 2")
     -- Ids past the image's functions are its imports, which CALLIMPORT calls
-    -- and CALL does not.
+    -- and CALL does not. A linked image holds what a module imports.
+    
     local function imported(image: any): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = false}}
     end
-
-    test.eq(refusalIn(calling("CALLIMPORT", {kind = "function", value = 2}, imported)), "")
-    refusedIn(calling("CALLIMPORT", {kind = "function", value = 3}, imported), 4, "calls function 3 of 2 and 1 imports")
-    refusedIn(calling("CALL", {kind = "function", value = 2}, imported), 4, "calls function 2 of 2")
-    refusedIn(calling("CALLIMPORT", known, imported), 4, "imports function 1, one of the image's 2")
-    -- A call names a function constant, and a call is a safepoint.
-    refusedIn(calling("CALL", {kind = "i64", value = 1}), 4, "of kind i64, where CALL reads kind function")
+    test.eq(refusalIn(calling({"CALLIMPORT", 0, 1, 1, 2}, imported)), "")
+    test.eq(refusalIn(calling({"CALLIMPORT", 0, 1, 1, 1}, imported)), "")
+    refusedIn(calling({"CALLIMPORT", 0, 1, 1, 3}, imported), 4, "calls function 3 of 2 and 1 imports")
+    refusedIn(calling({"CALL", 0, 1, 1, 2}, imported), 4, "calls function 2 of 2")
+    -- A call is a safepoint.
     refusedIn(
-        calling("CALL", known, function(image: any): nil
+        calling({"CALL", 0, 1, 1, 1}, function(image: any): nil
             image.functions[1].layout.safepoints = {}
         end),
         4,
         "CALL has no safepoint record"
     )
-    local alone = calling("CALL", known)
+    local alone = calling({"CALL", 0, 1, 1, 1})
     local ok, problem = pcall(verify.verify, FIXTURES, alone.functions[1])
     test(not ok and tostring(problem):find("CALL calls outside an image", 1, true) ~= nil, tostring(problem))
 end
 
 function M.cCallsMatchTheirCSignature(): nil
-    local entry = {kind = "csig", value = 0}
-    refusedIn(calling("CALLC", entry), 4, "calls C signature 0 of 0")
-    test.eq(
-        refusalIn(
-            calling("CALLC", entry, function(image: any): nil
-                image.csigs = {{params = {"v"}, results = {"v"}, suspends = false}}
-            end)
-        ),
-        ""
-    )
+    test.eq(refusalIn(calling({"CALLC", 0, 1, 1, 0})), "")
     refusedIn(
-        calling("CALLC", entry, function(image: any): nil
-            image.csigs = {{params = {"v", "v"}, results = {"v"}, suspends = false}}
+        calling({"CALLC", 0, 1, 1, 0}, function(image: any): nil
+            image.csigs[1].params = {"f"}
         end),
         4,
-        "passes (v) to a function taking (v, v)"
+        "passes (v) to a function taking (f)"
     )
+    refusedIn(
+        calling({"CALLC", 0, 1, 1, 0}, function(image: any): nil
+            image.csigs[1].results = {}
+        end),
+        4,
+        "takes (v) from a function giving ()"
+    )
+    refusedIn(
+        calling({"CALLC", 0, 1, 1, 0}, function(image: any): nil
+            image.csigs = {}
+        end),
+        4,
+        "calls C signature 0 of 0"
+    )
+    refusedIn(calling({"CALLC", 0, 1, 1, 1}), 4, "of kind i64, where CALLC reads kind csig")
 end
 
 -- A function that calls with `instruction` over value slots `kinds`, its
@@ -621,16 +617,11 @@ function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
     local function suspending(image: any): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = true}}
     end
-
-    local entry = {kind = "function", value = 2}
-    refusedIn(
-        calling("CALLIMPORT", entry, suspending),
-        4,
-        "CALLIMPORT calls a function that may suspend in a function that may not"
-    )
+    local call = {"CALLIMPORT", 0, 1, 1, 2}
+    refusedIn(calling(call, suspending), 4, "CALLIMPORT calls a function that may suspend in a function that may not")
     test.eq(
         refusalIn(
-            calling("CALLIMPORT", entry, function(image: any): nil
+            calling(call, function(image: any): nil
                 suspending(image)
                 image.functions[1].layout.suspends = true
             end)
@@ -638,7 +629,7 @@ function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
         ""
     )
     -- A function's own signature says what its frame does.
-    local image = calling("CALL", {kind = "function", value = 1}, function(image: any): nil
+    local image = calling({"CALL", 0, 1, 1, 1}, function(image: any): nil
         image.functions[2].signature.suspends = true
     end)
     local problem = refusalIn(image, 2)
@@ -1085,18 +1076,11 @@ function M.theLoaderAdmitsOnlyCodeThatVerifies(): nil
 end
 
 function M.theLoaderChecksCallsAgainstTheInterface(): nil
-    local image = calling("CALL", {kind = "function", value = 1})
-    local words = section(image)
     local signature = {params = {"v"}, results = {"v"}, suspends = false}
-    test.eq(loadRefusal(words, {signatures = {[2] = signature}}), "")
-    test(loadRefusal(words):find("verify: 0@4: calls function 1, which has no signature", 1, true) ~= nil)
-    local imported = section(calling("CALLIMPORT", {kind = "function", value = 2}))
+    test.eq(loadRefusal(section(calling({"CALL", 0, 1, 1, 1})), {signatures = {[2] = signature}}), "")
+    local imported = section(calling({"CALLIMPORT", 0, 1, 1, 2}))
     test.eq(loadRefusal(imported, {signatures = {[2] = signature}, imports = {signature}}), "")
-    test(
-        loadRefusal(imported, {
-            signatures = {[2] = signature}
-        }):find("calls function 2 of 2 and 0 imports", 1, true) ~= nil
-    )
+    test(loadRefusal(imported):find("verify: 0@4: calls function 2 of 2 and 0 imports", 1, true) ~= nil)
 end
 
 return M

@@ -55,6 +55,30 @@ typedef struct servicescope_ServiceScope {
   CALL(uint64_t, stitching_resume,                                             \
        (void *ctx, void *frame, void *pc, void *scope),                        \
        (ctx, frame, pc, scope))                                                \
+  CALL(uint64_t, stitching_within,                                             \
+       (void *ctx, void *frame, void *pc, void *scope),                        \
+       (ctx, frame, pc, scope))                                                \
+  CALL(bool, stitching_current, (void *ctx, void *frame), (ctx, frame))        \
+  CALL(bool, stitching_returns, (uint64_t opcode), (opcode))                   \
+  CALL(void, stitching_stored, (void *frame, void *pc), (frame, pc))           \
+  CALL(uint64_t, stitchindex_getkey,                                           \
+       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
+       (ctx, frame, pc, regs, scope))                                          \
+  CALL(uint64_t, stitchindex_setkey,                                           \
+       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
+       (ctx, frame, pc, regs, scope))                                          \
+  CALL(uint64_t, stitchindex_getidx,                                           \
+       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
+       (ctx, frame, pc, regs, scope))                                          \
+  CALL(uint64_t, stitchindex_setidx,                                           \
+       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
+       (ctx, frame, pc, regs, scope))                                          \
+  CALL(uint64_t, stitchindex_eq,                                               \
+       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
+       (ctx, frame, pc, regs, scope))                                          \
+  CALL(uint64_t, stitchindex_constant,                                         \
+       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
+       (ctx, frame, pc, regs, scope))                                          \
   CALL(uint64_t, stitching_site, (void *ctx, uint64_t opcode), (ctx, opcode))
 
 #define OWNED_DECLARE(result, name, parameters, arguments)                     \

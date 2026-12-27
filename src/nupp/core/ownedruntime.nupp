@@ -46,6 +46,7 @@ const COFF: Spelling = {prefix = "", addresses = ".section .rdata,\"dr\"\n", foo
 const SYMBOL_PREFIX = "nupp_owned_"
 const DISPATCH_SYMBOL = "nupp_owned_dispatch"
 const CORE_MODULES = "nupp.runtime.core."
+const VM_MODULES = "nupp.runtime.vm."
 const STITCHING_MODULE = CORE_MODULES .. "stitching"
 
 -- What the bridge's C reads of the context, by its name there.
@@ -69,14 +70,34 @@ const CONTEXT_FIELDS: {
 -- The answers and sites the handlers that enter stitched code tell apart.
 const STITCHING_CONSTANTS: {
     string
-} = {"INTERPRET", "STARTED", "FAILED", "FIRST_INSTRUCTION", "JUMP", "ANY", "CALL", "INTERPRETER"}
+} = {"INTERPRET", "STARTED", "FAILED", "STEP", "FIRST_INSTRUCTION", "JUMP", "ANY", "CALL", "STORE", "RETURN", "INTERPRETER"}
+
+-- What else the C that enters stitched code reads: a module, what its constants'
+-- names there begin with, and the constants.
+const CONSTANTS: {
+    {string}
+} = {
+    {CORE_MODULES .. "chunkopcodes", "CHUNKOPCODES", "JMP", "JMP_IF", "JMP_IF_NOT"},
+    {CORE_MODULES .. "stitchindex", "STITCHINDEX", "DONE", "FAILED", "CALLED"},
+    {
+        VM_MODULES .. "heap",
+        "HEAP",
+        "KIND_CELL",
+        "CLASS_LARGE",
+        "CLASS_STACKED",
+        "LARGE_PREFIX",
+        "LARGE_CARD",
+        "CHUNK_MASK",
+        "SNAPSHOT_CARD_SHIFT"
+    }
+}
 
 -- What the bridge's C reads of each record: a module, a type of it and fields
--- that are words.
+-- that are words, or bytes.
 const RECORDS: {
     {string}
 } = {
-    {"frames", "Frame", "code", "values", "integers", "floats"},
+    {"frames", "Frame", "previous", "code", "values", "integers", "floats"},
     {"frames", "State", "active"},
     {"frames", "RootControl", "value"},
     {"guestcatalog", "Descriptor", "version", "records", "ownerCount", "moduleCount", "frameDepth", "instanceBound"},
@@ -99,7 +120,9 @@ const RECORDS: {
         "helper",
         "helperBytes"
     },
-    {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites"},
+    {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites", "stitchregion"},
+    {"heap", "Header", "sizeClass"},
+    {"heap", "ChunkHeader", "cards"},
     {"servicescope", "ServiceScope", "error"},
     {"instances", "World"}
 }
@@ -131,7 +154,11 @@ end
 -- The value of the number constant `name` of a module's source.
 local function constantIn(source: string, name: string): string
     return (
-        assert(source:match("\nconst " .. name .. ": uint64 = (%d+ULL)\n"), "runtime constant is missing: " .. name)
+        assert(
+            source:match("\nconst " .. name .. ": uint64 = (%d+ULL)\n")
+                or source:match("\nexport const " .. name .. ": uint64 = (%d+)"),
+            "runtime constant is missing: " .. name
+        )
     )
 end
 
@@ -149,18 +176,25 @@ local function layoutHeader(session: any, target: string, spillBytes: integer): 
     for _, name in ipairs(STITCHING_CONSTANTS) do
         lines[#lines + 1] = "#define STITCHING_" .. name .. " " .. constantIn(stitching, name)
     end
+    for _, request in ipairs(CONSTANTS) do
+        local source = session.checkedSource(request[1])
+        for index = 3, #request do
+            local name = request[index]
+            lines[#lines + 1] = ("#define %s_%s %s"):format(request[2], name, constantIn(source, name))
+        end
+    end
     for _, request in ipairs(RECORDS) do
         local name = request[1] .. "_" .. request[2]
-        local scope = session.module(CORE_MODULES .. request[1])
+        local scope = session.module((request[1] == "heap" and VM_MODULES or CORE_MODULES) .. request[1])
         local layout = assert(targetlayout.of(assert(scope.checkedExports.types[request[2]], name), target))
         lines[#lines + 1] = "#define SIZE_" .. name .. " " .. layout.size
         local words: {[string]: boolean} = {}
         for _, field in ipairs(layout.fields) do
-            words[field.name] = field.size == 8 and field.bitWidth == nil
+            words[field.name] = (field.size == 8 or field.size == 1) and field.bitWidth == nil
         end
         for index = 3, #request do
             local field = request[index]
-            assert(words[field], "the runtime's entry requires a word: " .. name .. "." .. field)
+            assert(words[field], "the runtime's entry requires a word or a byte: " .. name .. "." .. field)
             lines[#lines + 1] = "#define FIELD_" .. name .. "_" .. field .. " " .. assert(layout.offsets[field])
         end
     end

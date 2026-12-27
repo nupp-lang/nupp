@@ -224,7 +224,7 @@ conformance.case(
 local record Handle
     id: int64
 
-    function __close(self): nil
+    function __close(takes self): nil
     end
 end
 local function use(): int64

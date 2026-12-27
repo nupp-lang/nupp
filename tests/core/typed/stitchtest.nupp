@@ -10,6 +10,8 @@ local source: any = loader("nupp.core.stitch.source")
 local program: any = loader("nupp.core.stitch.program")
 local patch: any = loader("nupp.core.stitch.patch")
 local stencils: any = loader("nupp.core.stencils")
+local tables: any = loader("nupp.core.stencils.tables")
+local format: any = loader("nupp.core.stencils.format")
 local words: any = loader("nupp.core.bytecode.words")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local fs: any = loader("nupp.compiler.fs")
@@ -96,6 +98,24 @@ local function summing(): any
 end
 
 local ADD, COMPARE, AFTER = 7, 8, 9
+
+-- Stencils read as they are asked for are those of the whole table.
+function M.aTableOpenedReadsEachStencilWhenAskedFor(): nil
+    for _, machine in ipairs(MACHINES) do
+        local whole, opened = tables.of(machine), tables.open(machine)
+        test.eq(#opened.stencils, 0)
+        test.eq(opened.source, whole.source)
+        test.eq(format.find(opened, "NONE generic"), nil)
+        for _, stencil in ipairs(whole.stencils) do
+            local found = format.find(opened, stencil.opcode .. " " .. stencil.variant) as any
+            assert(found ~= nil, stencil.opcode)
+            test.eq(found.main.code, stencil.main.code)
+            test.eq(#found.cold, #stencil.cold)
+        end
+        test.eq(#opened.stencils, #whole.stencils)
+        test.eq(next(opened.unread), nil)
+    end
+end
 
 function M.aFunctionIsReadWithItsJumpsAndSlots(): nil
     local code = summing()
@@ -345,7 +365,7 @@ function M.aRunningProgramsInstructionsAreRead(): nil
     )
     test.eq(code.instructions[2].operands.w, -7)
     test.eq(code.instructions[3].operands.d, -3)
-    test.eq(code.instructions[4].opcode.name, "LEAVE")
+    test.eq(code.instructions[4].opcode.name, "STEP")
     test.eq(code.instructions[5].target, 4)
     test.eq(code.instructions[5].address, FIRST_ADDRESS + 4 * INSTRUCTION_BYTES)
     test.eq(code.values, 3)
@@ -353,7 +373,34 @@ function M.aRunningProgramsInstructionsAreRead(): nil
     test.eq(code.lands, false)
 end
 
-function M.anInstructionWithoutAStencilLeaves(): nil
+-- A store of a raw word marks its object's snapshot card first when the code is asked
+-- to, wherever it is entered; no other store does, and code that is not asked to
+-- is as it was.
+function M.aStoreOfARawWordMarksWhenAskedTo(): nil
+    for _, machine in ipairs(MACHINES) do
+        local function made(name: string, marks: boolean?): any
+            local code = running(
+                {wide("ENTER", 1, 0, 0, 0, 0), wide(name, 0, 0, 0, 0, 0), wide("RET.0", 0, 0, 0, 0, 0)},
+                1,
+                1
+            )
+            code.marks = marks
+
+            return stitch.stitch(stencils.shipped(machine), code, function(_: string): integer
+                return PLACEHOLDER
+            end)
+        end
+
+        local plain, marked = made("STOREF.I64.GC", nil), made("STOREF.I64.GC", true)
+        test.eq(made("STOREF.I64.GC", false).code, plain.code, machine)
+        assert(#marked.code > #plain.code, machine .. " marks")
+        test.eq(marked.positions[2].offset, plain.positions[2].offset, machine .. " enters where it marks")
+        assert(marked.positions[3].offset > plain.positions[3].offset, machine .. " marks before the store")
+        test.eq(made("STOREF.I64.FRAME", true).code, made("STOREF.I64.FRAME", nil).code, machine)
+    end
+end
+
+function M.theInterpreterRunsAnInstructionWithoutAStencil(): nil
     local code = running(
         {
             wide("ENTER", 3, 0, 0, 0, 0),
@@ -372,8 +419,9 @@ function M.anInstructionWithoutAStencilLeaves(): nil
         test.eq(next(positions[5].cached), nil, machine .. " keeps nothing in a register")
         test.eq(positions[3].entry, false, machine)
         test.eq(positions[5].entry, true, machine .. " can be entered where the interpreter comes back")
-        -- What leaves takes the instruction's address with it.
+        -- Leaving, or having it run, takes the instruction's address along.
         assert(touches(stencil(machine, "LEAVE generic").main, "NUPP_HOLE_PC"), machine)
+        assert(touches(stencil(machine, "STEP generic").main, "NUPP_HOLE_PC"), machine)
     end
 end
 
@@ -432,7 +480,7 @@ end
 function M.onlyAForwardJumpIsStitched(): nil
     test.eq((readAs("Jmp", {})), "JMP")
     local code = running({wide("ENTER", 1, 0, 0, 0, 0), jumping("Jmp", 0, -1)}, 1, 1)
-    test.eq(code.instructions[2].opcode.name, "LEAVE")
+    test.eq(code.instructions[2].opcode.name, "STEP")
     test.eq(code.instructions[2].target, nil)
 end
 
@@ -483,7 +531,7 @@ function M.theRuntimeCanEnterWhereItGoesOn(): nil
         2,
         3
     )
-    test.eq(code.instructions[7].opcode.name, "LEAVE", "the runtime makes a typed call")
+    test.eq(code.instructions[7].opcode.name, "STEP", "the runtime makes a typed call")
     local entered: {integer} = {1, 3, 4, 7, 8}
     for _, machine in ipairs(MACHINES) do
         local positions = stitched(machine, code).positions

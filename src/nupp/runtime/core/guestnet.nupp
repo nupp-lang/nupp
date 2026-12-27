@@ -84,6 +84,7 @@ export function call(ctx: voidptr, method: uint64, a: uint64, b: uint64, payload
             local target = storage.writableByteStorage(payload)
             local out = native.pointer(storage.storagebase(target))
             local room = storage.bytelength(target)
+            storage.written(h, target, native.address(out), room)
             return ints.make(h, native.word(nuppnetcall(scope, op, key, out, room, room)))
         end
         local option = word(payload)

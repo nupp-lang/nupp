@@ -502,7 +502,7 @@ local function moveDense(
             at = at + WORD_BYTES
         end
         local owner = native.pointer(target) as heap.Header*
-        if h.marking as uint64 ~= 0ULL and owner.color as uint64 == heap.COLOR_BLACK then
+        if (h.marking as uint64) & heap.MARKING_CYCLE ~= 0ULL and owner.color as uint64 == heap.COLOR_BLACK then
             at = 0ULL
             while at < bytes do
                 collector.insertion(h, owner, native.load64(input, native.index(at)))
@@ -510,6 +510,7 @@ local function moveDense(
             end
         end
         local _ = memmove(native.pointer(dst.arrayPtr + start * WORD_BYTES), input, bytes)
+        collector.written(h, owner)
         collector.arrayrange(h, owner, start, start + count)
 
         return true

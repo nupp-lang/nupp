@@ -759,6 +759,16 @@ export function insertion(h: heap.Heap*, parent: heap.Header*, child: uint64): n
     marking.insertionBarrier(h, parent, child)
 end
 
+--- After words of object `o` changed that no barrier saw, as a number in packed
+--- storage does: its snapshot card is marked while a program marks its stores.
+export function written(h: heap.Heap*, o: heap.Header*): nil
+    @unsafe do
+        if (h.marking as uint64) & heap.MARKING_CARDS ~= 0ULL then
+            heap.markCard(o)
+        end
+    end
+end
+
 --- After `value` is stored at array slot `i` (from 0) of table `o`.
 export function arraystore(h: heap.Heap*, o: heap.Header*, i: uint64, value: uint64): nil
     if recording(h, o) and young(value) then
@@ -838,6 +848,7 @@ end
 --- again, so no store into it is recorded. The minor collections that
 --- follow still trace the young objects it holds as it freezes.
 export function freeze(h: heap.Heap*, o: heap.Header*): nil
+    written(h, o)
     setflags(o, (flagsof(o) & ~heap.F_SURVIVAL) | heap.F_OLD | heap.F_FROZEN)
     @unsafe do
         if h.generational ~= 0ULL then
@@ -872,7 +883,11 @@ end
 --- its words are scanned once more.
 export function rescan(h: heap.Heap*, o: heap.Header*): nil
     @unsafe do
-        if h.marking as uint64 ~= 0 and o.color as uint64 == heap.COLOR_BLACK then
+        local on = h.marking as uint64
+        if on & heap.MARKING_CARDS ~= 0ULL then
+            heap.markCard(o)
+        end
+        if on & heap.MARKING_CYCLE ~= 0ULL and o.color as uint64 == heap.COLOR_BLACK then
             heap.grayPush(h, o)
             o.color = heap.COLOR_GRAY
         end
@@ -912,7 +927,7 @@ export function startCycle(h: heap.Heap*): nil
         local metrics = h.allocationMetrics
         local started = startGCTime(metrics)
         h.phase = heap.PHASE_MARKING
-        h.marking = 1
+        h.marking = (h.marking as uint64) | heap.MARKING_CYCLE
         h.stats.cycles = h.stats.cycles + 1
         weak.weakCycleReset(h)
         walkRoots(h, true, nil)
@@ -1010,7 +1025,7 @@ local function markSome(h: heap.Heap*, budget: uint64): uint64
         end
         atomic(h)
         h.phase = heap.PHASE_SWEEPING
-        h.marking = 0
+        h.marking = (h.marking as uint64) & ~heap.MARKING_CYCLE
         objectwalk.sweepBegin(h, h.stats.cycles)
         recordGCTime(metrics, started)
         return left
