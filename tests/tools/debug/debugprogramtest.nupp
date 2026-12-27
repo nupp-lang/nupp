@@ -211,14 +211,14 @@ function M.aTableItsFunctionKeepsIsRead(): nil
 local function totals(count: integer): integer
     local squares: {integer} = {}
     local named: {[string]: integer} = {}
-    local sum = 0
+    local sum: integer = 0
     for index = 1, count do
         local pair: {integer} = {}
         pair[1] = index
         pair[2] = index * 10
         squares[index] = index * index
         named["last"] = index
-        sum = sum + pair[1] + squares[index] + named["last"]
+        sum = sum + pair[1] + squares[index] + (named["last"] or 0)
         if index == 3 and coroutine.isyieldable() then
             error("three " .. tostring(pair[2]))
         end
@@ -228,7 +228,7 @@ local function totals(count: integer): integer
     end)
     step()
 
-    return sum + squares[1] + named["last"]
+    return sum + squares[1] + (named["last"] or 0)
 end
 print(totals(2))
 ]==],
@@ -286,10 +286,14 @@ end
 function M.aReportRunsNothingOfTheErrors(): nil
     run(
         [==[
-local metatable = setmetatable
-error(metatable({code = 7}, {__tostring = function(): string
-    error("raised by __tostring")
-end}))
+local record Failure
+    code: integer
+
+    function __tostring(self): string
+        error("raised by __tostring")
+    end
+end
+error(Failure(code = 7))
 ]==],
         function(host: any, reply: any): nil
             test(#reply.failures >= 1, reply.output)
