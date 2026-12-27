@@ -88,6 +88,30 @@ end
 -- Most single flipped bytes in an encoded store still decode, and a hit is never
 -- rewritten. Unsealed, one damaged byte in `checks.buf` misquoted a diagnostic on every
 -- run and one in `headers.buf` crashed every check, until the file was deleted by hand.
+-- The core names a chunk for the source it was built from, which every compiler shares.
+-- Stamped with that file, or with its absence, one compiler read another's records.
+function M.aCompilerIsNotStampedWithASourceFile(): nil
+    local dir = tempProject({["fingerprint.nupp"] = "return 1\n", ["nupp.lua"] = "return 1\n"})
+    local digest: any = loader("nupp.compiler.hash").digest
+
+    local function stamp(source: string?): string
+        return fingerprint.bundleStamp(source, digest)
+    end
+
+    for _, source in ipairs({"@" .. dir .. "/fingerprint.nupp", "@" .. dir .. "/missing.lua", "nupp.tools.main"}) do
+        assert(stamp(source) ~= stamp(source), source .. " names no compiler, and two were stamped alike")
+    end
+    assert(stamp(nil) ~= stamp(nil), "two compilers that cannot name themselves were stamped alike")
+    local bundle = "@" .. dir .. "/nupp.lua"
+    local before = stamp(bundle)
+    assert(before == stamp(bundle), "one bundle was stamped two ways")
+    local file = assert(io.open(dir .. "/nupp.lua", "wb"))
+    file:write("return 2\n")
+    file:close()
+    assert(before ~= stamp(bundle), "a changed bundle kept its stamp")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
     local store = loader("nupp.compiler.project.store")
     local dir = tempProject({})
