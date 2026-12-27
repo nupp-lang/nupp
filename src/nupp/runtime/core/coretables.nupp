@@ -636,6 +636,7 @@ export function createAt(h: heap.Heap*, address: uint64, form: uint64, sequence:
         local bytes = bytesAt() - heap.HEADER_BYTES
         native.store64(native.pointer(address), 0, 0ULL)
         o.kind = heap.KIND_TABLE
+        o.sizeClass = heap.CLASS_STACKED
         o.size = bytesAt()
         o.aux = 0ULL
         initializeTable(o, bytes)
@@ -944,6 +945,8 @@ export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): u
         local o = native.pointer(table) as heap.Header*
         local kind = packedkind(table)
         if kind ~= 0ULL and position(key) ~= 0ULL then
+            -- A packed element is no reference, so no barrier sees it.
+            collector.written(h, o)
             local status = packedset(h, o, kind, position(key), value)
             if status ~= 1ULL then
                 return status

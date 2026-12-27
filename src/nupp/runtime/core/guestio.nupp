@@ -269,6 +269,7 @@ export function files(ctx: voidptr, op: uint64, a: uint64, b: uint64, c: uint64)
         elseif operation == librarylayouts.FILE_READ then
             if not ints.isInteger(b) then
                 local target = storage.writableByteStorage(b)
+                storage.written(h, target)
                 local out = native.pointer(storage.storagebase(target))
                 return ints.make(h, native.word(hostfiles.readInto(integerOf(a), out, storage.bytelength(target))))
             end

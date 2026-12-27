@@ -1,0 +1,115 @@
+module nupp.runtime.core.guestsnapshotwrites
+
+--[[
+hostcalls.snapshotwrites(operation, text): what a capture asks of the snapshot
+cards (`nupp.runtime.vm.snapshotcards`).
+
+An answer is a string of 64-bit words in the machine's order, so it stays readable
+whatever the heap does next. An object is two of them, its snapshot identity: its
+address, then its reuse count or serial. `TAKE` puts one word before the objects,
+1 when marking was turned on since the last take and the capture has to be a full one.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const cards = require("nupp.runtime.vm.snapshotcards")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const strings = require("nupp.runtime.core.corestrings")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+
+const WORD_BYTES: uint64 = 8ULL
+const PAIR_BYTES: uint64 = 16ULL
+
+-- The operations. `RESTORE` and `ACCEPT` are given a text `TAKE` or `FREED` answered.
+const OFF: uint64 = 0ULL
+const ON: uint64 = 1ULL
+const TAKE: uint64 = 2ULL
+const RESTORE: uint64 = 3ULL
+const FREED: uint64 = 4ULL
+const ACCEPT: uint64 = 5ULL
+
+local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
+    @unsafe do
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local storage = native.pointer(
+            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
+        ) as arena.Arena*
+        if on then
+            heap.enableIdentity(h, storage, native.address(h as voidptr))
+        end
+        heap.trackStores(h, storage, on)
+    end
+
+    return values.NIL
+end
+
+local function textOf(h: heap.Heap*, words: heap.Words*): uint64
+    local text = @unsafe strings.make(h, words.base, words.count * WORD_BYTES)
+    if text == 0ULL then
+        error("snapshot: no memory for the objects written")
+    end
+
+    return text
+end
+
+-- The objects taken stay in `Tracking.taken` until their text is made, and go back
+-- on their cards here if an earlier one never was.
+local function take(h: heap.Heap*): uint64
+    @unsafe do
+        local out = (h.tracking as heap.Tracking*).taken
+        if out.count > 0ULL then
+            cards.restore(h, out.base + WORD_BYTES, out.count - 1ULL, heap.wordAt(out, 0ULL) ~= 0ULL)
+            out.count = 0ULL
+        end
+        heap.wordsPush(out, 0ULL)
+        heap.setWordAt(out, 0ULL, native.chooseWord(cards.take(h, out), 1ULL, 0ULL))
+        local text = textOf(h, out)
+        out.count = 0ULL
+
+        return text
+    end
+end
+
+-- The bytes of text `text`, which `extra` bytes and whole objects make up.
+local function lengthOf(text: uint64, extra: uint64): uint64
+    local s = strings.header(text)
+    if s == 0ULL or strings.length(s) % PAIR_BYTES ~= extra then
+        error("snapshot: not a text of written objects")
+    end
+
+    return strings.length(s)
+end
+
+export function call(ctx: voidptr, operation: uint64, text: uint64): uint64
+    local h = guestvalues.guestheap(ctx)
+    if operation == (values.TAG_INTEGER | ON) then
+        return mark(ctx, h, true)
+    elseif operation == (values.TAG_INTEGER | OFF) then
+        return mark(ctx, h, false)
+    end
+    if not cards.on(h) then
+        error("snapshot: stores mark nothing until marking is on")
+    end
+    if operation == (values.TAG_INTEGER | TAKE) then
+        return take(h)
+    elseif operation == (values.TAG_INTEGER | FREED) then
+        return textOf(h, cards.freed(h))
+    elseif operation == (values.TAG_INTEGER | RESTORE) then
+        local bytes = lengthOf(text, WORD_BYTES)
+        local at = strings.bytes(strings.header(text))
+        local full = @unsafe native.load64(native.pointer(at), 0) ~= 0ULL
+        cards.restore(h, at + WORD_BYTES, bytes // WORD_BYTES - 1ULL, full)
+
+        return values.NIL
+    elseif operation == (values.TAG_INTEGER | ACCEPT) then
+        cards.forgetFreed(h, lengthOf(text, 0ULL) // WORD_BYTES)
+
+        return values.NIL
+    end
+    error("snapshot: no such operation on written objects")
+
+    return values.NIL
+end

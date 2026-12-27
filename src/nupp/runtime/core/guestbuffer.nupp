@@ -53,6 +53,7 @@ end
 -- Refresh even on partial publication/refusal. None of these steps collect;
 -- the caller's guest argument (or held constructor result) roots the owner.
 local function changed(h: heap.Heap*, owner: uint64, status: uint64): nil
+    corestorage.written(h, owner)
     local charged = corestorage.buffercharge(h, owner)
     if status == storage.CLEANUP_FAILED then
         storage.bufferack(corestorage.descriptor(owner))
@@ -161,6 +162,7 @@ local function admit(ctx: voidptr, owner: uint64, tokenvalue: uint64, prepared: 
         )
         if status == storage.OK then
             corestorage.consumepreparation(view)
+            corestorage.written(h, owner)
             local charged = corestorage.buffercharge(h, owner)
             if charged ~= storage.OK then
                 storage.bufferdrop(corestorage.descriptor(owner), token)

@@ -274,6 +274,12 @@ export function ownerof(object: uint64): uint64
     end
 end
 
+--- Before or after a write to the elements of `object`, whose words no barrier sees:
+--- marks its owner's snapshot card while a program marks its stores.
+export function written(h: heap.Heap*, object: uint64): nil
+    @unsafe collector.written(h, native.pointer(ownerof(object)) as heap.Header*)
+end
+
 export function viewoffset(object: uint64): uint64
     @unsafe do
         if (native.pointer(object) as heap.Header*).kind as uint64 == heap.KIND_CORE_VIEW then

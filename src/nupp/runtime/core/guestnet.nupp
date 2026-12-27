@@ -84,6 +84,7 @@ export function call(ctx: voidptr, method: uint64, a: uint64, b: uint64, payload
 
         if op == READ and not ints.isInteger(payload) then
             local target = storage.writableByteStorage(payload)
+            storage.written(h, target)
             local out = native.pointer(storage.storagebase(target))
             local room = storage.bytelength(target)
             return ints.make(h, native.word(nuppnetcall(scope, op, key, out, room, room)))
