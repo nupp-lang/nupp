@@ -1,5 +1,3 @@
-module nupp.tools.build.generators
-
 const fileops = require("nupp.runtime.standardos")
 
 local capabilities = require("nupp.tools.build.capabilities")

@@ -1,5 +1,3 @@
-module nupp.build.declarations.queries
-
 --[[
 The generator of the query engine's closed tables (specs/todo/compiler/
 incremental-core.md, "Query kinds"). It reads the kind files under
@@ -212,7 +210,6 @@ local function numbersText(all: Kinds): string
         "--[[",
         "The number of every query kind.",
         GENERATED .. "]]",
-        "module nupp.compiler.queries.kindnumbers",
         "",
         "--- The version of the numbering, which records on disk carry.",
         "export const FORMAT: integer = " .. all.format,
@@ -260,7 +257,6 @@ local function dispatchText(all: Kinds): string
         "--[[",
         "What the query engine calls in each kind, by the kind's number.",
         GENERATED .. "]]",
-        "module nupp.compiler.queries.dispatch",
         "",
         "const engine = require(\"nupp.compiler.queries.engine\")",
         "const {type Dispatch, type Engine} = require(\"nupp.compiler.queries.engine\")"

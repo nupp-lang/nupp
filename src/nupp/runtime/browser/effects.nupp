@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.browser.effects
 
 -- Browser effects cross the one yieldable Lua/Wasm boundary as JSON. Providers
 -- enqueue work while subscribing; the suspension provider yields every queued

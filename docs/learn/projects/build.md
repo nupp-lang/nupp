@@ -179,8 +179,8 @@ that is used as more than bytes, a long sized name the package declares as a
 type of its own, which edition 1 read as the builtin, and a constant no edition
 2 type holds.
 
-`tests/groups.lua` is renamed `groups.nupp` when it checks as Nupp and
-reads the same in both editions. Otherwise it stays, and the `groups` warnings
+The `groups.lua` in the package's `tests` directory is renamed `groups.nupp`
+when it checks as Nupp and reads the same in both editions. Otherwise it stays, and the `groups` warnings
 say what is in the way.
 
 The manifest takes `edition = 2`, so

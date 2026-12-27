@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostuv
-
 -- The owned native loop's raw callback transport. These callbacks only retain
 -- native requests, copied buffers and readiness; they cannot enter Nupp. The
 -- bootstrap links the pinned library and drains it before releasing an entry.

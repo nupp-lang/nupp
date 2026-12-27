@@ -3,7 +3,6 @@ What a recorded read of the project amounts to, for whoever keeps an answer to s
 later whether it still stands: the build's record of a module, a cached chunk and a
 function's own record all name their reads by query and key.
 ]]
-module nupp.compiler.project.dependencies
 
 local query = require("nupp.compiler.project.query")
 local stable = require("nupp.compiler.stable")
@@ -81,7 +80,7 @@ export function new(
             for _, site in ipairs(value or {}) do
                 add(q:get("projectModulePath", site.moduleName))
             end
-        elseif name == "projectModuleBasenames" then
+        elseif name == "projectModuleBasenames" or name == "projectCycle" then
             for _, module in ipairs(value or {}) do
                 add(q:get("projectModulePath", module))
             end

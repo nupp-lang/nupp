@@ -1,5 +1,3 @@
-module nupp.core.catalogbundledlist
-
 -- The compiler's carried files listed on a host that carries none, as the
 -- native core is: the command line's root installs a `nupp.embedded`
 -- preload that answers nothing there, and the list falls through to the

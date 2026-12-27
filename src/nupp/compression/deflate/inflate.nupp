@@ -2,7 +2,6 @@
 
 -- RFC 1951 block decoder. Input and output spans belong to one call; only
 -- partial codes and the 32 KiB history are kept between calls.
-module nupp.compression.deflate.inflate
 
 const contract = require("nupp.compression.contracts")
 const huffman = require("nupp.compression.deflate.huffman")

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.bindings.gamepad
 
 local contracts = require("nupp.gamepad.contracts")
 local sdlgamepad = require("nupp.runtime.provider.sdlgamepad")

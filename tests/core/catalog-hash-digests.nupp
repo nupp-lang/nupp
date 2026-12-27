@@ -1,5 +1,3 @@
-module nupp.core.cataloghashdigests
-
 -- The compiler's content digest and SHA-256 on the core, which computes both
 -- over a string's bytes (guesthash): the hex digits the host's answer for
 -- every length the algorithms treat apart (each tail XXH64 reads, SHA-256's

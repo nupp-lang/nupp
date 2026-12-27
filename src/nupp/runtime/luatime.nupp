@@ -11,7 +11,6 @@ Each conversion of a `os.date` format is checked here, as Lua's checkoption
 checks it, and written by the host's strftime, so the texts are the
 platform's, as Lua's are.
 ]]
-module nupp.runtime.luatime
 
 const timecalls = require("nupp.runtime.timecalls")
 const luaargs = require("nupp.runtime.luaargs")

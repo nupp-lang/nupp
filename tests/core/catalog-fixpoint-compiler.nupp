@@ -1,5 +1,3 @@
-module nupp.core.catalogfixpointcompiler
-
 -- A small compiler for the core fixpoint's small-input check
 -- (tests/core/guests/fixpoint.lua): it runs on the core, lowers each source it
 -- is given through the compiler's real lexer into a token listing -- the

@@ -9,10 +9,10 @@
 local loader: any = require
 local libraries: any = loader("nupp.compiler.project.libraries")
 
-local ROOT: any = loader("helpers.paths").root
+local ROOT: any = loader("tests.helpers.paths").root
 local fs: any = loader("nupp.compiler.fs")
 local filesystem: any = loader("nupp.runtime.filesystem")
-local scratchdir: any = loader("helpers.scratchdir")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 
 -- rwxr-xr-x, for the synthetic driver the script runs.
 const EXECUTABLE_MODE = 493

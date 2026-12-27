@@ -16,7 +16,6 @@ both reach it.
 Only one file is read. A value that reaches a function from another module says
 nothing here, and the check of that module reports a type that does not fit it.
 ]]
-module nupp.compiler.check.editionnumbers
 
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")

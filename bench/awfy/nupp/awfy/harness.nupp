@@ -8,7 +8,6 @@ prints `BENCHMARK: iterations=1 runtime: Nus` per iteration and exits nonzero
 when an iteration's answer is wrong. Ported from Are We Fast Yet's harness
 (MIT, see bench/awfy/notices/).
 ]=]
-module awfy.harness
 
 local suite = require("awfy.suite")
 

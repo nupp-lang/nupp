@@ -1,5 +1,3 @@
-module nupp.core.catalogownedcallables
-
 local own = require("own")
 local closed: {integer} = {}
 local record Resource is own.Closeable
@@ -14,9 +12,11 @@ end
 local function unused(): nil
     local first = Resource(value = 1)
     local second = Resource(value = 2)
-    local body = function(): integer takes (first, second)
+
+    local function body(): integer takes (first, second)
         return first.value + second.value
     end
+
     own.drop(body)
 end
 
@@ -25,7 +25,8 @@ assert(#closed == 2 and closed[1] == 2 and closed[2] == 1, "drop releases captur
 
 local function called(): integer
     local resource = Resource(value = 3)
-    local body = function(): integer takes (resource)
+
+    local function body(): integer takes (resource)
         return resource.value
     end
 
@@ -36,7 +37,8 @@ assert(called() == 3 and #closed == 3 and closed[3] == 3, "called body owns capt
 
 local function lexical(): nil
     local resource = Resource(value = 4)
-    local body = function(): integer takes (resource)
+
+    local function body(): integer takes (resource)
         return resource.value
     end
 end
@@ -60,7 +62,8 @@ local marker = {}
 
 local function failing(): integer
     local resource = Resource(value = 6)
-    local body = function(): integer takes (resource)
+
+    local function body(): integer takes (resource)
         if resource.value == 6 then
             error(marker, 0)
         end
@@ -76,9 +79,11 @@ assert(#closed == 6 and closed[6] == 6, "failed body releases capture once")
 
 local function unpublished(): integer
     local resource = Resource(value = 7)
-    local body = function(): integer takes (resource)
+
+    local function body(): integer takes (resource)
         return resource.value
     end
+
     if #closed > 0 then
         error(marker, 0)
     end

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestindex
-
 --[[
 Reading `t[k]`, writing it, and `a == b`, as Lua means them: the one copy
 today's handlers (nupp.runtime.core.gueststep) and the typed ones

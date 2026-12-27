@@ -2,7 +2,6 @@
 -- that do not depend on how requests were shared among workers
 -- (nupp.compiler.queries.engine, nupp.compiler.queries.session), and the
 -- coarse module kinds a check's counts come from (nupp.compiler.queries.modules).
-module nupp.compiler.queries.queryenginetest
 
 const engine = require("nupp.compiler.queries.engine")
 const session = require("nupp.compiler.queries.session")

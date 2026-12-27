@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.workers
 
 const provider = require("nupp.runtime.provider.coreworkers")
 

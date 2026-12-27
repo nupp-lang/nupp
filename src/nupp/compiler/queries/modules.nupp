@@ -11,7 +11,6 @@ The kinds are `kinds/source.nupp`, `kinds/checkcache.nupp` and
 The previous session is restored from the check cache's own records, each
 require cycle among them as one recursive group.
 ]]
-module nupp.compiler.queries.modules
 
 const engine = require("nupp.compiler.queries.engine")
 const dispatch = require("nupp.compiler.queries.dispatch")

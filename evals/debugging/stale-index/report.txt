@@ -1,0 +1,2 @@
+`nupp run main.nupp` replays a morning of edits to the phone book and stops with
+an error near the end. Every edit before that one looks right.

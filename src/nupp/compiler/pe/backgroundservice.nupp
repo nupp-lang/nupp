@@ -3,7 +3,6 @@ A compile service, as a prototype: one long-lived worker that compiles for
 the task that started it (nupp.compiler.pe.background). The task sends a
 request and goes on running; the answer comes back on a channel.
 ]]
-module nupp.compiler.pe.backgroundservice
 
 local background = require("nupp.compiler.pe.background")
 local backgroundworker = require("nupp.compiler.pe.backgroundworker")

@@ -2,7 +2,6 @@
 A process backend driven by a script, for the process suites: the platform
 neutral state machine is checked against it rather than a real child.
 ]]
-module tests.helpers.fakeprocess
 
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")
@@ -11,7 +10,7 @@ loader("nupp.runtime.standardcoroutine")
 -- the test supplies the platform and the module supplies the behaviour.
 
 export function spawnOn(provider: any, options: any): any
-    local instance = loader("helpers.providerstate").load("process", provider)
+    local instance = loader("tests.helpers.providerstate").load("process", provider)
     local given: any = {stdin = "pipe", stdout = "pipe", stderr = "pipe"}
     for key, value in pairs(options) do
         if key ~= "args" then

@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostclock
-
 -- The clocks and calendar under the guest's `os.time`, `os.clock` and `os.date`, made
 -- through the C library: the wall clock, the processor time used, C's broken-down time
 -- (gmtime_r, localtime_r and mktime) and strftime for one conversion. The conversions

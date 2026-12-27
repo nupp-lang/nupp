@@ -13,7 +13,7 @@ local tasks: any = loader("coroutine")
 
 local M = {}
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local root, http, buffers, process, files, port, server, unavailable
 
 local function startProcess(command: any, options: any)
@@ -77,7 +77,7 @@ function M.afterAll(): nil
         server:close()
     end
     if root then
-        loader("helpers.scratchdir").remove(root)
+        loader("tests.helpers.scratchdir").remove(root)
     end
 end
 

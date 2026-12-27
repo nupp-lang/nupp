@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestreactor
-
 -- The reactor's calls a program reaches through the file calls' LibCall
 -- (HOST_FILES), from REACTOR_FIRST to REACTOR_LAST (librarylayouts): the
 -- poller's (pollcalls.nupp) and the blocking-work pool's

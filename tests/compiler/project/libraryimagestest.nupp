@@ -1,7 +1,7 @@
 local loader: any = require
 local testAssert = require("assert")
 local envMod: any = loader("nupp.compiler.project.env")
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local interfacehash: any = loader("nupp.compiler.project.interfacehash")
 local libraryimages: any = loader("nupp.compiler.project.libraryimages")

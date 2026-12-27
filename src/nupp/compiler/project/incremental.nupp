@@ -14,7 +14,6 @@ interface, and then the dependents do recheck.
 Exported nominal declarations use project-index skeletons keyed by their
 declaration site, so a recheck preserves their identity.
 ]]
-module nupp.compiler.project.incremental
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local query = require("nupp.compiler.project.query")
@@ -70,7 +69,10 @@ export type Header = {
     moduleLocal: string?,
 
     declarations: {Decl},
-    dependencies: {string}
+    dependencies: {string},
+
+    --- The dependencies the module loads as it initializes.
+    loads: {string}
 }
 
 --- The result of checking a module.
@@ -462,6 +464,7 @@ export function new(rootDir: string, opts: table?): Inc
             or a.moduleLocal ~= b.moduleLocal
             or #a.declarations ~= #b.declarations
             or #(a.dependencies or {}) ~= #(b.dependencies or {})
+            or table.concat(a.loads or {}, " ") ~= table.concat(b.loads or {}, " ")
         then
             return false
         end
@@ -582,21 +585,19 @@ export function new(rootDir: string, opts: table?): Inc
         sameStable
     )
 
-    q:define(
-        "projectModuleBasenames",
-        function(self, short)
-            return self:get("projectIndex", "root").moduleBasenames[short]
-        end,
-        sameStable
-    )
-
-    q:define(
-        "projectRestorePolicies",
-        function(self, package)
-            return (self:get("projectIndex", "root").restorePolicies or {})[package]
-        end,
-        sameStable
-    )
+    for name, field in pairs({
+        projectModuleBasenames = "moduleBasenames",
+        projectRestorePolicies = "restorePolicies",
+        projectCycle = "cycles"
+    }) do
+        q:define(
+            name,
+            function(self, key)
+                return (self:get("projectIndex", "root")[field] or {})[key]
+            end,
+            sameStable
+        )
+    end
 
     q:define(
         "projectAnnotations",
@@ -700,24 +701,19 @@ export function new(rootDir: string, opts: table?): Inc
     -- project: staging one carried source mid-build re-checked every bundled module,
     -- each fresh copy of their types failed the exports cutoff, and every module
     -- that requires one was checked again -- once per staging.
-    env.projectEntries = function(_: any, name: string): any
-        return q:get("projectEntries", name)
+    local function keyed(name: string): function(any, string): any
+        return function(_: any, key: string): any
+            return q:get(name, key)
+        end
     end
-    env.projectPathEntries = function(_: any, path: string): any
-        return q:get("projectPathEntries", path)
-    end
-    env.projectModulePath = function(_: any, name: string): any
-        return q:get("projectModulePath", name)
-    end
-    env.projectModuleBasenames = function(_: any, short: string): any
-        return q:get("projectModuleBasenames", short)
-    end
-    env.projectAnnotations = function(_: any, name: string): any
-        return q:get("projectAnnotations", name)
-    end
-    env.projectRestorePolicies = function(_: any, package: string): any
-        return q:get("projectRestorePolicies", package)
-    end
+
+    env.projectEntries = keyed("projectEntries")
+    env.projectPathEntries = keyed("projectPathEntries")
+    env.projectModulePath = keyed("projectModulePath")
+    env.projectModuleBasenames = keyed("projectModuleBasenames")
+    env.projectAnnotations = keyed("projectAnnotations")
+    env.projectRestorePolicies = keyed("projectRestorePolicies")
+    env.projectCycle = keyed("projectCycle")
 
     --- Where a module name resolves to, preferring project files.
     local function modulePath(self: any, name: string): string?
@@ -940,6 +936,9 @@ export function new(rootDir: string, opts: table?): Inc
                 projectRestorePolicies = function(_, package)
                     return self:get("projectRestorePolicies", package)
                 end,
+                projectCycle = function(_, module)
+                    return self:get("projectCycle", module)
+                end,
                 externalFile = function(_, externalPath)
                     return self:get("externalFile", externalPath)
                 end,
@@ -1043,8 +1042,7 @@ export function new(rootDir: string, opts: table?): Inc
                 end
                 run.keep(frame.partial == nil)
             end
-            -- Not only for a file with a `module` line: two files providing one module
-            -- are refused whether or not either spells the name, and the refusal has to
+            -- Two files providing one module are refused, and the refusal has to
             -- surface from whichever of them is checked.
             for _, diagnostic in ipairs(self:get("projectRegistrations", path)) do
                 local token = diagnostic.token or {}
@@ -1078,7 +1076,7 @@ export function new(rootDir: string, opts: table?): Inc
         return walkParsedModule(self, path, self:get("parse", path), nil)
     end)
 
-    local checkModule = function(self: any, path: any): CheckResult
+    local function checkModule(self: any, path: any): CheckResult
         checkpoint()
         local result = self:get("parse", path)
         if not result then

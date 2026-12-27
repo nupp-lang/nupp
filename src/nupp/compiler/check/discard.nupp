@@ -41,7 +41,6 @@ candidate where the walk finds it, which is also where its `@allow` is still
 in scope, and the sweep runs after the fixpoint. See
 [lints.md](docs/reference/lints.md#discarded-result).
 ]]
-module nupp.compiler.check.discard
 
 local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")

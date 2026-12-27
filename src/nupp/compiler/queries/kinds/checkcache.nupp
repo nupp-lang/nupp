@@ -3,7 +3,6 @@ What the check cache did with a module: an input holding `HELD` when it reused
 the module's record and `RECHECKED` when it checked the module again, for
 whatever reason it had. A previous session is always restored as `HELD`.
 ]]
-module nupp.compiler.queries.kinds.checkcache
 
 --- Set from outside, by nupp.compiler.queries.modules.
 export const INPUT: boolean = true

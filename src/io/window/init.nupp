@@ -36,7 +36,6 @@ Every operation runs on the process main thread. `open` called from a worker
 raises, and so does `open` when no provider can present, since a window that
 never produces a frame turns a configuration failure into a hang.
 ]]
-module io.window
 
 local types = require("nupp.window.types")
 local registry = require("nupp.window.registry")

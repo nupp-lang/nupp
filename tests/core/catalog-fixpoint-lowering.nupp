@@ -1,5 +1,3 @@
-module nupp.core.catalogfixpointlowering
-
 -- The fixpoint compiler's lowering: a source through the compiler's own
 -- lexer, listed a token to a line by its kind, position and text.
 const lexer = require("nupp.compiler.syntax.lexer")

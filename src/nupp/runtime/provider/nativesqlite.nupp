@@ -9,7 +9,6 @@ SQLite fails raises an `Error` carrying its extended code, SQLite's message,
 the SQL text and the offset SQLite reported in it. The first open refuses a
 library that is not the one the binding was written for, saying what differs.
 ]]
-module nupp.runtime.provider.nativesqlite
 
 const contracts = require("sqlite.internal.contracts")
 const codec = require("nupp.runtime.core.sqlitecodec")

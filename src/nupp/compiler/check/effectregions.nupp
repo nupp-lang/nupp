@@ -6,7 +6,6 @@ until that analysis reaches its fixed point. Calls outside the file are answered
 through an exact exported-definition sidecar observation. There is deliberately no
 function-type qualifier and no second effect inference here.
 ]]
-module nupp.compiler.check.effectregions
 
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")

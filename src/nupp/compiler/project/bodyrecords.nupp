@@ -7,7 +7,6 @@ one holds. This is the project's side of that: what a function looks like from t
 modules it reads, which answers about the project it asked for, and whether those
 still stand.
 ]]
-module nupp.compiler.project.bodyrecords
 
 local bodies = require("nupp.compiler.check.bodies")
 local metatable = require("nupp.internal.metatable")

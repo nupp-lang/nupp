@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphflatverify
-
 --- The flat graph's verifier, and its view as nested blocks for the readers
 --- that still take nupp.compiler.vm.graph's.
 local graph = require("nupp.compiler.vm.graph")
@@ -56,11 +54,47 @@ local function accessible(kind: string, width: any, write: boolean): boolean
     end
 end
 
+-- Holds vector operation `id` of block `at` to the kinds its lanes are of.
+local function checkVectorKinds(g: Graph, at: integer, id: integer): nil
+    local name = g.operations[id]
+    local result = g.results[id] ~= 0 and g.kinds[g.results[id]] or "nil"
+    if name == "NativeVLoad" or name == "NativeVStore" then
+        local width = graphflat.argument(g, id, name == "NativeVLoad" and 3 or 4)
+        if kindOf(g, id, 1) ~= "voidptr" or kindOf(g, id, 2) ~= "int64" or width ~= graphflat.VECTOR_BYTES then
+            fail(at, name .. " needs an address, an offset and a vector's width")
+        end
+    elseif name == "NativeVBinary" then
+        local operator = graphflat.argument(g, id, 3)
+        local operators = graphsignatures.nativeVectorOperators[result]
+        if kindOf(g, id, 1) ~= result
+            or kindOf(g, id, 2) ~= result
+            or operators == nil
+            or operators[operator] ~= true
+        then
+            fail(at, ("%s gives %s by %s from others"):format(name, result, tostring(operator)))
+        end
+    elseif name == "NativeVPair" then
+        local lanes = graphsignatures.nativeVectorLanes[result]
+        for index = 1, 2 do
+            local kind = kindOf(g, id, index)
+            if kind ~= lanes and not (lanes == "int64" and kind == "uint64") then
+                fail(at, ("%s makes %s of %s"):format(name, result, kind))
+            end
+        end
+    elseif name == "NativeVSplat" and result ~= "int64x2"
+        or name == "NativeVReduceI" and kindOf(g, id, 1) ~= "int64x2"
+    then
+        fail(at, name .. " takes two integers")
+    end
+end
+
 -- The exact kinds an operation needs beyond its operands' classes.
 local function checkKinds(g: Graph, at: integer, id: integer): nil
     local name = g.operations[id]
     local result = g.results[id] ~= 0 and g.kinds[g.results[id]] or nil
-    if graphsignatures.nativeArithmetic[name] then
+    if name:sub(1, 7) == "NativeV" then
+        checkVectorKinds(g, at, id)
+    elseif graphsignatures.nativeArithmetic[name] then
         if result == "boolean" and name ~= "IAnd" and name ~= "IOr" then
             fail(at, name .. " takes no booleans")
         end
@@ -247,6 +281,11 @@ local function memoryContract(source: string, kind: string, width: integer, writ
     return {source = source, kind = kind, width = width, signed = kind == "int64" and width >= 4, write = write}
 end
 
+-- The nested graph's contract of a load or store of a vector of `kind`.
+local function vectorContract(source: string, kind: string, write: boolean): any
+    return {source = source, kind = kind, width = graphflat.VECTOR_BYTES, write = write}
+end
+
 -- A runtime function's declaration as the nested graph's leaf call names it.
 local function leafDeclaration(callee: any): any
     return {
@@ -278,6 +317,12 @@ local function nestedOperands(g: Graph, id: integer, named: {[integer]: integer}
         out[3] = memoryContract(source, g.kinds[g.results[id]], out[3], false)
     elseif name == "NativeStore" then
         out[4] = memoryContract(source, g.kinds[graphflat.argument(g, id, 3) as integer], out[4], true)
+    elseif name == "NativeVLoad" then
+        out[3] = vectorContract(source, g.kinds[g.results[id]], false)
+    elseif name == "NativeVStore" then
+        out[4] = vectorContract(source, g.kinds[graphflat.argument(g, id, 3) as integer], true)
+    elseif name == "NativeVSplat" then
+        out[1] = tostring(out[1])
     elseif name == "RuntimeCall" then
         out[1] = leafDeclaration(out[1])
     end

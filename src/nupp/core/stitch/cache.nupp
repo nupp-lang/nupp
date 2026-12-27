@@ -5,7 +5,6 @@ register holds a slot's value, and it is `dirty` while the frame does not have
 that value yet. Integers and references share four registers, floats have two.
 A slot is in one register at most.
 ]]
-module nupp.core.stitch.cache
 
 --- What a register holds: a slot, by its class and number, and whether the
 --- frame lacks its value.

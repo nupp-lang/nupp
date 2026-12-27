@@ -1,0 +1,6 @@
+import seededbuiltin
+import seededbuiltin.reader
+
+export function read(): integer
+    return seededbuiltin.version() + reader.offset()
+end

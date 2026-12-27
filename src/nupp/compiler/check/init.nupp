@@ -17,7 +17,6 @@ the run through it.
 Diagnostics carry stable `NUPP2xxx` codes; `docs/reference/diagnostics.md` is the
 reference for their shape and their families.
 ]]
-module nupp.compiler.check
 
 const assert2 = require("assert")
 
@@ -26,7 +25,6 @@ const {type Target} = require("nupp.compiler.analysis")
 local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
-local moduleSurface = require("nupp.compiler.check.modulesurface")
 local relations = require("nupp.compiler.types.relations")
 local consteval = require("nupp.compiler.types.consteval")
 local lintRegistry = require("nupp.compiler.lints")
@@ -43,6 +41,7 @@ local unused = require("nupp.compiler.check.unused")
 local discard = require("nupp.compiler.check.discard")
 local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
+local durabletypes = require("nupp.compiler.check.durabletypes")
 local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
@@ -55,6 +54,8 @@ local effectregionsMod = require("nupp.compiler.check.effectregions")
 local falsedefault = require("nupp.compiler.check.falsedefault")
 local inliningMod = require("nupp.compiler.check.inlining")
 local redeclare = require("nupp.compiler.check.redeclare")
+local imports = require("nupp.compiler.check.imports")
+local publish = require("nupp.compiler.check.publish")
 local analysis = require("nupp.compiler.analysis")
 local narrow = require("nupp.compiler.check.narrow")
 local fixedWidthCheck = require("nupp.compiler.check.fixedwidth")
@@ -65,13 +66,14 @@ local resolve = require("nupp.compiler.check.resolve")
 local bindings = require("nupp.compiler.check.bindings")
 local control = require("nupp.compiler.check.control")
 local functions = require("nupp.compiler.check.functions")
-local cdef = require("nupp.compiler.check.cdef")
+local foreigndecls = require("nupp.compiler.check.cdef")
 local pragma = require("nupp.compiler.check.pragma")
 local derive = require("nupp.compiler.check.derive")
 local metatable = require("nupp.compiler.check.metatable")
 local completion = require("nupp.compiler.syntax.completion")
 local cst = require("nupp.compiler.syntax.cst")
 local checkpoint = require("nupp.compiler.syntax.checkpoint")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local annotationMod = require("nupp.compiler.annotations")
 local state = require("nupp.compiler.check.state")
@@ -370,8 +372,8 @@ local MODULE_LOCAL_LIMIT = 200
 --- Reports a top level that declares more locals than `MODULE_LOCAL_LIMIT`.
 ---
 --- A declared module's records, structs, interfaces, cdef items and exported
---- functions do not count, so only the `local`s it wrote are counted. A file with no
---- `module` line counts its records, structs and cdef items too.
+--- functions do not count, so only the `local`s it wrote are counted. A script
+--- counts its records, structs and cdef items too.
 local function reportModuleLocals(c: state.Checker, root: any, declaredModule: boolean): nil
     local view = c.view
     local count = 0
@@ -1198,7 +1200,7 @@ export function check(
     result.edition = opts and opts.edition
         or env and env.editionForPath and filename and env.editionForPath(env, filename)
         or 1
-    local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
+    local declaredModuleName = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
     result.declaredModuleName = declaredModuleName
     local standardLibrary = shipsWithCompiler(env, result.moduleName or declaredModuleName)
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
@@ -1224,6 +1226,9 @@ export function check(
         standardLibrary = standardLibrary,
         retiredNumbers = {},
         untypedTables = {},
+        imports = {},
+        importedTypes = {},
+        published = {},
         editionConstants = {},
         reducerMemo = {},
         comptimeDepth = 0,
@@ -1297,6 +1302,7 @@ export function check(
         moduleFields = {},
         moduleWrites = 0,
         moduleFieldTokens = {},
+        moduleFieldsUnwritten = {},
         moduleFieldDefs = {},
         qualifiedFunctionEntries = {},
         moduleFunctionDeclarations = {},
@@ -1556,6 +1562,8 @@ export function check(
             if severity == "off" then
                 return
             end
+        elseif details and details.severity then
+            severity = details.severity
         end
         if c.hoisting or isAllowed(lint, lint and lint.code or code) then
             return
@@ -1576,42 +1584,6 @@ export function check(
 
     for _, diagnostic in ipairs(result.annotationWarnings or {}) do
         c.keep(diagnostic)
-    end
-
-    if declaredModuleNode and declaredModuleName then
-        local first = nil
-        local declarations = 0
-        for _, block in ipairs(result.root.blocks or {}) do
-            for _, stat in ipairs(S.field(view, block, "stats") or {}) do
-                if S.kind(view, stat) ~= "emptyStmt" then
-                    first = first or stat
-                end
-                if S.kind(view, stat) == "moduleStmt" then
-                    declarations = declarations + 1
-                end
-            end
-        end
-        if first ~= declaredModuleNode then
-            c.diag("NUPP1002", declaredModuleNode, "the module declaration must be the first declaration in the file")
-        end
-        if declarations > 1 then
-            c.diag("NUPP1002", declaredModuleNode, "a source file declares exactly one module")
-        end
-        for segment in declaredModuleName:gmatch("[^.]+") do
-            if not segment:match("^[a-z][a-z0-9]*$") then
-                c.diag("NUPP1002", declaredModuleNode, ("module segment %q must use lowercase luacase"):format(segment))
-                break
-            end
-        end
-        if result.moduleName and declaredModuleName ~= result.moduleName then
-            c.diag(
-                "NUPP1002",
-                declaredModuleNode,
-                (
-                    "module %q does not match this file's canonical module name %q"
-                ):format(declaredModuleName, result.moduleName)
-            )
-        end
     end
 
     ---------------------------------------------------------------------
@@ -2582,6 +2554,7 @@ export function check(
     c.privateExport = privateexport.install(c)
     c.snapshotPolicy = snapshotpolicy.install(c)
     c.snapshotCapture = snapshotcapture.install(c, c.snapshotPolicy)
+    c.durableTypes = durabletypes.install(c)
     c.nativeOnly = nativeonly.install(c)
 
     -- Checking a declaration and publishing what it declares. See
@@ -2696,7 +2669,7 @@ export function check(
         bindings.install(c),
         control.install(c),
         functions.install(c),
-        cdef.install(c, reifiableField),
+        foreigndecls.install(c, reifiableField),
         pragma.install(c),
     }) do
         for kind, handle in pairs(installed) do
@@ -2721,7 +2694,7 @@ export function check(
     local scannedModuleValue = false
     local constantCallables: {[string]: any}? = nil
 
-    local function exportAssignment(): any
+    local function moduleValue(): any
         if not scannedModuleValue then
             scannedModuleValue = true
             moduleValueAssignment = cst.moduleValue(result.root)
@@ -2747,7 +2720,7 @@ export function check(
         -- Erased declarations are unaffected and stay legal beside one: an interface
         -- or a type alias contributes a type and no value, so there is nothing that
         -- would have to live on the table.
-        if carriesValue and exportAssignment() ~= nil then
+        if carriesValue and moduleValue() ~= nil then
             local exportedName = cst.exportedLocal(result.root)
             c.diag(
                 "NUPP2143",
@@ -2777,21 +2750,6 @@ export function check(
         end
     end
 
-    statHandlers.moduleStmt = function(stat)
-        if stat ~= declaredModuleNode then
-            c.diag("NUPP1002", stat, "a module declaration is allowed only once at the top of a source file")
-        end
-        if c.env and c.env.ensureProjectIndex then
-            local projectIndex = c.env.ensureProjectIndex(c.env)
-            local prefix = ""
-            for _, name in ipairs(S.field(view, stat, "names") or {}) do
-                prefix = prefix == "" and name.text or prefix .. "." .. name.text
-                local definition = projectIndex.moduleDefinitions and projectIndex.moduleDefinitions[prefix] or nil
-                c.markToken(name, definition, nil, "module")
-            end
-        end
-    end
-
     statHandlers.exportStmt = function(wrapper)
         if c.scope ~= c.rootScope then
             c.diag("NUPP1002", wrapper, "an export declaration is allowed only at module top level")
@@ -2801,20 +2759,8 @@ export function check(
             end
             return
         end
-        if S.field(view, wrapper, "value") then
-            local exportedLocal = cst.exportedLocal(result.root)
-            local exportedType = c.infer(S.field(view, wrapper, "value"))
-            c.moduleType = exportedType
-            c.moduleReturnValue = S.field(view, wrapper, "value")
-            if cst.arrayExportLocal(result.root) and exportedType.tag == "array" then
-                c.moduleTypeFromFields = true
-            elseif exportedLocal
-                and exportedType == T.table_
-                and not c.moduleLocalAnnotated
-                and exportedLocal == c.moduleLocal
-            then
-                moduleSurface.update(c)
-            end
+        if wrapper.published then
+            publish.publish(c, wrapper, statHandlers.exportStmt)
             return
         end
         local stat = S.field(view, wrapper, "stat")
@@ -2830,6 +2776,9 @@ export function check(
             statHandlers[S.kind(view, stat)](stat)
             local t = stat.resolvedType
             c.privateExport.exported(S.field(view, stat, "name"), "types")
+            if S.kind(view, stat) == "typeAlias" then
+                publish.exportedAlias(c, stat)
+            end
             if S.kind(view, stat) == "recordDecl" and t then
                 -- Match the declaration namespaces code generation exports.
                 local carriesValue = stat.declKind == "record"
@@ -2918,9 +2867,19 @@ export function check(
                     constantCallables = initializers
                 end
                 exportValue(nameTok, entry and entry.t, entry and entry.definition, nil, true, not helper)
+                if not (wrapper.keyword and wrapper.keyword.missing) then
+                    publish.exportedConstant(c, nameTok, stat.exprs and stat.exprs[index], entry and entry.t)
+                end
                 c.privateExport.exported(nameTok, "values")
                 c.snapshotPolicy.exported(nameTok, stat.exprs and stat.exprs[index])
             end
+            return
+        end
+        if stat.ownerDeclaration ~= nil then
+            c.diag("NUPP1002", wrapper, "a function of a type is as visible as the type", nil, {
+                help = "remove 'export'"
+            })
+            statHandlers[S.kind(view, stat)](stat)
             return
         end
         c.diag(
@@ -3284,13 +3243,15 @@ export function check(
             end
         end
 
-        local function resolvedBeforeBinding(body: any, selfType: Type?): Type
-            if next(earlier) == nil and next(selected) == nil then
-                return c.signatureOf(body, selfType)
+        -- Answers `run` with the names `modules` holds bound as their statements will
+        -- bind them.
+        local function amongBindings(modules: {[string]: string | false}, run: function(): Type): Type
+            if next(modules) == nil and next(selected) == nil then
+                return run()
             end
             local outer = c.scope
             local vars: {[string]: state.Binding} = {}
-            for name, module in pairs(earlier) do
+            for name, module in pairs(modules) do
                 vars[name] = state.Binding(t = T.any, requiredModule = module or nil)
             end
             local types: {[string]: Type} = metatables.set({}, {__index = selectedField("types")})
@@ -3305,10 +3266,49 @@ export function check(
                 parent = outer,
                 depth = outer and outer.depth or 0
             )
-            local signature = c.signatureOf(body, selfType)
+            local signature = run()
             c.scope = outer
 
             return signature
+        end
+
+        local function resolvedBeforeBinding(body: any, selfType: Type?): Type
+            return amongBindings(earlier, function(): Type
+                return c.signatureOf(body, selfType)
+            end)
+        end
+
+        -- A function written outside its type's block. Its type's declaration reads the
+        -- signature, where the locals bound between the two are not in scope yet.
+        local function hoistMember(method: any): nil
+            local declaration = method.ownerDeclaration
+            local between: {[string]: string | false} = {}
+            for name, module in pairs(earlier) do
+                if (declaration.bindingsBefore or {})[name] == nil then
+                    between[name] = module
+                end
+            end
+            method.amongBindings = function(run: function(): Type): Type
+                return amongBindings(between, run)
+            end
+            local owner = declaration.hoistedType
+            if method.kind ~= "inlineMethod"
+                or owner == nil
+                or #method.qualifiers > 1
+                or declaration.generics ~= nil
+                or #(owner.typeParams or {}) > 0
+            then
+                return
+            end
+            -- Published now, so that a function above the type may call it.
+            local receiver = outsidemembers.bareSelf(method.body)
+            local reads = receiver and owner.byname or owner.staticByname
+            local writes = receiver and owner.writeByname or owner.staticWriteByname
+            local name = method.name.text
+            if reads[name] == nil then
+                reads[name] = resolvedBeforeBinding(method.body, receiver and owner or nil)
+                writes[name] = reads[name]
+            end
         end
 
         for _, stat in ipairs(S.field(view, block, "stats") or {}) do
@@ -3321,6 +3321,25 @@ export function check(
                 declaredUnsafe = declaredUnsafe or annotation ~= nil and annotation.text == "unsafe"
                 declaredNoSuspend = declaredNoSuspend or annotation ~= nil and annotation.text == "nosuspend"
                 decl = S.field(view, decl, "stat")
+            end
+            if decl and decl.kind == "recordDecl" then
+                local before: {[string]: boolean} = {}
+                for name in pairs(earlier) do
+                    before[name] = true
+                end
+
+                local function mark(declaration: any): nil
+                    declaration.bindingsBefore = before
+                    for _, entry in ipairs(declaration.entries or {}) do
+                        if entry.kind == "recordDecl" then
+                            mark(entry)
+                        end
+                    end
+                end
+
+                mark(decl)
+            elseif decl and decl.ownerDeclaration ~= nil then
+                hoistMember(decl)
             end
             if decl and (S.kind(view, decl) == "localFuncStmt" or S.kind(view, decl) == "funcStmt") then
                 local body = S.field(view, decl, "body")
@@ -3399,7 +3418,7 @@ export function check(
                 local module = requiredLiteral(S.field(view, decl, "patternSource"))
                 for _, entry in ipairs(S.field(view, decl, "pattern")) do
                     local nameTok = entry.alias or entry.sourceName
-                    if nameTok and entry.typeOnly then
+                    if nameTok and (entry.typeOnly or decl.importTok) then
                         selected[nameTok.text] = module
                             and entry.sourceName
                             and {module = module, name = entry.sourceName.text}
@@ -3562,7 +3581,18 @@ export function check(
             run: function(): nil
         }} = {}
 
+        -- A function written outside its type's block belongs to the run its type is
+        -- in. Its body is checked after those of every declaration in the run.
+        local runMembers: {{
+            at: integer,
+            run: function(): nil
+        }} = {}
+
         local function settleRun(): nil
+            for _, member in ipairs(S.items(view, runMembers)) do
+                runBodies[#runBodies + 1] = member
+            end
+            runMembers = {}
             for _, pending in ipairs(S.items(view, runBodies)) do
                 local hidden: {[string]: any} = {}
                 for later = (pending.at as integer) + 1, #runDeclarations do
@@ -3603,6 +3633,13 @@ export function check(
                 for _, run in ipairs(S.items(view, collected)) do
                     runBodies[#runBodies + 1] = {at = #runDeclarations, run = run}
                 end
+            elseif decl and decl.ownerDeclaration ~= nil then
+                runMembers[#runMembers + 1] = {
+                    at = #runDeclarations,
+                    run = function(): nil
+                        checkStat(stat)
+                    end
+                }
             else
                 settleRun()
                 local name, body = nil, nil
@@ -3698,6 +3735,7 @@ export function check(
         end
     elseif not opts.declarationFile then
         redeclare.find(result.root)
+        imports.find(c, result.root)
     end
 
     if opts and opts.bodies then
@@ -3966,8 +4004,11 @@ export function check(
         c.privateExport.sweep()
         c.snapshotPolicy.sweep(effectQueries)
         c.snapshotCapture.sweep(result.root)
+        c.durableTypes.sweep()
         c.nativeOnly.sweep(result.root)
         inlinepath.sweep(c)
+        publish.sweep(c)
+        imports.sweep(c, result.root)
         c.falseDefault.sweep(result.root)
         c.inlining.sweep(result.root)
         -- These needed the whole file before they could answer, so they answer here and

@@ -1,5 +1,3 @@
-module nupp.compiler.project.checkinputs
-
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local interfacetext = require("nupp.compiler.project.interfacetext")
 local interfaceimage = require("nupp.compiler.project.interfaceimage")

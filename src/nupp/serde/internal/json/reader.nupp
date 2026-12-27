@@ -1,5 +1,3 @@
-module nupp.serde.internal.json.reader
-
 local core = require("nupp.serde.internal.value")
 local publication = require("nupp.serde.internal.publication")
 local errors = require("nupp.serde.internal.errors")

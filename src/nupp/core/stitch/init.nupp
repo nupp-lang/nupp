@@ -15,7 +15,6 @@ writes them back where it stands, and the target's side does so out of line.
 The code is the stencils in instruction order, then the target sides, the
 failure paths, a jump to each function outside, and the stencils' constants.
 ]]
-module nupp.core.stitch
 
 const cache = require("nupp.core.stitch.cache")
 const patch = require("nupp.core.stitch.patch")
@@ -421,13 +420,9 @@ local function instructionAt(state: State, index: integer): nil
     if instruction.target ~= nil then
         targetSide(state, taken, instruction)
     end
-    -- What reaches the frame leaves nothing in a register, and the entry
-    -- after it is one the interpreter can return to.
+    -- The interpreter can return after what reaches the frame, so a result it left in
+    -- a register is written back there, where nothing is known of any slot.
     if reaches then
-        cache.clear(state.cache)
-        if next(state.cache.constants) ~= nil then
-            state.cache.constants = {}
-        end
         state.starts[index + 1] = true
     end
 end

@@ -1,5 +1,3 @@
-module nupp.test.native.structs
-
 -- Structs reached through raw pointers, with the compiler's own layout model
 -- deciding field offsets, and the private memory intrinsics beside them.
 const native = require("nupp.runtime.vm.intrinsics")

@@ -13,7 +13,6 @@ local function checked(source, moduleName)
     local parsed = parser.parse(
         source
         or [[
-module nupp.core.callarguments
 const host = require("nupp.runtime.hostcalls")
 local function failure(self: any, value: any): nil
     host.argerror(2, "?", "invalid format", 2)
@@ -23,7 +22,7 @@ local reader = box.read
 box:read("x")
 reader(box, "x")
 pcall(reader, box, "x")
-export = nil
+return nil
 ]],
         path
     )
@@ -43,7 +42,7 @@ export = nil
         -- Metadata tests do not execute this deliberately empty host table.
         local libraryName = 'nupp.runtime.libraryvalues'
         local libraryPath = '=call_arguments_library.nupp'
-        local library = parser.parse('module ' .. libraryName .. '\nexport const functions = {_G = {}}\n', libraryPath)
+        local library = parser.parse('export const functions = {_G = {}}\n', libraryPath)
         assert(#library.errors == 0)
         local diagnostics = checker.check(library, libraryPath, env, {moduleName = libraryName, strict = false})
         for _, diagnostic in ipairs(diagnostics) do
@@ -80,16 +79,13 @@ end
 
 function M.profileEightWithoutPrimitiveHasNoDiagnostics()
     local output = executable.fromChecked(
-        checked(
-            [[
-module nupp.core.callarguments
+        checked([[
 local function plain(value: any): nil
     return nil
 end
 plain(nil)
-export = nil
-]]
-        ),
+return nil
+]]),
         8
     )
     executable.validate(output)
@@ -204,10 +200,9 @@ function M.diagnosticObjectsCannotBecomeSemanticCallAuthority()
     )
 end
 
-local function forwardingSource(name, member)
+local function forwardingSource(member)
     return (
         [[
-module %s
 const host = require("nupp.runtime.hostcalls")
 local original: any = rawget(_G, "io")
 local luaRead = original.%s
@@ -223,16 +218,13 @@ local function failure(): nil
 end
 readFile("x")
 failure()
-export = nil
+return nil
 ]]
-    ):format(name, member)
+    ):format(member)
 end
 
 function M.onlyCheckedStandardWrapperHostBindingsForwardDiagnostics()
-    local _, rows = contracts.normalize(
-        checked(forwardingSource('nupp.runtime.standardio', 'read'), 'nupp.runtime.standardio'),
-        8
-    )
+    local _, rows = contracts.normalize(checked(forwardingSource('read'), 'nupp.runtime.standardio'), 8)
     local plain, receiver = 0, 0
     for _, row in ipairs(rows) do
         if row.forward == 1 then
@@ -245,7 +237,7 @@ function M.onlyCheckedStandardWrapperHostBindingsForwardDiagnostics()
     end
     assert(plain == 1 and receiver == 1)
     for _, spec in ipairs({{'nupp.core.callarguments', 'read'}, {'nupp.runtime.standardio', 'write'}}) do
-        local _, negative = contracts.normalize(checked(forwardingSource(spec[1], spec[2]), spec[1]), 8)
+        local _, negative = contracts.normalize(checked(forwardingSource(spec[2]), spec[1]), 8)
         for _, row in ipairs(negative) do
             -- A receiver insertion is independent of the different plain binding.
             assert(row.forward == 0 or spec[1] == 'nupp.runtime.standardio' and row.forward == 2)
@@ -254,7 +246,7 @@ function M.onlyCheckedStandardWrapperHostBindingsForwardDiagnostics()
 end
 
 function M.forwardingRowsCannotChangeSemanticAuthorityOrIssuedContext()
-    local input = checked(forwardingSource('nupp.runtime.standardio', 'read'), 'nupp.runtime.standardio')
+    local input = checked(forwardingSource('read'), 'nupp.runtime.standardio')
     local output = executable.fromChecked(input, 8)
     local found
     for _, row in ipairs(output.diagnostics) do
@@ -297,7 +289,6 @@ end
 function M.checkedStandardOsBindingForwardsOnlyItsIssuedHostCall()
     local input = checked(
         [[
-module nupp.runtime.standardos
 const host = require("nupp.runtime.hostcalls")
 local original: any = rawget(_G, "os")
 local luaRemove = original.remove

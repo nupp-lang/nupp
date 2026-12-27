@@ -1,5 +1,3 @@
-module nupp.core.catalogstringsbasic
-
 local s = "hello"
 local t = tostring(42)
 local f = ("%d-%s"):format(7, "x")

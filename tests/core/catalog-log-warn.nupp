@@ -1,5 +1,3 @@
-module nupp.core.cataloglogwarn
-
 const log = require("debug.log")
 const imported = require("warn")
 

@@ -1,5 +1,3 @@
-module nupp.runtime.vm.values
-
 const native = require("nupp.runtime.vm.intrinsics")
 
 -- The value encoding (contracts 2.1), named once for every handler module. A

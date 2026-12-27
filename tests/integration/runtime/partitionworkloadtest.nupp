@@ -1,0 +1,13 @@
+local loader: any = require
+local paths: any = loader("tests.helpers.paths")
+local project: any = loader(
+    "tests.helpers.contractproject"
+).open(paths.absoluteTests .. "/fixtures/partition-workloads")
+
+local M = {}
+
+function M.serialAndCopiedWorkerJobsProduceTheSameRows(): nil
+    project.run("src/main.nupp")
+end
+
+return M

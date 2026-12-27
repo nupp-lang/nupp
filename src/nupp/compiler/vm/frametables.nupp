@@ -1,5 +1,3 @@
-module nupp.compiler.vm.frametables
-
 --[[
 Which tables of a graph go in frame storage (nupp.runtime.core.framedtables): the
 arrays, maps, sets and plain tables a function makes and nothing outside it sees.

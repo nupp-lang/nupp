@@ -317,7 +317,7 @@ end
 -- A closure that takes the owner it captures closes it once, where its body
 -- raises as well, and where it never runs.
 function M.aClosureThatTakesItsCaptureClosesItOnce()
-    local holds = "local o = open(1) local run = function(): integer takes (o) return "
+    local holds = "local o = open(1) local function run(): integer takes (o) return "
     closeOnce({
         {"runs", holds .. "eat(o) end say(run())", "o1 u1 c1 1"},
         {
@@ -553,7 +553,7 @@ function M.aRaiseClosesWhatTheFunctionTook()
         {
             "captured",
             "local function g(takes h: affine(H, close)): integer"
-            .. " const k = function(): integer takes (h) return eat(h) end"
+            .. " const function k(): integer takes (h) return eat(h) end"
             .. " local n = fail(\"g\") return n + k() end"
             .. " say(pcall(function(): any return g(open(1)) end))",
             "o1 c1 false g"

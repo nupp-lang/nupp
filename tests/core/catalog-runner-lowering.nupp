@@ -1,5 +1,3 @@
-module nupp.core.catalogrunnerlowering
-
 -- What the packaged runner's closure needed from core lowering: a field read
 -- and written through a union of records that keep it in different slots, an
 -- optional union, and numeric for loops whose initial value is only a number

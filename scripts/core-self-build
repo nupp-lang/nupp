@@ -92,9 +92,9 @@ publish_runtime() {
 build_runtime() {
     runtime_source="$output/.runtime-source"
     mkdir "$runtime_source"
-    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ]; then
-        target=$(sh "$ROOT/scripts/core-arm" --target)
-        "$@" __core-arm "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
+    if [ "${NUPP_CORE_OWNED:-0}" = 1 ]; then
+        target=$(sh "$ROOT/scripts/core-owned" --target)
+        "$@" __core-owned "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
         bridge_option="--owned-runtime=$runtime_source"
     else
         "$@" __core-c "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
@@ -124,6 +124,18 @@ stage_runtime() (
     build_runtime "$@"
 ) > "$runtime_log" 2>&1
 
+# The compiler half waits for the runtime half's facts until runtime_done
+# holds that half's exit status, which it does even when a signal stops it.
+watch_runtime() {
+    stage_runtime "$@" &
+    watched=$!
+    watched_status=0
+    wait "$watched" || watched_status=$?
+    echo "$watched_status" > "$runtime_done.tmp"
+    mv -f "$runtime_done.tmp" "$runtime_done"
+    return "$watched_status"
+}
+
 # The pinned compiler needs its old input syntax for the first stage.
 # Derive it in a private checkout from the same fields the new checker
 # consumes. No checkout files, caches or installed artifacts use this view.
@@ -150,7 +162,7 @@ seed_compiler() (
     export NUPP_COMPILER_ROOT="$view"
     awk '
         /^@!internal$/ { next }
-        /^module nupp[.]prelude$/ || /^export = Namespaces$/ || /^local types = Namespaces[.]types$/ { next }
+        /^return Namespaces$/ || /^local types = Namespaces[.]types$/ { next }
         /^local record Namespaces$/ { fields = 1; next }
         fields && /^end$/ { fields = 0; next }
         fields && /^    (nupp|own|types): / { sub(/^    /, "local "); count++ }
@@ -159,7 +171,7 @@ seed_compiler() (
     ' "$view/vm/prelude/namespaces.nupp" > "$view/src/nupp/compiler/decls/prelude.d.nupp"
 
     awk '
-        /^module nupp[.](globals|libraries)$/ || /^export = (Globals|Libraries)$/ || /^local __nuppCloseFile = FileCleanup[.]close$/ { next }
+        /^return (Globals|Libraries)$/ || /^local __nuppCloseFile = FileCleanup[.]close$/ { next }
         /^local interface [A-Z]/ { sub(/^local /, "") }
         /^local record FileCleanup$/ { cleanup = 1; next }
         cleanup && /^    close: / { sub(/^    close: /, "local __nuppCloseFile: "); bound = 1 }
@@ -178,9 +190,7 @@ seed_compiler() (
     if ! "$@" __core-vm-bindings >/dev/null 2>&1; then
         for name in $names; do
             file="$view/src/nupp/runtime/vm/$name"
-            test "$(head -n 1 "$file.nupp")" = "module nupp.runtime.vm.$name"
-            sed -e '1d' -e 's/^export = /return /' "$file.nupp" > "$file.d.nupp"
-            rm "$file.nupp"
+            mv "$file.nupp" "$file.d.nupp"
         done
     fi
     "$@" __core-c "$view/out"
@@ -195,6 +205,52 @@ seed_compiler() (
     "$@" __core-compiler "$output"
 )
 
+# Builds the runtime with the compiler just built, on the core runtime that
+# built it.
+stage_with_new_compiler() {
+    rm -f "$NUPP_CORE_RUNTIME_FACTS"
+    (
+        NUPP_CORE_COMPILER="$output/compiler.bundle"
+        export NUPP_CORE_COMPILER
+        stage_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
+    ) &
+    runtime_pid=$!
+    wait "$runtime_pid" || runtime_status=$?
+}
+
+# Whether a compiler failed because the runtime has more functions than it can
+# hold (`nupp.compiler.vm.nativeservice`), the only failure retried.
+over_limit() {
+    [ "$runtime_status" -ne 0 ] || [ "$compiler_status" -ne 0 ] || return 1
+    grep -q 'native service: service owner limit$' "$runtime_log"
+}
+
+# The pinned seed.12 holds 2,048 runtime functions, and these sources' compiler
+# 4,096. A compiler over its limit can neither emit the runtime nor read its
+# raises, so:
+#
+#   1. it builds the new compiler from the runtime's layouts alone;
+#   2. the new compiler emits the runtime, and with it every fact;
+#   3. it builds the new compiler again, from those facts.
+#
+# The result is what it would have built without a limit. The second build
+# takes the modules it already compiled from the piece store.
+build_past_limit() {
+    echo 'core-self-build: the runtime has more functions than the compiler building it can hold;' \
+        'using the new compiler to emit it' >&2
+    runtime_status=0
+    compiler_status=0
+    rm -rf "$runtime_stage"
+    mkdir "$runtime_stage"
+    : > "$runtime_log"
+    "$@" run "$ROOT/scripts/core-layout-facts.lua" "$NUPP_CORE_RUNTIME_FACTS" || compiler_status=$?
+    [ "$compiler_status" -ne 0 ] || "$@" __core-compiler "$output" || compiler_status=$?
+    [ "$compiler_status" -eq 0 ] || return 0
+    stage_with_new_compiler
+    [ "$runtime_status" -eq 0 ] || return 0
+    "$@" __core-compiler "$output" || compiler_status=$?
+}
+
 # A catalog compiler can emit its bundle and the linked runtime independently
 # when it already contains both emitters.
 # Gather in separate directories and publish the runtime's sidecars after
@@ -202,6 +258,8 @@ seed_compiler() (
 build_catalog() {
     runtime_stage="$output/.native-stage"
     runtime_log="$output/.native-stage.log"
+    runtime_done="$output/.native-stage.done"
+    rm -f "$runtime_done"
     mkdir "$runtime_stage"
     NUPP_CORE_RUNTIME_FACTS="$runtime_stage/catalog-facts"
     # The same compiler emits both halves, so lowering can use its own
@@ -216,25 +274,19 @@ build_catalog() {
         legacy=1
     fi
     if [ "$legacy" = 1 ] ||
-        { [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ] && ! "$@" __core-arm --ready >/dev/null 2>&1; }; then
+        { [ "${NUPP_CORE_OWNED:-0}" = 1 ] && ! "$@" __core-owned --ready >/dev/null 2>&1; }; then
         # The pinned seed supplies the process and interpreter for the new
         # compiler. The current compiler supplies every module of the emitter.
         : > "$runtime_log"
         if [ "$legacy" = 0 ]; then
-            "$@" __core-compiler "$output" || compiler_status=$?
+            "$@" __core-compiler "$output" 2> "$runtime_log" || compiler_status=$?
         fi
         if [ "$compiler_status" -eq 0 ]; then
-            rm -f "$NUPP_CORE_RUNTIME_FACTS"
-            (
-                NUPP_CORE_COMPILER="$output/compiler.bundle"
-                export NUPP_CORE_COMPILER
-                stage_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
-            ) &
-            runtime_pid=$!
-            wait "$runtime_pid" || runtime_status=$?
+            cat "$runtime_log" >&2
+            stage_with_new_compiler
         fi
     else
-        stage_runtime "$@" &
+        watch_runtime "$@" &
         runtime_pid=$!
         # On a constrained machine, finish the runtime before starting the
         # compiler workers. The compiler then reads the same checked facts.
@@ -243,14 +295,17 @@ build_catalog() {
             runtime_pid=
         fi
         if [ "$runtime_status" -eq 0 ]; then
-            "$@" __core-compiler "$output" || compiler_status=$?
+            NUPP_CORE_RUNTIME_DONE="$runtime_done" "$@" __core-compiler "$output" || compiler_status=$?
         fi
         if [ -n "$runtime_pid" ]; then
             wait "$runtime_pid" || runtime_status=$?
         fi
     fi
+    if over_limit; then
+        build_past_limit "$@"
+    fi
     cat "$runtime_log" >&2
-    rm -f "$runtime_log"
+    rm -f "$runtime_log" "$runtime_done"
     # The installed compiler uses these facts to package ordinary programs.
     rm -f "$NUPP_CORE_RUNTIME_FACTS.tmp"
     unset NUPP_CORE_RUNTIME_FACTS NUPP_CORE_SELF_BUILD_TARGET

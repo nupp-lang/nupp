@@ -17,10 +17,9 @@ there. That is wider than what is read and never narrower:
   reaches the type reaches its signature;
 - a statement that declares nothing, an assignment or an `if`, may change what any
   name means, so every function depends on it;
-- a function that assigns a name of the file, or a member of the module's table,
+- a statement that assigns a name of the file, or a member of the module's table,
   belongs to whoever spells that name.
 ]]
-module nupp.compiler.check.outline
 
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -114,6 +113,9 @@ local type Item = {
     -- Whether it names the module's table other than by member.
     whole: boolean
 }
+
+-- A function written outside the block of the type it belongs to.
+const OUTSIDE_MEMBER: {[string]: boolean} = {inlineMethod = true, constructorDecl = true}
 
 const TYPE_DECLARATION: {[string]: boolean} = {recordDecl = true, typeAlias = true}
 
@@ -333,7 +335,21 @@ export function of(
                     outline.byBody[body] = unit
                 end
             end
+        elseif OUTSIDE_MEMBER[kind] and decl.qualifiers then
+            for _, name in ipairs(decl.qualifiers) do
+                item.declares[name.text] = true
+            end
+            if kind == "inlineMethod" then
+                item.declares[decl.name.text] = true
+            end
         elseif kind == "localStmt" then
+            if decl.importTok then
+                local parts: {string} = {}
+                for place, name in ipairs(decl.importPath or {}) do
+                    parts[place] = name.text
+                end
+                item.modules[#item.modules + 1] = table.concat(parts, ".")
+            end
             for _, name in ipairs(decl.names or {}) do
                 item.declares[name.text] = true
             end
@@ -387,7 +403,7 @@ export function of(
         end
     end
     for _, item in ipairs(items) do
-        if item.unit then
+        if not item.ambient then
             for name in pairs(item.assigns) do
                 if declaring[name] then
                     local those = assigning[name] or {}

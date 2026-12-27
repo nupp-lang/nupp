@@ -1,5 +1,3 @@
-module nupp.core.catalogfixpointemitter
-
 -- The fixpoint compiler's files: what it reads and what it writes.
 
 --- The bytes of `path`.

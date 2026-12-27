@@ -1,5 +1,3 @@
-module nupp.compiler.vm.functioncleanup
-
 local construction = require("nupp.compiler.vm.construction")
 
 local function need(ok: any, message: string): any

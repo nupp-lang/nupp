@@ -1,5 +1,3 @@
-module nupp.core.acquisitionentry
-
 const native = require("nupp.runtime.vm.intrinsics")
 const service = require("nupp.runtime.core.servicescope")
 const entry = require("nupp.core.unitentry")

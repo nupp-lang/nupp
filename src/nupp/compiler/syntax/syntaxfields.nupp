@@ -13,8 +13,6 @@ unset. Every accessor refuses a node of another kind, and `is` says whether a
 record is of the table's kind.
 ]]
 
-module nupp.compiler.syntax.syntaxfields
-
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 local type View = syntaxview.View
@@ -83,7 +81,8 @@ end
 
 syntaxfields.EmptyStmt = EmptyStmt
 
---- `module a.b.c`, naming the canonical module implemented by this source file.
+--- `module a.b.c`, which older sources open with. A file is the module its path names,
+--- so the checker refuses it with a fix.
 local ModuleStmt = {}
 
 --- The kind code of `moduleStmt` nodes.
@@ -106,9 +105,8 @@ end
 
 syntaxfields.ModuleStmt = ModuleStmt
 
---- `export` applied to a declaration, or `export = value` for an existing module value.
---- The assignment form lets an established Lua-shaped module adopt a declared identity
---- without changing its runtime identity or allocating wrappers per member.
+--- `export` applied to a declaration. `export = value` is parsed only to be refused
+--- with a fix that writes `return value`.
 local ExportStmt = {}
 
 --- The kind code of `exportStmt` nodes.
@@ -137,6 +135,21 @@ end
 --- The `stat` of a `exportStmt` node.
 function ExportStmt.stat(view: View, record: any): any
     return node(view, record, 5, 4, "stat", "ExportStmt.stat")
+end
+
+--- The module path of `export a.b.{x}`.
+function ExportStmt.publishedPath(view: View, record: any): {any}?
+    return tokens(view, record, 5, 5, "publishedPath", "ExportStmt.publishedPath")
+end
+
+--- The names `export a.b.{x}` publishes.
+function ExportStmt.publishedNames(view: View, record: any): {any}?
+    return tokens(view, record, 5, 6, "publishedNames", "ExportStmt.publishedNames")
+end
+
+--- The single exports those names stand for.
+function ExportStmt.published(view: View, record: any): {any}?
+    return nodes(view, record, 5, 7, "published", "ExportStmt.published")
 end
 
 syntaxfields.ExportStmt = ExportStmt
@@ -464,7 +477,7 @@ end
 
 syntaxfields.LocalFuncStmt = LocalFuncStmt
 
---- `local a, b: T = ...`, and its `const` spelling.
+--- `local a, b: T = ...`, its `const` spelling, and `import a.b`.
 local LocalStmt = {}
 
 --- The kind code of `localStmt` nodes.
@@ -499,6 +512,16 @@ end
 --- The one value selected by a binding pattern.
 function LocalStmt.patternSource(view: View, record: any): any
     return node(view, record, 18, 5, "patternSource", "LocalStmt.patternSource")
+end
+
+--- The `import` that opens the statement, when it is one.
+function LocalStmt.importTok(view: View, record: any): any
+    return token(view, record, 18, 6, "importTok", "LocalStmt.importTok")
+end
+
+--- The names of an import's module path.
+function LocalStmt.importPath(view: View, record: any): {any}?
+    return tokens(view, record, 18, 7, "importPath", "LocalStmt.importPath")
 end
 
 syntaxfields.LocalStmt = LocalStmt
@@ -1094,7 +1117,8 @@ end
 
 syntaxfields.ArrayPart = ArrayPart
 
---- An ordinary method written inside a declaration body.
+--- A function of a declared type, written inside its body or, as `function
+--- Type.name(...)`, outside it.
 local InlineMethod = {}
 
 --- The kind code of `inlineMethod` nodes.
@@ -1110,14 +1134,20 @@ function InlineMethod.name(view: View, record: any): any
     return token(view, record, 40, 1, "name", "InlineMethod.name")
 end
 
+--- The type it belongs to, outermost first, when it is written outside the type's
+--- block.
+function InlineMethod.qualifiers(view: View, record: any): {any}?
+    return tokens(view, record, 40, 2, "qualifiers", "InlineMethod.qualifiers")
+end
+
 --- Its parameters, returns and block.
 function InlineMethod.body(view: View, record: any): any
-    return node(view, record, 40, 2, "body", "InlineMethod.body")
+    return node(view, record, 40, 3, "body", "InlineMethod.body")
 end
 
 --- Annotations attached to it.
 function InlineMethod.annotations(view: View, record: any): {any}?
-    return nodes(view, record, 40, 3, "annotations", "InlineMethod.annotations")
+    return nodes(view, record, 40, 4, "annotations", "InlineMethod.annotations")
 end
 
 syntaxfields.InlineMethod = InlineMethod
@@ -1477,14 +1507,20 @@ function ConstructorDecl.is(view: View, record: any): boolean
     return is(view, record, 51, "constructorDecl")
 end
 
+--- The type it belongs to, outermost first, when it is written outside the type's
+--- block.
+function ConstructorDecl.qualifiers(view: View, record: any): {any}?
+    return tokens(view, record, 51, 1, "qualifiers", "ConstructorDecl.qualifiers")
+end
+
 --- The parameter list and body.
 function ConstructorDecl.body(view: View, record: any): any
-    return node(view, record, 51, 1, "body", "ConstructorDecl.body")
+    return node(view, record, 51, 2, "body", "ConstructorDecl.body")
 end
 
 --- Annotations written above it.
 function ConstructorDecl.annotations(view: View, record: any): {any}?
-    return nodes(view, record, 51, 2, "annotations", "ConstructorDecl.annotations")
+    return nodes(view, record, 51, 3, "annotations", "ConstructorDecl.annotations")
 end
 
 syntaxfields.ConstructorDecl = ConstructorDecl
@@ -3080,4 +3116,4 @@ end
 
 syntaxfields.Tpreserves = Tpreserves
 
-export = syntaxfields
+return syntaxfields

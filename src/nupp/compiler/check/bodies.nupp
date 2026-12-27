@@ -22,7 +22,6 @@ and names the functions to walk after all.
 Only a function that said nothing is recorded: one with a diagnostic is checked every
 time. So is one that does something a record has no place for, which `keep` lists.
 ]]
-module nupp.compiler.check.bodies
 
 local analysis = require("nupp.compiler.analysis")
 local cst = require("nupp.compiler.syntax.cst")
@@ -167,6 +166,9 @@ export type Ops = {
     --- Has a restored function walked after all, in the next run.
     again: function(body: any): nil,
 
+    --- Has every restored function that spells a name walked in the next run.
+    spelling: function(name: string): nil,
+
     --- Called once every judgement is in: compares what restored functions were told,
     --- records the walked ones and drops what was said of an emptied body.
     settle: function(functions: {any}): nil
@@ -295,6 +297,8 @@ export function install(c: state.Checker, store: Store): Ops
         local sendable = #(result.sendableLiterals or {})
         local cleanups = #c.cleanupBindings
         local moduleWrites = c.moduleWrites
+        -- A registration is held to a file no function's check reads.
+        local registrations = c.durableTypes.met()
         c.reads, result.effects = {}, {}
         local external = #(result.externalInputs or {})
         local compilerCalls = #(result.compilerCalls or {})
@@ -328,6 +332,7 @@ export function install(c: state.Checker, store: Store): Ops
             or #(result.sendableLiterals or {}) > sendable
             or #c.cleanupBindings > cleanups
             or c.moduleWrites > moduleWrites
+            or c.durableTypes.met() > registrations
         then
             return checked
         end
@@ -687,6 +692,14 @@ export function install(c: state.Checker, store: Store): Ops
         local unit = outlined().byBody[body]
         if unit then
             stale[unit.name] = true
+        end
+    end
+
+    function ops.spelling(name: string): nil
+        for _, unit in ipairs(outlined().units) do
+            if restored[unit] and unit.spelled[name] then
+                stale[unit.name] = true
+            end
         end
     end
 

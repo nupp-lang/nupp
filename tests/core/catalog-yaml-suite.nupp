@@ -1,5 +1,3 @@
-module nupp.core.catalogyamlsuite
-
 -- The YAML test suite (scripts/toolchain yaml-test-suite) against its committed
 -- classification (tests/stdlib/serde/yaml/suite-manifest.json). Every case the suite
 -- holds must be classified, and every classified case must still be in it. A supported

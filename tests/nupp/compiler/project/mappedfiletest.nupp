@@ -1,6 +1,5 @@
 -- A file read a piece at a time through the runtime's read-only mapping, and
 -- what is answered where there is nothing to read.
-module nupp.compiler.project.mappedfiletest
 
 const fs = require("nupp.compiler.fs")
 const mappedfile = require("nupp.compiler.project.mappedfile")

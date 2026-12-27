@@ -3,13 +3,13 @@
 -- receiver out of the argument number, so the same mistake is argument #1 as
 -- a method and #2 with an explicit receiver. A host that cannot name the call
 -- (no debug.getinfo namewhat) reports the method numbering for both.
--- The calls live in tests/helpers/iofilecalls.lua, a chunk that asks for no
+-- The calls live in tests/helpers/iofilecalls.nupp, a chunk that asks for no
 -- call names itself. Below them, the same errors from a process's file methods
 -- (io.internal.fileformat), and the paths `open` takes.
 local loader: any = require
 
 local legacy: any = require("tests.helpers.legacymetatables")
-local calls = loader("helpers.iofilecalls")
+local calls = loader("tests.helpers.iofilecalls")
 local file = loader("io.internal.fileformat")
 local namespace = loader("nupp.runtime.standardio")
 local M = {}
@@ -45,9 +45,9 @@ function M.argumentPositionsFollowTheCallForm(): nil
         local colon = failure(method)
         local dot = failure(explicit)
         assert(colon:find(expected(position, name, detail), 1, true), colon)
-        assert(colon:find("iofilecalls.lua:", 1, true), colon)
+        assert(colon:find("iofilecalls.nupp:", 1, true), colon)
         assert(dot:find(expected(position + shift, name, detail), 1, true), dot)
-        assert(dot:find("iofilecalls.lua:", 1, true), dot)
+        assert(dot:find("iofilecalls.nupp:", 1, true), dot)
     end
     assert(io.type(handle) == "file")
     assert(handle:close() == true)
@@ -183,7 +183,6 @@ function M.protectedAndTailCallerNamesRemainTruthfulToHostCapability(): nil
     assert(tail:find(expected, 1, true), tail)
 end
 
--- base-passes: moved from `iofileargumenttest.lua`, with this suite's helpers.
 function M.optionErrorsNameTheExactPublicCallerLine(): nil
     local seen: any = {}
     for _, action in ipairs(

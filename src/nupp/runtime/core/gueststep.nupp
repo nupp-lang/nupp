@@ -1,5 +1,3 @@
-module nupp.runtime.core.gueststep
-
 --[[
 The bytecode step function the interpreter's handlers are derived from
 (specs/done/compiler/partial-evaluation-compiler.md, "Design"). `step` is a
@@ -798,6 +796,14 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             then
                 ops.fail(ctx, frame, pc, ops.INVALID)
                 return native.fail()
+            end
+            if captures == 0 then
+                slots.writeValue(frame, regs, dst, guestscope.capturelessClosure(ctx, target))
+                -- Admission keeps an instruction that falls through off its
+                -- function's last (chunkadmission): the next one is there.
+                local after = native.address(pc) + ops.INSTRUCTION_BYTES
+
+                return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
             end
             -- Slot 0 holds the target as an integer immediate; captures follow.
             local header = guestscope.allocate(ctx, heap.KIND_CLOSURE, native.word(captures) + 1ULL)

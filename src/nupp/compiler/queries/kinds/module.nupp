@@ -3,7 +3,6 @@ A module's interface hash. It reads the module's `source` and `checkcache` and
 the `module` of each dependency this run also asks for, so an equal interface
 stops invalidation there. The engine's context is a `States`.
 ]]
-module nupp.compiler.queries.kinds.module
 
 const engine = require("nupp.compiler.queries.engine")
 const numbers = require("nupp.compiler.queries.kindnumbers")

@@ -1,5 +1,3 @@
-module nupp.core.catalogpesyntaxchecks
-
 -- A module another module requires and reads as a value
 -- (catalog-pe-syntax).
 

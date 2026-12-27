@@ -28,7 +28,8 @@ the corresponding C++ names are probed beside each C compiler.
 (zlib, OpenSSL, libcurl, libuv, ISA-L, cmark-gfm, libyaml, SQLite) from their
 archives. On macOS, Xcode's command line tools provide everything but CMake.
 
-**Linux** needs `pkg-config` and the ICU development package.
+**Linux** needs a C++ compiler for the pinned ICU, and ICU 74's runtime library
+(`libicu74`), which the pinned seed was linked with.
 
 **Windows x64** needs the x64 Visual Studio developer environment, Clang,
 NASM, and native Perl with `Locale::Maketext::Simple`. **Windows ARM64** uses
@@ -154,7 +155,7 @@ say what a set of suites is for, and are what the workflows ask for:
 ./bin/nupp test --list-suites          # what a selection would run, running none
 ```
 
-`tests/groups.lua` defines the groups. A group member that names no suite is an
+`tests/groups.nupp` defines the groups. A group member that names no suite is an
 error rather than an empty run. It also lists the suites and cases that run on
 a particular runtime, with a reason for each. The test runner reports cases
 it could not execute on the current runtime.

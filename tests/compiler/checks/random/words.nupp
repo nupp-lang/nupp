@@ -7,7 +7,6 @@ above the largest int64 never comes from the unsigned arithmetic the check
 tests. `tests/compiler/checks/randomprogramstest.nupp` holds each operation to
 integer fixtures.
 ]]
-module tests.compiler.checks.random.words
 
 export type Word = {integer}
 

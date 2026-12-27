@@ -1,5 +1,4 @@
 @!internal
-module nupp.util.internal.encoding
 
 export function hexencode(bytes: string): string
     local parts: {string} = {}

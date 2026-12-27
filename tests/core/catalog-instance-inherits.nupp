@@ -1,5 +1,3 @@
-module nupp.core.cataloginstanceinherits
-
 -- A Nupp module that catalog-instance-defaults starts as instances: its
 -- record takes a default method from an interface in another module, read
 -- at run time from what the instance's require answers for that module.

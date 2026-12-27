@@ -2,7 +2,6 @@
 -- incr-syntax): the accessors generated from the production files read back every
 -- named child the record tree holds, a subtree is the contiguous range that ends
 -- at its node, and an accessor refuses a node of another kind.
-module nupp.compiler.syntax.syntaxtreetest
 
 local test = require("assert")
 local fs = require("nupp.compiler.fs")
@@ -22,7 +21,6 @@ local syntaxfields = require("nupp.compiler.syntax.syntaxfields")
 -- back at least once.
 local FIXTURE = [==[
 @!nofmt
-module fixture.everything
 
 local function f<T: integer = 1>(@borrow x: T, ...): (y: integer) borrows x
     return x

@@ -8,7 +8,6 @@ what has already happened to it, not what type an expression has.
 
 See `docs/learn/runtime/ownership/borrowing.md`.
 ]]
-module nupp.compiler.check.ownership
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
@@ -649,7 +648,7 @@ export function install(c: state.Checker): Ops
                         and cleanupFunc.retPack.tail == nil
                         and cleanupEntry
                         and cleanupEntry.definition
-                        and cleanupEntry.definition.cdef
+                        and cleanupEntry.definition.foreign
                     if cleanup.kind == "function" and c.nosuspend and c.nosuspend.cleanup then
                         local localDefinition = cleanupEntry
                             and cleanupEntry.definition

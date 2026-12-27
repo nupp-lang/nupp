@@ -3,7 +3,6 @@ Typed functions for the tier 2 check (`tiers.nupp`) that hold the scalar opcodes
 no conformance program reaches, at the values their kinds treat apart: a
 comparison's NaN and both zeros, and the ends of an integer's range.
 ]]
-module tests.compiler.checks.tiercodes
 
 const NAN = 0x7ff8000000000000
 const INFINITY = 0x7ff0000000000000

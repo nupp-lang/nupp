@@ -1,5 +1,5 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 -- S1: `@nosuspend` regions.
 --
@@ -7,11 +7,11 @@ local testAssert = require("assert")
 -- a call that may suspend is refused, one that provably cannot is silent, and the
 -- program is the same either way because the region has no run-time component.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 -- One environment for the whole suite.
 --

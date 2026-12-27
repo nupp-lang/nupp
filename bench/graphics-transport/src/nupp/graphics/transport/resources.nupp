@@ -1,5 +1,4 @@
 @!internal
-module nupp.graphics.transport.resources
 
 local memory = require("nupp.runtime.provider.wgpumemory")
 local wgpu = require("nupp.runtime.provider.wgpu")

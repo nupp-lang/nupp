@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.writer
-
 -- One C function as it is written: its lines, the indentation they are at,
 -- the names its locals and temporaries take, and the blocks and loops it is
 -- inside. Statements append lines; an expression that needs statements of

@@ -1,7 +1,6 @@
 -- The compiler's query kinds: the generated numbers and dispatch are what the
 -- kind files and kinds.list give, every kind has its parts, and the generator
 -- refuses one that does not (nupp.build.declarations.queries).
-module nupp.compiler.queries.querykindstest
 
 const queries = require("nupp.build.declarations.queries")
 const dispatch = require("nupp.compiler.queries.dispatch")

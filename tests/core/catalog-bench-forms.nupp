@@ -1,5 +1,3 @@
-module nupp.core.catalogbenchforms
-
 -- Forms the bench harness's entry needed of the core: comptime helpers the
 -- program never sees, pcall of a function leaving optional parameters off,
 -- a field read through a borrowed type parameter, a record declared into a

@@ -4,7 +4,6 @@ local cleanup = require("nupp.compiler.vm.functioncleanup")
 local M = {}
 local TARGET = "aarch64-apple-darwin"
 local SOURCE = [[
-module model
 export struct Word
     value: uint64
 end
@@ -45,7 +44,7 @@ local function fixture(action)
         local s = unit.session(dir, {{path = path, moduleName = "model"}}, TARGET, {"src"})
         action(s, s.module("model").functions)
     end)
-    require("helpers.scratchdir").remove(dir)
+    require("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

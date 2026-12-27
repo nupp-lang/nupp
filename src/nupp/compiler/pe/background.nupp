@@ -13,7 +13,6 @@ state shares nothing with the task that asked, can run it:
 
 Nothing here publishes the code or enters it: the task that asked does.
 ]]
-module nupp.compiler.pe.background
 
 local graphstage = require("nupp.compiler.pe.graphstage")
 

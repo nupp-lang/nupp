@@ -2,7 +2,6 @@
 The backends this build includes. Code that generates machine code finds a
 processor's record here.
 ]]
-module nupp.compiler.backend.list
 
 const {type Backend} = require("nupp.compiler.backend.backend")
 const arm64 = require("nupp.compiler.backend.arm64.backend")

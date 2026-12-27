@@ -1,5 +1,3 @@
-module nupp.core.catalogstringgmatchvalues
-
 local library: any = string
 local make = library.gmatch
 local direct = string.gmatch

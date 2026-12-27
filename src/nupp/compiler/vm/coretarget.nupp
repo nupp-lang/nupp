@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coretarget
-
 local metatable = require("nupp.internal.metatable")
 
 -- A snapshot keeps the inputs to lowering and keys together. It is plain

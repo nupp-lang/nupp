@@ -12,7 +12,6 @@ same-named siblings. What it prepares is the changed chunks with their
 manifests, which the host installs and routes the running functions to, so
 every closure, method and direct call takes the new body on its next call.
 ]]
-module nupp.tools.hotsession
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local incremental = require("nupp.compiler.project.incremental")
@@ -557,7 +556,7 @@ local function dependencyChangeMessage(change, consumer, consumerPath)
     return subject .. " changed (" .. required .. ")"
 end
 
---- A module on the module-wide C fallback (raw `ffi.cdef` text the checker could
+--- A module on the module-wide C fallback (raw `ffi.declare` text the checker could
 --- not key) declares into the process's one C registry. An edit that changes
 --- such a declaration is refused there as a conflict with the running one before
 --- any fingerprint can compare them, so that refusal is the C declarations

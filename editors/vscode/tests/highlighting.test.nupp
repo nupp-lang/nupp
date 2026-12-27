@@ -6,7 +6,6 @@
 @!nofmt
 --  ^^^^^ entity.name.tag.nupp
 
-module nupp.io
 -- <- keyword.control.nupp
 --     ^^^^^^^ entity.name.namespace.nupp
 
@@ -245,11 +244,6 @@ cdef function allocate(size: uint64): voidptr
 --   ^^^^^^^^ storage.type.function.nupp
 --            ^^^^^^^^ entity.name.function.nupp
 --                                    ^^^^^^^ support.type.builtin.nupp
-
-local cdef = 5
---    ^^^^ source.nupp - storage.modifier.cdef.nupp
-local own = cdef
---    ^^^ source.nupp - storage.modifier.cdef.nupp
 
 local function closeResource(takes value: owned<voidptr>)
 --                           ^^^^^ storage.modifier.ownership.nupp

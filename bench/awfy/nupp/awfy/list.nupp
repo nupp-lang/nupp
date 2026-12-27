@@ -2,7 +2,6 @@
 Takeuchi's function over linked lists. Ported from Are We Fast Yet's List
 (MIT, see bench/awfy/notices/).
 ]]
-module awfy.list
 
 local benchmark = require("awfy.benchmark")
 

@@ -1,5 +1,3 @@
-module nupp.core.catalognumberspower
-
 -- a ^ b is always a float, by C's pow; math's exp, log (with a base),
 -- trigonometry and fmod come from C too, and fmod of integers is the
 -- remainder of truncated division.

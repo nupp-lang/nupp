@@ -1,5 +1,3 @@
-module nupp.compiler.types.clayout
-
 local T = require("nupp.compiler.types")
 
 export function expanded(t: T.Type?): string?

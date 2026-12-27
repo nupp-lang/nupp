@@ -30,7 +30,6 @@ Interned IDs and revisions are this engine's alone and never leave it. What
 and sorted, so the bytes do not depend on the order requests arrived in, or
 on how they were shared out among workers.
 ]]
-module nupp.compiler.queries.engine
 
 -- Entry states.
 const EMPTY = 0

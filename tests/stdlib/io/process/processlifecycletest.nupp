@@ -179,7 +179,7 @@ function M.aChildThatCannotStartIsAnAnswerNotARaise(): nil
         return nil, nil, nil, nil, 0, "no such program"
     end
 
-    local instance = loader("helpers.providerstate").load("process", backend)
+    local instance = loader("tests.helpers.providerstate").load("process", backend)
     local ok, child, reason = pcall(instance.spawn, {"missing"})
     assert(ok, "spawn did not raise: " .. tostring(child))
     testAssert.eq(child, nil, "there is no child")

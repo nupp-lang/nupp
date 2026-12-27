@@ -1,5 +1,3 @@
-module cameralibrary
-
 const {type Camera} = require("camera")
 const geometry = require("math.geometry")
 

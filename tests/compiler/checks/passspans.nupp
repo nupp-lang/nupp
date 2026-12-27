@@ -8,7 +8,6 @@ with a bounds check or without one, and with the faults that make its check
 needed. A bad index ends the function with an answer that names the turn it was
 met on, where the compiler's own graphs panic.
 ]]
-module tests.compiler.checks.passspans
 
 local loader: any = require
 local flat: any = loader("nupp.compiler.vm.graphflat")
@@ -42,6 +41,9 @@ export type Shape = {
 
     --- The count the loop first gives the span.
     count: integer?,
+
+    --- Whether the total is of the elements alone, which a vector can make.
+    sum: boolean?,
 
     --- The bytes of an element, whether the access reads another span than the
     --- counted one, and whether it is ahead of the compare.
@@ -147,7 +149,7 @@ export function loop(shape: Shape): any
         access,
         "IAdd",
         "int64",
-        emit(g, access, "NativeIMul", "int64", total, constant(g, access, 3)),
+        shape.sum and total or emit(g, access, "NativeIMul", "int64", total, constant(g, access, 3)),
         element
     )
     jump(g, access, header, {add(g, access, counter, shape.step or 1), count, total})

@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsmany
-
 -- The call path's fast paths. One function makes forty calls, so the
 -- callsite search finds the first, the last and every one between, through
 -- a function value; the same function runs in a coroutine whose step yields

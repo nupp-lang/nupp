@@ -1,5 +1,4 @@
 @!internal
-module math.geometry.internal.matrix32
 
 const vectors = require("math.geometry.internal.vector32")
 

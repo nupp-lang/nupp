@@ -24,7 +24,6 @@ executable's symbol table, and its context by the layout the entry point lays
 its scratch out in (native/corec/entry.c). `NUPP_CORE_JIT=1` has to be set, or
 the bridge maps no code.
 ]]
-module tests.compiler.checks.tierlive
 
 local loader: any = require
 local arm: any = loader("nupp.compiler.backend.arm64.encode")

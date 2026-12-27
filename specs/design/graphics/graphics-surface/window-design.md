@@ -96,8 +96,6 @@ behavior.
 ### Opening
 
 ```nupp
-module io.window
-
 --- How a window is opened.
 export type OpenOptions = {
     --- The title the platform shows. Ignored where there is no title bar,
@@ -539,8 +537,6 @@ public signature. Designing for one leaves them where they belong.
 ### The provider contract
 
 ```nupp
-module io.window.internal.contracts
-
 --- The provider's writable view of a window. The public `io.window.Window` is
 --- the readonly interface over this; the driver updates these fields between
 --- frames and never during one.

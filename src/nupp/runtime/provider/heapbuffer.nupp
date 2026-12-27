@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.heapbuffer
 
 local calls = require("nupp.runtime.buffercalls")
 local portable = require("nupp.io.internal.portablebuffer")

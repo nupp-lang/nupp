@@ -1,5 +1,3 @@
-module nupp.core.bindslibrary
-
 -- A program whose one foreign function is a pinned library's.
 cdef function crc32(seed: uint64, bytes: string, count: uint32): uint64 from"nuppzlib"
 

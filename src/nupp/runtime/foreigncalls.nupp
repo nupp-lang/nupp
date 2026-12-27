@@ -1,8 +1,7 @@
 @!internal
-module nupp.runtime.foreigncalls
 
 local record ForeignCalls
     invoke: function(descriptor: string, arguments: any): any
 end
 
-export = ForeignCalls
+return ForeignCalls

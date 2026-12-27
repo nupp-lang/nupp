@@ -9,11 +9,10 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 
 local ALPHA = [[
-module pieces.alpha
 export function double(value: integer): integer return value * 2 end
 export function triple(value: integer): integer return value * 3 end
 export record Counter
@@ -29,7 +28,6 @@ end
 ]]
 
 local BETA = [[
-module pieces.beta
 local alpha = require("pieces.alpha")
 
 local function adder(n: integer): function(integer): integer
@@ -43,7 +41,6 @@ end
 ]]
 
 local MAIN = [[
-module pieces.main
 local alpha = require("pieces.alpha")
 local beta = require("pieces.beta")
 local function apply(f: function(integer): integer, value: integer): integer
@@ -113,8 +110,6 @@ function M.reusesOnlyTheDeadRecordAfterReadingItsFields()
         {
             name = moduleName,
             text = [[
-module pieces.recordreuse
-
 export function swapped(value: integer): integer
     local record Pair
         x: integer
@@ -491,7 +486,7 @@ function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
     local changed = sources(ALPHA:gsub("value %* 2", "value * 5"))
     local reused = build("/third", changed)
     assert(reused > 0 and reused < count, "the edited producer is rebuilt and unchanged pieces are reused")
-    table.insert(changed, 1, {name = "pieces.other", text = "module pieces.other\nexport const n = 7"})
+    table.insert(changed, 1, {name = "pieces.other", text = "export const n = 7"})
     assert(build("/fourth", changed) > 0, "relocating pieces into a different program lost all reuse")
 end
 
@@ -504,8 +499,8 @@ function M.projectPiecesTrackFactsReplacedAtTheSamePath()
     local target = require("nupp.compiler.vm.coretarget")
     local codec = require("nupp.compiler.project.nativeplaincodec")
     local fs = require("nupp.compiler.fs")
-    local withVariables = require("helpers.variables").with
-    local root = require("helpers.paths").root
+    local withVariables = require("tests.helpers.variables").with
+    local root = require("tests.helpers.paths").root
     local home = os.tmpname()
     os.remove(home)
     local file = home .. "/catalog-facts"
@@ -580,7 +575,6 @@ function M.importedConstructorAcceptsAnAliasAndAnOmittedArgument()
     local alpha = ALPHA:gsub("constructor%(self, value: integer%)", "constructor(self, value: integer?)")
         :gsub("self.value = value", "self.value = value or 2")
     local main = [[
-module pieces.main
 local {Counter} = require("pieces.alpha")
 local counter = Counter()
 export const result = counter.value
@@ -594,7 +588,6 @@ end
 
 function M.describingCheckedSyntaxAgainKeepsForwardLocals()
     local source = [[
-module pieces.main
 local walk: function(integer): integer
 function walk(value: integer): integer
     if value > 0 then return walk(value - 1) end
@@ -681,7 +674,7 @@ function M.unchangedPiecesRelinkAfterAnEarlyModuleGainsAFunction()
     local before = pieces()
     local edited = ALPHA:gsub(
         "^module pieces.alpha\n",
-        "module pieces.alpha\nexport function zero(): integer return 0 end\n"
+        "export function zero(): integer return 0 end\n"
     )
     local after = pieces(edited)
     -- The new function precedes every function of the later modules, so each
@@ -699,7 +692,7 @@ function M.aotProfilesFindTheSameDefinitionAfterOwnerNumbersMove()
     local before = corelink.link(pieces(), "pieces.main", nil, true)
     local edited = ALPHA:gsub(
         "^module pieces.alpha\n",
-        "module pieces.alpha\nexport function zero(): integer return 0 end\n"
+        "export function zero(): integer return 0 end\n"
     )
     local after = corelink.link(pieces(edited), "pieces.main", nil, true)
     local first, absent = guestaot.resolveProfile(names, corelink.profileOwners(before))
@@ -814,7 +807,6 @@ end
 -- `total`, which only calls within the module can take in their own storage, and
 -- `scaled` cleans an owned value up by a typed call.
 local TYPED_ALPHA = [[
-module pieces.alpha
 export record Counter
     value: integer
 end
@@ -851,7 +843,6 @@ end
 ]]
 
 local TYPED_BETA = [[
-module pieces.beta
 local alpha = require("pieces.alpha")
 export function through(n: integer): integer
     local counter = alpha.Counter(value = n)
@@ -864,7 +855,6 @@ end
 ]]
 
 local TYPED_MAIN = [[
-module pieces.main
 local beta = require("pieces.beta")
 export const result = beta.through(3) + beta.made(4)
 ]]
@@ -1008,7 +998,7 @@ function M.keptPiecesLinkAsTheyWereBuilt()
     same(corelink.link(before, "pieces.main"), whole())
     local edited = ALPHA:gsub(
         "^module pieces.alpha\n",
-        "module pieces.alpha\nexport function zero(): integer return 0 end\n"
+        "export function zero(): integer return 0 end\n"
     )
     local after = pieces(edited)
     same(corelink.link(copyPieces(before, after[1]), "pieces.main"), whole(edited))
@@ -1110,13 +1100,12 @@ function M.stubbedComputedImportsKeepTheEntrysRegistry()
         {
             name = provider,
             text = [[
-module pieces.loader
 export function load(name: string): any
     return require(name)
 end
 ]]
         },
-        {name = entry, text = "module pieces.main\nexport const result = 42\n"},
+        {name = entry, text = "export const result = 42\n"},
     })
     local profile = route.profile()
     local built = corepiece.compile(full)
@@ -1180,7 +1169,6 @@ function M.retainedConsumerKeepsItsReflectionRequest()
     sourcesWithWitness[
         3
     ].text = [[
-module pieces.main
 local alpha = require("pieces.alpha")
 local function witness(subject: Type<alpha.Counter>): integer
     return 1
@@ -1237,7 +1225,7 @@ function M.manualCatalogsDoNotRecordUnverifiableProjects()
     end
     local okay, problem = pcall(function()
         for _, inputs in ipairs({
-            {{name = "pieces.main", text = "module pieces.main\nexport const result = 42\n"}},
+            {{name = "pieces.main", text = "export const result = 42\n"}},
             sources()
         }) do
             local catalog = checkedProgram(inputs)
@@ -1457,11 +1445,11 @@ function M.aModuleReachedThroughALinkedRootIsCarriedOnce()
     local fs = require("nupp.compiler.fs")
     local files = require("io.internal.files")
     local guestbuild = require("nupp.core.guestbuild")
-    local scratch = require("helpers.scratchdir")
+    local scratch = require("tests.helpers.scratchdir")
     local dir = scratch.make()
     local okay, problem = pcall(function()
         assert(fs.mkdir(dir .. "/real/src/lib"))
-        assert(fs.writeFile(dir .. "/real/src/lib/shared.nupp", "module lib.shared\n"))
+        assert(fs.writeFile(dir .. "/real/src/lib/shared.nupp", ""))
         assert(files.symlink(dir .. "/real", dir .. "/linked"))
         local root = dir .. "/linked"
         local real = fs.canonical(dir .. "/real")

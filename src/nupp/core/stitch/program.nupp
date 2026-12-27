@@ -10,7 +10,6 @@ runs finalizers. A typed call also leaves: the runtime makes it
 (nupp.runtime.core.stitching), since that is where the function it calls is
 stitched.
 ]]
-module nupp.core.stitch.program
 
 const opcodes = require("nupp.core.bytecode.opcodes")
 const variants = require("nupp.core.stencils.variants")
@@ -133,7 +132,11 @@ local function comparison(
     while index > 1 and not joins[index] do
         index -= 1
         local before = instructions[index]
-        if before.opcode == variants.LEAVE or before.opcode.flow ~= "next" then
+        -- A call's results land in slots its operands do not name.
+        if before.opcode == variants.LEAVE
+            or before.opcode.flow ~= "next"
+            or before.opcode.role:find("^call") ~= nil
+        then
             return nil
         end
         for _, given in ipairs(before.opcode.fields) do

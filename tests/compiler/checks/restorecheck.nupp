@@ -46,7 +46,8 @@ local function answers(result: any, path: string): {[string]: string}
             each.help,
             each.notes,
             each.related,
-            each.lint
+            each.lint,
+            each.fixes
         })
     end
     for member, entry in pairs(result.exports and result.exports.callGuarantees or {}) do

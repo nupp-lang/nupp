@@ -7,7 +7,6 @@ of one of these names to its file, and the declaration fingerprint stamps
 stored checks with the content of every file a check can read. Kept here, the
 two cannot drift: a module added to the map is resolved and stamped at once.
 ]]
-module nupp.compiler.project.carried
 
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 
@@ -320,7 +319,9 @@ export const implementations: {
     ["nupp.runtime.provider.coreworkers"] = "/nupp/runtime/provider/coreworkers.nupp",
     ["nupp.runtime.provider.coreworkersnative"] = "/nupp/runtime/provider/coreworkersnative.nupp",
     ["nupp.runtime.scheduler"] = "/nupp/runtime/scheduler.nupp",
+    ["nupp.runtime.taskfailures"] = "/nupp/runtime/taskfailures.nupp",
     ["nupp.runtime.taskownership"] = "/nupp/runtime/taskownership.nupp",
+    ["nupp.runtime.taskqueue"] = "/nupp/runtime/taskqueue.nupp",
     ["nupp.suspension.internal.coroutines"] = "/nupp/suspension/internal/coroutines.nupp",
     ["nupp.suspension.internal.provider"] = "/nupp/suspension/internal/provider.nupp",
     ["nupp.workers.native"] = "/nupp/workers/native.nupp",
@@ -354,6 +355,12 @@ export const implementations: {
     ["nupp.runtime.hashset"] = "/nupp/runtime/hashset.nupp",
     ["nupp.runtime.setoperations"] = "/nupp/runtime/setoperations.nupp",
     ["nupp.runtime.restorepolicies"] = "/nupp/runtime/restorepolicies.nupp",
+    ["nupp.runtime.operations"] = "/nupp/runtime/operations.nupp",
+    ["nupp.runtime.hostfacts"] = "/nupp/runtime/hostfacts.nupp",
+    ["nupp.core.bytecode.varint"] = "/nupp/core/bytecode/varint.nupp",
+    ["nupp.runtime.basedsave"] = "/nupp/runtime/basedsave.nupp",
+    ["nupp.runtime.compactsave"] = "/nupp/runtime/compactsave.nupp",
+    ["nupp.runtime.savesizes"] = "/nupp/runtime/savesizes.nupp",
     ["nupp.runtime.setoperators"] = "/nupp/runtime/setoperators.nupp",
     ["nupp.runtime.protocol"] = "/nupp/runtime/protocol.nupp",
     ["nupp.protocol"] = "/nupp/protocol.nupp",

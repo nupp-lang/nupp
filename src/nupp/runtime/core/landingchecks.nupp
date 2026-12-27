@@ -1,5 +1,3 @@
-module nupp.runtime.core.landingchecks
-
 -- Where code of a function that owns affine values checks whether an error landed:
 -- the LibCall LANDED after each operation or call that can fail, with only copies
 -- between them. An error resumes the function after the instruction that failed

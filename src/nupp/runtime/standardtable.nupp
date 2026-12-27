@@ -25,9 +25,9 @@ record pools remain available on every backend.
 ]]
 
 --- @namespace table
-module nupp.runtime.standardtable
 
 local pool = require("nupp.util.internal.pool")
+
 local arrays = require("nupp.array")
 
 --- Mutable typed elements in packed or columnar storage.

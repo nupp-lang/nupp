@@ -6,7 +6,6 @@ that file reaches, and writes the ones that changed. What was found of a module'
 functions is larger than the rest of its record and is wanted only when the module is
 checked again, so each module's is a file of its own.
 ]]
-module nupp.tools.build.checkstate
 
 const cache = require("nupp.tools.build.cache")
 const fs = require("nupp.compiler.fs")

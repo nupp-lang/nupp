@@ -7,7 +7,7 @@ local interfacehash: any = loader("nupp.compiler.project.interfacehash")
 local reflection: any = loader("nupp.compiler.reflection")
 local stable: any = loader("nupp.compiler.stable")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local PROJECT_PATHS = {"/project/producer.nupp", "/project/consumer.nupp", "/project/sample.nupp"}
 
 local function semantic(name: any, exported: any): any
@@ -581,7 +581,7 @@ function M.referencesAnotherFilesIndexedDeclarationByKey(): nil
     local parser = loader("nupp.compiler.syntax.parser")
     local header = loader("nupp.compiler.project.header")
     local env = loader("nupp.compiler.project.env")
-    local parsed = parser.parse("module producer\nexport record Shared end\n", producerPath)
+    local parsed = parser.parse("export record Shared end\n", producerPath)
     local index = env.buildProjectIndex({header.of(producerPath, "producer", parsed)}, receivedNominals)
     testAssert.eq(index.byPath[producerPath][1].type, received, "index uses the imported declaration")
     local reexported = assert(encode({consumer = semantic("consumer", received)}))
@@ -974,13 +974,12 @@ end
 
 function M.checkedConstDefaultsSurviveInterfaceTransport(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local envMod = loader("nupp.compiler.project.env")
     local env = envMod.new(HERE .. "/..", {cache = false})
     local path = "/project/producer.nupp"
     local parsed = parser.parse(
         [[
-module producer
 export type Label<T, const Layout: string = "pa\x63ked"> = Layout
 export type Count<T, const N: integer = -3> = N
 export type Flag<T, const Enabled: boolean = false> = Enabled
@@ -1027,7 +1026,7 @@ end
 
 function M.inferredRetentionSurvivesWorkerInterfacesAndImportCalls(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local escape = loader("nupp.compiler.escapeeffects")
     local protocol = loader("nupp.tools.build.parallelcheckprotocol")
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..", {cache = false, memoryOnly = true})
@@ -1047,7 +1046,6 @@ function M.inferredRetentionSurvivesWorkerInterfacesAndImportCalls(): nil
     local producer = checked(
         "producer",
         [[
-module producer
 local type Cell = {n: integer}
 local stored: Cell = {n = 7}
 export const identity = |value: Cell| -> value
@@ -1079,7 +1077,6 @@ end
     worker.openDocument(
         consumerPath,
         [[
-module retentionconsumer
 local producer = require("producer")
 local type Cell = {n: integer}
 export function relay(value: Cell): (Cell, Cell)
@@ -1103,10 +1100,10 @@ end
 
 function M.refusesUnsupportedWrittenDefaults(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..", {cache = false})
     local path = "/project/producer.nupp"
-    local parsed = parser.parse("module producer\nexport type Pair<T, U = T> = U", path)
+    local parsed = parser.parse("export type Pair<T, U = T> = U", path)
     testAssert.eq(#parsed.errors, 0, "producer syntax")
     local diagnostics, moduleType, exports = check.check(parsed, path, env, {moduleName = "producer"})
     testAssert.eq(#diagnostics, 0, "producer diagnostics")
@@ -1117,7 +1114,7 @@ end
 
 function M.keepsTransportStateOutOfThePublicDescriptor(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local envMod = loader("nupp.compiler.project.env")
     local env = envMod.new(HERE .. "/..")
 
@@ -1159,8 +1156,8 @@ end
 
 function M.fragmentRuntimeIdentitiesBelongToTheCheckedModule(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
-    local program = loader("program")
+    local check = loader("tests.helpers.fragment")
+    local program = loader("tests.program")
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
     local source = [[
 local struct Value
