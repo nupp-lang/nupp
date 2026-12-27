@@ -78,6 +78,15 @@ same name and with the same imports, before it calls `run`:
 cannot run the unit: this program has not compiled its source
 ```
 
+A module the program loads with `require` runs once, so it has one state. If a
+coroutine was saved while such a module was still loading, the save can be restored
+only while the module isn't loaded. Going back to that save after the module has
+finished loading fails:
+
+```text
+snapshot: module 'NAME' is already loaded
+```
+
 A function or a paused coroutine can be restored only in the process that saved it. A
 save identifies code by everything the program compiled since it started, so another
 process refuses it with `snapshot: function/compiler digest changed`.

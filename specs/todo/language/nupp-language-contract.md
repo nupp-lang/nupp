@@ -179,6 +179,10 @@ process that saved it: the save identifies code by everything the program has
 compiled since it started, in order. Restoring one elsewhere would put
 executable code in the save, which is a decision for the snapshot format.
 
+A coroutine saved in the first run of a module that `require` loads is restored only
+while that module isn't loaded: the module has one state, and the restored run would
+give it a second. A unit's instance is restored beside the one it was saved from.
+
 A unit is the compiled, checked result: a reusable entry with a result
 contract and declared imports. Source text remains a chunk. On success,
 `unit.diagnostics` holds warnings and notes. On failure, the typed
