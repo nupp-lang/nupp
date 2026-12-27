@@ -68,8 +68,9 @@ const BUFFER_LEAD: uint64 = 6ULL
 -- The answer's key that says the walk writes objects like this one itself from now on.
 const ANSWER_SETTLED: uint64 = 7ULL
 
-local function recorderOf(ctx: voidptr): voidptr
-    return native.pointer(scope.snapshotScratch(ctx) + native.word(native.fieldOffset<scratch.Scratch>("recorder")))
+-- An address, since a function that may raise can't answer a pointer.
+local function recorderOf(ctx: voidptr): uint64
+    return scope.snapshotScratch(ctx) + native.word(native.fieldOffset<scratch.Scratch>("recorder"))
 end
 
 local function field(e: voidptr, at: int64): voidptr
@@ -201,7 +202,7 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     if not cards.on(h) then
         error("snapshot: stores mark nothing until marking is on")
     end
-    local e = recorderOf(ctx)
+    local e = native.pointer(recorderOf(ctx))
     encode.configure(ctx, e, config)
     native.store64(e, native.fieldOffset<scratch.Encoder>("recording"), 1ULL)
     native.store64(e, native.fieldOffset<scratch.Encoder>("heap"), @unsafe native.address(h as voidptr))
@@ -243,9 +244,9 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     return native.chooseWord(full, values.TRUE, values.FALSE)
 end
 
-local function active(ctx: voidptr): voidptr
+local function active(ctx: voidptr): uint64
     local e = recorderOf(ctx)
-    if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL then
+    if native.load64(native.pointer(e), native.fieldOffset<scratch.Encoder>("active")) == 0ULL then
         error("snapshot: no recording is running")
     end
 
@@ -425,9 +426,9 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uin
     if op == RECORD then
         return begin(ctx, a, b)
     elseif op == END then
-        return encode.rest(ctx, recorderOf(ctx))
+        return encode.rest(ctx, native.pointer(recorderOf(ctx)))
     end
-    local e = active(ctx)
+    local e = native.pointer(active(ctx))
     if op == WALK then
         return resume(ctx, e, a)
     elseif op == RECORDED then
