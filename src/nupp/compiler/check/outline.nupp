@@ -57,18 +57,38 @@ export type Unit = {
     --- next two are.
     viewed: {[string]: boolean},
 
-    --- The other units it can reach, by name.
+    --- The other units it can reach, by name, and the members.
     reaches: {string},
+    members: {string},
 
     --- What its check depends on, or nil when it cannot be told apart from the
     --- rest of the file.
     digest: string?
 }
 
+--- A function written outside the block of its type, whose signature is all written.
+--- It is always walked, since its type's declaration is, and those who reach it depend
+--- on its signature and on what is found of its body.
+export type Member = {
+    --- What it is called, as a unit is.
+    name: string,
+
+    --- Where the statement starts and stops, as byte offsets, and all of it.
+    from: integer,
+    to: integer,
+    text: string,
+
+    --- The declaration, and the function's body node.
+    decl: any,
+    body: any
+}
+
 --- A file's functions, by body node and in source order.
 export type Outline = {
     units: {Unit},
     byBody: {[any]: Unit},
+    members: {Member},
+    memberByBody: {[any]: Member},
 
     --- What works each unit out that `settle` has not been asked about.
     pending: {[Unit]: function(): nil}
@@ -90,7 +110,8 @@ end
 local type Item = {
     index: integer,
 
-    -- What a reader depends on: the signature of a unit, any other's whole text.
+    -- What a reader depends on: the signature of a unit or a member, any other's whole
+    -- text.
     shown: string,
     text: string,
 
@@ -109,6 +130,7 @@ local type Item = {
     modules: {string},
     ambient: boolean,
     unit: Unit?,
+    member: Member?,
 
     -- Whether it names the module's table other than by member.
     whole: boolean
@@ -152,7 +174,7 @@ end
 
 -- Whether every type a caller could need is written.
 local function written(body: any): boolean
-    if not body or not body.returnPack or not body.body or body.kind == "shortfn" then
+    if not body or not body.body or body.kind == "shortfn" then
         return false
     end
     for _, parameter in ipairs(body.params or {}) do
@@ -219,7 +241,7 @@ export function of(
     seen: function(module: string, names: {[string]: boolean}): string?,
     checked: function(module: string): boolean
 ): Outline
-    local outline: Outline = {units = {}, byBody = {}, pending = {}}
+    local outline: Outline = {units = {}, byBody = {}, members = {}, memberByBody = {}, pending = {}}
     local source: string? = result.source
     local block = result.root.blocks and result.root.blocks[1]
     if source == nil or block == nil or #result.root.blocks ~= 1 then
@@ -239,7 +261,7 @@ export function of(
     for index, stat in ipairs(stats) do
         local first, last = cst.firstToken(stat), cst.lastToken(stat)
         if first == nil or last == nil then
-            return {units = {}, byBody = {}, pending = {}}
+            return {units = {}, byBody = {}, members = {}, memberByBody = {}, pending = {}}
         end
         local to = last.offset + #last.text
         local decl = declarationOf(stat)
@@ -256,17 +278,31 @@ export function of(
             modules = {},
             ambient = false,
             unit = nil,
+            member = nil,
             whole = false,
         }
         local body = (kind == "localFuncStmt" or kind == "funcStmt") and decl.body or nil
-        local opens = body and body.body and cst.firstToken(body.body) or nil
+        local isUnit = body ~= nil
+            and not decl.comptimeTok
+            and not decl.comptimeFunction
+            and body.returnPack
+            and written(body)
+        -- What a pragma makes of a method, another type may take from it. A constructor
+        -- answers the value it makes, whether or not that is written.
+        local isMember = OUTSIDE_MEMBER[kind]
+            and decl.qualifiers
+            and decl == stat
+            and not decl.comptimeTok
+            and not decl.comptimeFunction
+            and written(decl.body)
+            and (kind == "constructorDecl" or decl.body.returnPack)
+        local opens = (isUnit or isMember) and cst.firstToken(decl.body.body) or nil
         local bodyFrom: integer = opens and opens.offset or to
-        local isUnit = body ~= nil and not decl.comptimeTok and not decl.comptimeFunction and written(body)
         while at <= #tokens and tokens[at].offset < to do
             local token = tokens[at]
             if token.offset >= from then
                 spell(item.spelled, token)
-                if isUnit and token.offset < bodyFrom then
+                if (isUnit or isMember) and token.offset < bodyFrom then
                     spell(item.shownNames, token)
                 end
                 local after = tokens[at + 1]
@@ -327,6 +363,7 @@ export function of(
                         spelled = item.spelled,
                         viewed = {},
                         reaches = {},
+                        members = {},
                         digest = nil,
                     }
                     item.unit = unit
@@ -341,6 +378,28 @@ export function of(
             end
             if kind == "inlineMethod" then
                 item.declares[decl.name.text] = true
+            end
+            if isMember then
+                local spelledName: {string} = {}
+                for place, name in ipairs(decl.qualifiers) do
+                    spelledName[place] = name.text
+                end
+                spelledName[#spelledName + 1] = kind == "inlineMethod" and decl.name.text or "constructor"
+                local called = table.concat(spelledName, ".")
+                local ordinal = (counts[called] or 0) + 1
+                counts[called] = ordinal
+                local member: Member = {
+                    name = called .. "#" .. ordinal,
+                    from = from,
+                    to = to,
+                    text = item.text,
+                    decl = decl,
+                    body = decl.body,
+                }
+                item.member = member
+                item.shown = documented(text:sub(from, first.offset - 1)) .. text:sub(first.offset, bodyFrom - 1)
+                outline.members[#outline.members + 1] = member
+                outline.memberByBody[decl.body] = member
             end
         elseif kind == "localStmt" then
             if decl.importTok then
@@ -378,7 +437,7 @@ export function of(
         elseif kind ~= "returnStmt" then
             item.ambient = true
         end
-        if not item.unit then
+        if not item.unit and not item.member then
             item.shown, item.shownNames = item.text, item.spelled
         end
         items[#items + 1] = item
@@ -478,6 +537,8 @@ export function of(
                 elseif reached[other.index] then
                     if other.unit then
                         unit.reaches[#unit.reaches + 1] = other.unit.name
+                    elseif other.member then
+                        unit.members[#unit.members + 1] = other.member.name
                     end
                     parts[#parts + 1] = hashed(reached[other.index] as string)
                 end

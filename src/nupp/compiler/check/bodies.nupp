@@ -497,6 +497,19 @@ export function install(c: state.Checker, store: Store): Ops
         return nil
     end
 
+    -- The function written outside its type whose text holds an offset.
+    local function memberAt(offset: integer?): outlineMod.Member?
+        if offset ~= nil then
+            for _, member in ipairs(outlined().members) do
+                if offset >= member.from and offset < member.to then
+                    return member
+                end
+            end
+        end
+
+        return nil
+    end
+
     local function unitOf(node: any): Unit?
         local token = cst.firstToken(node)
 
@@ -548,9 +561,15 @@ export function install(c: state.Checker, store: Store): Ops
                         replaced[#replaced + 1] = entry and entry.definition or name
                     end
                 end
+            elseif info.body and outlined().memberByBody[info.body] then
+                key = "/:" .. (outlined().memberByBody[info.body] as outlineMod.Member).name
             else
                 local inside = unitOf(info.node)
-                local called = (inside and inside.name or "") .. "/" .. (cst.functionName(info.node) or "")
+                local token = inside == nil and cst.firstToken(info.node) or nil
+                local member = memberAt(token and token.offset)
+                local called = (
+                    inside and inside.name or member and "/:" .. member.name or ""
+                ) .. "/" .. (cst.functionName(info.node) or "")
                 local ordinal = (ordinals[called] or 0) + 1
                 ordinals[called] = ordinal
                 key = called .. "#" .. ordinal
@@ -748,6 +767,8 @@ export function install(c: state.Checker, store: Store): Ops
                             local inside, other = reaches[called], byBody[called]
                             if other ~= nil then
                                 calls[#calls + 1] = other.name
+                            elseif outlined().memberByBody[called] then
+                                calls[#calls + 1] = "/:" .. (outlined().memberByBody[called] as outlineMod.Member).name
                             elseif inside == nil then
                                 -- Nothing went on to ask, having found an effect first.
                                 whole = false
@@ -769,13 +790,18 @@ export function install(c: state.Checker, store: Store): Ops
     function ops.settle(functions: {any}): nil
         local rests: {[string]: string} = {}
         local others: {string} = {}
+        local ofMembers: {[string]: boolean} = {}
+        for _, member in ipairs(outlined().members) do
+            ofMembers["/:" .. member.name] = true
+        end
         for _, info in ipairs(functions) do
             local key = infoKeys[info] as string
             local rest = restOf(info)
             rests[key] = rest
             -- A function outside every unit is told to all of them: their digests
-            -- hold its text and not what it calls.
-            if key:sub(1, 1) == "/" then
+            -- hold its text and not what it calls. A member is told to those who reach
+            -- it, and what is written inside one to nobody.
+            if key:sub(1, 1) == "/" and not ofMembers[key:match("^/[^/]*") as string] then
                 others[#others + 1] = key .. "=" .. rest
             end
         end
@@ -810,10 +836,56 @@ export function install(c: state.Checker, store: Store): Ops
         end
         table.sort(changed)
 
+        -- What those who reach a member are told of it.
+        local memberFacts: {[string]: string} = {}
+        for _, member in ipairs(outlined().members) do
+            local body, entry = member.body, member.decl.memberEntry
+            local fields: {any} = {body.receiverMode or false}
+            local ok = #(body.takenCaptures or {}) == 0
+            for _, field in ipairs(WALKED) do
+                local copy, fits = plain(body[field])
+                ok = ok and fits
+                fields[#fields + 1] = copy or false
+            end
+            local captured: {string} = {}
+            for each, paths in pairs(body.mutatesCapturedPaths or {}) do
+                ok = ok and names[each] ~= nil
+                for path in pairs(paths) do
+                    captured[#captured + 1] = tostring(names[each]) .. " " .. tostring(path)
+                end
+            end
+            for each in pairs(body.mutatesCapturedEntries or {}) do
+                ok = ok and names[each] ~= nil
+                captured[#captured + 1] = tostring(names[each])
+            end
+            for _, capture in ipairs(body.borrowCaptures or {}) do
+                captured[#captured + 1] = "=" .. tostring(capture.name)
+            end
+            table.sort(captured)
+            local key = "/:" .. member.name
+            memberFacts[key] = store.digest(
+                table.concat(
+                    {
+                        -- What cannot be told apart from the body is told as the body.
+                        ok and "" or member.text,
+                        T.tostring(body.signatureType or T.any),
+                        T.tostring(member.decl.publishedSignature or T.any),
+                        T.tostring(entry and entry.signature or T.any),
+                        T.tostring(body.receiverContractType or T.any),
+                        stable({fields, captured}),
+                    },
+                    "\0"
+                )
+            ) .. ":" .. (rests[key] or "")
+        end
+
         local function factsOf(unit: Unit, imports: {[string]: boolean}): {[string]: string}
             local told: {[string]: string} = {["/"] = otherRests}
             for _, name in ipairs(unit.reaches) do
                 told[name] = (shapes[name] or "") .. ":" .. (rests[name] or "")
+            end
+            for _, name in ipairs(unit.members) do
+                told["/:" .. name] = memberFacts["/:" .. name] or "?"
             end
             local mine: {string} = {}
             for _, name in ipairs(changed) do
