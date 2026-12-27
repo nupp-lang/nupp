@@ -7,37 +7,54 @@ projected: true
 
 ## Design
 
-This work adds vector operations to the graph stage and the owned backend.
-It is E6 of the
+Compiled code computes on several lanes at once. This is E6 of the
 [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e6-simd).
 
-`graph-vectorize` vectorizes one loop shape on ARM64, after the
-[graph stage](../../done/compiler/graph-stage.md#design). `vector-x86-64` selects the vector
-operations on x86-64, after the
-[x86-64 backend](../../done/compiler/owned-backend-x86-64.md#design). `vector-loop-shapes` adds
-float reductions, map loops and the other integer reductions, and
-`simd-native-route` compiles explicit `nupp.simd` values to the same
-operations.
+`graph-vectorize` and `vector-x86-64` are done. They brought the first vector
+operations to the graph and both backends, and `pe/vectorize.nupp`, which
+goes with the core-form route.
 
-The tests compile a function through the graph stage and run the result
-directly, as `pegraphstagetest` does, so no phase here waits for the JIT or
-for `guest-aot`.
+The open phases work on tier 2's graph, which release builds use too. Its
+[optimizing tier](optimizing-tier.md#passes) spec brings the two vector passes
+these phases extend, so they wait on it. Tests build a small graph and read
+what a pass left, as `vectorpassestest` does, and the random check
+(`tests/compiler/checks/passes.nupp`) holds each pass and both backends to the
+scalar results. No phase waits on a speed.
 
-For `graph-vectorize`, the vector operations, their `graph.verify`
-rules in `vm/graphnative.nupp` and their NEON selection in
-`backend/arm64/` exist, covered by `nativegraphcontracttest`,
-`s0selectiontest` and `s0arm64test`. The pass is `pe/vectorize.nupp`,
-covered by `pevectorizetest`, and `test_sums_of_an_array_are_vectorized`
-runs the `wsum` programs with the pass on and off; the table under
-Against clang records `wsum` at 1.00. The `full` pipeline's `vectorize`
-stage does not yet ask the target, `pegraphstagetest` does not yet run
-its generated programs with `vectorize` disabled, and the scalar corpus
-(`tests/compiler/pe/corpus/scalar.nupp`) does not yet go through the
-graph stage.
+### What there is
 
-`vector-loop-shapes` and `simd-native-route` wait on the
-[optimizing tier](optimizing-tier.md#design), whose `opt-retarget-specs`
-task rewrites them against its graph before they start.
+| Part | Where | Holds |
+| --- | --- | --- |
+| Operations | `src/nupp/compiler/vm/graphflat.nupp`, kinds in `vm/graphsignatures.nupp` | `NativeVLoad`, `NativeVStore`, `NativeVPair`, `NativeVSplat`, `NativeVBinary` and `NativeVReduceI` over the kinds `int64x2` and `float64x2` |
+| Rules | `vm/graphflatverify.nupp` | The kinds and lane operators each operation takes |
+| Meaning | `backend/oracle.nupp`, `tests/compiler/checks/passgraphs.nupp` | What each lane gives, for the machine IR and for the graph |
+| Lowering | `backend/nativevectors.nupp` | From the graph to the machine IR's vector instructions |
+| ARM64 selection | `backend/arm64/memory.nupp`, `backend/arm64/encode.nupp` | NEON |
+| x86-64 selection | `backend/x64/memory.nupp`, `backend/x64/encode.nupp` | SSE2 |
+| Superwords | `src/nupp/core/optimize/superwords.nupp` | Two adjacent stores of a word and what they are made of become one vector's |
+| Loops | `src/nupp/core/optimize/loopvectors.nupp` | A counted loop that sums an array of 64-bit integers, wrapping, runs through a vector loop first |
+| Proof | `src/nupp/core/optimize/boundscheck.nupp` | Every lane of a vector access to a span is inside it |
+
+A new lane kind or operator is one row in `vm/graphsignatures.nupp`, one in each
+backend's table of lane encodings, and one in the oracle. Neither backend
+falls back: a form it does not select is refused when the graph is lowered, so
+a pass asks for nothing else.
+
+### Rules every pass keeps
+
+- A float operation is never reassociated or contracted unless a named
+  relaxation contract permits it, and a float lane keeps the order of its
+  operands, because that decides which NaN it gives.
+- A loop pass leaves the scalar loop as it was and runs the vector loop ahead
+  of it, so the scalar loop takes the last turns, the exit and any panic.
+- A vector access cites the compare that covers its last lane, and the checker
+  proves every lane from that citation without the pass's analysis.
+- Memory operations move only past others whose addresses are known to be
+  apart (`src/nupp/core/optimize/addresses.nupp`), and never past a call, a
+  safepoint or a guard.
+- A vector has nowhere to spill, and no call keeps one. A pass keeps no more
+  than 12 live at once, and none across a call, until
+  [register allocation](x64-register-allocation.md#design) gives them slots.
 
 <!-- task-graph -->
 ```mermaid
@@ -80,14 +97,15 @@ graph TD
   - `pegraphstagetest`'s `wsum` on x86-64 is no slower than the pinned `clang -O2` on the same graph, measured through `clang-comparison`'s rendering, and `docs/evidence/backend-quality/` records the run.
 - [ ] `vector-loop-shapes` Vectorize float reductions, map loops and the other integer reductions (**PHASE**)
   - Depends on spec: `optimizing-tier`
-  - The graph stage's vector operations gain float64 lanes and a store that `graph.verify` checks, and the owned backend selects them on ARM64 and x86-64.
-  - The `vectorize` pass rewrites an innermost counted loop that stores an element-wise result of contiguous arrays into a contiguous array. It proves the destination does not overlap a source or guards on it at loop entry, and a test with overlapping arrays gets the scalar loop's result.
-  - It rewrites integer reductions by wrapping sum over 8, 16 and 32-bit elements and by `and`, `or`, `xor`, minimum and maximum.
+  - `loopvectors.nupp` rewrites an innermost counted loop that stores an element-wise result of contiguous arrays into a contiguous array, with `NativeVLoad`, `NativeVBinary` and `NativeVStore`. It proves the destination does not overlap a source, or tests for it in the block ahead of the vector loop, and a test with overlapping arrays gets the scalar loop's result.
+  - It rewrites integer reductions by wrapping sum over 8, 16 and 32-bit elements and by `and`, `or`, `xor`, minimum and maximum. The lane kinds and operators these need are rows in `vm/graphsignatures.nupp`, selected in `backend/arm64/memory.nupp` and `backend/x64/memory.nupp`, each with golden encodings.
   - It rewrites a float64 sum only where a named relaxation contract permits reassociation. Without one the loop stays scalar, and a test shows its result is bit-identical with the pass on and off.
-  - The scalar corpus and generated programs agree with the interpreter with the pass on and off, with empty arrays, lengths that leave a remainder, NaN and signed zero among the cases.
-  - `pegraphstagetest` has one workload for each shape, which `clang-comparison`'s rendering can time against the pinned `clang -O2`. Its speed is recorded and stops nothing.
+  - `boundscheck.nupp` proves every lane of each new form over a span, and refuses it with its margin one short.
+  - The random check draws each shape, with empty arrays, lengths that leave a remainder, NaN and signed zero among the cases, and agrees with the scalar loop with the pass on and off on both architectures.
+  - The backend comparison has one workload for each shape, rendered from the same graph by `src/nupp/core/stencils/render.nupp` for the pinned `clang -O2`. Its speed is recorded and stops nothing.
 - [ ] `simd-native-route` Compile explicit `nupp.simd` values to the vector operations (**PHASE**)
-  - Operations on explicit `nupp.simd` values reach the graph stage as its vector operations, for the integer and float lanes the standard surface declares, and the owned backend selects them on ARM64 and x86-64.
+  - Operations on explicit `nupp.simd` values reach tier 2's graph as its vector operations, for the integer and float lanes the standard surface declares, and `backend/arm64/memory.nupp` and `backend/x64/memory.nupp` select them. A width the target has no register for is several vectors.
   - Compiled code calls the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) only for an operation or width the target does not select. A test lists those and shows that compiled code for every other operation makes no such call.
   - Compiled and interpreted runs of the suites under `tests/integration/simd/` agree bit for bit, and the interpreter keeps the scalar lane runtime.
+  - A vector a program holds across a call or under pressure is kept, in a spill slot of its own size that `backend/allocationcheck.nupp` checks.
   - A float operation is never reassociated or contracted unless a named relaxation contract permits it, and a test compares lane results with the scalar operations in their documented order.

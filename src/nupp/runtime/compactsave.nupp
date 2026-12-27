@@ -1,0 +1,1058 @@
+--[[
+The bytes a save is kept as: the graph format the snapshot codec writes
+(nupp.compiler.project.plaincodec), encoded small. That format is fixed width,
+which the native walk writes and reads fast and a checkpoint kept in memory
+wants. A save that is stored or sent wants few bytes, so `pack` encodes it again
+and `unpack` gives the same graph back, byte for byte.
+
+A packed save is `MAGIC`, one byte that is 1 when the rest is deflated and 2 more
+when it holds what changed since a base (nupp.runtime.basedsave), and the
+encoding. A count, an id or an integer is a varint
+(nupp.core.bytecode.varint). In order:
+
+| Part | Contents |
+| --- | --- |
+| Frame | The graph's kind and checksum |
+| Code | Whether the graph holds functions, and then its code digest |
+| Strings | A count, then each string's length and bytes |
+| Schemas | A count, then each record type's name, fields and types, as string ids |
+| Roots | A count, then a value for each |
+| Objects | A count, then each object |
+
+Each string is written once, whatever names it: a schema, a resource or an
+object. A record type's schema is written once. A record is its schema's number
+and its fields' values in the schema's order.
+
+An object is a tag and what the tag says follows. Strings are in the order
+they are first named, so a string object is the next one of them, and any other
+use gives its number. A value is one
+varint, and says by its lowest bits what it is: an integer, an object by number,
+or one of `VALUE_`. The walk that wrote the graph numbered objects in the order
+it met them, so an object named for the first time is always the next number,
+and needs none.
+
+A sequence that holds only integers, or only floats, is a column. An integer in
+a column is its difference from the one before it. Numeric storage is a column
+too, when that is shorter than its bytes.
+]] @!internal
+
+const varints = require("nupp.core.bytecode.varint")
+const storage = require("nupp.runtime.storage")
+const compression = require("nupp.compression")
+
+const MAGIC = "NUPPSAV2"
+const STORED = 0
+const DEFLATED = 1
+-- Added to either in a save that holds what changed since a base.
+const BASED = 2
+const FORMAT = "deflate-raw"
+
+-- The graph's frame: magic, kind, payload length, payload checksum, payload,
+-- which opens with the code flag and digest.
+const GRAPH_MAGIC = "NUPPSAV1"
+export const GRAPH_HEADER = 21
+const CHECKSUM_AT = 18
+const CHECKSUM_BYTES = 4
+const DIGEST_BYTES = 32
+const WORD_BYTES = 8
+
+--- The bytes of the code flag and digest.
+export const CODE_BYTES = DIGEST_BYTES + 1
+
+-- The graph codec's limit on a frame.
+const LIMIT = 256 * 1024 * 1024
+-- Counts and ids are four bytes there.
+const MOST = 0xffffffffULL
+
+-- The graph's object kinds.
+const KIND_STR = 1
+const KIND_TABLE = 2
+const KIND_RECORD = 3
+const KIND_CLOSURE = 5
+const KIND_CELL = 6
+const KIND_RESOURCE = 10
+const KIND_INTEGER = 12
+const KIND_TYPED_STORAGE = 16
+const KIND_STORAGE_VIEW = 17
+const KIND_THREAD = 18
+const KIND_MAIN = 19
+const KIND_SET = 20
+const KIND_TYPED_OBJECT = 21
+
+--- An object that is its base's, whose number follows. No graph the codec writes
+--- has one (nupp.runtime.basedsave).
+export const KIND_BASE = 255
+
+-- An object's tag here. A tag from RECORD up is a record: twice its schema's
+-- number, and one more when it holds entries that are no fields. `_KEY` is a
+-- string some table is keyed by.
+const TAG_STRING = 0
+const TAG_STRING_KEY = 1
+const TAG_KNOWN = 2
+const TAG_KNOWN_KEY = 3
+const TAG_TABLE = 4
+const TAG_META_TABLE = 5
+const TAG_SET = 6
+const TAG_RESOURCE = 7
+const TAG_INTEGER = 8
+const TAG_STORAGE = 9
+const TAG_VIEW = 10
+const TAG_CLOSURE = 11
+const TAG_CELL = 12
+const TAG_THREAD = 13
+const TAG_MAIN = 14
+-- A base's object: how far its number is past the one after the last such.
+const TAG_BASE = 15
+const TAG_TYPED_OBJECT = 16
+const TAG_RECORD = 18
+
+-- A value's lowest bits: an even one is an integer, `OBJECT` an object's number
+-- and `OTHER` one of `VALUE_`, in the bits above them.
+const CLASS_BITS = 2ULL
+const CLASS_MASK = 3ULL
+const OBJECT = 1ULL
+const OTHER = 3ULL
+
+const VALUE_NIL = 0ULL
+const VALUE_FALSE = 1ULL
+const VALUE_TRUE = 2ULL
+-- The next object, named for the first time.
+const VALUE_NEXT = 3ULL
+-- A float's eight bytes follow.
+const VALUE_FLOAT = 4ULL
+-- A float that is a whole number follows, as an integer.
+const VALUE_WHOLE = 5ULL
+
+-- What a sequence's column holds: values, integers, floats' bytes, or floats
+-- that are whole numbers, as integers.
+const COLUMN_VALUES = 0
+const COLUMN_INTEGERS = 1
+const COLUMN_FLOATS = 2
+const COLUMN_WHOLES = 3
+
+-- How numeric storage is written: its bytes, or a column of integers.
+const RAW = 0
+const DELTAS = 1
+
+-- The graph's references: a tag, then a value's eight bytes or an object's
+-- four-byte number.
+const REF_BITS = 0
+export const REF_OBJECT = 1
+const BITS_REF_BYTES = 9
+
+-- The bits of the values the graph writes in place.
+const TAG_SHIFT = 48ULL
+const PAYLOAD_BITS = 0xffffffffffffULL
+const QNAN = 0x7ff8000000000000ULL
+const NIL_BITS = 0x7ff9000000000000ULL
+const FALSE_BITS = 0x7ffa000000000000ULL
+const TRUE_BITS = 0x7ffb000000000000ULL
+const INTEGER_TAG = 0x7fffULL
+const INTEGER_BITS = 0x7fff000000000000ULL
+const PAYLOAD_SIGN = 0x800000000000ULL
+-- Whole floats of a larger magnitude are written as floats.
+const WHOLE_LIMIT = 9007199254740992.0
+
+-- The bytes an element of each kind of numeric storage takes, by kind, and how
+-- far its sign bit is from a word's.
+const WIDTHS: {[integer]: integer} = {1, 1, 2, 2, 4, 4, 8, 8, 4, 8}
+-- Kinds whose storage is written as a column when that is shorter: every
+-- integer wider than a byte.
+const FIRST_WIDE = 3
+const LAST_WIDE = 8
+const BYTE_BITS = 8
+
+local function fail(message: string): never
+    error("snapshot: the save " .. message, 0)
+end
+
+local function u32bytes(value: integer): string
+    return storage.encodeUint32(math.u32.wrap(value))
+end
+
+--- What each object of a graph took to write, and where the walk first met it.
+--- Objects count from 1.
+---
+--- @field sizes the bytes each object took, its string's bytes included
+--- @field parents the object each was first named by, 0 for a root
+--- @field steps the last step of the path each was first met at
+--- @field types what each is: a record's type, or the kind of any other
+--- @field schemas the bytes each record type's schema took, by name
+export type Trace = {
+    sizes: {integer},
+    parents: {integer},
+    steps: {string},
+    types: {string},
+    schemas: {[string]: integer}
+}
+
+-- One record type of the graph.
+local type Schema = {
+    name: string,
+    fields: {string}
+}
+
+-- The value in the element at byte `at` of `bytes`, `width` bytes wide, with its
+-- sign carried to 64 bits.
+local function element(bytes: string, at: integer, width: integer): uint64
+    local value = 0ULL
+    for index = width - 1, 0, -1 do
+        value = (value << 8ULL) | (bytes:byte(at + index) as uint64)
+    end
+    local sign = 1ULL << ((width * BYTE_BITS - 1) as uint64)
+
+    return (value ~ sign) - sign
+end
+
+-- The lowest `width` bytes of `value`.
+local function elementBytes(value: uint64, width: integer): string
+    return storage.encodeUint64(value):sub(1, width)
+end
+
+-- The float that `bits` is, or nil when it isn't a whole number of a size a
+-- varint suits. A negative zero is no whole number here.
+local function wholeOf(bits: uint64): integer?
+    if bits & QNAN == QNAN then
+        return nil
+    end
+    local value = storage.decodeFloat64(storage.encodeUint64(bits)) as number
+    if value >= WHOLE_LIMIT or value <= -WHOLE_LIMIT or value ~= math.floor(value) then
+        return nil
+    end
+    if value == 0 and bits ~= 0ULL then
+        return nil
+    end
+
+    return math.tointeger(value)
+end
+
+-- `value`, a sequence's integer or whole float, as the bits the graph holds.
+local function columnBits(column: integer, value: uint64): uint64
+    if column == COLUMN_INTEGERS then
+        return INTEGER_BITS | (value & PAYLOAD_BITS)
+    end
+
+    return storage.decodeUint64(storage.encodeFloat64((value as integer) * 1.0)) as uint64
+end
+
+local function pathStep(key: string): string
+    return key:match("^[%a_][%w_]*$") ~= nil and "." .. key or ("[%q]"):format(key)
+end
+
+--- The bytes `pack` compresses: graph `graph` in the encoding above. `trace`,
+--- when given, is filled. `based` lets it hold objects of a base.
+--- @raises string when `graph` is not one the codec wrote
+export function encode(graph: string, trace: Trace?, based: boolean?): string
+    if #graph < GRAPH_HEADER or graph:sub(1, #GRAPH_MAGIC) ~= GRAPH_MAGIC then
+        fail("is not a graph")
+    end
+
+    local at: integer = GRAPH_HEADER + 1
+    local parts: {string} = {}
+
+    local function take(count: integer): string
+        if at + count - 1 > #graph then
+            fail("is cut short")
+        end
+        at += count
+
+        return graph:sub(at - count, at - 1)
+    end
+
+    local function byte(): integer
+        return take(1):byte() as integer
+    end
+
+    local function u32(): integer
+        return storage.decodeUint32(take(CHECKSUM_BYTES)) as integer
+    end
+
+    local function text(): string
+        return take(u32())
+    end
+
+    local function put(value: integer): nil
+        parts[#parts + 1] = varints.encode(value as uint64)
+    end
+
+    local function signed(value: uint64): nil
+        parts[#parts + 1] = varints.encode(varints.zigzag(value))
+    end
+
+    local strings: {[string]: integer} = {}
+    local stringCount: integer = 0
+    local stringParts: {string} = {}
+
+    -- `value`'s number in the table, and whether this put it there.
+    local function stringId(value: string): (integer, boolean)
+        local known = strings[value]
+        if known ~= nil then
+            return known, false
+        end
+        local id = stringCount
+        strings[value] = id
+        stringCount += 1
+        stringParts[#stringParts + 1] = varints.encode(#value as uint64)
+        stringParts[#stringParts + 1] = value
+
+        return id, true
+    end
+
+    local function putString(value: string): nil
+        local id = stringId(value)
+        put(id)
+    end
+
+    -- How many objects a value has named, the object being written, and what
+    -- its trace says of the value being written.
+    local named: integer = 0
+    local current: integer = 0
+    -- An entry's key is written after the entry, so its text is found last: the
+    -- key each object was met under, by object, and the string objects' texts.
+    local keys: {[integer]: integer} = {}
+    local texts: {[integer]: string} = {}
+
+    local function putObject(id: integer, step: string): nil
+        if id < named then
+            parts[#parts + 1] = varints.encode((id as uint64) << CLASS_BITS | OBJECT)
+            return
+        elseif id > named then
+            fail("numbers its objects out of order")
+        end
+        named += 1
+        put((VALUE_NEXT << CLASS_BITS | OTHER) as integer)
+        if trace ~= nil then
+            trace.parents[id + 1] = current
+            trace.steps[id + 1] = step
+        end
+    end
+
+    local function putBits(bits: uint64): nil
+        if bits >> TAG_SHIFT == INTEGER_TAG then
+            local value = ((bits & PAYLOAD_BITS) ~ PAYLOAD_SIGN) - PAYLOAD_SIGN
+            parts[#parts + 1] = varints.encode(varints.zigzag(value) << 1ULL)
+            return
+        end
+        local code = bits == NIL_BITS and VALUE_NIL
+            or bits == FALSE_BITS and VALUE_FALSE
+            or bits == TRUE_BITS and VALUE_TRUE
+            or nil
+        if code ~= nil then
+            put(((code as uint64) << CLASS_BITS | OTHER) as integer)
+            return
+        end
+        local whole = wholeOf(bits)
+        if whole ~= nil then
+            put((VALUE_WHOLE << CLASS_BITS | OTHER) as integer)
+            signed(whole as uint64)
+        else
+            put((VALUE_FLOAT << CLASS_BITS | OTHER) as integer)
+            parts[#parts + 1] = storage.encodeUint64(bits)
+        end
+    end
+
+    local function takeBits(): uint64
+        return storage.decodeUint64(take(BITS_REF_BYTES - 1)) as uint64
+    end
+
+    -- Writes the reference at `at`, reached by `step`, and answers the object
+    -- it names, if any.
+    local function value(step: string): integer?
+        if byte() == REF_OBJECT then
+            local id = u32()
+            putObject(id, step)
+
+            return id
+        end
+        putBits(takeBits())
+
+        return nil
+    end
+
+    -- The column that holds the `count` values at `at`.
+    local function columnOf(count: integer): integer
+        local integers, floats, wholes = true, true, true
+        for index = 0, count - 1 do
+            local place = at + index * BITS_REF_BYTES
+            if graph:byte(place) ~= REF_BITS or place + BITS_REF_BYTES > #graph + 1 then
+                return COLUMN_VALUES
+            end
+            local bits = storage.decodeUint64(graph:sub(place + 1, place + BITS_REF_BYTES - 1)) as uint64
+            local immediate = bits & QNAN == QNAN and bits ~= QNAN
+            integers = integers and bits >> TAG_SHIFT == INTEGER_TAG
+            floats = floats and not immediate
+            wholes = wholes and floats and wholeOf(bits) ~= nil
+            if not integers and not floats then
+                return COLUMN_VALUES
+            end
+        end
+
+        return integers and COLUMN_INTEGERS or wholes and COLUMN_WHOLES or COLUMN_FLOATS
+    end
+
+    local function sequence(): nil
+        local count = u32()
+        put(count)
+        if count == 0 then
+            return
+        end
+        local column = columnOf(count)
+        put(column)
+        if column == COLUMN_VALUES then
+            for _ = 1, count do
+                value("[]")
+            end
+            return
+        end
+        local before = 0ULL
+        for _ = 1, count do
+            at += 1
+            local bits = takeBits()
+            if column == COLUMN_FLOATS then
+                parts[#parts + 1] = storage.encodeUint64(bits)
+            else
+                local wide = column == COLUMN_WHOLES and wholeOf(bits) as uint64
+                    or ((bits & PAYLOAD_BITS) ~ PAYLOAD_SIGN) - PAYLOAD_SIGN
+                signed(wide - before)
+                before = wide
+            end
+        end
+    end
+
+    -- A table's other entries, which are a count of keys and values.
+    local function entries(): nil
+        local count = u32()
+        if count % 2 ~= 0 then
+            fail("has an entry without a value")
+        end
+        put(count // 2)
+        for _ = 1, count // 2 do
+            local key = value("<key>")
+            local before = named
+            value("[]")
+            if trace ~= nil and key ~= nil and named > before then
+                keys[named] = key + 1
+            end
+        end
+    end
+
+    local function column(kind: integer, bytes: string): nil
+        put(#bytes)
+        local width = kind >= FIRST_WIDE and kind <= LAST_WIDE and WIDTHS[kind] or nil
+        if width ~= nil and #bytes % width == 0 then
+            local start = #parts
+            put(DELTAS)
+            local before = 0ULL
+            local size: integer = 0
+            for place = 1, #bytes, width do
+                local wide = element(bytes, place, width)
+                signed(wide - before)
+                size += #parts[#parts]
+                before = wide
+            end
+            if size < #bytes then
+                return
+            end
+            for index = #parts, start + 1, -1 do
+                parts[index] = nil
+            end
+        end
+        put(RAW)
+        parts[#parts + 1] = bytes
+    end
+
+    local head = {graph:sub(#GRAPH_MAGIC + 1, #GRAPH_MAGIC + 1), graph:sub(CHECKSUM_AT, GRAPH_HEADER)}
+    local code = byte()
+    local digest = take(DIGEST_BYTES)
+    head[#head + 1] = string.char(code)
+    if code ~= 0 then
+        head[#head + 1] = digest
+    end
+
+    local schemas: {Schema} = {}
+    local schemaCount = u32()
+    put(schemaCount)
+    for index = 1, schemaCount do
+        local start = #parts
+        local name = text()
+        putString(name)
+        put(byte())
+        local fields: {string} = {}
+        local fieldCount = u32()
+        put(fieldCount)
+        for field = 1, fieldCount do
+            fields[field] = text()
+            putString(fields[field])
+            putString(text())
+        end
+        schemas[index] = {name = name, fields = fields}
+        if trace ~= nil then
+            local size: integer = 0
+            for part = start + 1, #parts do
+                size += #parts[part]
+            end
+            trace.schemas[name] = (trace.schemas[name] or 0) + size
+        end
+    end
+
+    -- The trailer, a second root, names an object the walk met after every
+    -- other, so the roots' numbers are written whole.
+    local rootCount = u32()
+    put(rootCount)
+    for index = 1, rootCount do
+        if index == 1 then
+            value("")
+        elseif byte() == REF_OBJECT then
+            put(u32())
+        else
+            fail("has a trailer that is no object")
+        end
+    end
+
+    local function writeRecord(): string
+        local shape = u32()
+        local schema = schemas[shape + 1]
+        if schema == nil or u32() ~= #schema.fields then
+            fail("has a record without a schema")
+        end
+        local tagAt = #parts + 1
+        put(TAG_RECORD + shape * 2)
+        for _, field in ipairs(schema.fields) do
+            value(pathStep(field))
+        end
+        -- Most records hold nothing but their fields.
+        local plain = graph:sub(at, at + 2 * CHECKSUM_BYTES - 1) == "\0\0\0\0\0\0\0\0"
+        if plain then
+            at += 2 * CHECKSUM_BYTES
+        else
+            parts[tagAt] = varints.encode((TAG_RECORD + shape * 2 + 1) as uint64)
+            sequence()
+            entries()
+        end
+
+        return schema.name
+    end
+
+    local function writeString(): string
+        local keyed = byte()
+        local saved = text()
+        local id, added = stringId(saved)
+        if trace ~= nil then
+            texts[current] = saved
+        end
+        if added then
+            put(TAG_STRING + keyed)
+        else
+            put(TAG_KNOWN + keyed)
+            put(id)
+        end
+
+        return "string"
+    end
+
+    local function writeTable(kind: integer): string
+        local tagAt = #parts + 1
+        put(kind == KIND_SET and TAG_SET or TAG_TABLE)
+        sequence()
+        entries()
+        if graph:byte(at) == REF_BITS then
+            at += BITS_REF_BYTES
+        else
+            if kind == KIND_SET then
+                fail("has a set with a metatable")
+            end
+            parts[tagAt] = varints.encode(TAG_META_TABLE)
+            value("<metatable>")
+        end
+
+        return kind == KIND_SET and "set" or "table"
+    end
+
+    -- The number a base's object is most likely to have: one past the last.
+    local expected: integer = 0
+
+    -- Writes the object at `at` and answers what it is.
+    local function writeObject(): string
+        local kind = byte()
+        if kind == KIND_STR then
+            return writeString()
+        elseif kind == KIND_TABLE or kind == KIND_SET then
+            return writeTable(kind)
+        elseif kind == KIND_RECORD then
+            return writeRecord()
+        elseif kind == KIND_RESOURCE then
+            put(TAG_RESOURCE)
+            local name = text()
+            putString(name)
+            putString(text())
+            return name
+        elseif kind == KIND_INTEGER then
+            put(TAG_INTEGER)
+            at += 1
+            signed(takeBits())
+            return "integer"
+        elseif kind == KIND_TYPED_STORAGE then
+            put(TAG_STORAGE)
+            local elementKind = byte()
+            put(elementKind)
+            column(elementKind, text())
+            return "numeric storage"
+        elseif kind == KIND_STORAGE_VIEW then
+            put(TAG_VIEW)
+            put(byte())
+            value("<storage>")
+            put(u32())
+            put(u32())
+            return "storage view"
+        elseif kind == KIND_CLOSURE then
+            put(TAG_CLOSURE)
+            put(u32())
+            local count = u32()
+            put(count)
+            for index = 1, count do
+                value("<upvalue " .. tostring(index) .. ">")
+            end
+            return "function"
+        elseif kind == KIND_CELL then
+            put(TAG_CELL)
+            value("")
+            return "captured variable"
+        elseif kind == KIND_TYPED_OBJECT then
+            put(TAG_TYPED_OBJECT)
+            local count = u32()
+            put(count)
+            for index = 1, count do
+                value("<field " .. tostring(index) .. ">")
+            end
+            local bytes = u32()
+            put(bytes // WORD_BYTES)
+            for _ = 1, bytes // WORD_BYTES do
+                signed(takeBits())
+            end
+            return "record"
+        elseif kind == KIND_THREAD then
+            put(TAG_THREAD)
+            value("<coroutine>")
+            return "coroutine"
+        elseif kind == KIND_MAIN then
+            put(TAG_MAIN)
+            return "coroutine"
+        elseif kind == KIND_BASE and based then
+            put(TAG_BASE)
+            local id = u32()
+            signed((id - expected) as uint64)
+            expected = id + 1
+            return "unchanged"
+        end
+        fail("has an object of no known kind")
+    end
+
+    local count = u32()
+    put(count)
+    for index = 1, count do
+        current = index
+        local start = #parts
+        local stringStart = #stringParts
+        -- The trailer's object is the next one, named only by the roots.
+        if index > named then
+            named = index
+            if trace ~= nil then
+                trace.parents[index], trace.steps[index] = 0, "<layouts>"
+            end
+        end
+        local described = writeObject()
+        if trace ~= nil then
+            local size: integer = 0
+            for part = start + 1, #parts do
+                size += #parts[part]
+            end
+            for part = stringStart + 1, #stringParts do
+                size += #stringParts[part]
+            end
+            trace.sizes[index], trace.types[index] = size, described
+        end
+    end
+    if at ~= #graph + 1 then
+        fail("has bytes after its last object")
+    end
+    if trace ~= nil then
+        for index, key in pairs(keys) do
+            local text = texts[key]
+            if text ~= nil then
+                trace.steps[index] = pathStep(text)
+            end
+        end
+    end
+
+    return table.concat(
+        head
+    ) .. varints.encode(stringCount as uint64) .. table.concat(stringParts) .. table.concat(parts)
+end
+
+--- The graph `encode` made `bytes` of. A count makes this allocate no more than
+--- the bytes left can hold, and the whole graph is held to the codec's limit. Its
+--- checksum is the one `encode` read, which the codec verifies. `based` lets it
+--- hold objects of a base.
+--- @raises string saying what is wrong with the save
+export function decode(bytes: string, based: boolean?): string
+    local at: integer = 1
+    local parts: {string} = {}
+    local size: integer = 0
+
+    local function put(piece: string): nil
+        size += #piece
+        if size > LIMIT then
+            fail("holds more than 256 MiB")
+        end
+        parts[#parts + 1] = piece
+    end
+
+    local function take(count: integer): string
+        if count > #bytes - at + 1 then
+            fail("is cut short")
+        end
+        at += count
+
+        return bytes:sub(at - count, at - 1)
+    end
+
+    local function wide(what: string): uint64
+        local value: uint64
+        value, at = varints.decode(bytes, at, what, fail)
+
+        return value
+    end
+
+    local function number(what: string): integer
+        local value = wide(what)
+        if value > MOST then
+            fail(what .. " is past 32 bits")
+        end
+
+        return value as integer
+    end
+
+    -- A count of things that each take a byte or more.
+    local function count(what: string): integer
+        local value = number(what)
+        if value > #bytes - at + 1 then
+            fail(what .. " is past its end")
+        end
+
+        return value
+    end
+
+    local function copied(what: string): integer
+        local value = number(what)
+        put(u32bytes(value))
+
+        return value
+    end
+
+    local kind = take(1)
+    local checksum = take(CHECKSUM_BYTES)
+    local code = take(1)
+    put(code)
+    put(code == "\0" and ("\0"):rep(DIGEST_BYTES) or take(DIGEST_BYTES))
+
+    local strings: {string} = {}
+    -- How many strings something has named. The table is in the order they are
+    -- first named, so a string object is the next one.
+    local used: integer = 0
+    for index = 1, count("the string count") do
+        strings[index] = take(count("a string's length"))
+    end
+
+    local function putText(): nil
+        local id = number("a string's number") + 1
+        local text = strings[id]
+        if text == nil or id > used + 1 then
+            fail("names a string it does not have")
+        end
+        used = math.max(used, id) as integer
+        put(u32bytes(#text))
+        put(text)
+    end
+
+    local fieldCounts: {integer} = {}
+    local schemaCount = count("the schema count")
+    put(u32bytes(schemaCount))
+    for index = 1, schemaCount do
+        putText()
+        put(string.char(number("a schema's kind") & 0xff))
+        local fields = count("a field count")
+        put(u32bytes(fields))
+        fieldCounts[index] = fields
+        for _ = 1, fields do
+            putText()
+            putText()
+        end
+    end
+
+    local named: integer = 0
+
+    local function putObject(id: integer): nil
+        put("\1" .. u32bytes(id))
+    end
+
+    local function putBits(bits: uint64): nil
+        put("\0" .. storage.encodeUint64(bits))
+    end
+
+    local function value(): nil
+        local saved = wide("a value")
+        if saved & 1ULL == 0ULL then
+            putBits(columnBits(COLUMN_INTEGERS, varints.unzigzag(saved >> 1ULL)))
+            return
+        end
+        local rest = saved >> CLASS_BITS
+        if saved & CLASS_MASK == OBJECT then
+            if rest > MOST then
+                fail("names an object it does not have")
+            end
+            putObject(rest as integer)
+        elseif rest == VALUE_NEXT then
+            putObject(named)
+            named += 1
+        elseif rest == VALUE_NIL then
+            putBits(NIL_BITS)
+        elseif rest == VALUE_FALSE then
+            putBits(FALSE_BITS)
+        elseif rest == VALUE_TRUE then
+            putBits(TRUE_BITS)
+        elseif rest == VALUE_FLOAT then
+            put("\0" .. take(BITS_REF_BYTES - 1))
+        elseif rest == VALUE_WHOLE then
+            putBits(columnBits(COLUMN_WHOLES, varints.unzigzag(wide("a float"))))
+        else
+            fail("has a value of no known kind")
+        end
+    end
+
+    local function sequence(): nil
+        local length = count("a sequence's length")
+        put(u32bytes(length))
+        if length == 0 then
+            return
+        end
+        local column = number("a column's kind")
+        if column > COLUMN_WHOLES then
+            fail("has a column of no known kind")
+        end
+        local before = 0ULL
+        for _ = 1, length do
+            if column == COLUMN_VALUES then
+                value()
+            elseif column == COLUMN_FLOATS then
+                put("\0" .. take(BITS_REF_BYTES - 1))
+            else
+                before = before + varints.unzigzag(wide("a column's value"))
+                putBits(columnBits(column, before))
+            end
+        end
+    end
+
+    local function entries(): nil
+        local length = count("an entry count")
+        put(u32bytes(length * 2))
+        for _ = 1, length * 2 do
+            value()
+        end
+    end
+
+    local function storageBytes(elementKind: integer): nil
+        local length = number("numeric storage's length")
+        put(u32bytes(length))
+        local how = number("how numeric storage is written")
+        if how == RAW then
+            put(take(length))
+            return
+        end
+        local width = WIDTHS[elementKind]
+        if how ~= DELTAS or width == nil or length % width ~= 0 then
+            fail("has numeric storage of no known kind")
+        end
+        local before = 0ULL
+        for _ = 1, length // width do
+            before = before + varints.unzigzag(wide("a column's value"))
+            put(elementBytes(before, width))
+        end
+    end
+
+    local function record(tag: integer): nil
+        local shape = (tag - TAG_RECORD) // 2
+        local fields = fieldCounts[shape + 1]
+        if fields == nil then
+            fail("has a record without a schema")
+        end
+        put(string.char(KIND_RECORD) .. u32bytes(shape) .. u32bytes(fields))
+        for _ = 1, fields do
+            value()
+        end
+        if tag % 2 == 0 then
+            put("\0\0\0\0\0\0\0\0")
+        else
+            sequence()
+            entries()
+        end
+    end
+
+    local expected: integer = 0
+
+    local function object(): nil
+        local tag = number("an object's tag")
+        if tag >= TAG_RECORD then
+            record(tag)
+        elseif tag == TAG_STRING or tag == TAG_STRING_KEY then
+            used += 1
+            local text = strings[used]
+            if text == nil then
+                fail("has more string objects than strings")
+            end
+            put(string.char(KIND_STR, tag - TAG_STRING) .. u32bytes(#text))
+            put(text)
+        elseif tag == TAG_KNOWN or tag == TAG_KNOWN_KEY then
+            put(string.char(KIND_STR, tag - TAG_KNOWN))
+            putText()
+        elseif tag == TAG_TABLE or tag == TAG_META_TABLE or tag == TAG_SET then
+            put(string.char(tag == TAG_SET and KIND_SET or KIND_TABLE))
+            sequence()
+            entries()
+            if tag == TAG_META_TABLE then
+                value()
+            else
+                putBits(NIL_BITS)
+            end
+        elseif tag == TAG_RESOURCE then
+            put(string.char(KIND_RESOURCE))
+            putText()
+            putText()
+        elseif tag == TAG_INTEGER then
+            put(string.char(KIND_INTEGER))
+            putBits(varints.unzigzag(wide("an integer")))
+        elseif tag == TAG_STORAGE then
+            local elementKind = number("a kind of storage") & 0xff
+            put(string.char(KIND_TYPED_STORAGE, elementKind))
+            storageBytes(elementKind)
+        elseif tag == TAG_VIEW then
+            put(string.char(KIND_STORAGE_VIEW, number("a kind of view") & 0xff))
+            value()
+            copied("a view's offset")
+            copied("a view's length")
+        elseif tag == TAG_CLOSURE then
+            put(string.char(KIND_CLOSURE))
+            copied("a function's number")
+            local captures = count("a capture count")
+            put(u32bytes(captures))
+            for _ = 1, captures do
+                value()
+            end
+        elseif tag == TAG_CELL then
+            put(string.char(KIND_CELL))
+            value()
+        elseif tag == TAG_TYPED_OBJECT then
+            put(string.char(KIND_TYPED_OBJECT))
+            local references = count("a reference count")
+            put(u32bytes(references))
+            for _ = 1, references do
+                value()
+            end
+            local words = count("a count of numbers")
+            put(u32bytes(words * WORD_BYTES))
+            for _ = 1, words do
+                put(elementBytes(varints.unzigzag(wide("a number")), WORD_BYTES))
+            end
+        elseif tag == TAG_THREAD then
+            put(string.char(KIND_THREAD))
+            value()
+        elseif tag == TAG_MAIN then
+            put(string.char(KIND_MAIN))
+        elseif tag == TAG_BASE and based then
+            local id = (expected as uint64) + varints.unzigzag(wide("a base's object"))
+            if id > MOST then
+                fail("names an object its base does not have")
+            end
+            put(string.char(KIND_BASE) .. u32bytes(id as integer))
+            expected = (id as integer) + 1
+        else
+            fail("has an object of no known kind")
+        end
+    end
+
+    local rootCount = count("the root count")
+    put(u32bytes(rootCount))
+    for index = 1, rootCount do
+        if index == 1 then
+            value()
+        else
+            putObject(number("a root"))
+        end
+    end
+    local objectCount = count("the object count")
+    put(u32bytes(objectCount))
+    for index = 1, objectCount do
+        if index > named then
+            named = index
+        end
+        object()
+    end
+    if at ~= #bytes + 1 then
+        fail("has bytes after its last object")
+    end
+
+    return table.concat({GRAPH_MAGIC, kind, storage.encodeUint64(size as uint64), checksum, table.concat(parts)})
+end
+
+--- A graph with the frame of graph `like`, its checksum included, and `payload`.
+export function withPayload(like: string, payload: string): string
+    return table.concat({
+        like:sub(1, #GRAPH_MAGIC + 1),
+        storage.encodeUint64(#payload as uint64),
+        like:sub(CHECKSUM_AT, GRAPH_HEADER),
+        payload
+    })
+end
+
+--- A save of `body`, compressed when that is shorter. `based` marks one that
+--- holds what changed since a base.
+export function frame(body: string, based: boolean): string
+    local how = based and BASED or 0
+    local deflated = compression.compress(FORMAT):compress(body)
+    if #deflated < #body then
+        return MAGIC .. string.char(how + DEFLATED) .. deflated
+    end
+
+    return MAGIC .. string.char(how + STORED) .. body
+end
+
+--- What `frame` was given.
+--- @raises string when `bytes` are not a save, or a damaged one
+export function body(bytes: string): (string, boolean)
+    local how = bytes:byte(#MAGIC + 1)
+    if bytes:sub(1, #MAGIC) ~= MAGIC or how == nil or how > BASED + DEFLATED then
+        error("snapshot: these bytes are not a save this version of Nupp reads", 0)
+    end
+    local held = bytes:sub(#MAGIC + 2)
+    if how % BASED == DEFLATED then
+        held = compression.compress(FORMAT):decompress(held, {maxoutputbytes = LIMIT})
+    end
+
+    return held, how >= BASED
+end
+
+--- Graph `graph` as a save is kept.
+--- @raises string when `graph` is not one the codec wrote
+export function pack(graph: string): string
+    return frame(encode(graph), false)
+end
+
+--- The graph `pack` made `bytes` of.
+--- @raises string saying what is wrong with the save
+export function unpack(bytes: string): string
+    local encoded, based = body(bytes)
+    if based then
+        fail("holds what changed since a start-up base, and needs that base")
+    end
+
+    return decode(encoded)
+end

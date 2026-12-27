@@ -1,5 +1,3 @@
-module nupp.compiler.callfacts
-
 -- Bounded facts over resolved bindings and sealed indexed views. A summary describes
 -- ordinary checked behavior; it never adds an obligation to a public signature.
 local cst = require("nupp.compiler.syntax.cst")
@@ -467,8 +465,19 @@ local function walkBody(body, params, definitions, changed, annotate)
     }
 end
 
-local function markUnstable(root)
+-- `restored` names what the bodies this check left out change, as the check that read
+-- them noted. Where each change was found is left on the root for the next to note.
+local function markUnstable(root, restored: {any}?)
     local changed, aliases, modules, owners, declared = {}, {}, {}, {}, {}
+    local sites: {any} = {}
+    for _, def in ipairs(restored or {}) do
+        changed[def] = true
+    end
+
+    local function change(def: any, at: any): nil
+        changed[def] = true
+        sites[#sites + 1] = {at = at, def = def}
+    end
 
     local function base(node)
         while node and (node.kind == "dotIndex" or node.kind == "bracketIndex") do
@@ -494,7 +503,7 @@ local function markUnstable(root)
                 owners[owner] = true
                 local members = declared[owner] or {}
                 if depth > 0 or members[member] then
-                    changed[owner] = true
+                    change(owner, node)
                 end
                 members[member] = true
                 declared[owner] = members
@@ -505,7 +514,7 @@ local function markUnstable(root)
                 local value = node.exprs and node.exprs[i]
                 local from = definition(value)
                 if from and name.definition then
-                    aliases[#aliases + 1] = {from, name.definition}
+                    aliases[#aliases + 1] = {from, name.definition, node}
                 end
                 if value and value.requiredModule and name.definition then
                     modules[name.definition] = value.requiredModule
@@ -515,10 +524,10 @@ local function markUnstable(root)
             for _, target in ipairs(node.targets or {node.target}) do
                 local def = base(target)
                 if def then
-                    changed[def] = true
+                    change(def, node)
                 end
                 if target.qualifiedModule then
-                    changed[moduleKey(target.qualifiedModule)] = true
+                    change(moduleKey(target.qualifiedModule), node)
                 end
             end
         elseif node.kind == "call" or node.kind == "methodCall" then
@@ -526,7 +535,7 @@ local function markUnstable(root)
             for _, argument in ipairs(node.args and node.args.exprs or {}) do
                 local def = definition(argument)
                 if def and modules[def] then
-                    changed[def] = true
+                    change(def, node)
                 end
             end
         end
@@ -590,10 +599,10 @@ local function markUnstable(root)
                 and (parent.kind == "returnStmt" or parent.kind == "exportStmt")
             if not receiver and not binding and not exportedOwner then
                 if moduleName then
-                    changed[moduleKey(moduleName)] = true
+                    change(moduleKey(moduleName), node)
                 end
                 if def then
-                    changed[def] = true
+                    change(def, node)
                 end
             end
         end
@@ -673,6 +682,12 @@ local function markUnstable(root)
             def.callFactsUnstable = true
         end
     end
+    for _, pair in ipairs(aliases) do
+        if changed[pair[1]] or modules[pair[1]] or owners[pair[1]] then
+            sites[#sites + 1] = {at = pair[3], def = pair[1], alias = true}
+        end
+    end
+    root.unstable = {changed = changed, sites = sites}
 end
 
 -- A cached parse may be checked again after an imported fact changes.
@@ -704,18 +719,18 @@ export function reset(root: any): nil
     visit(root)
 end
 
-export function run(root: any, functions: {any}, definitions: {[any]: any}): nil
+export function run(root: any, functions: {any}, definitions: {[any]: any}, restored: {any}?): nil
     local changed = writes(root)
-    markUnstable(root)
+    markUnstable(root, restored)
     -- No recursive hypothesis is seeded. Unsupported recursion remains unknown.
     for _, info in ipairs(functions) do
-        if info.body and info.body.body then
+        if info.body and info.body.body and not info.restored then
             info.relations = walkBody(info.body.body, info.params, definitions, changed, false)
             info.body.callableRelations = info.relations
         end
     end
     for _, info in ipairs(functions) do
-        if info.body and info.body.body then
+        if info.body and info.body.body and not info.restored then
             walkBody(info.body.body, info.params, definitions, changed, true)
         end
     end

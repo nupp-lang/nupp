@@ -1,5 +1,3 @@
-module nupp.core.catalogosfiles
-
 local unique = os.tmpname()
 
 -- Lua's calls on file names on the core, as reference Lua 5.5 (built with
@@ -58,17 +56,17 @@ do
         local removed = (os.remove as any)()
         return removed
     end)
-    check(not noneOk and ends(noneMessage, ":58: bad argument #1 to 'remove' (string expected, got nil)"))
+    check(not noneOk and ends(noneMessage, ":56: bad argument #1 to 'remove' (string expected, got nil)"))
     local secondOk, secondMessage = pcall(function(): any
         local renamed = (os.rename as any)("x")
         return renamed
     end)
-    check(not secondOk and ends(secondMessage, ":63: bad argument #2 to 'rename' (string expected, got nil)"))
+    check(not secondOk and ends(secondMessage, ":61: bad argument #2 to 'rename' (string expected, got nil)"))
     local tableOk, tableMessage = pcall(function(): any
         local renamed = (os.rename as any)(true, "x")
         return renamed
     end)
-    check(not tableOk and ends(tableMessage, ":68: bad argument #1 to 'rename' (string expected, got boolean)"))
+    check(not tableOk and ends(tableMessage, ":66: bad argument #1 to 'rename' (string expected, got boolean)"))
 end
 
 -- A temporary name is a new empty file under /tmp; a temporary file reads
@@ -101,6 +99,6 @@ do
     local categoryOk, categoryMessage = pcall(function(): any
         return setlocale("C", "bogus")
     end)
-    check(not categoryOk and ends(categoryMessage, ":102: bad argument #2 to 'setlocale' (invalid option 'bogus')"))
+    check(not categoryOk and ends(categoryMessage, ":100: bad argument #2 to 'setlocale' (invalid option 'bogus')"))
 end
 export const result = score

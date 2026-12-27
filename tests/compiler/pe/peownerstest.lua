@@ -3,21 +3,19 @@
 -- initializer makes, for a record's static functions and for functions inside
 -- a loop, not only for declared functions: an owner without one fails the
 -- compile. `pecoreformtest` has one inside a construct the core form refuses.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local corepiece = require("nupp.compiler.vm.corepiece")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 
 local NAME = "peowners"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module peowners
-
 local function twice(a: integer): integer
     return a * 2
 end
@@ -35,7 +33,7 @@ local ops = {
     end
 }
 
-local triple = function(a: integer): integer
+local triple: function(integer): integer = function(a: integer): integer
     return a * 3
 end
 
@@ -63,7 +61,7 @@ end
 local function shorten(): integer
     local total: integer = 0
     for _ = 1ULL, 2ULL do
-        local f = function(a: integer): integer
+        local f: function(integer): integer = function(a: integer): integer
             return a + 1
         end
         total = f(total)

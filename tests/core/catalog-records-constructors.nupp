@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsconstructors
-
 -- Record constructors: `R(...)` makes the instance with R's field
 -- defaults, runs R's constructor on it and is that instance; a constructor
 -- may capture what is in scope, and the instance's methods work as usual.

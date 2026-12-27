@@ -1,5 +1,3 @@
-module nupp.compiler.vm.ownedclosures
-
 local values = require("nupp.compiler.vm.taggedvalues")
 local calls = require("nupp.compiler.vm.graphcalls")
 local library = require("nupp.compiler.vm.corelibrary")

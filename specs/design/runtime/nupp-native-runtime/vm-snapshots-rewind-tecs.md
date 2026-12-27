@@ -487,6 +487,18 @@ the caller knows whether a request is safe to repeat, so it retries on the
 error if it wants to. For a request with external effects, the error means
 its outcome is unknown, and says so.
 
+Only a supervised game keeps the list. A file operation, a child process's exit,
+an HTTP request and a stream's unsent bytes are entered where they start. An HTTP
+request leaves the list when its response is read to the end, fails or is
+closed. A parked wait is classed by its name: the standard library's network
+waits are requests or streams, and any other library's is awaited like a file,
+because nothing says that it may be interrupted. A capture without a drain
+refuses while a wait or an atomic section is in progress.
+
+The game's own tasks do the draining: the host steps the game, whose clock stands
+still, until nothing but streams is left. A game that waits only for its clock
+ends the drain early, since stepping it can finish nothing.
+
 `nupp.snapshot.atomic(fn)` delays a capture until `fn` returns, within the
 drain deadline, so a capture never lands between the parts of a multi-step
 write. It delays capture only and is not a lock.
@@ -503,14 +515,24 @@ A restore either **resumes** the captured game or **forks** a copy:
 - **Resume** continues the same program: rewind, quick load, crash recovery.
   `math.Random` streams and every identity restore exactly, so replay holds.
 - **Fork** creates another program from the image: test fixtures, start-up
-  images, branches that run on. Providers of identities and secrets
-  regenerate them on fork: cryptographic random generators reseed, TLS
-  session state is dropped, and node and UUID generators draw fresh state.
-  A provider that cannot regenerate refuses the fork.
+  images, branches that run on. `math.Random` streams continue here too,
+  since their seeds are the program's own. Providers of identities and
+  secrets regenerate them on fork: cryptographic random bytes and UUIDs
+  always come from the operating system, TLS session state is never saved,
+  and a provider that holds an identity makes a new one in its `prepare`.
+  A provider that cannot regenerate refuses the fork by raising there.
 
-Both modes report how far wall-clock time moved and which host facts changed
-since the capture: host name, environment, CPU features and configuration
-inputs. Scheduler time still restores timers. State a program derives from
+`mode` in a load's options picks one, `"resume"` by default. A game's `fork`
+forks and its `prepareRestore` resumes. Every restored game continues
+`math.random`'s sequence from the capture.
+
+A restored game's `report()` says how far wall-clock time moved and which
+host facts changed since the capture: platform, architecture, byte order,
+pointer width, processor count, program arguments, and the environment
+variables that name the host, the user, the search path, the locale and the
+time zone. A checkpoint may travel, so it keeps checksums of arguments and
+variables, never their text. CPU features are not compared, because no
+restored value depends on them: compiled code is made again. Scheduler time still restores timers. State a program derives from
 wall-clock time reads the clock again through its provider.
 
 #### Encoding and size
@@ -522,7 +544,9 @@ nothing derivable:
 1. **Delta against start-up.** Module initialization is deterministic and
    restore does not rerun it, so the base of a save is the program's heap
    after start-up, which every copy of the same build can recreate. An
-   object unchanged since start-up is referenced, not stored.
+   object unchanged since start-up is referenced, not stored. The program names
+   the point: `nupp.snapshot.base(world)` keeps the graph, and a save or load
+   given that base uses it.
 2. **Nothing derived.** Assets are identities and hashes, GPU contents rebuild
    from their origins, compiled code is excluded, and caches and weak
    entries are dropped.
@@ -533,19 +557,34 @@ nothing derivable:
 4. **Encoding by type.** Integers and references are variable-length, with
    references as local IDs. Strings are deduplicated through one table.
    Numeric arrays, `table.Array` and `cdef` arrays are contiguous columns,
-   and integer columns are delta-encoded. Booleans and small enums pack as
-   bits.
+   and integer columns are delta-encoded. A boolean is a byte, which
+   compression removes.
 5. **Outer compression** through `bytes.compress` in the outer framing.
 
-Every capture returns a size report by root, type and field path. `nupp
-snapshot inspect FILE` prints it, and a test can hold a save to a byte budget.
+The compact form is written from the graph a capture holds
+(`nupp.runtime.compactsave`), so a capture kept in memory for rewind pays for
+none of it, and a restore reads the same graph either way.
+
+`nupp.snapshot.sizes` gives a save's sizes by root, type and field path, on
+request, since `save` returns the bytes alone and `load` takes them. `nupp
+snapshot inspect FILE` prints them, and a test can hold a save to a byte budget.
 A durable type whose fingerprint changes without a migration fails the build:
 the project records each durable type's fingerprint, and a change needs a
-`serde.Migration` from the old one.
+`serde.Migration` from the old one. A durable type is one a
+`serde.document.storeregistry` registers under a literal name and version. The
+record is `nupp.schemas` beside the manifest, one line for each version of each
+name, and a project without that file is not checked. The checker reads it as a
+tracked input (`nupp.compiler.check.durabletypes`).
 
-The start-up base and change tracking since start-up need stable object IDs,
-the decision [incremental representation](#incremental-representation)
-leaves open.
+**Decided:** the start-up base needs no object IDs. A save compares the two graphs
+and matches objects by their place under the roots
+(`nupp.runtime.basedsave`), so a wrong match costs bytes and never a wrong
+restore. It still walks everything reachable: 0.5 s for 10,000 entities on an
+older compiler, about what encoding the whole graph takes. 100 changed entities
+of those save as 1.6 KB, against 93 KB. A save names its base by a digest, and a
+load whose program made another base refuses it. A durable save has no base,
+since a new build starts with other data. Deltas in memory still need stable
+IDs ([incremental representation](#incremental-representation)).
 
 #### Versioned durable saves
 
@@ -600,9 +639,8 @@ Full keyframes plus forward deltas:
   `auxPtr`, `auxLen`) with no spare word. The choice is a header word (8 bytes
   per object and one store per allocation) or a side table that also records a
   serial so slot reuse cannot confuse it. Decide it in the runtime contracts,
-  measured on the parser and checker workloads. Deltas, the
-  [start-up base](#encoding-and-size) and history from inputs all wait on
-  it.
+  measured on the parser and checker workloads. Deltas and history from inputs
+  wait on it.
 
   **Decided: slot address plus a per-slot reuse count**
   ([runtime contracts 4.15](nupp-runtime-contracts.md#4-collector)). Objects never move,
@@ -614,17 +652,16 @@ Full keyframes plus forward deltas:
   the count when it hands out a freed slot, one store beside the header it
   already writes. The header stays 32 bytes.
 
-  The side arrays exist only while history or a start-up base is enabled.
+  The side arrays exist only while history is enabled.
   A chunk allocated before that starts its counts at zero, which is correct
-  because no earlier capture in this epoch named its objects. With both
-  features disabled, no counters are maintained.
+  because no earlier capture in this epoch named its objects. With history
+  disabled, no counters are maintained.
 
   Keep a large allocation's count outside its mapping so release and remap
   at the same address cannot repeat an ID. Before a count wraps, signal
   rollover and start a fresh identity epoch. The next capture establishes a
   keyframe in that epoch before another delta can refer to its IDs. Never
-  compare a reset count with IDs from a retained branch or start-up base
-  without its epoch. A capture writes IDs as local references in its own
+  compare a reset count with IDs from a retained branch without its epoch. A capture writes IDs as local references in its own
   encoding. The full ID identifies objects across captures.
 
   The header-word alternative costs 8 bytes per object, 25% of the smallest

@@ -1,5 +1,4 @@
 @!internal
-module nupp.workers.inspection
 
 local clock = require("nupp.runtime.timeprovider").provider
 local {type Report} = require("nupp.workers.progress")

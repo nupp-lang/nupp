@@ -1,5 +1,3 @@
-module nupp.core.typedstorageunits
-
 -- Typed frame and region storage on the values data stack
 -- (nupp.runtime.core.typedstorage) on the owned backend: a frame object
 -- allocated while a region is open outlives the region's close, which frees

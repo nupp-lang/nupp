@@ -1,9 +1,10 @@
 --[[
 The query engine the incremental core is built on.
 
-A query kind is registered once with `define`. A kind without `compute` is an
-input, set from outside with `setInput`; every other kind derives its value
-from the queries its `compute` reads through `get`. Each kind keeps one table:
+A query kind is a file under `kinds/`, numbered by `kinds.list`, and the engine
+reaches it through the generated nupp.compiler.queries.dispatch, by number and
+never by name. An input kind is set from outside with `setInput`; every other
+kind derives its value from the queries its `compute` reads through `get`. Each kind keeps one table:
 dense arrays indexed by the key's interned ID, holding the result, the
 revision it last changed, the revision it was last verified and the range of
 its reads in one read array the whole engine shares. A read is the kind and
@@ -25,13 +26,10 @@ kind's `compute` climbs monotonically, which is what makes the fixed point
 the same whichever member a request reaches first.
 
 Interned IDs and revisions are this engine's alone and never leave it. What
-`records` writes is keyed by content -- kind names, keys and encoded values --
+`records` writes is keyed by content -- kind numbers, keys and encoded values --
 and sorted, so the bytes do not depend on the order requests arrived in, or
 on how they were shared out among workers.
-
-`define` is the explicit registration the generated kind list replaces.
 ]]
-module nupp.compiler.queries.engine
 
 -- Entry states.
 const EMPTY = 0
@@ -56,39 +54,49 @@ const RESTORED = 1
 const FIRST_REVISION = 2
 
 -- What the first line of `records` says the rest is.
-const RECORDS_HEADER = "nupp-queries 1\n"
+const RECORDS_HEADER = "nupp-queries 2\n"
 
---- How one kind of query behaves.
-export record KindSpec
-    --- The kind's name, unique in its engine and written in its records.
-    name: string
+--- The kinds an engine runs, each list indexed by kind number and each function
+--- taking it first. nupp.compiler.queries.dispatch is the compiler's.
+export record Dispatch
+    --- Each kind's name, for counts and messages.
+    names: {string}
 
-    --- Computes the value for a key, reading other queries through `get`. An
-    --- input kind has none.
-    compute: (function(e: any, key: string): any)?
+    --- Whether a kind computes its values. One that does not is an input.
+    derived: {boolean}
 
-    --- Decides whether a recomputed value counts as unchanged. Plain equality
-    --- when absent.
-    equal: (function(a: any, b: any): boolean)?
+    --- Whether a kind has an `initial` value. A cycle through one that has none is
+    --- an error.
+    recursive: {boolean}
 
-    --- Where a recursive group starts this kind's members. A kind without it
-    --- reports a cycle through it as an error.
-    initial: (function(key: string): any)?
+    --- Whether a kind has a record codec, which only results that leave the
+    --- compiler do.
+    written: {boolean}
 
-    --- Writes a value as the bytes its record carries. Only kinds with one
-    --- are written, since only results that leave the compiler are.
-    encode: (function(value: any): string)?
+    --- Computes the value for a key, reading other queries through `get`.
+    compute: function(number: integer, e: any, key: string): any
+
+    --- Decides whether a recomputed value counts as unchanged.
+    equal: function(number: integer, a: any, b: any): boolean
+
+    --- Where a recursive group starts a kind's members.
+    initial: function(number: integer, key: string): any
+
+    --- Writes a value as the bytes its record carries.
+    encode: function(number: integer, value: any): string
+
+    --- Reads a value back from them.
+    decode: function(number: integer, text: string): any
 end
 
---- A request named by content, as `records` takes its roots.
+--- A request: a kind's number and a key.
 export record Request
-    name: string
+    kind: integer
     key: string
 end
 
 --- One kind's entries, in dense arrays indexed by key ID.
 export record Table
-    kind: KindSpec
     number: integer
     ids: {[string]: integer}
     keys: {string}
@@ -137,8 +145,12 @@ export record Engine
     --- Bumped by every input that changes.
     revision: integer
 
+    --- The kinds it runs, and what their computations share.
+    kinds: Dispatch
+
+    context: any
+
     tables: {Table}
-    byName: {[string]: integer}
 
     -- The shared read array: packed reference and fingerprint.
     readRef: {integer}
@@ -150,31 +162,8 @@ export record Engine
     groups: {{integer}}
 end
 
---- A new, empty engine.
-export function new(): Engine
-    return Engine(
-        revision = FIRST_REVISION,
-        tables = {},
-        byName = {},
-        readRef = {},
-        readStamp = {},
-        stack = {},
-        groups = {}
-    )
-end
-
---- Registers a kind and answers its number, which is its registration order.
----
---- @raises string when the name is already taken
-export function define(e: Engine, spec: KindSpec): integer
-    if e.byName[spec.name] ~= nil then
-        error("query kind '" .. spec.name .. "' is already defined", 2)
-    end
-    local number = #e.tables + 1
-    e.tables[
-        number
-    ] = Table(
-        kind = spec,
+local function emptyTable(number: integer): Table
+    return Table(
         number = number,
         ids = {},
         keys = {},
@@ -193,9 +182,25 @@ export function define(e: Engine, spec: KindSpec): integer
         reused = 0,
         cutoffs = 0
     )
-    e.byName[spec.name] = number
+end
 
-    return number
+--- A new, empty engine over `kinds`, whose computations read `context`.
+export function new(kinds: Dispatch, context: any): Engine
+    const tables: {Table} = {}
+    for number = 1, #kinds.names do
+        tables[number] = emptyTable(number)
+    end
+
+    return Engine(
+        revision = FIRST_REVISION,
+        kinds = kinds,
+        context = context,
+        tables = tables,
+        readRef = {},
+        readStamp = {},
+        stack = {},
+        groups = {}
+    )
 end
 
 local function pack(number: integer, id: integer): integer
@@ -208,15 +213,6 @@ end
 
 local function idOf(ref: integer): integer
     return ref % KIND_STRIDE
-end
-
-local function same(kind: KindSpec, a: any, b: any): boolean
-    const equal = kind.equal
-    if equal then
-        return equal(a, b)
-    end
-
-    return a == b
 end
 
 local function intern(t: Table, key: string): integer
@@ -240,25 +236,16 @@ local function intern(t: Table, key: string): integer
     return id
 end
 
-local function tableNamed(e: Engine, name: string): Table
-    const number = e.byName[name]
-    if number == nil then
-        error("unknown query kind: " .. name, 3)
-    end
-
-    return e.tables[number]
-end
-
 --- Sets an input. An equal value changes nothing; any other bumps the revision.
 ---
---- @raises string when the kind is unknown or derived
-export function setInput(e: Engine, name: string, key: string, value: any): nil
-    const t = tableNamed(e, name)
-    if t.kind.compute ~= nil then
-        error("query kind '" .. name .. "' is derived, not an input", 2)
+--- @raises string when the kind is derived
+export function setInput(e: Engine, kind: integer, key: string, value: any): nil
+    const t = e.tables[kind]
+    if e.kinds.derived[kind] then
+        error("query kind '" .. e.kinds.names[kind] .. "' is derived, not an input", 2)
     end
     const id = intern(t, key)
-    if t.state[id] == DONE and same(t.kind, t.value[id], value) then
+    if t.state[id] == DONE and e.kinds.equal(t.number, t.value[id], value) then
         return
     end
     e.revision = e.revision + 1
@@ -330,7 +317,7 @@ local function held(e: Engine, ref: integer, stamp: integer): boolean
     const number = kindOf(ref)
     const id = idOf(ref)
     const t = e.tables[number]
-    if t.kind.compute ~= nil then
+    if e.kinds.derived[number] then
         const state = t.state[id]
         if state == COMPUTING or state == VALIDATING or state == PROVISIONAL then
             return false
@@ -423,7 +410,7 @@ end
 
 local function commitOne(e: Engine, t: Table, id: integer, frame: Frame, value: any)
     storeReads(e, t, id, frame.reads)
-    if t.changedAt[id] > 0 and same(t.kind, t.value[id], value) then
+    if t.changedAt[id] > 0 and e.kinds.equal(t.number, t.value[id], value) then
         t.cutoffs = t.cutoffs + 1
     else
         t.value[id] = value
@@ -450,7 +437,7 @@ local function commitGroup(e: Engine, t: Table, id: integer, frame: Frame, value
     for _, ref in ipairs(members) do
         const mt = e.tables[kindOf(ref)]
         const mid = idOf(ref)
-        if mt.changedAt[mid] == 0 or not same(mt.kind, mt.value[mid], mt.scratch[mid]) then
+        if mt.changedAt[mid] == 0 or not e.kinds.equal(mt.number, mt.value[mid], mt.scratch[mid]) then
             changed = true
         end
     end
@@ -478,7 +465,7 @@ end
 local function joinGroup(e: Engine, t: Table, id: integer, frame: Frame, value: any, before: integer)
     storeReads(e, t, id, frame.reads)
     const head = e.stack[frame.low]
-    if before ~= REDO or frame.moved or not same(t.kind, t.scratch[id], value) then
+    if before ~= REDO or frame.moved or not e.kinds.equal(t.number, t.scratch[id], value) then
         head.moved = true
     end
     t.scratch[id] = value
@@ -510,24 +497,23 @@ local function startRound(e: Engine, frame: Frame)
 end
 
 local function computeAt(e: Engine, t: Table, id: integer, frame: Frame, before: integer)
-    const kind = t.kind
-    const compute = assert(kind.compute)
+    const kinds = e.kinds
+    const number = t.number
     const key = t.keys[id]
-    const initial = kind.initial
-    if initial and before ~= REDO then
-        t.scratch[id] = initial(key)
+    if kinds.recursive[number] and before ~= REDO then
+        t.scratch[id] = kinds.initial(number, key)
     end
     t.state[id] = COMPUTING
     local rounds = 0
     while true do
         rounds = rounds + 1
         if rounds > MAX_ROUNDS then
-            error("query '" .. kind.name .. "' for '" .. key .. "' reached no fixed point", 0)
+            error("query '" .. kinds.names[number] .. "' for '" .. key .. "' reached no fixed point", 0)
         end
         startRound(e, frame)
         t.ran = t.ran + 1
         t.ranAt[id] = e.revision
-        const value = compute(e, key)
+        const value = kinds.compute(number, e, key)
         if frame.low < frame.pos then
             joinGroup(e, t, id, frame, value, before)
             return
@@ -536,7 +522,7 @@ local function computeAt(e: Engine, t: Table, id: integer, frame: Frame, before:
             commitOne(e, t, id, frame, value)
             return
         end
-        if not frame.moved and same(kind, t.scratch[id], value) then
+        if not frame.moved and kinds.equal(number, t.scratch[id], value) then
             commitGroup(e, t, id, frame, value)
             return
         end
@@ -596,30 +582,32 @@ end
 ---
 --- Inside a computation the read is recorded against it.
 ---
---- @raises string when the kind is unknown, an input has no value, a cycle
----     runs through a kind with no initial value, or a group reaches no fixed
----     point; and whatever a computation raised
-export function get(e: Engine, name: string, key: string): any
-    const t = tableNamed(e, name)
-    const number = t.number
+--- @raises string when an input has no value, a cycle runs through a kind with no
+---     initial value, or a group reaches no fixed point; and whatever a
+---     computation raised
+export function get(e: Engine, number: integer, key: string): any
+    const kinds = e.kinds
+    const t = e.tables[number]
     const id = intern(t, key)
     const state = t.state[id]
-    if t.kind.compute == nil then
+    if not kinds.derived[number] then
         if state ~= DONE then
-            error("query input '" .. name .. "' has no value for '" .. key .. "'", 2)
+            error("query input '" .. kinds.names[number] .. "' has no value for '" .. key .. "'", 2)
         end
         record(e, number, id, t.changedAt[id])
         return t.value[id]
     end
     if state == COMPUTING or state == VALIDATING then
-        const initial = t.kind.initial
-        if initial == nil then
-            error("query '" .. name .. "' for '" .. key .. "' depends on itself and has no initial value", 2)
+        if not kinds.recursive[number] then
+            error(
+                "query '" .. kinds.names[number] .. "' for '" .. key .. "' depends on itself and has no initial value",
+                2
+            )
         end
         const pos = t.frame[id]
         e.stack[pos].cyclic = true
         if state == VALIDATING then
-            t.scratch[id] = initial(key)
+            t.scratch[id] = kinds.initial(number, key)
         end
         reach(e, pos)
         record(e, number, id, t.changedAt[id])
@@ -641,8 +629,8 @@ end
 
 --- How many times a kind's computation ran, how many requests it answered
 --- without running, and how many runs landed on the value it already had.
-export function counts(e: Engine, name: string): (integer, integer, integer)
-    const t = tableNamed(e, name)
+export function counts(e: Engine, kind: integer): (integer, integer, integer)
+    const t = e.tables[kind]
 
     return t.ran, t.reused, t.cutoffs
 end
@@ -663,15 +651,15 @@ end
 --- validation rather than passing it.
 ---
 --- @raises string after the session has set an input or answered a request
-export function restore(e: Engine, name: string, key: string, value: any, reads: {Request}): nil
+export function restore(e: Engine, kind: integer, key: string, value: any, reads: {Request}): nil
     if e.revision ~= FIRST_REVISION or #e.stack > 0 then
         error("query entries are restored before anything else", 2)
     end
-    const t = tableNamed(e, name)
+    const t = e.tables[kind]
     const id = intern(t, key)
     const stamped: {integer} = {}
     for _, read in ipairs(reads) do
-        const rt = tableNamed(e, read.name)
+        const rt = e.tables[read.kind]
         stamped[#stamped + 1] = pack(rt.number, intern(rt, read.key))
         stamped[#stamped + 1] = RESTORED
     end
@@ -679,7 +667,7 @@ export function restore(e: Engine, name: string, key: string, value: any, reads:
     t.value[id] = value
     t.changedAt[id] = RESTORED
     t.state[id] = DONE
-    if t.kind.compute == nil then
+    if not e.kinds.derived[kind] then
         t.verifiedAt[id] = RESTORED
     else
         t.verifiedAt[id] = 0
@@ -697,7 +685,7 @@ export function restoreGroup(e: Engine, members: {Request}): nil
     const refs: {integer} = {}
     const gid = #e.groups + 1
     for _, member in ipairs(members) do
-        const t = tableNamed(e, member.name)
+        const t = e.tables[member.kind]
         const id = intern(t, member.key)
         refs[#refs + 1] = pack(t.number, id)
         t.group[id] = gid
@@ -714,11 +702,11 @@ export record KindCount
 end
 
 --- Every derived kind's count of entries that ran, and of entries validated
---- without running, at `since` or later, in registration order.
+--- without running, at `since` or later, in number order.
 export function summary(e: Engine, since: integer): {KindCount}
     const out: {KindCount} = {}
     for _, t in ipairs(e.tables) do
-        if t.kind.compute ~= nil then
+        if e.kinds.derived[t.number] then
             local reran: integer, reused: integer = 0, 0
             for id = 1, #t.keys do
                 if t.ranAt[id] >= since then
@@ -727,7 +715,7 @@ export function summary(e: Engine, since: integer): {KindCount}
                     reused = reused + 1
                 end
             end
-            out[#out + 1] = KindCount(kind = t.kind.name, reran = reran, reused = reused)
+            out[#out + 1] = KindCount(kind = e.kinds.names[t.number], reran = reran, reused = reused)
         end
     end
 
@@ -735,8 +723,8 @@ export function summary(e: Engine, since: integer): {KindCount}
 end
 
 --- Whether the entry for `key` ran at `since` or later.
-export function reran(e: Engine, name: string, key: string, since: integer): boolean
-    const t = tableNamed(e, name)
+export function reran(e: Engine, kind: integer, key: string, since: integer): boolean
+    const t = e.tables[kind]
     const id = t.ids[key]
 
     return id ~= nil and t.ranAt[id] >= since
@@ -751,27 +739,29 @@ local function field(text: string): string
     return #text .. ":" .. text
 end
 
-local function readName(e: Engine, ref: integer): string
+local function readRecord(e: Engine, ref: integer): string
     const t = e.tables[kindOf(ref)]
 
-    return field(t.kind.name) .. field(t.keys[idOf(ref)])
+    return t.number .. ";" .. field(t.keys[idOf(ref)])
 end
 
 -- One entry's record: its kind, key and encoded value, then its reads by
 -- content, sorted.
-local function entryRecord(e: Engine, t: Table, id: integer, encode: function(value: any): string): string
+local function entryRecord(e: Engine, t: Table, id: integer): string
     const reads: {string} = {}
     const first = t.readStart[id]
     for i = first, first + t.readCount[id] - 1 do
-        reads[#reads + 1] = readName(e, e.readRef[i])
+        reads[#reads + 1] = readRecord(e, e.readRef[i])
     end
     table.sort(reads)
 
-    return field(t.kind.name) .. field(t.keys[id]) .. field(encode(t.value[id])) .. #reads .. ";" .. table.concat(reads)
+    return t.number .. ";" .. field(
+        t.keys[id]
+    ) .. field(e.kinds.encode(t.number, t.value[id])) .. #reads .. ";" .. table.concat(reads)
 end
 
 --- The records of every written entry reachable from `requests`, by the
---- content key `kind NUL key`.
+--- kind number and key, `number NUL key`.
 ---
 --- Reachability follows each entry's current reads, so the set depends on
 --- what was requested and not on which requests ran in which engine.
@@ -780,7 +770,7 @@ export function entries(e: Engine, requests: {Request}): {[string]: string}
     const visited: {[integer]: boolean} = {}
     const pending: {integer} = {}
     for _, request in ipairs(requests) do
-        const t = tableNamed(e, request.name)
+        const t = e.tables[request.kind]
         const id = t.ids[request.key]
         if id then
             pending[#pending + 1] = pack(t.number, id)
@@ -793,9 +783,8 @@ export function entries(e: Engine, requests: {Request}): {[string]: string}
             visited[ref] = true
             const t = e.tables[kindOf(ref)]
             const id = idOf(ref)
-            const encode = t.kind.encode
-            if encode and t.state[id] == DONE then
-                out[t.kind.name .. "\0" .. t.keys[id]] = entryRecord(e, t, id, encode)
+            if e.kinds.written[t.number] and t.state[id] == DONE then
+                out[t.number .. "\0" .. t.keys[id]] = entryRecord(e, t, id)
             end
             const first = t.readStart[id]
             for i = first, first + t.readCount[id] - 1 do

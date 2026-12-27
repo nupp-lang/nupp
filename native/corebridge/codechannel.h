@@ -13,10 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The runtime a C compiler built is the one stitched code calls. The owned
- * backend's functions keep registers by its own convention. */
-#if defined(NUPP_CORE_CATALOG_RUNTIME) && !defined(NUPP_CORE_OWNED_RUNTIME)
-#define NUPP_CORE_STITCHES
+#ifdef NUPP_CORE_CATALOG_RUNTIME
 #include "../corec/stencilcalls.h"
 #endif
 
@@ -33,7 +30,8 @@ enum codeoperation {
   CODE_STORE32,
   CODE_STORE64,
   CODE_CALL,
-  CODE_HANDLER
+  CODE_HANDLER,
+  CODE_ADD
 };
 
 /* The compile requests a thread's running program has made and its compiler
@@ -171,6 +169,20 @@ static int spanwithin (uintptr_t low, size_t width, uintptr_t start,
   return low >= start && bytes >= width && low - start <= bytes - width;
 }
 
+/* Whether the `width` bytes at `low` lie wholly in pages CODE_MAP answered
+ * that CODE_PROTECT has sealed, or in ones it has not, as `sealed` says. The
+ * caller holds the lock. */
+static int keptspan (uintptr_t low, size_t width, int sealed) {
+  for (size_t at = 0; at < codepagecount; at++) {
+    if (codepages[at].sealed == sealed &&
+        spanwithin(low, width, codepages[at].start, codepages[at].bytes)) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
 /* Stores the low `width` bytes of `word` at `code`: 1, or 0 when they do
  * not lie wholly in pages CODE_MAP answered and CODE_PROTECT has not
  * sealed, nor in a record this thread's compiler took. The store is made
@@ -188,11 +200,7 @@ static uint64_t storecode (void *code, uint64_t word, size_t width) {
   }
 
   lockcodepages();
-
-  for (size_t at = 0; at < codepagecount && !allowed; at++) {
-    allowed = !codepages[at].sealed &&
-              spanwithin(low, width, codepages[at].start, codepages[at].bytes);
-  }
+  allowed = allowed || keptspan(low, width, 0);
 
   if (allowed) {
     if (width == sizeof(uint32_t)) {
@@ -266,7 +274,7 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
       return storecode(code, bytes, sizeof(uint32_t));
     case CODE_STORE64:
       return storecode(code, bytes, sizeof(uint64_t));
-#ifdef NUPP_CORE_STITCHES
+#ifdef NUPP_CORE_CATALOG_RUNTIME
     case CODE_CALL:
       return code ? nuppstencilcall(code, bytes) : 0;
     case CODE_HANDLER:

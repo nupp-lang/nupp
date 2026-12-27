@@ -1,23 +1,22 @@
 -- Closures, captures, errors and metamethods through the partial evaluator:
 -- every function owner of the core guest fixture, nested ones included, is
--- built by the evaluator into the tagged guest graph, the program verifies
--- whole, and interpretation of its core form answers what the core runs.
+-- built by the evaluator into the tagged guest graph, and the program verifies
+-- whole.
 -- The core runs the fixture (tests/core/guests/run.lua, case peClosures).
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpeclosures"
@@ -84,33 +83,6 @@ function M.writtenCapturesAreCells()
         inner = "1 1 0 1",
         metered = "0 0 0 2"
     })
-end
-
--- All-known interpretation of the core form answers what the core runs,
--- raises and their order included.
-function M.interpretationAnswersTheFixture()
-    local function run(name, ...)
-        return interpret.run(core, name, table.pack(...))[1]
-    end
-
-    test.eq(run("factorial", 5), 120)
-    test.eq(run("guarded", false), "a,b,ok")
-    test.eq(run("guarded", true), "a,stop")
-    test.eq(run("ordered"), "call,first,second,second failed")
-    test.eq(run("inner"), 42)
-    test.eq(run("metered", 3, 4), 14)
-    test.eq(interpret.run(core, "adder", table.pack(5))[1](1), 6)
-    local next = interpret.run(core, "counter", table.pack(10))[1]
-    test.eq(next(), 11)
-    test.eq(next(), 12)
-end
-
--- Module state is the initializer's: interpretation refuses it rather than
--- read what the build never ran.
-function M.interpretationRefusesModuleState()
-    local ok, problem = pcall(interpret.run, core, "tally", table.pack(2))
-    test(not ok)
-    assert(tostring(problem):find("module state", 1, true), tostring(problem))
 end
 
 return M

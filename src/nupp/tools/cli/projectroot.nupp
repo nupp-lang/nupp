@@ -1,5 +1,4 @@
 -- Selects the manifest root while leaving file arguments relative to the caller.
-module nupp.tools.cli.projectroot
 
 const fs = require("nupp.compiler.fs")
 const packagemanifest = require("nupp.compiler.packagemanifest")

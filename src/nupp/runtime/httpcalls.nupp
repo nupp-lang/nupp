@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.httpcalls
 
 --- Private operations on the core's borrowed native loop. The service scope
 --- owns the tokens. Callbacks never enter guest code.
@@ -33,4 +32,4 @@ local record HttpCalls
     failure: function(request: integer): string?
 end
 
-export = HttpCalls
+return HttpCalls

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.temporaryhooks
 
 export type Hooks = {
     candidate: function(directory: boolean, prefix: string, suffix: string, within: string): (string?, string?),

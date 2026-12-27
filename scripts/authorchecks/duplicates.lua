@@ -7,15 +7,33 @@ local change = dofile("scripts/authorchecks/change.lua")
 local json = dofile("scripts/authorchecks/json.lua")
 local M = {}
 
+-- The folder `path` is in: `.` for a file at the top of the checkout.
+local function folderOf(path)
+    return path:match("^(.*)/[^/]+$") or "."
+end
+
+--- The files git tracks directly in `folder`, among those `paths` lists one to a
+--- line, which hold the folders below it too.
+function M.within(folder, paths)
+    local out = {}
+    for path in paths:gmatch("[^\n]+") do
+        if folderOf(path) == folder then
+            out[#out + 1] = path
+        end
+    end
+
+    return out
+end
+
 --- The changed `.nupp` source files and their folders' other `.nupp` files,
---- sorted. `list(folder)` names a folder's files, and "" is the top folder.
+--- sorted. `list(folder)` names a folder's files, `.` being the top one.
 function M.inputs(c, list)
     local changed, folders = {}, {}
     for _, file in ipairs(c.files) do
         local path = file.path
         if path and file.status ~= "D" and path:match("%.nupp$") and #file.added > 0 then
             changed[#changed + 1] = path
-            folders[path:match("^(.*)/[^/]+$") or ""] = true
+            folders[folderOf(path)] = true
         end
     end
     local set = {}
@@ -74,16 +92,7 @@ end
 
 function M.check(c, ctx)
     local inputs = M.inputs(c, function(folder)
-        local prefix = folder == "" and "" or folder .. "/"
-        local out = change.command("git ls-files -- " .. change.quote(prefix .. "*.nupp"))
-        local paths = {}
-        for path in out:gmatch("[^\n]+") do
-            if path:match("^" .. prefix:gsub("%p", "%%%0") .. "[^/]+$") then
-                paths[#paths + 1] = path
-            end
-        end
-
-        return paths
+        return M.within(folder, (change.command("git ls-files -- " .. change.quote(folder .. "/*.nupp"))))
     end)
     if #inputs == 0 then
         return {notes = {"no changed .nupp source"}}

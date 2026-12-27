@@ -1,5 +1,3 @@
-module nupp.compiler.vm.slotcontract
-
 local kinds = {
     vararg = {uint64 = true},
     v = {uint64 = true},

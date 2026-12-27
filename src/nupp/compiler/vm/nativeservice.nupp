@@ -1,5 +1,3 @@
-module nupp.compiler.vm.nativeservice
-
 local unit = require("nupp.compiler.vm.nativeunit")
 local nativebindings = require("nupp.compiler.vm.nativebindings")
 local targetlayout = require("nupp.compiler.targetlayout")
@@ -2320,9 +2318,11 @@ local function verifyManagedRecipe(g: any, recipe: any, value: integer): nil
         end
         rows[row.args] = row
     end
-    local formal = function(index: integer): any
+
+    local function formal(index: integer): any
         return {block = {dst = {index}}, at = 1}
     end
+
     local resultRow
     local acquisitions = {}
     local initialization = {}
@@ -4015,6 +4015,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.coretables",
         "nupp.runtime.vm.valuearray",
         "nupp.runtime.core.guestcatalog",
+        "nupp.runtime.core.debugrows",
         "nupp.runtime.core.chunkadmission",
         "nupp.runtime.core.chunkopcodes",
         "nupp.runtime.core.librarylayouts",

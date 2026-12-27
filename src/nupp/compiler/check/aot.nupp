@@ -1,5 +1,3 @@
-module nupp.compiler.check.aot
-
 local apiidentity = require("nupp.compiler.apiidentity")
 local reducerContracts = require("nupp.compiler.aot.reducers")
 

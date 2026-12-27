@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestlib
-
 -- Lua library functions the final core implements, reached through the
 -- core-only LibCall opcode: the handler passes up to four argument values and
 -- `call` answers the result value, from the subject modules (gueststrings,
@@ -485,6 +483,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == tablelibrary.SNAPSHOT_METATABLE then
         return guestmeta.snapshotMetatable(a)
     elseif id == snapshotlibrary.SNAPSHOT_CODE_IDENTITY then
+        if a ~= values.NIL then
+            return guestnumbers.randomSequence(ctx, a)
+        end
+
         return guestsnapshot.codeIdentity(ctx)
     elseif id == snapshotlibrary.SNAPSHOT_CHUNK then
         if a == (values.TAG_INTEGER | values.PAYLOAD) then
@@ -498,7 +500,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == snapshotlibrary.SNAPSHOT_NEW_OBJECT then
         return guestsnapshot.newObject(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_CAPTURE then
-        return guestsnapshot.capture(a, b)
+        return guestsnapshot.capture(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_FILL then
         return guestsnapshot.fill(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_THREAD_STATE then
@@ -613,7 +615,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == librarycalls.SETMETATABLE then
         return guestmeta.setMetatable(ctx, a, b)
     elseif id == librarycalls.RECORD_IS then
-        return guestmeta.recordIs(a, b)
+        return guestmeta.recordIs(ctx, a, b)
     elseif id == librarycalls.GETMETATABLE then
         return guestmeta.getMetatable(ctx, a)
     elseif id == librarycalls.RAWGET then

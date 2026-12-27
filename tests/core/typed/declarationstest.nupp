@@ -15,8 +15,6 @@ local M = {}
 local HEADER = "format 1 sealed 0 digest -\n"
 
 local FAMILY = [[
-module nupp.runtime.typed.handlers.sample
-
 const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
 local {nextWord} = require("nupp.runtime.typed.handlers.fields")
@@ -34,8 +32,6 @@ end
 ]]
 
 local FIELDS = [[
-module nupp.runtime.typed.handlers.fields
-
 const declare = require("nupp.runtime.typed.declare")
 
 export function nextWord(pc: voidptr): voidptr

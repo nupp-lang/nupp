@@ -5,21 +5,20 @@
 -- values it holds. The core runs the fixture (tests/core/guests/run.lua,
 -- case peState), whose result includes state the initializer set after the
 -- reading function was defined.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpestate"
@@ -84,16 +83,6 @@ function M.stateIsReadThroughItsCells()
         stepped = "1 0 0",
         boxed = "1 0 0"
     })
-end
-
--- Module state is the initializer's: interpretation refuses it rather than
--- read what the build never ran.
-function M.interpretationRefusesModuleState()
-    for _, name in ipairs({"current", "stepped"}) do
-        local ok, problem = pcall(interpret.run, core, name, table.pack())
-        test(not ok, name)
-        assert(tostring(problem):find("module state", 1, true), tostring(problem))
-    end
 end
 
 return M

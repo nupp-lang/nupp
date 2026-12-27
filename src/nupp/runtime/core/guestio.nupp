@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestio
-
 -- The host's services a program reaches through the core's library calls:
 -- the file system calls under the program's file layer (filecalls) and its
 -- reactor (pollcalls, poolcalls) and process layer (processcalls), the
@@ -22,6 +20,7 @@ const hostprocess = require("nupp.runtime.core.hostprocess")
 const clock = require("nupp.runtime.core.hostclock")
 const guestgc = require("nupp.runtime.core.guestgc")
 const stitching = require("nupp.runtime.core.stitching")
+const failurereport = require("nupp.runtime.core.failurereport")
 const guesttime = require("nupp.runtime.core.guesttime")
 const guestfiles = require("nupp.runtime.core.guestfiles")
 const guesthttp = require("nupp.runtime.core.guesthttp")
@@ -250,6 +249,9 @@ export function files(ctx: voidptr, op: uint64, a: uint64, b: uint64, c: uint64)
     end
     if operation >= librarylayouts.STITCH_FIRST and operation <= librarylayouts.STITCH_LAST then
         return stitching.call(ctx, operation, a, b, c)
+    end
+    if operation == librarylayouts.REPORT_START then
+        return failurereport.start(ctx, a, b)
     end
     if operation >= librarylayouts.CLOCK_FIRST and operation <= librarylayouts.CLOCK_LAST then
         return guesttime.call(ctx, operation, a, b, c)

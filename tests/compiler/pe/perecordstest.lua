@@ -2,21 +2,20 @@
 -- checked program is built by the evaluator into the tagged guest graph, the
 -- program compiles and verifies whole, and the allocation-elimination graph
 -- passes remove the records that do not escape.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "perecords"
@@ -251,22 +250,6 @@ function M.coreGuestFixtureLosesItsLocalRecord()
         end
     end
     assert(functions >= 10, "the fixture's functions")
-end
-
-function M.interpretationAnswersTheFixture()
-    local state = interpret.instance(fixture.core)
-
-    local function run(name, ...)
-        return interpret.apply(state, fixture.core.byName[name], table.pack(...))[1]
-    end
-
-    test.eq(run("local_sum", 2, 3), 23)
-    test.eq(run("aliased", 4), 12)
-    test.eq(run("checked_store", 4), 12)
-    test.eq(run("method", 1, 2), 7)
-    test.eq(run("distinct", 1), false)
-    test.eq(run("tables", 5), 19)
-    test.eq(run("chosen", 6), 14)
 end
 
 return M

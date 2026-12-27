@@ -16,6 +16,7 @@ a README.
 | [Rust regex test data](https://github.com/rust-lang/regex) | `1.12.4` | MIT or Apache-2.0 | Tests only | [notices/rust-regex-LICENSE-MIT.txt](notices/rust-regex-LICENSE-MIT.txt) |
 | [libffi](https://github.com/libffi/libffi) | `3.8.0` | MIT | Native core foreign calls | [notices/libffi-core-LICENSE.txt](notices/libffi-core-LICENSE.txt) |
 | [libuv](https://libuv.org/) | `1.53.0` | MIT | Native core TCP and DNS | [license](notices/libuv-LICENSE.txt), [Joyent-derived parts](notices/libuv-LICENSE-extra.txt) |
+| [ICU](https://icu.unicode.org/) | `79.1` | Unicode-3.0 and others | International domain names, on Linux | [notices/ICU-LICENSE.txt](notices/ICU-LICENSE.txt) |
 | [libcurl](https://curl.se/libcurl/) | `8.23.0` | curl | Native HTTP | [notices/libcurl-LICENSE.txt](notices/libcurl-LICENSE.txt) |
 | [OpenSSL](https://openssl-library.org/) | `3.5.9` | Apache-2.0 | Native HTTP | [notices/OpenSSL-LICENSE.txt](notices/OpenSSL-LICENSE.txt) |
 | [zlib](https://zlib.net/) | `1.4` | zlib | Compression, native HTTP | [notices/zlib-LICENSE.txt](notices/zlib-LICENSE.txt) |
@@ -32,7 +33,7 @@ compiler's runtime library. Its notice is repeated here so the release notices
 are complete in one place.
 
 `scripts/native-libraries` builds the pinned C libraries -- libffi, libuv,
-libcurl, OpenSSL, zlib, ISA-L and cmark-gfm -- with matched headers, and copies
+libcurl, ICU, OpenSSL, zlib, ISA-L and cmark-gfm -- with matched headers, and copies
 each notice into the artifact's own `notices/`. Curl is built against those
 exact OpenSSL and zlib artifacts. The libuv artifact also carries the BSD and
 ISC notices of individual upstream sources; ship that artifact's `notices/`

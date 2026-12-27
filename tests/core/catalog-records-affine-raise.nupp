@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsaffineraise
-
 -- An error a function that owns affine values raises itself, by error() or
 -- in a library call's own check, destroys its owners before it goes on, as
 -- one from a call does.

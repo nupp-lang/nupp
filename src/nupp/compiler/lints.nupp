@@ -10,7 +10,6 @@ can apply.
 A lint's level lives here and nowhere else, so changing a default is one edit and
 `nupp lints` cannot drift from what the checker does. See `docs/reference/lints.md`.
 ]]
-module nupp.compiler.lints
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 
@@ -30,6 +29,9 @@ export record Lint
 
     --- A line, for `nupp lints`.
     summary: string
+
+    --- Whether it may default to `off` in a category whose members otherwise may not.
+    optIn: boolean?
 end
 
 --- Every lint, in the order `nupp lints` reports them.
@@ -160,6 +162,14 @@ export const all = {
         level = "warning",
         summary = "a save policy overrides what fields of a record save"
     ),
+    Lint(
+        name = "redundant-alias",
+        code = "NUPP2523",
+        category = "style",
+        level = "off",
+        summary = "a local alias that only repeats the name it copies",
+        optIn = true
+    ),
 }
 
 -- Both spellings reach the same lint: a name is what a person writes, a code is what
@@ -199,6 +209,10 @@ local LEVELS: {[string]: boolean} = {off = true, note = true, warning = true, er
 --
 -- Migration lints report spellings that remain correct while a replacement is being
 -- adopted. Migration tooling opts in to find them without adding noise to every build.
+--
+-- A single lint in another category opts in with its own `optIn`: `redundant-alias` is
+-- a rule a project adopts for its own naming, and an alias that breaks it is not a
+-- mistake.
 local OPT_IN: {[string]: boolean} = {performance = true}
 
 --- What each category is for, keyed by its name.

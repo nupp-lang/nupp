@@ -2,7 +2,6 @@
 spectral-norm: the spectral norm of an infinite matrix, by ten rounds of the
 power method on its `n` by `n` corner.
 ]]
-module bgame.spectralnorm
 
 local function entry(i: integer, j: integer): number
     return 1.0 / ((i + j) * (i + j + 1) // 2 + i + 1)

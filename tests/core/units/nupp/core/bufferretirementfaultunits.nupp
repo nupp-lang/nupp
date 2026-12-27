@@ -1,5 +1,3 @@
-module nupp.core.bufferretirementfaultunits
-
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const weak = require("nupp.runtime.vm.gcweak")

@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.io.net.types
-
 export type Address = {
     --- The peer's address, as a literal. A link-local IPv6 address carries the
     --- zone it arrived through, as in `fe80::1%4`, so a reply reaches it; a

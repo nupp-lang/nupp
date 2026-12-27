@@ -1,5 +1,3 @@
-module nupp.compiler.apiidentity
-
 -- Public identities are independent of the source path carrying their declarations.
 -- Keep the preceding surface accepted until its compiler can bootstrap the move.
 

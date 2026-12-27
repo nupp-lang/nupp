@@ -1,5 +1,4 @@
 -- Puts arm64 code where it runs: calls bound, and far callees through veneers.
-module nupp.compiler.backend.arm64.place
 
 const {type Code} = require("nupp.compiler.backend.backend")
 const arm = require("nupp.compiler.backend.arm64.encode")

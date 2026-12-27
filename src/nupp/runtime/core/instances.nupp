@@ -1,5 +1,3 @@
-module nupp.runtime.core.instances
-
 const native = require("nupp.runtime.vm.intrinsics")
 const values = require("nupp.runtime.vm.values")
 

@@ -1,5 +1,3 @@
-module nupp.compiler.standardsurface
-
 local function facility(kind: string, effect: string): any
     return {kind = kind, effect = effect}
 end

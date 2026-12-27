@@ -9,8 +9,8 @@ local nogc: any = loader("nupp.compiler.check.nogc")
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 
-local HERE: any = loader("helpers.paths").absoluteTests
-local incli: any = loader("helpers.incli")
+local HERE: any = loader("tests.helpers.paths").absoluteTests
+local incli: any = loader("tests.helpers.incli")
 
 local M = {}
 
@@ -72,8 +72,10 @@ local function reportedFor(aot: any, edition: any): any
     end
     manifest:close()
     -- A missing require is visible only when the project really contains the
-    -- module the unresolved name would bind.
-    local module = assert(io.open(dir .. "/mathutil.nupp", "wb"))
+    -- module the unresolved name would bind. It is in a folder, because the
+    -- name of one at the top is its whole path, which is valid source.
+    assert(fs.mkdir(dir .. "/lib"))
+    local module = assert(io.open(dir .. "/lib/mathutil.nupp", "wb"))
     module:write(
         "local mathutil = {}\n"
         .. "function mathutil.double(value: number): number return value * 2 end\n"
@@ -82,9 +84,7 @@ local function reportedFor(aot: any, edition: any): any
     module:close()
     -- An inline module path is one only when it names a declared module.
     local declared = assert(io.open(dir .. "/textutil.nupp", "wb"))
-    declared:write(
-        "module textutil\n\n" .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n"
-    )
+    declared:write("" .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n")
     declared:close()
 
     local names = {}
@@ -143,8 +143,8 @@ local function workspaceCodes(entry: any, which: any): any
         assert(fs.writeFile(fs.join(base, "src/" .. path), source))
     end
 
-    writeProject("model", "", "model/shape.nupp", "module model.shape\nexport const value = 1\n")
-    writeProject("schema", model, "schema.nupp", "module schema\nexport const value = 2\n")
+    writeProject("model", "", "model/shape.nupp", "export const value = 1\n")
+    writeProject("schema", model, "schema.nupp", "export const value = 2\n")
     writeProject("client", which == "right" and schema .. ", " .. model or schema, "client.nupp", entry[which])
     local diagnostics = {}
     local result = loader("nupp.tools.build.project").check(fs.join(root, "client"), {diagnostics = diagnostics})

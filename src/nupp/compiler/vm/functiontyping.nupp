@@ -1,0 +1,380 @@
+--[[
+What the typed interpreter's lowering knows of a function before it emits it
+(specs/todo/compiler/core-interpreter.md): the class of each of its values, the records
+it builds and the cleanups it calls (`Facts`), what typed calls enter it with, and which
+of its calls pass typed objects (`Typing`).
+
+A whole program is typed at once: `Facts` for every function, then `whole`. A module
+piece (nupp.compiler.vm.corepiece) is typed alone. It works out its own functions' facts
+while the checked program is at hand, and calls another module's function by the entry
+that function's declaration gives it, `declared`, unless the module publishes that it has
+another. So a piece depends on what other modules declare and not on their bodies, and
+typed objects pass only between functions of one module.
+]]
+
+const bytecode = require("nupp.compiler.vm.corebytecode")
+const checkedkinds = require("nupp.compiler.vm.checkedkinds")
+const constructionsites = require("nupp.compiler.vm.constructionsites")
+const coretyping = require("nupp.compiler.vm.coretyping")
+const frameclosures = require("nupp.compiler.vm.frameclosures")
+const genericversions = require("nupp.compiler.vm.genericversions")
+const interfacecalls = require("nupp.compiler.vm.interfacecalls")
+const placement = require("nupp.compiler.placement")
+const slotassignment = require("nupp.compiler.vm.slotassignment")
+const typedentries = require("nupp.compiler.vm.typedentries")
+const typedrecords = require("nupp.compiler.vm.typedrecords")
+
+-- The registers of a class a function that takes or gives typed objects may use,
+-- which leaves the calls' windows and its loops' regions room.
+const OBJECT_REGISTERS = 120
+
+--- Each typed value's register, by value id, and how many each class takes.
+export record Registers
+    ints: {[integer]: integer}
+    floats: {[integer]: integer}
+    intCount: integer
+    floatCount: integer
+end
+
+--- What a function's own graph and the checker say of it. Plain data that names nothing
+--- by its program id, so a piece's key can hold it: `cleaners` are the ids its graph
+--- uses. `captures` is what the function does with its captures, and `makes` whether
+--- the closures it makes may go in its frame: a module's main chunk runs once, and the
+--- functions it makes are the ones that can have versions, which a frame's closure has
+--- none of.
+export type Facts = {
+    classes: {[integer]: string},
+    wraps: {[integer]: boolean},
+    constructions: {[integer]: constructionsites.Construction},
+    cleaners: {[integer]: integer},
+    methods: {[integer]: integer},
+    fits: boolean,
+    makes: boolean,
+    captures: frameclosures.Captures,
+    entry: typedentries.Entry?,
+    callees: {[integer]: typedrecords.Signature}
+}
+
+--- What `derive` reads (nupp.compiler.vm.coregraphexecutable): function `id`, its graph
+--- and its facts, the typed entries of the functions it calls by id, how its graph
+--- reads, its constructions by the value that made each, and by block the objects its
+--- calls pass and the interface methods they call. `versions` is the version of a
+--- generic each of its calls runs, by contract, and `version` its own key when it is
+--- one (nupp.compiler.vm.genericversions). `captured` holds the values that may be
+--- cells in another frame's storage, and `captures`, by id, what each function whose
+--- closures may go in this one's does with its captures.
+export type Typing = {
+    id: integer,
+    graph: any,
+    version: string?,
+    versions: {[integer]: genericversions.Target},
+    classes: {[integer]: string},
+    wraps: {[integer]: boolean},
+    entries: {[integer]: typedentries.Entry},
+    constructions: {[integer]: constructionsites.Construction},
+    read: typedrecords.Reader,
+    callees: {[integer]: typedrecords.Signature},
+    methods: {[integer]: integer},
+    captured: {[integer]: boolean},
+    captures: {[integer]: frameclosures.Captures},
+    objects: boolean
+}
+
+--- The registers of the values of `g` that `class` types, or nil when they
+--- outgrow a class's window.
+export function registers(g: any, class: {[integer]: string}): Registers?
+    local out = Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
+    -- A typed parameter, live in every block, keeps a register of its own, in
+    -- the order typed calls pass them; every other typed value shares its
+    -- class's registers with the values not live beside it, as value slots
+    -- are shared.
+    for value = 1, g.nparams as integer do
+        if class[value] == "i" then
+            out.ints[value], out.intCount = out.intCount, out.intCount + 1
+        elseif class[value] == "f" then
+            out.floats[value], out.floatCount = out.floatCount, out.floatCount + 1
+        end
+    end
+    for _, name in ipairs({"i", "f"}) do
+        local assigned, used = slotassignment.assignSlots(g, function(value: integer): boolean
+            return value > g.nparams and class[value] == name
+        end)
+        local base = name == "i" and out.intCount or out.floatCount
+        local into = name == "i" and out.ints or out.floats
+        for value, slot in pairs(assigned as {[integer]: integer}) do
+            into[value] = base + slot
+        end
+        if name == "i" then
+            out.intCount = base + used
+        else
+            out.floatCount = base + used
+        end
+    end
+    if out.intCount + 1 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
+        return nil
+    end
+
+    return out
+end
+
+-- `made` with only what the lowering reads of its proof, whose refusals hold the
+-- checker's nodes.
+local function kept(made: constructionsites.Construction): constructionsites.Construction
+    return constructionsites.Construction(
+        name = made.name,
+        key = made.key,
+        fields = made.fields,
+        proof = placement.Proof(class = made.proof.class, opcode = made.proof.opcode, reason = "", refused = {})
+    )
+end
+
+--- The checked owner, among `owners` by the ids `view` uses, of the function invoke
+--- `term` of `view` calls, or nil when it is not known. A protected or handled call
+--- answers a status before the callee's results, so it has none.
+export function calleeOf(view: any, owners: {any}, term: any): any
+    local contract = view.contracts[term.contract + 1]
+    if contract == nil or contract.protected or contract.handled or contract.target == view.schema.absent then
+        return nil
+    end
+
+    return owners[(contract.target as integer) + 1]
+end
+
+--- The facts of `g`, the graph of checked `owner`, whose signature is `signature`.
+--- `callee(term)` is the checked owner of the function invoke `term` calls,
+--- when it is known, and `idOf` the id the graph uses for the function with a program
+--- owner id, or nil for one it can't name. The entry is what its own body allows:
+--- `place` decides which objects it takes and gives. `bound` gives the kinds of the
+--- type parameters of a generic's version, by name, and `generic` is that generic's
+--- checked owner, where `owner` is the version.
+export function facts(
+    g: any,
+    owner: any,
+    signature: any,
+    callee: function(any): any,
+    idOf: function(integer): integer?,
+    bound: {[string]: string}?,
+    generic: any
+): Facts
+    local held = bound ~= nil and checkedkinds.under(g, bound) or checkedkinds.of(g)
+    local classes = coretyping.classes(g, owner, callee, held)
+    local wraps = checkedkinds.wrapsOf(g)
+    if bound ~= nil then
+        -- What the ordinary body does boxed wraps, and its version answers the same.
+        local ordinary = coretyping.classes(g, generic, callee, checkedkinds.of(g))
+        for value, class in pairs(classes) do
+            if class == "i" and ordinary[value] ~= "i" then
+                wraps[value] = true
+            end
+        end
+    end
+    local used = registers(g, classes)
+    if used == nil then
+        classes = {}
+    end
+    local constructions: {[integer]: constructionsites.Construction} = {}
+    for value, made in pairs(constructionsites.of(g)) do
+        constructions[value] = kept(made)
+    end
+    local cleaners: {[integer]: integer} = {}
+    for value, cleaner in pairs(constructionsites.cleanupsOf(g)) do
+        local id = idOf(cleaner)
+        if id ~= nil then
+            cleaners[value] = id
+        end
+    end
+
+    return {
+        classes = classes,
+        wraps = wraps,
+        constructions = constructions,
+        cleaners = cleaners,
+        methods = interfacecalls.of(g),
+        fits = used ~= nil and used.intCount <= OBJECT_REGISTERS and used.floatCount <= OBJECT_REGISTERS,
+        makes = owner.kind == "function",
+        captures = frameclosures.captures(g, slotassignment.IMMEDIATE_OPERANDS, typedrecords.aliasesOf),
+        entry = typedentries.entryOf(g, signature, classes),
+        callees = {}
+    }
+end
+
+--- A version of a generic to type: its function's `id`, its generic's place among the
+--- graphs it is typed with, its key, and by contract the version each of its calls
+--- runs.
+export type Placed = {
+    id: integer,
+    generic: integer,
+    key: string,
+    calls: {[integer]: genericversions.Target}
+}
+
+--- What each function of `graphs`, whose facts are `known` in the same order, does with
+--- its captures, by id.
+export function capturesOf(graphs: {any}, known: {Facts}): {[integer]: frameclosures.Captures}
+    local out: {[integer]: frameclosures.Captures} = {}
+    for index, g in ipairs(graphs) do
+        out[g.programOwner as integer] = known[index].captures
+    end
+
+    return out
+end
+
+--- The typing of `g`, whose facts are `known`, where the functions it calls have typed
+--- `entries`, those it makes closures of do what `captures` says with their captures,
+--- and its calls run the versions `calls` gives, by contract. It is `version` when `g`
+--- is derived as one.
+export function typing(
+    g: any,
+    known: Facts,
+    captures: {[integer]: frameclosures.Captures},
+    entries: {[integer]: typedentries.Entry},
+    calls: {[integer]: genericversions.Target}?,
+    version: Placed?
+): Typing
+    local read = typedrecords.reader(g, slotassignment.IMMEDIATE_OPERANDS, typedentries.landsErrors(g), known.cleaners)
+
+    return {
+        id = version ~= nil and version.id or g.programOwner,
+        graph = g,
+        version = version ~= nil and version.key or nil,
+        versions = version ~= nil and version.calls or calls or {},
+        classes = known.classes,
+        wraps = known.wraps,
+        entries = entries,
+        constructions = typedrecords.madeAt(read, known.constructions),
+        read = read,
+        callees = known.callees,
+        methods = known.methods,
+        captured = known.captures.held,
+        captures = known.makes and captures or {},
+        objects = known.fits
+    }
+end
+
+--- Decides which objects the functions of `view` pass each other: those of its graphs,
+--- in the order `known` holds their facts. Gives each one's facts its entry and what
+--- its calls' functions take and give. `view` holds a program's or a module's graphs
+--- and contracts. The facts of its generics' `versions`, when it has any, follow its
+--- graphs', whose calls run the versions `calls` gives. Answers their typings in the
+--- same order, which share one table of entries.
+export function place(
+    view: any,
+    known: {Facts},
+    versions: {Placed}?,
+    calls: {[integer]: genericversions.Target}?
+): {Typing}
+    local entries: {[integer]: typedentries.Entry} = {}
+    local captures = capturesOf(view.graphs, known)
+    local typings: {Typing} = {}
+    for index, g in ipairs(view.graphs) do
+        typings[index] = typing(g, known[index], captures, entries, calls)
+    end
+    for _, version in ipairs(versions or {}) do
+        local index = #typings + 1
+        typings[index] = typing(view.graphs[version.generic], known[index], captures, entries, nil, version)
+    end
+    for index, made in ipairs(typings) do
+        local entry = known[index].entry
+        if entry ~= nil then
+            entries[made.id] = entry
+        end
+    end
+    typedentries.place(view, typings, entries)
+    for index, made in ipairs(typings) do
+        known[index].entry = entries[made.id]
+    end
+
+    return typings
+end
+
+--- As `place`, for a whole program `view` whose functions' checked owners are `owners`,
+--- but each module as though it were typed alone, as its piece is: so a program built
+--- from its pieces is the one built whole.
+export function placeApart(
+    view: any,
+    known: {Facts},
+    owners: {any},
+    versions: {Placed},
+    calls: {[integer]: genericversions.Target}
+): {Typing}
+    local groups: {any} = {}
+    local byScope: {[any]: any} = {}
+    -- By function id, its place in `known`, and its place in its group's graphs.
+    local byId: {[integer]: integer} = {}
+    local within: {[integer]: integer} = {}
+    for index, g in ipairs(view.graphs) do
+        local scope = owners[(g.programOwner as integer) + 1].scope
+        local group = byScope[scope]
+        if group == nil then
+            group = {graphs = {}, contracts = view.contracts, schema = view.schema, known = {}, at = {}, versions = {}}
+            groups[#groups + 1], byScope[scope] = group, group
+        end
+        local into = #group.graphs + 1
+        group.graphs[into], group.known[into], group.at[into] = g, known[index], index
+        byId[g.programOwner as integer], within[index] = index, into
+    end
+    for index, version in ipairs(versions) do
+        local group = byScope[owners[(view.graphs[version.generic].programOwner as integer) + 1].scope]
+        local at = #view.graphs + index
+        group.known[#group.known + 1], group.at[#group.at + 1] = known[at], at
+        group.versions[
+            #group.versions + 1
+        ] = {id = version.id, generic = within[version.generic], key = version.key, calls = version.calls}
+        byId[version.id] = at
+    end
+    local typings: {Typing} = {}
+    for _, group in ipairs(groups) do
+        for at, made in ipairs(place(group, group.known, group.versions, calls)) do
+            typings[group.at[at]] = made
+        end
+    end
+
+    -- A call from another module sees what the callee's module publishes of it.
+    local function publish(id: integer, into: {[integer]: typedentries.Entry}): nil
+        local callee = byId[id]
+        local entry = callee ~= nil
+            and into[id] == nil
+            and typedentries.named(typedentries.text(known[callee as integer].entry))
+            or nil
+        if entry ~= nil then
+            into[id] = entry
+        end
+    end
+
+    for _, contract in ipairs(view.contracts) do
+        local id, from = contract.target as integer, contract.owner as integer
+        if byId[id] ~= nil and owners[id + 1].scope ~= owners[from + 1].scope then
+            publish(id, typings[assert(byId[from])].entries)
+        end
+    end
+    for _, made in ipairs(typings) do
+        for _, target in pairs(made.versions) do
+            publish(target.id, made.entries)
+        end
+    end
+
+    return typings
+end
+
+--- The entry the declaration of checked `owner` gives it, as `typedentries.text` writes
+--- it, when its signature is `signature`: what another module's typed calls take it to
+--- have, unless its module publishes otherwise. One that takes any number of arguments
+--- has none, as in `typedentries.entryOf`.
+export function declared(owner: any, signature: any): string
+    if signature.variadic then
+        return ""
+    end
+    local kinds: {string} = signature.params
+    local params: {string} = {}
+    for index, kind in ipairs(owner.paramKinds) do
+        params[index] = coretyping.kindClass(kind) or "v"
+        if params[index] == "v" and kinds[index] ~= "value" then
+            return ""
+        end
+    end
+    if #params ~= #kinds then
+        return ""
+    end
+
+    return typedentries.text({params = params, result = coretyping.kindClass(owner.resultKind) or "v"})
+end

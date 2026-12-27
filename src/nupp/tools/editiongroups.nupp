@@ -6,7 +6,6 @@ only its name changes. It moves when it checks as Nupp and means the same in
 either edition. Otherwise it stays, and each thing in the way is flagged at its
 position in `groups.lua`.
 ]]
-module nupp.tools.editiongroups
 
 local fs = require("nupp.compiler.fs")
 local parser = require("nupp.compiler.syntax.parser")

@@ -1,5 +1,3 @@
-module example.routing
-
 local core = require("serde")
 
 export type Location = "header" | "query" | "body" | "stream"

@@ -1,5 +1,3 @@
-module nupp.core.catalogtablespacked
-
 -- Packed array parts (runtime Decision 15): a table made for a checked
 -- `{T}` of integers, floats or booleans keeps its elements raw, and
 -- storagecalls.packedkind reads which kind (8 integer, 10 float, 11

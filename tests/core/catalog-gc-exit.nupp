@@ -1,5 +1,3 @@
-module nupp.core.cataloggcexit
-
 -- os.exit(code, true) finalizes every marked table before the program
 -- ends, as Lua's lua_close does, newest first; os.exit(code) would not.
 local alive: any = {}

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.nativewindow
 
 --[[
 The native window provider: one SDL3 window on macOS, Windows, X11 or Wayland.
@@ -155,7 +154,9 @@ local record Native is contracts.MutableWindow
     end
 
     function frames(borrows self): types.FrameSource borrows (self)
-        return || -> self:nextFrame()
+        return function(): number?
+            return self:nextFrame()
+        end
     end
 
     function shutdown(borrows self): nil

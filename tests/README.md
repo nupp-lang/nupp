@@ -30,14 +30,14 @@ cases so editing one behavior does not change every package.
 
 ## Discovery
 
-`tests/run.lua` discovers `*test.lua` and `*test.nupp` recursively. Suite names
+The runner (`src/nupp/tools/test`) discovers `*test.lua` and `*test.nupp` recursively. Suite names
 must be unique across directories and languages; duplicate names are errors.
 Directories named `fixtures`, `corpus`, `sessions`, `helpers`, `data`,
 `node_modules`, `.git`, `.rocks`, or `build` are excluded from discovery.
 
 A directory does not choose an execution lane. The runner retains its isolation
-rules and source checks, and `tests/groups.lua` defines named selections by suite
-name. Use `require("helpers.paths")` in Lua suites for the repository root or
+rules and source checks, and `tests/groups.nupp` defines named selections by suite
+name. Use `require("tests.helpers.paths")` for the repository root or
 shared test directory, rather than counting parent directories from a suite.
 The `tests` field preserves relative paths; use `absoluteTests` for commands that
 change their working directory, and `root` for the absolute repository root.
@@ -51,7 +51,7 @@ On a shared machine, set `NUPP_LOCAL_TEST_JOBS=5` to pass `--jobs=5` to the
 test runner. Zero or an unset variable keeps automatic sizing. This setting
 also applies to automatically sized shards in `scripts/validate-local`.
 
-`tests/groups.lua` returns named groups and repository policy. Its scope map
+`tests/groups.nupp` returns named groups and repository policy. Its scope map
 assigns every suite a coverage obligation; `--scope=NAME` selects that obligation,
 while `--lane=NAME` selects its execution constraints. Delivery is explicit and
 CI uses `--scope=all --fresh` to keep its coverage.

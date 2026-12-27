@@ -21,7 +21,6 @@ print(level.root.name)
 own.drop(level)
 ```
 ]]
-module region
 
 --- A value and everything it reaches, freed together when this is dropped.
 export record Region<T> is own.Closeable

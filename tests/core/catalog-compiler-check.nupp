@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilercheck
-
 -- The compiler CLI's `nupp check` run on the core through its real root
 -- (`nupp.tools.vm.root`, what bin/nupp starts), over a clean file and one
 -- with a deliberate type error. Its exit status answers here; the diagnostic

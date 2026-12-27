@@ -1,5 +1,3 @@
-module example.binarypositional
-
 local core = require("serde")
 local integers = require("example.binarynumbers")
 

@@ -2,7 +2,6 @@
 -- (specs/todo/compiler/incremental-core.md, task incr-intern): one pool a kind,
 -- sharded by a hash of the content, interned into from several worker lanes at
 -- once, and never the source of a byte a cache or an image writes.
-module nupp.compiler.intern.interntest
 
 local test = require("assert")
 local intern = require("nupp.compiler.intern")

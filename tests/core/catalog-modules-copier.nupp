@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulescopier
-
 -- Copies `twice` out of a partner that is still loading. Main's partner has
 -- published a forwarder for it: a function, whose call raises until the
 -- partner's statement has run and calls the function from then on.

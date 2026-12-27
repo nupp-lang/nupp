@@ -1,6 +1,5 @@
 -- The owned backend's register allocator and the checker that proves its
 -- allocations (nupp.compiler.backend.allocate, allocationcheck).
-module nupp.compiler.s0.s0allocationtest
 
 local ir = require("nupp.compiler.backend.ir")
 local reader = require("nupp.compiler.backend.reader")
@@ -488,4 +487,36 @@ export function large(): string
     end
 
     return "S0 allocation of a large function passed"
+end
+
+-- Saving, a parameter nothing reads takes a register from no value that is
+-- live: the two vectors each arm carries to `block3` hold both the registers
+-- there are, and a vector has no slot to go to.
+export function unreadParametersTakeNoRegister(): string
+    local t = target(true)
+    t.saveAcrossCalls = true
+    local f = parse(
+        [[
+function %unread(i64) -> i64 tail {
+block0(v0: i64):
+    v1 = vload.i64x2 v0
+    v2 = vload.i64x2 v0+16
+    brif v0, block1(), block2()
+block1:
+    store.i64 v0, v0+32
+    jump block3(v1, v2)
+block2:
+    jump block3(v2, v1)
+block3(v3: v128, v4: v128):
+    v5 = vbin.i64x2 add v1, v2
+    v6 = vreduce.i64x2 add v5
+    return v6
+}
+]]
+    )
+    local a = allocate.run(f, t)
+    assert(check.run(f, t, a))
+    assert(a.location[1] ~= a.location[2], "S0 allocation: two live vectors share a register")
+
+    return "S0 allocation of parameters nothing reads passed"
 end

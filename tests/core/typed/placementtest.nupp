@@ -153,6 +153,48 @@ return run
     test.eq(found.Node.refused[2].reason, "the callee keeps its parameter node")
 end
 
+function M.aRecordWithARestorePolicyIsCollectedWhereverItGoes(): nil
+    local found = proofs(
+        [[
+local snapshot = require("nupp.snapshot")
+export record Meter
+    name: string
+end
+export record Dial
+    meter: Meter
+end
+export record Gauge
+    level: integer
+end
+export const policy = snapshot.policy<Meter, string>({
+    capture = |value: Meter| -> value.name,
+    prepare = |state: string, _: snapshot.RestoreContext| -> Meter(name = state),
+})
+local function stays(): integer
+    local meter = Meter(name = "fuel")
+    local gauge = Gauge(level = #meter.name)
+    return gauge.level
+end
+local function inside(meter: Meter): string
+    local dial = Dial(meter = meter)
+    return dial.meter.name
+end
+return {stays = stays, inside = inside}
+]]
+    )
+    test.eq(found.Meter.class, "gc")
+    for _, refusal in ipairs(found.Meter.refused) do
+        if refusal.class == "frame" or refusal.class == "owned" then
+            test(
+                refusal.reason == "its type has a restore policy" or refusal.reason == "it is not affine",
+                refusal.reason
+            )
+        end
+    end
+    test.eq(found.Gauge.class, "frame", "a record with no policy keeps its frame storage")
+    test.eq(found.Dial.class, "frame", "so does one that holds a collected record")
+end
+
 function M.aCalleeThatBuildsSomethingElseKeepsTheFrame(): nil
     local found = proofs(
         [[

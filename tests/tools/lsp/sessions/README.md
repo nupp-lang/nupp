@@ -19,5 +19,5 @@ A recording returns:
     states    its successive full texts; the first is what it was opened with
     probes    positions asked for definition and hover at the end
 
-Add one by dropping a `.lua` file in this directory. It becomes its own test
+Add one by adding a Nupp module in this directory. It becomes its own test
 case, named after the file.

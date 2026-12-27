@@ -1,0 +1,265 @@
+local loader: any = require
+local testAssert = require("assert")
+-- A body rendered to run while a program is compiled keeps all of what it says.
+--
+-- A sample holds each kind of statement and expression the parser makes. What
+-- it says is written out word for word, or the part that cannot run is
+-- refused; a part that is neither would run as if it were not written. The
+-- kinds, and the parts each may hold, are read from the syntax tree's own
+-- module, so a new one needs a sample here.
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local renderer: any = loader("nupp.compiler.comptime.render")
+local ROOT: string = loader("tests.helpers.paths").root
+
+local M = {}
+
+-- Bodies written out whole. No name is said twice where one of the two could
+-- be dropped unseen.
+const WRITTEN: {
+    string
+} = {
+    "local alpha, beta = gamma, 12.5",
+    "local {delta, epsilon as zeta} = eta",
+    "local alpha = 1 alpha, theta.iota, kappa[lambda] = mu, nu, xi",
+    "local alpha = 1 alpha += beta theta.iota *= gamma kappa[lambda] ..= mu",
+    "local alpha alpha ??= beta",
+    "alpha(beta, \"gamma\") delta(\"epsilon\") zeta()",
+    "do alpha(beta) end ; ",
+    "if alpha then beta() elseif gamma then delta() else epsilon() end",
+    "if alpha = beta then gamma() elseif delta = epsilon then zeta() end",
+    "while alpha do beta() break end",
+    "for alpha = beta, gamma, delta do epsilon() end",
+    "for alpha, beta in gamma, delta do epsilon() end",
+    "repeat alpha() until beta",
+    "@allow(\"unused-local\") local alpha = beta",
+    "return alpha",
+    "local alpha = do beta() yield gamma end",
+    "return {alpha, beta = gamma, [delta] = epsilon}",
+    "return not alpha",
+    "return -alpha + ~beta * #gamma",
+    "return alpha and beta or gamma ?? delta",
+    "return (alpha as integer) .. nil .. true .. false .. \"beta\" .. 12",
+    "return alpha ? beta : gamma",
+    "return `alpha ${beta} gamma ${delta} epsilon`",
+    "return alpha.beta[gamma]?.delta?.[epsilon]",
+    "return alpha:beta(gamma, 7)",
+    "return alpha?.:beta(gamma)",
+    "return alpha?.(beta)",
+    "return alpha<integer>(beta)",
+    "return types.sizeof(alpha)",
+    "local alpha = beta or return",
+    "while alpha do local beta = gamma or break end",
+    "return switch alpha do case beta, 3 -> gamma case delta where epsilon -> zeta else -> eta end",
+    "return switch alpha do case beta -> do yield gamma end else -> do yield delta end end"
+}
+
+-- Bodies with a part that cannot run while a program is compiled.
+const REFUSED: {
+    string
+} = {
+    "return alpha, beta",
+    "goto alpha",
+    "::alpha::",
+    "while alpha do continue end",
+    "while alpha do local beta = gamma or continue end",
+    "local {type alpha} = beta",
+    "local function alpha(beta: integer): integer return beta end",
+    "function alpha.beta(gamma: integer): integer return gamma end",
+    "function alpha:beta(): nil end",
+    "return function(alpha: integer): integer return alpha end",
+    "return |alpha| -> alpha",
+    "return |...beta: integer| -> do return alpha end",
+    "return dedent [[alpha]]",
+    "return ...",
+    "return alpha is integer",
+    "return comptime do return alpha end",
+    "return alpha(beta = gamma)",
+    "return alpha({beta, gamma} = delta)",
+    "return switch alpha do case is Beta as gamma {delta as epsilon} -> zeta else -> delta end"
+}
+
+-- What the tree's module declares that no sample can hold: what a parse error
+-- leaves, what only a file's top level holds, and what belongs to a type or a
+-- declaration, which a body only refuses.
+const ELSEWHERE: {
+    [string]: boolean
+} = {
+    chunk = true,
+    moduleStmt = true,
+    exportStmt = true,
+    errorStmt = true,
+    errorExpr = true,
+    satisfiesDecl = true,
+    constructorDecl = true
+}
+
+-- The parts that say nothing a run could tell: types, the words around a
+-- part that is itself held to, what the checker leaves on a tree, what the
+-- parser refuses or never fills, and an import, which stands at a file's top.
+const UNSAID: {
+    [string]: boolean
+} = {
+    type = true,
+    types = true,
+    typeArg = true,
+    typeArgs = true,
+    ordinaryTypeArg = true,
+    ffiTypeArg = true,
+    ownershipTypeArg = true,
+    annotationArgs = true,
+    comptimeTok = true,
+    affineInitializer = true,
+    open = true,
+    close = true,
+    ["args.table"] = true,
+    ["localStmt.importTok"] = true,
+    ["localStmt.importPath"] = true,
+    ["methodCall.safeMethod"] = true,
+    ["switchCase.body"] = true,
+    ["switchElse.body"] = true,
+    ["args.str"] = true
+}
+
+local function wordsIn(text: string, counts: {[string]: integer}): nil
+    for word in text:gmatch("[%w_]+") do
+        counts[word] = (counts[word] or 0) + 1
+    end
+end
+
+-- Notes the kinds of `node` and of what it holds with the parts each has, and
+-- counts the words said outside types and annotations.
+local function survey(
+    node: any,
+    kinds: {[string]: {[string]: boolean}},
+    said: {[string]: integer},
+    counted: boolean
+): nil
+    local parts = kinds[node.kind] or {}
+    kinds[node.kind] = parts
+    local unsaid: {[any]: boolean} = {}
+    for name, value in pairs(node) do
+        if type(name) == "string" and (type(value) ~= "table" or next(value) ~= nil) then
+            parts[name] = true
+        end
+        if name == "type" then
+            unsaid[value] = true
+        elseif name == "types" or name == "typeArgs" then
+            for _, each in pairs(value) do
+                unsaid[each] = true
+            end
+        end
+    end
+    for _, child in ipairs(node) do
+        if cst.isToken(child) then
+            local skipped = node.kind == "pragmaStmt" or node.kind == "castExpr"
+            if counted and not skipped then
+                wordsIn(child.text, said)
+            end
+        else
+            local statement = node.kind ~= "pragmaStmt" or child == node.stat
+            survey(child, kinds, said, counted and statement and not unsaid[child])
+        end
+    end
+end
+
+-- A sample's body, rendered.
+local function rendered(source: string, kinds: any, said: {[string]: integer}): string
+    local tree = parser.parse("local function sample(...: any): any " .. source .. "\nend", "sample.nupp")
+    testAssert.eq(#tree.errors, 0, "a sample parses: " .. source)
+    local declaration: any = nil
+    for _, stat in ipairs(tree.root) do
+        declaration = declaration or not cst.isToken(stat) and stat.kind == "localFuncStmt" and stat or nil
+        for _, inner in ipairs(not cst.isToken(stat) and stat.kind == "block" and stat or {}) do
+            declaration = declaration or inner.kind == "localFuncStmt" and inner or nil
+        end
+    end
+    local body = assert(declaration, "a sample is a function").body.body
+    survey(body, kinds, said, true)
+
+    return renderer.render({}, body, cst.firstToken(body)).text
+end
+
+function M.aBodySaysWhatItSaidOrIsRefused(): nil
+    local wrong: {string} = {}
+    for _, source in ipairs(WRITTEN) do
+        local said: {[string]: integer} = {}
+        local written: {[string]: integer} = {}
+        local text = rendered(source, {}, said)
+        wordsIn(text, written)
+        if text:find(".refuse(", 1, true) then
+            wrong[#wrong + 1] = "refused: " .. source
+        end
+        for word, count in pairs(said) do
+            if (written[word] or 0) < count then
+                wrong[#wrong + 1] = ("drops `%s`: %s"):format(word, source)
+            end
+        end
+    end
+    for _, source in ipairs(REFUSED) do
+        local text = rendered(source, {}, {})
+        if not text:find(".refuse(", 1, true) and not text:find(".several(", 1, true) then
+            wrong[#wrong + 1] = "not refused: " .. source
+        end
+    end
+    testAssert.eq(table.concat(wrong, "\n"), "")
+end
+
+-- The statement and expression kinds the tree's module declares, each with
+-- the parts that hold a node or a token.
+local function declaredKinds(): {[string]: {string}}
+    local file = assert(io.open(ROOT .. "/src/nupp/compiler/syntax/cst.nupp", "rb"))
+    local source = assert(file:read("*a")):gsub("\r", "")
+    file:close()
+    local found: {[string]: {string}} = {}
+    local section: string? = nil
+    local kind: string? = nil
+    for line in (source as string):gmatch("[^\n]*") do
+        section = line:match("^%-%- (%u.*)$") or section
+        if line == "end" then
+            kind = nil
+        elseif section == "Statements" or section == "Expressions" then
+            kind = line:match("^    kind: \"(%w+)\"") or kind
+            local name, holds = line:match("^    (%w+): (.*)$")
+            if kind ~= nil then
+                local parts = found[kind] or {}
+                found[kind] = parts
+                if name ~= nil
+                    and name ~= "kind"
+                    and (holds:find("%u%l+%??}?") or holds:find("lexer.Token", 1, true))
+                then
+                    parts[#parts + 1] = name
+                end
+            end
+        end
+    end
+
+    return found
+end
+
+function M.everyKindAndPartHasASample(): nil
+    local kinds: {[string]: {[string]: boolean}} = {}
+    for _, samples in ipairs({WRITTEN, REFUSED}) do
+        for _, source in ipairs(samples) do
+            rendered(source, kinds, {})
+        end
+    end
+    local missing: {string} = {}
+    local count: integer = 0
+    for kind, parts in pairs(declaredKinds()) do
+        count += 1
+        for _, part in ipairs(ELSEWHERE[kind] and {} or parts) do
+            if not UNSAID[part] and not UNSAID[kind .. "." .. part] and not (kinds[kind] or {})[part] then
+                missing[#missing + 1] = kind .. "." .. part
+            end
+        end
+        if not ELSEWHERE[kind] and kinds[kind] == nil then
+            missing[#missing + 1] = kind
+        end
+    end
+    table.sort(missing)
+    testAssert.eq(table.concat(missing, "\n"), "")
+    assert(count > 60, "the tree's module declares its kinds as this reads them, not " .. count)
+end
+
+return M

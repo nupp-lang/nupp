@@ -1,0 +1,147 @@
+--[[
+Where a graph's memory operations read and write: each address as a sum of
+values, each times a constant, and a constant distance. Two accesses whose sums
+are the same are as far apart as their distances say, so they are known to be
+next to each other or not to meet. Any other two may meet.
+
+Distances are taken as addresses are added, wrapping at 64 bits.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const words = require("nupp.core.optimize.words")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+const WORD = 8
+
+-- How deep a sum is looked into, more than any handler builds.
+const DEPTH = 12
+
+--- What one memory operation reads or writes.
+export type Access = {
+    --- The values the address is a sum of and what each is multiplied by, as
+    --- text that only an equal sum shares.
+    sum: string,
+
+    --- What is added to that sum, and how many bytes from there.
+    distance: integer,
+    bytes: integer
+}
+
+-- An address being taken apart: each value's multiplier, the values in the
+-- order first met, and the constant part.
+local type Terms = {
+    multipliers: {[integer]: integer},
+    values: {integer},
+    distance: integer
+}
+
+local add: function(Graph, Terms, integer, integer, integer): nil
+
+-- Adds the operands of instruction `sum` to `terms`, `times` each, the second
+-- times `sign` too.
+local function addBoth(g: Graph, terms: Terms, sum: integer, times: integer, sign: integer, depth: integer): nil
+    add(g, terms, flat.argument(g, sum, 1) as integer, times, depth - 1)
+    add(g, terms, flat.argument(g, sum, 2) as integer, times * sign, depth - 1)
+end
+
+-- Adds the product instruction `product` gives to `terms`, where one of its
+-- operands is a constant. Answers whether it is.
+local function addProduct(g: Graph, terms: Terms, product: integer, times: integer, depth: integer): boolean
+    local left, right = flat.argument(g, product, 1) as integer, flat.argument(g, product, 2) as integer
+    local by = words.known(g, right)
+    if by == nil then
+        left, by = right, words.known(g, left)
+    end
+    if by == nil then
+        return false
+    end
+    add(g, terms, left, times * (by as integer), depth - 1)
+
+    return true
+end
+
+add = function(g: Graph, terms: Terms, id: integer, times: integer, depth: integer): nil
+    id = words.bare(g, id)
+    local constant = words.known(g, id)
+    if constant ~= nil then
+        terms.distance += times * (constant as integer)
+        return
+    end
+    local definition = depth > 0 and g.definitions[id] or 0
+    local whole = true
+    local _ = switch definition ~= 0 and g.operations[definition] or "" do
+        case "IAdd", "PointerOffset" -> addBoth(g, terms, definition, times, 1, depth)
+        case "ISub" -> addBoth(g, terms, definition, times, -1, depth)
+        case "NativeIMul" -> do
+            whole = addProduct(g, terms, definition, times, depth)
+            yield nil
+        end
+        case "IShl" -> do
+            local by = words.known(g, flat.argument(g, definition, 2) as integer)
+            whole = by ~= nil
+            if by ~= nil then
+                add(g, terms, flat.argument(g, definition, 1) as integer, times << ((by as integer) & 63), depth - 1)
+            end
+            yield nil
+        end
+        else -> do
+            whole = false
+            yield nil
+        end
+    end
+    if not whole then
+        if terms.multipliers[id] == nil then
+            terms.multipliers[id] = 0
+            terms.values[#terms.values + 1] = id
+        end
+        terms.multipliers[id] = (terms.multipliers[id] as integer) + times
+    end
+end
+
+-- The access of `bytes` at `base` and as far on as `offset`, a value, and
+-- `distance`.
+local function accessAt(g: Graph, base: integer, offset: integer, distance: integer, bytes: integer): Access
+    local terms: Terms = {multipliers = {}, values = {}, distance = distance}
+    add(g, terms, base, 1, DEPTH)
+    if offset ~= 0 then
+        add(g, terms, offset, 1, DEPTH)
+    end
+    table.sort(terms.values)
+    local parts: {string} = {}
+    for _, id in ipairs(terms.values) do
+        local times = terms.multipliers[id] as integer
+        if times ~= 0 then
+            parts[#parts + 1] = tostring(id) .. "*" .. tostring(times)
+        end
+    end
+
+    return {sum = table.concat(parts, "+"), distance = terms.distance, bytes = bytes}
+end
+
+--- What instruction `id` reads or writes, or nil for one that names no one
+--- place in memory.
+export function of(g: Graph, id: integer): Access?
+    local function operand(index: integer): integer
+        return flat.argument(g, id, index) as integer
+    end
+
+    return switch g.operations[id] do
+        case "NativeLoad", "NativeVLoad" -> accessAt(g, operand(1), operand(2), 0, operand(3))
+        case "NativeStore", "NativeVStore" -> accessAt(g, operand(1), operand(2), 0, operand(4))
+        case "SlotLoad" -> accessAt(g, operand(1), 0, operand(2) * WORD, WORD)
+        case "SlotStore" -> accessAt(g, operand(1), 0, operand(3) * WORD, WORD)
+        else -> nil
+    end
+end
+
+--- Whether `a` and `b` may have a byte in common.
+export function meet(a: Access, b: Access): boolean
+    local apart = b.distance - a.distance
+
+    return a.sum ~= b.sum or apart < a.bytes and apart > -b.bytes
+end
+
+--- Whether `b` starts where `a` ends.
+export function follows(a: Access, b: Access): boolean
+    return a.sum == b.sum and b.distance == a.distance + a.bytes
+end

@@ -12,7 +12,6 @@ reported beside it.
 Instruction and cycle counts are carried through for the report and never
 enter a verdict.
 ]]
-module gates.rules
 
 local bootstrap = require("gates.bootstrap")
 local fallbackReport = require("gates.fallbacks")

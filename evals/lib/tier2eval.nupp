@@ -1,5 +1,3 @@
-module tier2eval
-
 const assert2 = require("assert")
 
 const digest2 = require("bytes").digest
@@ -291,4 +289,4 @@ function tier2.prompt(names: {string}): string
     return text
 end
 
-export = tier2
+return tier2

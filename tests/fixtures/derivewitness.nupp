@@ -1,5 +1,3 @@
-module tests.fixtures.derivewitness
-
 const derive2 = require("types.derive")
 
 const derivewitness = require("tests.fixtures.derivewitness")

@@ -8,7 +8,6 @@ positions a structural scan retained, and JSON's number grammar mean nothing
 to another format. They lower the same way inside native code, and each works on a
 stream or scratch buffer that `serde.valuebuilder` made.
 ]]
-module nupp.codec.json.internal.builder
 
 const valuebuilder = require("serde.valuebuilder")
 

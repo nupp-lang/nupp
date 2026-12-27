@@ -1,5 +1,3 @@
-module nupp.tools.doc.lexers
-
 --[[
 Token styles for the fence languages a technical document actually uses that
 are not Nupp or Lua: shell, PowerShell, JSON, TOML, C, Rust, ABNF and diffs.

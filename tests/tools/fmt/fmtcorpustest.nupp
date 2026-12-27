@@ -24,7 +24,7 @@ local formatter = fmt.new()
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local parser: any = loader("nupp.compiler.syntax.parser")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local CORPUS = HERE .. "/tools/fmt/corpus"
 local WRITE = os.getenv("NUPP_FMT_CORPUS_WRITE") == "1"
 

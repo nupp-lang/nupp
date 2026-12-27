@@ -18,7 +18,6 @@ it. An unanchored search seeds a new thread at each position where no match
 has been found yet, behind every thread already running, and only where a
 scalar starts, so no match begins inside a scalar.
 ]]
-module regex.internal.pikevm
 
 const looks = require("regex.internal.looks")
 const text = require("regex.internal.text")

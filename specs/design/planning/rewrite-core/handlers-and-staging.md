@@ -209,13 +209,15 @@ Adding a backend adds a directory.
 #### Specialized opcodes
 
 A JIT-free platform still specializes. When a site such as `CALLI` or
-`ANYCAST` keeps observing the same receiver type, the interpreter rewrites
-the instruction in place to a specialized opcode. That opcode's handler is
-the generic handler specialized on the observed fact, generated ahead of time
-with its guard inside. A miss rewrites the site back. Bytecode is data, so
-consoles and iOS allow it. This is quickening ([Brunthaler](#sources)), as
+`ANYCAST` keeps observing the same receiver type, the interpreter runs a
+specialized handler there: the generic handler specialized on the observed
+fact, generated ahead of time with its guard inside. A miss goes back to the
+generic one. The choice lives in the site's profile record, beside the
+bytecode, because the runtime and stitched code both read the instruction a
+frame waits at. Records are data, so consoles and iOS allow it. This is
+quickening ([Brunthaler](#sources)), as
 Dalvik's quickened field and virtual-call instructions did for statically
-typed bytecode. Typed bytecode leaves few sites to rewrite: only calls
+typed bytecode. Typed bytecode leaves few such sites: only calls
 through an interface the lowering could not resolve, and casts from `any`.
 
 The interpreter runs the bytecode in place, with no translation to an
@@ -343,7 +345,7 @@ literals and lifts its refusals of sharing, cycles and NaN. A runtime
 function with a static parameter is specialized by its builders, with
 results cached by the hash of the static argument values and a fuel limit
 reported as a diagnostic. Comptime then shares the one implementation, and
-`src/nupp/compiler/pe/interpret.nupp` is deleted.
+the evaluator of calls with all their arguments known is gone.
 
 ### Tiers by platform
 

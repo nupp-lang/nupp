@@ -1,5 +1,3 @@
-module nupp.runtime.core.threads
-
 const reload = require("nupp.runtime.core.guestreload")
 
 -- Coroutines on the core. A thread is a KIND_THREAD heap object whose body
@@ -1325,6 +1323,27 @@ local function checkpointInfo(c: voidptr, id: uint64): uint64
     return native.address(info)
 end
 
+-- Whether function `id`, whose code is `info`'s, is a version stopped at `pc` in its
+-- call of what replaced its generic: from its second instruction to its first return.
+-- Only there does a frame of it hold another closure, whose captures it doesn't read.
+local function callsReplacement(c: voidptr, info: voidptr, id: uint64, pc: uint64): boolean
+    if pc == 0ULL or not catalog.isVersion(c, id) then
+        return false
+    end
+    local code = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
+    local count = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+    local at: uint64 = 1ULL
+    while at < pc and at < count do
+        local op = native.word(native.load8(native.pointer(code + at * INSTRUCTION), 0))
+        if op >= opcodes.TYPED_RET_I and op <= opcodes.TYPED_RET_N then
+            return false
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
 local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yielding: uint64, body: uint64): nil
     local parent = native.pointer(0ULL)
     local parentResume: uint64 = 0ULL
@@ -1343,8 +1362,12 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         local wanted = wordAt(image, SAVED_RESULT_COUNT)
         local info = native.pointer(checkpointInfo(c, id))
         local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+        local held = target(closure)
         -- `runsClosures` checks one in a frame's storage, once that is rebuilt.
-        if closure ~= values.NIL and target(closure) ~= id + 1ULL
+        if closure ~= values.NIL
+            and held ~= id + 1ULL
+            and not catalog.versionOf(c, id, held)
+            and not callsReplacement(c, info, id, pc)
             or not savedIdentity(c, image, id)
             or (index == 1ULL and closure ~= body)
             or (pc == 0ULL and (index ~= depth or not paused))
@@ -1454,15 +1477,18 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
     end
 end
 
--- Whether each of the `depth` frames of `state` runs a closure of its function.
+-- Whether each of the `depth` frames of `state` whose closure is in frame storage runs
+-- one of its function, and every other has a closure, which `verifyCheckpoint` checked.
 local function runsClosures(state: voidptr, depth: uint64): boolean
     local at = native.load64(state, native.fieldOffset<frames.State>("active"))
     local left = depth
     while left > 0ULL do
         local frame = native.pointer(at)
-        if target(
-            native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
-        ) ~= native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) + 1ULL then
+        local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+        if closure == values.NIL
+            or datasnapshot.inside(state, closure)
+            and target(closure) ~= native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) + 1ULL
+        then
             return false
         end
         at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))

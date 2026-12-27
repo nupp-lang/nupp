@@ -1,5 +1,3 @@
-module nupp.runtime.provider.coresimd
-
 local capabilities = require("nupp.runtime.provider.scalarvectors")
 
 export const vectors = capabilities.vectors

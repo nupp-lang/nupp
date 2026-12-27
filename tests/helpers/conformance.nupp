@@ -18,7 +18,6 @@ case and every case to a heading that exists.
 Programs are compiled and run by the compiler the running core carries,
 reached by name so that checking a suite does not check the compiler.
 ]]
-module tests.helpers.conformance
 
 --- What a case may say beside its body.
 export type Options = {
@@ -164,6 +163,9 @@ local tiered = false
 --- check that holds compiled code to it.
 export function interpreted(): nil
     tiered = true
+    if os.getenv("NUPP_CORE_JIT") == "1" then
+        carried("nupp.core.stitch.service").stop()
+    end
 end
 
 -- Has typed programs run stitched code from their first call when the suites
@@ -173,7 +175,7 @@ local function stitch(): nil
         and os.getenv("NUPP_CORE_JIT") == "1"
         and carried("nupp.compiler.vm.coregraphexecutable").typedRequested()
     then
-        if not carried("nupp.core.stitch.service").start() then
+        if not carried("nupp.core.stitch.service").start(nil, 1) then
             error("this runtime runs no stitched code", 0)
         end
         tiered = true

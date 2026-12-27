@@ -1,5 +1,4 @@
 @!internal
-module nupp.time.internal.timers
 
 local suspension = require("nupp.suspension")
 

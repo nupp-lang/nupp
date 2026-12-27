@@ -1,5 +1,3 @@
-module nupp.core.guestprogramproducer
-
 require("nupp.compiler.hostservices")
 require("nupp.compiler.syntax.parser")
 require("nupp.compiler.check")

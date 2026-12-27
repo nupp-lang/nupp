@@ -24,7 +24,6 @@ thread. Pad input reaches a windowed program while it is unfocused.
 Every operation runs on the process main thread. `open` called from a worker
 raises, and so does `open` when no provider can start the subsystem.
 ]]
-module io.gamepad
 
 local types = require("nupp.gamepad.types")
 local registry = require("nupp.gamepad.registry")

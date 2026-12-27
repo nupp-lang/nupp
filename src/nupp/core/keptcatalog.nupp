@@ -1,5 +1,3 @@
-module nupp.core.keptcatalog
-
 -- A guest program's catalog kept between builds, so an edit checks and
 -- describes only what it reaches (`nupp.compiler.vm.stubmodules`).
 --
@@ -186,10 +184,11 @@ export function plan(
     return {record = record, dirty = dirty, byName = byName, outsideDirty = outsideDirty, runtimeTarget = snapshot}
 end
 
--- The initializer kind of every module, as the record holds them, so a
--- dependent may be lowered before a module checked again is. One whose
--- kind then differs fails the workers' build, which falls back to the cold
--- catalog (`parallelcheck`'s "initializer result changed").
+-- What every module publishes (`corepiece.initializerResult`), as the record
+-- holds it, so a dependent may be lowered before a module checked again is.
+-- One whose initializer kind then differs fails the workers' build, which falls
+-- back to the cold catalog (`parallelcheck`'s "initializer result changed"), and
+-- so does the link when a typed entry a dependent read does.
 export function initializerResults(kept: any): {[string]: string}?
     local results: {[string]: string} = {}
     for _, entry in ipairs(kept.record.modules) do

@@ -14,7 +14,7 @@ local loader: any = require
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local fs: any = loader("nupp.compiler.fs")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local ROOT = HERE:match("^(.*)/[^/]+$") or "."
 
 local M = {}
@@ -25,7 +25,6 @@ local M = {}
 local REFLECTIVE = {
     ["src/nupp/compiler/comptime/generatorworker.nupp"] = "a generator's provider entry, named by the project",
     ["src/nupp/compiler/project/preludecache.nupp"] = "a module a stored prelude image recorded",
-    ["src/nupp/compiler/pe/interpret.nupp"] = "a module the interpreted program itself requires",
     ["src/nupp/compiler/runtime/reflect.nupp"] = "an application declaration named by its runtime type graph",
 }
 
@@ -207,6 +206,53 @@ function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
     assert(count("const graph = require(\"nupp.compiler.vm.graph\")") == 0, "shared graph")
     assert(count("local arm = require(\"nupp.compiler.backend.arm64.encode\")") == 0, "owned backend")
     assert(count("-- require(\"nupp.compiler.vm.legacylower\")") == 0, "comments are not imports")
+end
+
+-- The modules `text` names in a literal require.
+local function required(text: any, path: any): {string}
+    local found: {string} = {}
+    local tokens = lexer.lex(text, path)
+    for index, token in ipairs(tokens) do
+        local following = tokens[index + 1]
+        if token.kind == "name" and token.text == "require" and following and following.text == "(" then
+            local value = literal(tokens[index + 2])
+            if value then
+                found[#found + 1] = value
+            end
+        end
+    end
+
+    return found
+end
+
+-- Every checker module reaches `nupp.compiler.diagnostic`. If that reaches the
+-- terminal styles, a change to an exported type there rechecks the whole checker:
+-- 349 modules in a self-build, where 76 need it.
+function M.aDiagnosticDoesNotReachTheTerminal(): nil
+    local from: {[string]: string} = {["nupp.compiler.diagnostic"] = ""}
+    local pending: {string} = {"nupp.compiler.diagnostic"}
+    local read = 0
+    while #pending > 0 do
+        local name = table.remove(pending) as string
+        local base = ROOT .. "/src/" .. name:gsub("%.", "/")
+        local text = fs.readFile(base .. ".nupp") or fs.readFile(base .. "/init.nupp")
+        if text ~= nil then
+            read = read + 1
+            for _, value in ipairs(required(text, name)) do
+                if from[value] == nil then
+                    from[value] = (from[name] or "") .. name .. " > "
+                    pending[#pending + 1] = value
+                end
+            end
+        end
+    end
+    assert(read > 3, "the diagnostic's sources were not found under " .. ROOT)
+    for name, path in pairs(from) do
+        assert(
+            name ~= "io.cli" and name:sub(1, 9) ~= "nupp.cli.",
+            "a diagnostic reaches the terminal: " .. path .. name
+        )
+    end
 end
 
 return M

@@ -1,5 +1,3 @@
-module contract.partitionworkloads
-
 local span = require("bytes.span")
 const f32 = math.f32
 

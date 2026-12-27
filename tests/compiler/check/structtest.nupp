@@ -1,15 +1,15 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local targetLayout: any = loader("nupp.compiler.targetlayout")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- Parse and check, keeping the checked tree for running it.
@@ -434,7 +434,6 @@ end
 function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local sized = table.concat(
         {
-            "module structsized",
             "export interface Sized",
             "   w: float64",
             "   h: float64",
@@ -456,7 +455,9 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local file = assert(io.open(root .. "/structsized.nupp", "wb"))
     file:write(sized)
     file:close()
-    loader("nupp.compiler.vm.corechunk").checkingRoot(root)
+    local corechunk = loader("nupp.compiler.vm.corechunk")
+    local previous = corechunk.environmentInUse()
+    corechunk.checkingRoot(root)
     local iface = compile(sized, "structsized.nupp", "structsized")
     local preloaded = package.preload.structsized
     package.preload.structsized = function()
@@ -485,7 +486,8 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
     legacy.rawset(package.preload, "structsized", preloaded)
     package.loaded.structsized = nil
-    loader("helpers.scratchdir").remove(root)
+    corechunk.useEnvironment(previous)
+    loader("tests.helpers.scratchdir").remove(root)
     assert(ok, before)
     testAssert.eq(before, 12, "the default reads each field the struct has")
     testAssert.eq(after, 16, "and writes one by name")

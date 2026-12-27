@@ -1,5 +1,4 @@
 @!internal
-module nupp.io.internal.ownedreader
 
 local byteapi = require("nupp.io.internal.bytes")
 

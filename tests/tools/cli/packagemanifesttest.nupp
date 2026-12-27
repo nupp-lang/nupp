@@ -4,7 +4,7 @@ local loader: any = require
 local test = require("assert")
 local fs: any = loader("nupp.compiler.fs")
 local editionmigrate: any = loader("nupp.tools.editionmigrate")
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 local manifest: any = loader("nupp.tools.build.manifest")
 local packagemanifest: any = loader("nupp.compiler.packagemanifest")
 local lineAndColumn: any = loader("nupp.compiler.diagnosticsource").lineAndColumn
@@ -129,7 +129,7 @@ function suite.theManifestMarksItsPackageRootAndIsNoModuleOfIt(): nil
         ["package.nupp"] = "return Manifest(name = \"outer\", edition = 1, include = {\".\"})\n",
         ["nupp.lua"] = "return {name = \"stale\"}\n",
         ["main.nupp"] = "local one = 1\n",
-        ["tools/package.nupp"] = "module tools.package\n",
+        ["tools/package.nupp"] = "",
         ["nested/package.nupp"] = "return Manifest(name = \"nested\")\n",
         ["nested/inner.nupp"] = "local two = 2\n",
     }

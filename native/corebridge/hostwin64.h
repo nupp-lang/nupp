@@ -18,6 +18,7 @@
 #include "winpipe.h"
 #endif
 #include "channel.h"
+#include "reports.h"
 #include "netbridge.h"
 #include "winposix.h"
 #include "worker.h"
@@ -363,6 +364,10 @@ static void *find_symbol (void *library, const char *name) {
         {"mktime", (void (*)(void))nuppwinmktime},
         {"nanosleep", (void (*)(void))nuppwinnanosleep},
         {"nupp_core_executable_path", (void (*)(void))nuppwinexecutablepath},
+        {"nupp_core_map_file", (void (*)(void))nuppwinmapfile},
+        {"nupp_core_mapped_bytes", (void (*)(void))nuppwinmappedbytes},
+        {"nupp_core_mapped_copy", (void (*)(void))nuppwinmappedcopy},
+        {"nupp_core_unmap_file", (void (*)(void))nuppwinunmapfile},
         {"nupp_core_next_name", (void (*)(void))nuppwinnextname},
         {"nupp_core_open_directory", (void (*)(void))nuppwinopendirectory},
         {"nupp_core_open_file", (void (*)(void))nuppwinopenfile},
@@ -445,6 +450,13 @@ static void *find_symbol (void *library, const char *name) {
         {"nuppnetcall", (void (*)(void))nuppnetcall},
         {"nuppsnprintf1", (void (*)(void))nuppsnprintf1},
         {"nupptemporarytemplate", (void (*)(void))nupptemporarytemplate},
+        {"nuppreportbegin", (void (*)(void))nuppreportbegin},
+        {"nuppreportcount", (void (*)(void))nuppreportcount},
+        {"nuppreportend", (void (*)(void))nuppreportend},
+        {"nuppreportmarks", (void (*)(void))nuppreportmarks},
+        {"nuppreportmarksize", (void (*)(void))nuppreportmarksize},
+        {"nuppreportstart", (void (*)(void))nuppreportstart},
+        {"nuppreportvariable", (void (*)(void))nuppreportvariable},
         {"nuppsnprintf2", (void (*)(void))nuppsnprintf2},
         {"nuppnetdetach", (void (*)(void))nuppnetdetach},
 #ifdef NUPP_WIN64_PROCESS

@@ -1,5 +1,3 @@
-module nupp.core.catalognullablepointers
-
 cdef struct Slots
     pointer: voidptr?
     numeric: uint64

@@ -1,15 +1,17 @@
-module nupp.build.declarations.main
-
--- Writes the typed core's generated modules: `nupp run` this file from the
--- repository root, optionally naming the root.
+-- Writes the typed core's generated modules and the query engine's: `nupp run`
+-- this file from the repository root, optionally naming the root.
 --
 --     nupp run src/nupp/build/declarations/main.nupp [ROOT]
 
 local declarations = require("nupp.build.declarations")
+local queries = require("nupp.build.declarations.queries")
 
 local arguments: {string} = {...}
 local root = arguments[1] or "."
 
+for _, path in ipairs(queries.write(root)) do
+    print(path)
+end
 local outputs = {declarations.STEP_PATH, declarations.BUILDERS_PATH, declarations.TABLE_PATH}
 for _, path in ipairs(declarations.write(root, outputs)) do
     print(path)

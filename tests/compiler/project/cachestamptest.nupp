@@ -11,9 +11,9 @@ local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
 local stable: any = loader("nupp.compiler.stable")
 -- The codec the store writes with: the VM's plain codec where the host has one.
-local codec: any = loader("helpers.plaincodec")
+local codec: any = loader("tests.helpers.plaincodec")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
 local fingerprint: any = loader("nupp.compiler.project.fingerprint")
@@ -62,7 +62,7 @@ function M.damagedBuildStateIsAnEmptyCacheRatherThanAnException(): nil
         assert(ok, tostring(state))
         assert(next(state.modules) == nil and next(state.targets) == nil, "damaged state must be discarded")
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.stableTextDoesNotDependOnCollidingKeyInsertionOrder(): nil
@@ -126,6 +126,34 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
     assert(store.open(keyedPath, "stamp").get("key").message == message, "an intact entry is read back")
     damage(keyedPath)
     assert(store.open(keyedPath, "stamp").get("key") == nil, "a damaged entry was believed")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- A check of one file reads and writes a few of a project's thousands of records, so a
+-- save that would leave the file as it is writes nothing, and one that changes an entry
+-- leaves the text of the others alone.
+function M.aTableIsWrittenOnlyWhenSomethingChanged(): nil
+    local store = loader("nupp.compiler.project.store")
+    local dir = tempProject({})
+    local path = dir .. "/table.buf"
+    local first = store.openTable(path, "stamp")
+    assert(first.head == nil and #first.names() == 0, "a missing file holds nothing")
+    assert(first.save({version = 1}, {"a", "b"}, {a = {x = 1, y = 2}, b = {x = 3}}), "a new state is written")
+
+    local again = store.openTable(path, "stamp")
+    assert(again.head.version == 1 and table.concat(again.names(), " ") == "a b")
+    assert(again.get("a").y == 2 and again.get("absent") == nil)
+    assert(not again.save({version = 1}, {"b", "a"}, {}), "nothing changed")
+    assert(not again.save({version = 1}, {"a", "b"}, {a = {y = 2, x = 1}}), "an equal value is no change")
+
+    assert(again.save({version = 1}, {"a", "b"}, {b = {x = 4}}), "a changed entry is written")
+    local changed = store.openTable(path, "stamp")
+    assert(changed.get("b").x == 4 and changed.get("a").x == 1, "the other entry is kept")
+    assert(changed.save({version = 2}, {"a", "b"}, {}), "a changed head is written")
+    assert(store.openTable(path, "stamp").save({version = 2}, {"b"}, {}), "a dropped entry is written")
+    local last = store.openTable(path, "stamp")
+    assert(last.get("a") == nil and last.get("b").x == 4 and last.head.version == 2)
+    assert(store.openTable(path, "other").head == nil, "another compiler's state is not this one's")
     loader("helpers.scratchdir").remove(dir)
 end
 
@@ -161,7 +189,7 @@ function M.twoCompilersKeepEachOthersEntries(): nil
     third.save()
     assert(store.openValue(path, "tree").value == nil, "the file keeps two stamps, not every one")
     assert(store.openValue(path, "bundle").value.by == "bundle", "the newer of the others is kept")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The codec refuses a value that reaches a function, and one such entry used to fail
@@ -184,7 +212,43 @@ function M.anEntryThatCannotBeStoredDoesNotCostTheOthers(): nil
     assert(reopened.get("kept").value == 1, "an entry beside a refused one was lost")
     assert(reopened.get("also kept") == "text", "an entry after a refused one was lost")
     assert(reopened.get("refused") == nil, "a refused entry was stored")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- `nupp run` on a script asks for one header out of a project's thousands. Its save
+-- used to keep only so many of the ones it had not asked for, and dropped the last
+-- used first, so the next check parsed hundreds of files again.
+function M.aRunThatReadsOneEntryKeepsALargerProjectsOthers(): nil
+    local store = loader("nupp.compiler.project.store")
+    local dir = tempProject({})
+    local path = dir .. "/keyed.buf"
+    local project = store.open(path, "stamp")
+    for index = 1, 3000 do
+        project.put("file " .. index, index)
+    end
+    project.save()
+
+    local script = store.open(path, "stamp")
+    assert(script.get("file 7") == 7)
+    script.put("script", "script")
+    script.save()
+    local reopened = store.open(path, "stamp")
+    for index = 1, 3000 do
+        assert(reopened.get("file " .. index) == index, "a command that read one entry dropped another")
+    end
+
+    -- Entries nothing asks for again go in the end, the earliest used first.
+    for round = 1, 3 do
+        local edited = store.open(path, "stamp")
+        for index = 1, 1000 do
+            edited.put("round " .. round .. " " .. index, index)
+        end
+        edited.save()
+    end
+    local last = store.open(path, "stamp")
+    assert(last.get("round 1 1") == 1 and last.get("round 3 1000") == 1000, "a recent entry was dropped")
+    assert(last.get("file 3000") == nil, "the file grows without limit")
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A module is checked against the carried declarations as much as against the
@@ -258,7 +322,7 @@ end
 -- on saying it after the library was fixed: `json.decodevalue` was "no field in
 -- unknown" in a project until `checks.buf` was deleted by hand.
 function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
-    local list = function(prefix)
+    local function list(prefix)
         if prefix == "/prelude" then
             return {"/prelude/globals.nupp"}
         end
@@ -267,7 +331,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
         return {
             "/serde/json/init.nupp",
             "/nupp/serde/internal/binarycodec.lua",
-            "/nupp/test/runner.lua",
+            "/nupp/test/carried.lua",
             "/templates/app/src/main.nupp",
         }
     end
@@ -278,7 +342,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
                 return json
             elseif path == "/nupp/serde/internal/binarycodec.lua" then
                 return codec
-            elseif path == "/nupp/test/runner.lua" then
+            elseif path == "/nupp/test/carried.lua" then
                 return runner
             elseif path == "/templates/app/src/main.nupp" then
                 return template
@@ -311,6 +375,87 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
         stamped == stamp("module serde.json", "return {}", "return 1", "print(\"hello\")"),
         "carried Lua that nothing is checked against moved the stamp"
     )
+end
+
+-- A record is stamped with the prelude and with which library files there are. What a
+-- library file says is the business of the records whose check read one.
+function M.theRecordStampMovesWithThePreludeAndTheLibrarysFilesOnly(): nil
+    local function stamp(prelude: string, json: string, files: any): string
+        local function list(prefix: any): any
+            return prefix == "/prelude" and {"/prelude/globals.nupp"} or files
+        end
+
+        return cache.moduleRecordFingerprint(nil, nil, list, function(path: any): any
+            return path == "/prelude/globals.nupp" and prelude or json
+        end)
+    end
+
+    local both = {"/serde/json/init.nupp", "/types/init.nupp"}
+    local stamped = stamp("prelude", "module serde.json", both)
+    assert(stamped ~= stamp("edited", "module serde.json", both), "an edited prelude left the stamp where it was")
+    assert(stamped == stamp("prelude", "edited", both), "an edited library module moved every record's stamp")
+    assert(
+        stamped ~= stamp("prelude", "module serde.json", {
+            "/types/init.nupp"
+        }),
+        "a library module that went away left the stamp where it was"
+    )
+    assert(
+        stamped ~= stamp("prelude", "module serde.json", {
+            "/serde/json.nupp",
+            "/types/init.nupp"
+        }),
+        "a library module that moved left the stamp where it was"
+    )
+end
+
+-- What the last test leaves to the records: one names the library when its check read
+-- a module of it, whether or not the module was there.
+function M.aRecordNamesTheLibraryItsCheckRead(): nil
+    local bundled: any = loader("nupp.compiler.bundled")
+    local incremental: any = loader("nupp.compiler.project.incremental")
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["src/plain.nupp"] = "export function up(n: number): number\n    return math.floor(n)\nend\n",
+        ["src/reads.nupp"] = "local warn = require(\"warn\")\n\nexport const said = warn\n",
+    })
+    local source = bundled.source
+
+    local function named(path: string, answers: any): any
+        bundled.source = function(relative: any): any
+            if answers ~= nil and relative:match("^/warn") then
+                return answers.text
+            end
+            return source(relative)
+        end
+        local found: any = {}
+        local ok, problem = pcall(function(): nil
+            local inc = incremental.new(dir, {cache = false})
+            for _, dependency in ipairs(inc.projectDependencies(dir .. "/src/" .. path)) do
+                found[dependency.name] = dependency.fingerprint
+                assert(
+                    inc.projectDependencyFingerprint(dependency.name, dependency.key) == dependency.fingerprint,
+                    dependency.name .. " answers otherwise when asked again"
+                )
+            end
+        end)
+        bundled.source = source
+        assert(ok, problem)
+
+        return found
+    end
+
+    assert(named("plain.nupp", nil).carriedLibrary == nil, "a check that read no library module names the library")
+    local whole = named("reads.nupp", nil).carriedLibrary
+    assert(whole ~= nil, "a check that read a library module does not name the library")
+    local missing = named("reads.nupp", {}).carriedLibrary
+    assert(missing ~= nil and missing ~= whole, "a library module that was not found is not named, or not as missing")
+    local edited = named("reads.nupp", {text = "local warn = 1\nreturn warn\n"}).carriedLibrary
+    assert(
+        edited ~= nil and edited ~= whole and edited ~= missing,
+        "an edited library module left the record as it was"
+    )
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The stamp covers every carried `.nupp` source by its suffix, and the checked
@@ -348,7 +493,7 @@ function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees(): nil
         envMod.headerKey(plain, path, text) == envMod.headerKey(building, path, text),
         "a root that changes no module name must not change the key"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The prelude is the compiler's own source and is checked before the project has been
@@ -364,7 +509,7 @@ function M.makingAnEnvironmentDoesNotReadTheProject(): nil
     assert(env.bootstrapping == nil, "the bootstrap flag outlived the bootstrap")
     local index = envMod.ensureProjectIndex(env)
     assert(env.projectIndex ~= nil and index == env.projectIndex, "and asking for it still builds it")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Every environment in a process shares the headers it worked out, keyed by content:
@@ -396,7 +541,7 @@ function M.environmentsInOneProcessShareHeadersByContent(): nil
     assert(ok, tostring(second))
     assert(second.byName.after and not second.byName.before, "the edit reached the next environment")
     assert(#parsed == 1 and parsed[1]:match("/src/m%.nupp$"), "only the edited file was parsed again")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores check the prelude once per process and share it,
@@ -415,7 +560,7 @@ function M.environmentsThatKeepNoStoresShareOnePrelude(): nil
     assert(second.globalTypes ~= first.globalTypes, "two environments declare types into one map")
     assert(second.globals ~= first.globals, "two environments declare values into one map")
     assert(second.globals.types ~= first.globals.types, "two environments write one entry of the prelude's")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores share the modules they check when everything a
@@ -425,7 +570,7 @@ end
 function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
-        ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
+        ["src/dep.nupp"] = "export function value(): integer return 1 end\n",
     })
     local checkMod = loader("nupp.compiler.check")
 
@@ -453,7 +598,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     assert(second == first, "and shares the first one's answer")
 
     local file = assert(io.open(dir .. "/src/dep.nupp", "wb"))
-    file:write("module dep\n\nexport function value(): string return \"one\" end\n")
+    file:write("export function value(): string return \"one\" end\n")
     file:close()
     local thirdChecks, third = resolve()
     assert(thirdChecks == 1 and third ~= first, "an edited module is checked again")
@@ -461,7 +606,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
         tostring(third.values.value) ~= tostring(first.values.value),
         "and answers with the edit: " .. tostring(third.values.value)
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Counts the checks of each module in `names` while `run` uses an environment.
@@ -530,13 +675,12 @@ function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes(): nil
         [
             "src/handles.nupp"
         ] = [[
-module handles
 local handles = {}
 export type Handle = io.File
 function handles.identity(value: io.File): io.File
     return value
 end
-export = handles
+return handles
 ]],
     })
     local first = envMod.new(dir, {cache = false})
@@ -551,7 +695,7 @@ export = handles
         reaches(secondExports.types.Handle, second.globalTypes["io.File"]),
         "the shared module's io.File is not the receiving environment's own"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A shared check lends its interface, never its tree. Lowering rewrites the tree it
@@ -560,7 +704,7 @@ end
 function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
-        ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
+        ["src/dep.nupp"] = "export function value(): integer return 1 end\n",
     })
     local first = envMod.new(dir, {cache = false})
     assert(envMod.resolveModule(first, "dep"))
@@ -586,7 +730,7 @@ function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     assert(counts.dep == 1, "asked for the module's check, the member did not check it")
     assert(rechecked.root ~= tree, "the member was handed another environment's tree")
     assert(first.loadedPaths[key] == owned and owned.result.root == tree, "the first record changed")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A check that read a cyclic dependency's interface before that dependency was
@@ -594,17 +738,13 @@ end
 function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
-        [
-            "src/cyclea.nupp"
-        ] = [[
-module cyclea
+        ["src/cyclea.nupp"] = [[
 local b = require("cycleb")
 export function value(): number return b.value() end
 ]],
         [
             "src/cycleb.nupp"
         ] = [[
-module cycleb
 local a = require("cyclea")
 export function value(): number return 1 end
 export function again(): number return a.value() end
@@ -618,7 +758,7 @@ export function again(): number return a.value() end
     end)
     assert(counts.cycleb == 1, "a check that read an incomplete cycle was shared")
     assert(counts.cyclea == 0, "the cycle's complete module was not shared")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- What a family shares is the check alone. Nothing reachable from a shared module's
@@ -630,17 +770,15 @@ function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt(): nil
         [
             "src/twice.nupp"
         ] = [[
-module twice
 local twice = {}
 @comptime function twice.of(n: integer): integer
     return n * 2
 end
-export = twice
+return twice
 ]],
         [
             "src/user.nupp"
         ] = [[
-module user
 local twice = require("twice")
 const FOUR = twice.of(2)
 export function value(): integer return FOUR end
@@ -667,7 +805,7 @@ export function value(): integer return FOUR end
             assert(not reaches(iface, kept), name .. "'s shared interface reaches the first environment's " .. what)
         end
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Content-keyed stores move; the build state does not.
@@ -677,7 +815,7 @@ function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent(): nil
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local shared = tempProject({})
-    local incli = loader("helpers.incli")
+    local incli = loader("tests.helpers.incli")
     local status, _, _, output = incli.run({"check"}, {cwd = dir, env = {NUPP_CACHE_DIR = shared}})
     assert(status == 0, "the check itself has to pass: " .. output)
     assert(exists(shared .. "/headers.buf"), "headers were not stored where NUPP_CACHE_DIR named")
@@ -689,8 +827,8 @@ function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent(): nil
         exists(dir .. "/build/cache/checks.buf"),
         "the check state is keyed by module name and stays with the project"
     )
-    loader("helpers.scratchdir").remove(dir)
-    loader("helpers.scratchdir").remove(shared)
+    loader("tests.helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(shared)
 end
 
 -- Which compiler wrote a stored check result is asked once, of the state as a whole,
@@ -701,8 +839,7 @@ end
 -- whole-project check believed all of them and reported the previous checker's
 -- messages, and deleting `checks.buf` by hand was the only way out.
 --
--- `checks/1` is `CHECK_STATE_STAMP` in nupp.tools.build.project, where the store
--- is opened.
+-- The file is `nupp.tools.build.checkstate`'s.
 function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
@@ -711,7 +848,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     })
 
     local function check(what: any): (any, any)
-        local incli = loader("helpers.incli")
+        local incli = loader("tests.helpers.incli")
         local status, _, _, output = incli.run(incli.words("check " .. (what or "")), {cwd = dir})
         return status == 0, output
     end
@@ -729,19 +866,22 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     end
 
     local function stored(): any
-        return store.openValue(path, stamp()).value
+        return store.openTable(path, stamp())
     end
 
     local passed, output = check()
     assert(passed, "the project itself has to check clean: " .. output)
     local state = assert(stored(), "the check wrote no state under the stamp this reads")
-    assert(state.modules.one and state.modules.two, "both modules were recorded")
+    assert(state.get("one") and state.get("two"), "both modules were recorded")
 
     -- The state another compiler would have left behind: its own records, under a stamp
     -- that is not this compiler's. `two` is given something to say that this compiler,
     -- checking the same source, never would.
-    state.moduleCompilerHash = "written by a compiler that is not this one"
-    state.modules.two.diags = {
+    local head, two = state.head, state.get("two")
+    head = codec.decode(codec.encode(head))
+    head.moduleCompilerHash = "written by a compiler that is not this one"
+    two = codec.decode(codec.encode(two))
+    two.diags = {
         {
             code = "NUPP2129",
             severity = "error",
@@ -749,15 +889,13 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
             span = {file = "src/two.nupp", offset = 1, length = 5},
         }
     }
-    local doctored = store.openValue(path, stamp())
-    doctored.set(state)
-    doctored.save()
+    assert(state.save(head, {"one", "two"}, {two = two}), "the doctored state was not written")
 
     passed, output = check("src/one.nupp")
     assert(passed, "a narrow check of a clean file passes: " .. output)
     local narrowed = assert(stored(), "the narrow check wrote no state")
-    assert(narrowed.modules.one, "the file it was asked about is recorded")
-    assert(not narrowed.modules.two, "a record this compiler could not reuse was handed on as one it had written")
+    assert(narrowed.get("one"), "the file it was asked about is recorded")
+    assert(not narrowed.get("two"), "a record this compiler could not reuse was handed on as one it had written")
 
     passed, output = check()
     assert(
@@ -765,7 +903,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
         "the whole-project check replayed the other compiler's record: " .. output
     )
     assert(passed, "and so a project that checks clean was reported failing: " .. output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

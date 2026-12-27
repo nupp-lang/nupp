@@ -10,7 +10,6 @@ local value, gap, count = assert("ready", nil, 2)
 assert(value == "ready" and gap == nil and count == 2)
 ```
 ]]
-module assert
 
 local metatable = require("nupp.internal.metatable")
 
@@ -574,9 +573,11 @@ function suite.cases(rows: {any}, name: function(any, integer): string, run: fun
         end
         local row = item
         local rowIndex = index
-        local expandedCase = function(): any
+
+        local function expandedCase(): any
             return run(row, rowIndex)
         end
+
         expanded[caseName] = expandedCase
         local definitions = rawget(_G, "__NUPP_TEST_CASE_DEFINITIONS")
         local hostDebug: any = debug
@@ -749,7 +750,7 @@ callable.suite = suite
 
 rawset(_G, "assert", callable)
 
-export = metatable.set(callable, {
+return metatable.set(callable, {
     __call = function<A...>(_self: Callable, ...: A...): A...
         return original(...)
     end

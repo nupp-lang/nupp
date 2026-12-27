@@ -1,5 +1,3 @@
-module nupp.compiler.vm.frameclosures
-
 --[[
 Which closures of a graph go in frame storage, and which cells they share with the
 function that makes them (nupp.runtime.core.typedstorage).

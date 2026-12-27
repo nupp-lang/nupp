@@ -548,7 +548,7 @@ local function render(program, lua)
             emit("break")
         elseif k == "continue" then
             if lua then
-                emit("goto " .. loopLabels[#loopLabels])
+                emit("goto " .. (loopLabels[#loopLabels] or "outside"))
             else
                 emit("continue")
             end

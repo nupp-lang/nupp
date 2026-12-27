@@ -1,5 +1,3 @@
-module nupp.core.catalogclihosts
-
 -- The compiler's host services as the core answers them for `check` and
 -- `build`: the content digest (the same digits main's native digest gives),
 -- the build clock, C declarations (libclang, through nupp.compiler.corecdecl),

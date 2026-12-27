@@ -1,0 +1,445 @@
+--[[
+Puts the bodies of small functions in place of the calls of them, in the machine
+form every backend selects from. Lowering has already turned checks, views and
+services into plain operations, so a body moves as it is.
+
+`run` answers a new function and leaves those it reads alone. Whether a callee
+goes in place of a call depends only on the two bodies as lowered, never on what
+was put into either first, so a function comes out the same in any build order.
+]]
+
+const ir = require("nupp.compiler.backend.ir")
+
+const CALL, INDIRECT = ir.OP_CALL, ir.OP_CALL_INDIRECT
+const JUMP, RETURN, TRAP = ir.OP_JUMP, ir.OP_RETURN, ir.OP_TRAP
+
+-- What operations weigh, as about the instructions each becomes: a literal
+-- folds and a jump falls through, and a call brings its moves and saves.
+const CALL_WEIGHT = 8
+const LARGEST_CALLEE = 24
+-- The most operations a native graph that small is lowered from, literals and
+-- views among them.
+const LARGEST_GRAPH = 96
+-- How many calls deep bodies go into one another.
+const DEEPEST = 6
+-- What a function may gain, whatever it weighs itself, and by its weight.
+const LEAST_GROWTH = 160
+const GROWTH = 2
+
+--- A function that may go in place of calls of it.
+export type Callee = {
+    body: ir.Function,
+    weight: integer,
+
+    --- The one block that returns, or nil when several do.
+    exit: integer?
+}
+
+--- Answers the function an import's name calls, or nil for one whose calls stay.
+export type Lookup = function(name: string): Callee?
+
+local function weigh(f: ir.Function): integer
+    local weight: integer = 0
+    for _, op in ipairs(f.op) do
+        if op == CALL or op == INDIRECT then
+            weight = weight + CALL_WEIGHT
+        elseif op ~= ir.OP_ICONST and op ~= JUMP and op ~= RETURN then
+            weight = weight + 1
+        end
+    end
+
+    return weight
+end
+
+--- Whether a function lowered from native graph `g` may be small enough to go in
+--- place of calls. No graph operation becomes less than nothing, so this is a
+--- quick no for the large ones and no promise for the rest.
+export function mayFit(g: any): boolean
+    local count: integer = 0
+    for _, block in ipairs(g.blocks) do
+        count = count + #block.op
+    end
+
+    return count <= LARGEST_GRAPH
+end
+
+--- `f` as something to put in place of calls, or nil when it is too large, is
+--- left other than by returning, or enters its first block again.
+export function callee(f: ir.Function): Callee?
+    if f.chained == true or f.signature.convention ~= ir.INTERNAL or f.signature.fixed ~= nil then
+        return nil
+    end
+    local weight = weigh(f)
+    if weight > LARGEST_CALLEE then
+        return nil
+    end
+    for _, target in ipairs(f.edgeTarget) do
+        if target == 1 then
+            return nil
+        end
+    end
+    local exits: {integer} = {}
+    for block, last in ipairs(f.blockEnd) do
+        local op = f.op[last]
+        if op == RETURN then
+            exits[#exits + 1] = block
+        elseif op ~= JUMP and op ~= ir.OP_BRIF and op ~= TRAP then
+            return nil
+        end
+    end
+    if #exits == 0 then
+        return nil
+    end
+
+    return {body = f, weight = weight, exit = #exits == 1 and exits[1] or nil}
+end
+
+-- The function being written, and what of it later bodies share.
+local type Writer = {
+    out: ir.Function,
+    lookup: Lookup,
+
+    -- The block instructions go to, and the values that stand for others.
+    block: integer,
+    alias: {[integer]: integer},
+    values: integer,
+
+    -- By callee name, where its stack slots start.
+    slots: {[string]: integer},
+    imports: {[string]: integer},
+    growth: integer
+}
+
+-- A body as it is written: what its own values and blocks are in the output, 0
+-- for a number the body gives nothing.
+local type Copy = {
+    from: ir.Function,
+    value: {integer},
+    block: {integer},
+    slots: integer,
+    signatures: {[integer]: integer}?,
+
+    -- Which functions' bodies this one is inside, itself included.
+    within: {[string]: boolean},
+    depth: integer
+}
+
+local function newBlock(w: Writer): integer
+    local out = w.out
+    local block = #out.blockStart + 1
+    out.blockStart[block], out.blockEnd[block] = 0, 0
+    out.firstParam[block], out.nparams[block] = 1, 0
+
+    return block
+end
+
+local function newValue(w: Writer): integer
+    w.values = w.values + 1
+
+    return w.values
+end
+
+local function open(w: Writer, block: integer): nil
+    w.block = block
+    w.out.blockStart[block] = #w.out.op + 1
+    w.out.firstParam[block] = #w.out.params + 1
+end
+
+local function parameter(w: Writer, value: integer, kind: integer): nil
+    local out = w.out
+    ir.value(out, value, kind, -w.block)
+    out.params[#out.params + 1] = value
+    out.nparams[w.block] = out.nparams[w.block] + 1
+end
+
+local function close(w: Writer): nil
+    w.out.blockEnd[w.block] = #w.out.op
+end
+
+local function jump(w: Writer, target: integer, args: {integer}): nil
+    local at = ir.instruction(w.out, JUMP, 0, 0, {}, 0, 0)
+    ir.edge(w.out, at, target, args)
+    close(w)
+end
+
+local function operands(copy: Copy, at: integer): {integer}
+    local from = copy.from
+    local args: {integer} = {}
+    for p = from.firstArg[at], from.firstArg[at] + from.nargs[at] - 1 do
+        args[#args + 1] = copy.value[from.args[p]]
+    end
+
+    return args
+end
+
+-- The output's index of signature `index` of a body, and of its import.
+local function signatureOf(w: Writer, copy: Copy, index: integer): integer
+    local kept = copy.signatures
+    if kept == nil then
+        return index
+    end
+    local known = kept[index]
+    if known ~= nil then
+        return known
+    end
+    local added = #w.out.signatures + 1
+    w.out.signatures[added], kept[index] = copy.from.signatures[index], added
+
+    return added
+end
+
+local function importOf(w: Writer, copy: Copy, index: integer): integer
+    if copy.signatures == nil then
+        return index
+    end
+    local name = copy.from.importNames[index]
+    local known = w.imports[name]
+    if known ~= nil then
+        return known
+    end
+    local added = #w.out.importNames + 1
+    w.out.importNames[added] = name
+    w.out.importSignatures[added] = signatureOf(w, copy, copy.from.importSignatures[index])
+    w.imports[name] = added
+
+    return added
+end
+
+-- Writes instruction `at` as it is, under the output's numbers.
+local function instruction(w: Writer, copy: Copy, at: integer): nil
+    local from, out = copy.from, w.out
+    local op, aux = from.op[at], from.aux[at]
+    if op == CALL or op == ir.OP_RETURN_CALL then
+        aux = importOf(w, copy, aux)
+    elseif op == INDIRECT or op == ir.OP_RETURN_CALL_INDIRECT then
+        aux = signatureOf(w, copy, aux)
+    elseif op == ir.OP_STACK_ADDR then
+        aux = aux + copy.slots
+    end
+    local result = from.result[at]
+    if result ~= 0 then
+        result = copy.value[result]
+    end
+    local written = ir.instruction(out, op, result, from.kind[at], operands(copy, at), from.imm[at], aux)
+    if from.result2[at] ~= 0 then
+        ir.secondResult(out, written, copy.value[from.result2[at]], from.kind2[at])
+    end
+    for e = from.firstEdge[at], from.firstEdge[at] + from.nedges[at] - 1 do
+        local args: {integer} = {}
+        for p = from.edgeFirstArg[e], from.edgeFirstArg[e] + from.edgeNargs[e] - 1 do
+            args[#args + 1] = copy.value[from.edgeArgs[p]]
+        end
+        ir.edge(out, written, copy.block[from.edgeTarget[e]], args)
+    end
+end
+
+-- The callee whose body goes in place of the call at `at`, if one does.
+local function chosen(w: Writer, copy: Copy, at: integer, cold: boolean): (Callee?, string)
+    local from = copy.from
+    if from.op[at] ~= CALL or cold or copy.depth >= DEEPEST then
+        return nil, ""
+    end
+    local called = from.aux[at]
+    local name = from.importNames[called]
+    if copy.within[name] == true or from.signatures[from.importSignatures[called]].convention ~= ir.INTERNAL then
+        return nil, ""
+    end
+    local found = w.lookup(name)
+    if found == nil or found.weight > w.growth then
+        return nil, ""
+    end
+    local given = found.body.signature
+    if #given.params ~= from.nargs[at]
+        or (given.results[1] or 0) ~= from.kind[at] and from.result[at] ~= 0
+        or (given.results[2] or 0) ~= from.kind2[at]
+    then
+        return nil, ""
+    end
+    for p, kind in ipairs(given.params) do
+        if from.valueKinds[from.args[from.firstArg[at] + p - 1]] ~= kind then
+            return nil, ""
+        end
+    end
+
+    return found, name
+end
+
+local write: function(w: Writer, copy: Copy, last: integer?, leave: (function(at: integer): nil)?): nil
+
+-- Writes `found`'s body where the call at `at` of `copy` was. What follows the
+-- call goes on in the block that is open afterwards.
+local function splice(w: Writer, copy: Copy, at: integer, found: Callee, name: string): nil
+    local from, body, out = copy.from, found.body, w.out
+    w.growth = w.growth - found.weight
+    local value: {integer} = {}
+    for v = 1, #body.valueKinds do
+        value[v] = 0
+    end
+    for p = 1, #body.signature.params do
+        value[body.params[body.firstParam[1] + p - 1]] = copy.value[from.args[from.firstArg[at] + p - 1]]
+    end
+    for v, kind in ipairs(body.valueKinds) do
+        if kind ~= 0 and value[v] == 0 then
+            value[v] = newValue(w)
+        end
+    end
+    local block: {integer} = {w.block}
+    for b = 2, #body.blockStart do
+        block[b] = newBlock(w)
+        if body.cold ~= nil and body.cold[b] == true then
+            local cold: {[integer]: boolean} = out.cold or {}
+            cold[block[b]] = true
+            out.cold = cold
+        end
+    end
+    -- One body's calls of a function are never open at once, so they share
+    -- its slots.
+    local slots = w.slots[name] or #out.stackBytes
+    if w.slots[name] == nil then
+        w.slots[name] = slots
+        for slot, bytes in ipairs(body.stackBytes) do
+            out.stackBytes[slots + slot], out.stackAlign[slots + slot] = bytes, body.stackAlign[slot]
+        end
+    end
+    local within: {[string]: boolean} = {[name] = true}
+    for outer in pairs(copy.within) do
+        within[outer] = true
+    end
+    local inner: Copy = {
+        from = body,
+        value = value,
+        block = block,
+        slots = slots,
+        signatures = {},
+        within = within,
+        depth = copy.depth + 1
+    }
+    local results: {integer} = {}
+    for _, result in ipairs({from.result[at], from.result2[at]}) do
+        if result ~= 0 then
+            results[#results + 1] = copy.value[result]
+        end
+    end
+    if found.exit ~= nil then
+        write(w, inner, found.exit, function(left: integer): nil
+            for index, result in ipairs(results) do
+                w.alias[result] = value[body.args[body.firstArg[left] + index - 1]]
+            end
+        end)
+
+        return
+    end
+    local rest = newBlock(w)
+    write(w, inner, nil, function(left: integer): nil
+        local args = operands(inner, left)
+        for index = #args, #results + 1, -1 do
+            args[index] = nil
+        end
+        jump(w, rest, args)
+    end)
+    open(w, rest)
+    for index, result in ipairs(results) do
+        parameter(w, result, index == 1 and from.kind[at] or from.kind2[at])
+    end
+end
+
+-- Writes the blocks of `copy`, the first where the output stands, and block
+-- `last` after the others. `leave` writes what a return becomes; the function
+-- itself has none, and returns.
+function write(w: Writer, copy: Copy, last: integer?, leave: (function(at: integer): nil)?): nil
+    local from = copy.from
+    local order: {integer} = {}
+    for b = 1, #from.blockStart do
+        if b ~= last then
+            order[#order + 1] = b
+        end
+    end
+    if last ~= nil then
+        order[#order + 1] = last
+    end
+    for _, b in ipairs(order) do
+        if b ~= 1 or leave == nil then
+            open(w, copy.block[b])
+            for p = from.firstParam[b], from.firstParam[b] + from.nparams[b] - 1 do
+                parameter(w, copy.value[from.params[p]], from.valueKinds[from.params[p]])
+            end
+        end
+        local ending = from.blockEnd[b]
+        local cold = from.cold ~= nil and from.cold[b] == true or from.op[ending] == TRAP
+        for at = from.blockStart[b], ending do
+            local found, name = chosen(w, copy, at, cold)
+            if found ~= nil then
+                splice(w, copy, at, found, name)
+            elseif from.op[at] == RETURN and leave ~= nil then
+                leave(at)
+            else
+                instruction(w, copy, at)
+            end
+        end
+        if b ~= last then
+            close(w)
+        end
+    end
+end
+
+--- `f` with the bodies `lookup` answers in place of its calls of them.
+export function run(f: ir.Function, lookup: Lookup): ir.Function
+    local out = ir.new(f.name, f.signature)
+    out.chained = f.chained
+    for b in pairs(f.cold or {}) do
+        local cold: {[integer]: boolean} = out.cold or {}
+        cold[b] = true
+        out.cold = cold
+    end
+    for index, given in ipairs(f.signatures) do
+        out.signatures[index] = given
+    end
+    local w: Writer = {
+        out = out,
+        lookup = lookup,
+        block = 1,
+        alias = {},
+        values = #f.valueKinds,
+        slots = {},
+        imports = {},
+        growth = math.max(LEAST_GROWTH, weigh(f) * GROWTH)
+    }
+    for index, name in ipairs(f.importNames) do
+        out.importNames[index], out.importSignatures[index] = name, f.importSignatures[index]
+        w.imports[name] = index
+    end
+    for slot, bytes in ipairs(f.stackBytes) do
+        out.stackBytes[slot], out.stackAlign[slot] = bytes, f.stackAlign[slot]
+    end
+    local value: {integer} = {}
+    for v = 1, #f.valueKinds do
+        value[v] = v
+    end
+    local block: {integer} = {}
+    for b = 1, #f.blockStart do
+        block[b] = newBlock(w)
+    end
+    write(
+        w,
+        {from = f, value = value, block = block, slots = 0, signatures = nil, within = {[f.name] = true}, depth = 0},
+        nil,
+        nil
+    )
+
+    local function resolved(from: integer): integer
+        while w.alias[from] ~= nil do
+            from = w.alias[from] as integer
+        end
+
+        return from
+    end
+
+    for p, from in ipairs(out.args) do
+        out.args[p] = resolved(from)
+    end
+    for p, from in ipairs(out.edgeArgs) do
+        out.edgeArgs[p] = resolved(from)
+    end
+
+    return out
+end

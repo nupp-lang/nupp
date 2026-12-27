@@ -354,7 +354,7 @@ local rules = {
 
     {"^tests/tools/bench/benchrunnertest%.lua$", {"tests", "measurement"}},
     {"^tests/tools/bench/process/", {"tests", "measurement"}},
-    {"^tests/helpers/benchprocess%.lua$", {"tests", "measurement"}},
+    {"^tests/helpers/benchprocess%.nupp$", {"tests", "measurement"}},
     {"^tests/fixtures/bench_", {"tests", "measurement"}},
     -- The tier-up suite builds a guest that carries the compiler. These files
     -- can change its result through lowering, the bridge, the guest scope or
@@ -368,13 +368,13 @@ local rules = {
     {"^native/corebridge/main%.c$", {"tier-up"}},
     {"^src/nupp/compiler/backend/arm64/guestentry%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/backend/arm64/runtimelink%.nupp$", {"tier-up"}},
-    {"^src/nupp/core/x64runtime%.nupp$", {"tier-up"}},
+    {"^src/nupp/core/ownedruntime%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/guestscope%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/tiering%.nupp$", {"tier-up"}},
     {"^src/nupp/runtime/core/compiledcode%.nupp$", {"tier-up"}},
     {"^tests/compiler/pe/petieruptest%.lua$", {"tier-up"}},
     {"^tests/compiler/pe/x64guestharness%.lua$", {"tier-up"}},
-    {"^tests/helpers/corebridge%.lua$", {"tier-up"}},
+    {"^tests/helpers/corebridge%.nupp$", {"tier-up"}},
     {"^tests/compiler/pe/tierup/", {"tier-up"}},
     {"^tests/compiler/pe/corpus/scalar%.nupp$", {"tier-up"}},
     {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"tier-up"}},

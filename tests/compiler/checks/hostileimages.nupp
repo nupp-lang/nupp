@@ -59,6 +59,9 @@ return guarded(11)
 -- A program that holds the opcodes `runCode` cannot write: the ones that name
 -- a call site, a function or a module. It answers without calling `donor`.
 const DONOR = [[
+local interface Scaled
+    scale: function(self, n: int64): int64
+end
 local function add(a: int64, b: int64): int64
     return a + b
 end
@@ -88,26 +91,31 @@ local function caller(n: int64, s: any): any
     local answer = scaled(n)
     return answer
 end
-local function donor(f: any, n: int64, s: any): any
+local function counted(n: int64, ...: any): int64
+    return n + 1
+end
+local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local total = add(n, 2)
     local part = half(1.0)
     local first, second = both(n)
-    local held = function(): any
+    local function held(): any
         total = total + 1
         return s
     end
     -- A function that holds no number, not even a list's index, keeps today's
     -- instructions. Its constant is the one `requiring` changes, since a string in a
     -- typed function is a KSTR.
-    local untyped = function(): any
+    local function untyped(): any
         return s == "kept"
     end
     nothing(n)
     local ok, problem = pcall(f, n)
     local all = {many(f(n))}
     f(many(n))
+    local plain = f(n, 1)
+    local size = scaled:scale(n) + 1
     local text = string.format("%d", total)
-    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, untyped, caller(n, s))
+    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, untyped, caller(n, s), plain, size, counted)
 end
 
 return donor as any
@@ -125,12 +133,13 @@ const SIGNATURES = 5
 const CONTRACTS = 7
 const RECORD: {
     words: integer,
+    signature: integer,
     code: integer,
     instructions: integer,
     values: integer,
     firstCall: integer,
     calls: integer
-} = {words = 15, code = 5, instructions = 6, values = 7, firstCall = 10, calls = 11}
+} = {words = 15, signature = 3, code = 5, instructions = 6, values = 7, firstCall = 10, calls = 11}
 const SITE: {
     words: integer,
     pc: integer,
@@ -559,6 +568,51 @@ local function untypedCall(place: Place): Donated
     }
 end
 
+-- A typed call of a value or of an interface's method, with its row saying what its
+-- bytes do. `count` and `wanted` are in the bytes after its callee's slot.
+local function valueCall(place: Place): Donated
+    local site = siteOf(place)
+    local room = valuesOf(place) - byteOf(place, A) - 1
+
+    local function field(offset: integer, row: integer, value: integer): Changes
+        return {operand(place, offset, value), {at = site + row * WORD, bytes = littleEndian(value, WORD)}}
+    end
+
+    local function arguments(count: integer): Changes
+        local changes = field(B, SITE.arguments, count)
+        changes[#changes + 1] = {at = site + SITE.signature * WORD, bytes = littleEndian(anyArguments(), WORD)}
+
+        return changes
+    end
+
+    return {
+        within = {arguments(math.min(room, ARGUMENTS)), field(C, SITE.wanted, math.min(room, RESULTS))},
+        past = {
+            arguments(math.min(room, ARGUMENTS) + 1),
+            field(C, SITE.wanted, math.min(room, RESULTS) + 1),
+            field(A, SITE.base, valuesOf(place) - 1),
+            -- A callee the row knows, and a row that spreads a pack.
+            {{at = site + SITE.target * WORD, bytes = littleEndian(place.id, WORD)}},
+            {{at = site + SITE.spread * WORD, bytes = littleEndian(1, WORD)}}
+        }
+    }
+end
+
+-- A typed entry for the donor's typed function of any number of arguments, which
+-- the compiler gives none, and what makes its signature one of a fixed number.
+local function gathering(): (Change, Change)
+    local rows = HEADER + wordAt(donor, HEADER + SIGNATURES * WORD)
+    for _, place in ipairs(places[bytecode.typedIds()["ENTER"] as integer] ?? {} as {Place}) do
+        local row = rows + functionWord(place.id, RECORD.signature) * SIGNATURE.words * WORD
+        local variadic = row + SIGNATURE.variadic * WORD
+        if wordAt(donor, variadic) == 1 then
+            return operand(place, SIGNED, 1, 4), {at = variadic, bytes = littleEndian(0, WORD)}
+        end
+    end
+
+    error("the donor has no typed function of any number of arguments", 0)
+end
+
 -- The fewest captures a closure of function `id` is given.
 local function capturesOf(id: integer): integer
     local fewest: integer = 256
@@ -664,6 +718,8 @@ local donations: {[string]: function(Place): Donated} = {
     CallK = untypedCall,
     CallV = untypedCall,
     PCall = untypedCall,
+    CALLF = valueCall,
+    CALLI = valueCall,
     LibCall = function(place: Place): Donated
         local room = valuesOf(place) - byteOf(place, B) - 1
         local most = math.min(room, LIBRARY_ARGUMENTS)
@@ -694,15 +750,18 @@ local donations: {[string]: function(Place): Donated} = {
     ENTER = function(place: Place): Donated
         local size = functionWord(place.id, RECORD.instructions)
         local integers = byteOf(place, A)
+        local entry, fixed = gathering()
 
         return {
-            within = {{operand(place, SIGNED, size - 1, 4)}},
+            within = {{operand(place, SIGNED, size - 1, 4)}, {entry, fixed}},
             past = {
                 {operand(place, SIGNED, size, 4)},
                 -- One more integer parameter than there are slots.
                 {operand(place, FUNCTION + 1, integers + 1)},
                 -- A signature with no entry to have it.
                 {operand(place, SIGNED, 0, 4)},
+                -- An entry no table of extra arguments is made for.
+                {entry},
                 -- A second one.
                 {{at = place.at + INSTRUCTION, bytes = donor:sub(place.at + 1, place.at + INSTRUCTION)}}
             }

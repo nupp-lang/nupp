@@ -1,0 +1,71 @@
+--[[
+Integers whose length follows their size: seven bits to a byte, the lowest
+first, with the top bit of every byte but the last set. An image's frozen data
+(`nupp.core.bytecode.frozen`) and a save (`nupp.runtime.compactsave`) hold their
+counts, ids and integers this way.
+]]
+
+const GROUP_BITS = 7ULL
+const GROUP_MASK = 0x7fULL
+const MORE = 0x80ULL
+-- The shift of the tenth byte, which holds the 64th bit alone.
+const LAST_SHIFT = 63ULL
+
+--- `value` with its sign in the lowest bit, so a small negative is short.
+export function zigzag(value: uint64): uint64
+    local doubled = value << 1ULL
+
+    return (value >> LAST_SHIFT) == 1ULL and ~doubled or doubled
+end
+
+--- The value `zigzag` answered `value` for.
+export function unzigzag(value: uint64): uint64
+    local half = value >> 1ULL
+
+    return value & 1ULL == 1ULL and ~half or half
+end
+
+--- The bytes of `value`.
+export function encode(value: uint64): string
+    if value <= GROUP_MASK then
+        return string.char(value as integer)
+    end
+
+    local bytes: {string} = {}
+    while value > GROUP_MASK do
+        bytes[#bytes + 1] = string.char(((value & GROUP_MASK) | MORE) as integer)
+        value = value >> GROUP_BITS
+    end
+    bytes[#bytes + 1] = string.char(value as integer)
+
+    return table.concat(bytes)
+end
+
+--- The value at byte `at` of `bytes`, and where the next thing starts.
+--- `refuse` raises the reader's error, told `what` the integer is and
+--- what is wrong with it.
+export function decode(
+    bytes: string,
+    at: integer,
+    what: string,
+    refuse: function(message: string): never
+): (uint64, integer)
+    local value = 0ULL
+    local shift = 0ULL
+    while true do
+        local byte = bytes:byte(at)
+        if byte == nil then
+            refuse(what .. " is cut short")
+        end
+        at += 1
+        local group = byte as uint64
+        if shift == LAST_SHIFT and group > 1ULL then
+            refuse(what .. " is past 64 bits")
+        end
+        value = value | ((group & GROUP_MASK) << shift)
+        if group & MORE == 0ULL then
+            return value, at
+        end
+        shift = shift + GROUP_BITS
+    end
+end

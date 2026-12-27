@@ -6,7 +6,6 @@ its own keyword. The doc comment above it is not part of it, so rewording one
 moves nothing. A statement that declares no name has no entry, and what is said
 about it counts from the start of the file.
 ]]
-module nupp.compiler.syntax.anchors
 
 local cst = require("nupp.compiler.syntax.cst")
 local diagnostic = require("nupp.compiler.diagnostic")

@@ -1,5 +1,3 @@
-module camera
-
 -- Control: the Tecs perspective camera's matrix calculation, kept as written
 -- there (tecs-dev/tecs 479256d, src/tecs/gfx/camera3d.nupp). Right-handed
 -- coordinates, a local-to-world quaternion in (x, y, z, w) order, column-major

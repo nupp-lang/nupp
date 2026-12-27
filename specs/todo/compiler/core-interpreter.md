@@ -42,7 +42,7 @@ checked module
   non-finite floats kept.
 - R8. The Are We Fast Yet fixture runs on the new interpreter, so its speed can
   be measured against today's guest interpreter's.
-- R9. `src/nupp/compiler/pe/interpret.nupp`, the comptime evaluator built on
+- R9. The all-known evaluator, the comptime evaluator built on
   it and the quoting of comptime results through source literals are deleted.
 - R10. The handlers and everything this spec adds to `src/` use only what the
   pinned seed understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
@@ -106,8 +106,6 @@ frame)`, and ends in `native.dispatch` to the next instruction, so it needs no
 syntax the pinned seed lacks:
 
 ```nupp
-module nupp.runtime.typed.handlers.arith
-
 const declare = require("nupp.runtime.typed.declare")
 
 export const ADD = declare.family({
@@ -322,6 +320,8 @@ checks that the closure in slot `a` is of function `w` or a reload of it, as
 today's calls check their hint, and a reload refuses a replacement whose
 parameter counts or result word differ, or whose objects do
 (`guestreload.sameConvention`).
+A function declared with `...` has no typed entry, and one with an entry is
+refused: it reads its extra arguments from a table only today's calls make.
 
 **What does not change.** `Frame`, the window order and the resume point stay
 as they are, so the collector, tracebacks, snapshots and suspension walk a
@@ -460,6 +460,57 @@ placement from the effect facts in
   says.
 - **Protocol operators** lower to `CALL` of the method the checker bound.
 
+### Generic versions
+
+A generic's ordinary body holds each value of a type parameter boxed, so it runs
+for any type argument. It is the dictionary variant of the
+[design](../../design/planning/rewrite-core/typed-bytecode.md#generic-instantiations):
+its values carry their types, so it takes no dictionary. A **version**
+(`vm/genericversions.nupp`) is the generic's graph derived again with a kind,
+`int64` or `float64`, given to its type parameters, whose values it then holds
+unboxed. No source is lowered twice.
+
+A version is named by its generic and those kinds, as `sums:total[T=int64]`, never
+by the types, so every call with the same kinds runs the one version, whichever
+module it is in. A call asks for one when its callee takes or gives a value of a
+type parameter bound to such a kind. Structs, records and vectors stay boxed: an
+object is passed in registers only within a module, and never to a version.
+
+A module makes the versions of its own generics, for every kind a type parameter
+bounded by a number type can have, without knowing who calls them. Its piece
+(`vm/corepiece.nupp`) holds them and publishes what other modules may ask for, so
+a change to a caller builds nothing of the generic's module again. A link keeps
+the versions the program's functions reach and leaves out the rest, and refuses a
+piece built against a version its module doesn't offer. Two limits hold:
+
+- a generic has at most 8 versions (`PER_GENERIC`);
+- a module's versions hold at most 8,192 graph operations together
+  (`PER_MODULE`).
+
+A call runs a version only when both of these hold:
+
+- the version's body, or that of a version it calls, has arithmetic or a
+  comparison that becomes typed;
+- the call may run more than once, so it isn't in the straight line of a module's
+  chunk, or the version's own body loops.
+
+Any other call runs the ordinary body, and so does a call through a function value
+or `any`, a protected call, and a call that can only fail. A generic that is
+inside another function or makes a closure has no versions, and neither has any generic of a
+program whose functions may be replaced as it runs (`nupp run --watch`).
+
+In the catalog a version is a function record of kind 2 whose parent is its
+generic. Only a typed call names one. The call's callee is the value its caller
+read, normally the generic's own closure, which the runtime checks against that
+parent. A program can put another value in a module's export through `any`. The
+typed call then starts the version at its second instruction, which calls that
+value as any function value is called and unboxes its answer. An answer of the
+wrong kind is an error.
+
+Loading refuses a version whose parent is not an ordinary function, one whose
+signature is not its parent's, one that reads a variable its parent's closure
+doesn't capture, and one that takes or gives a typed object.
+
 ### Images and verification
 
 An image holds the sections [image format](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
@@ -556,9 +607,11 @@ uses for saves. Whichever of the two lands first builds the encoder and
 decoder, and the other uses them. The encoding keeps identity, so a table
 reached by two paths stays one object and a cycle is written once.
 `src/nupp/core/bytecode/frozen.nupp` is the encoder and decoder: a graph of
-scalars, tables and sets as bytes, read back frozen. `interp-frozen-encoding`
-still has to write a program's comptime results with it into its image, and
-records join it with their type ids.
+scalars, tables and sets as bytes, read back frozen. Each `comptime` block's
+result is a region of its own among the image's string constants, which the
+program decodes once, where it first reads the block. A block's table is
+therefore frozen, and every evaluation answers the same one. Records join the
+encoding with their type ids.
 
 ### Comptime
 
@@ -571,15 +624,20 @@ every machine. The environment stays the one the reference describes: no
 block's diagnostic, so isolating a block needs no worker process or JSON
 protocol.
 
-Today's partial evaluator also folds all-known calls with `interpret.apply`
-(`pe/evaluate.nupp`, `interpretWithin`). Those folds call the comptime entry
-instead, until the core-form route is deleted in phase 5.
+Today's partial evaluator (`pe/evaluate.nupp`) also folds calls whose arguments
+are all known. Until the core-form route is deleted in phase 5, those calls go
+through the comptime entry too, by `comptime/fold.nupp`. A call folds only to
+what it answers at run time: one that raises, runs past the step limit, returns
+several values, computes on `uint64` words or uses `pairs` is left to the program.
 
 ### Specialized opcodes
 
-A `CALLI` or `ANYCAST` site that keeps seeing one receiver type is rewritten in
-place to the specialized opcode the generator built for it, with its guard
-inside, and a miss rewrites it back, as
+What a `CALLI` or `ANYCAST` site sees is recorded beside the bytecode, in the
+records [tier 2 profiles](optimizing-tier.md) keep, never by rewriting the
+instruction: the runtime reads the instruction a waiting frame stopped at, and
+stitched code was made from it. A site that keeps seeing one receiver type runs
+the specialized form with its guard inside, and a miss goes back to the generic
+one, as
 [specialized opcodes](../../design/planning/rewrite-core/handlers-and-staging.md#specialized-opcodes)
 says.
 
@@ -595,7 +653,6 @@ interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
 
 The last phase deletes:
 
-- `src/nupp/compiler/pe/interpret.nupp`;
 - `quote` and the `comptime` hook of `vm/taggedprofile.nupp`, with
   `NUPP2413`'s refusals of sharing, cycles and non-finite floats.
 
@@ -648,7 +705,6 @@ graph TD
   end
   subgraph phase_interp_conformance["interp-conformance Pass the conformance suite on the new interpreter"]
     interp_conformance_run["interp-conformance-run Run every case on the new core (R6)"]
-    interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
     interp_random_programs["interp-random-programs Check the interpreter on generated programs (R6)"]
     interp_hostile_images["interp-hostile-images Check the verifier on altered images (R5)"]
   end
@@ -659,6 +715,10 @@ graph TD
   end
   subgraph phase_interp_deletions["interp-deletions Delete the all-known evaluator"]
     interp_delete_interpret["interp-delete-interpret Delete pe/interpret.nupp and the comptime evaluator (R9)"]
+  end
+  subgraph phase_interp_references["interp-references Hold typed objects behind any and interfaces"]
+    interp_typed_references["interp-typed-references Give an any and an interface value typed objects"]
+    interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
   end
   spec_incremental_core[["spec incremental-core"]]
   interp_generator --> interp_binding_times
@@ -683,13 +743,14 @@ graph TD
   interp_typed_calls --> interp_conformance_run
   interp_dispatch --> interp_conformance_run
   interp_new_instruction --> interp_conformance_run
-  interp_conformance_run --> interp_specialized
-  interp_specialized --> interp_random_programs
+  interp_conformance_run --> interp_random_programs
   interp_random_programs --> interp_hostile_images
   interp_hostile_images --> interp_comptime_entry
   interp_comptime_entry --> interp_frozen_encoding
   interp_frozen_encoding --> interp_queries
   interp_queries --> interp_delete_interpret
+  interp_delete_interpret --> interp_typed_references
+  interp_typed_references --> interp_specialized
   spec_incremental_core --> interp_queries
 ```
 <!-- /task-graph -->
@@ -710,7 +771,7 @@ graph TD
   - [x] `interp-lower-placement` Record placement in the allocation opcodes (R4)
     - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, except the region class, whose sites arrive with [`Region<T>`](../runtime/regions.md#tasks), and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
     - A frame object a loop builds follows [allocation in a loop](nogc.md#allocation-in-a-loop): in-process tests run a loop of 10,000,000 iterations that builds one an iteration, and check the reason given for one that outlives its iteration.
-  - [ ] `interp-lower-generics` Lower generic instantiations once per build
+  - [x] `interp-lower-generics` Lower generic instantiations once per build
     - An instantiation is lowered once per build and shared across same-layout type arguments, and a cold one takes the dictionary variant, each shown by an in-process test.
   - [x] `interp-verifier` Verify images by one linear pass (R5)
     - The verifier checks every rule in [verification and trust](../../design/planning/rewrite-core/typed-bytecode.md#verification-and-trust), and an in-process test feeds it one image breaking each rule.
@@ -735,22 +796,20 @@ graph TD
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
-  - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
-    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized opcode, and a miss rewrites them back, each in an in-process test.
   - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
-    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects); the rest of what the verifier holds a function to is still to do.
+    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects) too.
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
-    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and three timed runs, at least one of them on Linux arm64, each take at most 60 s.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
   - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
     - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.
     - A body is compiled as a chunk (`comptime/render.nupp`, `vm/corechunk.nupp`) and runs in-process on the interpreter chunks run on, which is today's until the typed one is the default. What is left is to run the comptime tests on the typed interpreter.
-  - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
+  - [x] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
     - Depends on spec: `incremental-core`
@@ -758,4 +817,13 @@ graph TD
 - [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
   - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
     - `pe/interpret.nupp`, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
+    - Done: `pe/interpret.nupp` is gone and `pe/evaluate.nupp` folds through the comptime entry. `quote` and the hook wait on `interp-frozen-encoding`, and the `Differential` job on `interp-random-programs`.
     - The `Differential` job is gone with `pecappeddifferentialtest`, and `.github/review.md` names `interp-random-programs`'s leg in its place.
+- [ ] `interp-references` Hold typed objects behind `any` and interfaces (**PHASE**)
+  - [ ] `interp-typed-references` Give an `any` and an interface value typed objects
+    - An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.
+    - An interface method called on a typed object is found through the type's method table, by the number `CALLI` names, and a table still answers through its metatable.
+    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The two pending `ANYCAST` conformance cases pass.
+  - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
+    - This waits for `interp-typed-references`: until then an interface's value is a table, whose method lookup is already cached, and there is no `ANYCAST.REF`.
+    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized form, chosen from the profile records tier 2 reads and never by changing the bytecode, and a miss runs the generic one, each in an in-process test.

@@ -1,5 +1,3 @@
-module app.feed
-
 local xml = require("serde.xml")
 
 export function title(): string

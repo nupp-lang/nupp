@@ -1,0 +1,32 @@
+local bank = require("bank")
+
+local type Order = {
+    from: string,
+    to: string,
+    amount: integer
+}
+
+local orders: {
+    Order
+} = {
+    {from = "rent", to = "food", amount = 40},
+    {from = "food", to = "fuel", amount = 15},
+    {from = "rent", to = "fuel", amount = 25},
+    {from = "fuel", to = "rent", amount = 10},
+    {from = "food", to = "rent", amount = 5},
+    {from = "rent", to = "food", amount = 30},
+}
+
+local accounts = bank.open({rent = 500, food = 120, fuel = 60})
+local before = accounts:total()
+do
+    local scope = coroutine.scope()
+    for _, order in ipairs(orders) do
+        scope:spawn(function(): nil
+            accounts:transfer(order.from, order.to, order.amount)
+        end)
+    end
+end
+local after = accounts:total()
+print("before " .. tostring(before) .. ", after " .. tostring(after))
+assert(after == before, "the audit is off by " .. tostring(after - before))

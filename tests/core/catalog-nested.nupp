@@ -1,5 +1,3 @@
-module nupp.core.catalognested
-
 local function outer(value: boolean): boolean
     local function middle(input: boolean): boolean
         local function inner(last: boolean): boolean
@@ -14,4 +12,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = outer(true)
+return outer(true)

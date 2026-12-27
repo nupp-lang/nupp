@@ -3,14 +3,33 @@ The text report of a list of diagnostics, as a string.
 
 `nupp.compiler.diagnostics` is the module to call. This one is apart from it so
 that a diagnostic can print itself: it names no compiler module that names the
-record.
+record. Every checker module reaches it that way, so it takes the colors it uses
+rather than naming `io.cli`, whose changes would otherwise recheck them all.
 ]]
-module nupp.compiler.diagnosticreport
 
-const terminal = require("io.cli")
 const {type Source, placeIn, sourceReader} = require("nupp.compiler.diagnosticsource")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
+
+--- The colors a report uses, which an `io.cli` style has.
+export type Style = {
+    strong: function(string): string,
+    faint: function(string): string,
+    path: function(string): string,
+    gutter: function(string): string,
+    severity: {[string]: function(string): string}
+}
+
+local function plain(text: string): string
+    return text
+end
+
+local PLAIN: Style = {strong = plain, faint = plain, path = plain, gutter = plain, severity = {}}
+
+-- How `style` colors severity `name`, as `io.cli.severity` answers it.
+local function painter(style: Style, name: string): function(string): string
+    return style.severity[name] or style.severity.error or plain
+end
 
 local function lineText(source: Source?, line: integer): string?
     if not source or line < 1 then
@@ -53,7 +72,7 @@ end
 --- record prints itself through here, and this module cannot then name it.
 --- @param style how to color it
 --- @param read the text of a file, or nil to read each from disk
-export function render(values: {any}, style: terminal.Style, read: (function(string?): Source?)?): string, boolean
+export function render(values: {any}, style: Style, read: (function(string?): Source?)?): string, boolean
     local failed = false
     local out: {string} = {}
     local sourceFor = read or sourceReader()
@@ -66,7 +85,7 @@ export function render(values: {any}, style: terminal.Style, read: (function(str
         if severity == "error" then
             failed = true
         end
-        local paint = terminal.severity(style, severity)
+        local paint = painter(style, severity)
         local code = diagnostic.code
         if diagnostic.lint then
             -- The name is what a suppression or a config entry writes, so it is said
@@ -82,7 +101,7 @@ export function render(values: {any}, style: terminal.Style, read: (function(str
             ("%s:%d:%d:"):format(file ~= "" and file or "?", at.line, at.column)
         ) .. " " .. paint(severity) .. ": " .. code .. style.strong(diagnostic.message) .. "\n"
         writeSourceMark(out, style, paint, source, at.line, at.column, diagnostic.span.length)
-        local notePaint = terminal.severity(style, "note")
+        local notePaint = painter(style, "note")
         for _, related in ipairs(diagnostic.related or {}) do
             local path = related.span.file
             local other = sourceFor(path)
@@ -98,7 +117,7 @@ export function render(values: {any}, style: terminal.Style, read: (function(str
             out[#out + 1] = notePaint("note") .. ": " .. note .. "\n"
         end
         if diagnostic.help then
-            out[#out + 1] = terminal.severity(style, "help")("help") .. ": " .. diagnostic.help .. "\n"
+            out[#out + 1] = painter(style, "help")("help") .. ": " .. diagnostic.help .. "\n"
         end
     end
 
@@ -107,5 +126,5 @@ end
 
 --- The report without color, as `tostring` of a diagnostic gives it.
 export function text(values: {any}, read: (function(string?): Source?)?): string
-    return (render(values, require("nupp.cli.internal.terminal").unstyled(), read))
+    return (render(values, PLAIN, read))
 end

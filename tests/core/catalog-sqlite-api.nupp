@@ -1,5 +1,3 @@
-module nupp.core.catalogsqliteapi
-
 -- The sqlite library on the core: connections and statements, exec, run,
 -- rows, first and prepare; every storage class bound and read back exactly;
 -- the statement a loop holds finalized when it ends normally, by break and

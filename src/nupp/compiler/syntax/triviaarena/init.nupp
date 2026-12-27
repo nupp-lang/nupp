@@ -8,7 +8,6 @@ creates an arena. Ordinary native compiler entry points need no setup and resolv
 LuaJIT provider lazily, or the table provider where there is no LuaJIT FFI. Selection therefore costs one branch per parsed file and no
 branch per token or trivia record.
 ]]
-module nupp.compiler.syntax.triviaarena
 
 export interface Arena
     @readonly source: string

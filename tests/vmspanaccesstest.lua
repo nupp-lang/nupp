@@ -19,9 +19,7 @@ local function checkedModule(fn, parameters, result, body, imports)
     sequence = sequence + 1
     local name = "vmspanaccessfixture" .. sequence
     local path = "=" .. name .. ".nupp"
-    local source = "module "
-        .. name
-        .. "\nlocal {"
+    local source = "local {"
         .. imports
         .. "} = require(\"bytes.span\")\nexport function "
         .. fn

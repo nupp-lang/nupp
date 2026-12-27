@@ -1,5 +1,3 @@
-module nupp.core.catalogguestffi
-
 -- A guest program's `cdef function` calls on the core: the C library's
 -- functions called through the generic foreign call with integer, pointer,
 -- string and float arguments, in registers and, for a variadic function,

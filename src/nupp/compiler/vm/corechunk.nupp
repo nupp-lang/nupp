@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corechunk
-
 --[[
 Lua source to a binary chunk the native core installs into its running
 program: what Lua's `load` compiles text with there (nupp.runtime.luaload).
@@ -22,6 +20,7 @@ local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local writer = require("nupp.compiler.vm.coreartifact")
+local variablerows = require("nupp.compiler.vm.variablerows")
 local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
 local lexer = require("nupp.compiler.syntax.lexer")
 local recordcallables = require("nupp.compiler.vm.recordcallables")
@@ -34,6 +33,9 @@ local managedruntime = require("nupp.runtime.provider.coremanaged")
 -- So is the factory a chunk's function taking owned captures calls
 -- (ownedcallables).
 local callableruntime = require("nupp.runtime.provider.corecallable")
+-- And the reader of the tables a chunk's `comptime` blocks produced
+-- (frozenvalues).
+local frozenruntime = require("nupp.runtime.provider.corefrozen")
 local fs = require("nupp.compiler.fs")
 local builtinextensions = require("nupp.compiler.builtinextensions")
 
@@ -119,7 +121,7 @@ local function positional(node: any): nil
 end
 
 -- Gives `any` to the call arguments checking left untyped (those of a call
--- the checker reads itself, `ffi.cdef [[...]]`): a chunk passes them as values.
+-- the checker reads itself, `ffi.declare [[...]]`): a chunk passes them as values.
 local function untyped(node: any): nil
     for _, argument in ipairs(node.exprs or {}) do
         if argument.inferredType == nil then
@@ -604,12 +606,29 @@ local function locatedFactory(tree: any, name: string, source: string, at: integ
     return error("record factory opening lost its declaration")
 end
 
+-- The module the Nupp file at `path` is when its caller names none: what a
+-- project calls it, below its roots or the working directory, or else the
+-- file's own name. A declaration file is no module.
+local function fileModule(path: string): string?
+    if path:match("%.d%.nupp$") then
+        return nil
+    end
+    const roots: {string} = {"."}
+    for _, root in ipairs(sourceRoots()) do
+        roots[#roots + 1] = root
+    end
+
+    return environment.moduleNameInRoots(roots, path)
+        or path:gsub("%.nupp$", ""):gsub("[/\\]init$", ""):match("([^/\\]+)$")
+end
+
 -- The program catalog of Nupp module source `text` as a chunk, its checked
 -- types honored, or nil and a message where it does not parse or check:
 -- its value is the module's, and its requires and globals go through its
 -- environment. `display` names it in errors and `source` is its Lua source,
 -- "@" and `display` without it. A source with no module statement outside a
 -- checkout's src/ is module `named`, where it is given: a program run as one.
+-- Without that, it is the module its file is (fileModule).
 export function describeModule(
     text: string,
     display: string,
@@ -674,7 +693,7 @@ export function describeModule(
         if relative ~= nil and token ~= nil then
             name = (string.gsub(string.gsub(relative as string, "/init$", ""), "/", "."))
         elseif token ~= nil then
-            name = named
+            name = named ?? fileModule(path)
         end
         if name ~= nil and token ~= nil then
             openingAt = token.offset
@@ -682,11 +701,23 @@ export function describeModule(
         end
     end
     if name == nil or wrapped == nil then
-        return nil, positioned(display, 0, "a module instance needs a module declaration")
+        return nil, positioned(display, 0, "nothing in this file runs as a module")
     end
     local tree, wrappedProblem = parsed(wrapped as string, path, display)
     if tree == nil then
         return nil, wrappedProblem
+    end
+    -- What was put in front of the file's first statement isn't one the file wrote,
+    -- so imports still stand first.
+    local closingAt = (openingAt as integer) + #opening
+    for _, stat in ipairs(tree.root.blocks[1] and tree.root.blocks[1].stats or {}) do
+        local token = cst.firstToken(stat)
+        if token == nil or token.offset >= closingAt then
+            break
+        end
+        if token.offset >= (openingAt as integer) then
+            stat.insertedOpening = true
+        end
     end
     local factory = factorySource
         and locatedFactory(tree, factoryName as string, factorySource, (openingAt as integer) + openingBytes)
@@ -695,6 +726,7 @@ export function describeModule(
     assert(type(deriveruntime.register) == "function", "derive factory implementation missing")
     assert(type(foreignruntime.bind) == "function", "foreign factory implementation missing")
     assert(type(managedruntime.create) == "function", "managed cell factory implementation missing")
+    assert(type(frozenruntime.value) == "function", "comptime table reader implementation missing")
     assert(type(callableruntime.create) == "function", "owned callable factory implementation missing")
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
@@ -704,7 +736,7 @@ export function describeModule(
     if pinLibraries ~= nil then
         pinLibraries(tree.root)
     end
-    -- A raw `ffi.cdef(...)` is read by the checker, which leaves its argument
+    -- A raw `ffi.declare(...)` is read by the checker, which leaves its argument
     -- untyped; the call still passes it as a value.
     eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)
@@ -767,6 +799,7 @@ local function compiled(
     local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
             catalog.runtimeTarget = snapshot
+            catalog.replaceable = watched == true
             local compiled = program.compile(catalog, profile(watched))
             local code = executable.fromChecked(compiled, VERSION, true)
             local bytes = writer.chunk(code, compileTime)
@@ -1020,8 +1053,10 @@ local function cacheStamp(target: coretarget.Snapshot): string?
 
     -- A chunk built for the typed interpreter is kept apart from one that is not.
     local typed = executable.typedRequested() and "\0typed" or ""
+    -- And one with debug rows from one without.
+    local debugged = variablerows.requested() and "\0debug" or ""
 
-    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target) .. typed)
+    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target) .. typed .. debugged)
 end
 
 -- The per-user key, made on first use, or nil where it cannot be read or made.

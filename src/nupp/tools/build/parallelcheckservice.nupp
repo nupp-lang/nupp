@@ -6,7 +6,6 @@ The persistent child process for cold semantic checking.
 One frame in is one request and one frame out is its answer, carrying the request's
 id back so the coordinator can tell an answer from a stale one.
 ]]
-module nupp.tools.build.parallelcheckservice
 
 local envMod = require("nupp.compiler.project.env")
 local fingerprint = require("nupp.compiler.project.fingerprint")
@@ -148,7 +147,8 @@ local function openContext(init: any): any
             nil,
             context.nominals,
             true,
-            checkGuard
+            checkGuard,
+            context.build ~= true and context.coreProgram == nil
         )
         for _, entry in ipairs(init.staged or {}) do
             session.stageBundled(entry.name, entry.replaceTypeOnly)

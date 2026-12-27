@@ -1,5 +1,3 @@
-module nupp.runtime.vm.refusalhelpers
-
 const native = require("nupp.runtime.vm.intrinsics")
 
 local record RefusalHelpers
@@ -11,4 +9,4 @@ local function note(context: voidptr, slot: int64): nil
     native.storeIndex(context, 0, slot)
 end
 
-export = RefusalHelpers(note = note)
+return RefusalHelpers(note = note)

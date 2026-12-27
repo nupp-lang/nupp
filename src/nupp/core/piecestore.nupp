@@ -1,5 +1,3 @@
-module nupp.core.piecestore
-
 -- Module pieces (nupp.compiler.vm.corepiece) kept in the shared store
 -- (`nupp.core.sharedcache`), so a guest build compiles only the modules whose
 -- pieces it cannot reuse.
@@ -22,11 +20,10 @@ module nupp.core.piecestore
 --   interface alone leaves the key alone; and the project answers (callable
 --   facts, module resolution, index entries) and external inputs it observed.
 --
--- What a piece observed of other pieces, its callees' signatures and the
--- initializer results it read, the link checks again. An entry is sealed by
--- its digest and names its key; one that does not match its seal or its key,
--- or does not decode, is a miss. NUPP_GUEST_PIECE_STORE=0 keeps and reuses
--- nothing.
+-- What a piece observed of other pieces, its callees' signatures and typed entries and
+-- the initializer results it read, the link checks again. An entry is sealed by its
+-- digest and names its key; one that does not match its seal or its key, or does not
+-- decode, is a miss. NUPP_GUEST_PIECE_STORE=0 keeps and reuses nothing.
 local sharedcache = require("nupp.core.sharedcache")
 local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
@@ -34,6 +31,7 @@ local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local piececontracts = require("nupp.compiler.vm.piececontracts")
 local coretarget = require("nupp.compiler.vm.coretarget")
+local executable = require("nupp.compiler.vm.coregraphexecutable")
 local persisted, persist = pcall(require, "nupp.vm.persist")
 
 -- Entries are the VM's durable data encoding where it has one, and otherwise
@@ -63,11 +61,12 @@ local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
 local contentDigest = fingerprint.contentDigest(true)
 
 -- The producer's identity, or nil when nothing may be kept: the generation the
--- running bundle is kept under, and the runtime its pieces are derived for. The
--- first is read once per process. The second comes from the target that
--- derives the pieces.
+-- running bundle is kept under, the runtime its pieces are derived for and
+-- whether they are for its typed interpreter. The first is read once per
+-- process. The second comes from the target that derives the pieces.
 local producer: string? = nil
 local producedFor: string? = nil
+local producedTyped = false
 local disabled = false
 
 local function producerOf(target: coretarget.Snapshot?): string?
@@ -75,7 +74,8 @@ local function producerOf(target: coretarget.Snapshot?): string?
         return nil
     end
     local identity = coretarget.cacheInput(contentDigest, target)
-    if producer ~= nil and producedFor == identity then
+    local typed = executable.typedRequested()
+    if producer ~= nil and producedFor == identity and producedTyped == typed then
         return producer
     end
     disabled = os.getenv("NUPP_GUEST_PIECE_STORE") == "0"
@@ -89,7 +89,7 @@ local function producerOf(target: coretarget.Snapshot?): string?
     local core = fingerprint.coreCompilerIdentity()
     disabled = core == nil
     if core ~= nil then
-        producedFor = identity
+        producedFor, producedTyped = identity, typed
         producer = contentDigest(
             table.concat(
                 {
@@ -97,6 +97,7 @@ local function producerOf(target: coretarget.Snapshot?): string?
                     corepiece.FORMAT,
                     core as string,
                     identity,
+                    typed and "typed" or "untyped",
                     os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto",
                     os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks"
                 },

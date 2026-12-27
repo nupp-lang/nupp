@@ -2,7 +2,6 @@
 fannkuch-redux: flip prefixes of every permutation of `n` items, reporting the
 most flips any permutation takes and a checksum over them all.
 ]]
-module bgame.fannkuchredux
 
 --- The program's output for `n` items.
 export function run(n: integer, input: string): string

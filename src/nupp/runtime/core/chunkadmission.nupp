@@ -1,5 +1,3 @@
-module nupp.runtime.core.chunkadmission
-
 -- Admission of a binary chunk's code (guestloader), once its rows have
 -- validated (guestcatalog.validate) and before its functions renumber into
 -- the running program. A chunk is a string any program can make, so it
@@ -115,6 +113,34 @@ local function closure(d: voidptr, owner: uint64, at: uint64, nv: uint64, captur
     return true
 end
 
+-- How many result slots a call that wants `wanted` takes: none is one pack.
+local function resultSlots(wanted: uint64): uint64
+    if wanted == 0ULL then
+        return 1ULL
+    end
+
+    return wanted
+end
+
+-- Whether a call's `nargs` arguments and `wanted` results fit after its callee, in
+-- slot `base` of a frame of `nv`.
+local function windowed(base: uint64, nargs: uint64, wanted: uint64, nv: uint64): boolean
+    return nargs <= opcodes.CALL_ARGUMENTS
+        and resultSlots(wanted) <= opcodes.CALL_RESULTS
+        and base + 1ULL < nv
+        and nargs <= nv - base - 1ULL
+        and resultSlots(wanted) <= nv - base - 1ULL
+end
+
+-- Whether call-site row `site` describes the window of the call at the `pc`th
+-- instruction.
+local function sited(site: voidptr, pc: uint64, base: uint64, nargs: uint64, wanted: uint64): boolean
+    return native.load64(site, native.fieldOffset<catalog.Callsite>("pc")) == pc
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentBase")) == base
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentCount")) == nargs
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) == resultSlots(wanted)
+end
+
 -- A CallK, CallV or PCall at `at`, the `pc`th instruction: its window is
 -- the frame's and its call-site row, `site`, is the call it makes. The
 -- window is derived from the instruction's own bytes, the ones its handler
@@ -124,17 +150,9 @@ end
 local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, site: voidptr): boolean
     local base = byteAt(d, at, BYTE_B)
     local nargs = byteAt(d, at, BYTE_C)
-    local wanted = byteAt(d, at, BYTE_D)
     local hint = native.load64(d, native.index(at + FUNCTION_FIELD))
-    if wanted == 0ULL then
-        wanted = 1ULL
-    end
     if byteAt(d, at, BYTE_A) ~= base
-        or nargs > opcodes.CALL_ARGUMENTS
-        or wanted > opcodes.CALL_RESULTS
-        or base + 1ULL >= nv
-        or nargs > nv - base - 1ULL
-        or wanted > nv - base - 1ULL
+        or not windowed(base, nargs, byteAt(d, at, BYTE_D), nv)
         or hint ~= ABSENT and hint >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     then
         return false
@@ -155,12 +173,23 @@ local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, 
         spread = 1ULL
     end
 
-    return native.load64(site, native.fieldOffset<catalog.Callsite>("pc")) == pc
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == hint
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentBase")) == base
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentCount")) == nargs
-        and native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) == wanted
+    return native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == hint
         and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == spread
+        and sited(site, pc, base, nargs, byteAt(d, at, BYTE_D))
+end
+
+-- A CALLF or CALLI at `at`, the `pc`th instruction, held to what `call` holds a
+-- CallK that knows no callee to. A CALLI's method number bounds nothing: no
+-- handler reads it.
+local function valueCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, site: voidptr): boolean
+    local base = byteAt(d, at, BYTE_A)
+    local nargs = byteAt(d, at, BYTE_B)
+    local wanted = byteAt(d, at, BYTE_C)
+
+    return windowed(base, nargs, wanted, nv)
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == ABSENT
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == 0ULL
+        and sited(site, pc, base, nargs, wanted)
 end
 
 -- A data stack array's length or position, 1 to DATA_ARRAY_LIMIT, and a
@@ -351,6 +380,23 @@ local function objectsNamed(d: voidptr, owner: uint64, signature: uint64): boole
         or objectadmission.passedSize(d, owner, 0ULL) == objectadmission.sizeOf(objectadmission.resultLayout(signature))
 end
 
+-- Whether function `owner` takes any number of arguments, as a table only today's
+-- calls make.
+local function gathers(d: voidptr, owner: uint64): boolean
+    local id = native.load64(catalog.functionRecord(d, owner), native.fieldOffset<catalog.Function>("signature"))
+    local row = native.offset(
+        d,
+        native.index(
+            native.load64(
+                d,
+                native.fieldOffset<catalog.Descriptor>("signatures")
+            ) + id * native.sizeOf<catalog.Signature>()
+        )
+    )
+
+    return native.load64(row, native.fieldOffset<catalog.Signature>("variadic")) ~= 0ULL
+end
+
 -- Whether a function of `size` instructions opens (ENTER, at `code`) with no
 -- typed entry, or with one inside it whose parameters its windows hold.
 local function entered(d: voidptr, owner: uint64, code: uint64, size: uint64, nv: uint64, counts: uint64): boolean
@@ -359,7 +405,7 @@ local function entered(d: voidptr, owner: uint64, code: uint64, size: uint64, nv
     if entry == 0ULL then
         return signature == 0ULL
     end
-    if entry >= size or signature >> RESULTS_SHIFT & RESULT_MASK > RESULT_LIMIT then
+    if entry >= size or signature >> RESULTS_SHIFT & RESULT_MASK > RESULT_LIMIT or gathers(d, owner) then
         return false
     end
     if signature >> RESULTS_SHIFT & RESULT_MASK <= 1ULL
@@ -421,7 +467,7 @@ local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts:
     end
     local fn = catalog.functionRecord(d, target)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
-    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
+    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.INITIALIZER
         or byteAt(d, code, 0ULL) ~= opcodes.TYPED_ENTER
         or signedAt(d, code) == 0ULL
     then
@@ -516,7 +562,12 @@ local function scan(
     local nk = native.load64(fn, native.fieldOffset<catalog.Function>("constantCount"))
     local held: uint64 = 0ULL
     if phase == UPVALUES then
-        held = native.load64(captures, native.index(owner * WORD))
+        local made = owner
+        -- A version reads the captures of its generic's closure.
+        if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.VERSION then
+            made = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne")) - 1ULL
+        end
+        held = native.load64(captures, native.index(made * WORD))
     end
     local sites = native.load64(d, native.fieldOffset<catalog.Descriptor>("contracts"))
     local site = native.load64(fn, native.fieldOffset<catalog.Function>("firstCall"))
@@ -538,6 +589,16 @@ local function scan(
         entry = signedAt(d, code)
         signature = native.load64(d, native.index(code + FUNCTION_FIELD))
         if not entered(d, owner, code, size, nv, counts) then
+            return 0ULL
+        end
+        -- A version passes its arguments on to whatever replaced its generic
+        -- (guestops.prepareTyped), which takes no typed object.
+        if objectadmission.objectCount(signature) ~= 0ULL
+            and native.load64(
+                catalog.functionRecord(d, owner),
+                native.fieldOffset<catalog.Function>("kind")
+            ) == catalog.VERSION
+        then
             return 0ULL
         end
     end
@@ -581,6 +642,12 @@ local function scan(
                     return 0ULL
                 end
                 site = site + 1ULL
+            elseif op == opcodes.TYPED_CALLF or op == opcodes.TYPED_CALLI then
+                local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
+                if site >= last or not valueCall(d, at, pc, nv, row) then
+                    return 0ULL
+                end
+                site = site + 1ULL
             elseif op == opcodes.TYPED_CALLT then
                 local row = native.offset(d, native.index(sites + site * native.sizeOf<catalog.Callsite>()))
                 if site >= last or not typedCall(d, at, pc, nv, counts, row) then
@@ -597,7 +664,7 @@ local function scan(
                 end
             elseif op == opcodes.GET_UPVAL or op == opcodes.TYPED_GETUPVAL_V then
                 -- A module's chunk runs with no closure to read.
-                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) ~= catalog.FUNCTION then
+                if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) == catalog.INITIALIZER then
                     return 0ULL
                 end
             end

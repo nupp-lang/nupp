@@ -4,7 +4,6 @@ chunks. It tracks the open elements and refuses what would not be well
 formed: a mismatched end, an element left open, an invalid name, or a
 character XML does not allow.
 ]]
-module serde.xml.internal.writer
 
 local text = require("serde.xml.internal.text")
 local chars = require("serde.xml.internal.chars")

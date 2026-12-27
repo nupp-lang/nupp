@@ -46,7 +46,10 @@ local function built(): any
         for _, name in ipairs(HELD) do
             only[name] = true
         end
-        local bytes, problem = corechunk.compileModule(declarations.buildersFor(sources, only), "builders.nupp")
+        local bytes, problem = corechunk.compileModule(
+            declarations.buildersFor(sources, only),
+            "src/nupp/core/optimize/builders.nupp"
+        )
         assert(bytes ~= nil, problem)
         local module, failure = load(bytes, "@builders.nupp", "b")
         assert(failure == nil, failure)

@@ -26,7 +26,6 @@ Every call runs on the calling thread and blocks it while SQLite works. The
 library is provided on the native core; a target without one cannot build a
 program that reaches it.
 ]]
-module sqlite
 
 const contracts = require("sqlite.internal.contracts")
 const serde = require("serde")
@@ -676,7 +675,8 @@ export record Connection is own.Closeable
         local statement = single(self.handle, sql, "rowsas", 2)
         bindall(statement, 2, ...)
         local names = namesOf(statement, true, 2)
-        local step = function(exclusive rows: Rows, _previous: T?): T?
+
+        local function step(exclusive rows: Rows, _previous: T?): T?
             if not rows:advance() then
                 return nil
             end

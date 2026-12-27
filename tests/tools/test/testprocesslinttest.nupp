@@ -1,5 +1,5 @@
 -- Process starts in the suites, as the test suite reset's Process starts section
--- says: a suite may start a process only when tests/groups.lua allows it and
+-- says: a suite may start a process only when tests/groups.nupp allows it and
 -- names the CLI or process boundary it tests. Every other suite that starts one
 -- is reported, and the count may not rise above the ceiling recorded beside
 -- the allowlist, which the reset's port phase brings to zero.
@@ -143,10 +143,10 @@ local function startingHelpers(helpers: {[string]: string}): {[string]: boolean}
 end
 
 --- Every module under tests/ that is not a suite, by each name a suite may
---- require it by: `helpers.paths` for tests/helpers/paths.lua, and both
+--- require it by: `tests.helpers.paths` for tests/helpers/paths.nupp, and both
 --- `tools.packaging.builtinclosure` and `tests.tools.packaging.builtinclosure`
 --- for a harness beside its suites. A name without a dot is not one: a word such
---- as "run" names a command far more often than tests/run.lua.
+--- as "run" names a command far more often than a program that runs one.
 local function repositoryHelpers(): {[string]: string}
     local found: {[string]: string} = {}
     for _, extension in ipairs({"lua", "nupp"}) do
@@ -180,8 +180,8 @@ local function suitePaths(): {[string]: string}
 end
 
 local function processPolicy(): any
-    local chunk = loadfile("tests/groups.lua")
-    test(chunk ~= nil, "tests/groups.lua does not load")
+    local chunk = loadfile("tests/groups.nupp")
+    test(chunk ~= nil, "tests/groups.nupp does not load")
     local _, policy = (chunk as function(): (any, any))()
 
     return policy.processes

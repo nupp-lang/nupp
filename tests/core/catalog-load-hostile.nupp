@@ -1,5 +1,3 @@
-module nupp.core.catalogloadhostile
-
 -- Lua's `load` over binary chunks a program made itself, from the chunk the
 -- runner compiled beside this program (catalog-load-chunk). Truncated,
 -- corrupted, or with its operands, branches, call sites, closures,
@@ -342,7 +340,7 @@ check(26, resumed and finished.wide == 0x123456789ABCD and finished.bump() == 3)
 -- where it stands.
 check(27, early.bump() == 4)
 local failed, message = pcall(early.fail)
-check(28, not failed and cites(message, "catalog-load-chunk.nupp:31: chunk failure"))
+check(28, not failed and cites(message, "catalog-load-chunk.nupp:29: chunk failure"))
 
 -- The capacities admission derives from a call's own bytes: an argument
 -- count or wanted results its row does not describe, and a row that says

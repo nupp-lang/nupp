@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local compilerEnv: any = fixture.compilerEnv
@@ -9,7 +9,7 @@ local exists: any = fixture.exists
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local compiledRuntimeSources: any = loader("helpers.projectfixture").compiledRuntimeSources
+local compiledRuntimeSources: any = loader("tests.helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
 
@@ -355,17 +355,15 @@ function M.checkingKeepsARecursiveEntryInItsPendingModule(): nil
         [
             "src/example/api.nupp"
         ] = [[
-module example.api
 local api = {}
 interface api.Runnable
     run: function(self): integer
 end
-export = api
+return api
 ]],
         [
             "src/example/entry.nupp"
         ] = [[
-module example.entry
 local api = require("example.api")
 local record Entry is api.Runnable
     function run(self): integer
@@ -373,14 +371,13 @@ local record Entry is api.Runnable
         return root.ready and 0 or 1
     end
 end
-export = {commandType = Entry}
+return {commandType = Entry}
 ]],
         [
             "src/example/root.nupp"
         ] = [[
-module example.root
 local entry = require("example.entry")
-export = {commandType = entry.commandType, ready = true}
+return {commandType = entry.commandType, ready = true}
 ]],
     })
     local env = compilerEnv.new(dir, {cache = false})
@@ -391,7 +388,7 @@ export = {commandType = entry.commandType, ready = true}
     assert(checked ~= nil, "the recursive entry checks")
     assert(env.loaded["example.entry"] == env.loadedPaths[path], "the entry keeps one module record")
     assert(not env.loaded["example.entry"].inProgress, "the entry check completes")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.manifestValidatesPrebuiltArtifacts(): nil

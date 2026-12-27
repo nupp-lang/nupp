@@ -1,5 +1,3 @@
-module nupp.tools.vm.corec
-
 --[[
 `nupp __core-c OUTPUT [BOOTSTRAP_BUNDLE]`: the native core's runtime, from the checkout
 NUPP_COMPILER_ROOT names, as C (nupp.compiler.cemit): a header and a source

@@ -11,13 +11,13 @@
 -- of a record and owners a protected call answers are built too.
 -- The owner `assert` answers is the fixture's alone (`asserted`), since the
 -- program here has no library to bind `assert` to.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -30,8 +30,6 @@ local NAME = "pecleanups"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module pecleanups
-
 local closed: integer = 0
 
 local record File is own.Closeable
@@ -463,7 +461,7 @@ end
 -- A closure that takes the file it captures, which closes as it runs.
 local function captured(id: integer): integer
     local f = open(id)
-    local run = function(): integer takes (f)
+    local function run(): integer takes (f)
         return consume(f)
     end
     return run()
@@ -472,7 +470,7 @@ end
 -- One that never runs, which closes the file as it is released.
 local function uncalled(id: integer): integer
     local f = open(id)
-    local run = function(): integer takes (f)
+    local function run(): integer takes (f)
         return consume(f)
     end
     return id
@@ -1002,8 +1000,6 @@ end
 -- peCleanups runs `bundling` to that release.
 function M.theInitializerRegistersTheCleanupFunctionsTypesName()
     local source = [[
-module pecleanups
-
 local record Token
     n: integer
 end

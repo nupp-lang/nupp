@@ -1,5 +1,3 @@
-module nupp.runtime.core.storagelayout
-
 --[[
 What opens each reservation on a values data stack that is not a data array
 (nupp.runtime.core.dataarrayaccess): a header of heap.HEADER_BYTES whose first

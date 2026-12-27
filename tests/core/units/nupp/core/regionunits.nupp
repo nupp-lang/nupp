@@ -1,5 +1,3 @@
-module nupp.core.regionunits
-
 -- The pages of the regions a program holds (nupp.runtime.vm.regionpages) and the
 -- objects typed storage places in them (nupp.runtime.core.typedstorage), on the owned
 -- backend. Each answers 0, or the bits of the checks that failed.

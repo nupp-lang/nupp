@@ -11,7 +11,6 @@ for the provider a library is already parking through.
 So selection lives here, with the conformance it insists on, and both views read
 it. Requiring either reaches the same provider, and the same refusal.
 ]]
-module nupp.suspension.selected
 
 local contract = require("nupp.suspension.contracts")
 local chosenProvider: contract.Provider = require("nupp.runtime.bindings.suspension")

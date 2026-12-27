@@ -8,10 +8,10 @@ local testAssert = require("assert")
 --
 -- These characterize both directions at every path that substitutes a partial map.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagnostics(source: any): ...any
@@ -408,7 +408,7 @@ function M.anExpectedLiteralInfersItsResults(): nil
     clean(
         body .. table.concat(
             {
-                "local plain = function(x: integer) return tostring(x) end",
+                "local function plain(x: integer) return tostring(x) end",
                 "local loose: {integer} = map({1, 2}, plain)",
                 "return loose",
             },
@@ -786,6 +786,35 @@ function M.aContainerElementFixesTheBinder(): nil
     reports(body .. "put(names, \"k\", 5)\nreturn names\n", "NUPP2006")
     clean(body .. "push(ints, 2)\nunshift(0, ints)\nput(names, \"k\", \"v\")\nreturn ints\n")
     clean(body .. "local either: integer | string = first(ints, \"none\")\nreturn either\n")
+end
+
+-- A function called above where it is written has the signature it writes, and the type
+-- it names is not checked yet. Leaving out a defaulted argument there named the
+-- declaration's own parameter, which no other use of the type matched.
+function M.aCallAboveADeclarationReadsTheTypesDefaults(): nil
+    clean(
+        [[
+export sealed interface List<T, const Layout: string = "packed">
+    @readonly count: integer
+    @readonly layout: Layout
+    @readonly first: T
+end
+local record Impl<T, const Kind: string> is List<T, Kind>
+    @readonly count: integer
+    @readonly layout: Kind
+    @readonly first: T
+end
+local function maker(): function(integer): List<number>
+    return function(count: integer): List<number>
+        return made(count)
+    end
+end
+export function made(count: integer): List<number>
+    return Impl(count = count, layout = "packed", first = 1.5) as List<number>
+end
+export const make = maker()
+]]
+    )
 end
 
 -- An application writes as many arguments as the declaration binds parameters. Left

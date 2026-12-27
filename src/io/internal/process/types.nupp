@@ -1,7 +1,5 @@
 @!internal
 
-module io.internal.process.types
-
 const {type Path} = require("io.internal.files.path")
 const {type Buffer} = require("nupp.io.internal.bytes")
 const {type Error} = require("nupp.io")

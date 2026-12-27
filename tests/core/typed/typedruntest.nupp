@@ -207,6 +207,88 @@ return tostring(ok) .. " " .. tostring(tostring(why):match("bottom"))
     )
 end
 
+-- A call through a function value or an interface method raises what today's call
+-- does, whatever it reaches and whoever catches it.
+function M.callsOfUnknownFunctionsRaiseAsTodays(): nil
+    same(
+        [[
+local interface Scaled
+    scale: function(self, n: int64): int64
+end
+
+local record Double is Scaled
+    by: int64
+
+    function scale(self, n: int64): int64
+        return n * self.by
+    end
+end
+
+local record Times
+    by: int64
+
+    function __call(self, n: int64): int64
+        return n * self.by
+    end
+end
+
+local function apply(f: function(n: int64): int64, x: int64): int64
+    return f(x) + 1
+end
+
+local function scaled(s: Scaled, x: int64): int64
+    return s:scale(x) + 1
+end
+
+local function why(use: function(): any): string
+    local ok, problem = pcall(use)
+    return tostring(ok) .. " " .. (tostring(problem):gsub("^.-:(%d+): ", "%1: "))
+end
+
+local function words(text: string): int64
+    return #text
+end
+
+local callable: any = Times(by = 5)
+local method: any = Double(by = 3)
+local broken: any = {scale = 4}
+local loose: any = apply
+local named: any = words
+
+return table.concat({
+    why(function(): any
+        return apply(callable as function(n: int64): int64, 3)
+    end),
+    why(function(): any
+        return scaled(method as Scaled, 3)
+    end),
+    why(function(): any
+        return apply(named as function(n: int64): int64, 3)
+    end),
+    why(function(): any
+        return loose(nil, 3)
+    end),
+    why(function(): any
+        return loose(7, 3)
+    end),
+    why(function(): any
+        return scaled(broken as Scaled, 3)
+    end),
+    why(function(): any
+        return scaled({} as any as Scaled, 3)
+    end)
+}, "\n")
+]],
+        "true 16\n"
+        .. "true 10\n"
+        .. "false 35: attempt to get length of a number value\n"
+        .. "false 22: attempt to call a nil value\n"
+        .. "false 22: attempt to call a number value\n"
+        .. "false 26: attempt to call a number value\n"
+        .. "false 26: attempt to call a nil value"
+    )
+end
+
 function M.typedRecursionOverflowsAsTodays(): nil
     same(
         [[
@@ -1656,6 +1738,164 @@ function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
     end
     test.eq(closures, 1)
     test(cells > 0 and reads > 0, "no cell its maker reads")
+end
+
+-- A function that takes any number of arguments is given a table of them,
+-- which a typed call, passing each in its place, does not make.
+function M.aCallGathersAnyNumberOfArguments(): nil
+    local source = [[
+local function pack(...: any): any
+    return {n = select("#", ...), ...}
+end
+local function answers(): string
+    local one = pack({x = 1})
+    local text = pack("a")
+
+    return one.n .. "," .. tostring(one[1].x) .. "," .. text.n .. "," .. tostring(text[1])
+end
+return answers()
+]]
+    for _, typed in ipairs({false, true}) do
+        if not typed or runtimeRunsTyped() then
+            local ok, answer = run(source, typed)
+            assert(ok, answer)
+            test.eq(answer, "1,1,1,a")
+        end
+    end
+end
+
+-- A list read past its end is nil where the checker says an element, and a program
+-- that looks for the nil, or never uses it, runs as it does untyped.
+function M.aMissingElementIsNilUntilArithmeticReadsIt(): nil
+    same(
+        [[
+local function span(range: {integer}): integer
+    local total: integer = 0
+    for op = range[1], range[2] or range[1] do
+        total += op
+    end
+    return total
+end
+
+local function stepped(n: integer): integer
+    local step = |_: any, at: integer| -> at < n and at + 1 or nil
+    local total: integer = 0
+    for i in step, nil, 0 do
+        total += i
+    end
+    return total
+end
+
+local function after(list: {integer}): integer
+    local total: integer = 0
+    for i = 1, #list do
+        local next = list[i + 1]
+        if i < #list then
+            total += next
+        end
+    end
+    return total
+end
+
+local function ahead(list: {integer}): integer
+    local total: integer = 0
+    local next: integer = list[1]
+    for i = 1, #list do
+        total += next
+        next = list[i + 1]
+    end
+    return total
+end
+
+local function used(list: {float}): boolean
+    return (pcall(function(): float
+        return list[1] + 0.5
+    end))
+end
+
+return span({2, 5}) .. " " .. span({3}) .. " " .. stepped(4) .. " " .. after({4, 5, 6}) .. " " .. ahead({4, 5, 6})
+    .. " " .. tostring(used({})) .. " " .. tostring(used({-1.5}))
+]],
+        "14 3 10 11 15 false true"
+    )
+end
+
+-- A body whose loop has no way out has no return for its result to be read
+-- from: it is left by an error or a `return` inside, or only paused.
+function M.functionsThatEndInAnEndlessLoop(): nil
+    same(
+        [[
+local function idle(): nil
+    while true do end
+end
+local function idleNumber(): integer
+    while true do end
+end
+local function climb(n: integer): integer
+    while true do
+        n = n + 1
+        if n > 5 then return n end
+    end
+end
+local function raises(n: integer): integer
+    repeat
+        n = n + 1
+        if n > 5 then error("past five", 0) end
+    until false
+end
+local function scaled(x: float64): float64
+    if x > 1.0 then return x end
+    while true do
+        x = x * 2.0
+        if x > 100.0 then error("past a hundred", 0) end
+    end
+end
+local yield = coroutine.yield
+local function count(): nil
+    local n: integer = 0
+    while true do
+        n = n + 1
+        yield(n)
+    end
+end
+local co = coroutine.create(count)
+local total = 0
+for _ = 1, 3 do
+    local _, given = coroutine.resume(co)
+    total = total + (given as integer)
+end
+local _, raised = pcall(raises, 1)
+local _, doubled = pcall(scaled, 0.5)
+return table.concat({tostring(idle ~= nil and idleNumber ~= nil), tostring(climb(1)), tostring(scaled(2.5)),
+    tostring(total), tostring(raised), tostring(doubled)}, " ")
+]],
+        "true 6 2.5 6 past five past a hundred"
+    )
+end
+
+function M.programsThatEndInAnEndlessLoop(): nil
+    for _, loop in ipairs({
+        "while true do\n    step()\nend\n",
+        "repeat\n    step()\nuntil false\n",
+        "::top::\nstep()\ngoto top\n"
+    }) do
+        local source = [[
+local n = 0
+local function step(): nil
+    n = n + 1
+    if n == 4 then error("step " .. n, 0) end
+end
+]]
+            .. loop
+        for _, typed in ipairs({false, true}) do
+            local ok, raised = run(source, typed)
+            assert(not ok, "the loop ended")
+            test.eq(raised, "step 4", loop)
+        end
+    end
+    -- Nothing runs the loop, but the program holds a module that never answers.
+    local bytes = compiled("while true do end\n", false)
+    assert(#(bytes as string) > 0)
 end
 
 return M

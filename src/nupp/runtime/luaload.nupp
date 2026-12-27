@@ -11,7 +11,6 @@ without, as the compiler's own `loadstring("return " .. token)` reads a
 literal's value. A compiled chunk's globals are fields of the environment
 `load` was given, as Lua's _ENV, else of the running program's `_G`.
 ]]
-module nupp.runtime.luaload
 
 const hostcalls = require("nupp.runtime.hostcalls")
 const admittedCode = require("nupp.runtime.coderecipe")
@@ -21,7 +20,8 @@ const files = require("nupp.runtime.files")
 const corecallvalues = require("nupp.runtime.corecallvalues")
 const scalarSimd = require("nupp.runtime.provider.coresimd")
 
--- The environment (Lua's _ENV) `load` was given for the chunk now starting.
+-- The environment (Lua's _ENV) `load` was given for the chunk now starting,
+-- until that chunk reads it.
 local pending: table? = nil
 
 --- The environment a chunk the compiler wrote reads its globals from, as it
@@ -29,7 +29,10 @@ local pending: table? = nil
 --- the library functions as the program started, which the chunk calls the
 --- core for directly while its environment holds them.
 export function environment(): (any, any)
-    return pending or libraryvalues.functions._G, libraryvalues.originals
+    local given = pending
+    pending = nil
+
+    return given or libraryvalues.functions._G, libraryvalues.originals
 end
 
 -- The compiler a text chunk compiles with, required by a name the program
@@ -243,17 +246,13 @@ local function gather(chunk: any): (string?, string?)
     return table.concat(pieces), nil
 end
 
+-- A chunk reads its environment before anything else it does, so one that raises
+-- leaves nothing here to put back. No protected call is made for that: an error
+-- would then have left the program before anything saw it (`failurereport`).
 export function startInstalled(entry: integer, env: table?): any
-    -- A chunk the compiler wrote reads its environment as it starts.
-    local previous = pending
     pending = env
-    local ok, value = pcall(function(): any
-        return hostcalls.start(entry)
-    end)
-    pending = previous
-    if not ok then
-        error(value, 0)
-    end
+    local value = hostcalls.start(entry)
+    pending = nil
 
     return value
 end
@@ -396,7 +395,7 @@ local function compiled(
         return text, nil
     end
     local key = path and keptname(path)
-    local kept = not sandboxed and not strict and chunkfiles.lookup(key, text) or nil
+    local kept = not sandboxed and not strict and chunkfiles.lookup(key, text, chunkname) or nil
     if kept ~= nil then
         return kept, nil
     end
@@ -472,7 +471,7 @@ local function compiled(
     -- is. A module instance's check reads its imports too, and other text a
     -- program made as it ran is seldom made again: both compile each time.
     if bytes ~= nil and not sandboxed and (key ~= nil or chunkname:sub(1, 1) == "@") then
-        chunkfiles.keep(key, text, bytes as string)
+        chunkfiles.keep(key, text, bytes as string, chunkname)
     end
 
     return bytes, problem
@@ -628,7 +627,7 @@ local function loadpath(filename: string?, mode: string?, env: table?): (any, st
     end
     -- A chunk compiled from this very text ahead of time, where one is kept
     -- (chunkfiles), loads in its place.
-    local kept = filename ~= nil and chunkfiles.lookup(filename, text) or nil
+    local kept = filename ~= nil and chunkfiles.lookup(filename, text, name) or nil
 
     return loaded(kept ?? chunkfiles.execLineSkipped(text), name, mode, env, filename)
 end

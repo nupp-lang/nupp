@@ -1,5 +1,3 @@
-module nupp.core.catalogtablesfloatkeys
-
 -- Float keys as Lua normalizes them: an integral float is the integer it
 -- equals (1.0 lands in the array part, -0.0 is key 0, 2^53 is the boxed
 -- integer key the wide literal names), other floats key by value, and a NaN

@@ -83,7 +83,7 @@ declaration -- a function, a record, a type -- keeps a line of its own above
 what it annotates, where it reads as a header:
 
 ::: code-group
-```lua:fragment [Written]
+```nupp:fragment [Written]
 @derive(nupp.Inspect)
 record Cell
     @readonly
@@ -102,7 +102,7 @@ do
 end
 ```
 
-```lua:fragment [Formatted]
+```nupp:fragment [Formatted]
 @derive(nupp.Inspect)
 record Cell
     @readonly value: string
@@ -308,11 +308,11 @@ single-value annotation loses its redundant `member =` where the annotation's
 declaration shows the two forms equivalent:
 
 ::: code-group
-```lua:fragment [Written]
+```nupp:fragment [Written]
 @documentation(text = "A user")
 ```
 
-```lua:fragment [Formatted]
+```nupp:fragment [Formatted]
 @documentation("A user")
 ```
 :::

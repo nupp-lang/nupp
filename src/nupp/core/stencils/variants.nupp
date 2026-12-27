@@ -10,7 +10,6 @@ operand is in is part of the variant: a result lands in `r0` unless `r0`
 still holds something, and an instruction finds its operands in the order
 they were computed.
 ]]
-module nupp.core.stencils.variants
 
 --- The most variants an opcode has besides its generic one.
 export const LIMIT: integer = 8

@@ -1,0 +1,376 @@
+-- Programs that fail, run as an agent runs them: each starts a process, because what
+-- is tested is what one that dies leaves behind, and how it is started and stopped.
+local test = require("assert")
+
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local launch: any = loader("nupp.tools.debug.launch")
+local nupp: any = loader("tests.helpers.nuppcommand")
+local operations: any = loader("nupp.tools.debug.operations")
+local processcalls: any = loader("nupp.runtime.processcalls")
+local runs: any = loader("nupp.tools.debug.runs")
+local scratch: any = loader("tests.helpers.scratchdir")
+
+local M = {}
+
+const TIMEOUT = 120000
+
+-- Runs `source` for at most `timeout` milliseconds, then calls `body` with the host,
+-- what `run` answers, and its job.
+local function run(source: string, body: function(any, any, any): nil, timeout: number?, args: {string}?): nil
+    local folder = scratch.make()
+    local ok, problem = pcall(function(): nil
+        fs.writeFile(fs.join(folder, "main.nupp"), source)
+        local store = runs.open(folder, fs.join(folder, "state"))
+        local job, refused = launch.start(store, {program = "main.nupp", args = args}, timeout or TIMEOUT, nupp.path)
+        test(job ~= nil, refused)
+        while not job:poll(50) do
+        end
+        local host = {store = store, policy = {}}
+        body(host, operations.overview(host, job.run.name), job)
+    end)
+    scratch.remove(folder)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+const FAILING = [==[
+local record State
+    score: integer
+    names: {string}
+    counts: {[string]: number}
+    parent: State?
+    @debug(redact = true)
+    password: string
+end
+
+local record Held is own.Affine<self.close>
+    name: string
+
+    function close(takes self): nil
+        print("closed " .. self.name)
+    end
+end
+
+local function check(state: State, limit: integer): integer
+    local difference = state.score - limit
+    local half = difference / 2.0
+    if half < 0 then
+        error("score " .. tostring(state.score) .. " is below " .. tostring(limit))
+    end
+    print(half, limit, state.score)
+
+    return difference
+end
+
+local function play(state: State): integer
+    local held = Held(name = "first")
+    local answer = check(state, 10)
+    print(held.name)
+
+    return answer
+end
+
+local state = State(
+    score = 6,
+    names = {"a", "b", "c"},
+    counts = {["high score"] = 1.5},
+    parent = nil,
+    password = "only in the field"
+)
+local caught = pcall(function(): nil
+    error("caught")
+end)
+print("caught " .. tostring(caught))
+print(play(state))
+]==]
+
+function M.aFailureIsReadAsItWasRaised(): nil
+    run(FAILING, function(host: any, reply: any): nil
+        test.eq(reply.status, "failed", reply.output)
+        test.eq(#reply.failures, 1, "the caught error is no failure")
+        test.contains(reply.failures[1].error.text, "score 6 is below 10")
+        test.contains(reply.output, "caught false\nclosed first\n")
+        local at = reply.failures[1].at
+
+        local function value(path: string): any
+            local answer = operations.state(host, {at = at, path = path})
+            test(answer.ok, answer.error and answer.error.message)
+
+            return answer.value
+        end
+
+        test.eq(value("difference").value, "-4")
+        test.eq(value("half").value, "-2")
+        test.eq(value("limit").value, "10")
+        test.eq(value("state").type, "State")
+        test.eq(value("state.score").value, "6")
+        test.eq(value("state.names[2]").text, "b")
+        test.eq(value("state.counts[\"high score\"]").value, "1.5")
+        test.eq(value("state.password").missing, "withheld")
+        test.eq(value("held.name").text, "first", "no cleanup had run")
+        local stack = operations.state(host, {at = at})
+        test.contains(reply.failures[1].position, "main.nupp:")
+        local names: {string} = {}
+        for index, frame in ipairs(stack.frames) do
+            names[index] = frame["function"]
+            test(not (names[index]:find("^<function>") ~= nil and frame.at == nil), "a built-in has a name")
+        end
+        test.contains(table.concat(names, " "), "check")
+        test.contains(table.concat(names, " "), "play")
+    end)
+end
+
+-- A built-in function's frame is named as its caller names it, and has no place.
+function M.aBuiltInFrameHasTheNameItWasCalledBy(): nil
+    run(
+        "local function order(values: {integer}): nil\n    table.sort(values, function(a: integer, b: integer): boolean\n"
+        .. "        error(\"no order\")\n    end)\n    print(#values)\nend\norder({3, 1, 2})\n",
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.failures[1].position, "main.nupp:3")
+            local found = false
+            for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
+                if frame["function"] == "sort" then
+                    found = true
+                    test.eq(frame.at, nil)
+                end
+            end
+            test(found, "table.sort is among the frames")
+        end
+    )
+end
+
+function M.noSecretIsSaved(): nil
+    run(FAILING, function(host: any, reply: any): nil
+        for _, path in ipairs(fs.listFiles(fs.join(host.store:folderOf(reply.run), "reports"))) do
+            test(not (fs.readFile(path) as string):find("only in the field", 1, true), path)
+        end
+    end)
+end
+
+function M.anEditLeavesARunsSourceAlone(): nil
+    run(FAILING, function(host: any, reply: any): nil
+        fs.writeFile(fs.join(host.store.root, "main.nupp"), "-- another program\n")
+        local here = ""
+        for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
+            for _, line in ipairs(frame.source or {}) do
+                here = here .. (line.here and line.text or "")
+            end
+        end
+        test.contains(here, "is below")
+    end)
+end
+
+function M.eachEndingHasItsStatus(): nil
+    run("print(\"fine\")\n", function(_: any, reply: any): nil
+        test.eq(reply.status, "passed", reply.output)
+        test.eq(reply.output, "fine\n")
+    end)
+    run("os.exit(3)\n", function(_: any, reply: any): nil
+        test.eq(reply.status, "exited")
+        test.eq(reply.exitCode, 3)
+        test.eq(#reply.failures, 0)
+    end)
+    run(
+        "local first, second = ...\nprint(first)\nerror(second)\n",
+        function(_: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.output, "one")
+        end,
+        nil,
+        {"one", "two"}
+    )
+end
+
+function M.aProgramOutOfTimeIsStopped(): nil
+    run(
+        "local turns: integer = 0\nwhile turns >= 0 do\n    turns = turns & 1023\nend\n",
+        function(_: any, reply: any, job: any): nil
+            test.eq(reply.status, "timedout")
+            test(processcalls.signal(job.run.process, 0) ~= 0, "its process is gone")
+        end,
+        5000
+    )
+end
+
+-- Where nothing in the program takes an error, however it travels, it is one failure.
+function M.anErrorThroughACoroutineIsOneFailure(): nil
+    run(
+        [==[
+local function inner(depth: integer): nil
+    if depth == 0 then
+        error("deep")
+    end
+    inner(depth - 1)
+end
+
+local taken = coroutine.create(function(): nil
+    error("taken")
+end)
+coroutine.resume(taken)
+local step = coroutine.wrap(function(): nil
+    inner(2)
+end)
+step()
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.eq(#reply.failures, 1)
+            test.contains(reply.failures[1].error.text, "deep")
+            local stack = operations.state(host, {at = reply.failures[1].at})
+            test.eq(stack.frames[1].variables[1].value.value, "0")
+            test(stack.framesTotal >= 5, "the frames that resumed it are there")
+        end
+    )
+end
+
+-- No table here leaves its function, so each can be in frame storage: of the main
+-- thread and of a coroutine, for the whole frame and for one pass of a loop.
+function M.aTableItsFunctionKeepsIsRead(): nil
+    run(
+        [==[
+local function totals(count: integer): integer
+    local squares: {integer} = {}
+    local named: {[string]: integer} = {}
+    local sum: integer = 0
+    for index = 1, count do
+        local pair: {integer} = {}
+        pair[1] = index
+        pair[2] = index * 10
+        squares[index] = index * index
+        named["last"] = index
+        sum = sum + pair[1] + squares[index] + (named["last"] or 0)
+        if index == 3 and coroutine.isyieldable() then
+            error("three " .. tostring(pair[2]))
+        end
+    end
+    local step = coroutine.wrap(function(): nil
+        totals(5)
+    end)
+    step()
+
+    return sum + squares[1] + (named["last"] or 0)
+end
+print(totals(2))
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.failures[1].error.text, "three 30")
+            local at = reply.failures[1].at
+
+            local function value(path: string, frame: integer): any
+                local answer = operations.state(host, {at = at, path = path, frame = frame})
+                test(answer.ok, answer.error and answer.error.message)
+
+                return answer.value.value
+            end
+
+            test.eq(value("squares[3]", 0), "9")
+            test.eq(value("named.last", 0), "3")
+            test.eq(value("pair[2]", 0), "30")
+            local outer: integer? = nil
+            for index, frame in ipairs(operations.state(host, {at = at}).frames) do
+                if frame["function"]:find("totals", 1, true) then
+                    outer = index - 1
+                end
+            end
+            test(outer ~= nil and outer > 0, "the frame that resumed it is there")
+            test.eq(value("squares[2]", outer as integer), "4")
+            test.eq(value("named.last", outer as integer), "2")
+        end
+    )
+end
+
+-- A table of a sized kind packs its elements, and a report reads each as its kind.
+function M.eachKindOfElementIsRead(): nil
+    run(
+        [==[
+local halves: {float32} = {}
+for index, value in ipairs({0.5, -1.25, 0.1}) do
+    halves[index] = math.f32.narrow(value)
+end
+local wholes: {float64} = {0.1, -2.5}
+local signed: {int32} = {}
+signed[1], signed[2] = math.i32.wrap(-2147483648), math.i32.wrap(2147483647)
+local unsigned: {uint32} = {}
+unsigned[1], unsigned[2] = math.u32.wrap(0), math.u32.wrap(4294967295)
+local flags: {boolean} = {true, false}
+local count = #halves + #wholes + #signed + #unsigned + #flags
+if count > 0 then
+    error("kinds " .. tostring(count))
+end
+print(halves[1], wholes[1], signed[1], unsigned[1], flags[1])
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.failures[1].error.text, "kinds 11")
+            local at = reply.failures[1].at
+            for path, expected in pairs({
+                ["halves[1]"] = "0.5",
+                ["halves[2]"] = "-1.25",
+                ["wholes[1]"] = "0.1",
+                ["wholes[2]"] = "-2.5",
+                ["signed[1]"] = "-2147483648",
+                ["unsigned[2]"] = "4294967295",
+                ["flags[1]"] = "true",
+                ["flags[2]"] = "false"
+            }) do
+                local answer = operations.state(host, {at = at, path = path})
+                test(answer.ok, path .. ": " .. tostring(answer.error and answer.error.message))
+                test.eq(tostring(answer.value.value), expected, path)
+            end
+            -- Rounded to 32 bits, then shown as the 64-bit number it is.
+            local answer = operations.state(host, {at = at, path = "halves[3]"})
+            test(tostring(answer.value.value):find("^0%.10000000149"), tostring(answer.value.value))
+        end
+    )
+end
+
+function M.aStackThatOverflowedIsCutInTheMiddle(): nil
+    run(
+        [==[
+local function deeper(depth: integer): integer
+    return deeper(depth + 1) + 1
+end
+print(deeper(0))
+]==],
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            local skipped = false
+            for index = 0, 255 do
+                local answer = operations.state(host, {at = reply.failures[1].at, frame = index})
+                if answer.ok and answer.frames[1].framesSkipped ~= nil then
+                    skipped = true
+                end
+            end
+            test(skipped, "the report says how many frames it left out")
+        end
+    )
+end
+
+-- What an error object does when it is printed is the program's, and no part of this.
+function M.aReportRunsNothingOfTheErrors(): nil
+    run(
+        [==[
+local record Failure
+    code: integer
+
+    function __tostring(self): string
+        error("raised by __tostring")
+    end
+end
+error(Failure(code = 7))
+]==],
+        function(host: any, reply: any): nil
+            test(#reply.failures >= 1, reply.output)
+            local shown = reply.failures[1].error
+            test.eq(shown.items[1].key, "code")
+            test.eq(shown.items[1].value.value, "7")
+            test(host ~= nil)
+        end
+    )
+end
+
+return M

@@ -9,7 +9,6 @@ local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local TARGET = "aarch64-apple-darwin"
 local M = {}
 local SOURCE = [[
-module model
 local struct Chunk
     previous: Chunk*?
     bytes: uint64
@@ -73,6 +72,8 @@ local function locals(seed: uint64): uint64
         return left.value + right.value + result
     end
 end
+-- A file is a module, which a native unit holds, once it exports something.
+export const REVISION: uint64 = 1ULL
 ]]
 
 local function project(callback)
@@ -88,7 +89,7 @@ local function project(callback)
         local session = unit.session(dir, {{path = path, moduleName = "model"}}, TARGET, {"src"})
         callback(session, session.module("model").functions)
     end)
-    require("helpers.scratchdir").remove(dir)
+    require("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

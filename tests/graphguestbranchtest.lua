@@ -1,6 +1,5 @@
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
@@ -11,13 +10,13 @@ local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 
 local function compile(text, sourcePath, profile)
     local path = sourcePath or "=guest_branch_fixture.nupp"
     local parsed = parser.parse(text, path)
-    local name = cst.declaredModule(parsed.root) or "guest_branch_fixture"
+    local name = "guest_branch_fixture"
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
@@ -403,7 +402,7 @@ function M.bindingConditionGuestRetainsScopeCapturesAndCleanup()
     file:close()
     local complete = accept(source, path, route.profile(), 8)
     assert(complete.catalog.cleanupOwners)
-    local owned = program.select(complete.catalog, "nupp.core.catalogbindingconditions", "guarded")
+    local owned = program.select(complete.catalog, "guest_branch_fixture", "guarded")
     test.eq(complete.catalog.cleanupOwners[owned.id], true)
 end
 
@@ -521,7 +520,7 @@ end
 
 function M.decidedLoopsLogicalExpressionsAndComparisonsAreComputed()
     for source, expected in pairs({
-        ["while true do return true end; return false"] = "true",
+        ["while true do return true end do return false end"] = "true",
         ["if true and false then return true else return false end"] = "false",
         ["if 1 > 2 then return true else return false end"] = "false"
     }) do
@@ -586,7 +585,6 @@ function M.declaredModuleFixturesRetainTheirCheckedBranchBodies()
         file:close()
         local parsed = parser.parse(text, path)
         test.eq(#parsed.errors, 0)
-        test.eq(cst.declaredModule(parsed.root), "nupp.core." .. fixture[2])
         local complete = accept(text, path)
         local result = executable.fromChecked(complete)
         executable.validate(result)
@@ -921,7 +919,7 @@ end
 
 local function numericProgram(source, path, version)
     version = version or 8
-    local complete = compile(path and source or "module guestnumericfixture\n" .. source, path, route.profile())
+    local complete = compile(path and source or "" .. source, path, route.profile())
     for _, g in ipairs(complete.graphs) do
         graph.verify(g)
         graph.prune(g)
@@ -943,21 +941,21 @@ end
 
 function M.checkedNumericForRunsLuaIntegerAndFloatLoops()
     local cases = {
-        {"local t = 0\nfor i = 1, 10 do t = t + i * i end\nexport = t", 385},
-        {"local t = 0\nfor i = 10, 1, -3 do t = t + i end\nexport = t", 22},
-        {"local t = 0\nfor i = 5, 1 do t = t + 1 end\nexport = t", 0},
-        {"local t = 0\nfor i = 3, 3 do t = t + i end\nexport = t", 3},
-        {"local t = 0.0\nfor x = 0.5, 2.0, 0.5 do t = t + x end\nexport = t", 5.0},
-        {"local t = 0\nfor x = 0.25, 1 do t = t + x end\nexport = t", 0.25},
-        {"local t = 0\nfor i = 1, 2.5 do t = t + i end\nexport = t", 3},
-        {"local n: number = 1\nlocal t = 0\nfor i = n, 3 do t = t + i end\nexport = t", 6},
-        {"local t = 0\nfor i = 1, 3, 0.5 do t = t + i end\nexport = t", 10.0},
-        {"local t = 0\nfor i = 1, 20 do t = (t + i * i * 7) % 1003 end\nexport = t", 30},
-        {"local t = 0\nfor i = 1, 4 do for j = i, 4 do t = t + j - i end end\nexport = t", 10},
-        {"local nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor x = 1.0, nan do t = t + 1 end\nexport = t", 1},
-        {"local nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor x = nan, 1.0 do t = t + 1 end\nexport = t", 1},
-        {"local nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor i = 1, nan do t = t + 1 end\nexport = t", 0},
-        {"local t = 0\nfor i = 3, 1.5, -1 do t = t + i end\nexport = t", 5},
+        {"local t = 0\nfor i = 1, 10 do t = t + i * i end\nreturn t", 385},
+        {"local t = 0\nfor i = 10, 1, -3 do t = t + i end\nreturn t", 22},
+        {"local t = 0\nfor i = 5, 1 do t = t + 1 end\nreturn t", 0},
+        {"local t = 0\nfor i = 3, 3 do t = t + i end\nreturn t", 3},
+        {"local t = 0.0\nfor x = 0.5, 2.0, 0.5 do t = t + x end\nreturn t", 5.0},
+        {"local t = 0\nfor x = 0.25, 1 do t = t + x end\nreturn t", 0.25},
+        {"local t = 0\nfor i = 1, 2.5 do t = t + i end\nreturn t", 3},
+        {"local n: number = 1\nlocal t = 0\nfor i = n, 3 do t = t + i end\nreturn t", 6},
+        {"local t = 0\nfor i = 1, 3, 0.5 do t = t + i end\nreturn t", 10.0},
+        {"local t = 0\nfor i = 1, 20 do t = (t + i * i * 7) % 1003 end\nreturn t", 30},
+        {"local t = 0\nfor i = 1, 4 do for j = i, 4 do t = t + j - i end end\nreturn t", 10},
+        {"local nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor x = 1.0, nan do t = t + 1 end\nreturn t", 1},
+        {"local nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor x = nan, 1.0 do t = t + 1 end\nreturn t", 1},
+        {"local nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor i = 1, nan do t = t + 1 end\nreturn t", 0},
+        {"local t = 0\nfor i = 3, 1.5, -1 do t = t + i end\nreturn t", 5},
     }
     for index, case in ipairs(cases) do
         if case[2] ~= nil then
@@ -968,16 +966,16 @@ end
 
 function M.checkedDynamicNumericStepsKeepDirectionAndInitialControls()
     local cases = {
-        {"local s: integer = 2\nlocal t = 0\nfor i = 1, 5, s do t = t + i s = -1 end\nexport = t", 9},
-        {"local s: integer = -2\nlocal t = 0\nfor i = 5, 1, s do t = t + i s = 1 end\nexport = t", 9},
-        {"local s: integer = 2\nlocal t = 0\nfor i = 5, 1, s do t = t + i end\nexport = t", 0},
-        {"local s: integer = -2\nlocal t = 0\nfor i = 1, 5, s do t = t + i end\nexport = t", 0},
-        {"local s: float64 = 0.5\nlocal t = 0.0\nfor i = 0.5, 2.0, s do t = t + i end\nexport = t", 5.0},
-        {"local s: float64 = -0.5\nlocal t = 0.0\nfor i = 2.0, 0.5, s do t = t + i end\nexport = t", 5.0},
-        {"local s: integer = 2\nlocal t = 0.0\nfor i = 1.0, 5.0, s do t = t + i end\nexport = t", 9.0},
-        {"local s = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor i = 1.0, 1.0, s do t = t + 1 end\nexport = t", 1},
+        {"local s: integer = 2\nlocal t = 0\nfor i = 1, 5, s do t = t + i s = -1 end\nreturn t", 9},
+        {"local s: integer = -2\nlocal t = 0\nfor i = 5, 1, s do t = t + i s = 1 end\nreturn t", 9},
+        {"local s: integer = 2\nlocal t = 0\nfor i = 5, 1, s do t = t + i end\nreturn t", 0},
+        {"local s: integer = -2\nlocal t = 0\nfor i = 1, 5, s do t = t + i end\nreturn t", 0},
+        {"local s: float64 = 0.5\nlocal t = 0.0\nfor i = 0.5, 2.0, s do t = t + i end\nreturn t", 5.0},
+        {"local s: float64 = -0.5\nlocal t = 0.0\nfor i = 2.0, 0.5, s do t = t + i end\nreturn t", 5.0},
+        {"local s: integer = 2\nlocal t = 0.0\nfor i = 1.0, 5.0, s do t = t + i end\nreturn t", 9.0},
+        {"local s = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor i = 1.0, 1.0, s do t = t + 1 end\nreturn t", 1},
         {
-            "local s: float64 = -0.5\nlocal nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor i = 1.0, nan, s do t = t + 1 end\nexport = t",
+            "local s: float64 = -0.5\nlocal nan = 0.0 * (1e308 * 10.0)\nlocal t = 0\nfor i = 1.0, nan, s do t = t + 1 end\nreturn t",
             1
         },
     }
@@ -987,7 +985,7 @@ function M.checkedDynamicNumericStepsKeepDirectionAndInitialControls()
     for _, zero in ipairs({"0", "0.0", "-0.0"}) do
         refuses(
             function()
-                interpret(numericProgram("local s = " .. zero .. "\nfor i = 5.0, 1.0, s do end\nexport = 0", nil, 8))
+                interpret(numericProgram("local s = " .. zero .. "\nfor i = 5.0, 1.0, s do end\nreturn 0", nil, 8))
             end,
             "'for' step is zero"
         )
@@ -998,7 +996,7 @@ function M.checkedNumericForEvaluatesControlsBeforeBindingTheVariable()
     -- The inner `i` shadows the outer one only inside the body, and every
     -- control reads the outer binding.
     local result = numericProgram(
-        "local i: integer = 3\nlocal t = 0\nfor i = i, i + 2 do t = t + i end\nexport = t * 10 + i"
+        "local i: integer = 3\nlocal t = 0\nfor i = i, i + 2 do t = t + i end\nreturn t * 10 + i"
     )
     same(interpret(result), 123)
 end
@@ -1052,16 +1050,16 @@ end
 
 function M.checkedNumericOperatorsFollowLuaFloorModulo()
     local cases = {
-        {"local a = -7\nlocal b = 3\nexport = a % b", 2},
-        {"local a = 7\nlocal b = -3\nexport = a % b", -2},
-        {"local a = 5.5\nlocal b = -2.0\nexport = a % b", -0.5},
-        {"local a = -5.5\nlocal b = 2.0\nexport = a % b", 0.5},
-        {"local a = 7\nlocal b = 2.5\nexport = a % b", 2.0},
-        {"local a = 1e308\nlocal b = 3.0\nexport = a % b", 2.0},
-        {"local a = 6\nlocal b = 7\nexport = a * b - 2", 40},
-        {"local a = 2\nlocal b = 2.5\nexport = a * b", 5.0},
+        {"local a = -7\nlocal b = 3\nreturn a % b", 2},
+        {"local a = 7\nlocal b = -3\nreturn a % b", -2},
+        {"local a = 5.5\nlocal b = -2.0\nreturn a % b", -0.5},
+        {"local a = -5.5\nlocal b = 2.0\nreturn a % b", 0.5},
+        {"local a = 7\nlocal b = 2.5\nreturn a % b", 2.0},
+        {"local a = 1e308\nlocal b = 3.0\nreturn a % b", 2.0},
+        {"local a = 6\nlocal b = 7\nreturn a * b - 2", 40},
+        {"local a = 2\nlocal b = 2.5\nreturn a * b", 5.0},
         {
-            "local a = 3\nlocal b = 3.0\nlocal t = 0\nif a <= b then t = t + 1 end\nif b >= a then t = t + 2 end\nif a > 1 then t = t + 4 end\nexport = t",
+            "local a = 3\nlocal b = 3.0\nlocal t = 0\nif a <= b then t = t + 1 end\nif b >= a then t = t + 2 end\nif a > 1 then t = t + 4 end\nreturn t",
             7
         },
     }
@@ -1073,13 +1071,13 @@ end
 function M.checkedNumericForRaisesOnAZeroStepAndKeepsWideIntegers()
     refuses(
         function()
-            interpret(numericProgram("local t = 0\nfor i = 1, 3, 0 do t = t + i end\nexport = t"))
+            interpret(numericProgram("local t = 0\nfor i = 1, 3, 0 do t = t + i end\nreturn t"))
         end,
         "'for' step is zero"
     )
-    same(interpret(numericProgram("local s = 2\nlocal t = 0\nfor i = 1, 3, s do t = t + i end\nexport = t")), 4)
+    same(interpret(numericProgram("local s = 2\nlocal t = 0\nfor i = 1, 3, s do t = t + i end\nreturn t")), 4)
     same(
-        interpret(numericProgram("local t = 0\nfor i = 1, 3 do t = t + i end\nexport = 140737488355328")),
+        interpret(numericProgram("local t = 0\nfor i = 1, 3 do t = t + i end\nreturn 140737488355328")),
         140737488355328
     )
 end
@@ -1100,23 +1098,23 @@ end
 function M.checkedLoopsBreakContinueAndRepeat()
     local cases = {
         -- break leaves only the innermost loop
-        {"local t = 0\nfor i = 1, 5 do for j = 1, 5 do if j > i then break end t = t + j end end\nexport = t", 35},
+        {"local t = 0\nfor i = 1, 5 do for j = 1, 5 do if j > i then break end t = t + j end end\nreturn t", 35},
         -- continue advances a numeric for's counter
-        {"local t = 0\nfor i = 1, 10 do if i % 3 == 0 then continue end t = t + i end\nexport = t", 37},
+        {"local t = 0\nfor i = 1, 10 do if i % 3 == 0 then continue end t = t + i end\nreturn t", 37},
         -- continue in while returns to the condition
         {
-            "local i = 0\nlocal t = 0\nwhile i < 10 do i = i + 1 if i % 2 == 0 then continue end t = t + i end\nexport = t",
+            "local i = 0\nlocal t = 0\nwhile i < 10 do i = i + 1 if i % 2 == 0 then continue end t = t + i end\nreturn t",
             25
         },
         -- the until condition sees body locals and runs the body at least once
-        {"local i = 0\nlocal t = 0\nrepeat local n = i * 2 t = t + n i = i + 1 until n >= 8\nexport = t", 20},
-        {"local t = 0\nrepeat t = t + 1 until true\nexport = t", 1},
+        {"local i = 0\nlocal t = 0\nrepeat local n = i * 2 t = t + n i = i + 1 until n >= 8\nreturn t", 20},
+        {"local t = 0\nrepeat t = t + 1 until true\nreturn t", 1},
         -- break out of repeat
-        {"local t = 0\nrepeat t = t + 1 if t == 4 then break end until false\nexport = t", 4},
+        {"local t = 0\nrepeat t = t + 1 if t == 4 then break end until false\nreturn t", 4},
         -- break out of while true
-        {"local t = 0\nwhile true do t = t + 2 if t > 7 then break end end\nexport = t", 8},
+        {"local t = 0\nwhile true do t = t + 2 if t > 7 then break end end\nreturn t", 8},
         -- continue in repeat still evaluates the until condition
-        {"local t = 0\nrepeat t = t + 1 if t < 3 then continue end until t > 5\nexport = t", 6},
+        {"local t = 0\nrepeat t = t + 1 if t < 3 then continue end until t > 5\nreturn t", 6},
     }
     for _, case in ipairs(cases) do
         same(interpret(numericProgram(case[1])), case[2])
@@ -1125,7 +1123,7 @@ end
 
 local function capabilityChunk(source, replaceable)
     local chunk = require("nupp.compiler.vm.corechunk")
-    local catalog, problem = chunk.describeModule(source, "scalar-capability.nupp")
+    local catalog, problem = chunk.describeModule(source, "scalar-capability.nupp", nil, "scalarcapability")
     assert(catalog, problem)
     local complete = program.compile(catalog, route.profile({replaceable = replaceable}))
     executable.fromChecked(complete, 8)
@@ -1133,7 +1131,7 @@ local function capabilityChunk(source, replaceable)
     return catalog, complete
 end
 
-local CAPABILITY_OPENING = [[module scalarcapability
+local CAPABILITY_OPENING = [[
 local array = table.Array
 local simd = require("simd")
 ]]
@@ -1304,7 +1302,7 @@ end
 
 function M.scalarVectorCapabilityDoesNotPruneShadowedCallsOrRequiredVectors()
     local catalog, complete = capabilityChunk(
-        [[module scalarcapability
+        [[
 local calls: integer = 0
 local simd = {vectors = function(): {answer: integer}
     calls = calls + 1
@@ -1330,7 +1328,7 @@ local species = assert(simd.vectors(array.uint8))
 local block = species:splat(123)
 export const result = (block == 123):any()
 ]],
-        "required-vector.nupp"
+        "src/requiredvector.nupp"
     )
     -- A required vector is kept and, with no vector unit, runs on the scalar
     -- core through simd.lane rather than being refused.

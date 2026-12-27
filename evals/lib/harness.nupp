@@ -1,5 +1,3 @@
-module harness
-
 const assert2 = require("assert")
 
 -- Shared process, transcript, filesystem, and accounting support for agent
@@ -211,6 +209,22 @@ function harness.run(
     }
 end
 
+local function shellQuote(value: string): string
+    return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+--- Writes `nupp` in folder `bin`, which starts the compiler at `nupp`, so nothing an
+--- agent is told names the checkout. It runs `guard`, shell source, first.
+--- @raises string when the file cannot be written or made executable
+function harness.shim(bin: string, nupp: string, guard: string?): nil
+    local shim = harness.join(bin, "nupp")
+    harness.write(shim, "#!/bin/sh\n" .. (guard or "") .. "exec " .. shellQuote(nupp) .. " \"$@\"\n")
+    local chmod = harness.run({"chmod", "+x", shim})
+    if chmod.returncode ~= 0 then
+        error("cannot make the compiler shim executable: " .. chmod.stderr, 2)
+    end
+end
+
 function harness.commandAvailable(name: string): boolean
     local ok = pcall(function(): nil
         harness.run({name, "--version"}, nil, nil, 10)
@@ -292,7 +306,8 @@ function harness.runAgent(
     model: string?,
     pathPrefix: string?,
     tools: {string}?,
-    timeoutSeconds: number?
+    timeoutSeconds: number?,
+    options: {string}?
 ): harness.AgentRun
     local argv = {
         "claude",
@@ -312,6 +327,9 @@ function harness.runAgent(
     if model ~= nil then
         argv[#argv + 1] = "--model"
         argv[#argv + 1] = model
+    end
+    for _, option in ipairs(options or {}) do
+        argv[#argv + 1] = option
     end
     argv[#argv + 1] = prompt
 
@@ -413,4 +431,4 @@ function harness.rounded(value: number, places: integer): number
     return rounded(value, places)
 end
 
-export = harness
+return harness

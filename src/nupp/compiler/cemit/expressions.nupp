@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.expressions
-
 -- Checked Nupp expressions as C expressions. Each answers its text and the
 -- precedence of its outermost operator, so parentheses appear only where C
 -- needs them or where C's precedence is the one everyone misremembers. A
@@ -676,6 +674,10 @@ local function name(w: any, n: any): any
         if fn ~= nil then
             return pure(E(w.state.functionC[fn]))
         end
+        local problem = w.state.unwritten[definition]
+        if problem ~= nil then
+            error(problem, 0)
+        end
     end
 
     return pure(E(names.localName(n.token.text)))
@@ -688,6 +690,10 @@ local function dotIndex(w: any, n: any): any
         local constant = m and m.constants[field]
         if constant ~= nil then
             return pure(E(constant))
+        end
+        local problem = m and m.unwritten[field]
+        if problem ~= nil then
+            error(problem, 0)
         end
         return E(w.state.prefixes[moduleName] .. "_" .. (field as string))
     end

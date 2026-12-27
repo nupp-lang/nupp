@@ -1,5 +1,3 @@
-module nupp.runtime.vm.arena
-
 --[[
 Scoped bump arenas and freelist pools over mapped pages, for the runtime's own
 data: stacks, tables, gray stacks, parser arenas. Nothing here is collected or

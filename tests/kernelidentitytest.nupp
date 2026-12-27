@@ -2,7 +2,7 @@ local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local inputs: any = loader("nupp.compiler.project.checkinputs")
 local incremental: any = loader("nupp.compiler.project.incremental")
-local instances: any = loader("helpers.providerstate")
+local instances: any = loader("tests.helpers.providerstate")
 local stable: any = loader("nupp.compiler.stable")
 local fs: any = loader("nupp.compiler.fs")
 local M = {}
@@ -23,14 +23,14 @@ end
 
 function M.checkedInputsIgnoreUnreadBodiesAndTrackSemanticReads(): nil
     fixture(function(root: any, write: any)
-        local lexer = "module nupp.compiler.syntax.lexer\nexport function scan(): integer return 1 end\n"
-        local dependency = "module dep\nlocal shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
+        local lexer = "export function scan(): integer return 1 end\n"
+        local dependency = "local shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
         local generator = [[
 local gen = {}
 @comptime function gen.Shape(T: type): type return types.optional(T) end
 return gen
 ]]
-        local declaration = "module shared\nexport record Shared\n    value: integer\nend\n"
+        local declaration = "export record Shared\n    value: integer\nend\n"
         write("src/nupp/compiler/syntax/lexer.nupp", lexer)
         write("src/dep.nupp", dependency)
         write("src/gen.nupp", generator)
@@ -83,6 +83,63 @@ return value, dependency, shared
         write("src/shared.nupp", declaration)
         assert(key({include = {"src"}, strict = true}) ~= original, "effective configuration is part of the key")
     end)
+end
+
+-- A module's interface digest is of what it declares, not of the folder it is in: two
+-- checkouts of one commit build the same compiler from it.
+function M.interfaceDigestsAreTheSameInEveryFolder(): nil
+    local found: {any} = {}
+    local roots: {string} = {}
+    for _ = 1, 2 do
+        fixture(function(root: any, write: any)
+            write(
+                "src/shapes.nupp",
+                [[
+export record Point
+    x: integer
+end
+export record Box<T>
+    held: T
+end
+export function Point:moved(by: integer): Point
+    return Point(x = self.x + by)
+end
+export function boxed(point: Point): Box<Point>
+    return Box(held = point)
+end
+]]
+            )
+            write(
+                "src/reader.nupp",
+                [[
+local shapes = require("shapes")
+export type Held = shapes.Box<shapes.Point>
+export function read(held: Held): shapes.Point
+    return held.held
+end
+]]
+            )
+            local project = incremental.new(root, {
+                config = {include = {"src"}},
+                cache = false,
+                nativeCompilerServices = false
+            })
+            local images: {[string]: any} = {}
+            local _, digestOf = inputs.readers(project, true, nil, function(name: string, image: any): nil
+                images[name] = image
+            end)
+            local digests = {shapes = digestOf("shapes"), reader = digestOf("reader")}
+            assert(
+                images.shapes ~= nil and stable(images.shapes):find(root, 1, true),
+                "the image names its files in full"
+            )
+            roots[#roots + 1], found[#found + 1] = root, digests
+        end)
+    end
+    assert(roots[1] ~= roots[2], "the two projects are in different folders")
+    assert(found[1].shapes == found[2].shapes, "a declaring module's digest names its folder")
+    assert(found[1].reader == found[2].reader, "a reading module's digest names a folder")
+    assert(found[1].shapes ~= found[1].reader, "the digests are of the modules")
 end
 
 -- A member read `a.Point` asks the project index only about module `a`'s file.
@@ -144,7 +201,7 @@ end
 
 function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
     fixture(function(root: any, write: any)
-        write("src/model.nupp", "module model\nexport function value(): uint64 return 1ULL end\n")
+        write("src/model.nupp", "export function value(): uint64 return 1ULL end\n")
         local unit = instances.instance({["nupp.compiler.vm.nativeunit"] = true})("nupp.compiler.vm.nativeunit")
 
         local function checked()
@@ -166,7 +223,7 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
         end
 
         local first = key()
-        write("src/model.nupp", "module model\nexport function value(): uint64 return 2ULL end\n")
+        write("src/model.nupp", "export function value(): uint64 return 2ULL end\n")
         assert(key() ~= first, "the lowered body is part of the detached fingerprint")
 
         local selectedKey
@@ -228,7 +285,7 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
         local sealedKernel = checked()
         assert(sealedKernel.cacheFingerprint())
         local beforeEdit = allocationKey(sealedKernel)
-        write("src/model.nupp", "module model\nexport function value(): uint64 return 3ULL end\n")
+        write("src/model.nupp", "export function value(): uint64 return 3ULL end\n")
         assert(sealedKernel.cacheFingerprint() == nil, "a changed sealed snapshot cannot publish a reusable key")
         assert(allocationKey(sealedKernel) == beforeEdit, "selection uses the source checked by the existing session")
         assert(allocationKey(checked()) ~= beforeEdit, "a newly checked edit has its own allocation key")
@@ -245,7 +302,7 @@ function M.unverifiablePrivateInputsDisableKernelReuse(): nil
         write("src/nupp/compiler/syntax/lexer.nupp", "return 1\n")
         write("src/nupp/compiler/computed.nupp", "return require(\"test.outside\")\n")
         write("src/test/outside.nupp", "return 1\n")
-        write("tests/core/units/nupp.lua", "return {}\n")
+        write("tests/core/units/package.nupp", "return Manifest(edition = 1)\n")
         local authorized = true
         local private = true
         local environment: any = legacy.set(
@@ -322,7 +379,7 @@ function M.unverifiablePrivateInputsDisableKernelReuse(): nil
             end) ~= narrow,
             "checked observations remain key inputs"
         )
-        write("src/nupp/runtime/vm/slots.nupp", "module nupp.runtime.vm.slots\n")
+        write("src/nupp/runtime/vm/slots.nupp", "")
         assert(
             kernel.keyed(root, function()
                 return "checked-data"
@@ -358,7 +415,7 @@ end
 -- base-passes: the key was right, and only the units' copy of this check was stale.
 function M.theKernelKeyLeavesOutOnlyTheGuestProgramsLowering(): nil
     local kernelcompiler = loader("nupp.core.kernelcompiler")
-    local root = loader("helpers.paths").root
+    local root = loader("tests.helpers.paths").root
     local covered, outside = {}, {}
     local reached, excluded = kernelcompiler.inputs(root), kernelcompiler.excluded(root)
     for _, path in ipairs(reached) do

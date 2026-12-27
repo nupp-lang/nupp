@@ -1,0 +1,150 @@
+-- What the x86-64 selector writes for small functions
+-- (nupp.compiler.backend.x64.select): the operations it folds together, the
+-- registers it puts aside and the values it saves around a call.
+
+const code = require("nupp.compiler.backend.x64.code")
+const reader = require("nupp.compiler.backend.reader")
+const select = require("nupp.compiler.backend.x64.select")
+
+-- `mov rax, rdi` and the jump to the return address in the arena.
+const RETURN_RDI = "\x48\x8b\xc7\x41\xff\x27"
+
+-- The code of the first function in `source`.
+local function selected(source: string): string
+    return select.run(reader.read(source)[1], true).bytes
+end
+
+local function count(bytes: string, sought: string): integer
+    local found: integer = 0
+    local at = bytes:find(sought, 1, true)
+    while at do
+        found, at = found + 1, bytes:find(sought, at + 1, true)
+    end
+
+    return found
+end
+
+local function writes(source: string, expected: string, what: string): nil
+    assert(selected(source) == expected, what)
+end
+
+export function addressArithmeticFoldsIntoTheLoad(): string
+    writes(
+        [[
+function %field(i64) -> i64 tail {
+block0(v0:i64):
+    v1 = iconst.i64 24
+    v2 = iadd.i64 v0, v1
+    v3 = load.i64 v2+8
+    return v3
+}
+]],
+        "\x48\x8b\x7f\x20" .. RETURN_RDI,
+        "mov rdi, [rdi + 32]"
+    )
+    writes(
+        [[
+function %item(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = iconst.i64 3
+    v3 = ishl.i64 v1, v2
+    v4 = iadd.i64 v0, v3
+    v5 = load.i64 v4+16
+    return v5
+}
+]],
+        "\x48\x8b\x7c\xf7\x10" .. RETURN_RDI,
+        "mov rdi, [rdi + rsi*8 + 16]"
+    )
+
+    return "a literal and a scaled index are part of the load's address"
+end
+
+export function aSelectReadsTheComparisonsFlags(): string
+    writes(
+        [[
+function %flag(i64, i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64, v2:i64):
+    v3 = iconst.i64 5
+    v4 = icmp ult v0, v3
+    v5 = select v4, v1, v2
+    return v5
+}
+]],
+        "\x48\x83\xff\x05\x48\x8b\xfe\x48\x0f\x43\xfa" .. RETURN_RDI,
+        "cmp rdi, 5; mov rdi, rsi; cmovae rdi, rdx"
+    )
+
+    return "no boolean is made for a select"
+end
+
+export function divisionAndShiftsPutTheirRegistersAside(): string
+    local bytes = selected(
+        [[
+function %quotient(i64, i64, i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64, v2:i64, v3:i64):
+    v4 = udiv.i64 v0, v1
+    v5 = ishl.i64 v4, v0
+    v6 = iadd.i64 v5, v2
+    v7 = iadd.i64 v6, v3
+    return v7
+}
+]]
+    )
+    -- The third argument is in RDX and the fourth in RCX, and both are read
+    -- after the division and the shift.
+    local divide = assert(bytes:find("\x48\xf7\xf6", 1, true), "div rsi")
+    local shift = assert(bytes:find("\x48\xd3\xe0", 1, true), "shl rax, cl")
+    assert(assert(bytes:find("\x4c\x8b\xd2", 1, true), "mov r10, rdx") < divide)
+    assert(assert(bytes:find("\x49\x8b\xd2", 1, true), "mov rdx, r10") > divide)
+    assert(assert(bytes:find("\x4c\x8b\xd9", 1, true), "mov r11, rcx") < shift)
+    assert(assert(bytes:find("\x49\x8b\xcb", 1, true), "mov rcx, r11") > shift)
+
+    return "RDX and RCX keep the values they held"
+end
+
+export function aValueAcrossCallsIsStoredOnce(): string
+    local bytes = selected(
+        [[
+function %across(i64, i64) -> i64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %inner sig0
+block0(v0:i64, v1:i64):
+    v2 = call fn0(v0)
+    v3 = call fn0(v2)
+    v4 = iadd.i64 v3, v1
+    return v4
+}
+function %inner(i64) -> i64 tail {
+block0(v0:i64):
+    return v0
+}
+]]
+    )
+    assert(count(bytes, "\x49\x89\x77\x10") == 1, "mov [r15 + 16], rsi")
+    assert(count(bytes, "\x49\x8b\x77\x10") == 1, "mov rsi, [r15 + 16]")
+
+    return "two calls leave one store and one reload"
+end
+
+export function aBranchInReachTakesOneByte(): string
+    local function forward(distance: integer): string
+        const b = code.new()
+        code.branch(b, "\x0f\x85", 1)
+        code.write(b, ("\x90"):rep(distance))
+        code.label(b, 1)
+
+        return code.finish(b, true).bytes
+    end
+
+    assert(forward(127) == "\x75\x7f" .. ("\x90"):rep(127))
+    assert(forward(128) == "\x0f\x85\x80\0\0\0" .. ("\x90"):rep(128))
+
+    const b = code.new()
+    code.label(b, 1)
+    code.write(b, "\x90")
+    code.branch(b, "\xe9", 1)
+    assert(code.finish(b, true).bytes == "\x90\xeb\xfd", "a jump back")
+
+    return "a branch takes four bytes only out of reach"
+end

@@ -1,0 +1,188 @@
+--[[
+Loops that sum an array of words, for the check and the tests of loop
+vectorization (`nupp.core.optimize.loopvectors`):
+
+    for i = start, bound - 1 do total += words[i] end
+
+in the forms a compiler gives them: tested at the top or at the bottom, in one
+block or two, of either kind of word, with bounds that are constants or are not,
+over memory as it is or over a span that is counted.
+]]
+
+local loader: any = require
+local flat: any = loader("nupp.compiler.vm.graphflat")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local graphs = require("tests.compiler.checks.passgraphs")
+local spans = require("tests.compiler.checks.passspans")
+
+const WORD = 8
+
+--- The bytes of the memory these loops read, and the turns none goes past.
+export const MEMORY = 640
+
+export const ROUNDS = 100
+
+-- The most words one sums, and the most ahead of the memory's start it begins.
+const WORDS = 72
+const AHEAD = 5
+
+const BASE = 1
+const FIRST = 2
+const SECOND = 3
+
+--- One such loop over memory as it is.
+export type Shape = {
+    --- Where the index starts and what it stays below, or how many bits of a
+    --- function parameter say so.
+    start: integer?,
+    startBits: integer?,
+    bound: integer?,
+    boundBits: integer?,
+
+    --- How many words from the memory's start index zero is.
+    ahead: integer?,
+
+    --- Whether the index is tested after its step, and whether that is in a
+    --- block of its own.
+    late: boolean?,
+    split: boolean?,
+
+    --- The kind of the words, and whether the total is the second addend.
+    kind: string?,
+    turned: boolean?,
+
+    --- What each turn does besides: `store` over the memory, or `scale` the
+    --- total, neither of which a vector loop here can do.
+    beside: string?
+}
+
+local function emit(g: any, at: integer, name: string, kind: string, first: any?, second: any?, third: any?): integer
+    return g.results[flat.append(g, at, name, kind, 0, first, second, third)]
+end
+
+local function constant(g: any, at: integer, value: integer): integer
+    return emit(g, at, "NativeConstant", "int64", value)
+end
+
+local function carry(g: any, from: integer, index: integer, carried: {integer}): nil
+    for _, value in ipairs(carried) do
+        flat.carry(g, flat.edgeOf(g, from, index), value)
+    end
+end
+
+-- Constant `value`, or the low `bits` of function parameter `id`.
+local function given(g: any, at: integer, value: integer?, bits: integer?, id: integer): integer
+    if bits == nil then
+        return constant(g, at, value or 0)
+    end
+
+    return emit(g, at, "IAnd", "int64", id, constant(g, at, (1 << (bits as integer)) - 1))
+end
+
+-- Adds the word of `index` to `total` in block `at`, and answers the sum.
+local function addWord(g: any, at: integer, shape: Shape, base: integer, index: integer, total: integer): integer
+    local kind = shape.kind or "int64"
+    local scaled = emit(g, at, "NativeIMul", "int64", index, constant(g, at, WORD))
+    local offset = emit(g, at, "IAdd", "int64", scaled, constant(g, at, (shape.ahead or 0) * WORD))
+    local loaded = emit(g, at, "NativeLoad", kind, base, offset, WORD)
+    if shape.beside == "store" then
+        flat.append(g, at, "NativeStore", nil, 0, base, constant(g, at, 0), loaded, WORD)
+    elseif shape.beside == "scale" then
+        total = emit(g, at, "NativeIMul", kind, total, emit(g, at, "NativeConstant", kind, 3))
+    end
+
+    return shape.turned and emit(g, at, "IAdd", kind, loaded, total) or emit(g, at, "IAdd", kind, total, loaded)
+end
+
+--- The loop as a graph. Its answer depends on the total and on the index it
+--- stops at.
+--- @raises string when the graph is not a valid one
+export function loop(shape: Shape): any
+    local kind = shape.kind or "int64"
+    local g = flat.new(graphs.PARAMETERS, "uint64")
+    local entry, header, body, last = flat.block(g), flat.block(g), flat.block(g), flat.block(g)
+
+    -- The index, the bound and the total, which each block takes.
+    local function taken(at: integer): (integer, integer, integer)
+        return flat.parameter(g, at, "int64"), flat.parameter(g, at, "int64"), flat.parameter(g, at, kind)
+    end
+
+    local start = given(g, entry, shape.start, shape.startBits, FIRST)
+    local bound = given(g, entry, shape.bound, shape.boundBits, SECOND)
+    local seed = emit(g, entry, "NativeConstant", kind, 7)
+    flat.terminate(g, entry, "jump", {}, {header}, 0)
+    carry(g, entry, 1, {start, bound, seed})
+
+    local index, limit, total = taken(header)
+    if shape.late and not shape.split then
+        total = addWord(g, header, shape, BASE, index, total)
+        index = emit(g, header, "IAdd", "int64", index, constant(g, header, 1))
+        local more = emit(g, header, "NativeICmp", "boolean", index, limit, "<")
+        flat.terminate(g, header, "branch", {more}, {header, last}, 0)
+        carry(g, header, 1, {index, limit, total})
+        carry(g, header, 2, {index, limit, total})
+        index, limit, total = taken(body)
+        flat.terminate(g, body, "jump", {}, {last}, 0)
+        carry(g, body, 1, {index, limit, total})
+    elseif shape.late then
+        total = addWord(g, header, shape, BASE, index, total)
+        flat.terminate(g, header, "jump", {}, {body}, 0)
+        carry(g, header, 1, {index, limit, total})
+        index, limit, total = taken(body)
+        index = emit(g, body, "IAdd", "int64", index, constant(g, body, 1))
+        local done = emit(g, body, "NativeICmp", "boolean", limit, index, "<=")
+        flat.terminate(g, body, "branch", {done}, {last, header}, 0)
+        carry(g, body, 1, {index, limit, total})
+        carry(g, body, 2, {index, limit, total})
+    else
+        local more = emit(g, header, "NativeICmp", "boolean", index, limit, "<")
+        flat.terminate(g, header, "branch", {more}, {body, last}, 0)
+        carry(g, header, 1, {index, limit, total})
+        carry(g, header, 2, {index, limit, total})
+        index, limit, total = taken(body)
+        total = addWord(g, body, shape, BASE, index, total)
+        flat.terminate(g, body, "jump", {}, {header}, 0)
+        carry(g, body, 1, {emit(g, body, "IAdd", "int64", index, constant(g, body, 1)), limit, total})
+    end
+
+    index, limit, total = taken(last)
+    if kind ~= "uint64" then
+        total = emit(g, last, "NativeWordCast", "uint64", total)
+    end
+    local stopped = emit(g, last, "NativeWordCast", "uint64", index)
+    local mixed = emit(g, last, "NativeIMul", "uint64", stopped, emit(g, last, "NativeConstant", "uint64", 0x9e3779b1))
+    flat.terminate(g, last, "return", {emit(g, last, "IXor", "uint64", total, mixed)}, {}, 0)
+    flatverify.verify(g)
+
+    return g
+end
+
+--- A loop over a span one time in three, and over memory otherwise.
+export function generate(next_: graphs.Random): any
+    if next_(3) == 1 then
+        local kind = next_(6)
+
+        return spans.loop({
+            checked = true,
+            sum = true,
+            count = next_(WORDS + 1) - 1,
+            start = kind == 1 and -1 or next_(4) - 1,
+            past = kind == 2
+        })
+    end
+    local fixed = next_(2) == 1
+    local beside = next_(8)
+
+    return loop({
+        start = fixed and next_(AHEAD) - AHEAD // 2 or nil,
+        startBits = not fixed and 3 or nil,
+        bound = fixed and next_(WORDS) or nil,
+        boundBits = not fixed and 6 or nil,
+        ahead = AHEAD // 2 + next_(2) - 1,
+        late = next_(2) == 1,
+        split = next_(2) == 1,
+        kind = next_(2) == 1 and "uint64" or "int64",
+        turned = next_(2) == 1,
+        beside = beside == 1 and "store" or beside == 2 and "scale" or nil
+    })
+end

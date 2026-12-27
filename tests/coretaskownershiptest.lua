@@ -1,5 +1,5 @@
 local test = require("assert")
-local providerstate = require("helpers.providerstate")
+local providerstate = require("tests.helpers.providerstate")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
@@ -97,7 +97,7 @@ local function open(): affine(Resource, close)
     return Resource(value = 7)
 end
 local owned = open()
-local body = function(): integer takes (owned)
+local function body(): integer takes (owned)
     return owned.value
 end
 print(body())

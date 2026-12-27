@@ -10,16 +10,12 @@ Both start isolated states and return a `coroutine.Task`; bounded channels carry
 messages while an entry runs.
 
 ```nupp
-module jobs
-
 export function hash(payload: string): string
     return bytes.fnv1a64(payload)
 end
 ```
 
 ```nupp:fragment
-module main
-
 const jobs = require("jobs")
 const tasks = coroutine
 
@@ -213,8 +209,6 @@ back into the parent scheduler without either exposing scheduler internals
 across the heap boundary or risking that a lane waits on itself.
 
 ```nupp
-module jobs.index
-
 const tasks = coroutine
 
 -- Submitting this raises at the work call: a worker task cannot open another
@@ -274,8 +268,6 @@ sum of the commands it processed. Event updates are best effort; a full or
 closed event queue does not stop command processing:
 
 ```nupp
-module counter
-
 export function serve(takes commands: coroutine.Receiver<integer>,
     takes events: coroutine.Sender<integer>): integer
     local input, output = commands, events
@@ -370,8 +362,6 @@ The final argument to `work` or `worker` must be a `@sendable function`. A funct
 from a loaded module is sendable with no captures:
 
 ```nupp:fragment
-module image.jobs
-
 export function resize(input: string, width: integer): string
     return resizebytes(input, width)
 end
@@ -516,8 +506,6 @@ afterwards is a compile error at the send site, and an affine result moves
 ownership back to whichever lane awaits the task.
 
 ```nupp
-module jobs
-
 const heap = table.Array
 
 export function fill(takes frame: affine(table.Array<uint8>, table.Array.destroy), seed: integer): affine(table.Array<uint8>, heap.destroy)

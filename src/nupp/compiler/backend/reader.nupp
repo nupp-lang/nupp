@@ -1,5 +1,3 @@
-module nupp.compiler.backend.reader
-
 local ir = require("nupp.compiler.backend.ir")
 local literal = require("nupp.compiler.backend.literal")
 local floatparts = require("nupp.compiler.floatparts")
@@ -194,10 +192,12 @@ local function body(header: string, lines: {string}): ir.Function
                 or operation == "vsplat"
                 or operation == "vbin"
                 or operation == "vreduce"
+                or operation == "vstore"
+                or operation == "vpair"
             local kind: integer = 0
             if vector then
                 -- A vector operation is spelled with its lanes.
-                kind = operation == "vreduce" and ir.I64 or ir.V128
+                kind = operation == "vreduce" and ir.I64 or operation == "vstore" and 0 or ir.V128
             elseif typeText then
                 kind = ir.kind(typeText)
             end
@@ -304,6 +304,18 @@ local function body(header: string, lines: {string}): ir.Function
                     local operator, tail = rest:match("^(%w+)%s+(.*)$")
                     aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
                     immediate, args = ir.vectorOperator(assert(operator)), arguments(assert(tail))
+                    yield nil
+                end
+                case "vstore" -> do
+                    -- `vstore.i64x2 v2, v1+16`.
+                    aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
+                    local value, address = rest:match("^(v%d+),%s*(.*)$")
+                    local base, offset = memoryAddress(assert(address))
+                    args, immediate = {id(assert(value)), base}, offset
+                    yield nil
+                end
+                case "vpair" -> do
+                    aux, args = ir.shape((assert(typeText, "S0 reader: vector shape expected"))), arguments(rest)
                     yield nil
                 end
                 case "trap" -> do

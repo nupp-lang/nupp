@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesqualified
-
 -- A declared module's qualified path needs no require: the path names the
 -- module, one hidden require loads it, and every use reads that module.
 local first = atlas.geometry.scale(2)

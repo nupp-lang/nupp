@@ -1,5 +1,3 @@
-module nupp.compiler.vm.fallbackreport
-
 --[[
 Every allocation a file's typed bytecode puts on the collected heap: the fallback
 report (specs/todo/performance/performance-gates.md#collector-fallbacks,
@@ -238,7 +236,7 @@ local function answerOf(instruction: any, functions: {[integer]: any}, catalog: 
     then
         return nil
     end
-    local name = catalog.owners[(callee.owner as integer) + 1].name as string
+    local name = catalog.owners[(callee.generic or callee.owner as integer) + 1].name as string
 
     return ("the record %s builds for this call, which keeps no storage for it"):format(name)
 end
@@ -272,8 +270,10 @@ export function of(code: any, catalog: any): {Fallback}
     end
     local found: {Fallback} = {}
     for _, fn in ipairs(code.functions as {any}) do
-        local owner = catalog.owners[(fn.owner as integer) + 1]
-        if written(owner) then
+        -- A version of a generic (nupp.compiler.vm.genericversions) allocates what its
+        -- ordinary body does, which is reported once.
+        local owner = catalog.owners[(fn.generic or fn.owner as integer) + 1]
+        if fn.generic == nil and written(owner) then
             local defined = fn.defined as {any}?
             local firstLine = defined and math.tointeger(defined[1]) or 0
             for index, instruction in ipairs(fn.instructions as {any}) do

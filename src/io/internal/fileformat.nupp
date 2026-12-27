@@ -1,7 +1,5 @@
 @!internal
 
-module io.internal.fileformat
-
 local arguments = require("io.internal.argumenterror")
 
 local function opened(child: any): nil

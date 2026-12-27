@@ -9,9 +9,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include "mapping.h"
 #include <limits.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -128,6 +131,77 @@ int32_t nupp_core_sync_file (int64_t fd) {
 
   return fsync((int)fd);
 #endif
+}
+
+/** Unmaps a file and frees its mapping. */
+int32_t nupp_core_unmap_file (struct nuppmapping *mapping) {
+  int32_t result = 0;
+
+  if (mapping && mapping->address) {
+    result = munmap((void *)(uintptr_t)mapping->address, mapping->bytes);
+  }
+
+  free(mapping);
+
+  return result;
+}
+
+/** Maps a regular file's bytes read-only, or answers NULL and sets errno. */
+struct nuppmapping *nupp_core_map_file (const char *path) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+
+  if (fd < 0) {
+    return NULL;
+  }
+
+  struct stat status;
+  struct nuppmapping *mapping = NULL;
+  int failed = 0;
+
+  if (fstat(fd, &status)) {
+    failed = errno;
+  }
+  else if (!S_ISREG(status.st_mode)) {
+    failed = S_ISDIR(status.st_mode) ? EISDIR : EINVAL;
+  }
+  else if (!(mapping = calloc(1, sizeof(*mapping)))) {
+    failed = ENOMEM;
+  }
+  else if (status.st_size > 0) {
+    void *address =
+        mmap(NULL, (size_t)status.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+
+    if (address == MAP_FAILED) {
+      failed = errno;
+    }
+    else {
+      mapping->address = address;
+      mapping->bytes = (uint64_t)status.st_size;
+    }
+  }
+
+  /* The mapping holds the file without its descriptor. */
+  close(fd);
+
+  if (failed) {
+    free(mapping);
+    errno = failed;
+
+    return NULL;
+  }
+
+  return mapping;
+}
+
+/** A mapped file's length. */
+int64_t nupp_core_mapped_bytes (const struct nuppmapping *mapping) {
+  return mapping ? (int64_t)mapping->bytes : -EINVAL;
+}
+
+/** Copies bytes out of a mapped file (nuppmappingcopy). */
+int64_t nupp_core_mapped_copy (const struct nuppmapping *mapping,
+                               uint64_t offset, void *out, uint64_t room) {
+  return nuppmappingcopy(mapping, offset, out, room);
 }
 
 /** os.tmpname's mkstemp template, as Lua's own: LUA_TMPNAMTEMPLATE. */

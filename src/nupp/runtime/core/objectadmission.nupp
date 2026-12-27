@@ -1,5 +1,3 @@
-module nupp.runtime.core.objectadmission
-
 --[[
 Which value slots hold a typed object, through every function of a loaded
 chunk (specs/todo/compiler/core-interpreter.md#checking-objects). `LOADF` and
@@ -1268,6 +1266,19 @@ export function admitsObjects(d: voidptr, first: uint64, captures: voidptr): boo
     while owner < owners do
         if not admits(d, owner, first, captures) then
             return false
+        end
+        owner = owner + 1ULL
+    end
+    -- A version runs its generic's closure and reads its captures, which `admits`
+    -- doesn't follow, so no closure of a generic with one goes in frame storage.
+    owner = 0ULL
+    while owner < owners do
+        local fn = catalog.functionRecord(d, owner)
+        if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.VERSION then
+            local generic = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne")) - 1ULL
+            if native.load64(captures, native.index(generic * WORD)) & FRAMED_CLOSURE ~= 0ULL then
+                return false
+            end
         end
         owner = owner + 1ULL
     end
