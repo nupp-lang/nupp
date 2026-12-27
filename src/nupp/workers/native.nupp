@@ -1,11 +1,3 @@
 @!internal
 
-const native = require("nupp.runtime.provider.coreworkersnative")
-
-export const endpointReady = native.endpointReady
-export const endpointDirection = native.endpointDirection
-export const messagePrepare = native.messagePrepare
-export const messageValue = native.messageValue
-export const messageSize = native.messageSize
-export const messageClose = native.messageClose
-export const isArray = native.isArray
+return require("nupp.runtime.provider.coreworkersnative")
