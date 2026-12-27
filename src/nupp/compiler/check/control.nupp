@@ -2354,6 +2354,7 @@ export function install(c: state.Checker): state.StatHandlers
             if (mode == "borrowed" or mode == "borrows" or mode == "exclusive") and ownershipKind(vt) == nil then
                 vt = T.borrowed(vt)
             end
+            vt = c.regions.element(S.field(view, stat, "exprs")[1], vt)
             -- An owner the iterator hands out is dropped at the end of each iteration
             -- like a local, and every exit from the body runs that cleanup. The loop
             -- variable takes a hidden name, and a local of the written name moves the
@@ -2413,6 +2414,7 @@ export function install(c: state.Checker): state.StatHandlers
                 local bindingFacts = own.capabilityFacts(entry)
                 bindingFacts.roots = iteratorRoots
                 bindingFacts.exclusive = mode == "exclusive" or nil
+                c.regions.bind(entry, S.field(view, stat, "exprs")[1])
                 for _, root in ipairs(S.items(view, iteratorRoots)) do
                     root.activeBorrows = (root.activeBorrows or 0) + 1
                     root.activeBorrowSites = root.activeBorrowSites or {}

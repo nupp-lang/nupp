@@ -2540,6 +2540,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 })
             end
             (node as any).receiverMode = receiverMode
+            if receiverMode == "plain" and first ~= nil and c.regions.argument(node, receiver) then
+                first = c.regions.result(node, 1, first)
+                rets = {first, table.unpack(rets or {}, 2)}
+                pack = T.pack(rets, pack and pack.tail or nil)
+            end
             if receiverMode ~= "takes" then
                 -- A method sees the whole record, including a field that was moved
                 -- out; consuming or moving such a record is refused, and so is lending

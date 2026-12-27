@@ -873,6 +873,7 @@ export function install(c: state.Checker): state.StatHandlers
                     end
                 end
                 boundFacts.roots = roots
+                c.regions.bind(boundEntry, j <= exprCount and initNode or expandedCall, math.max(1, j - exprCount + 1))
                 if returnExclusiveBorrow then
                     boundFacts.exclusive = true
                 end
@@ -1386,7 +1387,11 @@ export function install(c: state.Checker): state.StatHandlers
                     if written then
                         holdProvenance(entryState, target, written)
                     end
-                elseif et and ownershipKind(et) == "borrowed" and written then
+                elseif et
+                    and ownershipKind(et) == "borrowed"
+                    and written
+                    and not c.regions.assign(entryState, target, written)
+                then
                     c.diag("NUPP2608", written, "borrowed value cannot escape through assignment")
                 end
                 if entry then
@@ -1547,7 +1552,17 @@ export function install(c: state.Checker): state.StatHandlers
                     and target.fixedWidthPhysicalStore == true
                     and rawTarget ~= nil
                     and (rawTarget.tag == "carray" or rawTarget.tag == "nominal" and rawTarget.declKind == "struct")
-                if et and ownershipKind(et) and not partialReinit and not taskAggregateWrite and not aggregateCopy then
+                local settledByRegion = not partialReinit
+                    and not aggregateCopy
+                    and written ~= nil
+                    and c.regions.store(target, written, et)
+                if et
+                    and ownershipKind(et)
+                    and not partialReinit
+                    and not taskAggregateWrite
+                    and not aggregateCopy
+                    and not settledByRegion
+                then
                     -- A borrowed pointer stored under `@unsafe` is the author's
                     -- claim that the slot lives no longer than the borrow's root:
                     -- an allocator linking a slot into the arena it came from.

@@ -5,6 +5,7 @@
 local RESOURCES = {
     {source = "src/nupp/util/internal/structpool.nupp", output = "nupp/compiler/nupp/util/internal/structpool.nupp"},
     {source = "src/warn.nupp", output = "nupp/compiler/warn.nupp"},
+    {source = "src/region.nupp", output = "nupp/compiler/region.nupp"},
     {source = "src/types/init.nupp", output = "nupp/compiler/types/init.nupp"},
     {source = "src/types/derive.nupp", output = "nupp/compiler/types/derive.nupp"},
     {source = "src/types/reflect.nupp", output = "nupp/compiler/types/reflect.nupp"},
@@ -904,6 +905,7 @@ return {
                     "src/utf8.nupp",
                     "src/assert.nupp",
                     "src/warn.nupp",
+                    "src/region.nupp",
                     "src/compiler",
                     "src/simd.nupp",
                     "src/events.nupp"

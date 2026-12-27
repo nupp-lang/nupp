@@ -315,6 +315,11 @@ local function definition(node: any): any
     return node and node.kind == "name" and node.token.definition or nil
 end
 
+--- Whether a call runs a library function that only reads its arguments.
+export function reads(call: any): boolean
+    return readers[call.resolvedGlobal or ""] == true
+end
+
 --- A call's arguments with a method's receiver first, or nil where the checker binds
 --- them in some other order.
 export function arguments(call: any): {any}?
@@ -592,10 +597,6 @@ export function infer(
         end
 
         return nil, 0
-    end
-
-    local function reads(call: any): boolean
-        return readers[call.resolvedGlobal or ""] == true
     end
 
     local function resultOf(call: any, slot: integer): integer

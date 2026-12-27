@@ -172,7 +172,7 @@ bindingpatterntest callableconstructiontest checktest declarationwitnessestest d
 editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest nogclibrarytest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
-methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
+methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest regiontest
 paralleljobstest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
@@ -877,11 +877,15 @@ requires(
 projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 ]]
 )
-requires("core", "the GPU providers, which bind their libraries only on the core", [[
+requires(
+    "core",
+    "the GPU providers, which bind their libraries only on the core",
+    [[
 gpudevicetest
 gpusnapshottest
 gpuspirvtest
-]])
+]]
+)
 requires(
     "core",
     "the SDL3 device bindings and the C bridge's lifecycle keeper, which only the core has",

@@ -1,0 +1,443 @@
+--[[
+Keeps a value that lives in a `Region<T>` from outliving it
+(specs/todo/runtime/regions.md#what-the-checker-proves).
+
+A borrow of a region's root is marked with the region it came from. A value read
+through a marked borrow is a marked borrow of the same region, unless it is copied, so
+the ordinary rules on borrows refuse a use after the drop, a return and a capture.
+This module adds what those rules can't say: a store that stays inside one region, a
+store that brings a value into a region, and an argument a callee doesn't keep. The
+last two need the facts of other functions, so they are judged once inference settles.
+]]
+module nupp.compiler.check.regions
+
+local state = require("nupp.compiler.check.state")
+local storeeffects = require("nupp.compiler.storeeffects")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local T = require("nupp.compiler.types")
+
+local type Type = T.Type
+
+--- The region a borrow points into: the owner that holds it, and the path from there
+--- to the region's handle.
+export type Place = {
+    @readonly owner: any,
+
+    --- Nil where the path has an index in it, so no other place is known to match.
+    @readonly path: string?,
+
+    --- How the program wrote the region, for a message.
+    @readonly name: string
+}
+
+--- What the checker asks of this pass.
+export type Ops = {
+    --- The region the value of `expr` lives in, or nil.
+    @readonly placeOf: function(expr: any): Place?,
+
+    --- The type of a value read out of `parent`, marked when `parent` is a region or
+    --- lives in one.
+    @readonly read: function(node: any, parent: any, parentType: Type, t: Type): Type,
+
+    --- The type of a value that iterating `source` answers.
+    @readonly element: function(source: any, t: Type): Type,
+
+    --- Carries the mark of one of the results of `source` onto a binding.
+    @readonly bind: function(entry: any, source: any, slot: integer?): nil,
+
+    --- Judges the store of `value` through `target`. Answers whether it settled the
+    --- question, so the caller has nothing left to refuse.
+    @readonly store: function(target: any, value: any, t: Type?): boolean,
+
+    --- Judges the assignment of `value` to a local, as `store` does a store.
+    @readonly assign: function(entry: any, target: any, value: any): boolean,
+
+    --- Defers a plain argument that lives in a region until the callee's facts are
+    --- known. Answers false where the argument isn't in one.
+    @readonly argument: function(call: any, value: any): boolean,
+
+    --- The type of a call's result that may be, or hold, a deferred argument.
+    @readonly result: function(call: any, slot: integer, t: Type): Type,
+
+    @readonly sweep: function(queries: any): nil
+}
+
+const INDEXES: {[string]: boolean} = {dotIndex = true, safeIndex = true, bracketIndex = true, safeBracket = true}
+
+const COPIED: {
+    [string]: boolean
+} = {
+    ["nil"] = true,
+    boolean = true,
+    string = true,
+    number = true,
+    integer = true,
+    float = true,
+    int8 = true,
+    int16 = true,
+    int32 = true,
+    int64 = true,
+    uint8 = true,
+    uint16 = true,
+    uint32 = true,
+    uint64 = true,
+    never = true
+}
+
+-- Whether a value of type `t` is copied where it is stored. A string counts: it never
+-- changes, and the collector keeps the ones a region names.
+local function copied(t: Type): boolean
+    if t.tag == "const" or t.tag == "selfcontained" then
+        return copied(t.inner)
+    elseif t.tag == "literal" or t.tag == "constrained" then
+        return t.base ~= nil and copied(t.base) or false
+    elseif t.tag == "union" then
+        for _, member in ipairs(t.members) do
+            if not copied(member) then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    return COPIED[t.tag] == true
+end
+
+local function unwrapped(view: any, expr: any): any
+    while expr ~= nil and not syntaxview.isToken(expr) and (expr.kind == "paren" or expr.kind == "castExpr") do
+        expr = syntaxview.read(view, expr, "expr")
+    end
+
+    return expr
+end
+
+-- Whether `t` is the standard library's region.
+local function isRegion(t: Type): boolean
+    local raw = T.unwrapOwnership(t)
+    if raw.tag ~= "nominal" then
+        return false
+    end
+    local origin = (raw.origin or raw) as T.Nominal
+
+    return origin.name == "Region" and (origin.moduleName or origin.sealedModule) == "region"
+end
+
+local function same(left: Place, right: Place): boolean
+    return left == right or left.owner == right.owner and left.path ~= nil and left.path == right.path
+end
+
+-- How a program writes a name or a path of names.
+local function written(view: any, expr: any): string
+    expr = unwrapped(view, expr)
+    if expr == nil or syntaxview.isToken(expr) then
+        return "this value"
+    end
+    local parts: {string} = {}
+
+    local function walk(node: any): nil
+        if syntaxview.isToken(node) then
+            parts[#parts + 1] = node.text
+            return
+        end
+        for _, child in ipairs(syntaxview.items(view, node)) do
+            walk(child)
+        end
+    end
+
+    walk(expr)
+    local text = table.concat(parts)
+
+    return #text <= 60 and "`" .. text .. "`" or "this value"
+end
+
+export function install(c: state.Checker): Ops
+    local ops = {}
+    local view = c.view
+    local arguments: {any} = {}
+    local incoming: {any} = {}
+
+    function ops.placeOf(expr: any): Place?
+        expr = unwrapped(view, expr)
+        while expr ~= nil and not syntaxview.isToken(expr) do
+            local place = c.own.capabilityFacts(expr, nil, false).region
+            if place ~= nil then
+                return place
+            end
+            if expr.kind == "name" then
+                local token = syntaxview.field(view, expr, "token")
+                local entry = token ~= nil and c.lookupEntry(token.text) or nil
+                return entry ~= nil and c.own.capabilityFacts(entry, nil, false).region or nil
+            elseif not INDEXES[expr.kind] then
+                return nil
+            end
+            expr = unwrapped(view, syntaxview.field(view, expr, "obj"))
+        end
+
+        return nil
+    end
+
+    -- The region that the handle `expr` names.
+    local function named(expr: any): Place?
+        local owner = c.own.provenanceOwners(expr)[1]
+        if owner == nil then
+            return nil
+        end
+        local at = unwrapped(view, expr)
+        local path: string? = nil
+        while at ~= nil and (at.kind == "dotIndex" or at.kind == "safeIndex") do
+            at = unwrapped(view, syntaxview.field(view, at, "obj"))
+        end
+        if at ~= nil and at.kind == "name" then
+            path = select(2, c.regionOf(expr)) or ""
+        end
+
+        return {owner = owner, path = path, name = written(view, expr)}
+    end
+
+    -- Types `node` as a borrow of what lives in `place`, held by the same owners as
+    -- `source`.
+    local function marked(node: any, slot: integer?, source: any, place: Place, t: Type): Type
+        local roots = c.own.provenanceOwners(source)
+        if slot == nil or slot == 1 then
+            local facts = c.own.capabilityFacts(node)
+            facts.region, facts.roots = place, roots
+        end
+        if slot ~= nil then
+            local facts = c.own.capabilityFacts(node, slot)
+            facts.region, facts.roots = place, roots
+        end
+
+        return T.borrowed(t)
+    end
+
+    function ops.read(node: any, parent: any, parentType: Type, t: Type): Type
+        if node.writeContext or c.ownershipKind(t) ~= nil or copied(t) then
+            return t
+        end
+        local place = ops.placeOf(parent)
+        if place == nil and isRegion(parentType) then
+            place = named(parent)
+        end
+
+        return place ~= nil and marked(node, nil, parent, place, t) or t
+    end
+
+    function ops.element(source: any, t: Type): Type
+        if c.ownershipKind(t) ~= nil or copied(t) or ops.placeOf(source) == nil then
+            return t
+        end
+
+        return T.borrowed(t)
+    end
+
+    function ops.bind(entry: any, source: any, slot: integer?): nil
+        local place = slot ~= nil and slot > 1 and c.own.capabilityFacts(source, slot, false).region
+            or (slot or 1) == 1 and ops.placeOf(source)
+            or nil
+        if place ~= nil then
+            c.own.capabilityFacts(entry).region = place
+        end
+    end
+
+    local function describe(place: Place): string
+        return place.name == "this value" and "its region" or place.name
+    end
+
+    function ops.assign(entry: any, target: any, value: any): boolean
+        local from = ops.placeOf(value)
+        if from == nil then
+            return false
+        end
+        local held = entry ~= nil and c.own.capabilityFacts(entry, nil, false).region or nil
+        if held ~= nil and same(held, from) then
+            return true
+        end
+        c.diag(
+            "NUPP2608",
+            value,
+            (
+                "%s lives in %s, and %s can't start to name it"
+            ):format(written(view, value), describe(from), written(view, target)),
+            nil,
+            {help = "give the local a value from the region where it is declared"}
+        )
+
+        return true
+    end
+
+    function ops.store(target: any, value: any, t: Type?): boolean
+        if target == nil or value == nil or not INDEXES[target.kind] then
+            return false
+        end
+        local into = ops.placeOf(syntaxview.field(view, target, "obj"))
+        local from = ops.placeOf(value)
+        if from == nil then
+            if into ~= nil and t ~= nil and not copied(t) and c.ownershipKind(t) == nil then
+                incoming[#incoming + 1] = {target = target, value = value, place = into}
+            end
+            return false
+        elseif t ~= nil and copied(t) then
+            return true
+        elseif into ~= nil and same(into, from) then
+            return true
+        end
+        c.diag(
+            "NUPP2608",
+            value,
+            into ~= nil
+            and (
+                "%s can't be stored in %s, which is in another region than %s"
+            ):format(written(view, value), written(view, target), describe(from))
+            or (
+                "%s can't be stored in %s, which can outlive %s"
+            ):format(written(view, value), written(view, target), describe(from)),
+            nil,
+            {help = "store its id, or copy the fields you need"}
+        )
+
+        return true
+    end
+
+    function ops.argument(call: any, value: any): boolean
+        local place = ops.placeOf(value)
+        if place == nil then
+            return false
+        end
+        local places: {[integer]: Place} = {}
+        for index, other in ipairs(storeeffects.arguments(call) or {}) do
+            local lives = ops.placeOf(other)
+            if lives ~= nil then
+                places[index] = lives
+            end
+        end
+        arguments[#arguments + 1] = {call = call, value = value, place = place, places = places}
+        call.regionArgument = {source = value, place = place}
+
+        return true
+    end
+
+    function ops.result(call: any, slot: integer, t: Type): Type
+        local held = call.regionArgument
+        if held == nil or c.ownershipKind(t) ~= nil or copied(t) then
+            return t
+        end
+
+        return marked(call, slot, held.source, held.place, t)
+    end
+
+    -- What `call` does with its arguments, and the arguments themselves.
+    local function effects(queries: any, call: any): (storeeffects.Places, {any}?)
+        return storeeffects.ofCall(call, queries ~= nil and queries.callee(call) or nil), storeeffects.arguments(call)
+    end
+
+    -- Whether `value` is built where it is stored and reaches nothing older.
+    local function fresh(queries: any, value: any, depth: integer): boolean
+        value = unwrapped(view, value)
+        if value == nil or syntaxview.isToken(value) or depth > 8 then
+            return false
+        end
+        if value.inferredType ~= nil and copied(value.inferredType) then
+            return true
+        end
+        if value.kind == "tableExpr" then
+            for _, field in ipairs(syntaxview.field(view, value, "fields") or {}) do
+                if not fresh(queries, syntaxview.field(view, field, "value"), depth + 1) then
+                    return false
+                end
+            end
+            return true
+        elseif value.kind == "call" or value.kind == "methodCall" then
+            local built = value.construction and not value.constructorEntry
+            local places, passed = effects(queries, value)
+            if not built and (places.top or places.elsewhere & 1 ~= 0) then
+                return false
+            end
+            if passed == nil then
+                return false
+            end
+            local returned: integer = built and -1 or places.returns[1] or 0
+            for index, argument in ipairs(passed) do
+                if returned & (1 << (index - 1)) ~= 0 and not fresh(queries, argument, depth + 1) then
+                    return false
+                end
+            end
+            return true
+        end
+
+        return false
+    end
+
+    -- Why the callee may keep the argument past its region, or nil.
+    local function kept(queries: any, each: any): string?
+        if storeeffects.reads(each.call) then
+            return nil
+        end
+        local places, passed = effects(queries, each.call)
+        local position: integer? = nil
+        for index, value in ipairs(passed or {}) do
+            if unwrapped(view, value) == unwrapped(view, each.value) then
+                position = index
+            end
+        end
+        if places.top or position == nil or passed == nil then
+            return "nothing says what this call does with it"
+        end
+        local at = position as integer
+        if places.escapes & (1 << (at - 1)) ~= 0 then
+            return "this call may keep it"
+        elseif places.receives & (1 << (at - 1)) ~= 0 then
+            return "this call may store a value from outside in it"
+        end
+        for index, value in ipairs(passed) do
+            local other = each.places[index]
+            if (places.into[index] or 0) & (1 << (at - 1)) ~= 0
+                and (other == nil or not same(other, each.place))
+                and not fresh(queries, value, 1)
+            then
+                return ("this call stores %s in it"):format(written(view, value))
+            end
+        end
+        local into: integer = places.into[at] or 0
+        for index, value in ipairs(passed) do
+            if index ~= at and into & (1 << (index - 1)) ~= 0 then
+                local other = each.places[index]
+                if other == nil or not same(other, each.place) then
+                    return ("this call stores it in %s"):format(written(view, value))
+                end
+            end
+        end
+
+        return nil
+    end
+
+    function ops.sweep(queries: any): nil
+        for _, each in ipairs(arguments) do
+            local why = kept(queries, each)
+            if why ~= nil then
+                c.diag(
+                    "NUPP2608",
+                    each.value,
+                    ("%s lives in %s, and %s"):format(written(view, each.value), describe(each.place), why),
+                    nil,
+                    {help = "pass its id or a copy, or mark the parameter `borrows`"}
+                )
+            end
+        end
+        for _, each in ipairs(incoming) do
+            if not fresh(queries, each.value, 1) then
+                c.diag(
+                    "NUPP2608",
+                    each.value,
+                    (
+                        "%s can't be stored in %s, because %s may not reach a value outside it"
+                    ):format(written(view, each.value), written(view, each.target), describe(each.place)),
+                    nil,
+                    {help = "build the value where it is stored, store its id, or copy the fields you need"}
+                )
+            end
+        end
+    end
+
+    return ops as Ops
+end

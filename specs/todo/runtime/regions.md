@@ -15,15 +15,17 @@ in the [core rewrite](../planning/rewrite-core.md#phases), replaces
 `bytes.allocator` with it, and ends with a program that carries no collector.
 
 ```nupp
+local region = require("region")
+
 local record Game
-    level: Region<Level>?
+    level: region.Region<Level>?
 end
 
 local function change(exclusive game: Game, path: string): nil
     if game.level ~= nil then
         own.drop(game.level)
     end
-    game.level = Region.create(path, loadlevel)
+    game.level = region.create(loadlevel, path)
 end
 ```
 
@@ -31,7 +33,7 @@ end
 
 - R1. `Region<T>` is the one public name for arena storage. The runtime's own
   arenas stay private.
-- R2. `Region.create` builds a value and what it reaches in a new region, and
+- R2. `region.create` builds a value and what it reaches in a new region, and
   dropping the region frees all of it at once, after the cleanups of the owned
   values inside it.
 - R3. A program that would use a region's value after the region is gone does
@@ -55,13 +57,16 @@ end
 
 | Operation | Does |
 | --- | --- |
-| `Region.create(arguments..., build, limit = bytes)` | Calls `build(arguments...)` with a new region as its [result destination](../compiler/nogc.md#caller-chosen-storage) and keeps the result as the root |
-| `region.root` | Borrows the root. The region cannot be dropped while the borrow is live |
-| `own.drop(region)` | Runs the cleanups of owned values inside it in reverse order, then frees its pages |
+| `region.create(build, arguments...)` | Calls `build(arguments...)` with a new region as its [result destination](../compiler/nogc.md#caller-chosen-storage) and keeps the result as the root |
+| `level.root` | Borrows the root of `level`. The region cannot be dropped while the borrow is live |
+| `own.drop(level)` | Runs the cleanups of owned values inside it in reverse order, then frees its pages |
 
 It is the mutable, uniquely owned partner of `Frozen<T>`. A region is an
 ordinary owned value, so a field, a collection or a suspended task can hold
 one, and a region can own other regions. Dropping it drops those too.
+
+`create` takes `build` first, as `pcall` does, so it can pass on any number of
+arguments. How it takes its [limit](#storage) is settled once pages count bytes.
 
 If `build` panics, the region is dropped as the panic leaves `create`.
 
@@ -157,23 +162,23 @@ to `@nogc`, and its image and runtime leave the collector out. Such a program
 cannot box an `any` that escapes its function, and it loads only plugins built
 the same way.
 
-### Open questions
+### Working decisions
 
-`regions-questions-answered` records the owner's answers here before any part
-of `Region<T>` is public:
+`regions-questions-answered` records the owner's answer to each before
+`Region<T>` is public. Until then the work goes on with these:
 
-- **May a region reference the collected heap?** The adopted
+- **A region may not reference the collected heap.** The collector then never
+  scans a region for collected objects, and every region can move between workers and
+  be captured alone. A program that stores a collected object in a region does not
+  compile, and the error names the field that holds it and suggests storing an id
+  or copying the fields. Refusing first can be relaxed later. Allowing first
+  could not be tightened. The adopted
   [pointer direction](../../design/planning/rewrite-core/placement-and-collector.md#pointer-direction)
-  allows it and scans the region as a root. Refusing it means the collector
-  never scans a region, and every region can move between workers and be
-  captured alone. The cost is that a program storing a collected object in a
-  region does not compile. Refusing first can be relaxed later. Allowing first
-  cannot be tightened. Refusing is recommended.
-- **Is a loop body a region?** Frame storage is freed when the function
-  returns, so a `main` loop that never returns keeps what each iteration built.
-  Treating the body as a region frees it each time, and changes both the rule
-  that a program names its regions and the order of the storage classes. It is
-  recommended.
+  allows such a reference, and changes when the owner agrees.
+- **A loop body is a region.** What one pass makes and the next cannot see is
+  freed at the end of the pass, so a `main` loop that never returns keeps
+  nothing from it. This is
+  [allocation in a loop](../compiler/nogc.md#allocation-in-a-loop), which is built.
 
 ### Rejected alternatives
 
@@ -259,9 +264,9 @@ graph TD
     - Scalar, vector and reference stores into a region mark its cards while history is on, and a region with no store since the last capture reports none, by an in-process test.
 - [ ] `regions-type` Make `Region<T>` public (**PHASE**)
   - [ ] `regions-questions-answered` Answer the open questions (**MANUAL**)
-    - [Open questions](#open-questions) records the owner's answer to each, and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#regions) agrees with it.
+    - [Working decisions](#working-decisions) records the owner's answer to each, and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#regions) agrees with it.
   - [ ] `regions-create` Add `Region<T>`, `create`, `root` and drop (R1, R2, R4)
-    - Door: one-way: `Region<T>`, `Region.create`, its `limit` and `root` become public.
+    - Door: one-way: `Region<T>`, `region.create`, its limit and `root` become public.
     - In-process tests hold a level in a field across calls and drop it, run an owned value's cleanup once at the drop, drop the region when `build` panics, free a cyclic graph, and panic at the limit with the region dropped.
     - `level.root` borrowed across `own.drop(level)` does not compile.
   - [ ] `regions-escape` Refuse a value that outlives its region (R3)

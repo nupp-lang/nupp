@@ -500,6 +500,9 @@ export record Checker
     --- inference settles.
     nogc: any
 
+    --- The values that live in a region, and where a program puts them.
+    regions: any
+
     falseDefault: any
     inlining: any
 

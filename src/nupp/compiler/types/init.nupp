@@ -323,6 +323,9 @@ export record CapabilityFacts
     --- before its owner is discharged and must be refused afterward.
     capturedBorrowRoots: boolean?
 
+    --- The `Region<T>` this value lives in, as `nupp.compiler.check.regions` places it.
+    region: any?
+
     exclusive: boolean?
     regionRoot: any
     regionPath: string?
