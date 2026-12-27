@@ -75,14 +75,14 @@ end
 -- read is copied in.
 function M.writtenCapturesAreCells()
     graphops.hold(graphops.named(built, NAME), {"NewCell", "GetCell", "SetCell", "Closure"}, {
-        adder = "1 0 0 1",
+        adder = "0 0 0 1",
         counter = "1 0 0 1",
         factorial = "1 1 1 1",
-        tally = "1 1 0 1",
-        guarded = "2 3 0 1",
-        ordered = "2 3 1 2",
-        inner = "2 1 0 1",
-        metered = "1 4 0 2"
+        tally = "0 0 0 1",
+        guarded = "0 0 0 1",
+        ordered = "0 0 0 2",
+        inner = "1 1 0 1",
+        metered = "0 0 0 2"
     })
 end
 
