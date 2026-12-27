@@ -22,6 +22,16 @@ local record Track
     bus: any
 end
 
+-- channelpolicy declares another.
+local record Marker
+    label: string
+end
+
+local record Markers
+    own: Marker
+    other: channelpolicy.Marker
+end
+
 local function fails(mention: string, body: function(): nil): nil
     local ok, problem = pcall(body)
     assert(not ok and tostring(problem):find(mention, 1, true), tostring(problem))
@@ -48,6 +58,121 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     end)
 end
 
+-- The suite is a chunk loaded from source itself, so its closures hold what
+-- such a chunk's do.
+function M.aClosureUsesTheGlobalsOfTheProgramThatRestoresIt(): nil
+    local uses = {count = 0}
+    local restored = snapshot.load(
+        snapshot.save({
+            uses = uses,
+            raise = function(problem: string): nil
+                uses.count += 1
+                error(problem)
+            end,
+            globals = function(): any
+                return _G
+            end
+        })
+    )
+    fails("no seed", function(): nil
+        restored.raise("no seed")
+    end)
+    assert(restored.uses.count == 1 and uses.count == 0, "what it captured is copied")
+    assert(restored.globals() == _G, "the globals are not")
+    local source = "return function(text) return require('string').upper(text) end"
+    local chunk = assert(load(source, "=globals", "t"))() as any
+    local shout = snapshot.load(snapshot.save({call = chunk})).call
+    assert(shout("a") == "A", "a chunk load compiled finds its libraries")
+    -- An environment of the chunk's own is ordinary data.
+    local own = assert(load("return function() return own end", "=own", "t", {own = 4}))() as any
+    assert(snapshot.load(snapshot.save({call = own})).call() == 4, "an environment load was given is saved")
+end
+
+-- What a program did to its globals before a save stays with it: a restore
+-- finds the running program's, never some of each.
+function M.aSaveLeavesAProgramsChangesToItsGlobalsBehind(): nil
+    local globals: any = _G
+    local library: any = string
+    local original = library.upper
+    local source = [[
+        local held = string
+        return {
+            shout = function(text) return string.upper(text) end,
+            through = function(text) return held.upper(text) end,
+            library = function() return held end,
+            added = function() return addedBeforeTheSave end
+        }
+    ]]
+    library.upper = function(text: string): string
+        return "<" .. text .. ">"
+    end
+    globals.addedBeforeTheSave = 7
+    local ok, saved = pcall(function(): string
+        local calls = assert(load(source, "=changes", "t"))() as any
+        assert(calls.shout("a") == "<a>" and calls.through("a") == "<a>" and calls.added() == 7)
+
+        return snapshot.save(calls)
+    end)
+    library.upper = original
+    globals.addedBeforeTheSave = nil
+    assert(ok, tostring(saved))
+    local restored = snapshot.load(saved as string)
+    assert(restored.library() == library, "a library's table is the running program's")
+    assert(
+        restored.shout("a") == "A" and restored.through("a") == "A",
+        "so are its functions, however they are reached"
+    )
+    assert(restored.added() == nil, "a global the save added is not there")
+end
+
+-- The compiler loads compile-time code only when no earlier run stored its
+-- answer, so what it loads changes neither what a save holds nor what it means.
+function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
+    local loader: any = require
+    local chunks = loader("nupp.compiler.vm.corechunk")
+    local vm = loader("nupp.vm.snapshot")
+    local before = assert(load("return function() return 'before' end", "=before", "t"))() as any
+    local first = snapshot.save({call = before})
+
+    local bytes = assert(chunks.compileClosed("return 7", "comptime"))
+    local compileTime = assert(load(bytes, "=comptime", "b")) as any
+    assert(compileTime() ~= nil, "compile-time code runs")
+    assert(snapshot.save({call = before}) == first, "a save is what it was before the code loaded")
+    assert(snapshot.load(first).call() == "before", "and an earlier one still loads")
+
+    fails("a function of compile-time code cannot be saved", function(): nil
+        snapshot.save({call = compileTime})
+    end)
+
+    -- What loads afterward is saved by numbers that don't count that code.
+    local source = [[
+        local added = 1
+        local function step(value)
+            local given = coroutine.yield(value + added)
+            return given * 10
+        end
+        return {step = step, name = function() return 'after' end}
+    ]]
+    local after = assert(load(source, "=after", "t"))() as any
+    local restored = snapshot.load(snapshot.save({before = before, after = after}))
+    assert(restored.before() == "before" and restored.after.name() == "after", "each function restores as itself")
+    local paused = coroutine.create(after.step)
+    local ok, sent = coroutine.resume(paused, 4)
+    assert(ok and sent == 5)
+    local resumed, answer = coroutine.resume(vm.loadThread(vm.saveThread(paused)), 3)
+    assert(resumed and answer == 30, "so does a stopped coroutine's")
+end
+
+function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
+    local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
+    local copy = snapshot.load(snapshot.save(markers))
+    assert(legacy.get(copy.own) == legacy.get(markers.own) and copy.own.label == "verse")
+    assert(legacy.get(copy.other) == legacy.get(markers.other) and copy.other.beat == 4)
+    local durable = snapshot.durable(markers, {application = "markers", version = 1})
+    local kept = snapshot.loadDurable(durable, {application = "markers"})
+    assert(kept.own.label == "verse" and kept.other.beat == 4)
+end
+
 function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
     local policy = channelpolicy.policy
     local channel = channelpolicy.Channel(name = "music", volume = 0.5, open = true)
@@ -60,6 +185,61 @@ function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
     local discard = assert(policy.discard)
     discard(restored)
     assert(not restored.open)
+end
+
+function M.aSaveKeepsACoveredValueThroughItsPolicy(): nil
+    local channel = channelpolicy.Channel(name = "music", volume = 0.5, open = false)
+    local world: any = {players = {{channel = channel}}, again = channel, [channel] = "key"}
+    local copy = snapshot.load(snapshot.save(world))
+    local restored = copy.players[1].channel
+    -- `open` is not in the descriptor: `prepare` sets it.
+    assert(restored ~= channel and restored.open and restored.name == "music" and restored.volume == 0.5)
+    assert(legacy.get(restored) == legacy.get(channel))
+    assert(copy.again == restored and copy[restored] == "key")
+end
+
+function M.aDescriptorsCoveredValuesArePreparedFirstAndDiscardedLast(): nil
+    local _ = channelpolicy.takeEvents()
+    local channel = channelpolicy.Channel(name = "music", volume = 1, open = true)
+    local mixer = channelpolicy.Mixer(title = "main", inputs = {channel}, live = true)
+    local bytes = snapshot.save({mixer = mixer, channel = channel})
+    local copy = snapshot.load(bytes)
+    assert(copy.mixer.live and copy.mixer.inputs[1] == copy.channel)
+    assert(channelpolicy.takeEvents() == "prepare:music@channel prepare:main@mixer")
+
+    fails("no thanks", function(): nil
+        snapshot.load(bytes, {
+            validate = function(_: any): nil
+                error("no thanks")
+            end
+        })
+    end)
+    assert(channelpolicy.takeEvents() == "prepare:music@channel prepare:main@mixer discard:main discard:music")
+end
+
+function M.aDescriptorThatReachesItsOwnValueIsRefused(): nil
+    local mixer = channelpolicy.Mixer(title = "loop", inputs = {}, live = true)
+    mixer.inputs[1] = mixer
+    local bytes = snapshot.save({mixer = mixer})
+    fails("the resource at mixer reaches itself through its own descriptor", function(): nil
+        snapshot.load(bytes)
+    end)
+end
+
+function M.aDurableSavesHooksSeeAStandInForACoveredValue(): nil
+    local _ = channelpolicy.takeEvents()
+    local channel = channelpolicy.Channel(name = "music", volume = 0.25, open = true)
+    local options: snapshot.DurableOptions = {
+        application = "covered",
+        version = 1,
+        select = function(value: any): any
+            return {channel = value.channel, seen = value.channel.name == nil}
+        end
+    }
+    local bytes = snapshot.durable({channel = channel, dropped = 1}, options)
+    assert(channelpolicy.takeEvents() == "")
+    local copy = snapshot.loadDurable(bytes, {application = "covered"})
+    assert(copy.seen and copy.dropped == nil and copy.channel.open and copy.channel.volume == 0.25)
 end
 
 function M.anUncoveredResourceReachedThroughAnyNamesItsFieldPath(): nil

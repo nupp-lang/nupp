@@ -82,9 +82,9 @@ local function loopsOf(cfg: any): {Loop}?
     return loops
 end
 
--- Where an object built in a block of graph `g` is placed: `outside` any loop, in
--- `inside` regions the loops around it take, or `kept` past a pass.
-local type Placing = "outside" | "inside" | "kept"
+--- Where an object built in a block of graph `g` is placed: `outside` any loop, in
+--- `inside` regions the loops around it take, or `kept` past a pass.
+export type Placing = "outside" | "inside" | "kept"
 
 --- Places the objects of graph `g` that frame storage would hold, `built` naming
 --- each one's block and the values that hold it, and answers where each goes and

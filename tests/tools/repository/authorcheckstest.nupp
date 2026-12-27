@@ -218,6 +218,32 @@ function M.aReservedWordIsRefusedAsANameOnly(): nil
     test.eq(runner.result(reservedwords.check(fixture({}, {[lexer] = "none"}), context())), "fail")
 end
 
+function M.aChangedManifestIsWhatItsPackageGenerates(): nil
+    local manifests = dofile("scripts/authorchecks/manifests.lua")
+    local package = "const NAME = \"app\"\nreturn Manifest(\n    edition = 1,\n    name = NAME\n)\n"
+    local generated = manifests.generated(package, "app/package.nupp")
+    test.contains(generated, "\nlocal NAME = \"app\"\nreturn {\n")
+    test(generated:find("edition = 1", 1, true) == nil, generated)
+
+    local function check(base: any, head: any): string
+        return joined(manifests.check(fixture(base, head)))
+    end
+
+    local pair = {["app/package.nupp"] = package, ["app/nupp.lua"] = generated}
+    test.eq(check({}, pair), "")
+    test.contains(
+        check(pair, {
+            ["app/package.nupp"] = package:gsub("app", "tool"),
+            ["app/nupp.lua"] = generated
+        }),
+        "app/nupp.lua is not what package.nupp generates"
+    )
+    test.contains(check(pair, {["app/package.nupp"] = package}), "app/nupp.lua is not what package.nupp generates")
+    test.contains(check({}, {["nupp.lua"] = "return {}\n"}), "nupp.lua has no package.nupp to be generated from")
+    -- A module may be named `package`, and a template has no pinned compiler to feed.
+    test.eq(check({}, {["src/package.nupp"] = "module package\n", ["templates/app/nupp.lua"] = "return {}\n"}), "")
+end
+
 function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers(): nil
     local files = change.parse(
         table.concat(

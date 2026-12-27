@@ -31,6 +31,7 @@ local {type Span, type WriteSpan} = require("bytes.span")
 local shared = require("nupp.gpu.types")
 local api = require("nupp.gpu.api")
 local operations = require("nupp.gpu.operations")
+local restorepolicies = require("nupp.runtime.restorepolicies")
 local {type Scalar} = require("nupp.array")
 local layoutFacts = require("nupp.gpu.layoutfacts").layoutFacts
 local gpu = {}
@@ -206,9 +207,14 @@ function gpu.Context._allocate<T>(
         _elementType = nil,
         _anchor = self,
         _context = self,
-        _handle = handle,
         _width = width,
-        _state = {released = false},
+        _state = shared.Allocation(
+            context = self,
+            handle = handle,
+            bytes = count * width,
+            released = false,
+            choice = nil
+        ),
         _offset = 0,
         _capacity = count,
         _root = true,
@@ -268,6 +274,7 @@ function gpu.Context.compilegenerated(
         _writableBuffers = writablebuffers,
         _uniformBytes = uniformbytes,
         _threads = group,
+        _artifacts = artifacts,
         _released = false
     )
 end
@@ -311,7 +318,7 @@ function gpu.Binding.setread<T>(
         error("nupp: browser GPU dispatch-indexed buffer has the wrong count", 2)
     end
     operations.refuseReadWriteAlias(boundStates(self, true), buffer._state)
-    self._read[slot + 1] = buffer._handle
+    self._read[slot + 1] = buffer._state.handle
     self._bufferStates[slot + 1] = buffer._state
     self._readCounts[slot + 1] = extent
     self._readOffsets[slot + 1] = buffer._offset
@@ -342,7 +349,7 @@ function gpu.Binding.setwrite<T>(
         error("nupp: browser GPU dispatch-indexed buffer has the wrong count", 2)
     end
     operations.refuseReadWriteAlias(boundStates(self, false), buffer._state)
-    self._write[slot + 1] = buffer._handle
+    self._write[slot + 1] = buffer._state.handle
     self._bufferStates[self._kernel._readonlyBuffers + slot + 1] = buffer._state
     self._writeCounts[slot + 1] = extent
     self._writeOffsets[slot + 1] = buffer._offset
@@ -417,7 +424,7 @@ function gpu.Context.upload<T>(
     local lease = leasePointer(pointer, count * buffer._width)
     awaitLease(lease, {
         operation = "runtime-upload",
-        buffer = buffer._handle,
+        buffer = buffer._state.handle,
         offset = buffer._offset * buffer._width,
         bytes = count * buffer._width,
         lease = lease,
@@ -432,7 +439,7 @@ function gpu.Context.enqueuedownload<T>(borrows self: gpu.Context, borrows buffe
     end
     response.await("gpu", {
         operation = "runtime-enqueue-download",
-        buffer = buffer._handle,
+        buffer = buffer._state.handle,
         offset = buffer._offset * buffer._width,
         bytes = buffer.count * buffer._width,
     })
@@ -459,7 +466,7 @@ function gpu.Context.readdownloaded<T>(
     end
     local leasePointer = memory.lease as function(exclusive pointer: T[?], bytes: integer, writable: boolean?): integer
     local lease = leasePointer(pointer, count * buffer._width, true)
-    awaitLease(lease, {operation = "runtime-read-download", buffer = buffer._handle, lease = lease,})
+    awaitLease(lease, {operation = "runtime-read-download", buffer = buffer._state.handle, lease = lease,})
 end
 
 function gpu.Context.download<T>(
@@ -477,12 +484,12 @@ function gpu.Context._releaseBuffer(borrows self: gpu.Context, buffer: any): nil
     if self._closed then
         return
     end
-    forgetHandle(self._buffers, buffer._handle)
+    forgetHandle(self._buffers, buffer._state.handle)
     requestNosuspend(
         "gpu",
         {
             operation = "runtime-destroy-buffer",
-            buffer = buffer._handle,
+            buffer = buffer._state.handle,
         },
         function(_answer: any): nil
         end
@@ -574,6 +581,22 @@ function gpu.open(): api.KernelContext
 
     return gpu.Context(_destroy = contextdestroyNosuspend, _closed = false, _buffers = {}, _kernels = {})
 end
+
+--- What a snapshot would save of a browser context, which is nothing yet:
+--- reading a buffer back waits for the host, and a capture cannot wait. Every
+--- buffer, kernel and binding reaches its context, so all of them are refused.
+export record DeviceOrigin
+end
+
+@allow("private-export-type")
+export const contextRestore = restorepolicies.policy<gpu.Context, DeviceOrigin>({
+    capture = function(_: gpu.Context): DeviceOrigin
+        error("snapshot: GPU resources cannot be saved in a browser yet", 0)
+    end,
+    prepare = function(_: DeviceOrigin, _: restorepolicies.Context): gpu.Context
+        error("snapshot: GPU resources cannot be restored in a browser yet", 0)
+    end,
+})
 
 export const available = gpu.available
 export const open = gpu.open

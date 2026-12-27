@@ -44,6 +44,8 @@ local provider: contract.Provider = do
 end
 local file = require("io.internal.fileformat")
 const shared = require("io.internal.process.types")
+local restorepolicies = require("nupp.runtime.restorepolicies")
+local restored = require("io.internal.process.restored")
 
 ----------------------------------------------------------------------------
 -- What a process is described by
@@ -1691,6 +1693,7 @@ local function fileHandle(takes child: Process): Process
     end
     data.state.file = proxy
     processHandles[proxy] = data
+    restorepolicies.represent(proxy, data)
 
     return proxy as Process
 end
@@ -1730,3 +1733,82 @@ export function spawn(command: string | {string}, options: (Options | string)?):
         )
     )
 end
+
+----------------------------------------------------------------------------
+-- Snapshots
+----------------------------------------------------------------------------
+
+--- What a snapshot saves of a child: how it ended, when it had.
+export record ChildState
+    exit: Exit?
+    timedOut: boolean
+    released: boolean
+    filetext: boolean
+    filetexteof: boolean
+end
+
+@allow("private-export-type")
+export const childRestore = restorepolicies.policy<Child, ChildState>({
+    capture = function(value: Child): ChildState
+        return ChildState(
+            exit = value.exit,
+            timedOut = value.timedOut,
+            released = value.reaped,
+            filetext = value.filetext,
+            filetexteof = value.filetexteof
+        )
+    end,
+    prepare = function(state: ChildState, _: restorepolicies.Context): Child
+        return Child(
+            backend = restored.provider,
+            handle = {killed = false},
+            deadline = nil,
+            exit = state.exit,
+            reaped = state.released,
+            childReleased = state.released,
+            closing = false,
+            closingBy = nil,
+            pump = nil,
+            timedOut = state.timedOut,
+            forceBlocking = false,
+            filetext = state.filetext,
+            filetexteof = state.filetexteof,
+            file = nil
+        )
+    end,
+})
+
+--- What a snapshot saves of a process: its child, and the pipes that read what
+--- the child had written before the capture.
+export record ProcessState
+    pid: integer
+    child: any
+    stdin: any
+    stdout: any
+    stderr: any
+end
+
+export const processRestore = restorepolicies.policy<Process, ProcessState>({
+    capture = function(value: Process): ProcessState
+        local held: any = value
+
+        return ProcessState(
+            pid = value.pid,
+            child = held.state,
+            stdin = held.stdin,
+            stdout = held.stdout,
+            stderr = held.stderr
+        )
+    end,
+    prepare = function(state: ProcessState, _: restorepolicies.Context): Process
+        return fileHandle(
+            Process(
+                state = state.child,
+                pid = state.pid,
+                stdin = state.stdin,
+                stdout = state.stdout,
+                stderr = state.stderr
+            )
+        )
+    end,
+})

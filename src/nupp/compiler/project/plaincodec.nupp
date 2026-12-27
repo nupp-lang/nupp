@@ -18,6 +18,7 @@ module nupp.compiler.project.plaincodec
 
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local metatableaccess = require("nupp.internal.metatable")
+local coveredgraph = require("nupp.compiler.project.coveredgraph")
 
 -- The frame: magic, kind, payload length, payload checksum, payload.
 const MAGIC = "NUPPSAV1"
@@ -214,6 +215,9 @@ local type Pending = {
     shape: integer?,
     slots: {any}?,
     metatable: any,
+
+    --- For a value a restore policy covers, the empty table read in its place.
+    covered: table?,
     functionId: integer?,
     captureCount: integer?,
     storage: StorageDescriptor?,
@@ -241,10 +245,15 @@ export type RecordSchema = {
     structural: boolean
 }
 
+--- How a decoded record becomes a value of the program. One with `prepare`
+--- saves something a restore policy covers: its first slot is the descriptor
+--- and its value is the one `prepare` makes from it, told the field path the
+--- value was reached at. A second slot is what `completeCovered` is given.
 export type RecordBinding = {
-    owner: table,
+    owner: table?,
     check: function(any, boolean): nil,
-    afterLoad: (function(any): nil)?
+    afterLoad: (function(any): nil)?,
+    prepare: (function(any, string): any)?
 }
 
 export type CallableBindings = {
@@ -282,6 +291,18 @@ export type SetBindings = {
     allocate: function(integer): table
 }
 
+--- A value a save writes beside its root, made once the walk has met every
+--- object.
+---
+--- @field begin called before each walk
+--- @field needed whether the walk just made has a value to add
+--- @field value the value, or nil for none. What it holds is walked in turn.
+export type Trailer = {
+    begin: function(): nil,
+    needed: function(): boolean,
+    value: function(): any
+}
+
 export type Options = {
     sets: SetBindings?,
     strict: boolean,
@@ -295,6 +316,19 @@ export type Options = {
     captureBinding: (function(any): (string?, string?))?,
     recordSchema: (function(any): RecordSchema?)?,
     captureSlots: (function(any, RecordSchema): {any})?,
+
+    --- The schema and the slots of a value a restore policy covers, which are
+    --- all that is saved of it, or nil for any other value.
+    captureCovered: (function(any): (RecordSchema?, {any}?))?,
+
+    --- Told each covered value that saved a second slot and what the slot held,
+    --- in one call, once the whole graph is filled and before any `afterLoad`.
+    completeCovered: (function({{any}}): nil)?,
+    trailer: Trailer?,
+
+    --- Told the trailer's value once the graph is filled, before
+    --- `completeCovered`. A graph with a trailer is refused without this.
+    readTrailer: (function(any): nil)?,
     bindRecord: (function(RecordSchema): RecordBinding)?,
     tableMetatable: (function(any): any)?,
     copyTableField: (function(any): (any, any))?,
@@ -407,9 +441,22 @@ export function classifier(value: any, options: Options?): Classifier
     local tableMetatable = options and options.tableMetatable
     local callables = options and options.callables
     local captureBinding = options and options.captureBinding
+    local captureCovered = options and options.captureCovered
     local threadBindings = options and options.threads
     local storage = options and options.storage
     local sets = options and options.sets
+
+    local function shapeOf(schema: RecordSchema): integer
+        local known = shapeIds[schema]
+        if known == nil then
+            known = #schemas
+            schemas[known + 1] = schema
+            shapeIds[schema] = known
+        end
+
+        return known as integer
+    end
+
     local state: Classifier = {
         classify = function(_: any, _: integer): Pending
             error("unreachable", 0)
@@ -428,6 +475,14 @@ export function classifier(value: any, options: Options?): Classifier
                 assert(count < ITEMS, "too many graph objects")
                 state.legacy = true
                 return {kind = KIND_RESOURCE, value = item, resource = resource, descriptor = descriptor}
+            end
+        end
+        if captureCovered ~= nil and (kind == "table" or kind == "userdata") then
+            local schema, slots = captureCovered(item)
+            if schema ~= nil then
+                assert(count < ITEMS, "too many graph objects")
+                state.legacy = true
+                return {kind = KIND_RECORD, value = item, shape = shapeOf(schema), slots = slots, covered = {}}
             end
         end
         if kind == "thread" and threadBindings ~= nil and callables ~= nil then
@@ -485,12 +540,7 @@ export function classifier(value: any, options: Options?): Classifier
             end
             local schema = metatable ~= nil and recordSchema ~= nil and recordSchema(item) or nil
             if schema ~= nil then
-                shape = shapeIds[schema]
-                if shape == nil then
-                    shape = #schemas
-                    schemas[shape + 1] = schema
-                    shapeIds[schema] = shape
-                end
+                shape = shapeOf(schema)
                 objectKind, metatable = KIND_RECORD, nil
                 state.legacy = true
             elseif metatable ~= nil then
@@ -577,15 +627,30 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         ids[item] = #objects - 1
     end
 
+    local trailer = options and options.trailer
+    if trailer ~= nil then
+        trailer.begin()
+    end
+    local roots: {any} = {value}
     discover(value)
     local index: integer = 1
-    while index <= #objects do
+    while true do
+        if index > #objects then
+            if trailer == nil or #roots > 1 or not trailer.needed() then
+                break
+            end
+            roots[2] = trailer.value()
+            discover(roots[2])
+            if index > #objects then
+                break
+            end
+        end
         local pending = objects[index]
         if pending.kind == KIND_TABLE or pending.kind == KIND_RECORD or pending.kind == KIND_SET then
             local slotNames: {[any]: boolean}? = nil
             if pending.kind == KIND_RECORD then
                 local schema = schemas[(pending.shape as integer) + 1]
-                local slots = assert(captureSlots)(pending.value, schema)
+                local slots = pending.slots or assert(captureSlots)(pending.value, schema)
                 slotNames = {}
                 for index, name in ipairs(schema.fields) do
                     slotNames[name] = true
@@ -593,7 +658,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 end
                 pending.slots = slots
             end
-            local tableValue = pending.value as {[any]: any}
+            local tableValue = (pending.covered or pending.value) as {[any]: any}
             -- The sequence goes in the array part, where the VM's length and
             -- index reads look first; everything else is a pair.
             local array: {any} = {}
@@ -746,7 +811,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         put(string.rep("\0", 1 + CODE_DIGEST_BYTES))
     end
     put(schemaSection(schemas))
-    refs({value}, 1)
+    refs(roots, #roots)
     put(u32bytes(#objects))
     for _, pending in ipairs(objects) do
         put(string.char(pending.kind))
@@ -947,7 +1012,8 @@ export function decode(bytes: string, options: Options?): any
         schemas[i] = {name = name, fields = fields, types = types, structural = structural == 1}
     end
     local roots = refs()
-    if #roots ~= 1 then
+    local readTrailer = options and options.readTrailer
+    if #roots ~= 1 and not (#roots == 2 and legacy and readTrailer ~= nil) then
         error("plain data must contain one non-executable root", 0)
     end
     local nodes: {Node} = {}
@@ -1047,6 +1113,9 @@ export function decode(bytes: string, options: Options?): any
     }
     local records: {BoundRecord} = {}
     local rootRecord: BoundRecord? = nil
+    -- The nodes a restore policy covers, whose values are made from their
+    -- descriptors before anything else is filled.
+    local covered: {integer} = {}
 
     local function resolve(item: Ref): any
         if item.object == nil then
@@ -1103,11 +1172,16 @@ export function decode(bytes: string, options: Options?): any
                         binding = bindRecord(schema)
                         bindings[shape] = binding
                     end
-                    metatableaccess.set(values[i], binding.owner)
-                    local record: BoundRecord = {value = values[i], binding = binding}
-                    records[#records + 1] = record
-                    if i - 1 == rootObject then
-                        rootRecord = record
+                    if binding.prepare ~= nil then
+                        values[i] = nil
+                        covered[#covered + 1] = i
+                    else
+                        metatableaccess.set(values[i], assert(binding.owner))
+                        local record: BoundRecord = {value = values[i], binding = binding}
+                        records[#records + 1] = record
+                        if i - 1 == rootObject then
+                            rootRecord = record
+                        end
                     end
                 end
             end
@@ -1149,7 +1223,8 @@ export function decode(bytes: string, options: Options?): any
         rawset(target, key, item)
     end
 
-    for i, node in ipairs(nodes) do
+    local function fill(i: integer): nil
+        local node = nodes[i]
         if node.kind == KIND_CLOSURE or node.kind == KIND_CELL then
             local captures: {any} = {}
             for slot, item in ipairs(assert(node.slots)) do
@@ -1194,6 +1269,39 @@ export function decode(bytes: string, options: Options?): any
                 end
                 store(target, key, item)
             end
+        end
+    end
+
+    local filled: {[integer]: boolean} = {}
+    if #covered > 0 then
+        assert(replacement == nil or rootRecord ~= nil, "snapshot: in-place root is not a record")
+
+        local function prepareNode(index: integer, path: string): nil
+            local node = nodes[index]
+            local binding = assert(bindings[(node.shape as integer) + 1])
+            values[index] = assert(binding.prepare)(resolve((node.slots as {Ref})[1]), path)
+            assert(values[index] ~= nil, "snapshot: a restore policy's prepare returned nothing at " .. path)
+        end
+
+        coveredgraph.prepare(
+            covered,
+            coveredgraph.reader(nodes, schemas, metatables, rootObject),
+            {
+                fill = function(index: integer): nil
+                    assert(
+                        nodes[index].kind ~= KIND_CHECKPOINT_THREAD and nodes[index].kind ~= KIND_CHECKPOINT_MAIN,
+                        "snapshot: a restore policy's descriptor cannot hold a coroutine"
+                    )
+                    fill(index)
+                end,
+                prepare = prepareNode
+            },
+            filled
+        )
+    end
+    for i in ipairs(nodes) do
+        if not filled[i] then
+            fill(i)
         end
     end
 
@@ -1262,6 +1370,23 @@ export function decode(bytes: string, options: Options?): any
             if node.kind == KIND_RESOURCE and (boundResources == nil or not boundResources[i]) then
                 restore(values[i], node.resource as string, node.text as string)
             end
+        end
+    end
+
+    if readTrailer ~= nil and roots[2] ~= nil then
+        readTrailer(resolve(roots[2]))
+    end
+    local completeCovered = options and options.completeCovered
+    if completeCovered ~= nil and #covered > 0 then
+        local kept: {{any}} = {}
+        for _, index in ipairs(covered) do
+            local second = (nodes[index].slots as {Ref})[2]
+            if second ~= nil then
+                kept[#kept + 1] = {values[index], resolve(second)}
+            end
+        end
+        if #kept > 0 then
+            completeCovered(kept)
         end
     end
 

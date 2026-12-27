@@ -29,7 +29,7 @@ print("GPU ABI: all " .. layoutCount .. " layouts match pinned headers")
 -- with NUPP_REQUIRE_GPU making a missing adapter a failure rather than a skip.
 -- Each suite's afterAll fails when a compute-only run loaded the render
 -- bindings.
-local SUITES = {"gpudevicetest", "gpuspirvtest"}
+local SUITES = {"gpudevicetest", "gpusnapshottest", "gpuspirvtest"}
 local command = "sh bin/nupp test --fresh --json --no-color --jobs=1 " .. table.concat(SUITES, " ")
 local pipe = assert(io.popen(command, "r"))
 local output = pipe:read("*a")
