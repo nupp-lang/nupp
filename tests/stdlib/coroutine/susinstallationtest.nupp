@@ -7,6 +7,8 @@ local envMod: any = loader("nupp.compiler.project.env")
 local HERE: any = loader("tests.helpers.paths").tests
 local sharedEnv = envMod.new(HERE)
 local moduleName = "nupp.test.suspensioninstallation"
+-- Loaded here, so a program that runs as a module of its own finds it.
+loader("coroutine.host")
 local M = {}
 
 local function diagnose(source: any)
