@@ -424,7 +424,7 @@ end
 -- a string, so reading it before the call runs changes nothing. `s:sub(i, j)` is no
 -- such call: it reads its method from the string's metatable, which a program may set.
 -- Neither is a chunk's call through a global, which its environment may set.
-local function comparedSubstring(ctx: any, node: any): (any, any)
+export function comparedSubstring(ctx: any, node: any): (any, any)
     local guarded = catalog(ctx).guarded
 
     local function substring(call: any): boolean
