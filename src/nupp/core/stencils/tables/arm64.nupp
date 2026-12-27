@@ -7,7 +7,7 @@ export const TEXT: {
 format 1
 machine arm64
 clang 23.1.1
-source 6e3d79950e216c05f1d163f530b2bbb77c6676df721db5c6af8e496e6b05e274
+source 45adb5871dc50bf805b1efec5691682c41052b129072fb3ce1467b60caaf4be2
 register frame x20
 register regs x21
 register ctx x22
@@ -2334,82 +2334,96 @@ code e0031faac0035fd6
 ]],
     [[
 stencil CALLF generic clobbers
-code fe0f1ff8f50314aad43e40f9130080d21300a0f21300c0f21300e0f2e00316aae10315aae20313aae30314aa00000094
-code 880640f9080700b51f0400f101070054080080521f050071090080520a008052e303092ae4030a2a05859f1ae00316aa
-code e10315aae20313aa06008012e70314aa00000094880640f9680500b51f0400f161050054e00316aa00000094f40300aa
+code fe0f1ff8f70314aad43e40f9a80240f909395092aaffefd2130080d21300a0f21300c0f21300e0f23f010aeb15008052
+code 8101005408bd4092090140393f15007101010054090d40f9c90000b4080940f9080140f908bd40920305009102000014
+code e3031faae00316aae10317aae20313aae40314aa00000094880640f9c80700b5e00316aae10317aae20313aae30314aa
+code 00000094880640f9280700b51f0400f121070054080080521f05007109008052e303152ae403092a05859f1ae00316aa
+code e10317aae20313aa06008012e70314aa00000094880640f9a80500b51f0400f1a1050054e00316aa00000094f40300aa
 code 00000094f50300aae00314aae10315aa00000094f70300aae00314aae10315aa00000094e00314aae10315aa00000094
 code e00314aae10315aa00000094f80300aae00314aae10315aae20316aa00000094e00316aae10315aae20318aae30313aa
 code 00000094f40315aaf50317aaf70300aaf90318aafa0318aa0140601efe0741f800000014fe0741f800000014fe0741f8
-code 00000014fe0741f800000014fe0741f800000014
-hole 12 mov0 NUPP_HOLE_PC 0
-hole 16 mov1 NUPP_HOLE_PC 0
-hole 20 mov2 NUPP_HOLE_PC 0
-hole 24 mov3 NUPP_HOLE_PC 0
-hole 44 branch26 nupp.runtime.core.guestops.charge 0
-hole 64 mov0 NUPP_HOLE_OPERAND_C 0
-hole 72 mov0 NUPP_HOLE_OPERAND_A 0
-hole 76 mov0 NUPP_HOLE_OPERAND_B 0
-hole 112 branch26 nupp.runtime.core.guestops.callValue 0
-hole 136 branch26 nupp.runtime.core.guestops.state 0
-hole 144 branch26 nupp.runtime.core.frameaccess.active 0
-hole 160 branch26 nupp.runtime.core.frameaccess.values 0
-hole 176 branch26 nupp.runtime.core.frameaccess.integers 0
-hole 188 branch26 nupp.runtime.core.frameaccess.floats 0
-hole 200 branch26 nupp.runtime.core.frameaccess.pc 0
-hole 220 branch26 nupp.runtime.core.frameaccess.refresh 0
-hole 240 branch26 nupp.stitch.onward 0
-hole 272 branch26 nupp.stitch.go 0
-hole 280 branch26 cold2 0
-hole 288 branch26 cold4 0
-hole 296 branch26 cold6 0
-hole 304 branch26 cold8 0
-cold cold2
+code 00000014fe0741f800000014fe0741f800000014fe0741f800000014
+hole 12 slot NUPP_HOLE_SLOT_V_A 0
+hole 24 mov0 NUPP_HOLE_PC 0
+hole 28 mov1 NUPP_HOLE_PC 0
+hole 32 mov2 NUPP_HOLE_PC 0
+hole 36 mov3 NUPP_HOLE_PC 0
+hole 44 mov0 NUPP_HOLE_OPERAND_A 0
+hole 116 branch26 nupp.runtime.core.guestops.assume 0
+hole 144 branch26 nupp.runtime.core.guestops.charge 0
+hole 164 mov0 NUPP_HOLE_OPERAND_C 0
+hole 172 mov0 NUPP_HOLE_OPERAND_B 0
+hole 208 branch26 nupp.runtime.core.guestops.callValue 0
+hole 232 branch26 nupp.runtime.core.guestops.state 0
+hole 240 branch26 nupp.runtime.core.frameaccess.active 0
+hole 256 branch26 nupp.runtime.core.frameaccess.values 0
+hole 272 branch26 nupp.runtime.core.frameaccess.integers 0
+hole 284 branch26 nupp.runtime.core.frameaccess.floats 0
+hole 296 branch26 nupp.runtime.core.frameaccess.pc 0
+hole 316 branch26 nupp.runtime.core.frameaccess.refresh 0
+hole 336 branch26 nupp.stitch.onward 0
+hole 368 branch26 nupp.stitch.go 0
+hole 376 branch26 cold9 0
+hole 384 branch26 cold11 0
+hole 392 branch26 cold13 0
+hole 400 branch26 cold15 0
+hole 408 branch26 cold17 0
+cold cold9
 code e0031faac0035fd6
-cold cold4
+cold cold11
 code e0031faac0035fd6
-cold cold6
+cold cold13
 code e0031faac0035fd6
-cold cold8
+cold cold15
+code e0031faac0035fd6
+cold cold17
 code e0031faac0035fd6
 ]],
     [[
 stencil CALLI generic clobbers
-code fe0f1ff8f50314aad43e40f9130080d21300a0f21300c0f21300e0f2e00316aae10315aae20313aae30314aa00000094
-code 880640f9080700b51f0400f101070054080080521f050071090080520a008052e303092ae4030a2a05859f1ae00316aa
-code e10315aae20313aa06008012e70314aa00000094880640f9680500b51f0400f161050054e00316aa00000094f40300aa
+code fe0f1ff8f70314aad43e40f9a80240f909395092aaffefd2130080d21300a0f21300c0f21300e0f23f010aeb15008052
+code 8101005408bd4092090140393f15007101010054090d40f9c90000b4080940f9080140f908bd40920305009102000014
+code e3031faae00316aae10317aae20313aae40314aa00000094880640f9c80700b5e00316aae10317aae20313aae30314aa
+code 00000094880640f9280700b51f0400f121070054080080521f05007109008052e303152ae403092a05859f1ae00316aa
+code e10317aae20313aa06008012e70314aa00000094880640f9a80500b51f0400f1a1050054e00316aa00000094f40300aa
 code 00000094f50300aae00314aae10315aa00000094f70300aae00314aae10315aa00000094e00314aae10315aa00000094
 code e00314aae10315aa00000094f80300aae00314aae10315aae20316aa00000094e00316aae10315aae20318aae30313aa
 code 00000094f40315aaf50317aaf70300aaf90318aafa0318aa0140601efe0741f800000014fe0741f800000014fe0741f8
-code 00000014fe0741f800000014fe0741f800000014
-hole 12 mov0 NUPP_HOLE_PC 0
-hole 16 mov1 NUPP_HOLE_PC 0
-hole 20 mov2 NUPP_HOLE_PC 0
-hole 24 mov3 NUPP_HOLE_PC 0
-hole 44 branch26 nupp.runtime.core.guestops.charge 0
-hole 64 mov0 NUPP_HOLE_OPERAND_C 0
-hole 72 mov0 NUPP_HOLE_OPERAND_A 0
-hole 76 mov0 NUPP_HOLE_OPERAND_B 0
-hole 112 branch26 nupp.runtime.core.guestops.callValue 0
-hole 136 branch26 nupp.runtime.core.guestops.state 0
-hole 144 branch26 nupp.runtime.core.frameaccess.active 0
-hole 160 branch26 nupp.runtime.core.frameaccess.values 0
-hole 176 branch26 nupp.runtime.core.frameaccess.integers 0
-hole 188 branch26 nupp.runtime.core.frameaccess.floats 0
-hole 200 branch26 nupp.runtime.core.frameaccess.pc 0
-hole 220 branch26 nupp.runtime.core.frameaccess.refresh 0
-hole 240 branch26 nupp.stitch.onward 0
-hole 272 branch26 nupp.stitch.go 0
-hole 280 branch26 cold2 0
-hole 288 branch26 cold4 0
-hole 296 branch26 cold6 0
-hole 304 branch26 cold8 0
-cold cold2
+code 00000014fe0741f800000014fe0741f800000014fe0741f800000014
+hole 12 slot NUPP_HOLE_SLOT_V_A 0
+hole 24 mov0 NUPP_HOLE_PC 0
+hole 28 mov1 NUPP_HOLE_PC 0
+hole 32 mov2 NUPP_HOLE_PC 0
+hole 36 mov3 NUPP_HOLE_PC 0
+hole 44 mov0 NUPP_HOLE_OPERAND_A 0
+hole 116 branch26 nupp.runtime.core.guestops.assume 0
+hole 144 branch26 nupp.runtime.core.guestops.charge 0
+hole 164 mov0 NUPP_HOLE_OPERAND_C 0
+hole 172 mov0 NUPP_HOLE_OPERAND_B 0
+hole 208 branch26 nupp.runtime.core.guestops.callValue 0
+hole 232 branch26 nupp.runtime.core.guestops.state 0
+hole 240 branch26 nupp.runtime.core.frameaccess.active 0
+hole 256 branch26 nupp.runtime.core.frameaccess.values 0
+hole 272 branch26 nupp.runtime.core.frameaccess.integers 0
+hole 284 branch26 nupp.runtime.core.frameaccess.floats 0
+hole 296 branch26 nupp.runtime.core.frameaccess.pc 0
+hole 316 branch26 nupp.runtime.core.frameaccess.refresh 0
+hole 336 branch26 nupp.stitch.onward 0
+hole 368 branch26 nupp.stitch.go 0
+hole 376 branch26 cold9 0
+hole 384 branch26 cold11 0
+hole 392 branch26 cold13 0
+hole 400 branch26 cold15 0
+hole 408 branch26 cold17 0
+cold cold9
 code e0031faac0035fd6
-cold cold4
+cold cold11
 code e0031faac0035fd6
-cold cold6
+cold cold13
 code e0031faac0035fd6
-cold cold8
+cold cold15
+code e0031faac0035fd6
+cold cold17
 code e0031faac0035fd6
 ]],
     [[
