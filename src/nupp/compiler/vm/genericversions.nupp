@@ -29,9 +29,9 @@ const programgraph = require("nupp.compiler.vm.programgraph")
 --- How many versions one generic may have. Past it, calls run the ordinary body.
 export const PER_GENERIC: integer = 8
 
---- How many graph operations a module's versions may hold together. Past it, calls run
---- the ordinary body.
-export const PER_MODULE: integer = 8192
+-- How many graph operations a module's versions may hold together. Past it, calls run
+-- the ordinary body.
+const PER_MODULE: integer = 8192
 
 -- How many ways to give a generic's type parameters kinds are tried.
 const CONSIDERED: integer = 32
