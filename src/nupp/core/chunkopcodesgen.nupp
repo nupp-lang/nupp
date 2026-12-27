@@ -160,16 +160,16 @@ local function shape(description: any): integer
     return bits
 end
 
--- The typed opcodes the runtime names: chunk admission reads ENTER, the typed calls a
--- chunk may hold and the typed returns, and the opcodes whose number no shape bounds: a
--- capture and KV's choice. A checkpoint reads the YIELD.V a typed frame stopped at or
--- the CALLT one waits on. What an error lands past (nupp.runtime.core.landingchecks) is
--- the copies and KV.
+-- The typed opcodes the runtime names: chunk admission reads ENTER, the calls and the
+-- typed returns, and the opcodes whose number no shape bounds: a capture and KV's
+-- choice. A checkpoint reads the YIELD.V a typed frame stopped at or the CALLT one
+-- waits on. What an error lands past (nupp.runtime.core.landingchecks) is the copies
+-- and KV.
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
 for _, name in ipairs({
+    "CALLT",
     "CALLF",
     "CALLI",
-    "CALLT",
     "RET_I",
     "RET_F",
     "RET_V",

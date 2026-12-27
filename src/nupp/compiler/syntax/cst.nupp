@@ -282,6 +282,10 @@ export interface Hints
 
     skipBuiltinExtension: boolean?
 
+    --- A builtin read only for a member whose type the prelude holds: the
+    --- program loads the extension, and the check does not read it.
+    ambientBuiltinMember: boolean?
+
     --- A literal Nupp format containing `%?`, rewritten to Lua `%s` together with the
     --- argument positions whose values need their `debug` method called.
     formatIntrinsic: any

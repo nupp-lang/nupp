@@ -1,0 +1,67 @@
+module nupp.compiler.vm.interfacecalls
+
+--[[
+Which calls of a graph call an interface's method, for the typed interpreter's
+`CALLI` (nupp.runtime.typed.handlers.call): the block each ends, and the method's
+number among the interface's methods in name order. Kept beside the graph rather than
+in it, as checked kinds are (nupp.compiler.vm.checkedkinds), so the default route's
+graphs, their codec and their verifier never see it.
+
+It says what the source calls, never what runs: a cast can make any value an
+interface's, so nothing may take a method's number for proof of its callee.
+]]
+
+local metatable = require("nupp.internal.metatable")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
+
+-- By graph, its interface calls. Weak in the graph, so they live exactly as long as
+-- the graph they describe.
+const recorded: {[any]: {[integer]: integer}} = metatable.weak("k")
+
+const NONE: {[integer]: integer} = {}
+
+--- The number of the interface method checked call `call` calls, from zero, or nil
+--- when it calls none.
+export function numbered(call: any): integer?
+    if call.kind ~= "methodCall" then
+        return nil
+    end
+    local receiver = taggedvalues.interfaceOf(call.obj.inferredType)
+    if receiver == nil then
+        return nil
+    end
+    local wanted = call.name.text as string
+    local found: boolean = false
+    local number: integer = 0
+    for name, member in pairs(receiver.byname as {[string]: any}) do
+        if member.tag == "func" then
+            if name == wanted then
+                found = true
+            elseif name < wanted then
+                number += 1
+            end
+        end
+    end
+
+    if not found then
+        return nil
+    end
+
+    return number
+end
+
+--- Records that block `block` of graph `g` ends with a call of interface method
+--- `number`.
+export function record(g: any, block: integer, number: integer): nil
+    local calls = recorded[g]
+    if calls == nil then
+        calls = {}
+        recorded[g] = calls
+    end
+    calls[block] = number
+end
+
+--- Graph `g`'s interface calls: the method's number, by the block each ends.
+export function of(g: any): {[integer]: integer}
+    return recorded[g] ?? NONE
+end
