@@ -824,6 +824,69 @@ export const policy = snapshot.policy<Identity, IdentityState>({
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+function M.aGameStartsHoweverLateItsProgramLoadsTheVm(): nil
+    local dir = snapshotProject(
+        [[
+local scheduler = require("nupp.runtime.scheduler")
+local snapshot = require("nupp.snapshot")
+local clock = require("nupp.vm.clock")
+
+@nosuspend
+local function sink(_: string?, _: number?, _: number?, _: string?): nil
+end
+
+-- The runtime's functions reach the program's now, before `nupp.vm` loads.
+scheduler.reportWorker(sink)
+local vm = require("nupp.vm")
+
+local function player(): integer
+    local held: any, compile: any = sink, load
+    local n: integer = 0
+    for i = 1, 16000 do
+        n = n + ((i % 5) as integer)
+    end
+    held(nil, nil, nil, nil)
+    assert(compile == load, "the game's load is the library's")
+
+    return n + (compile("return 6")() as integer)
+end
+
+local function finish(borrows game: any): integer
+    for _ = 1, 4000 do
+        local status, payload = game:poll(game:generation())
+        if status == "done" then
+            return snapshot.loadData(payload as string) as integer
+        elseif status == nil then
+            clock.sleep(1)
+        else
+            assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
+            game:step(game:generation(), 0)
+        end
+    end
+    error("the player did not finish")
+end
+
+do
+    local game = vm.spawn(player)
+    game:step(game:generation(), 0)
+    local checkpoint = game:capture()
+    do
+        local fork = game:fork(checkpoint)
+        fork:step(fork:generation(), 0)
+        assert(finish(fork) == 32006)
+    end
+    assert(finish(game) == 32006)
+end
+print("started late")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the late binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "started late\n", output)
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 function M.supervisedCoreReopensAFileWhenReplacingItsGame(): nil
     local dir = snapshotProject(
         [[
