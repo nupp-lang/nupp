@@ -1389,10 +1389,11 @@ local function journal(): string
     return "wrote " .. written
 end
 
--- Opens and closes sockets, so that slices stop in every part of both.
+-- Opens and closes sockets until its clock moves, so that slices stop in every part of
+-- both.
 local function doors(): integer
     local opened: integer = 0
-    for _ = 1, 100 do
+    while clock.now() < 1 do
         local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
         opened += 1
         listener:close()
@@ -1508,12 +1509,12 @@ do
 end
 do
     local game = vm.spawn(doors)
-    local slices = 0
-    while advance(game, 0) == "active" do
-        slices = slices + 1
+    for _ = 1, 40 do
+        local status, value = advance(game, 0)
+        assert(status == "active", tostring(value))
         assert(#game:capture() > 0)
     end
-    assert(slices > 10, slices .. " slices")
+    assert(tonumber(finish(game, 1)) as number > 0)
 end
 print("drained")
 ]]
