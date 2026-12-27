@@ -18,6 +18,7 @@ const values = require("nupp.runtime.vm.values")
 const hashes = require("nupp.runtime.vm.objecttable")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
+const guesterrors = require("nupp.runtime.core.guesterrors")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const guestscope = require("nupp.runtime.core.guestscope")
 const strings = require("nupp.runtime.core.corestrings")
@@ -1080,6 +1081,35 @@ local function putVariable(w: Writer*, block: uint64, owner: uint64, index: uint
     end
 end
 
+-- What the walk's frame was called by, for a library function, which has no name of its
+-- own: the string the call that made it is recorded with, or 0 where there is none.
+local function calledAs(w: Writer*, id: uint64): uint64
+    @unsafe do
+        local frame = native.pointer(w.frame)
+        local own = native.load64(functionOf(w, id), native.fieldOffset<catalog.Function>("lines"))
+        local parent = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+        if own ~= 0ULL or parent == 0ULL or frames.isprotected(frame) or frames.ishandler(frame) then
+            return 0ULL
+        end
+        local caller = word(parent, native.fieldOffset<frames.Frame>("functionId"))
+        if caller >= functions(w)
+            or native.load64(functionOf(w, caller), native.fieldOffset<catalog.Function>("lines")) == 0ULL
+        then
+            return 0ULL
+        end
+        local row = guesterrors.waitingrow(native.pointer(w.catalog), parent)
+        if row == 0ULL then
+            return 0ULL
+        end
+        local name = word(row, native.fieldOffset<catalog.CallDiagnostic>("name"))
+        if name == 0ULL then
+            return 0ULL
+        end
+
+        return native.load64(native.pointer(w.catalog), native.fieldOffset<catalog.Catalog>("data")) + name
+    end
+end
+
 -- The walk's frame and its variables. `instruction` is where it is when `placed`.
 local function putFrame(w: Writer*, instruction: uint64, placed: boolean): nil
     @unsafe do
@@ -1119,7 +1149,16 @@ local function putFrame(w: Writer*, instruction: uint64, placed: boolean): nil
             end
         end
         put(w, at)
-        putFunction(w, id)
+        local called: uint64 = 0ULL
+        if block == 0ULL then
+            called = calledAs(w, id)
+        end
+        if called ~= 0ULL then
+            putName(w, called)
+            putName(w, 0ULL)
+        else
+            putFunction(w, id)
+        end
         close(w, start)
         if block == 0ULL or not placed then
             return

@@ -111,13 +111,35 @@ function M.aFailureIsReadAsItWasRaised(): nil
         test.eq(value("state.password").missing, "withheld")
         test.eq(value("held.name").text, "first", "no cleanup had run")
         local stack = operations.state(host, {at = at})
+        test.contains(reply.failures[1].position, "main.nupp:")
         local names: {string} = {}
         for index, frame in ipairs(stack.frames) do
             names[index] = frame["function"]
+            test(not (names[index]:find("^<function>") ~= nil and frame.at == nil), "a built-in has a name")
         end
         test.contains(table.concat(names, " "), "check")
         test.contains(table.concat(names, " "), "play")
     end)
+end
+
+-- A built-in function's frame is named as its caller names it, and has no place.
+function M.aBuiltInFrameHasTheNameItWasCalledBy(): nil
+    run(
+        "local function order(values: {integer}): nil\n    table.sort(values, function(a: integer, b: integer): boolean\n"
+        .. "        error(\"no order\")\n    end)\n    print(#values)\nend\norder({3, 1, 2})\n",
+        function(host: any, reply: any): nil
+            test.eq(reply.status, "failed", reply.output)
+            test.contains(reply.failures[1].position, "main.nupp:3")
+            local found = false
+            for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
+                if frame["function"] == "sort" then
+                    found = true
+                    test.eq(frame.at, nil)
+                end
+            end
+            test(found, "table.sort is among the frames")
+        end
+    )
 end
 
 function M.noSecretIsSaved(): nil
