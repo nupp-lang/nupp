@@ -227,8 +227,11 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
         local objects = taken & ~1ULL
         local i: uint64 = 0ULL
         while i < objects do
-            local id = numbered(e, values.TAG_OBJ | heap.wordAt(out, i))
-            if id ~= 0ULL then
+            local value = values.TAG_OBJ | heap.wordAt(out, i)
+            local id = numbered(e, value)
+            -- A card is marked for all its objects, and a new string often takes a
+            -- freed one's place among many. One written already never changes.
+            if id ~= 0ULL and guestvalues.objkind(value) ~= heap.KIND_STR then
                 queue(e, id - 1ULL, encode.MARK_CHANGED)
             end
             i = i + 2ULL

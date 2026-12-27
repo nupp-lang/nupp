@@ -346,8 +346,12 @@ local function knownCall(call, byDefinition)
     end
     local selected = call and (call.constructorEntry or call.methodEntry) or nil
     local declaration = selected and selected.declaration or nil
-    if declaration and declaration.effectInfo then
-        return declaration.effectInfo
+    -- Only a declaration of the module being read is keyed. One from another module is
+    -- here with its effects only when this process checked that module, and what is
+    -- said of a call may not depend on which worker did.
+    local own = declaration and byDefinition[declaration]
+    if own then
+        return own
     end
     local callee = call and call.obj
     local token = callee and (callee.token or callee.name)
@@ -421,7 +425,7 @@ local function collectFunctions(root)
                     end
                 end
                 functions[#functions + 1] = info
-                target.effectInfo = info
+                byDefinition[target] = info
                 if info.definition then
                     byDefinition[info.definition] = info
                 end
@@ -456,7 +460,7 @@ local function collectFunctions(root)
                 end
             end
             functions[#functions + 1] = info
-            target.effectInfo = info
+            byDefinition[target] = info
             if info.definition then
                 byDefinition[info.definition] = info
             end

@@ -431,7 +431,7 @@ local function run(src: any, edition: any): ...any
 end
 
 function M.aLocalOfATypesNameHidesTheConversionInEditionTwo(): nil
-    local src = "local function u8(x: i64): string\n    return `{x}!`\nend\nreturn u8(300)\n"
+    local src = "local function u8(x: i64): string\n    return `${x}!`\nend\nreturn u8(300)\n"
     testAssert.eq(run(src, 2), "300!", "the local is called")
 end
 

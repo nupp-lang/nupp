@@ -131,9 +131,9 @@ const FLOAT_SAMPLES: {
 
 --- The 64 bits a sample's integer has.
 local function bitsOf(negative: boolean, magnitude: uint64): integer
-    local bits = magnitude as integer
+    local bits = negative and 0ULL - magnitude or magnitude
 
-    return negative and ~bits + 1 or bits
+    return bits as integer
 end
 
 --- Whether `sample` is in the range of `width`.
@@ -187,7 +187,7 @@ local function to%s(x: %s): nil
     local checked = show(function(): string return tostring(math.i64.wrap(%s(x))) end)
     local wrapped: %s = math.%s.wrap(x)
     local clamped: %s = math.%s.saturate(x)
-    table.insert(out, `{checked} {math.i64.wrap(wrapped)} {math.i64.wrap(clamped)}`)
+    table.insert(out, `${checked} ${math.i64.wrap(wrapped)} ${math.i64.wrap(clamped)}`)
 end]]
         ):format(width.name, from, width.name, width.name, width.name, width.name, width.name)
         for _, sample in ipairs(samples) do
@@ -217,7 +217,20 @@ conformance.case(
     "a float converts to every integer type in each form",
     function(): nil
         for _, from in ipairs(FLOATS) do
-            local source, expected = toIntegers(from, FLOAT_SAMPLES)
+            -- `math.huge` is an `f64`.
+            local samples: {Sample} = {}
+            for index, sample in ipairs(FLOAT_SAMPLES) do
+                samples[
+                    index
+                ] = Sample(
+                    text = sample.text:find("huge", 1, true) and ("%s(%s)"):format(from, sample.text) or sample.text,
+                    negative = sample.negative,
+                    magnitude = sample.magnitude,
+                    outside = sample.outside,
+                    nan = sample.nan
+                )
+            end
+            local source, expected = toIntegers(from, samples)
             gives(source, expected, "from " .. from)
         end
     end,
@@ -255,7 +268,7 @@ conformance.case(
         )
         gives(
             "local function narrow(x: f64): f32\n    return f32(x)\nend\n"
-            .. "return `{narrow(1e300) == f32(math.huge)} {narrow(0.1) == 0.1} {f64(narrow(0.1)) == 0.1}`\n",
+            .. "return `${narrow(1e300) == f32(math.huge)} ${narrow(0.1) == 0.1} ${f64(narrow(0.1)) == 0.1}`\n",
             "true true false",
             "an f64 rounds to the nearest f32"
         )
@@ -283,7 +296,7 @@ local function through(given: T): T
 end
 local least: T = LEAST
 local most: T = MOST
-return `{through(least) == least} {through(most) == most} {through(least) < through(most)}`
+return `${through(least) == least} ${through(most) == most} ${through(least) < through(most)}`
 ]]
 
 conformance.case(
@@ -374,10 +387,10 @@ conformance.case(
         gives(
             [[
 local function stay(a: i8, b: i8): string
-    return `{a // b} {a % b} {a & b} {a | b} {a ~ b} {~a} {a << 1} {a >> 1}`
+    return `${a // b} ${a % b} ${a & b} ${a | b} ${a ~ b} ${~a} ${a << 1} ${a >> 1}`
 end
 local function unsigned(a: u8, b: u8): string
-    return `{a // b} {a % b} {a & b} {a | b} {a ~ b} {~a} {a << 1} {a >> 1}`
+    return `${a // b} ${a % b} ${a & b} ${a | b} ${a ~ b} ${~a} ${a << 1} ${a >> 1}`
 end
 return stay(-100, 7) .. "; " .. unsigned(200, 7)
 ]],

@@ -96,6 +96,9 @@ graph TD
     snapshot_entry_types["snapshot-entry-types Restore types a program's first module declares without running it again"]
     snapshot_runtime_names["snapshot-runtime-names Name the same runtime functions whenever nupp.vm loads"]
   end
+  subgraph phase_snapshot_coroutines["snapshot-coroutines Capture what a task's own coroutines wait for"]
+    snapshot_coroutine_waits["snapshot-coroutine-waits Count the waits of a task's own coroutines"]
+  end
   spec_snapshot_identity[["spec snapshot-identity"]]
   spec_snapshot_cards[["spec snapshot-cards"]]
   snapshot_policy_declarations --> snapshot_capturability
@@ -120,6 +123,9 @@ graph TD
   snapshot_schema_fingerprints --> snapshot_chunk_types
   snapshot_schema_fingerprints --> snapshot_entry_types
   snapshot_schema_fingerprints --> snapshot_runtime_names
+  snapshot_chunk_types --> snapshot_coroutine_waits
+  snapshot_entry_types --> snapshot_coroutine_waits
+  snapshot_runtime_names --> snapshot_coroutine_waits
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
   spec_snapshot_cards --> snapshot_dirty_tracking
@@ -194,3 +200,6 @@ graph TD
   - [x] `snapshot-runtime-names` Name the same runtime functions whenever `nupp.vm` loads
     - A checkpoint names the runtime's functions and variables that it finds from the scheduler, as `nupp.vm` loads and again as a game's instance starts. A program that ran before it loaded `nupp.vm` can have put functions of its own in reach. The game's instance then answers with what it has, and the program saves the game again naming only that. A test puts a function in reach, loads `nupp.vm`, and starts, captures and forks a game.
     - Lua's loaders are named like the other libraries, and an instance loads their module when a save names one. The test's game keeps `load` in a variable across the capture.
+- [ ] `snapshot-coroutines` Capture what a task's own coroutines wait for (**PARALLEL**) (**PHASE**)
+  - [ ] `snapshot-coroutine-waits` Count the waits of a task's own coroutines
+    - A wait made by a coroutine that a task created with `coroutine.create` is in no list a capture reads while the task waits for something else, so a capture can leave it out and the restored coroutine never wakes. List it, await it and interrupt it as a task's own wait is, and drop the warning from the guide. A test captures a game in which a task sleeps while a coroutine it resumed waits for a stream and for a request.

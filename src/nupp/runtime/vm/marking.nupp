@@ -4,6 +4,29 @@ const objectweak = require("nupp.runtime.vm.objectweak")
 const values = require("nupp.runtime.vm.values")
 const childwalk = require("nupp.runtime.vm.childwalk")
 const objecttable = require("nupp.runtime.vm.objecttable")
+const chunkmap = require("nupp.runtime.vm.chunkmap")
+
+-- Marks the untraced object whose state is at `state`, unless it is marked, or old
+-- in a minor collection. It holds nothing to scan, so it goes on no list and nothing
+-- reads the object itself.
+local function markState(h: heap.Heap*, state: uint64): boolean
+    @unsafe do
+        local bits = chunkmap.load(state)
+        if bits & chunkmap.MARKED ~= 0ULL then
+            return false
+        end
+        if h.minor ~= 0ULL and bits & chunkmap.OLD ~= 0ULL then
+            return false
+        end
+        chunkmap.store(state, bits | chunkmap.MARKED)
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            metrics.untraced = metrics.untraced + 1ULL
+        end
+
+        return true
+    end
+end
 
 -- The candidate header stays owned while these operations run. Queue growth
 -- maps native backing but never collects, parks, or calls guest code.
@@ -12,7 +35,15 @@ export function shadeValue(h: heap.Heap*, value: uint64): boolean
         if value & values.TAG_MASK ~= values.TAG_OBJ then
             return false
         end
+        local state = chunkmap.stateAt(h.chunkMap, value & values.PAYLOAD)
+        if state ~= 0ULL then
+            return markState(h, state)
+        end
         local o = native.pointer(value & values.PAYLOAD) as heap.Header*
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            metrics.headerVisits = metrics.headerVisits + 1ULL
+        end
         if o.color as uint64 ~= heap.COLOR_WHITE then
             return false
         end
@@ -176,10 +207,19 @@ end
 -- Current collector state is transported by the caller before weak lookup.
 export function weakLookupHit(h: heap.Heap*, o: heap.Header*): boolean
     @unsafe do
+        -- An untraced object has no epoch: what a sweep has yet to reach is what an
+        -- earlier cycle whitened.
+        local epoch = o.epoch as uint64
+        if chunkmap.stateAt(h.chunkMap, native.address(o as voidptr)) ~= 0ULL then
+            epoch = h.stats.cycles
+            if h.phase == heap.PHASE_SWEEPING and heap.awaitsSweep(h, o) then
+                epoch = 0ULL
+            end
+        end
         local action = objectweak.weakLookupAction(
             native.word(h.phase),
-            o.color as uint64,
-            o.epoch as uint64,
+            heap.colorOf(h, o),
+            epoch,
             h.stats.cycles,
             heap.COLOR_WHITE,
             heap.PHASE_MARKING,

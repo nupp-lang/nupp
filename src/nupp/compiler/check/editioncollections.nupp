@@ -7,9 +7,10 @@ name, and imports none, means that record by it, with nothing to import. The mod
 is loaded only when a file names one of its types. Edition 1 has none of them.
 
 `a[i]` on an `Array` is written as the element of the list it holds,
-`a.items[slot(a.count, i)]`, whose `slot` is an `@inline` function that stops the
-program outside the array. So an element is read and written as a list's is, with no
-call, and its place is one that a field of a struct in it can be assigned through.
+`a.items[i >= 0 and i < a.count and i + 1 or slot(a.count, i)]`, whose `slot` stops the
+program. So an element is read and written as a list's is, with no call, and its place
+is one that a field of a struct in it can be assigned through. An index that is no
+`i64`, or too long to write three times, is left to `slot` alone.
 ]]
 
 local T = require("nupp.compiler.types")
@@ -148,13 +149,30 @@ export function length(at: any, receiver: any): any
     return field(at, receiver, "count")
 end
 
---- The element at index `key` of the array `first` names, as `second` does too: a
---- place to read from or assign to.
-export function element(at: any, first: any, second: any, key: any): any
+--- The element at index `key` of the array `receiver`: a place to read from or assign
+--- to. `copied` answers another node that means what its argument does. `direct` says
+--- the index may be written several times, and `counted` that it isn't negative.
+export function element(
+    at: any,
+    receiver: any,
+    key: any,
+    copied: function(any): any,
+    direct: boolean,
+    counted: boolean
+): any
+    local items = field(at, copied(receiver), "items")
+    local position: any = nil
+    if direct then
+        local inside = syntax.binop(copied(key), "<", length(at, copied(receiver)), at)
+        if not counted and key.kind ~= "number" then
+            inside = syntax.binop(syntax.binop(copied(key), ">=", syntax.numberNode(at, 0), at), "and", inside, at)
+        end
+        position = syntax.binop(inside, "and", syntax.binop(copied(key), "+", syntax.numberNode(at, 1), at), at)
+    end
     local slot = syntax.libraryMember(at, LIBRARY, "slot")
-    local args = syntax.argsNode(at, {length(at, first), key})
-    local items = field(at, second, "items")
-    local position = {slot, args, kind = "call", obj = slot, args = args}
+    local args = syntax.argsNode(at, {length(at, receiver), key})
+    local found: any = {slot, args, kind = "call", obj = slot, args = args}
+    position = direct and syntax.binop(position, "or", found, at) or found
 
     return {
         items,

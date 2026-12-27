@@ -130,7 +130,7 @@ local function hold(c: state.Checker, node: any, name: string, stats: {any}, ass
 end
 
 --- The children a held expression's nodes name.
-const PARTS = {token = true, obj = true, name = true, expr = true}
+const PARTS = {token = true, obj = true, name = true, expr = true, lhs = true, op = true, rhs = true, operand = true}
 
 --- A second copy of a held expression, for a place that evaluates it again: a
 --- node stands at one place in the tree.
@@ -178,6 +178,39 @@ local function arrayPlace(t: T.Type?, receiver: any, key: any): boolean
     return editioncollections.isArray(t) and pathRoot(receiver) ~= nil and editioncollections.calm(key)
 end
 
+-- The most names, numbers and operators of an index that is evaluated several times.
+const SHORT = 5
+
+-- How many names, numbers and operators `node`, a calm expression, is made of, or more
+-- than `SHORT` where it holds anything else.
+local function measured(node: any): integer
+    local kind = node.kind
+    if kind == "name" or kind == "number" then
+        return 1
+    elseif kind == "paren" then
+        return measured(node.expr)
+    elseif kind == "dotIndex" then
+        return 1 + measured(node.obj)
+    elseif kind == "unop" then
+        return 1 + measured(node.operand)
+    elseif kind == "binop" then
+        return 1 + measured(node.lhs) + measured(node.rhs)
+    end
+
+    return SHORT + 1
+end
+
+-- The element at index `key` of the array `receiver`, where `arrayPlace` holds.
+local function elementOf(c: state.Checker, at: any, receiver: any, key: any): any
+    local direct = false
+    if measured(key) <= SHORT then
+        local t: any = repeated.peek(c, key)
+        direct = t == T.integer or t.tag == "literal" and t.base == T.integer
+    end
+
+    return editioncollections.element(at, receiver, key, again, direct, key.counted == true)
+end
+
 --- Rewrites a read `x[k]`, whose `x` is of type `receiver`, into the call of its
 --- `__index` method or the element of an array's list, and answers whether it did.
 export function read(c: state.Checker, node: any, receiver: T.Type): boolean
@@ -186,7 +219,7 @@ export function read(c: state.Checker, node: any, receiver: T.Type): boolean
     end
     local at = firstToken(c.view, node)
     if node.kind == "bracketIndex" and arrayPlace(receiver, node.obj, node.expr) then
-        become(c.view, node, editioncollections.element(at, node.obj, again(node.obj), node.expr))
+        become(c.view, node, elementOf(c, at, node.obj, node.expr))
 
         return true
     end
@@ -206,7 +239,7 @@ local function storeElement(c: state.Checker, stat: any, target: any, value: any
     local at = firstToken(c.view, target)
     local calm = editioncollections.calm(value)
     local stored = calm and value or nameNode(at, VALUE)
-    local place = editioncollections.element(at, target.obj, again(target.obj), target.expr)
+    local place = elementOf(c, at, target.obj, target.expr)
     local made: any = {place, tokenAt(at, "=", "="), stored, kind = "assignStmt", targets = {place}, exprs = {stored}}
     if calm then
         become(c.view, stat, made)
@@ -335,7 +368,9 @@ local function countedLoop(c: state.Checker, stat: any, source: any): nil
         c.diag("NUPP2002", names[3], "a loop over an array has an index and an element")
     end
     local position = nameNode(at, POSITION)
-    local values = {position, bracket(at, nameNode(at, ITERATOR), nameNode(at, POSITION))}
+    local index = nameNode(at, POSITION)
+    index.counted = true
+    local values = {position, bracket(at, nameNode(at, ITERATOR), index)}
     -- What the body names, each a local of its own that it may assign.
     local bindings: {any} = {}
     for index = 1, math.min(#names, 2) do

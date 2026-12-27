@@ -7,7 +7,7 @@ local coresnapshot = loader("nupp.runtime.provider.coresnapshot")
 local chains = loader("nupp.runtime.snapshotchain")
 local writes = loader("nupp.runtime.provider.snapshotwrites")
 local storage = loader("nupp.runtime.storage")
-local test: any = loader("nupp.internal.testinternal")
+local test = require("assert")
 local yield = coroutine.yield
 local M = {}
 
@@ -80,6 +80,8 @@ local function sequence(seed: integer): function(integer): integer
     end
 end
 
+-- The row changed is far from the list itself. The first ones share its card, and a
+-- marked card has everything on it written again, all of the list with it.
 function M.whatDidNotChangeIsNotWrittenAgain(): nil
     local rows: {any} = {}
     for index = 1, 2000 do
@@ -88,7 +90,7 @@ function M.whatDidNotChangeIsNotWrittenAgain(): nil
     local thread = suspended({
         rows = rows,
         step = function(held: any): nil
-            held.rows[7][1] = held.rows[7][1] + 1
+            held.rows[1007][1] = held.rows[1007][1] + 1
         end
     })
     recording(thread, function(recorder: any, chain: any): nil
@@ -139,11 +141,13 @@ end
 
 local function changingGraph(): any
     local counted: integer = 0
-    local count = function(): integer
+
+    local function count(): integer
         counted += 1
 
         return counted
     end
+
     local worker = coroutine.create(function(): nil
         local made: {any} = {}
         while true do
