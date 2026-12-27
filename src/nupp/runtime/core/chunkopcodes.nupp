@@ -1044,3 +1044,9 @@ export function borrows(id: uint64): boolean
         or id == 258ULL
         or id == 277ULL
 end
+
+-- Whether opcode `op` stores a raw word into an object that may be collected, whose
+-- value slot is its first byte (nupp.core.stencils.variants).
+export function storesRaw(op: uint64): boolean
+    return op == 72ULL or op == 73ULL or op == 89ULL or op == 90ULL or op == 95ULL or op == 96ULL
+end

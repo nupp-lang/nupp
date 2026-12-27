@@ -41,6 +41,7 @@ NUPP_STENCIL_DOES(nuppstitchsetkey, "nupp.stitch.setkey");
 NUPP_STENCIL_DOES(nuppstitchgetidx, "nupp.stitch.getidx");
 NUPP_STENCIL_DOES(nuppstitchsetidx, "nupp.stitch.setidx");
 NUPP_STENCIL_DOES(nuppstitcheq, "nupp.stitch.eq");
+NUPP_STENCIL_DOES(nuppstitchconstant, "nupp.stitch.constant");
 
 /* Where the code goes on once the stencil of `from` went to `pc` in another
    frame. */
@@ -58,7 +59,8 @@ uint64_t nuppstitchedgo(NUPP_STENCIL_PARAMS) __asm__("nupp.stitch.go");
   __asm__ volatile("" : "=r"(i1), "=r"(i2), "=r"(i3));                         \
   __asm__ volatile("" : NUPP_ANY_FLOAT(f0), NUPP_ANY_FLOAT(f1));               \
                                                                                \
-  if (__builtin_expect(i0 != 0, 0)) {                                          \
+  /* The next stencil's jump comes last, where the stitcher leaves it out. */  \
+  if (__builtin_expect(i0 != 0, 1)) {                                          \
     NUPP_MUSTTAIL return nuppstitchedgo(NUPP_STENCIL_ARGS);                    \
   }                                                                            \
                                                                                \
@@ -204,6 +206,25 @@ typedef struct nupp_window {
 #else
 #error "stencils are built for x86-64 and arm64"
 #endif
+
+/* Marks the snapshot card of `object`, when it is a collected one. */
+static inline void nuppmarkcard (uint64_t object) {
+  uint64_t address = object & NUPP_CARD_PAYLOAD;
+  const uint8_t *header = (const uint8_t *)(uintptr_t)address;
+  uint8_t sizeclass = header[NUPP_CARD_CLASS];
+
+  if (header[0] == NUPP_CARD_KIND && sizeclass != NUPP_CARD_STACKED) {
+    uint64_t chunk = address & ~NUPP_CARD_CHUNK;
+    uint64_t card = address - NUPP_CARD_LARGEBACK;
+
+    if (sizeclass != NUPP_CARD_LARGE) {
+      card = *(const uint64_t *)(uintptr_t)(chunk + NUPP_CARD_TABLE) +
+             ((address & NUPP_CARD_CHUNK) >> NUPP_CARD_SHIFT);
+    }
+
+    *(uint8_t *)(uintptr_t)card = 1;
+  }
+}
 
 /* A register whose value does not outlive the call a stencil made. */
 #define NUPP_CLOBBER_WORD(name) __asm__("" : "=r"(name))

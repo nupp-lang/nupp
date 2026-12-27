@@ -353,6 +353,33 @@ function M.aRunningProgramsInstructionsAreRead(): nil
     test.eq(code.lands, false)
 end
 
+-- A store of a raw word marks its object's snapshot card first when the code is asked
+-- to, wherever it is entered; no other store does, and code that is not asked to
+-- is as it was.
+function M.aStoreOfARawWordMarksWhenAskedTo(): nil
+    for _, machine in ipairs(MACHINES) do
+        local function made(name: string, marks: boolean?): any
+            local code = running(
+                {wide("ENTER", 1, 0, 0, 0, 0), wide(name, 0, 0, 0, 0, 0), wide("RET.0", 0, 0, 0, 0, 0)},
+                1,
+                1
+            )
+            code.marks = marks
+
+            return stitch.stitch(stencils.shipped(machine), code, function(_: string): integer
+                return PLACEHOLDER
+            end)
+        end
+
+        local plain, marked = made("STOREF.I64.GC", nil), made("STOREF.I64.GC", true)
+        test.eq(made("STOREF.I64.GC", false).code, plain.code, machine)
+        assert(#marked.code > #plain.code, machine .. " marks")
+        test.eq(marked.positions[2].offset, plain.positions[2].offset, machine .. " enters where it marks")
+        assert(marked.positions[3].offset > plain.positions[3].offset, machine .. " marks before the store")
+        test.eq(made("STOREF.I64.FRAME", true).code, made("STOREF.I64.FRAME", nil).code, machine)
+    end
+end
+
 function M.theInterpreterRunsAnInstructionWithoutAStencil(): nil
     local code = running(
         {

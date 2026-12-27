@@ -16,6 +16,7 @@
 #include "servicescope.h"
 #include "stitching.h"
 #include "stitchindex.h"
+#include "heap.h"
 
 enum {
   DISPLACEMENT_OFFSET = 4,
@@ -39,6 +40,17 @@ static _Thread_local uint64_t counts[COUNTS];
 uint64_t nuppstitchcount (uint64_t which) {
   return which < COUNTS ? counts[which] : 0;
 }
+
+/* What the stencil that marks a snapshot card takes the heap to be. */
+_Static_assert(NUPP_CARD_KIND == HEAP_KIND_CELL, "kind");
+_Static_assert(NUPP_CARD_CLASS == offsetof(heap_Header, sizeClass), "class");
+_Static_assert(NUPP_CARD_LARGE == HEAP_CLASS_LARGE, "large");
+_Static_assert(NUPP_CARD_STACKED == HEAP_CLASS_STACKED, "stacked");
+_Static_assert(NUPP_CARD_LARGEBACK == HEAP_LARGE_PREFIX - HEAP_LARGE_CARD,
+               "large card");
+_Static_assert(NUPP_CARD_CHUNK == HEAP_CHUNK_MASK, "chunk");
+_Static_assert(NUPP_CARD_TABLE == offsetof(heap_ChunkHeader, cards), "cards");
+_Static_assert(NUPP_CARD_SHIFT == HEAP_SNAPSHOT_CARD_SHIFT, "shift");
 
 /* Has `next` name the active frame, where it starts. */
 static void enterframe (void *ctx, struct stitchedexit *next) {
@@ -83,18 +95,26 @@ static const nupp_handler steptable[OPCODES] = {
     SIXTYFOUR(stepover), SIXTYFOUR(stepover), SIXTYFOUR(stepover),
     SIXTYFOUR(stepover)};
 
+static NUPP_HANDLER uint64_t markstore (void *pc, void *regs, void *ints,
+                                        void *floats, void *ctx, void *frame);
+
 /* Has the interpreter run the instruction at `next` and no other, and leaves in
  * `next` where it goes on. When the instruction ended the run, or raised an
  * error nothing in this frame handles at once, `next->pc` is null and the word
  * is what the interpreter answered. */
 static uint64_t step (void *ctx, struct stitchedexit *next) {
   void *table = native_loadPointer(ctx, CONTEXT_DISPATCH_TABLE);
+  uint8_t opcode = *(const uint8_t *)next->pc;
+
+  if (((const nupp_handler *)table)[opcode] == markstore) {
+    stitching_stored(next->frame, next->pc);
+  }
 
   stepped.pc = NULL;
   native_storePointer(ctx, CONTEXT_DISPATCH_TABLE, (void *)steptable);
 
-  uint64_t result = nupp_dispatch[*(const uint8_t *)next->pc](
-      next->pc, next->regs, next->ints, next->floats, ctx, next->frame);
+  uint64_t result = nupp_dispatch[opcode](next->pc, next->regs, next->ints,
+                                          next->floats, ctx, next->frame);
 
   native_storePointer(ctx, CONTEXT_DISPATCH_TABLE, table);
   *next = stepped;
@@ -294,6 +314,7 @@ SHARED(setkey)
 SHARED(getidx)
 SHARED(setidx)
 SHARED(eq)
+SHARED(constant)
 
 /* Runs the stitched code at `code` from the instruction at `next`, and leaves
  * in `next` where it left. */
@@ -460,6 +481,15 @@ static NUPP_HANDLER uint64_t returned (void *pc, void *regs, void *ints,
   GOON(next);
 }
 
+/* A store of a raw word, while stores mark snapshot cards. */
+static NUPP_HANDLER uint64_t markstore (void *pc, void *regs, void *ints,
+                                        void *floats, void *ctx, void *frame) {
+  stitching_stored(frame, pc);
+
+  NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](pc, regs, ints,
+                                                           floats, ctx, frame);
+}
+
 /* Any instruction, while there are breakpoints. */
 static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
                                      void *floats, void *ctx, void *frame) {
@@ -477,6 +507,8 @@ static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
         NUPP_MUSTTAIL return calltyped(pc, regs, ints, floats, ctx, frame);
       case STITCHING_RETURN:
         NUPP_MUSTTAIL return returned(pc, regs, ints, floats, ctx, frame);
+      case STITCHING_STORE:
+        NUPP_MUSTTAIL return markstore(pc, regs, ints, floats, ctx, frame);
       default:
         NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
             pc, regs, ints, floats, ctx, frame);
@@ -502,6 +534,8 @@ uint64_t nuppstitchhandler (uint64_t site) {
       return (uint64_t)(uintptr_t)returned;
     case STITCHING_ANY:
       return (uint64_t)(uintptr_t)stopat;
+    case STITCHING_STORE:
+      return (uint64_t)(uintptr_t)markstore;
     default:
       return 0;
   }

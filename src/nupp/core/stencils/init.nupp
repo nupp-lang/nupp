@@ -147,9 +147,20 @@ local function have(opcode: any, does: string): Source
     return written(opcode, true, "  NUPP_STENCIL_HAVE(" .. does .. ");\n")
 end
 
+-- What goes before a store of a raw word while stores mark snapshot cards.
+local function mark(): Source
+    return written(
+        variants.MARK,
+        false,
+        "  nuppmarkcard(NUPP_SLOT_WORD(NUPP_HOLE_SLOT_V_A, 0));\n"
+        .. "  NUPP_MUSTTAIL return NUPP_HOLE_NEXT(NUPP_STENCIL_ARGS);\n"
+    )
+end
+
 --- Every stencil of `from` (`runtime`), in opcode order, each opcode's
---- generic one first, then the one that leaves and the one that has the
---- interpreter run an instruction.
+--- generic one first, then the one that leaves, the one that has the
+--- interpreter run an instruction, the one that marks and the one that loads a
+--- constant.
 --- @raises string at the position of a handler a stencil cannot be made of
 export function sources(from: any): {Source}
     local out: {Source} = {}
@@ -173,6 +184,8 @@ export function sources(from: any): {Source}
     end
     out[#out + 1] = leave()
     out[#out + 1] = have(variants.STEP, "nuppstitchstep")
+    out[#out + 1] = mark()
+    out[#out + 1] = have(variants.CONSTANT, "nuppstitchconstant")
 
     return out
 end

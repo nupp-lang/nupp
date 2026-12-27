@@ -78,14 +78,14 @@ uint64_t guestops_charge (void *ctx, void *frame, void *pc, void *scope) {
   return 1;
 }
 
-uint64_t guestops_callTable (void *ctx, void *frame, void *pc, uint64_t base,
-                             uint64_t nargs, uint64_t wanted,
-                             uint64_t protected, void *scope) {
-  note("callTable");
+uint64_t guestops_callValue (void *ctx, void *frame, void *pc, uint64_t base,
+                             uint64_t nargs, uint64_t wanted, uint64_t hint,
+                             void *scope) {
+  note("callValue");
   assert(ctx == context && scope == services);
   assert(frame == frames[0]);
   assert(pc == instruction(3));
-  assert(base == 0 && nargs == 1 && wanted == 1 && protected == 0);
+  assert(base == 0 && nargs == 1 && wanted == 1 && hint == 0);
   assert(windows[0][1] == 77);
 
   return 1;
@@ -182,9 +182,6 @@ ABSENT(uint64_t, guestindex_read,
 ABSENT(uint64_t, guestindex_write,
        (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key,
         uint64_t value, void *scope))
-ABSENT(uint64_t, guestops_callValue,
-       (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs,
-        uint64_t wanted, uint64_t hint, void *scope))
 ABSENT(uint64_t, guestops_capture, (void *frame, uint64_t index))
 ABSENT(uint64_t, guestops_cellHeader, (uint64_t value))
 ABSENT(void, guestops_checkpoint, (void *ctx, void *frame, void *pc))
@@ -252,6 +249,8 @@ ABSENT(const struct stitchedmove *, nuppstitchsetkey,
 ABSENT(const struct stitchedmove *, nuppstitchgetidx,
        (void *ctx, void *at, void *pc))
 ABSENT(const struct stitchedmove *, nuppstitchsetidx,
+       (void *ctx, void *at, void *pc))
+ABSENT(const struct stitchedmove *, nuppstitchconstant,
        (void *ctx, void *at, void *pc))
 ABSENT(const struct stitchedmove *, nuppstitcheq,
        (void *ctx, void *at, void *pc))
@@ -349,7 +348,7 @@ int main (void) {
 
   /* The box and the call run, and the callee is the interpreter's. */
   run(code, &left);
-  assert(!strcmp(notes, "integer charge callTable refresh "));
+  assert(!strcmp(notes, "integer charge callValue refresh "));
   assert(left.pc == callee);
   assert(left.frame == frames[1]);
   assert(left.regs == windows[1]);

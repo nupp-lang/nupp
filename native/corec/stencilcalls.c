@@ -71,9 +71,6 @@
         CALL(uint64_t, guestindex_write, "nupp.runtime.core.guestindex.write", \
              (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key, uint64_t value, void *scope), \
              (ctx, frame, pc, subject, key, value, scope)) \
-        CALL(uint64_t, guestops_callTable, "nupp.runtime.core.guestops.callTable", \
-             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
-             (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
         CALL(uint64_t, guestops_callValue, "nupp.runtime.core.guestops.callValue", \
              (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t hint, \
               void *scope), \
@@ -178,6 +175,9 @@
              (void *ctx, void *at, void *pc), \
              (ctx, at, pc)) \
         CALL(const struct stitchedmove *, nuppstitcheq, "nupp.stitch.eq", \
+             (void *ctx, void *at, void *pc), \
+             (ctx, at, pc)) \
+        CALL(const struct stitchedmove *, nuppstitchconstant, "nupp.stitch.constant", \
              (void *ctx, void *at, void *pc), \
              (ctx, at, pc)) \
         CALL(const struct stitchedmove *, nuppstitchonward, "nupp.stitch.onward", \

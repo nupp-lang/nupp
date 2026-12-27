@@ -58,8 +58,9 @@ uint64_t nuppstencilcall (const char *name, size_t bytes);
  * @brief Finds a handler that goes into stitched code (stitchhandlers.c).
  *
  * @param site 0 for a typed function's first instruction, 1 for a jump, 2
- * for any instruction while there are breakpoints, 3 for a typed call, 5 for a
- * return, and 256 and more for the interpreter's own handler of each opcode.
+ * for any instruction while there are breakpoints, 3 for a typed call, 4 for a
+ * store of a raw word while stores mark snapshot cards, 5 for a return, and 256
+ * and more for the interpreter's own handler of each opcode.
  * @return The handler's address, for an entry's dispatch table, or 0.
  */
 uint64_t nuppstitchhandler (uint64_t site);
@@ -87,6 +88,7 @@ NUPP_STITCH_SHARED(setkey);
 NUPP_STITCH_SHARED(getidx);
 NUPP_STITCH_SHARED(setidx);
 NUPP_STITCH_SHARED(eq);
+NUPP_STITCH_SHARED(constant);
 
 /**
  * @brief Finds where stitched code goes on once an instruction of its own went
