@@ -595,15 +595,15 @@ export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if opcodeAt(pc) == opcodes.TYPED_CALLT then
         return typedCall(ctx, frame, pc)
     end
-    local at = pc
+    local at = @unsafe native.address(pc)
     local header = headerFrom(frame, pc)
     if header ~= 0ULL then
         if busy(ctx) then
             return STEP
         end
-        at = native.pointer(header)
+        at = header
     end
-    local code = codeAt(frame, at, held)
+    local code = codeAt(frame, native.pointer(at), held)
     if code == INTERPRET then
         return STEP
     end
