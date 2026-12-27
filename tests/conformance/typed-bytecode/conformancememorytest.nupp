@@ -218,25 +218,36 @@ conformance.case(
 
 conformance.case(
     "placement-and-collector#storage-classes",
-    "NEW.OWNED and DROP an affine value is freed at its cleanup",
+    "NEW.FRAME an affine value that stays in its function is cleaned up once",
     function(): nil
-        local source = [[
-local record Handle
+        conformance.lowersTo(
+            "NEW.FRAME",
+            [[
+local log = ""
+local record File
     id: int64
+    size: float64
 
-    function __close(takes self): nil
+    constructor(self, id: int64): affine(File, File.close)
+        self.id = id
+        self.size = 0.5
+    end
+
+    function close(takes self): nil
+        log = log .. "closed " .. tostring(self.id) .. ";"
     end
 end
-local function use(): int64
-    local handle = Handle(id = 7)
-    return handle.id
+local function use(n: int64): float64
+    local file = File(n)
+    log = log .. "using;"
+    return (file.id as float64) + file.size
 end
-return use()
-]]
-        conformance.lowersTo("NEW.OWNED", source, 7)
-        conformance.lowersTo("DROP", source, 7)
-    end,
-    INTERPRETER
+local answer = use(7)
+return log .. tostring(answer)
+]],
+            "using;closed 7;7.5"
+        )
+    end
 )
 
 conformance.case(

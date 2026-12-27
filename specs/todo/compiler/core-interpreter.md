@@ -363,7 +363,7 @@ names, the result's first and then each parameter's in order:
    each field at the word it had.
 2. An `i64` entry with the object's size: its references in bits 0 to 7 and its raw
    words in bits 8 to 15. Bit 16 is for a value whose ownership moves with it, which
-   `load` refuses until owned storage lands.
+   `load` refuses, since no signature moves an object ([owned records](#owned-records)).
 
 **A parameter that is an object.** The callee reads and writes the caller's object
 where it is, in any storage, and may pass it to another typed call. It never returns
@@ -541,8 +541,22 @@ integer slot any other opcode writes holds no start, so the generated table
 names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
 
-Owned objects and spans are refused until they have such rules. Typed code
-does not become the default before `interp-hostile-images` is done.
+Spans are refused until they have such rules, and so is owned storage, which the
+lowering never uses. Typed code does not become the default before
+`interp-hostile-images` is done.
+
+### Owned records
+
+An owned record needs no storage class of its own. One that stays in its function
+lives in its frame or a loop's region, one its function returns is built where the
+caller asks, and its cleanup is called with the object once. One that outlives its
+function, as a field of another object or an argument that is `takes`, is a
+collected object (`NEW.GC`), which its cleanup still runs on once.
+
+`NEW.OWNED`, `STOREF.*.OWNED` and `DROP` keep their numbers, and `load` refuses them.
+A block of its own would spare the collector such a record and let `@nogc` accept it,
+but the block holds numbers alone and no reference, `load` would need a rule that
+follows its one release, and a snapshot can't save it.
 
 ### Frozen data
 
