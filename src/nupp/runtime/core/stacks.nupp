@@ -20,6 +20,7 @@ const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
 const arena = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- The bytes a coroutine's first chunk maps at least.
 export const FIRST: uint64 = 16384ULL
@@ -87,7 +88,7 @@ export function mapped(chunk: uint64): uint64
     local at = chunk
     while at ~= 0ULL do
         total = total + native.load64(native.pointer(at), native.fieldOffset<frames.Chunk>("bytes"))
-        at = heap.chunkAbove(at)
+        at = datastacks.chunkAbove(at)
     end
 
     return total
@@ -99,7 +100,7 @@ export function count(chunk: uint64): uint64
     local at = chunk
     while at ~= 0ULL do
         total = total + 1ULL
-        at = heap.chunkAbove(at)
+        at = datastacks.chunkAbove(at)
     end
 
     return total
@@ -179,7 +180,7 @@ end
 -- back to its free list, every other chunk is unmapped.
 export function release(cache: voidptr, chunk: uint64): nil
     local _ = cache
-    heap.releaseChunks(chunk)
+    datastacks.releaseChunks(chunk)
 end
 
 -- Unmaps the slabs `cache`'s chunks were carved from.
@@ -198,14 +199,14 @@ end
 -- Unmaps the chunks of the stack `state` runs past the one above the chunk
 -- holding its top frame.
 export function trim(state: voidptr): nil
-    local spare = heap.chunkAbove(native.load64(state, native.fieldOffset<frames.State>("segment")))
+    local spare = datastacks.chunkAbove(native.load64(state, native.fieldOffset<frames.State>("segment")))
     if spare == 0ULL then
         return
     end
-    local past = heap.chunkAbove(spare)
+    local past = datastacks.chunkAbove(spare)
     if past ~= 0ULL then
         native.store64(native.pointer(spare), native.fieldOffset<frames.Chunk>("above"), 0ULL)
-        heap.releaseChunks(past)
+        datastacks.releaseChunks(past)
     end
 end
 
@@ -279,7 +280,7 @@ export function grow(state: voidptr, bytes: uint64): uint64
         return 0ULL
     end
     if above ~= 0ULL then
-        heap.releaseChunks(above)
+        datastacks.releaseChunks(above)
     end
     native.store64(native.pointer(chunk), native.fieldOffset<frames.Chunk>("below"), native.address(segment))
     native.store64(segment, native.fieldOffset<frames.Chunk>("above"), chunk)

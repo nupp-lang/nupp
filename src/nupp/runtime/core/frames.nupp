@@ -99,7 +99,7 @@ export struct State
     data: uint64
 end
 
--- One data stack (heap.DATA_STACKS has the layout the collector reads):
+-- One data stack (datastacks.DATA_STACKS has the layout the collector reads):
 -- bump storage from `base` to `limit`, the guard gap past it, the next
 -- free byte at `cursor`, the bytes the reservation maps from `base`, and
 -- the end of what is committed. A base of zero is a stack not yet
@@ -347,7 +347,7 @@ export function clearData(state: voidptr): nil
 end
 
 -- A frame stack that grows: a chain of chunks, each a segment and its links
--- (the collector's `heap.STACK_CHUNK` layout). Frames fill the chunks from
+-- (the collector's `datastacks.STACK_CHUNK` layout). Frames fill the chunks from
 -- the first up and never move; a call that finds no room in the chunk
 -- holding its caller takes the chunk above when it fits, and its owner maps
 -- one otherwise (`stacks`). A return that empties a chunk goes back to the
