@@ -1558,6 +1558,17 @@ local function deriveCatalog(
                 end,
                 kinds
             )
+            local wraps = checkedkinds.wrapsOf(g)
+            if version ~= nil then
+                -- What the ordinary body does boxed wraps, and its version answers the
+                -- same.
+                local ordinary = typings[(g.programOwner as integer) + 1].classes
+                for value, class in pairs(classes) do
+                    if class == "i" and ordinary[value] ~= "i" then
+                        wraps[value] = true
+                    end
+                end
+            end
             local registers = typedRegisters(g, classes)
             local read = typedrecords.reader(g, immediateOperands, typedentries.landsErrors(g))
             if registers == nil then
@@ -1574,7 +1585,7 @@ local function deriveCatalog(
                 version = version,
                 versions = calls,
                 constructions = typedrecords.madeAt(read, constructionsites.of(g)),
-                wraps = checkedkinds.wrapsOf(g),
+                wraps = wraps,
                 classes = classes,
                 entries = entries,
                 read = read,

@@ -400,7 +400,7 @@ return tostring(whole) .. " " .. tostring(part)
     end
 end
 
-function M.anErrorInAVersionNamesItsLine(): nil
+function M.anOverflowInAVersionWrapsAsTheOrdinaryBodyDoes(): nil
     if not runtimeRunsTyped() then
         return
     end
@@ -413,12 +413,34 @@ local function climb<T is number>(value: T, by: T, times: integer): T
     end
     return reached
 end
-local ok, problem = pcall(function(): integer
-    return climb(9223372036854775800, 5, 4)
-end)
-return tostring(ok) .. " " .. (tostring(problem):match(":4: .*") or tostring(problem))
+return tostring(climb(9223372036854775800, 5, 4))
 ]],
-        "false :4: integer overflow"
+        "-9223372036854775796"
+    )
+end
+
+function M.anErrorInAVersionNamesItsLine(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        [[
+local function climb<T is number>(value: T, by: T, times: integer): T
+    local reached = value
+    for step = 1, times do
+        reached = reached + by
+        if step == 3 then
+            error("reached " .. tostring(reached))
+        end
+    end
+    return reached
+end
+local ok, problem = pcall(function(): integer
+    return climb(1, 5, 4)
+end)
+return tostring(ok) .. " " .. (tostring(problem):match(":6: .*") or tostring(problem))
+]],
+        "false :6: reached 16"
     )
 end
 
