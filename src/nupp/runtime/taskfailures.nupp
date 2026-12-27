@@ -1,0 +1,25 @@
+@!internal
+
+--- A failure with the cleanups that failed after it.
+local record Failure
+    primary: any
+    suppressed: {any}
+    suppressedCount: integer
+
+    function __tostring(self): string
+        local text = tostring(self.primary)
+        for index = 1, self.suppressedCount do
+            text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
+        end
+
+        return text
+    end
+end
+
+export function withFailures(primary: any, suppressed: {any}, count: integer): any
+    if count == 0 then
+        return primary
+    end
+
+    return Failure(primary = primary, suppressed = suppressed, suppressedCount = count)
+end
