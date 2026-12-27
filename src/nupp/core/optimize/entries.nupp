@@ -37,9 +37,12 @@ export type Windows = {
 const WORD = 8
 const ALIGNMENT = 16
 
--- The most room the code may take on the stack. No more than a page, which a
--- platform that grows the stack a page at a time may be past at once.
-const FRAME_LIMIT = 4080
+-- The most room the code may take on the stack.
+const FRAME_LIMIT = 32000
+
+-- A platform may grow the stack by one page at a time, so each is written to before
+-- the next is taken.
+const PAGE = 4096
 
 const ARM64 = "aarch64"
 
@@ -71,6 +74,10 @@ const ARM64_CONTEXT = 22
 const ARM64_ARENA = 23
 const LINK = 30
 const SP = 31
+
+-- The number SP has where it is stored rather than addressed.
+const ZERO = 31
+
 const ARM64_LEFT = 160
 const HALF_BITS = 16
 const HALF = 0xffff
@@ -96,7 +103,11 @@ local function x64Entries(address: integer, entries: {integer}, frameBytes: inte
     end
     code.label(b, SHARED)
     code.write(b, x64.memory(64, "\x89", RAX, RDI, 0))
-    code.write(b, x64.memory(64, "\x8d", RSP, RSP, -room))
+    for _ = 1, room // PAGE do
+        code.write(b, x64.memory(64, "\x8d", RSP, RSP, -PAGE))
+        code.write(b, x64.memory(64, "\x89", RAX, RSP, 0))
+    end
+    code.write(b, x64.memory(64, "\x8d", RSP, RSP, -(room % PAGE)))
     code.write(b, x64.registers(64, "\x89", RSP, X64_ARENA))
     code.branch(b, "\x48\x8d\x05", BACK)
     code.write(b, x64.memory(64, "\x89", RAX, X64_ARENA, 0))
@@ -118,7 +129,7 @@ end
 -- How many instructions an entry of arm64's is, and what they share.
 const ARM64_ENTRY = 3 + HALVES - 1
 
-const ARM64_SHARED = 12
+const ARM64_SHARED = 14
 
 local function arm64Entries(address: integer, entries: {integer}, frameBytes: integer, windows: Windows): Entries
     local arena = frameBytes + -frameBytes % ALIGNMENT
@@ -142,7 +153,12 @@ local function arm64Entries(address: integer, entries: {integer}, frameBytes: in
         emit(arm.b((shared - #words) * INSTRUCTION))
     end
     emit(arm.str(WORD, SCRATCH, 0, 0))
-    emit(arm.sub_imm(64, SP, SP, room, 0))
+    local pages = room // PAGE
+    for _ = 1, pages do
+        emit(arm.sub_imm(64, SP, SP, 1, 1))
+        emit(arm.str(WORD, ZERO, SP, 0))
+    end
+    emit(arm.sub_imm(64, SP, SP, room % PAGE, 0))
     emit(arm.str(WORD, LINK, SP, arena))
     emit(arm.add_imm(64, ARM64_ARENA, SP, 0, 0))
     emit(arm.mov_reg(64, 1, ARM64_VALUES))
@@ -150,12 +166,14 @@ local function arm64Entries(address: integer, entries: {integer}, frameBytes: in
     emit(arm.ldr(WORD, 3, ARM64_FRAME, windows.floats))
     emit(arm.mov_reg(64, 4, ARM64_CONTEXT))
     emit(arm.mov_reg(64, 5, ARM64_FRAME))
-    local body = shared + ARM64_SHARED + 1
+    local body = shared + ARM64_SHARED + 2 * pages
     body += -body % (ALIGNMENT // INSTRUCTION)
     emit(arm.bl((body - #words) * INSTRUCTION))
     emit(arm.ldr(WORD, LINK, SP, arena))
-    emit(arm.add_imm(64, SP, SP, room, 0))
+    emit(arm.add_imm(64, SP, SP, pages, 1))
+    emit(arm.add_imm(64, SP, SP, room % PAGE, 0))
     emit(arm.ret(LINK))
+    assert(#words <= body, "tier 2: the entries run into the code")
     while #words < body do
         emit(arm.brk(0))
     end
