@@ -119,6 +119,10 @@ local threadBindings: codec.ThreadBindings = {
             "snapshot: a source is about to start in the coroutine, which can be saved once it has"
         )
         local active = checkpointing
+        if active ~= nil and value == active.root and operations.changing() then
+            -- A coroutine that runs no tasks may still have been starting a wait.
+            error("snapshot: the coroutine cannot be captured: the scheduler is changing its waits", 0)
+        end
         local described = active ~= nil and active.described or nil
         local state: any = nil
         if described ~= nil then
@@ -1417,9 +1421,18 @@ local function capturing(
     return written
 end
 
--- A portable continuation for the supervised checkpoint provider. `mode`
--- is for tests that compare the native walk's bytes with the codec's:
--- "only" refuses the codec's fallback, "reference" writes with it alone.
+--- A portable continuation of the stopped coroutine `value`. `mode` is for tests that
+--- compare the native walk's bytes with the codec's: "only" refuses the codec's
+--- fallback, "reference" writes with it alone.
+---
+--- `stepThread` stops a coroutine between any two instructions, and it can't be saved
+--- from each of them. A caller that chooses no place of its own runs it a few
+--- instructions further after a refusal and tries again, up to a limit, as
+--- `nupp.runtime.provider.coregames` does for a supervised game and
+--- `nupp.runtime.provider.coreworkerdriver` for a dedicated worker.
+--- @raises string when the coroutine isn't stopped where a restore can go on: inside a
+---     call the library makes, or while "the scheduler is changing its waits". Those
+---     pass as it runs on. What it holds that can't be saved is refused too, and does not
 export function saveThread(value: thread, mode: CheckpointMode?): string
     local previousMode = checkpointMode
     checkpointMode = mode or "native"
