@@ -400,7 +400,7 @@ it is stored and freed.
 ### Regions
 
 `Region<T>` owns a value and what it reaches in storage freed all at once.
-`Region.create(arguments..., build)` builds the value, `region.root` borrows
+`region.create(build, arguments...)` builds the value, its `root` borrows
 it, and dropping the region frees it. The checker refuses a store that would
 let part of a region outlive it, from facts it infers, so no signature states a
 lifetime. [Regions](placement-and-collector.md#regions) says how they are
