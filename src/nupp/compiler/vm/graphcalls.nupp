@@ -1361,6 +1361,11 @@ export function erased(node: any): boolean
     if node.foreignAnnotation == true then
         return true
     end
+    -- A name of `export a.b.{X}` that is a type alone: the checker read the type and
+    -- left the `export const` written for it unchecked.
+    if node.typeOnlyExport == true then
+        return true
+    end
     if kind == "pragmaStmt" and node.name and node.name.text == "comptime" and node.stat then
         local target = node.stat
         while target.kind == "exportStmt" and target.stat do

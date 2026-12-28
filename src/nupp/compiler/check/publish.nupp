@@ -107,6 +107,10 @@ local function second(c: state.Checker, at: any, name: string, module: string, m
         return
     end
     local theirs = module .. "." .. member
+    -- `own` and `types` export the prelude's own types under the names they have.
+    if theirs == mine then
+        return
+    end
     local problem = ("`%s` publishes `%s` without the export form"):format(mine, theirs)
     local help = nil
     if isPublic(c, module) then
@@ -265,6 +269,7 @@ export function publish(c: state.Checker, wrapper: any, publishValue: function(a
         else
             local before = c.scope.vars[text]
             c.scope.vars[text] = nil
+            single.stat.exprs[1].publishedFrom = path
             publishValue(single)
             c.scope.vars[text] = before as state.Binding
             if exports.valueDefs and exports.valueDefs[text] then
