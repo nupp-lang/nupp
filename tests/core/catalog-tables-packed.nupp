@@ -6,7 +6,9 @@
 -- general representation once, keeping every element, `#` and the order
 -- `next` visits them in. The table library works on a packed table as on
 -- any, frozen ones included, and the collector keeps what a switched table
--- boxed through every collection after.
+-- boxed through every collection after. An edition 2 map keeps its entries
+-- in such lists.
+local entries = require("nupp.runtime.hashentries")
 local calls = require("nupp.runtime.storagecalls")
 
 -- Its argument as `any`, which the checker follows no further: a write
@@ -255,6 +257,58 @@ for i = 1, #long do
 end
 if calls.packedkind(long) == 8 and total == 3 * 20000 * 20001 // 2 then
     score = score + 1024
+end
+
+-- How a map's entries keep 100 keys, their values, which of them are live and
+-- where each is, once 60 were taken out and the gaps closed.
+local function kinds(key: function(integer): any, value: function(integer): any): string
+    local slots = entries.empty()
+    for i = 1, 100 do
+        entries.put(slots, key(i), value(i), "a map key")
+    end
+    local places = calls.packedkind(slots.places)
+    for i = 1, 60 do
+        if entries.take(slots, key(i)) ~= value(i) then
+            return "another value"
+        end
+    end
+    entries.put(slots, key(1), value(1), "a map key")
+    if slots.used ~= 41 or slots.values[41] ~= value(1) then
+        return "gaps left"
+    end
+
+    return calls.packedkind(
+        slots.keys
+    ) .. " " .. calls.packedkind(slots.values) .. " " .. calls.packedkind(slots.live) .. " " .. places
+end
+
+local function same(i: integer): any
+    return i
+end
+
+local function half(i: integer): any
+    return i + 0.5
+end
+
+local function text(i: integer): any
+    return "k" .. i
+end
+
+local function yes(_: integer): any
+    return true
+end
+
+-- One value of another kind makes a list general and changes none before it.
+local function odd(i: integer): any
+    return i == 100 and "last" or i
+end
+
+if kinds(same, half) == "8 10 11 8"
+    and kinds(half, yes) == "10 11 11 0"
+    and kinds(text, same) == "0 8 11 0"
+    and kinds(same, odd) == "8 0 11 8"
+then
+    score = score + 2048
 end
 
 export const result = score

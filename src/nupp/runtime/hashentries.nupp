@@ -6,6 +6,9 @@ They are lists side by side, and a table that says where a key's entry is. Takin
 entry out leaves a gap, which a later addition closes once gaps outnumber entries. A
 key whose type has a `__hash` method is found by that hash and `==`; every other key is
 one a table compares as `==` does.
+
+A list of numbers or booleans keeps them unboxed in one block, which a collection never
+reads. It does read the table, unless its keys are 1, 2, 3 and so on in that order.
 ]]
 
 const protocol = require("nupp.protocol")
@@ -34,7 +37,39 @@ end
 
 --- Entries with no key.
 export function empty(): Slots
-    return Slots(keys = {}, values = {}, live = {}, used = 0, count = 0, places = {}, chains = {})
+    -- As a list of integers, it keeps the places of the keys 1, 2, 3 unboxed.
+    local places: {integer} = {}
+    local live: {boolean} = {}
+
+    return Slots(
+        keys = {},
+        values = {},
+        live = live,
+        used = 0,
+        count = 0,
+        places = places as any as {[any]: integer},
+        chains = {}
+    )
+end
+
+-- An empty list for values like `first`, which keeps numbers and booleans unboxed. One
+-- of another kind may still join them: the list then keeps its elements as any other.
+local function listFor(first: any): {any}
+    if math.type(first) == "integer" then
+        local integers: {integer} = {}
+
+        return integers as any as {any}
+    elseif type(first) == "number" then
+        local floats: {float64} = {}
+
+        return floats as any as {any}
+    elseif type(first) == "boolean" then
+        local booleans: {boolean} = {}
+
+        return booleans as any as {any}
+    end
+
+    return {}
 end
 
 -- The entries of the keys that hash as `key` does, or nil for a key the table compares.
@@ -72,14 +107,27 @@ export function place(slots: Slots, key: any): integer?
     return nil
 end
 
--- Notes that the entry of `key` is at `at`.
-local function index(slots: Slots, key: any, at: integer): nil
+-- Adds an entry for `key`, which has none.
+local function append(slots: Slots, key: any, value: any): nil
+    local at = slots.used + 1
+    if at == 1 then
+        slots.keys, slots.values = listFor(key), listFor(value)
+    end
+    slots.keys[at], slots.values[at], slots.live[at] = key, value, true
+    slots.used, slots.count = at, slots.count + 1
     local chain = chainOf(slots, key)
     if chain == nil then
         slots.places[key] = at
     else
         chain[#chain + 1] = at
     end
+end
+
+-- Gives `slots` what `from` holds.
+local function become(slots: Slots, from: Slots): nil
+    slots.keys, slots.values, slots.live = from.keys, from.values, from.live
+    slots.used, slots.count = from.used, from.count
+    slots.places, slots.chains = from.places, from.chains
 end
 
 -- Closes the gaps once they outnumber the entries.
@@ -89,16 +137,12 @@ local function closeGaps(slots: Slots): nil
         return
     end
     local closed = empty()
-    local kept: integer = 0
     for at = 1, slots.used do
         if slots.live[at] then
-            kept = kept + 1
-            closed.keys[kept], closed.values[kept], closed.live[kept] = slots.keys[at], slots.values[at], true
-            index(closed, slots.keys[at], kept)
+            append(closed, slots.keys[at], slots.values[at])
         end
     end
-    slots.keys, slots.values, slots.live, slots.used = closed.keys, closed.values, closed.live, kept
-    slots.places, slots.chains = closed.places, closed.chains
+    become(slots, closed)
 end
 
 --- Gives `key` the value `value`, as a new entry after the others when it has none.
@@ -115,10 +159,7 @@ export function put(slots: Slots, key: any, value: any, what: string): nil
         error(what .. " can't be NaN", 3)
     end
     closeGaps(slots)
-    local added = slots.used + 1
-    slots.keys[added], slots.values[added], slots.live[added] = key, value, true
-    slots.used, slots.count = added, slots.count + 1
-    index(slots, key, added)
+    append(slots, key, value)
 end
 
 --- Takes the entry of `key` out and answers its value.
@@ -139,7 +180,11 @@ export function take(slots: Slots, key: any): any
             end
         end
     end
-    slots.values[at], slots.live[at] = false, false
+    if type(value) ~= "number" then
+        -- A number stays, so that a list of them does.
+        slots.values[at] = false
+    end
+    slots.live[at] = false
     slots.count = slots.count - 1
 
     return value
@@ -147,10 +192,7 @@ end
 
 --- Takes every entry out.
 export function clear(slots: Slots): nil
-    local fresh = empty()
-    slots.keys, slots.values, slots.live = fresh.keys, fresh.values, fresh.live
-    slots.places, slots.chains = fresh.places, fresh.chains
-    slots.used, slots.count = 0, 0
+    become(slots, empty())
 end
 
 --- The first entry after `at`, or nil when none is left. Stops the program when the
