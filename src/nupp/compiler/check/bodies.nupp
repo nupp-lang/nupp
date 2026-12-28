@@ -14,7 +14,10 @@ facts, is still what it would be told:
   reaches the function's own effects and no further, so a callee that starts to
   allocate changes what this function is said to do without checking it again;
 - which names of the file are assigned again, or hold a table whose functions may
-  be replaced.
+  be replaced;
+- what the statements between functions read that the text doesn't show: a C header, a
+  file a derive reads, a name looked up in the project, a module nothing requires. A
+  change there may reach any function through a name of the file.
 
 Those are known only once the whole file is checked, so `settle` compares them then
 and names the functions to walk after all.
@@ -121,6 +124,10 @@ export type Store = {
 
     --- Reads the same again, and whether every answer is the same.
     replay: function(reads: {Read}): boolean,
+
+    --- What the statements between functions read, but for the modules `required`, or
+    --- "?" when some read has no fingerprint.
+    between: function(required: {[string]: boolean}): string,
 
     --- The members of other modules whose guarantees moved since `previous`.
     moved: {[string]: boolean},
@@ -806,6 +813,7 @@ export function install(c: state.Checker, store: Store): Ops
         end
         table.sort(others)
         local otherRests = store.digest(table.concat(others, "\0"))
+        local between = store.between(outlined().required)
         local named: {[string]: Unit} = {}
         local shapes: {[string]: string} = {}
         for _, unit in ipairs(outlined().units) do
@@ -879,7 +887,7 @@ export function install(c: state.Checker, store: Store): Ops
         end
 
         local function factsOf(unit: Unit, imports: {[string]: boolean}): {[string]: string}
-            local told: {[string]: string} = {["/"] = otherRests}
+            local told: {[string]: string} = {["/"] = otherRests, ["<"] = between}
             for _, name in ipairs(unit.reaches) do
                 told[name] = (shapes[name] or "") .. ":" .. (rests[name] or "")
             end

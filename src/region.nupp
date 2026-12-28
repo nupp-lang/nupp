@@ -6,8 +6,6 @@ frees all of it. What is read through `root` can't outlive the region: the check
 refuses a store, a return or a capture that would, so nothing names memory that is gone.
 
 ```nupp
-local region = require("region")
-
 local record Level
     name: string
 end

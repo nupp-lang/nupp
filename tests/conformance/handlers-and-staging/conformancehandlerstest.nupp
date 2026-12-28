@@ -60,7 +60,7 @@ conformance.case(
     "handlers-and-staging#specialization-keys-and-termination",
     "a position takes a bounded number of fact sets",
     function(): nil
-        conformance.holds("src/nupp/core/optimize/construct.nupp", "#blocks[index] >= FACT_SETS")
+        conformance.holds("src/nupp/core/optimize/construct.nupp", "(counts[made] or 0) >= FACT_SETS")
     end
 )
 

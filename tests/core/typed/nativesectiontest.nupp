@@ -6,7 +6,7 @@ local loader: any = require
 local test = require("assert")
 local projects = require("tests.helpers.tempproject")
 local typedchunks = require("tests.helpers.typedchunks")
-local commands: any = loader("helpers.incli")
+local commands: any = loader("tests.helpers.incli")
 local native: any = loader("nupp.core.native.section")
 local profiles: any = loader("nupp.core.native.profiles")
 local publish: any = loader("nupp.core.optimize.publish")
@@ -317,7 +317,7 @@ function M.aProgramRunsTheCodeItsImageCarries(): nil
     if functionsOf(SOURCE) == nil then
         return
     end
-    local source = "module nupp.probe\n\nlocal calls = require(\"nupp.runtime.stitchcalls\")\n" .. SOURCE:gsub(
+    local source = "local calls = require(\"nupp.runtime.stitchcalls\")\n" .. SOURCE:gsub(
         "return %(\"(.-)\"%)(.-)\n$",
         "print((\"%1\")%2)\n"
     ) .. "print(\"carried\", calls.request(13))\n"

@@ -254,21 +254,22 @@ local guess: any = (_G as any).]]
     .. GUESSED
     .. [[
 
-if not profiling(true) then
-    return nil
+local kept: {any}? = nil
+if profiling(true) then
+    local picked: {function(n: int64): int64} = {same, negated}
+    local answers: {any} = {}
+    for turn = 1, 3 do
+        answers[turn] = apply(picked[1], turn)
+    end
+    guess(apply)
+    for turn = 1, 5 do
+        answers[#answers + 1] = apply(picked[2], turn)
+        answers[#answers + 1] = apply(picked[1], turn)
+    end
+    profiling(false)
+    kept = answers
 end
-local picked: {function(n: int64): int64} = {same, negated}
-local answers: {any} = {}
-for turn = 1, 3 do
-    answers[turn] = apply(picked[1], turn)
-end
-guess(apply)
-for turn = 1, 5 do
-    answers[#answers + 1] = apply(picked[2], turn)
-    answers[#answers + 1] = apply(picked[1], turn)
-end
-profiling(false)
-return answers
+return kept
 ]]
 }
 

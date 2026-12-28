@@ -80,9 +80,15 @@ local function firstWord(held: uint64): uint64
     return native.load64(native.pointer(held), native.fieldOffset<compiled.Stitched>("region"))
 end
 
--- The code that runs what the code `held` has no entry for, or 0.
+-- The code that runs what the code `held` has no entry for, or 0. Stitched code has
+-- none below it: its first word is the address of its pages.
 local function belowOf(held: uint64): uint64
-    return firstWord(held) & ~TIER_TWO
+    local first = firstWord(held)
+    if first & TIER_TWO == 0ULL then
+        return 0ULL
+    end
+
+    return first & ~TIER_TWO
 end
 
 --- The stitched code under the code `held`, which is that itself when tier 2 did not

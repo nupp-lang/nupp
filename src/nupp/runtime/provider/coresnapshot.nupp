@@ -119,6 +119,10 @@ local threadBindings: codec.ThreadBindings = {
             "snapshot: a source is about to start in the coroutine, which can be saved once it has"
         )
         local active = checkpointing
+        if active ~= nil and value == active.root and operations.changing() then
+            -- A coroutine that runs no tasks may still have been starting a wait.
+            error("snapshot: the coroutine cannot be captured: the scheduler is changing its waits", 0)
+        end
         local described = active ~= nil and active.described or nil
         local state: any = nil
         if described ~= nil then
@@ -283,8 +287,14 @@ export function loadData(bytes: string): any
     return codec.decode(bytes, options)
 end
 
+-- Refuses a `name` a new save would hold. Loading asks nothing of one, since saves were
+-- made with such names before saving refused them.
+local function checkText(name: any, what: string): nil
+    assert(type(name) == "string" and utf8.isvalid(name as string), "snapshot: a " .. what .. " must be UTF-8 text")
+end
+
 local function kindName(kind: any): string
-    assert(type(kind) == "string" and utf8.len(kind) ~= nil, "snapshot: a resource kind must be UTF-8 text")
+    assert(type(kind) == "string", "snapshot: a resource kind must be a string")
     assert(#kind > 0 and kind:sub(1, 5) ~= "nupp.", "snapshot: a resource kind must name the application")
 
     return kind as string
@@ -367,7 +377,7 @@ local function recordPolicies(shapes: {[any]: any}, policies: any): ({[any]: any
         local shape = shapes[owner]
         assert(shape ~= nil, "snapshot: unknown policy shape")
         local name = policy.name == nil and shape.name or policy.name
-        assert(type(name) == "string" and utf8.len(name) ~= nil, "snapshot: a record name must be UTF-8 text")
+        assert(type(name) == "string", "snapshot: a record name must be a string")
         assert(byOwner[owner] == nil and byName[name] == nil, "snapshot: duplicate policy for " .. name)
         local before, after = policy.beforeSave, policy.afterLoad
         assert(before == nil or type(before) == "function", "snapshot: beforeSave must be a function")
@@ -1144,7 +1154,17 @@ local function savingOptions(
     checkpoint: boolean?
 ): (codec.Options, any)
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
+    if record ~= nil then
+        for _, policy in ipairs(policies or {}) do
+            if policy.name ~= nil then
+                checkText(policy.name, "record name")
+            end
+        end
+    end
     local byKind = registrations(resources)
+    for kind, _ in pairs(byKind) do
+        checkText(kind, "resource kind")
+    end
     local covering = coveredvalues.capturer(runHook, copyTableField ~= nil)
     local structs = layouts.capture(copyTableField ~= nil)
     local graphOptions: codec.Options = {
@@ -1417,9 +1437,18 @@ local function capturing(
     return written
 end
 
--- A portable continuation for the supervised checkpoint provider. `mode`
--- is for tests that compare the native walk's bytes with the codec's:
--- "only" refuses the codec's fallback, "reference" writes with it alone.
+--- A portable continuation of the stopped coroutine `value`. `mode` is for tests that
+--- compare the native walk's bytes with the codec's: "only" refuses the codec's
+--- fallback, "reference" writes with it alone.
+---
+--- `stepThread` stops a coroutine between any two instructions, and it can't be saved
+--- from each of them. A caller that chooses no place of its own runs it a few
+--- instructions further after a refusal and tries again, up to a limit, as
+--- `nupp.runtime.provider.coregames` does for a supervised game and
+--- `nupp.runtime.provider.coreworkerdriver` for a dedicated worker.
+--- @raises string when the coroutine isn't stopped where a restore can go on: inside a
+---     call the library makes, or while "the scheduler is changing its waits". Those
+---     pass as it runs on. What it holds that can't be saved is refused too, and does not
 export function saveThread(value: thread, mode: CheckpointMode?): string
     local previousMode = checkpointMode
     checkpointMode = mode or "native"
@@ -1747,7 +1776,7 @@ local function durableBytes(value: any, options: any, carried: ResourceDescripto
             assert(type(values) == "table", "snapshot: sections must return a table of named values")
             local names: {string} = {}
             for name in pairs(values) do
-                assert(type(name) == "string" and utf8.len(name) ~= nil, "snapshot: a section name must be UTF-8 text")
+                checkText(name, "section name")
                 names[#names + 1] = name
             end
             table.sort(names)

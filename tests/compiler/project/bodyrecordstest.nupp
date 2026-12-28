@@ -2,6 +2,7 @@
 -- others, and every answer is the one a session that kept nothing gives.
 local loader: any = require
 local testAssert = require("assert")
+local fixture: any = loader("tests.helpers.projectfixture")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local stable: any = loader("nupp.compiler.stable")
 
@@ -562,6 +563,63 @@ end
             testAssert.eq(facts(again), facts(fresh), "facts around " .. new)
         end
     end
+end
+
+-- What a statement between functions reads is in no function's text: a C header, or a
+-- module named by its full path.
+function M.whatAStatementReadsReachesEveryFunction(): nil
+    local dir = fixture.tempProject({["src/probe.h"] = ""})
+    local header, main, shapes = dir .. "/src/probe.h", dir .. "/src/m.nupp", dir .. "/src/figures.nupp"
+
+    local function open(texts: {[string]: string}, bodies: boolean): any
+        local inc = incremental.new(dir, {
+            memoryOnly = true,
+            cache = false,
+            bodies = bodies or nil,
+            config = {include = {"src"}}
+        })
+        for path, text in pairs(texts) do
+            inc.openDocument(path, text)
+        end
+
+        return inc
+    end
+
+    const COUNT = "export type Count = integer\n"
+    for _, case in ipairs({
+        {
+            source = "const C = cheader(\"probe.h\")\n\nexport function run(): integer\n"
+            .. "    return C.probe_add(1, 2)\nend\n",
+            header = "int probe_sum(int a, int b);\n",
+            figures = COUNT,
+            code = "NUPP2004"
+        },
+        {
+            source = "local type Held = figures.Count\n\nexport function run(held: Held): integer\n"
+            .. "    return held\nend\n",
+            header = "int probe_add(int a, int b);\n",
+            figures = "export type Count = string\n",
+            code = "NUPP2002"
+        }
+    }) do
+        fixture.write(header, "int probe_add(int a, int b);\n")
+        local inc = open({[main] = case.source, [shapes] = COUNT}, true)
+        local before = said(inc.checkFile(main))
+        local text = assert(inc.bodies.text(main), "nothing was kept")
+        local same = open({[main] = case.source, [shapes] = COUNT}, true)
+        same.bodies.offer(main, text)
+        testAssert.eq(said(same.checkFile(main)), before)
+        testAssert.eq(same.bodies.counts[main].body, 0, "nothing changed")
+
+        fixture.write(header, case.header)
+        local texts = {[main] = case.source, [shapes] = case.figures}
+        local later = open(texts, true)
+        later.bodies.offer(main, text)
+        local again = said(later.checkFile(main))
+        testAssert.eq(again, said(open(texts, false).checkFile(main)), "after the edit")
+        assert(again:find(case.code, 1, true), "the edit is refused")
+    end
+    fixture.remove(dir)
 end
 
 -- What one process keeps, the next one is offered as text.

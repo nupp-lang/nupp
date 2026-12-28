@@ -75,7 +75,7 @@ end
 export record Other
     n: integer
 end
-function Other:close()
+function Other:close(): nil
     self.n = 0
 end
 function File.open(name: string): File
@@ -315,11 +315,11 @@ function M.methodsOutsideTheBlockBelongToTheirType(): nil
     test.deepeq(members, {"close 2 nil", "both 19 true"})
 end
 
--- `function Other:close()` and `function File.open()` below their types.
+-- `function Other:close(): nil` and `function File.open()` below their types.
 function M.bothFormsOutsideTheBlockAreShownAndOutlined(): nil
     for name, source in pairs({
-        ["Other.close"] = "function Other:close()\n    self.n = 0\nend",
-        ["Other:close"] = "function Other:close()\n    self.n = 0\nend",
+        ["Other.close"] = "function Other:close(): nil\n    self.n = 0\nend",
+        ["Other:close"] = "function Other:close(): nil\n    self.n = 0\nend",
         [
             "File.open"
         ] = "function File.open(name: string): File\n" .. "    return File(name = name, limits = {low = 1})\nend",
