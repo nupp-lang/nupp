@@ -103,14 +103,18 @@ compiled tiers already handle them, so the array adds only its bounds, its
 0-based index and its count of elements that may be `nil`. A literal makes the
 list with its elements' type and hands it over. The typed code reads and
 writes the list with `LISTGET` and `LISTSET` once `Array`'s index methods are
-written in place. `SPANLEN`, `SPANGET` and `SPANSET` are left for a block that
-isn't a list, which structs stored inline need.
+written in place. An array of structs keeps their bytes side by side in the
+storage a C array has, traced through their reference fields alone, and that
+storage's own calls read and write them. Nothing emits `SPANLEN`, `SPANGET` and
+`SPANSET`, so they are deleted when the stencil tables are next made.
 
 A loop over an array counts the indexes it has when the loop starts.
 
 It coerces to `Span<T>`. A span borrows the array, so the array cannot grow
-while one is live. `Columns<T>` takes over the columnar layout of
-`table.Array`, whose other layout is `Array<T>` or `T[N]`.
+while one is live: the methods that change its length take it `exclusive`. An
+array whose element type isn't known until run time is lent as it is kept.
+`Columns<T>` takes over the columnar layout of `table.Array`, whose other
+layout is `Array<T>` or `T[N]`.
 
 ### Maps and sets
 

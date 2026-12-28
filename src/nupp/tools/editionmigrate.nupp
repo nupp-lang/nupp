@@ -129,7 +129,7 @@ const MOST_PASSES = 12
 --- The edition 2 diagnostics the tool flags rather than fixes, by code.
 const REFUSED: {
     [string]: string
-} = {NUPP2155 = "constant", NUPP2156 = "position", NUPP2170 = "bytes", NUPP2173 = "columns"}
+} = {NUPP2155 = "constant", NUPP2156 = "position", NUPP2170 = "bytes", NUPP2176 = "columns"}
 
 local isToken = cst.isToken
 

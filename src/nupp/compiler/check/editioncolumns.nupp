@@ -277,7 +277,7 @@ end
 --- Reports `table.Array`, which edition 2 has under other names, at `node`.
 export function refuse(c: state.Checker, node: any): nil
     if c.edition == 2 and not c.standardLibrary then
-        c.diag("NUPP2173", node, "edition 2 has no table.Array", nil, {
+        c.diag("NUPP2176", node, "edition 2 has no table.Array", nil, {
             help = "keep elements side by side in an `Array<T>`, and a struct's fields in columns in a `Columns<T>`"
         })
     end

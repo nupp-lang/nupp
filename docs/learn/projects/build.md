@@ -170,7 +170,7 @@ fields are, or as their type's `__eq` says. Other operators call the struct's me
 such as `__add` for `+`. The compiler leaves out a copy that no
 program can notice, so passing a struct to a function that only reads it costs nothing.
 
-`table.Array` is gone (`NUPP2173`). An `Array<T>` keeps its elements side by side,
+`table.Array` is gone (`NUPP2176`). An `Array<T>` keeps its elements side by side,
 structs included, and lends them where a `Span<T>` is borrowed or as `a:span()`. A
 `Columns<T>` keeps each field of a struct in a column of its own:
 
