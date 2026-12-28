@@ -792,6 +792,32 @@ return words()
     )
 end
 
+-- What the compiler makes of a word to write or divide it goes past the largest int64
+-- on the way, and wraps back.
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "WMUL.I64 a uint64 past the largest int64 is written and divided",
+    function(): nil
+        conformance.lowersTo(
+            "WMUL.I64",
+            [[
+local function words(): string
+    local a: uint64 = 18446744073709551615ULL
+    local b: uint64 = 9223372036854775809ULL
+    local out = ""
+    for _ = 1, 1 do
+        out = tostring(a) .. " " .. tostring(a // 3ULL) .. " " .. tostring(a % 10ULL)
+        out ..= " " .. tostring(a // b) .. " " .. tostring(a % b) .. " " .. tostring(b // 2ULL)
+    end
+    return out
+end
+return words()
+]],
+            "18446744073709551615 6148914691236517205 5 1 9223372036854775806 4611686018427387904"
+        )
+    end
+)
+
 conformance.case("typed-bytecode#typed-opcodes", "SADD.I64 a sum stops at the integer it passes", function(): nil
     -- No source operation lowers to it until the explicit saturating operations of
     -- the language core's Arithmetic and conversion section have a surface, so the

@@ -366,9 +366,9 @@ local function unsignedDivision(ctx: any, node: any, operation: string): integer
     local half = bits(ctx, node, "SHR", dividend, one)
     local divided = taggedvalues.landed(ctx, node, bits(ctx, node, "FLOOR_DIVIDE", half, divisor)) as integer
     local estimate = bits(ctx, node, "SHL", divided, one)
-    local product = ctx.emit(node, "Mul", {estimate, divisor}, "tagged") as integer
-    local exact = below(ctx.emit(node, "Sub", {dividend, product}, "tagged") as integer, divisor)
-    local next = ctx.emit(node, "Add", {estimate, one}, "tagged") as integer
+    local product = taggedvalues.wrapping(ctx, node, "Mul", {estimate, divisor})
+    local exact = below(taggedvalues.wrapping(ctx, node, "Sub", {dividend, product}), divisor)
+    local next = taggedvalues.wrapping(ctx, node, "Add", {estimate, one})
     local names = {"dividend", "divisor", "wide", "short", "estimate", "exact", "next", "zero", "one"}
     local values = {dividend, divisor, wide, short, estimate, exact, next, integerConstant(ctx, node, "0"), one}
     local held = {}
@@ -384,8 +384,8 @@ local function unsignedDivision(ctx: any, node: any, operation: string): integer
     ctx.release(narrow)
     local result = quotient
     if operation == "%" then
-        local taken = ctx.emit(node, "Mul", {quotient, ctx.readHeld(held.divisor)}, "tagged") as integer
-        result = ctx.emit(node, "Sub", {ctx.readHeld(held.dividend), taken}, "tagged") as integer
+        local taken = taggedvalues.wrapping(ctx, node, "Mul", {quotient, ctx.readHeld(held.divisor)})
+        result = taggedvalues.wrapping(ctx, node, "Sub", {ctx.readHeld(held.dividend), taken})
     end
     for index = #names, 1, -1 do
         ctx.release(held[names[index]])
