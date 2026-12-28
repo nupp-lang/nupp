@@ -4829,8 +4829,9 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
     ev.constructions, ev.words, ev.cleaners = {}, {}, {}
     -- Integer arithmetic written in a Lua file wraps, as it does in Lua. A module is
-    -- one file, and what is inlined here is the module's own.
-    ev.luaIntegers = tostring(owner.scope.path):match("%.lua$") ~= nil
+    -- one file, and what is inlined here is the module's own. A Lua file loaded as a
+    -- module is checked under its path with `.nupp` after it.
+    ev.luaIntegers = tostring(owner.scope.path):gsub("%.nupp$", ""):match("%.lua$") ~= nil
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     ev.noted = variablerows.requested() and variablerows.log() or nil
     local b = builder.new(g, {
