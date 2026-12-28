@@ -25,6 +25,13 @@ export const ANSWERED: uint64 = 0ULL
 
 const WORD: int64 = 8
 
+-- What the counts of a call hold (`enter`).
+const BYTE: uint64 = 255ULL
+const SPREADS: uint64 = 511ULL
+const WANTED: uint64 = 8ULL
+const SPREAD: uint64 = 16ULL
+const PROTECTED: uint64 = 0x100000000ULL
+
 -- Value slot `index` of `frame`.
 local function slotOf(frame: voidptr, index: uint64): uint64
     return native.load64(
@@ -90,9 +97,9 @@ local function resumed(
     thread: uint64,
     base: uint64,
     total: uint64,
-    wanted: uint64,
-    protected: boolean
+    counts: uint64
 ): uint64
+    local wanted, protected = counts >> WANTED & BYTE, counts >= PROTECTED
     local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
     local args = guestscope.packValues(ctx, native.offset(window, native.index(base + 1ULL) * WORD), total, 0ULL)
     -- The frame roots the pack until the thread has it.
@@ -113,22 +120,15 @@ local function resumed(
     return failed(ctx, frame, pc, ops.INVALID)
 end
 
---- Calls the value in slot `base` with the `nargs` arguments after it, then those of
---- the pack in slot `spread` less one, or none for zero. `wanted` results land after
---- `base`, or all of them as one pack for zero. `hint` is the function the compiler
---- knows it calls, or `guestops.ANY_CALLEE`. A protected call's first result says
---- whether it raised.
-export function enter(
-    ctx: voidptr,
-    frame: voidptr,
-    pc: voidptr,
-    base: uint64,
-    nargs: uint64,
-    wanted: uint64,
-    spread: uint64,
-    protected: boolean,
-    hint: uint64
-): uint64
+--- Calls the value in slot `base` as `counts` says: with as many arguments after it as
+--- its low byte, then those of the pack in slot `spread` less one, or none for zero,
+--- which is what it holds from `SPREAD` up. From `WANTED` up is a byte, how many
+--- results land after `base`, or zero for all of them as one pack. `PROTECTED` makes
+--- the first result say whether the call raised. `hint` is the function the compiler
+--- knows it calls, or `guestops.ANY_CALLEE`.
+export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, counts: uint64, hint: uint64): uint64
+    local nargs, wanted = counts & BYTE, counts >> WANTED & BYTE
+    local spread, protected = counts >> SPREAD & SPREADS, counts >= PROTECTED
     local slots = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
     if base >= slots or nargs > ops.CALL_ARGUMENTS or wanted > frames.MAX_RESULTS then
         return failed(ctx, frame, pc, ops.INVALID)
@@ -172,7 +172,7 @@ export function enter(
             return failed(ctx, frame, pc, ops.RESOURCE)
         end
 
-        return resumed(ctx, frame, pc, thread, base, total, wanted, protected)
+        return resumed(ctx, frame, pc, thread, base, total, counts)
     end
     local guard: uint64 = 0ULL
     if protected then

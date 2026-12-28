@@ -33,6 +33,16 @@ local {fieldA, fieldB, fieldC, fieldD, fieldWInteger, nextInstruction} = require
 
 const BYTE: int64 = 255
 const BYTE_BITS: int64 = 8
+const SPREAD_BITS: int64 = 16
+
+-- What makes a call a protected one (`guestcalls.enter`).
+const PROTECTED: uint64 = 0x100000000ULL
+
+-- What `guestcalls.enter` takes for `arguments` values, the results the low byte of `d`
+-- wants, and the pack in slot `spread` less one, or none for 0.
+local function counted(arguments: int64, d: int64, spread: int64): uint64
+    return native.word(arguments | (d & BYTE) << BYTE_BITS | spread << SPREAD_BITS)
+end
 
 --- Value slot `a` holding constant `d` of the function's untyped constants.
 export const KCONST = declare.family({
@@ -153,10 +163,7 @@ export function callb(
         frame,
         pc,
         native.word(fieldA(pc)),
-        native.word(fieldC(pc)),
-        native.word(fieldD(pc) & BYTE),
-        0ULL,
-        false,
+        counted(fieldC(pc), fieldD(pc), 0),
         native.word(fieldWInteger(pc))
     )
     if answer == guestindex.FAILED then
@@ -198,10 +205,7 @@ export function callbSpread(
         frame,
         pc,
         native.word(fieldA(pc)),
-        native.word(fieldC(pc)),
-        native.word(fieldD(pc) & BYTE),
-        native.word((fieldD(pc) >> BYTE_BITS & BYTE) + 1),
-        false,
+        counted(fieldC(pc), fieldD(pc), (fieldD(pc) >> BYTE_BITS & BYTE) + 1),
         native.word(fieldWInteger(pc))
     )
     if answer == guestindex.FAILED then
@@ -243,10 +247,7 @@ export function callbProtected(
         frame,
         pc,
         native.word(fieldA(pc)),
-        native.word(fieldC(pc)),
-        native.word(fieldD(pc) & BYTE),
-        native.word(fieldD(pc) >> BYTE_BITS & BYTE),
-        true,
+        counted(fieldC(pc), fieldD(pc), fieldD(pc) >> BYTE_BITS & BYTE) | PROTECTED,
         native.word(fieldWInteger(pc))
     )
     if answer == guestindex.FAILED then
