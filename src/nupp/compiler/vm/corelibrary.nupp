@@ -284,6 +284,11 @@ local subjectrows: {Subject} = {
             -- The step of a `for` over pairs(a): the key after b, nil past the last.
             {name = "NEXT_PAIR", id = 277, text = "NAME_NEXT", borrows = true},
             {name = "TABLE_CREATESET", id = 208},
+            -- Element b, which counts from one, of the list a that an edition 2 `Array`
+            -- keeps its elements in, and a store of c over it. Neither element is nil,
+            -- and an index the list doesn't reach raises.
+            {name = "LIST_ELEMENT", id = 283, min = 2, max = 2, borrows = true},
+            {name = "LIST_STORE", id = 284, min = 3, max = 3},
             {name = "TABLE_NEWSET", id = 210},
             {name = "SET_BITWISE", id = 212, meta = true},
             {name = "TABLE_SETUNION", id = 213, call = "table.setunion", min = 2, max = 2, meta = true},
@@ -700,7 +705,21 @@ local subjectrows: {Subject} = {
             {name = "POINTER_LOAD", id = 260},
             {name = "POINTER_STORE", id = 261},
             {name = "POINTER_AT", id = 262},
-            {name = "POINTER_BLOCK", id = 263}
+            {name = "POINTER_BLOCK", id = 263},
+            -- What an edition 2 `Array` keeps structs in: list(source, count) is new
+            -- storage for `count` structs like `source`'s, and resize(list, count)
+            -- gives it another count in place.
+            {name = "STORAGE_LIST", id = 285, call = "storagecalls.list", min = 2, max = 2},
+            {name = "STORAGE_RESIZE", id = 286, call = "storagecalls.resize", min = 2, max = 2},
+            -- lend(list, kind): the elements of such a list, or of a table, as storage of
+            -- `kind` to read.
+            {name = "STORAGE_LEND", id = 289, call = "storagecalls.lend", min = 2, max = 2},
+            -- A field of a struct in the list an edition 2 `Array` keeps, read and
+            -- written in place: load(list, position, place) and store(list, position,
+            -- place, value), where `place` is the field's byte offset times 16, plus
+            -- its kind.
+            {name = "ELEMENT_LOAD", id = 287},
+            {name = "ELEMENT_STORE", id = 288}
         }
     },
     {

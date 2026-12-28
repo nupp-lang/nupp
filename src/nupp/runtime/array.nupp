@@ -6,11 +6,36 @@ edition 2 module names it as a root type, and a literal where one is expected
 builds it (nupp.compiler.check.protocolrewrite). It is written over the method
 protocol, so nothing in it is closed to a type of a program's own.
 
+An array of structs keeps their bytes side by side in one block, which the collector
+never reads, and gives and takes them by value. A literal says what they are, so an array
+that generic code makes for a type it can't name is a list of structs instead, and every
+method works on both.
+
 `a[i]` and `#a` in an edition 2 module read `items`, `count` and `place` directly
 (nupp.compiler.check.editioncollections).
 ]]
 
 const compare = require("nupp.protocol").compare
+const storagecalls = require("nupp.runtime.storagecalls")
+
+-- What an element of structs' storage is counted in: a byte. A struct's own kind has
+-- its size in the bits below `SIZE`.
+const BYTE = 1
+const SIZE = 0x20000000
+
+-- Copies `count` structs from `from`, starting at `first`, to `to`, starting at `at`.
+-- Both count from 1, and the two may be one storage and overlap.
+local function copied(to: any, at: integer, from: any, first: integer, count: integer): nil
+    if count > 0 then
+        local size = storagecalls.elementkind(to) % SIZE
+        local bytes = count * size
+        storagecalls.copy(
+            storagecalls.view(to, BYTE, at * size, bytes),
+            storagecalls.view(from, BYTE, first * size, bytes),
+            bytes
+        )
+    end
+end
 
 -- Keeps `value` as element `at` of `items`, which may be one past the last.
 local function put<T>(items: {T}, at: integer, value: T): nil
@@ -55,17 +80,24 @@ end
 
 --- An owning, growable list of values of one type, counted from 0.
 export record Array<T>
-    -- The elements, from 1, and nil past the last.
+    -- The elements, from 1, and nil past the last. Those of a struct type are kept side
+    -- by side in storage of exactly `count` of them, which is read as a list is and
+    -- gives a copy of what it holds.
     @private items: {T}
     @private count: integer
+    -- Whether `items` is such storage.
+    @private inline: boolean
 
     --- An empty array for `count` elements to be pushed into.
     function __literal(count: integer): Array<T>
-        return Array(items = {}, count = 0)
+        return Array(items = {}, count = 0, inline = false)
     end
 
     function __push(self, value: T): nil
         local count = self.count
+        if self.inline then
+            storagecalls.resize(self.items, count + 1)
+        end
         put(self.items, count, value)
         self.count = count + 1
     end
@@ -90,18 +122,22 @@ export record Array<T>
     end
 
     --- Adds `value` after the last element.
-    function push(self, value: T): nil
+    function push(exclusive self, value: T): nil
         self:__push(value)
     end
 
     --- Takes the last element out and answers it, or nil from an empty array.
-    function pop(self): T?
+    function pop(exclusive self): T?
         local count = self.count
         if count == 0 then
             return nil
         end
         local last = self.items[count]
-        self.items[count] = (nil as any) as T
+        if self.inline then
+            storagecalls.resize(self.items, count - 1)
+        else
+            self.items[count] = (nil as any) as T
+        end
         self.count = count - 1
 
         return last
@@ -111,14 +147,19 @@ export record Array<T>
     --- `at` may be the length, which adds it after the last.
     ---
     --- @raises string when `at` is past the length or negative
-    function insert(self, at: integer, value: T): nil
+    function insert(exclusive self, at: integer, value: T): nil
         local count = self.count
         if at < 0 or at > count then
             error(("cannot insert at index %d of an array of length %d"):format(at, count), 2)
         end
         local items = self.items
-        for index = count, at + 1, -1 do
-            items[index + 1] = items[index]
+        if self.inline then
+            storagecalls.resize(items, count + 1)
+            copied(items, at + 2, items, at + 1, count - at)
+        else
+            for index = count, at + 1, -1 do
+                items[index + 1] = items[index]
+            end
         end
         put(self.items, at, value)
         self.count = count + 1
@@ -126,24 +167,33 @@ export record Array<T>
 
     --- Takes the element at index `at` out, moves the ones after it down by one
     --- and answers it.
-    function remove(self, at: integer): T
+    function remove(exclusive self, at: integer): T
         within(at, self.count)
         local items, count = self.items, self.count
         local taken = items[at + 1]
-        for index = at + 1, count - 1 do
-            items[index] = items[index + 1]
+        if self.inline then
+            copied(items, at + 1, items, at + 2, count - 1 - at)
+            storagecalls.resize(items, count - 1)
+        else
+            for index = at + 1, count - 1 do
+                items[index] = items[index + 1]
+            end
+            items[count] = (nil as any) as T
         end
-        items[count] = (nil as any) as T
         self.count = count - 1
 
         return taken
     end
 
     --- Takes every element out.
-    function clear(self): nil
+    function clear(exclusive self): nil
         local items = self.items
-        for index = self.count, 1, -1 do
-            items[index] = (nil as any) as T
+        if self.inline then
+            storagecalls.resize(items, 0)
+        else
+            for index = self.count, 1, -1 do
+                items[index] = (nil as any) as T
+            end
         end
         self.count = 0
     end
@@ -159,11 +209,16 @@ export record Array<T>
             error(("cannot slice %d to %d of an array of length %d"):format(first, stop, count), 2)
         end
         local taken: {T} = {}
-        for index = first, stop - 1 do
-            put(taken, index - first, self.items[index + 1])
+        if self.inline then
+            taken = storagecalls.list(self.items, stop - first)
+            copied(taken, 1, self.items, first + 1, stop - first)
+        else
+            for index = first, stop - 1 do
+                put(taken, index - first, self.items[index + 1])
+            end
         end
 
-        return Array<T>(items = taken, count = stop - first)
+        return Array<T>(items = taken, count = stop - first, inline = self.inline)
     end
 
     --- A new list of the elements, for a function that takes a `{T}`.
@@ -191,10 +246,14 @@ export record Array<T>
     --- Sorts the elements in place, by `before` where it is given, which says
     --- whether its first argument comes before its second, and otherwise in their own
     --- order. Elements neither of which comes first keep the order they were in.
-    function sort(self, before: (function(T, T): boolean)?): nil
+    function sort(exclusive self, before: (function(T, T): boolean)?): nil
         local items: {T}, spare: {T} = self.items, {}
         local count = self.count
+        if self.inline then
+            spare = storagecalls.list(items, count)
+        end
         local width: integer = 1
+        local moved = false
         while width < count do
             local first: integer = 1
             while first <= count do
@@ -219,11 +278,11 @@ export record Array<T>
                 end
                 first = last
             end
-            items, spare = spare, items
+            items, spare, moved = spare, items, not moved
             width = width * 2
         end
         -- The elements stay in the list they came in, which may hold numbers unboxed.
-        if items ~= self.items then
+        if moved then
             for index = 1, count do
                 spare[index] = items[index]
             end
@@ -234,5 +293,31 @@ end
 --- The array over the list `items` of `count` elements, which nothing else holds:
 --- what the compiler writes for a literal.
 export function adopt(items: any, count: integer): any
-    return Array(items = items, count = count)
+    return Array(items = items, count = count, inline = false)
+end
+
+--- The array of structs like `like`'s that starts with the elements of the list
+--- `given`, where there is one: what the compiler writes for a literal of a struct
+--- type. `like` is C storage of one, which says what they are.
+export function structs(like: any, given: {any}?): any
+    local count = given and #given or 0
+    local items = storagecalls.list(like, count) as {any}
+    for index = 1, count do
+        items[index] = (given as {any})[index]
+    end
+
+    return Array(items = items, count = count, inline = true)
+end
+
+--- The elements of the array `array` as storage counted from 0, for a span to read:
+--- what the compiler asks for (nupp.runtime.arrayspan). `kind` is the storage kind of a
+--- number or a boolean, and `like` C storage of one struct where the elements are
+--- those. Answers their count too.
+export function elements(array: any, kind: integer?, like: any?): (any, integer)
+    local source = array
+    if like ~= nil and not array.inline then
+        source = structs(like, array.items)
+    end
+
+    return storagecalls.lend(source.items, kind), source.count
 end

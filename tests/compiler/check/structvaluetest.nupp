@@ -279,11 +279,11 @@ local struct Clock
     seconds: i64
     parts: i64
 end
-cdef function gettimeofday(into: Clock*, zone: voidptr?): i32
+cdef function memset(into: Clock*, byte: i32, count: u64): voidptr
 local now = Clock()
 local before = now
-gettimeofday(now, nil)
-return now.seconds > 0 and before.seconds == 0]],
+memset(now, 1, 16)
+return now.seconds > 0 and now.parts > 0 and before.seconds == 0]],
         true
     )
 end

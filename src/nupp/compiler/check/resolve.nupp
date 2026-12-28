@@ -20,6 +20,7 @@ local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local editioncollections = require("nupp.compiler.check.editioncollections")
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
 local borrowResults = require("nupp.compiler.check.borrowresults")
 local typeEqualities = require("nupp.compiler.check.typeequalities")
 local generics = require("nupp.compiler.types.generics")
@@ -1246,6 +1247,9 @@ export function install(c: state.Checker): nil
                     local key = moduleName .. "." .. typeName
                     local declared, declaredDef = c.lookupType(key)
                     if declared then
+                        if key == "table.Array" then
+                            editioncolumns.refuse(c, node)
+                        end
                         c.markToken(lastTok, declaredDef, declared, declaredDef and declaredDef.kind or "type")
                         if not compilerOnlyAliasAvailable(declaredDef, node, key) then
                             return T.any

@@ -27,6 +27,9 @@ Values that are not data cross as attachments of the wire form:
   a string on the sending instance's heap, which another instance's collector
   knows nothing of, so a region cannot be shared across instances by
   reference: it is copied at the boundary.
+- A struct, and the storage an edition 2 `Array` keeps its structs in, crosses as
+  a copy of its bytes and the key of its declaration, which is loaded where it
+  arrives. One that holds a pointer is refused.
 - A channel endpoint crosses only as a worker task's argument, which moves
   it; a channel message or a worker's result holding one is refused.
 
@@ -42,6 +45,8 @@ channel is its own and never the bridge's old one.
 
 local valuecodec = require("nupp.workers.internal.valuecodec")
 local hostcalls = require("nupp.runtime.hostcalls")
+local layouts = require("nupp.runtime.provider.corelayouts")
+local reflection = require("nupp.runtime.provider.corereflection")
 local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local contract = require("nupp.workers.internal.channeltypes")
 local wakes = require("nupp.runtime.provider.corewakes")
@@ -157,8 +162,11 @@ local function regionLike(value: any): boolean
         and type(rawget(value, "_length")) == "number"
 end
 
--- The kind `value` crosses as: an array, a byte region or an endpoint.
+-- The kind `value` crosses as: an array, a byte region, a struct or an endpoint.
 local function kind(value: any): string?
+    if type(value) == "userdata" and layouts.crosses(value) then
+        return "struct"
+    end
     if type(value) ~= "table" then
         return nil
     end
@@ -271,6 +279,15 @@ local function readEndpoint(bytes: string): any
     return wrap(nil, identity, digit == SENDING and "sender" or "receiver")
 end
 
+-- Loads the module that declares the struct `key`, which this instance may not have
+-- needed until now.
+local function declare(key: string): nil
+    local module = reflection.declaringModule(key)
+    if module ~= nil then
+        local _ = pcall(_G.require, module)
+    end
+end
+
 -- The attachments of a worker's request, which may move endpoints, or of a
 -- channel message or a worker's reply, which may not.
 local function attachments(moving: boolean): valuecodec.Attachments
@@ -285,6 +302,8 @@ local function attachments(moving: boolean): valuecodec.Attachments
         refusal = function(value: any, attached: string, path: string): string?
             if attached == "array" then
                 return arrayRefusal(value, path)
+            elseif attached == "struct" then
+                return layouts.pointed(value) and ("%s is a struct that holds a pointer"):format(path) or nil
             elseif attached == "endpoint" then
                 if not moving then
                     return ("%s is a channel endpoint, which crosses only as a worker task's argument"):format(path)
@@ -301,6 +320,8 @@ local function attachments(moving: boolean): valuecodec.Attachments
                 return writeArray(value)
             elseif attached == "bytes" then
                 return writeRegion(value)
+            elseif attached == "struct" then
+                return layouts.message(value), 0
             end
             local handle, direction = claimed(endpoints[value])
 
@@ -311,6 +332,8 @@ local function attachments(moving: boolean): valuecodec.Attachments
                 return readArray(bytes)
             elseif attached == "bytes" then
                 return readRegion(bytes)
+            elseif attached == "struct" then
+                return layouts.received(bytes, declare)
             elseif attached == "endpoint" and moving then
                 return readEndpoint(bytes)
             end
@@ -319,12 +342,12 @@ local function attachments(moving: boolean): valuecodec.Attachments
     }
 end
 
---- What a worker's request carries besides data: arrays, byte regions and
---- the endpoints it moves.
+--- What a worker's request carries besides data: arrays, byte regions, structs
+--- and the endpoints it moves.
 export const REQUEST: valuecodec.Attachments = attachments(true)
 
---- What a channel message or a worker's reply carries besides data: arrays
---- and byte regions.
+--- What a channel message or a worker's reply carries besides data: arrays,
+--- byte regions and structs.
 export const MESSAGE: valuecodec.Attachments = attachments(false)
 
 ----------------------------------------------------------------------------

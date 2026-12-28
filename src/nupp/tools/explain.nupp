@@ -1072,6 +1072,18 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2176",
+        summary = "An edition 2 package names `table.Array`",
+        rule = "Edition 2 has a type for each layout of `table.Array`. An `Array<T>` keeps its "
+        .. "elements side by side and lends them as a `Span<T>`. A `Columns<T>` keeps a struct's "
+        .. "fields in a column each, and is made with a count of zeroed structs.",
+        wrong = "local seen = table.Array.scalar(table.Array.int32, 4)\nreturn seen.count\n",
+        right = "local seen: Array<i32> = {0, 0, 0, 0}\nreturn #seen\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
         code = "NUPP2136",
         summary = "A sealed interface is implemented outside its owning module",
         rule = "A sealed interface carries hidden invariants that its public shape cannot "

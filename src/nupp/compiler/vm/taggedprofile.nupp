@@ -1385,6 +1385,11 @@ export function hooks(keepRecords: boolean?): any
             local place = catalog(ctx).pointedPlaces[node] == true
             return taggedstructs.readPointed(ctx, node, pointed, operands[1], operands[2], place)
         end
+        if node.arrayElement then
+            local element = corelibrary.immediate(corelibrary.id("LIST_ELEMENT"), false)
+
+            return landed(ctx, node, ctx.emit(node, "LibCall", {element, operands[1], operands[2]}, "tagged")) as integer
+        end
 
         return ctx.emit(node, "GetIdx", operands, "tagged") as integer
     end
@@ -1633,7 +1638,29 @@ export function hooks(keepRecords: boolean?): any
 
         return {receiver = operands[1], index = operands[2], kind = "tagged", indexed = access}
     end
+    -- A field of a struct in an edition 2 array, whose list and position there are
+    -- evaluated, read and written with nothing made for the struct.
+    profile.elementFieldRead = function(ctx: any, node: any): integer
+        local operands = ctx.operands({node.obj.obj, node.obj.expr}, {"tagged", "tagged"})
+        if operands == nil then
+            return nil as any
+        end
+
+        return taggedstructs.readElementField(ctx, node, operands[1], operands[2])
+    end
+    profile.elementFieldTarget = function(ctx: any, node: any, _: any): any
+        local operands = ctx.operands({node.obj.obj, node.obj.expr}, {"tagged", "tagged"})
+        if operands == nil then
+            return {receiver = 0, kind = "tagged"}
+        end
+
+        return {receiver = operands[1], index = operands[2], kind = "tagged", elementField = true}
+    end
     profile.assignTarget = function(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
+        if target.elementField then
+            taggedstructs.writeElementField(ctx, node, receiver, ctx.readHeld(target.heldIndex), value)
+            return
+        end
         if target.structField then
             taggedstructs.assign(ctx, node, target, receiver, value)
             return
@@ -1654,6 +1681,11 @@ export function hooks(keepRecords: boolean?): any
         end
         need(indexedaccess.write(node) == nil, "indexed span lacks its issued setter")
         local key = ctx.readHeld(target.heldIndex)
+        if node.arrayElement then
+            local element = corelibrary.immediate(corelibrary.id("LIST_STORE"), false)
+            landed(ctx, node, ctx.emit(node, "LibCall", {element, receiver, key, value}, "tagged"))
+            return
+        end
         local block = ctx.block
         local at = #block.op + 1
         ctx.emit(node, "SetIdx", {receiver, key, value}, nil)

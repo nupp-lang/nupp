@@ -1979,6 +1979,10 @@ export record BracketIndex is Hints
 
     --- The key.
     expr: Node?
+
+    --- Set on an element of the list an edition 2 `Array` holds, which is never nil:
+    --- a read or a store outside the list raises, and a store never lengthens it.
+    arrayElement: boolean?
 end
 
 --- `obj:name(...)`, and its two safe-navigation spellings.

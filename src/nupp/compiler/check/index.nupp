@@ -28,6 +28,7 @@ local members = require("nupp.compiler.types.members")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local standardSurface = require("nupp.compiler.standardsurface")
 local narrowing = require("nupp.compiler.types.narrowing")
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
@@ -670,6 +671,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 local shadowed = globalRoot and localRoot and localRoot.definition ~= globalRoot.definition
                 if ownsRoot or not declaredRoot and not shadowed then
                     c.infer(target)
+                    if key == "table.Array" then
+                        editioncolumns.refuse(c, node)
+                    end
                     if apiidentity.path(c, key) then
                         (node as any).namespacePath = key
                     end
@@ -715,6 +719,9 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             if canonical then
                 (node as any).namespacePath = canonical
+                if canonical == "table.Array" then
+                    editioncolumns.refuse(c, node)
+                end
                 if canonical == "table.Array" or canonical:sub(1, 12) == "table.Array." then
                     node.exactCallExport = {module = "table", member = canonical:sub(7), identity = canonical}
                 end

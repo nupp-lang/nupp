@@ -107,6 +107,7 @@ local dropSelf = generics.dropSelf
 local specializeSelf = generics.specializeSelf
 local specializeReceiver = generics.specializeReceiver
 
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editionutf8 = require("nupp.compiler.check.editionutf8")
 local editionwidths = require("nupp.compiler.check.editionwidths")
@@ -528,6 +529,9 @@ export function install(c: state.Checker): state.ExprHandlers
             local converted = editionwidths.call(c, node as any)
             if converted then
                 return converted
+            end
+            if editioncolumns.call(c, node as any) then
+                return handlers.call(node)
             end
             -- A library position is 1-based; edition 2's are shifted or refused.
             if editionlists.call(c, node) then
@@ -2208,7 +2212,7 @@ export function install(c: state.Checker): state.ExprHandlers
             protocolrewrite.shown(c, node.args, literalString(shape), 0)
         end
         local ot = c.infer(receiver)
-        if protocolrewrite.primitiveCall(c, node, ot) then
+        if protocolrewrite.primitiveCall(c, node, ot) or protocolrewrite.span(c, node, ot) then
             return repeated.keeping(c, {receiver}, function(): Type
                 return c.infer(node)
             end)

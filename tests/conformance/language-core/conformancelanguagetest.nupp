@@ -652,10 +652,10 @@ conformance.case(
     function(): nil
         local counts = conformance.opcodes(
             [[
-local function total(items: {int64}): int64
-    local sum: int64 = 0
-    for i = 1, #items do
-        sum = sum + items[i]
+local function total(items: Array<i64>): i64
+    local sum: i64 = 0
+    for _, item in items do
+        sum = sum + item
     end
     return sum
 end
@@ -663,10 +663,12 @@ return total
 ]],
             true
         )
-        test(counts["SPANGET.I64.CITED"] ~= nil, "the element read is an unchecked span read")
-        test(counts["SPANGET.I64.BOUNDS"] == nil, "the loop's index is proved in range")
+        test.eq(counts["LISTGET.I64"], 1, "the element is read unboxed from the list")
+        -- What stands ahead of any program reads a name of its own.
+        local before = conformance.opcodes("return 1", true)["GETKEY.V"] or 0
+        test.eq((counts["GETKEY.V"] or 0) - before, 2, "the array's list and count are read once each")
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(

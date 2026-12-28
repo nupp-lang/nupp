@@ -171,6 +171,8 @@ export const TEXT_ITERATOR: uint64 = 158ULL
 export const TEXT_BOOLEAN: uint64 = 159ULL
 export const TEXT_NIL: uint64 = 160ULL
 export const TEXT_BAD_RESULT: uint64 = 166ULL
+export const TEXT_INDEX: uint64 = 167ULL
+export const TEXT_PAST_LENGTH: uint64 = 168ULL
 
 -- Appends text `id` to `b`: nonzero when the builder refused it.
 export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -787,6 +789,15 @@ export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): 
     elseif id == 166ULL then
         -- "bad result ("
         return strings.appendWord(h, b, 0x7573657220646162ULL, 8ULL) | strings.appendWord(h, b, 0x2820746cULL, 4ULL)
+    elseif id == 167ULL then
+        -- "index "
+        return strings.appendWord(h, b, 0x207865646e69ULL, 6ULL)
+    elseif id == 168ULL then
+        -- " is out of bounds for length "
+        return strings.appendWord(h, b, 0x2074756f20736920ULL, 8ULL)
+            | strings.appendWord(h, b, 0x646e756f6220666fULL, 8ULL)
+            | strings.appendWord(h, b, 0x656c20726f662073ULL, 8ULL)
+            | strings.appendWord(h, b, 0x206874676eULL, 5ULL)
     end
 
     return 0ULL
@@ -1350,6 +1361,14 @@ export function matches(s: uint64, id: uint64): boolean
         return strings.length(s) == 12ULL
             and matchWord(s, 0ULL, 0x7573657220646162ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2820746cULL, 4ULL)
+    elseif id == 167ULL then
+        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x207865646e69ULL, 6ULL)
+    elseif id == 168ULL then
+        return strings.length(s) == 29ULL
+            and matchWord(s, 0ULL, 0x2074756f20736920ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x646e756f6220666fULL, 8ULL)
+            and matchWord(s, 16ULL, 0x656c20726f662073ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x206874676eULL, 5ULL)
     end
 
     return false

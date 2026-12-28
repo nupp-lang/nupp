@@ -1,0 +1,22 @@
+--[[
+Edition 2's `Columns<T>`: the structs of one type kept a column for each field.
+
+It is main's columnar `table.Array`, named as an edition 2 root type and held by the
+collector rather than owned. `Columns<T>(count = n)` makes one of `n` zeroed structs,
+and `c[i]`, `#c` and `for i, x in c` are written over the views it lends
+(nupp.compiler.check.editioncolumns). The columns are apart from each other, so an
+element has no address and there is no `Span<T>` of one.
+]] @!internal
+
+local arrays = require("nupp.array")
+
+--- The structs of type `T`, with each field's values side by side. The count is fixed.
+---
+--- `c:read()` and `c:write()` lend a view to keep through a loop, whose `rows.x` is the
+--- column of the field `x`.
+export type Columns<T> = arrays.Array<T, "columnar">
+
+--- The columns `owned` holds, for the collector to free.
+export function managed<T>(takes owned: affine(arrays.Array<T, "columnar">, arrays.destroyarray)): Columns<T>
+    return @unsafe own.release(owned)
+end
