@@ -527,6 +527,7 @@ stringbuffernamespacetest     | keep        | -                     | the standa
 stringhelperstest             | keep        | -                     | the standard library: the plain-text string helpers, their results and their refusals
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
+editionliststest              | keep        | -                     | edition 2 literals with no expected type, the refused table types and the refused old uses of an array or a map
 structvaluetest               | keep        | -                     | a struct as an edition 2 value: copied where it is given a new place, compared field by field
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
 suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.nupp` gives it

@@ -172,15 +172,34 @@ program can notice, so passing a struct to a function that only reads it costs n
 
 A `{}` takes the type its destination expects. An empty one bound to a local
 with no annotation has none, and is refused with a fix that writes the
-annotation its first use implies, such as `{string}` for a local appended
+annotation its first use implies, such as `Array<string>` for a local appended
 strings (`NUPP2154`). An empty `{}` filled by name, with functions or with more
 than one field, is a shape and needs none. Also refused is an empty `{}` a
 function returns with no declared result, whose fix declares one.
 
-Edition 2 counts positions from 0. `a[0]` is an array's or a tuple's first
-element, `a[#a - 1]` its last and `a[#a] = v` appends, while `#a` still counts the elements and the
-storage is the one edition 1 reads, so an array crosses between the editions
-unchanged. `for i, v in ipairs(a)` binds `i` from 0, as does the iterator
+A literal that nothing expects a type of is a collection: `local a = {1, 2}` is an
+`Array<i64>` and `local m = {["a"] = 1}` a `Map<string, i64>`. One whose fields are all
+names, such as `{x = 1}`, keeps the type of each field, and one with both elements and
+keys is refused.
+
+`Array<T>` and `Map<K, V>` are how edition 2 writes the types edition 1 writes as `{T}`
+and `{[K]: V}`, which are errors in it (`NUPP2173`). An array grows by `push` and
+`insert` and shrinks by `pop` and `remove`, a map gives up a key by `remove`, and
+`for i, x in a` and `for k, v in m` walk them. The ways edition 1 does each are errors
+on them whose fix writes the method (`NUPP2174`).
+
+A signature from an edition 1 module, the standard library's among them, still takes and
+gives tables. A literal passed to one makes a table, and a table it returns is indexed
+from 0 and walked by `ipairs`. An array is not one of those tables, so passing it is an
+error that names the copy to write, `a:toList()` (`NUPP2175`).
+
+A `comptime` block and an `@comptime` function have only tables. `{T}` and `{[K]: V}` are
+not errors in them, and a literal there makes a table.
+
+Edition 2 counts positions from 0. `a[0]` is the first element of an array, a tuple or a
+list from an edition 1 module and `a[#a - 1]` the last, while `#a` still counts the
+elements. A list keeps the storage edition 1 reads, so it crosses between the editions
+unchanged, and `list[#list] = v` appends to it. `for i, v in ipairs(a)` binds `i` from 0, as does the iterator
 `ipairs(a)` returns elsewhere, and the positions passed to `table.insert`,
 `table.remove`, `table.move`, `table.concat`, `table.unpack`, `select`,
 `string.sub`, `string.byte`, `string.find`, `string.match`, `string.index`,
@@ -217,6 +236,8 @@ rewrites, from the checked types:
 - `number` to the type of the values that reach it, the long sized names to the
   short ones, and an empty `{}` to the annotation its use implies, as edition
   2's fixes for `NUPP2152`, `NUPP2153` and `NUPP2154` write them;
+- `{T}` to `Array<T>` and `{[K]: V}` to `Map<K, V>`, an append to `push`, and the other
+  uses `NUPP2174` refuses to the methods its fix calls;
 - an operand or value of another number type to the conversion `NUPP2171`'s fix
   writes, and `a / b` over integers to `f64(a) / f64(b)`, the number edition 1
   computes;
@@ -229,14 +250,16 @@ The positions `string.find`, `utf8.decodeat` and `utf8.decodebefore` report
 are left alone where every use of them is a library position or a test of
 whether there was one, since both sides move together. Every other site that
 edition 2 reads differently is reported as a `NUPP2157` warning with its rule
-(`loop`, `position`, `bytes`, `sized`, `constant`, `width`, `struct`, `groups` or `manifest`) and its reason, and is
+(`loop`, `position`, `bytes`, `sized`, `constant`, `width`, `struct`, `table`,
+`method`, `list`, `groups` or `manifest`) and its reason, and is
 left as it was: a position held in a name the tool cannot follow, a numeric key
 into a table with no declared type, a string made from bytes, a file read or C
 that is used as more than bytes, a literal that is not UTF-8, a long sized name
 the package declares as a type of its own, which edition 1 read as the builtin,
 a constant no edition 2 type holds, and a struct that edition 2 copies where one of
 the two sides is changed afterward, where a function changes a parameter it takes, or
-where one returns a struct that outlives the call.
+where one returns a struct that outlives the call, a table used as both a list and a map, a
+list that holds `nil`, and an array passed where an edition 1 module takes a table.
 
 The `groups.lua` in the package's `tests` directory is renamed `groups.nupp`
 when it checks as Nupp and reads the same in both editions. Otherwise it stays, and the `groups` warnings

@@ -13,8 +13,13 @@ A file is planned in two passes, each from the checker's types:
    `bytes.Buffer` holding them, its byte reads, length and slices on the
    buffer's API.
 2. That text, checked by edition 2, takes the fixes edition 2 offers for
-   `number` (`NUPP2152`), the long sized names (`NUPP2153`) and an empty `{}`
-   with no type to take (`NUPP2154`).
+   `number` (`NUPP2152`), the long sized names (`NUPP2153`), an empty `{}` with no type
+   to take (`NUPP2154`), the types `{T}` and `{[K]: V}` (`NUPP2173`), and what edition 1
+   writes to grow, shrink, sort and walk them (`NUPP2174`), so an append ends as a `push`.
+   The package's other modules are read as edition 2 here, since they migrate with it.
+
+A table used as both a list and a map, and a list that holds `nil`, are flagged: an
+`Array` has a value at every index and counts the ones that are `nil`.
 
 A struct that both sides of a binding, an argument or a store may still change is
 flagged, since edition 2 copies it there (`nupp.tools.editionstructs`).
@@ -121,13 +126,23 @@ const REPORTED: {
 --- The edition 2 diagnostics whose fix the tool takes, by code: the rule each is.
 const FIXED: {
     [string]: string
-} = {NUPP2152 = "number", NUPP2153 = "sized", NUPP2154 = "table", NUPP2171 = "width", NUPP2172 = "slash",}
+} = {
+    NUPP2152 = "number",
+    NUPP2153 = "sized",
+    NUPP2154 = "table",
+    NUPP2171 = "width",
+    NUPP2172 = "slash",
+    NUPP2173 = "collection",
+    NUPP2174 = "method"
+}
 
 --- The most times a file is checked again for the errors its fixes left or showed.
 const MOST_PASSES = 12
 
 --- The edition 2 diagnostics the tool flags rather than fixes, by code.
-const REFUSED: {[string]: string} = {NUPP2155 = "constant", NUPP2156 = "position", NUPP2170 = "bytes"}
+const REFUSED: {
+    [string]: string
+} = {NUPP2155 = "constant", NUPP2156 = "position", NUPP2170 = "bytes", NUPP2175 = "list"}
 
 local isToken = cst.isToken
 
@@ -1083,6 +1098,49 @@ local function shortNames(text: string): string
     end))
 end
 
+--- The last environment `migratedEnv` was asked for, and what it made: a package's
+--- files are planned in turn from one.
+local lastEnv: any, lastMigrated: any = nil, nil
+
+--- The environment `env`'s package is checked in once it has migrated: a signature that
+--- another of its modules writes with `{T}` takes an `Array<T>` there.
+local function migratedEnv(env: any): any
+    if lastEnv == env then
+        return lastMigrated
+    end
+    local config: any = {}
+    for key, value in pairs(env.config or {}) do
+        config[key] = value
+    end
+    config.edition = TARGET
+    local made = require("nupp.compiler.project.env").new(env.rootDir or ".", {cache = false, config = config})
+    lastEnv, lastMigrated = env, made
+
+    return made
+end
+
+--- Flags each list of `root` that can hold nil: a `{T?}`, and a literal with a nil in
+--- it.
+local function flagHoles(p: any, root: any): nil
+    eachNode(root, function(node: any): nil
+        local holes = node.kind == "tarray" and node.element ~= nil and node.element.kind == "topt"
+        if node.kind == "tableExpr" then
+            for _, field in ipairs(node.fields or {}) do
+                holes = holes or field.kind == "fieldItem" and field.value ~= nil and field.value.kind == "nilExpr"
+            end
+        end
+        if holes then
+            p.flag(
+                node,
+                "list",
+                (
+                    "`%s` holds nil, which `#` and a loop count in edition 2 and may stop at in edition 1"
+                ):format(p.text(node))
+            )
+        end
+    end)
+end
+
 --- Plan the migration of one edition 1 source file to edition 2.
 ---
 --- @param env the environment the file's package is checked in
@@ -1118,6 +1176,7 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
         end
     end)
     movePositions(p, parsed.root, env, source)
+    flagHoles(p, parsed.root)
     editionstructs.flag(parsed, p.text, p.flag)
     local moved, first = applied(source, edits)
 
@@ -1127,13 +1186,14 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
     local steps: {{migrate.Edit}} = {first}
     local text = moved
     local again: any = nil
+    local migrated = migratedEnv(env)
     for pass = 1, MOST_PASSES do
         again = parser.parse(text, path)
         if #again.errors > 0 then
             local where = pass == 1 and "moved positions do" or "fixed file does"
             return nil, ("%s: the %s not parse: %s"):format(path, where, again.errors[1].message), again.errors[1]
         end
-        local found = check.check(again, path, env, {edition = TARGET})
+        local found = check.check(again, path, migrated, {edition = TARGET})
         local fixes = pass < MOST_PASSES and separate(found) or {}
         if #fixes == 0 then
             for _, diagnostic in ipairs(found) do

@@ -131,6 +131,20 @@ indexed and iterated as today. An `Array<T>` is not a `{T}`, and passing one is
 an error that names the copy to write. Only writing `{T}` in edition 2 source
 is refused.
 
+A literal is a collection only where nothing expects a type of it: bound to a
+name with no annotation, returned by a function with no declared result, or
+walked by a loop. One whose fields are all names keeps the type of each field.
+One passed as `any` or as a type variable makes a table, since the function may
+be edition 1's. That can change once edition 1 is gone.
+
+Code that runs as the program compiles, a `comptime` block or an `@comptime`
+function, has only tables, since the collections' modules cannot be called
+there. `{T}` and `{[K]: V}` stay valid in it, and a literal makes a table.
+
+A record field's default of a collection type is built afresh for each value.
+A record with a constructor refuses such a default, and assigns the field in
+the constructor.
+
 `src/` uses none of this before the pin moves to a seed that knows it, which
 is the one `edition-seed-release` publishes.
 
@@ -243,10 +257,10 @@ graph TD
     - Door: one-way: `SortedMap` and `SortedSet` become root names of edition 2.
     - Both iterate by their key's `Ord` after random insertions and removals checked against a sorted array, and `Ordered` in a bound accepts them and refuses a map that promises no order.
 - [ ] `values-one-form` Leave one way to write each (**PHASE**)
-  - [ ] `values-bare-literals` Give a literal with no expected type a type (R4, R5)
+  - [x] `values-bare-literals` Give a literal with no expected type a type (R4, R5)
     - Positional entries make an `Array`, keyed ones a `Map`, and `{}` is an error that asks for a type. They wait for this phase because an edition 1 signature still takes a table.
     - The cases "an empty literal with no expected type is refused" and "a keyed literal with no expected type is a map" pass without their pending marks.
-  - [ ] `values-old-types-refused` Refuse `{T}` and `{[K]: V}` as types (R5, R6)
+  - [x] `values-old-types-refused` Refuse `{T}` and `{[K]: V}` as types (R5, R6)
     - Door: one-way: edition 2 programs that write either type stop compiling.
     - Each is an error in edition 2 source with a fix and an `explain` entry, a signature from an edition 1 module still means a table, and edition 1 is unchanged.
   - [ ] `values-types-migrated` Rewrite the types and their uses (R5)

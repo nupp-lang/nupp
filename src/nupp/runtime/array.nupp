@@ -166,6 +166,16 @@ export record Array<T>
         return Array<T>(items = taken, count = stop - first)
     end
 
+    --- A new list of the elements, for a function that takes a `{T}`.
+    function toList(self): {T}
+        local list: {T} = {}
+        for index = 1, self.count do
+            put(list, index - 1, self.items[index])
+        end
+
+        return list
+    end
+
     --- The index of the first element equal to `value`, or nil.
     function find(self, value: T): integer?
         local items = self.items

@@ -23,6 +23,7 @@ local editioncollections = require("nupp.compiler.check.editioncollections")
 local borrowResults = require("nupp.compiler.check.borrowresults")
 local typeEqualities = require("nupp.compiler.check.typeequalities")
 local generics = require("nupp.compiler.types.generics")
+local editionlists = require("nupp.compiler.check.editionlists")
 local consteval = require("nupp.compiler.types.consteval")
 local constrain = require("nupp.compiler.types.constrain")
 local relations = require("nupp.compiler.types.relations")
@@ -1833,7 +1834,9 @@ export function install(c: state.Checker): nil
             end
             return T.intersection(members)
         elseif kind == "tarray" then
-            return T.array(c.resolveType(F.Tarray.element(view, node)))
+            local element = c.resolveType(F.Tarray.element(view, node))
+
+            return editionlists.written(c, node, {element}) or T.array(element)
         elseif kind == "tmap" then
             local key = c.resolveType(F.Tmap.key(view, node))
             local value = c.resolveType(F.Tmap.value(view, node))
@@ -1843,7 +1846,7 @@ export function install(c: state.Checker): nil
             elseif capability == "write" then
                 return T.indexer(nil, nil, key, value)
             end
-            return T.map(key, value)
+            return editionlists.written(c, node, {key, value}) or T.map(key, value)
         elseif kind == "tmapped" then
             local keys = c.resolveType(F.Tmapped.keys(view, node))
             local binderToken = F.Tmapped.binder(view, node)

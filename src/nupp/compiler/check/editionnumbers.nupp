@@ -220,8 +220,8 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
             return results and reached(results[1]) or nil
         elseif kind == "dotIndex" then
             return fieldOf(value)
-        elseif kind == "bracketIndex" then
-            local holder = annotationOf(S.field(view, value, "obj"))
+        elseif kind == "bracketIndex" or value and value.editionElement then
+            local holder = annotationOf(S.field(view, value.editionElement or value, "obj"))
             local held = holder and S.kind(view, holder)
             if held == "tarray" then
                 return reached(S.field(view, holder, "element"))
@@ -257,8 +257,40 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         end
     end
 
+    -- What a key and a value written into `holder` flow to: an array's or a map's
+    -- parts.
+    local into: function(annotation: any, value: any): nil
+
+    local function store(holder: any, key: any, value: any): nil
+        local kind = holder and S.kind(view, holder)
+        if kind == "tmap" then
+            into(S.field(view, holder, "key"), key)
+            into(S.field(view, holder, "value"), value)
+        elseif kind == "tarray" then
+            into(S.field(view, holder, "element"), value)
+        end
+    end
+
+    -- The value that a call of the method `name` stores, and its key, where the
+    -- receiver is an array or a map.
+    local function storeByMethod(node: any): nil
+        local name = S.field(view, node, "name")
+        local args = S.field(view, node, "args")
+        local values = args and S.field(view, args, "exprs") or {}
+        local holder = name and annotationOf(S.field(view, node, "obj")) or nil
+        if holder == nil then
+            return
+        elseif name.text == "push" then
+            store(holder, nil, values[1])
+        elseif name.text == "insert" then
+            store(holder, nil, values[2])
+        elseif name.text == "remove" or name.text == "contains" then
+            store(holder, values[1], nil)
+        end
+    end
+
     -- A value written where `annotation` types it.
-    local function into(annotation: any, value: any): nil
+    into = function(annotation: any, value: any): nil
         local target = reached(annotation)
         if not target or not value then
             return
@@ -270,9 +302,11 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         local source = annotationOf(value)
         if source then
             meet(target, source)
-        elseif S.kind(view, value) == "tableExpr" then
-            for _, item in ipairs(S.field(view, value, "fields") or {}) do
-                if S.kind(view, item) == "fieldNamed" then
+        elseif S.kind(view, value) == "tableExpr" or value.editionFields then
+            for _, item in ipairs(value.editionFields or S.field(view, value, "fields") or {}) do
+                if S.kind(view, target) == "tmap" then
+                    store(target, S.field(view, item, "key"), S.field(view, item, "value"))
+                elseif S.kind(view, item) == "fieldNamed" then
                     into(fieldIn(target, S.field(view, item, "name").text), S.field(view, item, "value"))
                 elseif S.kind(view, item) == "fieldItem" and S.kind(view, target) == "tarray" then
                     into(S.field(view, target, "element"), S.field(view, item, "value"))
@@ -476,11 +510,13 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
             for index, param in ipairs(params) do
                 place(S.field(view, param, "type"), slotOf(S.field(view, param, "name")), values, index)
             end
-        elseif kind == "bracketIndex" then
-            local holder = annotationOf(S.field(view, node, "obj"))
-            if holder and S.kind(view, holder) == "tmap" then
-                into(S.field(view, holder, "key"), S.field(view, node, "expr"))
-            end
+        elseif node.editionStored then
+            store(annotationOf(node.editionStored.obj), node.editionStored.expr, node.editionStored.value)
+        elseif kind == "bracketIndex" or node.editionElement then
+            local place = node.editionElement or node
+            store(annotationOf(S.field(view, place, "obj")), S.field(view, place, "expr"), nil)
+        elseif kind == "methodCall" then
+            storeByMethod(node)
         end
     end)
 

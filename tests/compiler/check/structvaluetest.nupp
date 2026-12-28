@@ -190,7 +190,7 @@ function M.aStructAGenericFunctionGivesIsACopy(): nil
     )
     gives(
         [[
-local function twice<T>(v: T): {T}
+local function twice<T>(v: T): Array<T>
     return {v, v}
 end
 local list = twice(Point(x = 1))

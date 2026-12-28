@@ -42,6 +42,7 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
 local repeated = require("nupp.compiler.check.repeated")
 
 local isA = relations.isA
@@ -529,6 +530,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 return converted
             end
             -- A library position is 1-based; edition 2's are shifted or refused.
+            if editionlists.call(c, node) then
+                return c.infer(node)
+            end
             editionindex.rewriteCall(c, node)
             -- A string made from bytes, a file or C is checked where it is made.
             editionutf8.rewriteCall(c, node)
