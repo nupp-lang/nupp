@@ -113,7 +113,7 @@ local record Encoder is contract.Encoder
         end
         if #output >= FLUSH_ROOM then
             const empty = EMPTY
-            local _, written, status, reason = self:run(span.fromstring(empty), output, codec.syncflush)
+            local _, written, status, reason = self:run(span.fromString(empty), output, codec.syncflush)
             return written, status, reason
         end
         -- Too little room to flush in place: flush into a staging buffer,
@@ -122,8 +122,8 @@ local record Encoder is contract.Encoder
         local parts: {string} = {}
         while true do
             const empty = EMPTY
-            local room = span.writecarray(buffer, FLUSH_ROOM)
-            local _, made, _, status = advance(self.state, span.fromstring(empty), 1, room, 1, codec.syncflush)
+            local room = span.writeCarray(buffer, FLUSH_ROOM)
+            local _, made, _, status = advance(self.state, span.fromString(empty), 1, room, 1, codec.syncflush)
             own.drop(room)
             if status ~= 0 then
                 return nil, nil, problem("compression flush failed", status)
@@ -141,7 +141,7 @@ local record Encoder is contract.Encoder
 
     function finish(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
         const empty = EMPTY
-        local _, written, status, reason = self:run(span.fromstring(empty), output, codec.finishflush)
+        local _, written, status, reason = self:run(span.fromString(empty), output, codec.finishflush)
         return written, status, reason
     end
 end
@@ -153,7 +153,7 @@ function Encoder.deliver(exclusive self: Encoder, exclusive output: span.ByteWri
     end
     local count = math.min(remaining, #output)
     const staged = self.staged
-    output:copyfrom(1, span.fromstring(staged), self.delivered + 1, count)
+    output:copyfrom(1, span.fromString(staged), self.delivered + 1, count)
     self.delivered = self.delivered + count
     if self.delivered == #self.staged then
         self.staged, self.delivered = "", 0
@@ -275,7 +275,7 @@ local record Decoder is contract.Decoder
         const empty = EMPTY
         local _, written, progress, status = advance(
             self.state,
-            span.fromstring(empty),
+            span.fromString(empty),
             1,
             output,
             1,

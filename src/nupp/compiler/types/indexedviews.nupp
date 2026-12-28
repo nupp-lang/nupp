@@ -112,10 +112,15 @@ end
 local SPAN_PRODUCERS: {
     [string]: "carray" | "fixed-carray" | "string"
 } = {
+    fromCarray = "carray",
+    writeCarray = "carray",
     fromcarray = "carray",
     writecarray = "carray",
+    fromFixedCarray = "fixed-carray",
+    writeFixedCarray = "fixed-carray",
     fromfixedcarray = "fixed-carray",
     writefixedcarray = "fixed-carray",
+    fromString = "string",
     fromstring = "string",
 }
 

@@ -121,14 +121,14 @@ local record Encoder is contract.Encoder
     function flush(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
         assert(self.handle ~= nil, "zstd encoder is closed")
         local empty = ""
-        local _, made, status, why = step(self.handle, true, span.fromstring(empty), output, FLUSH)
+        local _, made, status, why = step(self.handle, true, span.fromString(empty), output, FLUSH)
         return made, status, why
     end
 
     function finish(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
         assert(self.handle ~= nil, "zstd encoder is closed")
         local empty = ""
-        local _, made, status, why = step(self.handle, true, span.fromstring(empty), output, END_FRAME)
+        local _, made, status, why = step(self.handle, true, span.fromString(empty), output, END_FRAME)
         return made, status, why
     end
 end
@@ -154,7 +154,7 @@ local record Decoder is contract.Decoder
     function finishinput(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
         assert(self.handle ~= nil, "zstd decoder is closed")
         local empty = ""
-        local _, made, status, why = step(self.handle, false, span.fromstring(empty), output, CONTINUE)
+        local _, made, status, why = step(self.handle, false, span.fromString(empty), output, CONTINUE)
         return made, status, why
     end
 end
