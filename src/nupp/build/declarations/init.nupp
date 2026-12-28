@@ -409,7 +409,8 @@ local function nameByte(byte: integer?): boolean
         and (byte >= 48 and byte <= 57 or byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122 or byte == 95)
 end
 
--- `text` with each whole name that `by` holds replaced by what it holds.
+-- `text` with each whole name that `by` holds replaced by what it holds, except a
+-- member's, which follows a dot.
 local function replaceNames(text: string, by: {[string]: string}): string
     local out: {string} = {}
     local at = 1
@@ -420,7 +421,8 @@ local function replaceNames(text: string, by: {[string]: string}): string
                 stop += 1
             end
             local name = text:sub(at, stop)
-            out[#out + 1] = by[name] or name
+            local member = text:sub(at - 1, at - 1) == "." and text:sub(at - 2, at - 2) ~= "."
+            out[#out + 1] = not member and by[name] or name
         else
             while stop < #text and not nameByte(text:byte(stop + 1)) do
                 stop += 1
