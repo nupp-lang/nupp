@@ -63,6 +63,15 @@ local record hostcalls
     -- One capacity count, returned directly in a tagged value slot.
     tablecapacity: @nosuspend function(t: any, hashed: boolean): integer
 
+    -- Where a number or boolean `key` of an edition 2 map or set is, by its `index`:
+    -- the slot that holds its place in `keys`, or less than zero for a key with none,
+    -- the slot to put it in. By an index without slots, its last place in `keys`, or 0.
+    keyplace: @nosuspend function(index: {integer}, keys: {any}, key: any): integer
+
+    -- A new index of `slots` slots, a power of two, of those of `keys` that are numbers
+    -- or booleans and that `live` says are still in.
+    keyindex: @nosuspend function(keys: {any}, live: {boolean}, slots: integer): {integer}
+
     -- Raises an argument error using the original library call's checked site.
     argerror: function(position: integer, fallback: string, detail: string, level: integer): nil
 

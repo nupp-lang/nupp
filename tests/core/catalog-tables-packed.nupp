@@ -260,13 +260,13 @@ if calls.packedkind(long) == 8 and total == 3 * 20000 * 20001 // 2 then
 end
 
 -- How a map's entries keep 100 keys, their values, which of them are live and
--- where each is, once 60 were taken out and the gaps closed.
+-- the index, once 60 were taken out and the gaps closed: and "table" where a
+-- table says where the keys are, which a collection reads.
 local function kinds(key: function(integer): any, value: function(integer): any): string
     local slots = entries.empty()
     for i = 1, 100 do
         entries.put(slots, key(i), value(i), "a map key")
     end
-    local places = calls.packedkind(slots.places)
     for i = 1, 60 do
         if entries.take(slots, key(i)) ~= value(i) then
             return "another value"
@@ -277,9 +277,14 @@ local function kinds(key: function(integer): any, value: function(integer): any)
         return "gaps left"
     end
 
+    local found = "table"
+    if next(slots.places) == nil and #slots.index > 0 then
+        found = tostring(calls.packedkind(slots.index))
+    end
+
     return calls.packedkind(
         slots.keys
-    ) .. " " .. calls.packedkind(slots.values) .. " " .. calls.packedkind(slots.live) .. " " .. places
+    ) .. " " .. calls.packedkind(slots.values) .. " " .. calls.packedkind(slots.live) .. " " .. found
 end
 
 local function same(i: integer): any
@@ -304,8 +309,8 @@ local function odd(i: integer): any
 end
 
 if kinds(same, half) == "8 10 11 8"
-    and kinds(half, yes) == "10 11 11 0"
-    and kinds(text, same) == "0 8 11 0"
+    and kinds(half, yes) == "10 11 11 8"
+    and kinds(text, same) == "0 8 11 table"
     and kinds(same, odd) == "8 0 11 8"
 then
     score = score + 2048
