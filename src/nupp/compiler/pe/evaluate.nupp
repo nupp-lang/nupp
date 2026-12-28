@@ -2209,6 +2209,23 @@ local function tryFold(node: any, f: any, ...: any): any
     return nil
 end
 
+-- Records that `value`, which the operation `op` of checked binop `node` makes, wraps
+-- at 64 bits if it does. `safe` says its divisor is known not to be minus one.
+local function noteWord(ev: any, node: any, op: string, value: any, safe: boolean): nil
+    if ev.words == nil or type(value) ~= "number" then
+        return
+    end
+    local sum = op == "+" or op == "-" or op == "*"
+    if ev.luaIntegers then
+        -- Only a divisor of minus one takes a quotient past the largest integer.
+        if sum or op == "//" and not safe then
+            ev.words[value] = true
+        end
+    elseif sum and ev.types[value] == nil and typeKind(node.inferredType) == "uint64" then
+        ev.words[value] = true
+    end
+end
+
 local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs: any): any
     if op == "==" or op == "~=" then
         -- The profile compares a substring in place, so the call that would make it is
@@ -2232,17 +2249,7 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
         end
     end
     local value = guest.lower(ev, "binary", node, {[node.lhs] = lift(ev, e, a), [node.rhs] = lift(ev, e, b)}, nil)
-    if ev.words ~= nil and type(value) == "number" then
-        local sum = op == "+" or op == "-" or op == "*"
-        if ev.luaIntegers then
-            -- Only a divisor of minus one takes a quotient past the largest integer.
-            if sum or op == "//" and not (isKnown(b) and b.value ~= -1) then
-                ev.words[value] = true
-            end
-        elseif sum and ev.types[value] == nil and typeKind(node.inferredType) == "uint64" then
-            ev.words[value] = true
-        end
-    end
+    noteWord(ev, node, op, value, isKnown(b) and b.value ~= -1)
 
     return guestTyped(ev, value, node.inferredType)
 end
@@ -4836,6 +4843,10 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.chunkPack = initializing and p.chunkArguments or nil
     ev.storage = function(key: any): integer
         return guestStorage(ev, key)
+    end
+    ev.repeated = function(node: any, op: string, value: any): nil
+        -- A literal is no minus one, which is an operator on one.
+        noteWord(ev, node, op, value, node.rhs.kind == "number")
     end
     ev.held = function(key: any): integer?
         return guestHeld(ev, key)

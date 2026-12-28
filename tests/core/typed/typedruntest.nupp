@@ -885,6 +885,120 @@ return digest("hello") .. " " .. product(-3750763034362895579, 1099511628211) ..
     )
 end
 
+-- Expressions of two operators in a row, which are asked of one library call first and
+-- run one at a time when it does not answer, over three operands: each pair of
+-- operators, grouped both ways.
+local function chains(left: {string}, right: {string}, a: string, b: string, c: string): {string}
+    local out: {string} = {}
+    for _, first in ipairs(left) do
+        for _, second in ipairs(right) do
+            out[#out + 1] = ("(%s %s %s) %s %s"):format(a, first, b, second, c)
+            out[#out + 1] = ("%s %s (%s %s %s)"):format(a, first, b, second, c)
+        end
+    end
+
+    return out
+end
+
+-- Runs `source` both ways, in a Lua file when `lua`, and holds them to one answer.
+local function agrees(source: string, lua: boolean, name: string): nil
+    local ok, expected = run(source, false, lua)
+    assert(ok, name .. " untyped: " .. tostring(expected))
+    local typedOk, value = run(source, true, lua)
+    assert(typedOk, name .. " typed: " .. tostring(value))
+    test.eq(value, expected, name)
+end
+
+-- Unsigned words made from integers, which typed code holds unboxed. The operands pass
+-- 2^63 and 2^64 under every operator.
+function M.unsignedChainsWrap(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local sums, others = {"+", "-", "*"}, {"//", "%", "&", "|", "~"}
+    local groups = {
+        sums = chains(sums, sums, "x", "y", "z"),
+        constants = chains(sums, sums, "HALF", "y", "5ULL"),
+        outer = chains(sums, others, "x", "y", "z"),
+        inner = chains(others, sums, "x", "y", "z"),
+        shifts = {"(x * y) << 3", "x + (y << 62)", "(x << 1) - y", "(x - y) >> 1", "x * (y >> 1)", "x - y - z - HALF"}
+    }
+    for name, expressions in pairs(groups) do
+        local lines: {
+            string
+        } = {
+            "const HALF: uint64 = 0x8000000000000000ULL",
+            "local out: {string} = {}",
+            "local function put(value: uint64): nil",
+            "    out[#out + 1] = string.format(\"%016x\", value as integer)",
+            "end"
+        }
+        for index, expression in ipairs(expressions) do
+            table.move(
+                {
+                    ("local function f%d(a: integer, b: integer, n: int32): nil"):format(index),
+                    "    local x, y, z = a as uint64, b as uint64, n as uint64",
+                    "    put(" .. expression .. ")",
+                    "    local sum = x",
+                    "    sum += " .. expression,
+                    "    sum = sum * (" .. expression .. ")",
+                    "    put(sum)",
+                    "    put((" .. expression .. " < y and x - 1ULL or x + 1ULL) as uint64)",
+                    "end",
+                    (
+                        "f%d(-3, 7, 3 as int32) f%d(math.mininteger, -1, 5 as int32) f%d(1, 3, 100 as int32)"
+                    ):format(index, index, index)
+                },
+                1,
+                10,
+                #lines + 1,
+                lines
+            )
+        end
+        lines[#lines + 1] = "return table.concat(out, \" \")"
+        agrees(table.concat(lines, "\n"), false, name)
+    end
+end
+
+-- A Lua file's integers, unboxed because each is a length or made from one.
+function M.integerChainsWrapInALuaFile(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local sums, others = {"+", "-", "*"}, {"//", "%", "&", "|", "~"}
+    local groups = {
+        sums = chains(sums, sums, "x", "y", "z"),
+        constants = chains(sums, sums, "BIG", "y", "5"),
+        outer = chains(sums, others, "x", "y", "z"),
+        inner = chains(others, sums, "x", "y", "z"),
+        shifts = {"(x * y) << 3", "x + (y << 62)", "(x << 1) - y", "(x - y) >> 1", "-x - y", "x - y - z - BIG"}
+    }
+    for name, expressions in pairs(groups) do
+        local lines: {string} = {"local BIG = math.maxinteger", "local out = {}"}
+        for index, expression in ipairs(expressions) do
+            table.move(
+                {
+                    ("local function f%d(text, more)"):format(index),
+                    "    local z, y = #text, #more * 3074457345618258602",
+                    "    local x = y * z",
+                    "    out[#out + 1] = " .. expression,
+                    "    local sum = x",
+                    "    sum = sum * (" .. expression .. ")",
+                    "    out[#out + 1] = sum",
+                    "end",
+                    ("f%d(\"abc\", \"d\") f%d(\"a\", \"bcd\") f%d(\"abcdefg\", \"hi\")"):format(index, index, index)
+                },
+                1,
+                9,
+                #lines + 1,
+                lines
+            )
+        end
+        lines[#lines + 1] = "return table.concat(out, \" \")"
+        agrees(table.concat(lines, "\n"), true, name)
+    end
+end
+
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.
