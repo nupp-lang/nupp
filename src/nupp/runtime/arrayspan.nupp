@@ -26,3 +26,7 @@ end
 export const lend = (
     made as any
 ) as function<T>(borrows source: Array<T>, integer?, any?): span.Span<T> borrows (source)
+
+--- The same of an array a call just gave, which no name borrows: the span keeps its
+--- elements.
+export const give = (made as any) as function<T>(borrows source: Array<T>, integer?, any?): span.Span<T>

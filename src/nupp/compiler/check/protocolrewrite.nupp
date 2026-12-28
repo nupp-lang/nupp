@@ -967,6 +967,12 @@ local function one(c: state.Checker, at: any, declared: T.Nominal): any
     return {allocate, args, kind = "call", obj = allocate, args = args}
 end
 
+-- Whether `receiver`, of type `array`, is an array a call just gave, which has no name
+-- for a span to borrow it by.
+local function unnamed(receiver: any, array: T.Type): boolean
+    return (receiver.kind == "call" or receiver.kind == "methodCall") and array.tag ~= "borrowed"
+end
+
 -- Writes `node` as a span of the array `receiver`, of type `array`, and answers whether
 -- its elements are something a span reads. Those of a type variable are read as the
 -- array keeps them, and one that keeps them in no way a span reads stops the program.
@@ -985,7 +991,11 @@ local function lend(c: state.Checker, node: any, receiver: any, array: T.Type): 
     if declared ~= nil then
         args[3] = one(c, at, declared as T.Nominal)
     end
-    become(c.view, node, libraryCall(at, editioncollections.SPAN_LIBRARY, "lend", args))
+    become(
+        c.view,
+        node,
+        libraryCall(at, editioncollections.SPAN_LIBRARY, unnamed(receiver, array) and "give" or "lend", args)
+    )
 
     return true
 end

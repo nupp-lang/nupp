@@ -484,9 +484,11 @@ do
     text = text .. " " .. #view .. " " .. view[2] .. " " .. small[0] .. " " .. tostring(held[1])
 end
 numbers:pop()
+const rest = points:slice(2):span()
+text = text .. " " .. rest[0].x
 return text .. " " .. first(numbers) .. " " .. sum(points) .. " " .. sum(points:slice(1))
 ]],
-        "1.5 9 3 3.5 -7 true 0.5 15 11"
+        "1.5 9 3 3.5 -7 true 6 0.5 15 11"
     )
 end
 
