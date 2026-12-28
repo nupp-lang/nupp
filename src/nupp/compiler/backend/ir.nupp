@@ -220,6 +220,9 @@ export record Function
     -- The blocks that seldom run (a speculation's exits), by number: laid
     -- out after the rest, so the code that does run falls through.
     cold: {[integer]: boolean}?
+    -- Whether nothing outside names the function's blocks, instructions or values,
+    -- so the allocator may number them again.
+    renumbers: boolean?
     signatures: {Signature}
     importNames: {string}
     importSignatures: {integer}
@@ -347,6 +350,55 @@ export function instruction(
     return at
 end
 
+--- Appends an instruction with the first `count` of three arguments, as `instruction`
+--- does with a list of them.
+export function append(
+    f: Function,
+    op: integer,
+    result: integer,
+    kind: integer,
+    count: integer,
+    first: integer,
+    second: integer,
+    third: integer,
+    imm: integer,
+    aux: integer
+): integer
+    local at = #f.op + 1
+    assert(at <= 1000000, "S0: instruction limit")
+    local args = f.args
+    local start = #args + 1
+    f.op[at], f.result[at], f.kind[at] = op, result, kind
+    f.result2[at], f.kind2[at] = 0, 0
+    f.firstArg[at], f.nargs[at] = start, count
+    f.imm[at], f.aux[at] = imm, aux
+    f.firstEdge[at], f.nedges[at] = #f.edgeTarget + 1, 0
+    if count > 0 then
+        args[start] = first
+    end
+    if count > 1 then
+        args[start + 1] = second
+    end
+    if count > 2 then
+        args[start + 2] = third
+    end
+    if result ~= 0 then
+        value(f, result, kind, at)
+    end
+
+    return at
+end
+
+--- Adds the import of `symbol`, which takes and gives what `signature` says, and
+--- answers its number.
+export function import(f: Function, symbol: string, signature: Signature): integer
+    f.signatures[#f.signatures + 1] = signature
+    local index = #f.importNames + 1
+    f.importNames[index], f.importSignatures[index] = symbol, #f.signatures
+
+    return index
+end
+
 local emptyArguments: {integer} = {}
 
 export function instructionRange(
@@ -406,6 +458,16 @@ export function edge(f: Function, at: integer, target: integer, args: {integer})
         f.edgeArgs[#f.edgeArgs + 1] = arg
     end
     f.nedges[at] = f.nedges[at] + 1
+end
+
+--- Whether operation `op` does no more than make its result, so one nothing reads needs
+--- no code.
+export function pure(op: integer): boolean
+    return op <= OP_IMUL
+        or op >= OP_UMULHI and op <= OP_SELECT
+        or op == OP_LOAD
+        or op == OP_SLOAD
+        or op >= OP_IREDUCE and op <= OP_STACK_ADDR
 end
 
 export function isFloat(kind: integer): boolean

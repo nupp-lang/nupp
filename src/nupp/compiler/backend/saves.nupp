@@ -104,7 +104,7 @@ export function enter(s: Saves, block: integer): nil
     if s.lazy then
         -- Every predecessor left what is live here in its registers. A
         -- slot every one of them (all selected already) stored still
-        -- holds its value: each value has its own, and none changes.
+        -- holds its value: no value takes the slot of one still live.
         s.current, s.stored = {}, {}
         for _, value in ipairs(s.values) do
             s.current[value] = true
@@ -131,9 +131,20 @@ export function enter(s: Saves, block: integer): nil
     end
 end
 
---- Records what `block`, now selected, leaves.
+--- Records what `block`, now selected, leaves: of what is current, only what is live
+--- after it. A later block asks for nothing else.
 export function leave(s: Saves, block: integer): nil
-    s.exits[block], s.storedExits[block] = s.current, s.stored
+    if #s.values == 0 or s.lazy then
+        s.exits[block], s.storedExits[block] = s.current, s.stored
+        return
+    end
+    local leaving: {[integer]: boolean} = {}
+    for _, value in ipairs(s.a.liveOut[block] or {}) do
+        if s.current[value] then
+            leaving[value] = true
+        end
+    end
+    s.exits[block], s.storedExits[block] = leaving, s.stored
 end
 
 --- Whether `value`'s register must be loaded before it is read.
@@ -165,11 +176,13 @@ end
 
 --- Leaves the values stale whose registers a call does not keep.
 export function clobber(s: Saves, kept: {[integer]: boolean}): nil
-    for _, value in ipairs(s.values) do
-        if not kept[s.a.location[value]] then
-            s.current[value] = nil
+    local current: {[integer]: boolean} = {}
+    for value in pairs(s.current) do
+        if kept[s.a.location[value]] then
+            current[value] = true
         end
     end
+    s.current = current
 end
 
 --- The values `block` must leave current: what is live out of it, where the
