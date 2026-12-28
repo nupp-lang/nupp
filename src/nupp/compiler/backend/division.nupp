@@ -21,16 +21,16 @@ export type Sink = {
     constant: function(integer): integer
 }
 
---- A multiplier and what follows it: how far the product's high half is shifted, and
---- whether the multiplier is short of its 65th bit.
-export type Multiplier = {
+-- A multiplier and what follows it: how far the product's high half is shifted, and
+-- whether the multiplier is short of its 65th bit.
+local type Multiplier = {
     factor: integer,
     shift: integer,
     wide: boolean
 }
 
---- The multiplier for an unsigned division by `divisor`, no power of two.
-export function unsignedMultiplier(divisor: integer): Multiplier
+-- The multiplier for an unsigned division by `divisor`, no power of two.
+local function unsignedMultiplier(divisor: integer): Multiplier
     local d = divisor as uint64
     local limit = 0ULL - 1ULL - (0ULL - d) % d
     local q1, q2 = HALF // limit, (HALF - 1ULL) // d
@@ -58,8 +58,8 @@ export function unsignedMultiplier(divisor: integer): Multiplier
     return {factor = (q2 + 1ULL) as integer, shift = power - WORD_BITS, wide = wide}
 end
 
---- The multiplier for a signed division by `divisor`, whose size is no power of two.
-export function signedMultiplier(divisor: integer): Multiplier
+-- The multiplier for a signed division by `divisor`, whose size is no power of two.
+local function signedMultiplier(divisor: integer): Multiplier
     local d = (divisor < 0 and -divisor or divisor) as uint64
     local top = divisor < 0 and HALF + 1ULL or HALF
     local limit = top - 1ULL - top % d

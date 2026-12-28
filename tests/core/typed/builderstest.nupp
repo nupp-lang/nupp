@@ -215,6 +215,22 @@ function M.aLoopOverDynamicDataIsNotUnrolled(): nil
     test.eq(ways, 2)
 end
 
+-- How often the blocks of `g` read whether another thread cancelled.
+local function polls(g: any): integer
+    local count: integer = 0
+    for at = 1, #g.heads do
+        local id = g.heads[at]
+        while id ~= 0 do
+            if g.operations[id] == "Poll" then
+                count += 1
+            end
+            id = g.nexts[id]
+        end
+    end
+
+    return count
+end
+
 -- A loop the compiler makes ends in the jump that may have more to do. The graph goes
 -- round without leaving, and leaves only where there is, to come back at no block of
 -- its own.
@@ -232,17 +248,13 @@ function M.aLoopsOwnJumpStaysInTheGraph(): nil
         leaves += g.terminators[at] == "leave" and 1 or 0
     end
     test.eq(ways, 2, "it is reached from ahead of the loop and from its end")
-    test.eq(leaves, 1, "one way out for the interpreter")
+    test.eq(leaves, 2, "a way out for a cancellation and one for the rest")
     test.eq(next(result.resumes), nil, "none back in")
+    test.eq(polls(g), 1)
     passes.run(g)
     flatverify.verify(g)
     boundscheck.check(g)
-    local asked = 0
-    for id = 1, #g.operations do
-        local quiet = g.operations[id] == "RuntimeCall" and flat.argument(g, id, 1).name == "quiet"
-        asked += quiet and 1 or 0
-    end
-    test.eq(asked, 1, "no pass takes out what it asks each time")
+    test.eq(polls(g), 2, "the first turn and the later ones each ask again")
 end
 
 -- What unboxes the arguments of an untyped call is ahead of the typed entry,
