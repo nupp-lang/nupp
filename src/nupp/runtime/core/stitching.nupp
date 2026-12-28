@@ -344,14 +344,15 @@ local function indexOf(frame: voidptr, pc: voidptr): uint64
     return (native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))) >> INSTRUCTION_SHIFT
 end
 
--- Has the program ask for tier 2 code of the function that turned hot last, if one
--- did, from the instruction at `pc` of `frame`, where nothing it does has begun.
+-- Has the program ask for tier 2 code of the hot function that runs most, once it is
+-- settled which, from the instruction at `pc` of `frame`, where nothing it does has
+-- begun.
 local function ask(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr): uint64
-    local hot = field(services, native.fieldOffset<guestscope.Services>("hot"))
+    local hot = tiercode.chosen(services)
     if hot == 0ULL or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) ~= 0ULL then
         return INTERPRET
     end
-    native.store64(services, native.fieldOffset<guestscope.Services>("hot"), 0ULL)
+    tiercode.settle(services)
     local answer = start(
         ctx,
         services,
@@ -375,7 +376,7 @@ local function countEntry(ctx: voidptr, id: uint64): nil
     if tiercode.turnsHot(count) then
         local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
         local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
-        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), id, entry, 0ULL)
+        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), id, entry, 0ULL, count)
     end
 end
 
@@ -384,7 +385,7 @@ local function countLoop(ctx: voidptr, frame: voidptr, header: voidptr): nil
     local count = profiles.looped(ctx, frame, header)
     if tiercode.turnsHot(count) then
         local index = indexOf(frame, header)
-        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame), index, index)
+        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame), index, index, count)
     end
     tiercode.leaveBe(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame))
 end
@@ -990,7 +991,8 @@ local function requestWith(ctx: voidptr, requester: uint64): boolean
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     if requester == values.NIL then
         native.store64(services, native.fieldOffset<guestscope.Services>("requester"), 0ULL)
-        native.store64(services, native.fieldOffset<guestscope.Services>("hot"), 0ULL)
+        tiercode.settle(services)
+        tiercode.abandon(services)
         return true
     end
     if not callable(requester)
@@ -1228,14 +1230,15 @@ local function requestOf(ctx: voidptr, id: uint64, which: uint64): uint64
     return ints.make(guestvalues.guestheap(ctx), answer)
 end
 
--- What the stitcher asks of the function it was called for: `which` is 0 for
--- the address of its first instruction, 1 for how many it has, 2 and 3 for
--- its frame's value and integer slots, and 5 for a closure of it. 4 is the
--- address of the instruction the call is from, and 6 that of the newest pages
--- of stitched code, or 0. 7 is 1 while stores mark snapshot cards, or 0. For a function
--- that turned hot, 15 is the loop header it is wanted from, or 0, 8 where its profile
--- is, or 0, 9 its id and 14 the address of its line table, or 0. Nil when none is
--- running. 13 is asked at any time: how many functions the image's own code runs.
+-- What the stitcher asks of the function it was called for: `which` is 0 for the
+-- address of its first instruction, 1 for how many it has, 2 and 3 for its frame's
+-- value and integer slots, and 5 for a closure of it. 4 is the address of the
+-- instruction the call is from, and 6 that of the newest pages of stitched code, or 0.
+-- 7 is 1 while stores mark snapshot cards, or 0. For a function that turned hot, 15 is
+-- the loop header it is wanted from, or 0, 8 where its profile is, or 0, 9 its id, 14
+-- the address of its line table, or 0, and 17 where to set a word to 1 once its code is
+-- made or refused. Nil when none is running. 13 is asked at any time: how many
+-- functions the image's own code runs.
 --
 -- `which` may name a function that one calls: its id plus one, above the low bits
 -- OF_FUNCTION. It is asked of the body that function has now: 0, 1 and 8 as above, 9
@@ -1286,6 +1289,8 @@ local function request(ctx: voidptr, which: uint64): uint64
         answer = profiles.addressOf(ctx, field(services, native.fieldOffset<guestscope.Services>("stitchtarget")))
     elseif which == 9ULL then
         answer = field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
+    elseif which == 17ULL then
+        answer = tiercode.alarm(services)
     elseif which == 14ULL then
         answer = catalog.lines(
             native.loadPointer(ctx, context.CATALOG),

@@ -55,7 +55,8 @@ if os.getenv("NUPP_CORE_JIT") == "1" then
 end
 
 -- With NUPP_CORE_TIER=2 as well, its hot ones run on tier 2's code, and what was made
--- of them is reported at the end, which waits for none still to be made.
+-- of them is reported at the end, which waits for none still to be made. With
+-- NUPP_CORE_TIER_LIST=1 too, so is each one asked for, and when.
 const OPTIMIZING = os.getenv("NUPP_CORE_TIER") == "2" and require("nupp.core.optimize.service").start()
 
 local status = root.main(argv)
@@ -74,6 +75,9 @@ if OPTIMIZING then
             counts.reading
         )
     )
+    for _, asked in ipairs(os.getenv("NUPP_CORE_TIER_LIST") == "1" and counts.asked or {}) do
+        io.stderr:write("tier 2 asked at ", asked, "\n")
+    end
     for _, problem in ipairs(counts.refused) do
         io.stderr:write("tier 2: ", problem, "\n")
     end
