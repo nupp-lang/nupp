@@ -46,6 +46,8 @@ local function prepare(m: any, functions: {any}): any
         return found
     end
     local state = execute.start()
+    -- Whether an operation overflows is for the program to answer as it runs.
+    state.folding = true
     local env, libraries = comptime.environment(state)
     for name in pairs(env) do
         if not KEPT[name] then
