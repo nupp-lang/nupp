@@ -2,6 +2,7 @@
 -- instruction encodes.
 
 const ir = require("nupp.compiler.backend.ir")
+const literal = require("nupp.compiler.backend.literal")
 
 export function bits(kind: integer): integer
     if kind == ir.V128 then
@@ -41,7 +42,7 @@ export function logical(value: integer, width: integer): (integer, integer, inte
             for rotation = 0, size - 1 do
                 local rotated = rotation == 0 and element
                     or ((element >> rotation) | (element << (size - rotation))) & elementMask
-                if rotated ~= 0 and rotated ~= elementMask and (rotated & (rotated + 1)) == 0 then
+                if rotated ~= 0 and rotated ~= elementMask and literal.lowBits(rotated) then
                     local ones = 0
                     while rotated ~= 0 do
                         rotated, ones = rotated >> 1, ones + 1

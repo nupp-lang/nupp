@@ -160,6 +160,21 @@ print(weak[1] == nil)           --> false -- Lua prints true
 Lua makes no promise either way. A test that waits for a value to go asks
 from a function of its own, whose registers end when it returns.
 
+## Integers
+
+### Overflow raises an error in a Nupp file
+
+Integer `+`, `-`, `*` and unary `-` wrap in a `.lua` file, as they do in Lua. In a
+`.nupp` file a result that does not fit raises an error, so renaming a file to
+`.nupp` changes what its overflowing arithmetic does. Use `uint64` where it should
+wrap, as a hash does:
+
+```nupp
+local function mixed(h: uint64): uint64
+    return (h * 0x85ebca6bULL) & 0xffffffffULL
+end
+```
+
 ## Metatables
 
 Nupp source has none. A record's methods with reserved names say what its

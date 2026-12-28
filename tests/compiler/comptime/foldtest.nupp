@@ -249,7 +249,7 @@ end
 function M.integerOperatorsAnswerAsTypedCodeDoes(): nil
     executable.useTyped(true)
     local ok, why = pcall(integerOperators)
-    executable.useTyped(false)
+    executable.useTyped(nil)
     assert(ok, tostring(why))
 end
 

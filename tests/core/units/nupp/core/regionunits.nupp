@@ -80,7 +80,8 @@ end
 
 -- Allocations at each power of two up to a system page, `bytes` long, in traced blocks
 -- (`traced` 1) and raw ones: each is aligned, overlaps none before it and belongs to
--- its region. Sizes and alignments a region does not take are refused.
+-- its region. Sizes and alignments a region does not take are refused. A reader finds
+-- what the pool holds, up to its last byte, until the region is dropped.
 export function aligned(bytes: uint64, traced: uint64): uint64
     local answer: uint64 = 0ULL
     do
@@ -88,6 +89,7 @@ export function aligned(bytes: uint64, traced: uint64): uint64
         local region = regionpages.create(pool, 0ULL, 0ULL)
         answer = answer | bit(pool == 0ULL or region == 0ULL, 1ULL)
         local alignment: uint64 = 1ULL
+        local last: uint64 = 0ULL
         while alignment <= os.pageSize() do
             local first = regionpages.allocate(region, 24ULL, 1ULL, traced == 1ULL)
             local at = regionpages.allocate(region, bytes, alignment, traced == 1ULL)
@@ -96,12 +98,18 @@ export function aligned(bytes: uint64, traced: uint64): uint64
             answer = answer | bit(regionpages.owner(at) ~= region or regionpages.owner(first) ~= region, 8ULL)
             native.store64(native.pointer(at), 0, values.NIL)
             native.store64(native.pointer(at), native.index(bytes - 8ULL), values.NIL)
+            answer = answer | bit(not regionpages.holds(pool, at, bytes), 256ULL)
+            answer = answer | bit(regionpages.holds(pool, at, bytes + 16ULL), 512ULL)
+            last = at
             alignment = alignment * 2ULL
         end
         answer = answer | bit(regionpages.allocate(region, 8ULL, os.pageSize() * 2ULL, false) ~= 0ULL, 16ULL)
         answer = answer | bit(regionpages.allocate(region, 8ULL, 24ULL, false) ~= 0ULL, 32ULL)
         answer = answer | bit(regionpages.allocate(region, 0ULL, 8ULL, false) ~= 0ULL, 64ULL)
         answer = answer | bit(regionpages.allocate(region, 0xffffffffffffffffULL, 8ULL, false) ~= 0ULL, 128ULL)
+        answer = answer | bit(regionpages.holds(pool, 0ULL, 8ULL) or regionpages.holds(0ULL, last, 8ULL), 1024ULL)
+        regionpages.drop(region)
+        answer = answer | bit(regionpages.holds(pool, last, 8ULL), 2048ULL)
         regionpages.close(pool)
     end
 

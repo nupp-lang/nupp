@@ -42,6 +42,7 @@ local record State
     score: integer
     names: {string}
     counts: {[string]: number}
+    ratio: number
     parent: State?
     @debug(redact = true)
     password: string
@@ -78,6 +79,7 @@ local state = State(
     score = 6,
     names = {"a", "b", "c"},
     counts = {["high score"] = 1.5},
+    ratio = 0.25,
     parent = nil,
     password = "only in the field"
 )
@@ -123,6 +125,7 @@ function M.aFailureIsReadAsItWasRaised(): nil
         test(play ~= nil, "play is among the frames")
         test.eq(value("state", play).type, "State")
         test.eq(value("state.score", play).value, "6")
+        test.eq(value("state.ratio", play).value, "0.25")
         test.eq(value("state.names[2]", play).text, "b")
         test.eq(value("state.counts[\"high score\"]", play).value, "1.5")
         test.eq(value("state.password", play).missing, "withheld")
@@ -192,7 +195,7 @@ print(climb(1.5, 0.25, 4))
 ]==]
 
 -- Typed code runs a body of its own for each, whose numbers are in registers
--- (`genericversionstest` checks that), and ordinary code one body for both.
+-- (`genericversionstest` checks that), and untyped code one body for both.
 function M.aFailureInAGenericIsOfTheInstanceThatFailed(): nil
     local cases = {
         {args = {"whole"}, type = "integer", value = "1", by = "5", reached = "16"},
@@ -203,9 +206,9 @@ function M.aFailureInAGenericIsOfTheInstanceThatFailed(): nil
         fs.writeFile(fs.join(folder, "main.nupp"), GENERIC)
         local store = runs.open(folder, fs.join(folder, "state"))
         local host = {store = store, policy = {}}
-        for _, options in ipairs({{}, {"--core", "typed"}} as {{string}}) do
+        for _, typed in ipairs({"0", "1"}) do
             for _, case in ipairs(cases) do
-                -- As `launch.start` does, which has no way to ask for typed code.
+                -- As `launch.start` does, which has no way to ask for untyped code.
                 local made = store:create({
                     version = 1,
                     name = "",
@@ -216,14 +219,14 @@ function M.aFailureInAGenericIsOfTheInstanceThatFailed(): nil
                     root = store.root
                 })
                 local command: {string} = {nupp.path, "run", "--debug"}
-                for _, list in ipairs({options, {"--", "main.nupp"}, case.args} as {{string}}) do
+                for _, list in ipairs({{"--", "main.nupp"}, case.args} as {{string}}) do
                     for _, argument in ipairs(list) do
                         command[#command + 1] = argument
                     end
                 end
                 local code, output = process.captureIsolated(command, {
                     cwd = folder,
-                    env = {[reporting.RUN_VARIABLE] = store:folderOf(made.name)},
+                    env = {[reporting.RUN_VARIABLE] = store:folderOf(made.name), NUPP_CORE_TYPED = typed},
                     timeoutMs = TIMEOUT
                 })
                 made.exitCode = code

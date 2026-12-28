@@ -547,6 +547,20 @@ export function generate(next_: Random, tier: boolean): Graph
     return g
 end
 
+--- `a + b` as a machine word, which wraps at 64 bits where arithmetic on integers
+--- raises in typed code.
+export function add(a: integer, b: integer): integer
+    return ((a as uint64) + (b as uint64)) as integer
+end
+
+local function subtract(a: integer, b: integer): integer
+    return ((a as uint64) - (b as uint64)) as integer
+end
+
+local function multiply(a: integer, b: integer): integer
+    return ((a as uint64) * (b as uint64)) as integer
+end
+
 local function lessUnsigned(a: integer, b: integer): boolean
     return a ~ SMALLEST < b ~ SMALLEST
 end
@@ -557,13 +571,13 @@ local function divideUnsigned(a: integer, b: integer): integer
     end
     local quotient = (a >> 1) // b << 1
 
-    return lessUnsigned(a - quotient * b, b) and quotient or quotient + 1
+    return lessUnsigned(subtract(a, multiply(quotient, b)), b) and quotient or quotient + 1
 end
 
 -- Signed division rounds toward zero.
 local function divideSigned(a: integer, b: integer): integer
     local quotient = a // b
-    if quotient * b ~= a and (a < 0) ~= (b < 0) then
+    if multiply(quotient, b) ~= a and (a < 0) ~= (b < 0) then
         quotient += 1
     end
 
@@ -601,7 +615,7 @@ export function writeMemory(memory: {integer}, at: integer, width: integer, valu
 end
 
 local function mix(a: integer, b: integer): integer
-    return (a ~ b >> 7) * 0x2545f4914f6cdd1d + b
+    return add(multiply(a ~ b >> 7, 0x2545f4914f6cdd1d), b)
 end
 
 local function decode(bits: integer): float64
@@ -645,8 +659,8 @@ local function lane(name: string, kind: string, a: integer, b: integer): integer
     end
 
     return switch name do
-        case "add" -> a + b
-        case "sub" -> a - b
+        case "add" -> add(a, b)
+        case "sub" -> subtract(a, b)
         case "and" -> a & b
         case "or" -> a | b
         case "xor" -> a ~ b
@@ -670,7 +684,7 @@ local function stepVector(
     elseif name == "NativeVPair" then
         return values[first], values[second as integer]
     elseif name == "NativeVReduceI" then
-        return values[first] + highs[first], 0
+        return add(values[first], highs[first]), 0
     elseif name == "NativeVBinary" then
         local operator = flat.argument(g, id, 3) as string
         local kind = g.kinds[g.results[id]]
@@ -700,7 +714,7 @@ export function call(name: string, first: integer, second: integer, memory: {int
     end
     assert(name == "take", "no meaning for a call of " .. name)
     local answered = readMemory(memory, first + WORD, WORD)
-    writeMemory(memory, first + WORD, WORD, answered + 1)
+    writeMemory(memory, first + WORD, WORD, add(answered, 1))
 
     return answered
 end
@@ -726,9 +740,9 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
     local result: integer = switch name do
         case "NativeConstant" -> flat.argument(g, id, 1) as integer
         case "NativeBoolean" -> flat.argument(g, id, 1) and 1 or 0
-        case "IAdd", "PointerOffset" -> a + b
-        case "ISub" -> a - b
-        case "NativeIMul" -> a * b
+        case "IAdd", "PointerOffset" -> add(a, b)
+        case "ISub" -> subtract(a, b)
+        case "NativeIMul" -> multiply(a, b)
         case "IAnd" -> a & b
         case "IOr" -> a | b
         case "IXor" -> a ~ b
@@ -736,9 +750,9 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
         case "IShl" -> a << (b & 63)
         case "IShrU" -> a >> (b & 63)
         case "NativeUDiv" -> divideUnsigned(a, b)
-        case "NativeURem" -> a - divideUnsigned(a, b) * b
+        case "NativeURem" -> subtract(a, multiply(divideUnsigned(a, b), b))
         case "NativeSDiv" -> divideSigned(a, b)
-        case "NativeSRem" -> a - divideSigned(a, b) * b
+        case "NativeSRem" -> subtract(a, multiply(divideSigned(a, b), b))
         case "NativeICmp" -> do
             local signed = g.kinds[flat.argument(g, id, 1) as integer] == "int64"
             local less = signed and a < b or not signed and lessUnsigned(a, b)

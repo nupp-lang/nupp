@@ -27,7 +27,7 @@ local function run(source: any, typed: any): (any, any)
     local display = ("pointerindexing%d.nupp"):format(serial)
     executable.useTyped(typed)
     local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
     assert(ok, bytes)
     assert(bytes, problem)
 

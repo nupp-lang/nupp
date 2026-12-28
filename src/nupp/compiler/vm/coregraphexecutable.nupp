@@ -570,7 +570,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- to be set. Nil, with nothing emitted, when `op` has none.
     local function listAccess(op: string, args: {integer}, dst: integer?, position: integer): integer?
         -- An element whose checked kind is a number and which stays tagged
-        -- (coretyping's `doubtful`) is in a packed list, which `LISTGET.V` never reads.
+        -- (provednumbers' `missed`) is in a packed list, which `LISTGET.V` never reads.
         local reads = op == "GetIdx" or op == "LibCall"
         local list = args[op == "LibCall" and 2 or 1]
         local plain = reads and expected[dst as integer] == nil and not typedPlan.tabled[list]
@@ -1020,6 +1020,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local rows = variablerows.of(g)
     local emitted: {{debugranges.Emitted}} = {}
     local slotless: {{[integer]: boolean}} = {}
+    local shaped: {{[integer]: debugranges.Layout}} = {}
 
     -- Emits operation `at` of a block whose calls without a pack are `held` when it is
     -- part of one, and whether it is.
@@ -1057,9 +1058,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         local hidden: {[integer]: boolean} = {}
         if tracked ~= nil then
             emitted[#emitted + 1], slotless[#slotless + 1] = tracked, hidden
-            for value in pairs(typedPlan.held) do
-                hidden[value] = true
-            end
+            local fills = returning and signature ~= nil and (signature as typedrecords.Signature).fills or {}
+            shaped[#shaped + 1] = debugranges.layouts(g, typedPlan, fills, hidden)
             -- Nor has a constant that its only readers hold themselves.
             for value in pairs(folded.keys) do
                 hidden[value] = true
@@ -1706,7 +1706,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     return nil
                 end
 
-                return {kind = "value", at = physical(value)}
+                return {kind = "value", at = physical(value), layout = shaped[body][value]}
             end
         end
         debug = {
@@ -1787,20 +1787,25 @@ local function runsTyped(target: coretarget.Snapshot): boolean
     return true
 end
 
--- Whether this process builds for the typed interpreter (useTyped).
-local typedChosen = false
+-- What `useTyped` chose for this process, or nil where it is left to the default.
+local typedChosen: boolean? = nil
 
---- Builds every executable after this for the typed interpreter, as
---- `nupp run --core typed` asks.
-export function useTyped(chosen: boolean): nil
+--- Builds every executable after this for the typed interpreter, or for the untyped
+--- one, and with nil by the default again.
+export function useTyped(chosen: boolean?): nil
     typedChosen = chosen
 end
 
---- Whether a build is for the typed interpreter: `--core typed`, or
---- NUPP_CORE_TYPED=1 in the environment. A release build is too
---- (nupp.core.native.release), since only typed functions compile ahead of time.
+--- Whether a build is for the typed interpreter: as `useTyped` chose, and else unless
+--- NUPP_CORE_TYPED=0 is in the environment, which lasts as long as the untyped bytecode
+--- does. A release build always is (nupp.core.native.release), since only typed
+--- functions compile ahead of time.
 export function typedRequested(): boolean
-    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1" or os.getenv("NUPP_CORE_RELEASE") == "1"
+    if typedChosen ~= nil then
+        return typedChosen as boolean
+    end
+
+    return os.getenv("NUPP_CORE_TYPED") ~= "0" or os.getenv("NUPP_CORE_RELEASE") == "1"
 end
 
 --- Whether a build for runtime `target` lowers for the typed interpreter: this process
@@ -1840,8 +1845,8 @@ end
 -- This issuer is not a native loader or production frame/effect authority.
 -- A `chunk` is installed into a program whose library may raise argument
 -- errors or read call names at the chunk's own calls, so it always carries
--- its calls' rows. `listedTyped` derives the typed form for a listing
--- (`nupp bc --core typed`), whatever runtime is at hand. A program typed
+-- its calls' rows. `listedTyped` derives the typed form, or with false the untyped
+-- one, whatever runtime is at hand and this process builds for. A program typed
 -- `apart` is the one its modules' pieces link to.
 export function fromChecked(
     compiled: any,
@@ -1857,7 +1862,11 @@ export function fromChecked(
         "at most three module initializers are executable before v8"
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
-    local typedFrom = (typedRequested() or listedTyped == true) and compiled or nil
+    local typed = listedTyped
+    if typed == nil then
+        typed = typedRequested()
+    end
+    local typedFrom = typed and compiled or nil
     local result = deriveCatalog(normalized, target, typedFrom, listedTyped, apart)
     executablerows.describe(result, compiled.catalog)
     if variablerows.requested() then

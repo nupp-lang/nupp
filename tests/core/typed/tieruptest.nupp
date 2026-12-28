@@ -46,7 +46,7 @@ end
 local function typed(work: function(): ...any): (any, any)
     executable.useTyped(true)
     local ok, first, second = pcall(work)
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not ok then
         error(first, 0)
     end

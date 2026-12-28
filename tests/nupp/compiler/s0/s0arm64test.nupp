@@ -3,6 +3,7 @@
 
 local arm64 = require("nupp.compiler.backend.arm64.encode")
 local target = require("nupp.compiler.backend.arm64.target")
+local shape = require("nupp.compiler.backend.arm64.shape")
 
 export function golden(): string
     assert(arm64.add_reg(32, 0, 1, 2, 0) == 0x0b020020, "add w0, w1, w2, lsl #0")
@@ -943,4 +944,46 @@ export function registers(): string
     assert(target.stackAlignment == 16)
 
     return "architectural, allocator, pinned and C/internal convention register sets checked"
+end
+
+-- The word the fields of a 64-bit logical immediate stand for.
+local function immediateWord(n: integer, rotation: integer, imms: integer): integer
+    local size: integer = 64
+    if n == 0 then
+        size = 32
+        while imms & size ~= 0 do
+            size = size // 2
+        end
+    end
+    local ones = (imms & (size - 1)) + 1
+    local word: integer = 0
+    for bit = 0, 63 do
+        if (bit + rotation) % size < ones then
+            word = word | (1 << bit)
+        end
+    end
+
+    return word
+end
+
+-- Some rotation of 63 set bits is the largest integer, and adding one to that
+-- raises in typed code.
+export function logicalImmediatesAtTheLimitsOfAWord(): string
+    for clear = 0, 63 do
+        local word = ~(1 << clear)
+        local n, rotation, imms = shape.logical(word, 64)
+        assert(n == 1 and imms == 62, "63 set bits, clear at " .. tostring(clear))
+        assert(immediateWord(n, rotation, imms) == word, "the rotation of 63 set bits, clear at " .. tostring(clear))
+    end
+    local largest = math.maxinteger
+    local smallest = math.mininteger
+    for _, word in ipairs({largest, largest - 1, smallest, smallest + 1, 1, 2, -2, -3}) do
+        local n, rotation, imms = shape.logical(word, 64)
+        assert(n >= 0 and immediateWord(n, rotation, imms) == word, "the fields of " .. tostring(word))
+    end
+    for _, word in ipairs({0, -1, largest - 2, smallest + 2, 5}) do
+        assert(shape.logical(word, 64) == -1, tostring(word) .. " has no fields")
+    end
+
+    return "every rotation of 63 set bits, and the words beside the limits"
 end

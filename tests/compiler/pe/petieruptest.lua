@@ -39,6 +39,7 @@ local graphstage = require("nupp.compiler.pe.graphstage")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
+local untyped = require("tests.helpers.untyped").untyped
 local M = {}
 
 function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
@@ -162,9 +163,9 @@ local function derived(names)
     return runtime(names or COMPILED)
 end
 
--- How far below the context's arena base `code` and what it calls spill, as
--- the link measures a call chain (nupp.compiler.backend.arm64.runtimelink), or nil for a chain that
--- calls a function the link does not hold.
+-- How far below the context's arena base `code` and what it calls spill, as the link
+-- measures a call chain (nupp.compiler.backend.arm64.runtimelink), or nil for a chain
+-- that calls a function the link does not hold.
 local function height(code, functions, seen)
     if seen[code] ~= nil then
         return seen[code] or nil
@@ -691,10 +692,7 @@ local SCALAR_CORPUS = paths.tests .. "/compiler/pe/corpus/"
 local function scalarFixture(fixture, module, names, cases, target)
     local original = assert(read(SCALAR_CORPUS .. "scalar.nupp"))
     local definitions = assert(original:match("^(.*)\nreturn {\n"))
-    local source = {
-        definitions,
-        'local result = switch assert(os.getenv("NUPP_PE_SCALAR_CASE")) do'
-    }
+    local source = {definitions, 'local result = switch assert(os.getenv("NUPP_PE_SCALAR_CASE")) do'}
     local inputs = {}
     for _, name in ipairs(names) do
         local options = {}
@@ -1070,6 +1068,14 @@ function M.measuredLoops()
     write(REPORT, table.concat(rows, "\n") .. "\n")
     io.stderr:write(table.concat(rows, "\n"), "\n")
     test(#names > 0, "the program measured its loops")
+end
+
+-- This compiler has graphs for the untyped instructions only, so the programs it is
+-- given are built untyped.
+for name, case in pairs(M) do
+    M[name] = function()
+        return untyped(case)
+    end
 end
 
 return M

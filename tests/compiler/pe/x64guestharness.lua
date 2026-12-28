@@ -6,6 +6,7 @@ local layout = require("nupp.core.guestlayout")
 local runtime = require("nupp.core.ownedruntime")
 local context = require("nupp.runtime.core.context")
 local handlers = require("nupp.compiler.pe.handlers")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local transport = require("nupp.core.transportbundle")
 local x64 = require("nupp.compiler.backend.x64.encode")
@@ -519,6 +520,9 @@ local function bundle(selected, program, target, compiledEntry)
         byName[name] = assert(symbols[handlers.qualified(name)])
     end
     local dispatch = layout.dispatch(byName)
+    for name, id in pairs(corebytecode.typedIds()) do
+        dispatch[id + 1] = assert(symbols[handlers.qualified((name:gsub("%.", "_")))], name)
+    end
     local data = artifact.encode(program, scopes, dispatch, #image, selected.artifact.raises, target)
     local abi = target == "x86_64-apple-darwin" and "x86_64-unknown-linux-gnu" or target
     if compiledEntry then

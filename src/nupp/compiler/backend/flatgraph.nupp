@@ -191,7 +191,7 @@ local function signExtension(g: Graph, id: integer): (integer?, integer)
     end
     local sign = constantOf(g, flat.argument(g, masked as integer, 2))
     local high = constantOf(g, flat.argument(g, chosen as integer, 2))
-    if sign == nil or high == nil or sign <= 0 or sign & sign - 1 ~= 0 or high ~= -(sign << 1) then
+    if sign == nil or high == nil or sign <= 0 or sign & sign - 1 ~= 0 or high ~= ~(sign | sign - 1) then
         return nil, 0
     end
     local width: integer = 1
@@ -199,7 +199,7 @@ local function signExtension(g: Graph, id: integer): (integer?, integer)
         width += 1
     end
     local low = madeBy(g, kept, "IAnd")
-    if low ~= nil and constantOf(g, flat.argument(g, low as integer, 2)) == (sign << 1) - 1 then
+    if low ~= nil and constantOf(g, flat.argument(g, low as integer, 2)) == sign | sign - 1 then
         return flat.argument(g, low as integer, 1) as integer, width
     end
 

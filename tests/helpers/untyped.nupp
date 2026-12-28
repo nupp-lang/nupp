@@ -1,0 +1,19 @@
+-- The compiler is internal to the `nupp` namespace, so it is reached by name.
+local loader: any = require
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+
+--- What `action` answers with every program it compiles in this process built untyped,
+--- whatever the default and NUPP_CORE_TYPED say. It is for tests of the untyped
+--- bytecode, and for programs whose integers have to wrap, since typed code raises on
+--- overflow. A program compiled here stays untyped when it runs later. A process of its
+--- own takes NUPP_CORE_TYPED=0 instead.
+export function untyped(action: function(): any): any
+    executable.useTyped(false)
+    local ok, answer = pcall(action)
+    executable.useTyped(nil)
+    if not ok then
+        error(answer, 0)
+    end
+
+    return answer
+end

@@ -43,9 +43,9 @@ local function holdsKind(fn, kind)
     return false
 end
 
--- The language's `as` asserts a type without checking it, and the core passes
--- a value-parameter or an `as integer` holding a non-integer on as Lua would:
--- what Lua answers for it is the core's answer.
+-- The language's `as` asserts a type without checking it, and the core passes a value
+-- on as Lua would. Typed code checks it where the value becomes an integer in a
+-- register, and a fraction stops the program there.
 
 local M = {}
 
@@ -290,7 +290,7 @@ return Probe
     ).byName
     for _, name in ipairs({"literal", "integer", "loop", "boxedInteger"}) do
         local fn = assert(functions["Probe." .. name], "missing named function " .. name)
-        test.eq(program.opcodes(fn).GetIdx, 1, name .. " indexes once")
+        test.eq(program.opcodes(fn)["GETIDX.V"], 1, name .. " indexes once")
     end
     assert(program.holds(functions["Probe.literal"], "num", "2.0"), "literal float producer")
     assert(program.holds(functions["Probe.integer"], "int64", "3"), "actual typed integer local")
@@ -360,27 +360,28 @@ end
 
 function M.signedWideArithmeticIsExact()
     local source = [[
-return function(): (string, string, string, string, string, boolean, boolean, boolean, boolean)
+return function(): (boolean, string, string, string, string, boolean, boolean, boolean, boolean)
     local largest: integer = 9223372036854775807
     local one: integer = 1
     local small: integer = 7
     local other: integer = 3
-    return tostring(largest + one), tostring(largest - one), tostring(small & other),
+    local fits = pcall(function(): integer
+        return largest + one
+    end)
+    return fits, tostring(largest - one), tostring(small & other),
         tostring(small | other), tostring(small ~ other),
         small > other, small >= other, small < other, small <= other
 end
 ]]
     local run = compile("nupp.fixtures.vmindexkeytest.signedNativeArithmetic.fragment", source)
-    -- Every number the function holds is an exact integer, the wrapped sum
-    -- included: none went through a float.
-    local exact, wrapped = true, false
+    -- Every number the function holds is an exact integer: none went through a float.
+    local exact = true
     for _, fn in ipairs(listed("nupp.fixtures.vmindexkeytest.signedNativeArithmetic.fragment", source).functions) do
         exact = exact and not holdsKind(fn, "num")
-        wrapped = wrapped or program.holds(fn, "int64", "-9223372036854775808")
     end
-    test(exact and wrapped)
-    local sum, difference, both, either, exclusive, greater, atLeast, less, atMost = run()
-    test.eq(sum, "-9223372036854775808")
+    test(exact)
+    local fits, difference, both, either, exclusive, greater, atLeast, less, atMost = run()
+    test.eq(fits, false, "a sum past the largest integer stops")
     test.eq(difference, "9223372036854775806")
     test.eq(both, "3")
     test.eq(either, "7")
@@ -415,8 +416,9 @@ end
 ]]
     )
     local events, ok, less, atLeast = run()
-    test.eq(events, "LR")
-    test.eq(ok, true)
+    -- `left` answers in a register, so its fraction stops the program there.
+    test.eq(events, "L")
+    test.eq(ok, false)
     test.eq(less, false)
     test.eq(atLeast, true)
 end
@@ -539,10 +541,13 @@ function Probe.subtract(value: integer): integer return value - 1LL end
 function Probe.band(value: integer): integer return value & 3LL end
 function Probe.bor(value: integer): integer return value | 8LL end
 function Probe.bxor(value: integer): integer return value ~ 3LL end
-function Probe.boundaries(): (string, string, string)
+function Probe.boundaries(): (string, boolean, string)
     local zero: integer = 0
     local largest: integer = 9223372036854775807LL
-    return tostring(zero + 9007199254740993LL), tostring(largest + 1LL), tostring(0LL - largest - 1LL)
+    local fits = pcall(function(): integer
+        return largest + 1LL
+    end)
+    return tostring(zero + 9007199254740993LL), fits, tostring(0LL - largest - 1LL)
 end
 return Probe
 ]]
@@ -553,19 +558,19 @@ return Probe
         local fn = assert(functions["Probe." .. name], "missing named function " .. name)
         test.eq(#fn.constants, 1, name .. " holds its literal alone")
         assert(program.holds(fn, "int64", literal), name .. " literal is an exact integer")
-        test.eq(program.opcodes(fn).K, 1, name .. " loads it once")
+        test.eq(program.opcodes(fn).KINT, 1, name .. " loads it once")
     end
     test.eq(api.add(7), 8)
-    test.eq(pcall(api.add, 1.5), true)
+    test.eq(pcall(api.add, 1.5), false)
     test.eq(pcall(api.add, "7"), false)
     test.eq(api.left(7), 8)
     test.eq(api.subtract(7), 6)
     test.eq(api.band(7), 3)
     test.eq(api.bor(7), 15)
     test.eq(api.bxor(7), 4)
-    local exact, overflow, minimum = api.boundaries()
+    local exact, fits, minimum = api.boundaries()
     test.eq(exact, "9007199254740993")
-    test.eq(overflow, "-9223372036854775808")
+    test.eq(fits, false)
     test.eq(minimum, "-9223372036854775808")
 end
 
@@ -651,8 +656,8 @@ local text = pcall(function(): integer return 1LL + (word as integer) end)
 return events, fractional, missing, text
 ]]
     )
-    test.eq(events, "LR")
-    test.eq(fractional, true)
+    test.eq(events, "L")
+    test.eq(fractional, false)
     test.eq(missing, false)
     test.eq(text, false)
 end

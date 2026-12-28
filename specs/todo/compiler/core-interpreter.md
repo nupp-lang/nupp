@@ -93,10 +93,9 @@ two paths, NaN and the infinities (`NUPP2413`).
 | `src/nupp/build/declarations/` | The generator |
 | `build/generated/nupp/` | The typed step function, which the runtime build generates and never checks in |
 
-The old route keeps running beside it. The compiler is built and run by
-today's core until phase 4 of the core rewrite, and `nupp run --core typed`
-and `nupp build --core typed` run a program on the new one. The option is
-removed once the new core builds the compiler.
+The old route keeps running beside it until the untyped bytecode is deleted.
+Programs and the compiler are built for the new core, and `NUPP_CORE_TYPED=0`
+builds them for the old one, to compare the two while both are there.
 
 ### Declarations and handlers
 
@@ -548,9 +547,9 @@ doesn't capture, and one that takes or gives a typed object.
 An image holds the sections [image format](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
 lists. The runtime keeps today's decoder until the pin moves past this format.
 The loader runs the verifier over every function before running any, and an
-image from an untrusted source is always verified. `nupp bc --core typed`
-prints typed bytecode beside its source lines, and `nupp lsp artifact --kind
-bytecode` shows it when the file is built with the new core.
+image from an untrusted source is always verified. `nupp bc`
+prints typed bytecode beside its source lines, and
+`nupp lsp artifact --kind bytecode` shows it too.
 
 ### Checking objects
 
@@ -697,8 +696,8 @@ says.
 
 ### Measurement
 
-`bench/gates/fixtures/awfy/run` takes `AWFY_NUPP_CORE=typed`, which builds the
-Nupp side with `--core typed`. The ratio of the new interpreter to today's guest
+`bench/gates/fixtures/awfy/run` builds the Nupp side for the new core, or with
+`NUPP_CORE_TYPED=0` for the old one. The ratio of the new interpreter to today's guest
 interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
 [performance tuning](../performance/performance-tuning.md#tasks)'s
 `interp-measured`. No task here waits on it.
@@ -819,7 +818,7 @@ graph TD
     - In-process tests round-trip every instruction form, `EXT` and `WIDE`, constant pools and frame layout tables through the encoder and decoder.
 - [ ] `interp-lowering` Lower checked code to typed bytecode (**PHASE**)
   - [ ] `interp-lower-core` Lower functions, slots, constants and control flow (R2)
-    - The lowering writes every function of the compiler's own sources with slot kinds from types and no tagged slot outside `box`, and `nupp bc --core typed` prints them beside their source lines.
+    - The lowering writes every function of the compiler's own sources with slot kinds from types and no tagged slot outside `box`, and `nupp bc` prints them beside their source lines.
   - [x] `interp-lower-placement` Record placement in the allocation opcodes (R4)
     - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, except the region class, whose sites arrive with [`Region<T>`](../runtime/regions.md#tasks), and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
     - A frame object a loop builds follows [allocation in a loop](nogc.md#allocation-in-a-loop): in-process tests run a loop of 10,000,000 iterations that builds one an iteration, and check the reason given for one that outlives its iteration.
@@ -841,13 +840,13 @@ graph TD
   - [x] `interp-typed-calls` Pass arguments and results in typed slots (R2)
     - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
-    - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
+    - `nupp run` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
     - A function cast from `any` to a function type is safe to call with any signature, as [calls through a function value](#calls-through-a-function-value) says. In-process tests call functions through wrong signatures and use the results in typed arithmetic, a record field read and an index. Typed code is not the default before this holds.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
-    - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
+    - `./bin/nupp test --group=conformance` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
   - [x] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
     - It also generates functions that call each other by name, through a variable and through a cast that names the wrong signature, call themselves, C and an interface's method, take and answer records, lists, strings and `any` values, yield, raise and catch, and the same programs run on stitched code with `NUPP_CORE_JIT=1`.

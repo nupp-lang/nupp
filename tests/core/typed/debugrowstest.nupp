@@ -31,6 +31,11 @@ const CLASSES_AT = 5
 const FUNCTION_WORDS = 6
 const VARIABLE_WORDS = 7
 const RANGE_WORDS = 5
+const LAYOUTS = 6
+const LAYOUTS_AT = 7
+const LAYOUT_WORDS = 6
+const MEMBER_WORDS = 3
+const IN_OBJECT = 7
 const CLASS_WORDS = 4
 const FIELD_WORDS = 3
 const IN_FLOAT = 3
@@ -85,7 +90,7 @@ local function compiled(source: string, typed: boolean, rows: boolean): (string?
 
             return loader("nupp.compiler.vm.corechunk").compileProgram(source, "rows.nupp", "@rows.nupp", "main")
         end)
-        loader("nupp.compiler.vm.coregraphexecutable").useTyped(false)
+        loader("nupp.compiler.vm.coregraphexecutable").useTyped(nil)
         if not ok then
             return {problem = bytes}
         end
@@ -238,6 +243,110 @@ return Account(name = "a", token = "t").name
     test.eq(marked(derived, "name"), false)
 end
 
+-- A record typed code keeps as words, which names nothing about itself.
+const OBJECTS = [==[
+local record Body
+    mass: float
+    name: string
+    hits: integer
+end
+
+local function weigh(body: Body, by: float): number
+    local total = body.mass * by
+    if total < 0.0 then
+        error(body.name)
+    end
+
+    return total + body.hits
+end
+
+local function run(count: integer): number
+    local body = Body(mass = 1.5, name = "b", hits = count)
+
+    return weigh(body, 2.0) + weigh(body, 4.0)
+end
+
+return run(3)
+]==]
+
+-- Each layout's row and what it says: its record's name, its word counts, and its
+-- fields as `name:word:offset`.
+local function layoutsOf(bytes: string): {{
+    at: integer,
+    said: string
+}}
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+    local out: {{
+        at: integer,
+        said: string
+    }} = {}
+
+    local function text(at: integer): string
+        return bytes:sub(block + at + 9, block + at + 8 + word(bytes, block + at))
+    end
+
+    for index = 0, word(bytes, block + LAYOUTS * 8) - 1 do
+        local row = block + word(bytes, block + LAYOUTS_AT * 8) + index * LAYOUT_WORDS * 8
+        local parts = {text(word(bytes, row + 8)), tostring(word(bytes, row + 16)), tostring(word(bytes, row + 24))}
+        for number = 0, word(bytes, row + 32) - 1 do
+            local member = block + word(bytes, row + 40) + number * MEMBER_WORDS * 8
+            parts[
+                #parts + 1
+            ] = ("%s:%d:%d"):format(text(word(bytes, member)), word(bytes, member + 8), word(bytes, member + 16))
+        end
+        out[index + 1] = {at = row, said = table.concat(parts, " ")}
+    end
+
+    return out
+end
+
+function M.aRecordKeptAsWordsSaysWhatTheyAre(): nil
+    if not typedchunks.runtimeRunsTyped() then
+        return
+    end
+    test(sameCode(OBJECTS, true))
+    test.eq(#layoutsOf(chunkOf(OBJECTS, false, true)), 0, "untyped code keeps tables")
+    local bytes = chunkOf(OBJECTS, true, true)
+    local layouts = layoutsOf(bytes)
+    -- The maker and the function that is lent it say the same, once.
+    test.eq(#layouts, 1)
+    test.eq(layouts[1].said, "Body 1 2 name:1:0 mass:3:1 hits:2:2")
+    local owners: {[string]: boolean} = {}
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+    local owner = ""
+    eachRow(bytes, function(kind: string, at: integer, _: integer): nil
+        if kind == "function" then
+            local name = block + word(bytes, at)
+            owner = bytes:sub(name + 9, name + 8 + word(bytes, name))
+        elseif kind == "range" and word(bytes, at + 2 * 8) == IN_OBJECT then
+            owners[owner] = true
+            test.eq(word(bytes, at + 4 * 8), 0, "its layout is the only one")
+        end
+    end)
+    test(owners.run and owners.weigh, "the maker and the borrower both know where it is")
+
+    local function changed(at: integer, value: string): any
+        return (load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
+    end
+
+    const FAR = ("\255"):rep(8)
+    for index = 0, LAYOUT_WORDS - 1 do
+        test.eq(changed(layouts[1].at + index * 8, FAR), nil, "layout word " .. tostring(index))
+    end
+    local member = block + word(bytes, layouts[1].at + 5 * 8)
+    for index = 0, MEMBER_WORDS - 1 do
+        test.eq(changed(member + index * 8, FAR), nil, "field word " .. tostring(index))
+    end
+    -- A reference word read as a number, and a raw one as a reference.
+    test.eq(changed(member + 8, "\2" .. ("\0"):rep(7)), nil)
+    test.eq(changed(member + MEMBER_WORDS * 8 + 8, "\1" .. ("\0"):rep(7)), nil)
+    eachRow(bytes, function(kind: string, at: integer, _: integer): nil
+        if kind == "range" and word(bytes, at + 2 * 8) == IN_OBJECT then
+            test.eq(changed(at + 4 * 8, "\1" .. ("\0"):rep(7)), nil, "a layout there is none of")
+        end
+    end)
+end
+
 -- A program can change the chunks it loads, so rows that don't hold are refused.
 function M.rowsThatDoNotHoldAreRefused(): nil
     local bytes = chunkOf(PROGRAM, false, true)
@@ -248,7 +357,7 @@ function M.rowsThatDoNotHoldAreRefused(): nil
     end
 
     -- The header: its format, size, counts and where the tables are.
-    for index = 0, 5 do
+    for index = 0, 7 do
         test.eq(changed(block + index * 8, ("\255"):rep(8)), nil, "header word " .. tostring(index))
     end
     test.eq(changed(HEADER + DEBUG * 8, ("\0"):rep(8)), nil, "no block where the descriptor says")
