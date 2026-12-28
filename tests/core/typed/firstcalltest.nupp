@@ -1235,9 +1235,11 @@ local function profiled(jit: string): any
     test.eq(table.concat(answer.answers, " "), "3 3 -3 3")
 
     -- Three entries, one loop and one site; the loop goes back the same number of times
-    -- a call; the site saw the second function three times, the first six before.
+    -- a call; the site saw the second function three times, the first six before. After
+    -- how often its guess was wrong and what it had no room for, the site has the first
+    -- four functions it saw and how often.
     local words, once = answer.words, answer.once
-    test.eq(#words, 10)
+    test.eq(#words, 19)
     test.eq(table.concat(words, " ", 1, 3), "3 1 1")
     test.eq(table.concat(once, " ", 1, 3), "2 1 1")
     test.eq(words[4], once[4], "one loop header")
@@ -1246,6 +1248,7 @@ local function profiled(jit: string): any
     test.eq(words[6], once[6], "one call site")
     test.eq(table.concat(words, " ", 8, 10), "3 2 0")
     test.eq(table.concat(once, " ", 8, 9), "6 1")
+    test.eq(table.concat(words, " ", 11, 19), ("0 %d 6 %d 3 0 0 0 0"):format(once[7], words[7]))
     test(once[7] ~= 0 and once[7] ~= words[7], "both functions gave the site one answer")
 
     return answer
