@@ -211,6 +211,18 @@ function M.anAliasSaysItsBoundsAndDefaults(): nil
     assert(interfaceOf(alias) ~= interfaceOf((alias:gsub("<T>", "<T = string>"))), "a default")
 end
 
+-- A parameter's id counts what the session has declared, so a digest that says it
+-- depends on what was checked before.
+function M.aCleanupGivenAsAParameterIsNamedByItsPlace(): nil
+    local function held(declared: string): string
+        local cleanup = T.constvar("cleanup", "function", declared)
+
+        return interfacehash.typeText(T.affine(T.number, {T.constFunctionCleanup(cleanup)}))
+    end
+
+    testAssert.eq(held("first"), held("second"), "one parameter, declared twice")
+end
+
 function M.aKindOfTypeTheDigestDoesNotKnowIsRefused(): nil
     local ok, problem = pcall(interfacehash.typeText, {tag = "invented", id = "t0", of = T.string})
     assert(not ok, "an unknown kind of type has no digest")
