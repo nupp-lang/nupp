@@ -1,4 +1,5 @@
--- Parse as integer arithmetic, retaining all bits above binary64 precision.
+-- Parse as integer arithmetic, retaining all bits above binary64 precision. The digits
+-- add up as a `uint64`, whose arithmetic wraps, since a literal may set the top bit.
 export function integer(text: string): int64
     local negative = text:sub(1, 1) == "-"
     if negative or text:sub(1, 1) == "+" then
@@ -13,13 +14,13 @@ export function integer(text: string): int64
     if base == 10 and #text == 20 then
         assert(text <= "18446744073709551615", "S0 reader: integer overflow")
     end
-    local value: int64 = 0
+    local value: uint64 = 0ULL
     for at = 1, #text do
         local byte = text:byte(at)
         local digit: int64 = byte >= 97 and byte - 87 or byte - 48
         assert(digit >= 0 and digit < base, "S0 reader: malformed integer")
-        value = value * base + digit
+        value = value * (base as uint64) + (digit as uint64)
     end
 
-    return negative and -value or value
+    return (negative and 0ULL - value or value) as int64
 end

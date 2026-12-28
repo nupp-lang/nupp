@@ -362,11 +362,11 @@ export function install(c: state.Checker): state.ExprHandlers
             local text = F.NumberLit.token(c.view, node).text:gsub("_", ""):gsub("[uUlL]+$", "")
             local wide = node.inferredType and (node.inferredType.tag == "int64" or node.inferredType.tag == "uint64")
             if wide and text:match("^%d+$") then
-                local word: integer = 0
+                local word: uint64 = 0ULL
                 for index = 1, #text do
-                    word = word * 10 + (text:byte(index) as integer) - 48
+                    word = word * 10ULL + (((text:byte(index) as integer) - 48) as uint64)
                 end
-                return word
+                return word as integer
             end
             return tonumber(text)
         elseif F.Paren.is(c.view, node) then
