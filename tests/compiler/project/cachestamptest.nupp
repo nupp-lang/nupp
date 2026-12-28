@@ -10,6 +10,7 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
 local stable: any = loader("nupp.compiler.stable")
+local testAssert = require("assert")
 -- The codec the store writes with: the VM's plain codec where the host has one.
 local codec: any = loader("tests.helpers.plaincodec")
 
@@ -479,6 +480,36 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
         edited ~= nil and edited ~= whole and edited ~= missing,
         "an edited library module left the record as it was"
     )
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- `require("ffi")` answers with the library's `nupp.host.internal.ffi`. A project with
+-- a file of that name, as this one has, declares other types in it, and checking a
+-- reader of the library's does not check that file.
+function M.aLibraryTypeIsNotLookedUpInAProjectFileOfItsName(): nil
+    local incremental: any = loader("nupp.compiler.project.incremental")
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["src/nupp/host/internal/ffi.nupp"] = "export const OWN = 1\n",
+        ["src/holds.nupp"] = "export const ffi = require(\"ffi\")\n",
+        [
+            "src/reads.nupp"
+        ] = "local holds = require(\"holds\")\n\nexport function size(): integer?\n    return holds.ffi.sizeof(\"int\")\nend\n",
+    })
+    local checked: {string} = {}
+    local inc = incremental.new(dir, {
+        cache = false,
+        bodies = true,
+        observe = {
+            checking = function(path: string): nil
+                checked[#checked + 1] = path:match("([^/]+)$") as string
+            end,
+            checked = function(_: string): nil
+            end,
+        }
+    })
+    testAssert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
+    testAssert.eq(table.concat(checked, " "), "reads.nupp holds.nupp", "the files checked")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

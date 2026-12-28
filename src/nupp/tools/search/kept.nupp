@@ -171,7 +171,7 @@ export function new(project: index.Index): Kept
             local surface = surfaceOf(path)
             read[path] = surface.hash
             for _, name in ipairs(surface.modules) do
-                local reached = inc.modulePath(name)
+                local reached = inc.modulePath(interfacehash.libraryModule(name) or name)
                 if reached then
                     add(reached)
                 end

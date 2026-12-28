@@ -763,6 +763,11 @@ export function new(rootDir: string, opts: table?): Inc
             end
             while #pending > 0 do
                 local owner = table.remove(pending) as string
+                local library = interfacehash.libraryModule(owner)
+                if library ~= nil then
+                    self:get("bundledModule", library)
+                    continue
+                end
                 -- Only a project module answered by the file of that name: a nominal
                 -- a carried or bundled module declares has no project file whose
                 -- check could change it, and checking that source as a project
