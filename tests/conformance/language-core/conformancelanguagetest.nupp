@@ -397,7 +397,7 @@ return sum.x + sum.y
 ]]
         test.eq(conformance.run(source), 10.0)
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(

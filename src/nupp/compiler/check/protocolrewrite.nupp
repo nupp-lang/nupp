@@ -1,7 +1,7 @@
 --[[
 Uses of the method protocol, written as the calls they mean.
 
-An operator on a value with protocol methods stays an operator, because the
+An operator on a record with protocol methods stays an operator, because the
 runtime finds its method. Indexing, iteration and literals are calls instead, so
 the checker writes the call in place of the source before typing it:
 
@@ -12,6 +12,9 @@ the checker writes the call in place of the source before typing it:
 - on an `Array<T>`, `a[i]` and `#a` are the element and the count of the list it holds
   (nupp.compiler.check.editioncollections);
 - `{...}` where a type with `__literal` is expected builds one of those;
+- in edition 2, `a + b` on a struct with an `__add` method is `a:__add(b)`, and so for
+  the other operators but `==`: the runtime would add to a struct's storage as to a
+  pointer. `a < b` is `a:__cmp(b) < 0`;
 - a type variable's `<`, `:__eq`, `:__hash` and `:__cmp` go through
   `nupp.runtime.protocol` and `nupp.protocol`, which answer for primitives too.
 
@@ -29,6 +32,7 @@ local repeated = require("nupp.compiler.check.repeated")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
 local editioncollections = require("nupp.compiler.check.editioncollections")
+local structvalues = require("nupp.compiler.check.structvalues")
 
 const RUNTIME = "\"nupp.runtime.protocol\""
 const PUBLIC = "\"nupp.protocol\""
@@ -114,7 +118,8 @@ local function pathRoot(node: any): string?
 end
 
 --- `node` itself when evaluating it later gives the same value, and otherwise a
---- local of name `name` holding it, whose declaration is added to `stats`.
+--- local of name `name` holding it, whose declaration is added to `stats`. A struct is
+--- held in place, since a store through the local is one to the struct `node` names.
 local function hold(c: state.Checker, node: any, name: string, stats: {any}, assigned: {[string]: boolean}): any
     if node.kind == "string" or node.kind == "number" then
         return node
@@ -124,6 +129,7 @@ local function hold(c: state.Checker, node: any, name: string, stats: {any}, ass
         return node
     end
     local at = firstToken(c.view, node)
+    node.readInPlace = true
     stats[#stats + 1] = localStatement(at, name, node)
 
     return nameNode(at, name)
@@ -524,6 +530,66 @@ export function comparison(c: state.Checker, node: any, left: T.Type, right: T.T
             node.rhs
         })
     )
+
+    return true
+end
+
+-- Whether `t` is a struct whose method `name` edition 2 calls for an operator.
+local function structMethod(c: state.Checker, t: T.Type, name: string?): boolean
+    return c.edition == 2
+        and name ~= nil
+        and structvalues.named(t) ~= nil
+        and methodOf(T.unwrapOwnership(t), name as string) ~= nil
+end
+
+--- Whether the binary operator `op` between values of types `left` and `right` is a
+--- call of a struct's method.
+export function calls(c: state.Checker, op: string, left: T.Type, right: T.Type): boolean
+    local name = protocolmethods.operator(op)
+
+    return structMethod(c, left, name)
+        or name ~= nil and protocolmethods.COMMUTATIVE[name] == true and left ~= T.any and structMethod(c, right, name)
+end
+
+--- Rewrites an operator on a struct into the call of its method, and answers whether it
+--- did.
+export function operation(c: state.Checker, node: any, left: T.Type, right: T.Type): boolean
+    local op: string = node.op.kind
+    local at = firstToken(c.view, node)
+    if COMPARISONS[op] and structMethod(c, left, "__cmp") then
+        local order = methodCall(at, node.lhs, "__cmp", {node.rhs})
+        become(c.view, node, syntax.binop(order, op, syntax.numberNode(at, 0), at))
+
+        return true
+    elseif not calls(c, op, left, right) then
+        return false
+    end
+    local name = protocolmethods.operator(op) as string
+    if structMethod(c, left, name) then
+        become(c.view, node, methodCall(at, node.lhs, name, {node.rhs}))
+
+        return true
+    end
+    -- The method's receiver is on the right, and the left is evaluated first.
+    if not editioncollections.calm(node.lhs) and not editioncollections.calm(node.rhs) then
+        c.diag("NUPP2003", node, ("%q calls a method of the struct on its right after both sides"):format(op), nil, {
+            help = "bind one side to a local first"
+        })
+    end
+    become(c.view, node, methodCall(at, node.rhs, name, {node.lhs}))
+
+    return true
+end
+
+--- Rewrites `-x` or `~x` on a struct into the call of its method, and answers whether
+--- it did.
+export function negation(c: state.Checker, node: any, t: T.Type): boolean
+    local op: string = node.op.kind
+    local name = op == "-" and "__unm" or op == "~" and "__bnot" or op == "#" and "__len" or nil
+    if not structMethod(c, t, name) then
+        return false
+    end
+    become(c.view, node, methodCall(firstToken(c.view, node), node.operand, name as string, {}))
 
     return true
 end

@@ -1708,12 +1708,13 @@ export function install(c: state.Checker): state.StatHandlers
             c.checkStat(stat)
             return
         end
-        if c.edition == 2
-            and editionwidths.compounds(S.kind(view, opTok):sub(1, -2), repeated.peek(c, assignTarget))
-        then
-            protocolrewrite.expanded(c, stat)
-            c.checkStat(stat)
-            return
+        if c.edition == 2 then
+            local op, held = S.kind(view, opTok):sub(1, -2), repeated.peek(c, assignTarget)
+            if editionwidths.compounds(op, held) or protocolrewrite.calls(c, op, held, T.any) then
+                protocolrewrite.expanded(c, stat)
+                c.checkStat(stat)
+                return
+            end
         end
         local targetT, moves = repeated.first(c, assignTarget)
         if constModuleField(assignTarget) then

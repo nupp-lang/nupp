@@ -496,6 +496,11 @@ export function install(c: state.Checker): state.ExprHandlers
         if t.tag == "const" then
             t = t.inner
         end
+        if protocolrewrite.negation(c, node, t) then
+            return repeated.keeping(c, {operand}, function(): Type
+                return c.infer(node)
+            end)
+        end
         local op = opTok.kind
         if op == "-" then
             local mm = c.metamethodOf(t, "__unm")
@@ -685,7 +690,7 @@ export function install(c: state.Checker): state.ExprHandlers
         else
             lt, rt = c.infer(lhs), c.infer(rhs)
         end
-        if protocolrewrite.comparison(c, node, lt, rt) then
+        if protocolrewrite.comparison(c, node, lt, rt) or protocolrewrite.operation(c, node, lt, rt) then
             return repeated.keeping(c, {lhs, rhs}, function(): Type
                 return c.infer(node)
             end)

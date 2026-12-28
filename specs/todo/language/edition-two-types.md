@@ -79,8 +79,11 @@ changing a field changes the caller's. Edition 2 copies at each binding,
 argument, return and store. The lowering makes every copy
 first, and then leaves one out where the effects show that neither side is
 written or kept while both are live. Reading a nested struct or an array's
-element in place stays a borrow, and so does an `exclusive` parameter, which
+element in place copies nothing, and neither does an `exclusive` parameter, which
 is how a function changes its caller's struct.
+
+Two structs are equal when their fields are, so one that holds `NaN` isn't equal to
+itself.
 
 A closure and its surroundings share a variable that is assigned after the
 capture, and for a struct variable, writing a field such as `p.x = 2` on either
@@ -198,15 +201,15 @@ graph TD
       - Mixing two widths is an error whose fix writes the conversion, and "mixing widths is refused" passes without its pending mark.
     - [ ] `values-integer-division` Refuse `/` on integers (R1)
       - The error offers `//` and a conversion to `f64`, `nupp migrate --edition 2` handles each integer `/` by a rule of its own, and "integer slash is refused" passes without its pending mark.
-  - [ ] `values-structs` Treat a struct as a value
-    - [ ] `values-struct-copies` Copy a struct where it is bound, passed or stored (R2)
+  - [x] `values-structs` Treat a struct as a value
+    - [x] `values-struct-copies` Copy a struct where it is bound, passed or stored (R2)
       - A struct is built from named fields, `Point(x = 1)`, and an in-process test changes one side after each of binding, passing, returning and storing in a field or element, and the other side keeps its value, plain and typed.
       - A field changed after a closure captures the struct shows on both sides, whichever side changed it, plain and typed.
       - An `exclusive` parameter changes the caller's struct, and a pointer to a struct keeps its meaning.
       - The conformance cases about structs and their operators pass without their pending marks. "An operator is a method of its type" has `f32` fields, so it also needs `values-number-locals`.
-    - [ ] `values-struct-elided` Leave out the copies nobody can observe (R2)
+    - [x] `values-struct-elided` Leave out the copies nobody can observe (R2)
       - An in-process test counts the copies a program makes: none for a callee that only reads, and one where either side is written while both are live.
-    - [ ] `values-struct-migrate` Flag the sites whose meaning changes (R2, R5)
+    - [x] `values-struct-migrate` Flag the sites whose meaning changes (R2, R5)
       - `nupp migrate --edition 2` flags each binding, argument and store after which either side is written, and rewrites none of them, with an in-process test of a flagged and an unflagged site for each.
   - [ ] `values-arrays` Give arrays a type of their own
     - [ ] `values-array-type` Name, build and bound arrays (R3)

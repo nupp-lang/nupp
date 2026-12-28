@@ -556,8 +556,8 @@ local function construction(st: any, node: any): any
 end
 
 -- The values a call's arguments give, in the order they are written. A struct's named
--- fields give theirs; which field takes each is the checker's binding of them, which the
--- profile reads.
+-- fields give theirs; which field takes each is the checker's binding of them, which
+-- the profile reads.
 local function argumentValues(st: any, node: any): {any}
     local out: {any} = {}
     for i, arg in ipairs(node.args.exprs or {}) do

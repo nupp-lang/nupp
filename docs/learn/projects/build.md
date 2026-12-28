@@ -143,6 +143,33 @@ range, or 0 for a NaN. Converting to `f32` or `f64` rounds to the nearest value.
 `/` divides floats. Between integers it is refused (`NUPP2172`), with fixes that
 write `//`, which rounds down, or a conversion to `f64`.
 
+A struct is a value in edition 2. Binding it to a name, passing it, returning it and
+storing it in a record, a table or a variable each give the new place a copy, and a
+loop variable is a copy of its element. A struct is built from its field names:
+
+```text
+local struct Point
+    x: i64
+    y: i64
+end
+
+local a = Point(x = 1)
+local b = a
+b.x = 2                             -- a.x is still 1
+
+local function reset(exclusive p: Point): nil
+    p.x = 0
+end
+reset(a)                            -- a.x is 0
+```
+
+A method changes the struct it is called on, an `exclusive` parameter changes the
+caller's, and `line.to.x = 3` changes `line`, since none of them gives a struct a new
+place. A closure shares the variable it captures. Two structs are equal when their
+fields are, or as their type's `__eq` says. Other operators call the struct's method,
+such as `__add` for `+`. The compiler leaves out a copy that no
+program can notice, so passing a struct to a function that only reads it costs nothing.
+
 A `{}` takes the type its destination expects. An empty one bound to a local
 with no annotation has none, and is refused with a fix that writes the
 annotation its first use implies, such as `{string}` for a local appended
@@ -202,12 +229,14 @@ The positions `string.find`, `utf8.decodeat` and `utf8.decodebefore` report
 are left alone where every use of them is a library position or a test of
 whether there was one, since both sides move together. Every other site that
 edition 2 reads differently is reported as a `NUPP2157` warning with its rule
-(`loop`, `position`, `bytes`, `sized`, `constant`, `width`, `groups` or `manifest`) and its reason, and is
+(`loop`, `position`, `bytes`, `sized`, `constant`, `width`, `struct`, `groups` or `manifest`) and its reason, and is
 left as it was: a position held in a name the tool cannot follow, a numeric key
 into a table with no declared type, a string made from bytes, a file read or C
 that is used as more than bytes, a literal that is not UTF-8, a long sized name
 the package declares as a type of its own, which edition 1 read as the builtin,
-and a constant no edition 2 type holds.
+a constant no edition 2 type holds, and a struct that edition 2 copies where one of
+the two sides is changed afterward, where a function changes a parameter it takes, or
+where one returns a struct that outlives the call.
 
 The `groups.lua` in the package's `tests` directory is renamed `groups.nupp`
 when it checks as Nupp and reads the same in both editions. Otherwise it stays, and the `groups` warnings

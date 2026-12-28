@@ -66,6 +66,11 @@ export function named(t: T.Type?): T.Nominal?
     return nil
 end
 
+--- Whether `node` reads a place, so it may name a struct something else holds.
+export function place(view: syntaxview.View, node: any): boolean
+    return PLACES[S.kind(view, node)] == true
+end
+
 --- Records at argument `node` that its parameter reads it in place: one that borrows
 --- it, or a pointer or C parameter, which is given the bytes' address.
 export function pass(node: any, mode: string?, expected: T.Type?, foreign: boolean): nil

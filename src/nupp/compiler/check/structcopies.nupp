@@ -12,8 +12,14 @@ written while both are live, by `nupp.compiler.check.structwrites`:
   parameter nor lets it out;
 - `return a` gives up the function's own variable, when the variable holds a struct
   made for it.
+
+A comparison is given a copy too, for one kind of struct. The run time calls two values
+that are one storage equal without reading them, but a struct isn't equal to itself
+where a float in it is NaN. Whether a copy was left out would show there, so one side
+is copied where both could be the same struct.
 ]]
 
+local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")
 local structvalues = require("nupp.compiler.check.structvalues")
 local structwrites = require("nupp.compiler.check.structwrites")
@@ -46,8 +52,37 @@ local function rootToken(node: any): any
     return at and at.token
 end
 
---- Marks the names of each `for ... in` that take a struct.
-local function markLoops(c: state.Checker, root: any): nil
+--- Whether a struct of declaration `declared` holds a float, itself or in a struct in
+--- it.
+local function floats(declared: T.Nominal): boolean
+    for _, field in ipairs((declared as any).fieldOrder or {}) do
+        local t: any = T.unwrapOwnership(declared.byname[field] or T.any)
+        while t.tag == "carray" or t.tag == "const" do
+            t = T.unwrapOwnership(t.tag == "carray" and t.elem or t.inner)
+        end
+        local nested = structvalues.named(t)
+        if t.tag == "float64" or t.tag == "float32" or nested ~= nil and floats(nested) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Whether `node` reads a place that holds a struct with a float in it.
+local function holdsFloats(c: state.Checker, node: any): boolean
+    local at = node
+    while S.kind(c.view, at) == "paren" do
+        at = S.field(c.view, at, "expr")
+    end
+    local declared = structvalues.place(c.view, at) and structvalues.named(at.inferredType) or nil
+
+    return declared ~= nil and (declared.byname as any).__eq == nil and floats(declared)
+end
+
+--- Marks the names of each `for ... in` that take a struct, and the comparisons of two
+--- structs that may be one.
+local function markOthers(c: state.Checker, root: any): nil
     if S.kind(c.view, root) == "forinStmt" then
         for _, name in ipairs(S.field(c.view, root, "names")) do
             local definition = name.definition
@@ -57,8 +92,15 @@ local function markLoops(c: state.Checker, root: any): nil
             end
         end
     end
+    if S.kind(c.view, root) == "binop" then
+        local op: string = S.field(c.view, root, "op").text
+        local left, right = S.field(c.view, root, "lhs"), S.field(c.view, root, "rhs")
+        if (op == "==" or op == "~=") and holdsFloats(c, left) and holdsFloats(c, right) then
+            left.structCopy = "comparison"
+        end
+    end
     for _, child in ipairs(syntaxview.children(c.view, root)) do
-        markLoops(c, child)
+        markOthers(c, child)
     end
 end
 
@@ -122,7 +164,7 @@ export function mark(c: state.Checker, root: any): nil
         node.structCopy = use
         sites[#sites + 1] = {node = node, use = use}
     end)
-    markLoops(c, root)
+    markOthers(c, root)
     if #sites > 0 then
         elide(root, sites)
     end
