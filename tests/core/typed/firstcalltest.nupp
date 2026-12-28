@@ -841,6 +841,22 @@ function M.aLoopIsChargedAndStoppedAtItsLimit(): nil
     assert(interpreted >= 299 and interpreted < 4096, "a turn is charged: " .. tostring(interpreted))
     inLoops(function(loops: any): nil
         test.eq(least(loops.count), interpreted, "stitched code charges what the interpreter does")
+
+        -- One that is stitched while the limit holds.
+        local count = run(LOOPS).count
+        local before = service.report().stitched as integer
+        local refused = #service.report().refused
+        local ok, problem = pcall(
+            bounded,
+            function(): integer
+                return count(20000)
+            end,
+            1000
+        )
+        assert(not ok, "the limit holds while a function is stitched")
+        test.contains(tostring(problem), "instruction limit exceeded")
+        assert(service.report().stitched as integer > before, "it was stitched")
+        test.eq(#service.report().refused, refused, table.concat(service.report().refused, "; "))
     end)
 end
 
@@ -853,10 +869,10 @@ function M.aLoopLetsOthersRunWhenItsSliceIsOver(): nil
         return
     end
 
-    -- The slices of 500 instructions that a loop of 20,000 turns takes.
+    -- The slices of 500 instructions that a loop of 19,900 turns takes.
     local function slices(count: any): integer
         local task = coroutine.create(function(): integer
-            return count(20000)
+            return count(19900)
         end)
         local taken: integer = 0
         repeat
@@ -864,7 +880,7 @@ function M.aLoopLetsOthersRunWhenItsSliceIsOver(): nil
             taken += 1
             assert(outcome[1] == 1 or outcome[1] == 5, tostring(outcome[2]))
             if outcome[1] == 1 then
-                test.eq(outcome[2], 200010000)
+                test.eq(outcome[2], 198014950)
             end
         until outcome[1] == 1
 
@@ -875,6 +891,7 @@ function M.aLoopLetsOthersRunWhenItsSliceIsOver(): nil
     assert(interpreted >= 40, ("%d slices"):format(interpreted))
     inLoops(function(loops: any): nil
         test.eq(slices(loops.count), interpreted, "stitched code stops as often")
+        test.eq(slices(run(LOOPS).count), interpreted, "stitching a function takes none of its task's slices")
     end)
 end
 
