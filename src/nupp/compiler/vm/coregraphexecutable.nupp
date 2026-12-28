@@ -355,6 +355,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if signature ~= nil then
         typedentries.name(pool, signature, g.nparams as integer)
     end
+    local folded = typedValues and typedvalues.folded(g, immediateOperands, array, stacked) or typedvalues.none()
 
     local function integerConstant(value: integer): integer
         local text = imagebytes.widetextbytes(tostring(value))
@@ -419,8 +420,20 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return #instructions
     end
 
+    -- The constants whose load waits for the first operation to read the register, by
+    -- value: one read only by operations of its block, which may all take it boxed.
+    local waiting: {[integer]: {
+        instruction: {any},
+        position: integer
+    }} = {}
+
     -- Typed value `value`'s register.
     local function register(value: integer): integer
+        local load = waiting[value]
+        if load ~= nil then
+            waiting[value] = nil
+            emit(load.instruction, load.position)
+        end
         if typedClass[value] == "i" then
             return need(intReg[value], "typed value has no integer register") as integer
         end
@@ -428,9 +441,36 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return need(floatReg[value], "typed value has no float register") as integer
     end
 
+    -- The 64 bits of a numeric constant of `g`, as an integer. The verifier has
+    -- made every one its eight bytes, which can all be ASCII digits.
+    local function constantBits(constant: any): integer
+        local value = constant.value as string
+        need(#value == 8, "numeric constant is not eight bytes")
+        local bits: integer = 0
+        for index = 8, 1, -1 do
+            bits = (bits << 8) | value:byte(index)
+        end
+
+        return bits
+    end
+
+    -- What boxes typed value `value` into value slot `slot`: a small integer constant
+    -- is a value already.
+    local function boxing(slot: integer, value: integer): {any}
+        local index = folded.numbers[value]
+        if index ~= nil and typedClass[value] == "i" then
+            local bits = constantBits(g.constants[(index as integer) + 1])
+            if bits >= -2147483648 and bits <= 2147483647 then
+                return {"KBOX", slot, bits}
+            end
+        end
+
+        return {typedClass[value] == "i" and "BOX.I" or "BOX.F", slot, register(value)}
+    end
+
     -- Boxes typed value `value` into value slot `slot`.
     local function box(slot: integer, value: integer, position: integer): nil
-        emit({typedClass[value] == "i" and "BOX.I" or "BOX.F", slot, register(value)}, position)
+        emit(boxing(slot, value), position)
     end
 
     -- The value slot holding `value`: a typed one is boxed into its own slot
@@ -501,19 +541,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    -- The 64 bits of a numeric constant of `g`, as an integer. The verifier has
-    -- made every one its eight bytes, which can all be ASCII digits.
-    local function constantBits(constant: any): integer
-        local value = constant.value as string
-        need(#value == 8, "numeric constant is not eight bytes")
-        local bits: integer = 0
-        for index = 8, 1, -1 do
-            bits = (bits << 8) | value:byte(index)
-        end
-
-        return bits
-    end
-
     -- Narrows tagged `value` into scratch register `spare` of its class, by `ANYCAST`
     -- where a test in `known` has proved it and by `UNBOX` where only the checker says
     -- it.
@@ -563,12 +590,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 return false
             end
             local bits = constantBits(need(g.constants[(args[1] as integer) + 1], "constant index differs"))
-            if class == "f" then
-                emit({"KF64", register(dst as integer), bits}, position)
-            elseif bits >= -2147483648 and bits <= 2147483647 then
-                emit({"KINT", register(dst as integer), bits}, position)
+            local small = bits >= -2147483648 and bits <= 2147483647
+            local name = class == "f" and "KF64" or small and "KINT" or "KI64"
+            local load = {name, register(dst as integer), bits}
+            if folded.near[dst as integer] then
+                waiting[dst as integer] = {instruction = load, position = position}
             else
-                emit({"KI64", register(dst as integer), bits}, position)
+                emit(load, position)
             end
 
             return true
@@ -685,14 +713,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if from == nil then
                     destinations[#destinations + 1], sources[#sources + 1] = physical(param), physical(source)
                 else
-                    boxes[#boxes + 1] = {from == "i" and "BOX.I" or "BOX.F", physical(param), register(source)}
+                    boxes[#boxes + 1] = boxing(physical(param), source)
                 end
                 late[#late + 1] = {into == "i" and "UNBOX.I" or "UNBOX.F", register(param), physical(param)}
             elseif into ~= nil then
                 local copy = typedCopies[into]
                 copy.to[#copy.to + 1], copy.from[#copy.from + 1] = register(param), register(source)
             elseif from ~= nil then
-                boxes[#boxes + 1] = {from == "i" and "BOX.I" or "BOX.F", physical(param), register(source)}
+                boxes[#boxes + 1] = boxing(physical(param), source)
             else
                 destinations[#destinations + 1], sources[#sources + 1] = physical(param), physical(source)
             end
@@ -967,7 +995,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local rows = variablerows.of(g)
     local emitted: {{debugranges.Emitted}} = {}
     local slotless: {{[integer]: boolean}} = {}
-    local folded = typedValues and typedvalues.folded(g, immediateOperands, array, stacked) or typedvalues.none()
 
     -- Emits operation `at` of a block whose calls without a pack are `held` when it is
     -- part of one, and whether it is.
@@ -1000,6 +1027,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- body typed calls enter with objects.
     local function emitBody(returning: boolean): nil
         starts, patches = {}, {}
+        waiting = {}
         local tracked: {debugranges.Emitted}? = rows ~= nil and {} or nil
         local hidden: {[integer]: boolean} = {}
         if tracked ~= nil then
@@ -1028,6 +1056,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             -- The test its branch runs as one jump, whose operations it replaces.
             local fused = typedValues and typedbranches.fused(block, typedClass, reads, proved[block.id], expected)
                 or nil
+            local chained: integer? = typedValues and typedvalues.chained(block, reads) or nil
             local known = proved[block.id]
             starts[block.id] = #instructions + 1
             local track: debugranges.Emitted? = nil
@@ -1046,6 +1075,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     break
                 end
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+                if at == chained then
+                    hidden[dst as integer] = true
+                    continue
+                end
                 if direct ~= nil and packlessOperation(direct, at, args, dst, position) then
                     if dst ~= nil and direct.descriptors[at] == nil and not direct.yields[at] then
                         -- What only carries a call's arguments to it has no slot.
@@ -1084,8 +1117,19 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     or data ~= nil and (data.reads[at] ~= nil or data.stores[at] ~= nil)
                 local guard: integer? = nil
                 -- A store at a constant key is a table being built.
-                if typedValues and not held and not (op == "SetIdx" and folded.numbers[args[2]]) then
+                if typedValues and not held and not (op == "SetIdx" and folded.numbers[args[2]] ~= nil) then
                     guard = listAccess(op, args, dst, position)
+                end
+                -- A load made in the instructions the list one jumps past is made again
+                -- for a later reader.
+                local passing: {[integer]: {
+                    instruction: {any},
+                    position: integer
+                }} = {}
+                if guard ~= nil then
+                    for value, load in pairs(waiting) do
+                        passing[value] = load
+                    end
                 end
                 -- An operation without a typed form reads its typed operands boxed.
                 if typedValues then
@@ -1295,6 +1339,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if guard ~= nil then
                     local jump = instructions[guard as integer]
                     jump[#jump] = #instructions - (guard as integer)
+                    waiting = passing
                 end
             end
             if track ~= nil and track.stops[#block.op] == nil then
@@ -1336,6 +1381,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     yield nil
                 end
                 case "branch" -> do
+                    if chained ~= nil then
+                        edgeCopies(term.edges[2], position, 0, following)
+                        yield nil
+                    end
                     local truth = fused ~= nil and (fused as typedbranches.Fused).truth or nil
                     local first, second = term.edges[1], term.edges[2]
                     if truth ~= nil and (fused as typedbranches.Fused).negated then
@@ -1590,6 +1639,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             places[body] = function(value: integer): debugranges.Where?
                 if hidden[value] then
                     return nil
+                elseif folded.numbers[value] ~= nil then
+                    -- Its register is written only where something reads it.
+                    local bits = constantBits(g.constants[(folded.numbers[value] as integer) + 1])
+
+                    return {kind = "constant", at = 0, constant = bits}
                 elseif typedClass[value] == "i" and intReg[value] ~= nil then
                     return {kind = "integer", at = intReg[value] as integer}
                 elseif typedClass[value] == "f" and floatReg[value] ~= nil then

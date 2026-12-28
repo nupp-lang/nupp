@@ -83,6 +83,11 @@ export function plainValue(choice: int64): uint64
     return values.NIL + native.word(choice) * PLAIN_STEP
 end
 
+--- The value of `integer`, which 32 bits hold: a value holds 48 in its own word.
+export function smallInteger(integer: int64): uint64
+    return values.TAG_INTEGER | (native.word(integer) & values.PAYLOAD)
+end
+
 --- Whether value bits `value` are a float's: no NaN tag, or the one NaN.
 export function floatBits(value: uint64): boolean
     return value & values.QNAN ~= values.QNAN or value == values.QNAN

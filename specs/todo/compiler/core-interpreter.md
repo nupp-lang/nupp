@@ -146,7 +146,8 @@ plus `control` for moves, constants, jumps and returns:
 | File | Family |
 | --- | --- |
 | `control.nupp` | `MOV.*`, `K.*`, `JMP`, `RET`, `EXT`, `WIDE` |
-| `arith.nupp` | Integer and float arithmetic, wrapping and saturating forms, bitwise operations |
+| `arith.nupp` | Integer and float arithmetic, wrapping and saturating forms |
+| `bits.nupp` | Bitwise operations and shifts on integers |
 | `compare.nupp` | Fused compare and branch |
 | `convert.nupp` | Width and integer-float conversions |
 | `vector.nupp` | Vector arithmetic, loads, shuffles, masks and reductions |

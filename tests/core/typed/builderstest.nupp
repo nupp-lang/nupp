@@ -215,6 +215,36 @@ function M.aLoopOverDynamicDataIsNotUnrolled(): nil
     test.eq(ways, 2)
 end
 
+-- A loop the compiler makes ends in the jump that may have more to do. The graph goes
+-- round without leaving, and leaves only where there is, to come back at no block of
+-- its own.
+function M.aLoopsOwnJumpStaysInTheGraph(): nil
+    local code = {table.unpack(LOOP)}
+    code[9] = {"Jmp", -5}
+    local result = build(code)
+    local g = result.graph
+    local header = result.blocks[5][1]
+    local ways, leaves = 0, 0
+    for edge = 1, #g.targets do
+        ways += g.targets[edge] == header and 1 or 0
+    end
+    for at = 1, #g.heads do
+        leaves += g.terminators[at] == "leave" and 1 or 0
+    end
+    test.eq(ways, 2, "it is reached from ahead of the loop and from its end")
+    test.eq(leaves, 1, "one way out for the interpreter")
+    test.eq(next(result.resumes), nil, "none back in")
+    passes.run(g)
+    flatverify.verify(g)
+    boundscheck.check(g)
+    local asked = 0
+    for id = 1, #g.operations do
+        local quiet = g.operations[id] == "RuntimeCall" and flat.argument(g, id, 1).name == "quiet"
+        asked += quiet and 1 or 0
+    end
+    test.eq(asked, 1, "no pass takes out what it asks each time")
+end
+
 -- What unboxes the arguments of an untyped call is ahead of the typed entry,
 -- and only the interpreter runs it.
 function M.aGraphStartsAtTheTypedEntry(): nil

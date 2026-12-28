@@ -22,10 +22,6 @@ const ICONST = ir.opcode("iconst")
 -- The registers a location may name; a slot's place follows them.
 const REGISTERS = 96
 
--- Bit sets of values are words of this many, a power of two.
-const SET_SHIFT = 6
-const SET_MASK = 63
-
 local function slot(location: integer): integer
     assert(location ~= 0, "S0 checker: missing location")
     return location > 0 and location or REGISTERS - location
@@ -118,81 +114,81 @@ local function backward(
     end
 end
 
--- The values live into each block, in order. A block is looked at again only when
--- more turns out to be live into one it goes to.
-local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target): {{integer}}
-    local blocks = #f.blockStart
-    local words = #f.valueKinds >> SET_SHIFT
-    -- By block, what it reads before making it, what it makes, and what is live into
-    -- it.
-    local needs: {{integer}}, makes: {{integer}}, live: {{integer}} = {}, {}, {}
+-- The blocks that go to each block, once for each edge.
+local function sourcesOf(f: ir.Function): {{integer}}
     local sources: {{integer}} = {}
-    for b = 1, blocks do
-        local need: {integer}, make: {integer} = {}, {}
-        for w = 0, words do
-            need[w], make[w] = 0, 0
+    for b = 1, #f.blockStart do
+        sources[b] = {}
+    end
+    for b = 1, #f.blockStart do
+        for i = f.blockStart[b], f.blockEnd[b] do
+            for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+                local into = sources[f.edgeTarget[e]]
+                into[#into + 1] = b
+            end
         end
+    end
+
+    return sources
+end
+
+-- The values live into each block, in order. Each value is followed from the blocks
+-- that read it before they make it, back to the one that makes it, so this takes room
+-- for what is live and not for every value in every block: a large function has tens
+-- of thousands of both.
+local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target): {{integer}}
+    local sources = sourcesOf(f)
+    local lists: {{integer}} = {}
+    -- By value, the block that makes it, and the last of the places in `readers` that
+    -- names one that reads it first; `earlier` has the place before each.
+    local maker: {integer}, last: {integer} = {}, {}
+    local readers: {integer}, earlier: {integer} = {}, {}
+    for v = 1, #f.valueKinds do
+        maker[v], last[v] = 0, 0
+    end
+    -- By block, the last value found live into it.
+    local reached: {integer} = {}
+    for b = 1, #f.blockStart do
+        lists[b], reached[b] = {}, 0
+        local open: {[integer]: boolean} = {}
         backward(
             f,
             read,
             target,
             b,
             function(value: integer, made: boolean): nil
-                local w, bit = value >> SET_SHIFT, 1 << (value & SET_MASK)
                 if made then
-                    need[w], make[w] = need[w] & ~bit, make[w] | bit
+                    open[value], maker[value] = nil, b
                 else
-                    need[w] = need[w] | bit
+                    open[value] = true
                 end
             end,
             nil
         )
-        needs[b], makes[b], live[b] = need, make, table.move(need, 0, words, 0, {})
-        sources[b] = sources[b] or {}
-        for i = f.blockStart[b], f.blockEnd[b] do
-            for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                local into = sources[f.edgeTarget[e]] or {}
-                into[#into + 1] = b
-                sources[f.edgeTarget[e]] = into
-            end
+        for value in pairs(open) do
+            readers[#readers + 1], earlier[#earlier + 1] = b, last[value]
+            last[value] = #readers
         end
     end
-    local work: {integer}, waiting: {boolean} = {}, {}
-    for b = 1, blocks do
-        work[b], waiting[b] = b, true
-    end
-    while #work > 0 do
-        local b = table.remove(work) as integer
-        waiting[b] = false
-        local into = live[b]
-        for _, from in ipairs(sources[b]) do
-            local before, make = live[from], makes[from]
-            local grew = false
-            for w = 0, words do
-                local more = into[w] & ~make[w] & ~before[w]
-                if more ~= 0 then
-                    before[w], grew = before[w] | more, true
+    local work: {integer} = {}
+    for v = 1, #f.valueKinds do
+        local place = last[v]
+        while place ~= 0 do
+            work[#work + 1], place = readers[place], earlier[place]
+        end
+        while #work > 0 do
+            local b = table.remove(work) as integer
+            if reached[b] ~= v then
+                reached[b] = v
+                local list = lists[b]
+                list[#list + 1] = v
+                for _, from in ipairs(sources[b]) do
+                    if from ~= maker[v] and reached[from] ~= v then
+                        work[#work + 1] = from
+                    end
                 end
             end
-            if grew and not waiting[from] then
-                work[#work + 1], waiting[from] = from, true
-            end
         end
-    end
-    local lists: {{integer}} = {}
-    for b = 1, blocks do
-        local list: {integer} = {}
-        for w = 0, words do
-            local bits = live[b][w]
-            local value = w << SET_SHIFT
-            while bits ~= 0 do
-                if bits & 1 ~= 0 then
-                    list[#list + 1] = value
-                end
-                bits, value = bits >> 1, value + 1
-            end
-        end
-        lists[b] = list
     end
 
     return lists

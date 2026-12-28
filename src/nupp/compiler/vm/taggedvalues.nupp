@@ -466,6 +466,17 @@ export function numericType(t: any): boolean
     return numberType(t) or integerType(t)
 end
 
+--- Integer arithmetic a lowering does on 64 bits rather than on a checked `int64`: it
+--- wraps, so typed code doesn't trap on it.
+export function wrapping(ctx: any, node: any, op: string, args: {integer}): integer
+    local value = ctx.emit(node, op, args, "tagged") as integer
+    if ctx.wraps ~= nil then
+        ctx.wraps(value)
+    end
+
+    return value
+end
+
 export const arithmetic = {["+"] = "Add", ["-"] = "Sub", ["*"] = "Mul", ["%"] = "Mod"}
 
 export const ordering = {["<"] = "Lt", ["<="] = "Le", [">"] = "Lt", [">="] = "Le", ["=="] = "Eq"}

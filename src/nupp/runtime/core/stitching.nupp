@@ -432,14 +432,6 @@ local function headerFrom(frame: voidptr, pc: voidptr): uint64
     return native.address(native.offset(pc, (native.index(native.word(displacement)) + 1) << 4))
 end
 
--- Whether a back edge has more to do than jump, which is the interpreter's.
-local function busy(ctx: voidptr): boolean
-    return native.load64(ctx, context.STATUS) ~= 0ULL
-        or native.load64(ctx, context.CANCELLED) ~= 0ULL
-        or native.load64(ctx, context.REMAINING) ~= context.UNLIMITED
-        or not finalizers.idle(ctx)
-end
-
 -- What `backEdge` answers for a jump to `header`.
 local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint64): uint64
     local first = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("code")))
@@ -453,7 +445,7 @@ local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint
     end
     -- Before the interpreter runs a finalizer from the slot the stitcher answered in.
     local resumed = answered(services, frame, pc)
-    if busy(ctx) then
+    if finalizers.quiet(ctx) ~= 1ULL then
         return INTERPRET
     end
     tiercode.collect(services, functionOf(frame))
@@ -647,13 +639,18 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return STARTED
 end
 
---- Whether the function `frame` runs has code. Every return asks this of the frame it
---- goes back to, so that one to interpreted code costs little more than without a
---- stitcher.
+--- Whether the function `frame` runs has code, or a call made for the stitcher or for
+--- tier 2 returns to it. Every return asks this of the frame it goes back to, so that
+--- one to interpreted code costs little more than without a stitcher.
 export function stitched(ctx: voidptr, frame: voidptr): boolean
-    local state = stateOf(native.loadPointer(ctx, context.SERVICE_SCOPE), frame)
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local state = stateOf(services, frame)
+    if state == 0ULL then
+        return false
+    end
 
-    return state ~= 0ULL and tiercode.usable(native.load64(native.pointer(state), 0))
+    return tiercode.usable(native.load64(native.pointer(state), 0))
+        or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) == native.address(frame)
 end
 
 --- Whether the code `frame` runs is still its function's, with no breakpoint
@@ -681,15 +678,44 @@ local function loopsTo(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint64
     return answer
 end
 
--- Where the code under the one that left `frame` at `pc`, over a wrong guess, goes on.
-local function afterGuess(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr, held: uint64): uint64
-    local id = functionOf(frame)
-    tiercode.mistaken(services, id, profiles.failures(ctx, id, indexOf(frame, pc)))
+-- Where the instruction at `pc` in `frame` goes on in stitched code, over whose guess
+-- tier 2's code left.
+local function pastGuess(services: voidptr, frame: voidptr, pc: voidptr): uint64
+    local held = native.load64(native.pointer(stateOf(services, frame)), 0)
     if not tiercode.usable(held) then
         return INTERPRET
     end
 
     return tiercode.codeAt(frame, pc, tiercode.stitchedUnder(held))
+end
+
+-- Where the code under the one that left `frame` at `pc`, over a wrong guess, goes on,
+-- or STARTED when that has the function compiled again. It is asked for here, since the
+-- program may come to no other place that asks: what runs around it may all be tier
+-- 2's.
+local function afterGuess(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr): uint64
+    local id = functionOf(frame)
+    tiercode.mistaken(services, id, profiles.failures(ctx, id, indexOf(frame, pc)))
+    local asking = ask(ctx, services, frame, pc)
+    if asking ~= INTERPRET then
+        return asking
+    end
+
+    return pastGuess(services, frame, pc)
+end
+
+-- Whether the call for tier 2 that `afterGuess` made from the instruction at `pc` in
+-- `frame` has returned there. One from an entry, a back edge or a typed call is that
+-- instruction's to finish.
+local function guessAnswered(services: voidptr, frame: voidptr, pc: voidptr): boolean
+    if not returned(services, frame, pc)
+        or field(services, native.fieldOffset<guestscope.Services>("asking")) == 0ULL
+    then
+        return false
+    end
+    local opcode = opcodeAt(pc)
+
+    return opcode ~= opcodes.TYPED_ENTER and opcode ~= opcodes.TYPED_CALLT and headerFrom(frame, pc) == 0ULL
 end
 
 --- Where stitched code left for the interpreter at `pc` in `frame`, a call
@@ -704,10 +730,17 @@ export function resume(ctx: voidptr, frame: voidptr, pc: voidptr, failed: uint64
     if state == 0ULL then
         return INTERPRET
     end
-    local held = native.load64(native.pointer(state), 0)
-    if failed ~= 0ULL then
-        return afterGuess(ctx, services, frame, pc, held)
+    if guessAnswered(services, frame, pc) then
+        finish(services, frame)
+
+        return pastGuess(services, frame, pc)
     end
+    -- A call from tier 2's code comes to its function here alone.
+    tiercode.collect(services, functionOf(frame))
+    if failed ~= 0ULL then
+        return afterGuess(ctx, services, frame, pc)
+    end
+    local held = native.load64(native.pointer(state), 0)
     if not tiercode.usable(held) then
         return INTERPRET
     end

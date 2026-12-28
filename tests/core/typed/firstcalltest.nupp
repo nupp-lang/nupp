@@ -510,6 +510,88 @@ return table.concat(out, " ")
     same(source, "78 75 58 86 61 120 56 56", 3)
 end
 
+-- Each bitwise operator, with shifts by nothing, by 63, by 64 and more, and by less
+-- than nothing, an answer written over either operand, and a sum past the largest
+-- integer between two of them.
+function M.bitwiseOperatorsAnswerAsTheInterpretersDo(): nil
+    local source = [[
+local function each(a: int64, b: int64): string
+    local both = (a & b) + 0
+    local either = (a | b) + 0
+    local one = (a ~ b) + 0
+    local left = (a << b) + 0
+    local right = (a >> b) + 0
+    local signed = (a ~>> b) + 0
+    local flipped = ~a - 0
+    return both .. " " .. either .. " " .. one .. " " .. left .. " " .. right .. " " .. signed .. " " .. flipped
+end
+
+local function mixed(a: int64, b: int64, steps: int64): int64
+    for i = 1, steps do
+        a = a ~ (a << 13)
+        a = a ~ (a >> 7)
+        b = a & b
+        a = (a | i) ~ (b ~>> 3)
+        b = ~b ~ (a << -i)
+        b = i << b
+    end
+    return a ~ b
+end
+
+local function past(a: int64, b: int64): int64
+    return ((a + b) & 255) << 2
+end
+
+const VALUES: {int64} = {0, 1, -1, 41, -1000003, 9007199254740993, math.maxinteger, math.mininteger}
+const COUNTS: {int64} = {0, 1, -1, 31, 32, 63, 64, 65, -63, -64, -65, 127, 128, math.maxinteger, math.mininteger}
+local out: {string} = {}
+for _, a in ipairs(VALUES) do
+    for _, b in ipairs(COUNTS) do
+        out[#out + 1] = each(a, b)
+    end
+end
+out[#out + 1] = tostring(mixed(88172645463325252, -7, 200))
+out[#out + 1] = tostring(past(-3, 258))
+out[#out + 1] = tostring((pcall(past, math.maxinteger, 1)))
+return FEW
+]]
+    local few = "table.concat({out[36], out[114], out[63], out[#out - 1], out[#out]}, \"; \")"
+    local expected = {
+        "63 -1 -64 -9223372036854775808 1 -1 0",
+        "-9223372036854775808 -63 9223372036854775745 1 0 -4611686018427387904 9223372036854775807",
+        "-1000003 -1 1000002 9223372036854275806 -2000006 -1 1000002",
+        "1020",
+        "false"
+    }
+    same((source:gsub("FEW", few)), table.concat(expected, "; "), 3)
+    local whole = source:gsub("FEW", "table.concat(out, \"; \")")
+    same(whole, run(whole), 3)
+end
+
+-- A small integer constant stored where any value may be, next to the same number in a
+-- typed slot.
+function M.aConstantIsBoxedInStitchedCode(): nil
+    local source = [[
+local function fill(list: {any}, by: int64): int64
+    list[1] = 7
+    list[2] = -41
+    list[3] = 2147483647
+    list[4] = -2147483648
+    list[5] = 2147483648
+    list[6] = 0
+    return by * 7
+end
+
+local list: {any} = {}
+local out = tostring(fill(list, -3))
+for i = 1, 6 do
+    out = out .. " " .. tostring(list[i])
+end
+return out
+]]
+    same(source, "-21 7 -41 2147483647 -2147483648 2147483648 0", 2)
+end
+
 -- An element read into the slot its index or its list was in. A list whose elements are
 -- kept another way than its type says is read by the instructions after, which still
 -- need what was there, so the answer is in a register on one way out and the old one on
@@ -1235,9 +1317,11 @@ local function profiled(jit: string): any
     test.eq(table.concat(answer.answers, " "), "3 3 -3 3")
 
     -- Three entries, one loop and one site; the loop goes back the same number of times
-    -- a call; the site saw the second function three times, the first six before.
+    -- a call; the site saw the second function three times, the first six before. After
+    -- how often its guess was wrong and what it had no room for, the site has the first
+    -- four functions it saw and how often.
     local words, once = answer.words, answer.once
-    test.eq(#words, 10)
+    test.eq(#words, 19)
     test.eq(table.concat(words, " ", 1, 3), "3 1 1")
     test.eq(table.concat(once, " ", 1, 3), "2 1 1")
     test.eq(words[4], once[4], "one loop header")
@@ -1246,6 +1330,7 @@ local function profiled(jit: string): any
     test.eq(words[6], once[6], "one call site")
     test.eq(table.concat(words, " ", 8, 10), "3 2 0")
     test.eq(table.concat(once, " ", 8, 9), "6 1")
+    test.eq(table.concat(words, " ", 11, 19), ("0 %d 6 %d 3 0 0 0 0"):format(once[7], words[7]))
     test(once[7] ~= 0 and once[7] ~= words[7], "both functions gave the site one answer")
 
     return answer
@@ -1261,7 +1346,8 @@ end
 
 function M.stitchedCodeRecordsWhatTheInterpreterDoes(): nil
     allow("1")
-    if not runtimeRunsTyped() or not service.start() then
+    -- On the first call: the program makes only a few.
+    if not runtimeRunsTyped() or not service.start(nil, 1) then
         allow("0")
         test.suite.skip("this runtime runs no stitched code")
         return

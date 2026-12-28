@@ -167,7 +167,7 @@ static _Thread_local struct stitchedexit stepped;
 static HANDLER uint64_t stepover (void *pc, void *regs, void *ints,
                                   void *floats, void *ctx, void *frame) {
   (void)ctx;
-  stepped = (struct stitchedexit){pc, frame, regs, ints, floats};
+  stepped = (struct stitchedexit){pc, frame, regs, ints, floats, 0};
 
   return 0;
 }
@@ -315,9 +315,12 @@ static const struct stitchedmove *onward (uint64_t answer, void *ctx,
 /* The instruction at `pc` in `at`, with the frame's windows. */
 static struct stitchedexit within (void *at, void *pc) {
   return (struct stitchedexit){
-      pc, at, native_loadPointer(at, OFFSET(frames_Frame, values)),
+      pc,
+      at,
+      native_loadPointer(at, OFFSET(frames_Frame, values)),
       native_loadPointer(at, OFFSET(frames_Frame, integers)),
-      native_loadPointer(at, OFFSET(frames_Frame, floats))};
+      native_loadPointer(at, OFFSET(frames_Frame, floats)),
+      0};
 }
 
 const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
@@ -455,8 +458,10 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
         return result;
       }
 
-      /* It left at once, for the interpreter to run this instruction. */
-      if (next->pc == before.pc && next->frame == before.frame) {
+      /* It left at once, for the interpreter to run this instruction. Where it
+       * did over a wrong guess, the code below it may. */
+      if (!next->failed && next->pc == before.pc &&
+          next->frame == before.frame) {
         return 0;
       }
     }
@@ -542,7 +547,7 @@ static HANDLER uint64_t returned (void *pc, void *regs, void *ints,
     GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
   }
 
-  struct stitchedexit next = {pc, frame, regs, ints, floats};
+  struct stitchedexit next = {pc, frame, regs, ints, floats, 0};
   uint64_t result = step(ctx, &next);
 
   if (!next.pc) {

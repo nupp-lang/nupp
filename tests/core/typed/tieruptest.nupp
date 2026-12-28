@@ -80,6 +80,15 @@ local function optimized(source: string, waiting: boolean, after: integer?): (an
     return value, counts
 end
 
+-- `value` with no run's own chunk name in it, which `run` makes anew each time.
+local function steady(value: any): any
+    if type(value) ~= "string" then
+        return value
+    end
+
+    return ((value as string):gsub("tierup%d+", "tierup"))
+end
+
 -- Tier 2 answers for `source` what the interpreter does, and compiles at least `made`
 -- pieces of it: whether this program has a tier 2.
 local function same(source: string, made: integer): boolean
@@ -91,7 +100,7 @@ local function same(source: string, made: integer): boolean
     end
     local refused = table.concat(counts.refused as {string}, "; ")
     test.eq(refused, "", "what tier 2 refused")
-    test.eq(value, expected, "tier 2")
+    test.eq(steady(value), steady(expected), "tier 2")
     assert(counts.made >= made, ("tier 2 made %d of %d"):format(counts.made as integer, made))
 
     return true
@@ -298,9 +307,7 @@ for i = 1, 1000 do
     total = total + grow(i, 10)
 end
 local ok, problem = pcall(grow, math.maxinteger - 5, 10)
-
--- Each run names its own chunk; the message after it is the same.
-return total .. tostring(ok) .. (tostring(problem):match(":%d+: .*$") or "")
+return total .. tostring(ok) .. tostring(problem)
 ]],
         1
     )
@@ -427,7 +434,7 @@ local function sameInlined(source: string, inlined: integer): nil
         return
     end
     test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
-    test.eq(value, expected, "tier 2")
+    test.eq(steady(value), steady(expected), "tier 2")
     assert(counts.inlined >= inlined, ("tier 2 inlined %d calls of %d"):format(counts.inlined as integer, inlined))
 end
 
@@ -522,7 +529,8 @@ return table.concat(out, " ") .. #kept .. (kept[3] or "")
 end
 
 -- The error names the line in the function that raised it, and the trace has each
--- function it was called through.
+-- function it was called through. What called the program is this suite, on another
+-- line for each run, so the trace is read as far as the program's own last line.
 function M.whatAnInlinedFunctionRaisesIsItsOwn(): nil
     sameInlined(
         [[
@@ -547,8 +555,7 @@ end
 local out: {string} = {tostring(total)}
 for near = 0, 5 do
     local ok, problem = xpcall(work, debug.traceback, math.maxinteger - near, 2)
-    local text = tostring(problem):gsub("tierup%d+", "tierup")
-    out[#out + 1] = tostring(ok) .. text
+    out[#out + 1] = tostring(ok) .. (tostring(problem):match("^.*tierup%d+[^\n]*") or "no trace")
 end
 return table.concat(out, "\n")
 ]],
@@ -880,9 +887,9 @@ local record Node
     next: Node?
 end
 
-local head = Node{value = 0, share = 0.5}
+local head = Node(value = 0, share = 0.5)
 for i = 1, 1999 do
-    head = Node{value = i, share = 0.5, next = head}
+    head = Node(value = i, share = 0.5, next = head)
 end
 
 return function(): integer

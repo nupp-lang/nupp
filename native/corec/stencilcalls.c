@@ -56,6 +56,9 @@
         CALL(uint64_t, frames_returnValues, "nupp.runtime.core.frames.returnValues", \
              (void *state, void *callee, void *source, uint64_t count), \
              (state, callee, source, count)) \
+        CALL(uint64_t, guestfinalizers_quiet, "nupp.runtime.core.guestfinalizers.quiet", \
+             (void *ctx), \
+             (ctx)) \
         CALL(void, guesterrors_fault, "nupp.runtime.core.guesterrors.fault", \
              (void *ctx, uint64_t kind, uint64_t culprit, uint64_t other), \
              (ctx, kind, culprit, other)) \
@@ -112,8 +115,8 @@
              (void *ctx, uint64_t status), \
              (ctx, status)) \
         CALL(uint64_t, guestops_inlines, "nupp.runtime.core.guestops.inlines", \
-             (void *ctx, uint64_t callee, uint64_t target, uint64_t body, uint64_t count, uint64_t bytes, void *scope), \
-             (ctx, callee, target, body, count, bytes, scope)) \
+             (void *ctx, uint64_t callee, uint64_t target, uint64_t body, uint64_t count, uint64_t bytes), \
+             (ctx, callee, target, body, count, bytes)) \
         CALL(uint64_t, guestops_pooledString, "nupp.runtime.core.guestops.pooledString", \
              (void *ctx, void *frame, uint64_t index, void *scope), \
              (ctx, frame, index, scope)) \

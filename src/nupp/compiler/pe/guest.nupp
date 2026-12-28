@@ -94,6 +94,11 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             return value
         end)
     end
+    -- Arithmetic `value` wraps at 64 bits, as the evaluator records of a `uint64`
+    -- operator's (`ev.words`).
+    ctx.wraps = function(value: integer): nil
+        ev.words[value] = true
+    end
     -- A held value is a builder variable, so a lowering may `write` it and
     -- read it where paths meet. Until it is written it reads as the value it
     -- held. Where no block holds the point yet, an arm or a merge of paths,
