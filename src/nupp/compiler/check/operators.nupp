@@ -196,9 +196,7 @@ local function simdFamily(t: Type): string?
         return nil
     end
     local origin = (t.origin or t) as T.Nominal
-    if apiidentity.canonical(origin.moduleName or "") ~= "simd"
-        and apiidentity.canonical(origin.sealedModule or "") ~= "simd"
-    then
+    if apiidentity.canonical(apiidentity.declaring(origin)) ~= "simd" then
         return nil
     end
     local admitted = {Vector = true, Mask = true, Species = true,}
@@ -575,7 +573,7 @@ export function install(c: state.Checker): state.ExprHandlers
             local raw = T.unwrapOwnership(t)
             local nominal = raw as T.Nominal
             local origin = raw.tag == "nominal" and ((nominal.origin or nominal) as T.Nominal) or nil
-            if origin and origin.moduleName == "nupp.io.internal.bytes" and origin.name == "Buffer" then
+            if origin and apiidentity.declaring(origin) == "nupp.io.internal.bytes" and origin.name == "Buffer" then
                 (node as any).bufferLength = true
             end
             local mm = c.metamethodOf(t, "__len")

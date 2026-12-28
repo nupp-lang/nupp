@@ -172,9 +172,11 @@ local function closedHelperSource(node: any, filename: string?): (string, string
             local exact = value.exactCallExport or bound and bound.exactCallExport
             local module = value.requiredModule or bound and bound.requiredModule or exact and exact.module
             local runtimeImport = module
-                and module ~= "types"
-                and module ~= "types.reflect"
-                and module ~= "types.derive"
+                and (
+                    bound and bound.ownModule
+                    or exact and exact.own
+                    or module ~= "types" and module ~= "types.reflect" and module ~= "types.derive"
+                )
             local path = not localBinding
                 and not runtimeImport
                 and (value.namespacePath or bound and bound.namespacePath or exact and exact.identity or module)
