@@ -258,7 +258,7 @@ for i = 0, 1 do
         local b: Array<string> = {"x", "y"}
         text = text .. b[i]
     end
-    local later = function(): i64 return b[i] end
+    local function later(): i64 return b[i] end
     text = text .. later()
 end
 local at = 0
@@ -452,7 +452,7 @@ end
 
 const SPANS = POINT
     .. [[
-local {type Span} = require("nupp.mem.span")
+local {type Span} = require("bytes.span")
 local function first(borrows view: Span<f64>): f64
     return view[0]
 end

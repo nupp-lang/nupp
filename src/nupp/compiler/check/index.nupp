@@ -671,6 +671,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 local shadowed = globalRoot and localRoot and localRoot.definition ~= globalRoot.definition
                 if ownsRoot or not declaredRoot and not shadowed then
                     c.infer(target)
+                    if key == "table.Array" then
+                        editioncolumns.refuse(c, node)
+                    end
                     if apiidentity.path(c, key) then
                         (node as any).namespacePath = key
                     end

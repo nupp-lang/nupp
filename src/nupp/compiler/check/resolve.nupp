@@ -1248,6 +1248,9 @@ export function install(c: state.Checker): nil
                     local key = moduleName .. "." .. typeName
                     local declared, declaredDef = c.lookupType(key)
                     if declared then
+                        if key == "table.Array" then
+                            editioncolumns.refuse(c, node)
+                        end
                         c.markToken(lastTok, declaredDef, declared, declaredDef and declaredDef.kind or "type")
                         if not compilerOnlyAliasAvailable(declaredDef, node, key) then
                             return T.any
@@ -1586,9 +1589,6 @@ export function install(c: state.Checker): nil
             end
             if not t then
                 t, def = c.lookupType(name)
-            end
-            if name == "table.Array" and t ~= nil then
-                editioncolumns.refuse(c, node)
             end
             if editioncollections.yields(c, name, t) then
                 local collection, declared = editioncollections.named(c, name)

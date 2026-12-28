@@ -205,7 +205,7 @@ local function ownBindings(view: View, body: any): any
         elseif F.LocalFuncStmt.is(view, node) then
             remember(F.LocalFuncStmt.name(view, node))
         elseif F.FornumStmt.is(view, node) then
-            remember(F.FornumStmt.name(view, node))
+            remember(F.FornumStmt.var(view, node))
         elseif F.ForinStmt.is(view, node) then
             for _, name in ipairs(F.ForinStmt.names(view, node) or {}) do
                 remember(name)
