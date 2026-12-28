@@ -83,42 +83,33 @@ jobs:
           X
           for d in 1 2; do sh /tmp/make/project.sh /tmp/outside$d $d; done
 
-      - name: Outside any checkout
-        run: |
-          env -u NUPP_COMPILER_ROOT ls -d /home/runner/work/nupp/nupp/src 2>&1 || echo "no checkout on this machine"
-          set +e
-          mkdir -p /tmp/seed13; curl -fsSL https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.13/nupp-core-seed-aarch64-unknown-linux-gnu-3762adb00b16c9c03ef7679369e4a9b8e14cc152.tar.gz | tar xz -C /tmp/seed13
-          cd /tmp/outside1; NUPP_CORE_RUNTIME=/tmp/seed13/runtime NUPP_CORE_COMPILER=/tmp/seed13/compiler.bundle /tmp/seed13/runtime /tmp/seed13/compiler.bundle /dev/null /dev/null run src/main.nupp 2>&1 | head -c 1500; echo "--- seed 13, no checkout, edition 1: exit ${PIPESTATUS[0]}"
-
       - uses: actions/checkout@v4
         with:
           ref: be2c1b5a6d99819c8a4856a24759aa78924fc3ac
 
-      - name: As a module of Nupp's own package
+      - name: Wrapping integer sums, and the case that checks them
         run: |
           set +e
           export NUPP_COMPILER_ROOT=$PWD
-          cat > src/nupp/util/seedprobe.nupp <<'P'
-          local {type Map} = require("nupp.runtime.map")
-          local {type Set} = require("nupp.runtime.set")
-          local {type Array} = require("nupp.runtime.array")
-
-          export function has(names: Set<string>, ages: Map<string, integer>, items: Array<integer>): boolean
-              items:push(1)
-              return names:contains("ada") and ages:contains("ada")
+          mkdir -p /tmp/w && cd /tmp/w
+          cat > w.nupp <<'P'
+          local function go(): (string, string, string, string, string, boolean, boolean)
+              local largest: integer = 9223372036854775807
+              local one: integer = 1
+              local small: integer = 7
+              local other: integer = 3
+              return tostring(largest + one), tostring(largest - one), tostring(small & other),
+                  tostring(small | other), tostring(small ~ other), small > other, small <= other
           end
+          print(go())
+          local function add(a: integer, b: integer): integer
+              return a + b
+          end
+          print(add(9223372036854775807, 1), add(9223372036854775807, 1) == -9223372036854775807 - 1)
           P
-          for f in src/nupp/runtime/array.nupp src/nupp/runtime/arrayspan.nupp src/nupp/runtime/columns.nupp src/nupp/runtime/hashentries.nupp src/nupp/runtime/sorted.nupp src/nupp/util/seedprobe.nupp; do
-            timeout 400 /tmp/seed/nupp check $f > /tmp/out.txt 2>&1; s=$?
-            head -c 3000 /tmp/out.txt; echo; echo "--- check $f: exit $s"
-          done
-          sed -n '1,60p' src/nupp/runtime/array.nupp; grep -n '^function\|^export' src/nupp/runtime/map.nupp src/nupp/runtime/set.nupp | head -60
-
-      - name: A binary built inside the checkout
-        run: |
-          set +e
-          export NUPP_COMPILER_ROOT=$PWD
-          rm -f src/nupp/util/seedprobe.nupp; sh /tmp/make/project.sh $PWD/probe2 2
-          cd probe2; sed -i 's/kind = "modules"/kind = "binary", stub = "nupp"/' nupp.lua
-          timeout 600 /tmp/seed/nupp build > /tmp/out.txt 2>&1; s=$?; head -c 3000 /tmp/out.txt; echo "--- build: exit $s"
-          find build -maxdepth 3 | head; for f in build/app build/main; do [ -x $f ] && $f; done
+          /tmp/seed/nupp run w.nupp; echo "--- wrap: exit $?"
+          cd $NUPP_COMPILER_ROOT
+          cp tests/vmindexkeytest.lua /tmp/w/orig.lua
+          sed -i 's/^    test(exact and wrapped)$/    print("exact", exact, "wrapped", wrapped)/' tests/vmindexkeytest.lua; git diff --stat
+          timeout 1200 /tmp/seed/nupp test --jobs=1 --case=vmindexkeytest/signedWideArithmeticIsExact 2>&1 | tail -30
+          exit 0
