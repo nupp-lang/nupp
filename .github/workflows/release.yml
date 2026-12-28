@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       packages:
-        description: Build the compiler packages and their hosts' seeds, not only the ARM64 seeds
+        description: Build the compiler packages too, not only the five hosts' seeds
         type: boolean
         default: true
 
@@ -30,7 +30,6 @@ jobs:
   # sidecars together on the host where they run.
   build:
     name: ${{ matrix.name }}
-    if: github.event_name == 'push' || inputs.packages
     strategy:
       fail-fast: false
       matrix:
@@ -115,7 +114,10 @@ jobs:
             -k "$keychain_password" "$keychain"
           security list-keychain -d user -s "$keychain" login.keychain-db
 
+      # A seed needs no package, and on macOS the package does not fit in what the
+      # seed leaves of the six hours.
       - name: Build Nupp
+        if: github.event_name == 'push' || inputs.packages
         env:
           ARTIFACT_NAME: ${{ matrix.artifact }}
           PLATFORM: ${{ matrix.platform }}
@@ -231,6 +233,7 @@ jobs:
           fi
 
       - name: Upload the native compiler package
+        if: github.event_name == 'push' || inputs.packages
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

@@ -90,8 +90,9 @@ accepting seed before compiler sources adopt the feature it accepts.
 To move the pins:
 
 1. Run the release workflow by hand on the commit's branch. It has a job for
-   each host in `STAGE0_CORE_HOSTS`; `-f packages=false` runs only the two
-   ARM64 ones. Each runs the three-stage fixpoint, packages
+   each host in `STAGE0_CORE_HOSTS`. Pass `-f packages=false`: the compiler
+   packages take macOS past the six hours a hosted runner allows, and a seed
+   needs none. Each runs the three-stage fixpoint, packages
    `nupp-core-seed-HOST-REVISION.tar.gz` and uploads it as a run artifact once
    a cold bootstrap from the archive reproduces stage three.
 2. Download each host's archive from the run, write its `.sha256` file, and

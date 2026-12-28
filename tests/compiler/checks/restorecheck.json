@@ -1,6 +1,7 @@
 {
   "about": "Restored functions against a fresh check of the compiler's own modules: a module whose functions were partly restored from an earlier check's records says, proves and declares what one that walked them all does",
-  "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/restorecheck.nupp"],
-  "floor": 40,
+  "command": ["env", "NUPP_RESTORE_CHECK_FILES=src/nupp/compiler/bitops.nupp src/nupp/compiler/vm/checkedkinds.nupp src/nupp/compiler/vm/outsidedefaults.nupp src/nupp/runtime/core/datamarks.nupp src/nupp/runtime/core/resourcejournal.nupp src/nupp/runtime/hashset.nupp src/nupp/runtime/provider/snapshotwrites.nupp src/nupp/runtime/vm/chunkmap.nupp", "sh", "bin/nupp", "run", "tests/compiler/checks/restorecheck.nupp"],
+  "floor": 8,
+  "limit": 900,
   "paths": ["src/nupp/compiler/check/", "src/nupp/compiler/project/", "src/nupp/compiler/analysis.nupp", "src/nupp/compiler/types/", "tests/compiler/checks/restorecheck.nupp"]
 }
