@@ -1460,7 +1460,7 @@ function M.aCyclesFirstMemberReadsTheFinishedTypesOfTheOthers(): nil
     local inc = incremental.new(dir, {cache = false, settleCycles = true})
     local near = inc.checkFile(dir .. "/near.nupp").diags
     testAssert.eq(#near, 1, "the text given for a number is refused")
-    testAssert.eq(near[1].code, "NUPP2001", near[1].message)
+    testAssert.eq(near[1].code, "NUPP2006", near[1].message)
     testAssert.eq(#inc.checkFile(dir .. "/far.nupp").diags, 0, "the other member checks clean")
 
     loader("tests.helpers.scratchdir").remove(dir)
