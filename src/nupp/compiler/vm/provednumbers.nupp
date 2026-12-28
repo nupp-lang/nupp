@@ -22,6 +22,12 @@ const FLOAT = 2
 const NUMBER = 3
 const ANYTHING = 7
 
+-- The ways a branch can go, one bit each: to its first edge, as its value holds, or to
+-- its second.
+const HOLDS = 1
+const FAILS = 2
+const EITHER = 3
+
 --- What a test says of `value`: it is one of `kinds` when the test holds, and none of
 --- them when it fails.
 local type Test = {
@@ -200,4 +206,237 @@ export function of(g: any): {[integer]: {[integer]: string}}
     end
 
     return proved
+end
+
+--- The block parameters of `g` that may arrive as no number though the checker types
+--- them as one, because the program asks what the value is and no test on the way has
+--- passed. The checker types what follows `x == nil or y == nil or x < y` as numbers,
+--- and where the ways of that `or` meet, parameters that carry `x` and `y` have that
+--- type while either may still be nil. The program never uses them there, as the
+--- condition that arrives beside them sends it the other way. So each block knows, for
+--- a value still in question, which ways its own branch can then go, and a parameter
+--- only the other way reaches is a number. `proved` is what `of` answers.
+export function missed(g: any, proved: {[integer]: {[integer]: string}}): {[integer]: boolean}
+    local tests = testsOf(g)
+    local copied: {[integer]: integer} = {}
+    local negated: {[integer]: integer} = {}
+    local nils: {[integer]: boolean} = {}
+    local truths: {[integer]: integer} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst, args = block.dst[at], block.args[at]
+            if op == "Move" then
+                copied[dst] = args[1]
+            elseif op == "Not" then
+                negated[dst] = args[1]
+            elseif op == "Nil" then
+                nils[dst] = true
+            elseif op == "K" then
+                local constant = g.constants[(args[1] as integer) + 1]
+                local kind = constant ~= nil and constant.kind or nil
+                if kind == "nil" then
+                    nils[dst] = true
+                elseif kind == "true" then
+                    truths[dst] = HOLDS
+                elseif kind == "false" then
+                    truths[dst] = FAILS
+                end
+            end
+        end
+    end
+
+    -- The value `value` is a copy of.
+    local function source(value: integer): integer
+        while copied[value] ~= nil do
+            value = copied[value] as integer
+        end
+
+        return value
+    end
+
+    -- The value whose truth `value` is, and whether it is the same way round.
+    local function truthOf(value: integer): (integer, boolean)
+        local same = true
+        value = source(value)
+        while negated[value] ~= nil do
+            value, same = source(negated[value] as integer), not same
+        end
+
+        return value, same
+    end
+
+    -- The value each comparison with nil asks about.
+    local compared: {[integer]: integer} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Eq" then
+                local args = block.args[at]
+                if nils[source(args[1])] then
+                    compared[block.dst[at]] = source(args[2])
+                elseif nils[source(args[2])] then
+                    compared[block.dst[at]] = source(args[1])
+                end
+            end
+        end
+    end
+
+    -- What the program asks about: what a test names, and what flows into one.
+    local asks: {[integer]: boolean} = {}
+    for _, value in pairs(compared) do
+        asks[value] = true
+    end
+    for _, test in pairs(tests) do
+        asks[source(test.value)] = true
+    end
+    for _, block in ipairs(g.blocks) do
+        if block.term.kind == "branch" then
+            local value = truthOf(block.term.value as integer)
+            if tests[value] == nil and compared[value] == nil then
+                asks[value] = true
+            end
+        end
+    end
+    local growing = true
+    while growing do
+        growing = false
+        for _, block in ipairs(g.blocks) do
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = g.blocks[edge.target].params
+                local offset = #params - #edge.args
+                for at, value in ipairs(edge.args) do
+                    local from = source(value)
+                    if asks[params[at + offset]] and not asks[from] then
+                        asks[from], growing = true, true
+                    end
+                end
+            end
+        end
+    end
+
+    -- By block, the ways its branch can go with each value still in question there. One
+    -- is from where it is made, by an operation or by the call or caller that gives it.
+    local held: {[integer]: {[integer]: integer}} = {}
+    for index, block in ipairs(g.blocks) do
+        local facts: {[integer]: integer} = {}
+        for _, dst in ipairs(block.dst) do
+            if asks[dst] then
+                facts[dst] = EITHER
+            end
+        end
+        held[index] = facts
+    end
+    local opening = held[1] as {[integer]: integer}
+    for value = 1, g.nparams as integer do
+        if asks[value] then
+            opening[value] = EITHER
+        end
+    end
+
+    -- What condition `asked` asks about, and its answer when that is no number.
+    local function subjectOf(asked: integer): (integer, integer)
+        local test = tests[asked]
+        if test ~= nil then
+            return source(test.value), FAILS
+        elseif compared[asked] ~= nil then
+            return compared[asked] as integer, HOLDS
+        end
+
+        return asked, FAILS
+    end
+
+    -- The values still in question on edge `which` of block `index`, and the value its
+    -- branch asks about with the way that turned out.
+    local function leaving(index: integer, which: integer): ({[integer]: boolean}, integer?, integer)
+        local term = g.blocks[index].term
+        local values: {[integer]: boolean} = {}
+        if term.kind ~= "branch" then
+            for value in pairs(held[index] as {[integer]: integer}) do
+                values[value] = true
+            end
+            return values, nil, EITHER
+        end
+        local way = which == 1 and HOLDS or FAILS
+        for value, ways in pairs(held[index] as {[integer]: integer}) do
+            if ways & way ~= 0 then
+                values[value] = true
+            end
+        end
+        local asked, same = truthOf(term.value as integer)
+        local answer = (way == HOLDS) == same and HOLDS or FAILS
+        local subject, no = subjectOf(asked)
+        if answer == no then
+            values[subject] = true
+        else
+            values[subject] = nil
+        end
+
+        return values, asked, answer
+    end
+
+    local changed = true
+    while changed do
+        changed = false
+        for index, block in ipairs(g.blocks) do
+            for which, edge in ipairs(block.term.edges or {}) do
+                local values, asked, answer = leaving(index, which)
+                local target = g.blocks[edge.target]
+                local offset = #target.params - #edge.args
+                local taken: {[integer]: integer} = {}
+                for at, value in ipairs(edge.args) do
+                    taken[target.params[at + offset]] = source(value)
+                end
+                -- The ways the target's branch can go when this edge reaches it, and
+                -- when it does with `subject` no number, which what it branches on may
+                -- ask about.
+                local ways, subject, subjectWays = EITHER, 0, EITHER
+                if target.term.kind == "branch" then
+                    local decides, kept = truthOf(target.term.value as integer)
+                    local given, same = truthOf(taken[decides] or decides)
+                    local truth = truths[given]
+                    if truth == nil and given == asked then
+                        truth = answer
+                    end
+                    local no: integer
+                    subject, no = subjectOf(given)
+                    subjectWays = kept == same and no or EITHER ~ no
+                    if truth ~= nil then
+                        ways = kept == same and truth as integer or EITHER ~ (truth as integer)
+                        subjectWays = subjectWays & ways
+                    end
+                end
+                local arriving: {[integer]: boolean} = {}
+                for value in pairs(values as {[integer]: boolean}) do
+                    arriving[value] = true
+                end
+                local known = proved[edge.target]
+                for _, param in ipairs(target.params) do
+                    local value = taken[param]
+                    local open = value == nil and asks[param] or value ~= nil and values[value as integer]
+                    if open and (known == nil or known[param] == nil) then
+                        arriving[param] = true
+                    else
+                        arriving[param] = nil
+                    end
+                end
+                local facts = held[edge.target] as {[integer]: integer}
+                for value in pairs(arriving) do
+                    local before = facts[value] or 0
+                    local after = before | ((taken[value] or value) == subject and subjectWays or ways)
+                    if after ~= before then
+                        facts[value], changed = after, true
+                    end
+                end
+            end
+        end
+    end
+    local out: {[integer]: boolean} = {}
+    for index, block in ipairs(g.blocks) do
+        for _, param in ipairs(block.params) do
+            if (held[index] as {[integer]: integer})[param] ~= nil then
+                out[param] = true
+            end
+        end
+    end
+
+    return out
 end

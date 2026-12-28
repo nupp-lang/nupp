@@ -353,6 +353,11 @@ export function unsignedBelow(a: any, b: any): boolean
     return (a ~ math.mininteger) < (b ~ math.mininteger)
 end
 
+-- What is left of word `a` after `quotient` times `b`. The product may pass 2^63.
+local function rest(a: integer, quotient: integer, b: integer): integer
+    return ((a as uint64) - (quotient as uint64) * (b as uint64)) as integer
+end
+
 -- `a` divided by `b`, both read as unsigned integers and `b` not zero,
 -- rounded down.
 local function unsignedQuotient(a: integer, b: integer): integer
@@ -365,7 +370,7 @@ local function unsignedQuotient(a: integer, b: integer): integer
     -- Half of `a` divides as a signed integer; the quotient that gives,
     -- doubled, is the answer or one short of it.
     local quotient = ((a >> 1) // b) << 1
-    if not unsignedBelow(a - quotient * b, b) then
+    if not unsignedBelow(rest(a, quotient, b), b) then
         quotient = quotient + 1
     end
 
@@ -392,7 +397,7 @@ export function unsigned(op: string, a: integer, b: integer): any
         end
         local quotient = unsignedQuotient(a, b)
 
-        return op == "//" and quotient or a - quotient * b
+        return op == "//" and quotient or rest(a, quotient, b)
     elseif op == "/" or op == "^" then
         error("no unsigned rule for " .. op, 0)
     end
