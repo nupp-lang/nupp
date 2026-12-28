@@ -14,6 +14,7 @@ local process = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
 local bundled = require("nupp.compiler.bundled")
 local builtins = require("nupp.compiler.project.builtins")
+local envMod = require("nupp.compiler.project.env")
 local deps = require("nupp.tools.build.deps")
 local modulesMod = require("nupp.tools.build.modules")
 local coreSchema = require("nupp.compiler.vm.coregraphschema")
@@ -506,8 +507,9 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     local compiler = entry == "nupp.tools.main"
     local isPath = entry:find("[/\\]") or entry:match("%.nupp$") or entry:match("%.lua$")
     local path = assert(isPath and join(root, entry) or inc.modulePath(entry), "entry not found: " .. entry) as string
-    local checked = inc.checkFile(path)
-    local name: string = checked.result and checked.result.moduleName or entry
+    -- The build has already checked the entry, perhaps on a worker. Checking it
+    -- here only to learn its name would check the whole program again.
+    local name: string = envMod.moduleNameForPath(inc.env, path) or entry
     local _, mainPath = entryModule(root, outDir, target)
     local resources, unreachable, resourceErr = carriedResources(root, config, target, name, mainPath, outDir)
     local carried = assert(resources, resourceErr)

@@ -2996,8 +2996,12 @@ local function compileProgram(
         if store == nil then
             return wholeProgram(catalog, version)
         end
+        -- Comparing with a whole compilation reads the decoded instructions.
+        local comparing = os.getenv("NUPP_GUEST_PIECES") == "compare"
         local ok, linked = pcall(function(): any
-            local pieces, reused = require("nupp.core.projectpieces").compile(catalog, store)
+            local pieces, reused = require(
+                "nupp.core.projectpieces"
+            ).compile(catalog, store, not nativeBuild or comparing)
             local trace = require("nupp.tools.build.trace")
             if trace.enabled then
                 trace.event("module-emission", {
@@ -3007,10 +3011,13 @@ local function compileProgram(
                 })
             end
             progress(("project pieces: reused %d of %d\n"):format(reused, #pieces))
+            memory("pieces")
+            local result = corelink.link(pieces, catalog.modules[catalog.entry + 1].name, projectEntry.pathBudget)
+            memory("link")
 
-            return corelink.link(pieces, catalog.modules[catalog.entry + 1].name, projectEntry.pathBudget)
+            return result
         end)
-        if os.getenv("NUPP_GUEST_PIECES") == "compare" then
+        if comparing then
             assert(ok, tostring(linked))
             local whole = wholeProgram(catalog, version)
             local found = difference(linked, whole, "executable")

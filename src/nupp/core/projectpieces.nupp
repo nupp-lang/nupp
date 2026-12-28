@@ -43,7 +43,12 @@ end
 -- constants, checked effects and positions, and what it reads of the modules
 -- it names.
 -- Reaching the lookup has already checked the actual program in this build.
-export function compile(catalog: any, store: any): ({any}, integer)
+--
+-- A catalog bundle only reads encoded code and line tables. With
+-- `retainInstructionDetails` false, each piece lets its decoded instructions
+-- go once the store has it, so a kept piece still serves a build that reads
+-- them.
+export function compile(catalog: any, store: any, retainInstructionDetails: boolean?): ({any}, integer)
     local state = corepiece.program(catalog)
     local pieces: {any} = {}
     local reused: integer = 0
@@ -70,6 +75,11 @@ export function compile(catalog: any, store: any): ({any}, integer)
             piece = corepiece.finish(state, index)
             if key ~= nil then
                 store.keep(key, piece)
+            end
+        end
+        if retainInstructionDetails == false then
+            for _, fn in ipairs(piece.functions) do
+                fn.instructions, fn.positions, fn.blockPCs = nil, nil, nil
             end
         end
         piece.module.path = module.path
