@@ -6,12 +6,14 @@ word after it, which is all of the code that differs from one process to the nex
 
 const arm = require("nupp.compiler.backend.arm64.encode")
 const code = require("nupp.compiler.backend.x64.code")
+const entries = require("nupp.core.optimize.entries")
 const patch = require("nupp.core.stitch.patch")
 const transport = require("nupp.core.transportbundle")
 const x64 = require("nupp.compiler.backend.x64.encode")
 
 const ARM64 = "aarch64"
 const HALF: integer = 4
+const WORD: integer = 8
 
 -- x86-64: a call through the word at a distance from the instruction's end, the
 -- widening of a boolean's one byte, and the registers the way back goes through.
@@ -26,8 +28,15 @@ const X64_ARENA: integer = 15
 const SCRATCH: integer = 16
 const TRAP: integer = 0xd4200000
 
---- How many bytes each piece takes, on either machine.
-export const WIDTH: integer = 16
+const WIDTH: integer = 16
+
+-- x86-64's piece also puts the arguments past the sixth on the stack.
+const X64_WIDTH: integer = 48
+
+--- How many bytes each piece takes.
+export function widthOf(machine: string): integer
+    return machine == ARM64 and WIDTH or X64_WIDTH
+end
 
 --- The code that calls the function whose address is `distance` bytes from its own
 --- start. `boolean_` says that it answers one, which x86-64's C leaves in one byte.
@@ -38,16 +47,18 @@ export function of(machine: string, distance: integer, boolean_: boolean): strin
     end
     -- The code jumps here with its return address in the first word of the arena.
     local b = code.new()
-    code.write(b, X64_CALL .. patch.bytes(distance - X64_CALL_BYTES, HALF))
+    entries.x64Call(b, function(at: integer): string
+        return X64_CALL .. patch.bytes(distance - at - X64_CALL_BYTES, HALF)
+    end)
     if boolean_ then
         code.write(b, X64_WIDEN)
     end
     code.write(b, x64.memory(64, "\x8b", R10, X64_ARENA, 0))
     code.write(b, x64.registers(32, "\xff", X64_JUMP, R10))
     local bytes = code.finish(b).bytes
-    assert(#bytes <= WIDTH, "native code: a call outgrew its place")
+    assert(#bytes <= X64_WIDTH, "native code: a call outgrew its place")
 
-    return bytes .. ("\xcc"):rep(WIDTH - #bytes)
+    return bytes .. ("\xcc"):rep(X64_WIDTH - #bytes)
 end
 
 -- How an arm64 assembler names the page a symbol is in and where it is there.
@@ -66,5 +77,12 @@ export function linked(machine: string, platform: string, cell: string, boolean_
     end
     local widen = boolean_ and "  movzbl %al, %eax\n" or ""
 
-    return ("  call *%s(%%rip)\n%s  movq (%%r15), %%r10\n  jmp *%%r10\n"):format(cell, widen)
+    local out: {string} = {("  leaq -%d(%%rsp), %%rsp\n"):format(entries.X64_STACKED * WORD)}
+    for index = 0, entries.X64_STACKED - 1 do
+        local at = index * WORD
+        out[#out + 1] = ("  movq %d(%%r15), %%r10\n  movq %%r10, %d(%%rsp)\n"):format(entries.X64_PASSED + at, at)
+    end
+    out[#out + 1] = ("  call *%s(%%rip)\n  leaq %d(%%rsp), %%rsp\n"):format(cell, entries.X64_STACKED * WORD)
+
+    return table.concat(out) .. widen .. "  movq (%r15), %r10\n  jmp *%r10\n"
 end

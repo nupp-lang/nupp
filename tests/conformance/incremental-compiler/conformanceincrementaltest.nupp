@@ -35,7 +35,7 @@ conformance.case(
             "export function size(text: string)\n    return #text\nend\n"
         )
     end,
-    {pending = "editions-and-migration"}
+    {edition = 2}
 )
 
 conformance.case(

@@ -16,6 +16,9 @@ A file is planned in two passes, each from the checker's types:
    `number` (`NUPP2152`), the long sized names (`NUPP2153`) and an empty `{}`
    with no type to take (`NUPP2154`).
 
+A struct that both sides of a binding, an argument or a store may still change is
+flagged, since edition 2 copies it there (`nupp.tools.editionstructs`).
+
 Any other site the new edition reads differently -- a position held in a name
 the tool cannot follow, a string edition 2 validates where it is made, a
 constant the type cannot hold -- is flagged with its rule and its reason as a
@@ -34,6 +37,7 @@ local relations = require("nupp.compiler.types.relations")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local editiongroups = require("nupp.tools.editiongroups")
+local editionstructs = require("nupp.tools.editionstructs")
 local migrate = require("nupp.tools.migrate")
 
 --- The code every flagged site is reported under.
@@ -115,7 +119,12 @@ const REPORTED: {
 } = {string = {find = true}, utf8 = {decodeat = true, decodebefore = true}}
 
 --- The edition 2 diagnostics whose fix the tool takes, by code: the rule each is.
-const FIXED: {[string]: string} = {NUPP2152 = "number", NUPP2153 = "sized", NUPP2154 = "table"}
+const FIXED: {
+    [string]: string
+} = {NUPP2152 = "number", NUPP2153 = "sized", NUPP2154 = "table", NUPP2171 = "width", NUPP2172 = "slash",}
+
+--- The most times a file is checked again for the errors its fixes left or showed.
+const MOST_PASSES = 12
 
 --- The edition 2 diagnostics the tool flags rather than fixes, by code.
 const REFUSED: {[string]: string} = {NUPP2155 = "constant", NUPP2156 = "position", NUPP2170 = "bytes"}
@@ -990,6 +999,44 @@ local function backward(at: number, edits: {migrate.Edit}): integer
     return offset - delta
 end
 
+--- Where an offset in the text the last of `steps` made stands in the source the
+--- first of them changed.
+local function origin(at: number, steps: {{migrate.Edit}}): integer
+    local offset = whole(at)
+    for index = #steps, 1, -1 do
+        offset = backward(offset, steps[index])
+    end
+
+    return offset
+end
+
+--- The diagnostics of `found` whose fix the tool takes, leaving out each whose fix
+--- touches one before it: that one is still reported once the first is applied.
+local function separate(found: {any}): {any}
+    local chosen: {any} = {}
+    local taken: {{integer}} = {}
+    for _, diagnostic in ipairs(found) do
+        local fix = FIXED[diagnostic.code] and diagnostic.fixes and diagnostic.fixes[1]
+        if fix and #fix.edits > 0 then
+            local from: integer, to: integer = math.maxinteger, 0
+            for _, edit in ipairs(fix.edits) do
+                from = math.min(from, edit.span.offset) as integer
+                to = math.max(to, edit.span.offset + edit.span.length) as integer
+            end
+            local clear = true
+            for _, range in ipairs(taken) do
+                clear = clear and (to < range[1] or from > range[2])
+            end
+            if clear then
+                taken[#taken + 1] = {from, to}
+                chosen[#chosen + 1] = diagnostic
+            end
+        end
+    end
+
+    return chosen
+end
+
 --- The line and column of a byte offset in `source`.
 local function lineAndColumn(source: string, offset: integer): (integer, integer)
     local line: integer, start: integer = 1, 1
@@ -1071,22 +1118,42 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
         end
     end)
     movePositions(p, parsed.root, env, source)
+    editionstructs.flag(parsed, p.text, p.flag)
     local moved, first = applied(source, edits)
 
-    local again = parser.parse(moved, path)
-    if #again.errors > 0 then
-        return nil, ("%s: the moved positions do not parse: %s"):format(path, again.errors[1].message), again.errors[1]
-    end
-    local fixes: {migrate.Edit} = {}
-    for _, diagnostic in ipairs((check.check(again, path, env, {edition = TARGET}))) do
-        local rule = FIXED[diagnostic.code]
-        local fix = rule and diagnostic.fixes and diagnostic.fixes[1]
-        local place = diagnostic.span
-        local original = place.offset > 0 and backward(place.offset, first) or nil
-        if fix then
-            for _, edit in ipairs(fix.edits) do
-                fixes[
-                    #fixes + 1
+    -- A fix gives a value a type, which can show an error where it is used, and
+    -- one fix can sit inside another, so the file is fixed and checked again until
+    -- nothing is left to fix. `steps` holds the edits each pass made.
+    local steps: {{migrate.Edit}} = {first}
+    local text = moved
+    local again: any = nil
+    for pass = 1, MOST_PASSES do
+        again = parser.parse(text, path)
+        if #again.errors > 0 then
+            local where = pass == 1 and "moved positions do" or "fixed file does"
+            return nil, ("%s: the %s not parse: %s"):format(path, where, again.errors[1].message), again.errors[1]
+        end
+        local found = check.check(again, path, env, {edition = TARGET})
+        local fixes = pass < MOST_PASSES and separate(found) or {}
+        if #fixes == 0 then
+            for _, diagnostic in ipairs(found) do
+                local refused = FIXED[diagnostic.code] or REFUSED[diagnostic.code]
+                if refused then
+                    local place = diagnostic.span
+                    local original = place.offset > 0 and origin(place.offset, steps) or nil
+                    flags[#flags + 1] = flagAt(path, source, original, place.length, refused, diagnostic.message, {
+                        "rule: " .. refused,
+                        "edition 2 reports " .. diagnostic.code,
+                    })
+                end
+            end
+            break
+        end
+        local step: {migrate.Edit} = {}
+        for _, diagnostic in ipairs(fixes) do
+            for _, edit in ipairs(diagnostic.fixes[1].edits) do
+                step[
+                    #step + 1
                 ] = migrate.Edit(
                     offset = edit.span.offset,
                     length = edit.span.length,
@@ -1094,17 +1161,13 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
                 )
             end
             local line: integer, col: integer = 0, 0
-            if place.offset > 0 then
-                line, col = lineAndColumn(moved, place.offset)
+            if diagnostic.span.offset > 0 then
+                line, col = lineAndColumn(text, diagnostic.span.offset)
             end
-            rewrites[#rewrites + 1] = Rewrite(rule = rule as string, line = line, col = col)
-        elseif rule or REFUSED[diagnostic.code] then
-            local refused = (rule or REFUSED[diagnostic.code]) as string
-            flags[#flags + 1] = flagAt(path, source, original, place.length, refused, diagnostic.message, {
-                "rule: " .. refused,
-                "edition 2 reports " .. diagnostic.code,
-            })
+            rewrites[#rewrites + 1] = Rewrite(rule = FIXED[diagnostic.code] as string, line = line, col = col)
         end
+        text, step = applied(text, step)
+        steps[#steps + 1] = step
     end
     eachNode(again.root, function(node: any): nil
         local callee = node.kind == "call" and node.obj or nil
@@ -1114,8 +1177,8 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
             local token = made and made.editionUtf8 and cst.firstToken(made) or nil
             local last = token and cst.lastToken(made)
             if token and last then
-                local offset = backward(token.offset, first)
-                local stop = backward(last.offset + #last.text, first)
+                local offset = origin(token.offset, steps)
+                local stop = origin(last.offset + #last.text, steps)
                 flags[
                     #flags + 1
                 ] = flagAt(
@@ -1130,13 +1193,11 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
             end
         end
     end)
-    local text, second = applied(moved, fixes)
     local all: {migrate.Edit} = {}
-    for _, edit in ipairs(first) do
-        all[#all + 1] = edit
-    end
-    for _, edit in ipairs(second) do
-        all[#all + 1] = edit
+    for _, step in ipairs(steps) do
+        for _, edit in ipairs(step) do
+            all[#all + 1] = edit
+        end
     end
     table.sort(flags, function(a: any, b: any): boolean
         if (a.line or 0) ~= (b.line or 0) then

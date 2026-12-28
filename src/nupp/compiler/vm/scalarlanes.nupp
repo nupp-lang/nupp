@@ -44,7 +44,7 @@ export function family(t: any): (string?, string?)
         return nil, nil
     end
     local origin = subject.origin or subject
-    if apiidentity.canonical(origin.moduleName or "") ~= MODULE then
+    if apiidentity.canonical(apiidentity.declaring(origin)) ~= MODULE then
         return nil, nil
     end
     local name = origin.name

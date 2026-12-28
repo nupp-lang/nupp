@@ -1,0 +1,90 @@
+--[[
+Which chunk holds an address, and the marks of untraced objects
+(specs/todo/runtime/collector-and-barrier.md#untraced-space).
+
+An untraced object holds no reference: a string, a boxed integer or raw storage. Its
+chunk keeps a byte for each object beside the chunk rather than in it, with
+what the collector needs to know: whether the object is live, whether a cycle has marked
+it, and its age. So a collection marks such an object and passes over it in the sweep
+without touching its memory. Traced and large objects keep their color and age in
+their header (nupp.runtime.vm.heap).
+
+The map has two levels over a 48-bit address. The root holds LEAF_WORDS addresses of
+leaves, each a mapping made when its first chunk is, and a leaf holds a word for
+each chunk: 0 for memory that is no chunk of this heap, TRACED, or the address of the
+chunk's states.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+
+--- A chunk's word when its objects keep their marks in their headers.
+export const TRACED: uint64 = 1
+
+--- The bits of an object's state. The ages are the header flags that say the same.
+export const LIVE: uint64 = 1
+
+export const MARKED: uint64 = 2
+export const SURVIVAL: uint64 = 4
+export const OLD: uint64 = 8
+export const LISTED: uint64 = 128
+
+--- The bytes of the root and of a leaf: 32,768 words, for 15 bits of an address.
+export const LEVEL_BYTES: uint64 = 262144
+
+--- The bytes of a chunk's states: one for each 32 bytes, and no slot is smaller.
+export const STATE_BYTES: uint64 = 8192
+
+const LEAF_SHIFT: uint64 = 33
+const CHUNK_SHIFT: uint64 = 18
+const LEVEL_MASK: uint64 = 32767
+const OFFSET_MASK: uint64 = 262143
+const STATE_SHIFT: uint64 = 5
+
+--- Where the root at `map` keeps the leaf of `address`, which is below 2^48.
+export function leafAt(map: uint64, address: uint64): uint64
+    return map + (address >> LEAF_SHIFT) * 8ULL
+end
+
+--- Where the leaf at `leaf` keeps the word of the chunk of `address`.
+export function wordAt(leaf: uint64, address: uint64): uint64
+    return leaf + ((address >> CHUNK_SHIFT) & LEVEL_MASK) * 8ULL
+end
+
+--- The word of the chunk that holds `address`, or 0 when none does. The map is 0
+--- until the heap has a chunk.
+export function chunkWord(map: uint64, address: uint64): uint64
+    @unsafe do
+        if map == 0ULL then
+            return 0ULL
+        end
+        local leaf = native.load64(native.pointer(leafAt(map, address)), 0)
+        if leaf == 0ULL then
+            return 0ULL
+        end
+
+        return native.load64(native.pointer(wordAt(leaf, address)), 0)
+    end
+end
+
+--- Where the untraced object at `address` keeps its state, given its chunk's word.
+export function stateIn(word: uint64, address: uint64): uint64
+    return word + ((address & OFFSET_MASK) >> STATE_SHIFT)
+end
+
+--- Where the object at `address` keeps its state, or 0 when its header has it.
+export function stateAt(map: uint64, address: uint64): uint64
+    local word = chunkWord(map, address)
+    if word <= TRACED then
+        return 0ULL
+    end
+
+    return stateIn(word, address)
+end
+
+export function load(state: uint64): uint64
+    return @unsafe native.word(native.load8(native.pointer(state), 0))
+end
+
+export function store(state: uint64, bits: uint64): nil
+    @unsafe native.store8(native.pointer(state), 0, bits)
+end

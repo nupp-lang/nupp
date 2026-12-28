@@ -51,7 +51,7 @@ local function vectorOrMask(t: any?): boolean
         return true
     end
 
-    return apiidentity.canonical(origin.moduleName or "") == "simd"
+    return apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
         and (origin.name == "Vector" or origin.name == "Mask")
 end
 

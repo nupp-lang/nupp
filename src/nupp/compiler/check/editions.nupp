@@ -16,6 +16,7 @@ local F = require("nupp.compiler.syntax.syntaxfields")
 local editionnumbers = require("nupp.compiler.check.editionnumbers")
 local editiontables = require("nupp.compiler.check.editiontables")
 local editionconstants = require("nupp.compiler.check.editionconstants")
+local structcopies = require("nupp.compiler.check.structcopies")
 
 --- The tokens that hold a string's text, whole or up to an interpolation.
 const STRING_TOKENS: {
@@ -45,7 +46,7 @@ local function reportConstants(c: state.Checker): nil
     end
     for _, node in ipairs(c.editionConstants) do
         local operand = F.Unop.is(view, node) and F.Unop.operand(view, node) or nil
-        local literal = F.NumberLit.is(view, node) and not node.negatedConstant and node
+        local literal = F.NumberLit.is(view, node) and not node.negatedConstant and not node.constantHeld and node
             or operand and operand.negatedConstant == node and operand
             or nil
         local why = literal and editionconstants.problem(literal, literal ~= node, node.expectedResult)
@@ -172,4 +173,5 @@ export function report(c: state.Checker, root: any): nil
     reportConstants(c)
     reportTables(c)
     reportNumbers(c, root)
+    structcopies.mark(c, root)
 end

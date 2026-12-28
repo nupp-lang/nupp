@@ -33,6 +33,52 @@ local renderer = require("nupp.compiler.comptime.render")
 -- Type functions
 ----------------------------------------------------------------------------
 
+--- The functions of `nupp.internal.editiontwo` that compute and convert a sized
+--- number (`nupp.compiler.check.editionwidths`).
+const WIDTH_FUNCTIONS: {
+    string
+} = {
+    "fiti8",
+    "wrapi8",
+    "saturatei8",
+    "fiti16",
+    "wrapi16",
+    "saturatei16",
+    "fiti32",
+    "wrapi32",
+    "saturatei32",
+    "fitu8",
+    "wrapu8",
+    "saturateu8",
+    "fitu16",
+    "wrapu16",
+    "saturateu16",
+    "fitu32",
+    "wrapu32",
+    "saturateu32",
+    "fitu64",
+    "saturateu64",
+    "fitword",
+    "saturateword",
+    "addwords",
+    "subtractwords",
+    "multiplywords",
+    "truncated",
+    "truncatedword",
+    "wrapfloat",
+    "saturatefloat",
+    "saturatefloatword",
+    "floated",
+    "floatedword",
+    "narrowed",
+    "narrowedinteger",
+    "narrowedword",
+    "anyinteger",
+    "anywrapped",
+    "anysaturated",
+    "anyfloat",
+}
+
 local function canonicalNode(node): string
     local tokens = node and node as {any} or {}
     local parts = {}
@@ -131,7 +177,8 @@ local function closedHelperSource(node: any, filename: string?): (string, string
         canonical[#canonical + 1] = token.kind .. ":" .. tostring(#token.text) .. ":" .. token.text
     end
 
-    local function walk(value)
+    -- `used` is the member of `value` that is read, as `a.b` reads `b` of `a`.
+    local function walk(value: any, used: any?)
         if cst.isToken(value) then
             appendToken(value)
             return
@@ -171,10 +218,13 @@ local function closedHelperSource(node: any, filename: string?): (string, string
                 and declaration.offset <= last.offset
             local exact = value.exactCallExport or bound and bound.exactCallExport
             local module = value.requiredModule or bound and bound.requiredModule or exact and exact.module
-            local runtimeImport = module
-                and module ~= "types"
-                and module ~= "types.reflect"
-                and module ~= "types.derive"
+            local runtimeImport = module and (
+                -- A program's own module still leads to the library's members that
+                -- it doesn't declare.
+                used ~= nil and used.exactCallExport ~= nil and used.exactCallExport.own
+                or used == nil and bound and bound.ownModule
+                or exact and exact.own
+                or module ~= "types" and module ~= "types.reflect" and module ~= "types.derive")
             local path = not localBinding
                 and not runtimeImport
                 and (value.namespacePath or bound and bound.namespacePath or exact and exact.identity or module)
@@ -196,7 +246,7 @@ local function closedHelperSource(node: any, filename: string?): (string, string
             end
         end
         for _, child in ipairs(value) do
-            walk(child)
+            walk(child, value.kind == "dotIndex" and child == value.obj and value or nil)
         end
     end
 
@@ -407,6 +457,9 @@ export function environment(state: any): (any, any)
         positions = editiontwo.positions,
         checked = editiontwo.checked,
     }
+    for _, name in ipairs(WIDTH_FUNCTIONS) do
+        counting[name] = (editiontwo as any)[name]
+    end
     env[renderer.EDITION_TWO] = counting
 
     env.math = {

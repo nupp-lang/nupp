@@ -15,6 +15,7 @@ local T = require("nupp.compiler.types")
 local predicates = require("nupp.compiler.types.predicate")
 local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
+local carried = require("nupp.compiler.project.carried")
 
 -- The types that are only their tag: `T.PrimTag`. Any other needs a case in
 -- `typeFingerprint`.
@@ -124,6 +125,32 @@ local function nominalDeclaration(nominal: any): string
     local owner = declared.moduleName or declared.hoistedModule
 
     return tostring(declared.declKind) .. ":" .. (owner and tostring(owner) .. "." or "") .. tostring(declared.name)
+end
+
+--- What marks a module's name as the library's own copy of it.
+const LIBRARY = "library:"
+
+--- The module that declares `nominal`, or nil for one no module claims. One the
+--- library's copy of a module declares is marked: a project can have a module of the
+--- same name, whose declarations are not these.
+local function declaringModule(nominal: any): string?
+    local owner = nominal.moduleName or nominal.hoistedModule
+    -- A carried module is checked under its name, which is then the file part of the
+    -- keys of what it declares.
+    if owner ~= nil and carried.implementations[owner] ~= nil then
+        local key = nominal.declarationKey
+        if type(key) == "string" and key:match("^([^%z]+)%z") == owner then
+            return LIBRARY .. owner
+        end
+    end
+
+    return owner
+end
+
+--- The module whose library copy `declaringModule` marked, or nil for a module that is
+--- the project's.
+export function libraryModule(owner: string): string?
+    return owner:sub(1, #LIBRARY) == LIBRARY and owner:sub(#LIBRARY + 1) or nil
 end
 
 local typeFingerprint: function(Type?, {[Type]: boolean}?, Binders?): string
@@ -649,6 +676,7 @@ local function nominalParts(
     for _, field in ipairs({
         "nativeOnly",
         "sealedModule",
+        "shadowsLibrary",
         "intrinsicAffine",
         "intrinsicCopyable",
         "terminalMethod",
@@ -713,9 +741,10 @@ local function nominalMembersFingerprint(nominals: {any}, moduleName: string?): 
             -- Already listed or already named.
         elseif owner ~= nil and owner ~= moduleName then
             seen[nominal] = true
-            if not foreign[owner] then
-                foreign[owner] = true
-                declaring[#declaring + 1] = owner
+            local from = declaringModule(nominal) as string
+            if not foreign[from] then
+                foreign[from] = true
+                declaring[#declaring + 1] = from
             end
         else
             seen[nominal] = true
@@ -844,7 +873,8 @@ export type Declaration = {
     facts: string,
 
     --- The nominals the signature names, as `nominals` keys them, sorted, and the
-    --- module that declares each (false for one no module claims). A reader that
+    --- module that declares each, as `libraryModule` reads it (false for one no module
+    --- claims). A reader that
     --- looks inside one depends on that declaration too.
     names: {string},
     owners: {string | boolean}
@@ -900,7 +930,8 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
             local declaration = nominal.origin or nominal
             local name = nominalDeclaration(declaration)
             if owners[name] == nil then
-                owners[name] = declaration.moduleName or declaration.hoistedModule or false
+                local owner = declaration.moduleName or declaration.hoistedModule
+                owners[name] = owner ~= moduleName and declaringModule(declaration) or owner or false
                 names[#names + 1] = name
                 pending[#pending + 1] = declaration
             end

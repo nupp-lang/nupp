@@ -1,0 +1,228 @@
+--[[
+Edition 2's `Array<T>` (specs/todo/language/edition-two-types.md#arrays).
+
+An array owns its elements, counts them from 0 and grows only by its methods. An
+edition 2 module names it as a root type, and a literal where one is expected
+builds it (nupp.compiler.check.protocolrewrite). It is written over the method
+protocol, so nothing in it is closed to a type of a program's own.
+
+`a[i]` and `#a` in an edition 2 module read `items`, `count` and `place` directly
+(nupp.compiler.check.editioncollections).
+]]
+
+const compare = require("nupp.protocol").compare
+
+-- Keeps `value` as element `at` of `items`, which may be one past the last.
+local function put<T>(items: {T}, at: integer, value: T): nil
+    items[at + 1] = value
+end
+
+const OUTSIDE = "index %d is out of bounds for length %d"
+
+--- The index `at` itself, where an array of `count` elements has one there. Stops the
+--- program when it has none. `a[i]` calls it only then, or for an index whose type is
+--- narrower than an `i64`.
+export function place(count: integer, at: integer): integer
+    if at < 0 or at >= count then
+        error(OUTSIDE:format(at, count), 2)
+    end
+
+    return at
+end
+
+-- Stops the program unless `at` is the index of one of `count` elements.
+local function within(at: integer, count: integer): nil
+    if at < 0 or at >= count then
+        error(OUTSIDE:format(at, count), 3)
+    end
+end
+
+--- What a loop over an array steps: the index of each element, and the element.
+export record Steps<T>
+    @private array: Array<T>
+    @private at: integer
+
+    function __next(self): (integer?, T?)
+        local at = self.at
+        if at >= self.array.count then
+            return nil, nil
+        end
+        self.at = at + 1
+
+        return at, self.array.items[at + 1]
+    end
+end
+
+--- An owning, growable list of values of one type, counted from 0.
+export record Array<T>
+    -- The elements, from 1, and nil past the last.
+    @private items: {T}
+    @private count: integer
+
+    --- An empty array for `count` elements to be pushed into.
+    function __literal(count: integer): Array<T>
+        return Array(items = {}, count = 0)
+    end
+
+    function __push(self, value: T): nil
+        local count = self.count
+        put(self.items, count, value)
+        self.count = count + 1
+    end
+
+    function __index(self, at: integer): T
+        within(at, self.count)
+
+        return self.items[at + 1]
+    end
+
+    function __newindex(self, at: integer, value: T): nil
+        within(at, self.count)
+        put(self.items, at, value)
+    end
+
+    function __len(self): integer
+        return self.count
+    end
+
+    function __iter(self): Steps<T>
+        return Steps<T>(array = self, at = 0)
+    end
+
+    --- Adds `value` after the last element.
+    function push(self, value: T): nil
+        self:__push(value)
+    end
+
+    --- Takes the last element out and answers it, or nil from an empty array.
+    function pop(self): T?
+        local count = self.count
+        if count == 0 then
+            return nil
+        end
+        local last = self.items[count]
+        self.items[count] = (nil as any) as T
+        self.count = count - 1
+
+        return last
+    end
+
+    --- Puts `value` at index `at` and moves the elements from there up by one.
+    --- `at` may be the length, which adds it after the last.
+    ---
+    --- @raises string when `at` is past the length or negative
+    function insert(self, at: integer, value: T): nil
+        local count = self.count
+        if at < 0 or at > count then
+            error(("cannot insert at index %d of an array of length %d"):format(at, count), 2)
+        end
+        local items = self.items
+        for index = count, at + 1, -1 do
+            items[index + 1] = items[index]
+        end
+        put(self.items, at, value)
+        self.count = count + 1
+    end
+
+    --- Takes the element at index `at` out, moves the ones after it down by one
+    --- and answers it.
+    function remove(self, at: integer): T
+        within(at, self.count)
+        local items, count = self.items, self.count
+        local taken = items[at + 1]
+        for index = at + 1, count - 1 do
+            items[index] = items[index + 1]
+        end
+        items[count] = (nil as any) as T
+        self.count = count - 1
+
+        return taken
+    end
+
+    --- Takes every element out.
+    function clear(self): nil
+        local items = self.items
+        for index = self.count, 1, -1 do
+            items[index] = (nil as any) as T
+        end
+        self.count = 0
+    end
+
+    --- A new array of the elements from index `first` up to but not `last`, which is
+    --- the length where it isn't given.
+    ---
+    --- @raises string when the two are out of order or outside the array
+    function slice(self, first: integer, last: integer?): Array<T>
+        local count = self.count
+        local stop = last or count
+        if first < 0 or stop < first or stop > count then
+            error(("cannot slice %d to %d of an array of length %d"):format(first, stop, count), 2)
+        end
+        local taken: {T} = {}
+        for index = first, stop - 1 do
+            put(taken, index - first, self.items[index + 1])
+        end
+
+        return Array<T>(items = taken, count = stop - first)
+    end
+
+    --- The index of the first element equal to `value`, or nil.
+    function find(self, value: T): integer?
+        local items = self.items
+        for index = 1, self.count do
+            if items[index] == value then
+                return index - 1
+            end
+        end
+
+        return nil
+    end
+
+    --- Sorts the elements in place, by `before` where it is given, which says
+    --- whether its first argument comes before its second, and otherwise in their own
+    --- order. Elements neither of which comes first keep the order they were in.
+    function sort(self, before: (function(T, T): boolean)?): nil
+        local items: {T}, spare: {T} = self.items, {}
+        local count = self.count
+        local width: integer = 1
+        while width < count do
+            local first: integer = 1
+            while first <= count do
+                local middle, last = math.min(first + width, count + 1), math.min(first + 2 * width, count + 1)
+                local left, right = first, middle
+                for to = first, last - 1 do
+                    local fromRight = left >= middle
+                    if not fromRight and right < last then
+                        if before ~= nil then
+                            fromRight = before(items[right], items[left])
+                        else
+                            fromRight = compare(items[right] as any, items[left] as any) < 0
+                        end
+                    end
+                    if fromRight then
+                        spare[to] = items[right]
+                        right = right + 1
+                    else
+                        spare[to] = items[left]
+                        left = left + 1
+                    end
+                end
+                first = last
+            end
+            items, spare = spare, items
+            width = width * 2
+        end
+        -- The elements stay in the list they came in, which may hold numbers unboxed.
+        if items ~= self.items then
+            for index = 1, count do
+                spare[index] = items[index]
+            end
+        end
+    end
+end
+
+--- The array over the list `items` of `count` elements, which nothing else holds:
+--- what the compiler writes for a literal.
+export function adopt(items: any, count: integer): any
+    return Array(items = items, count = count)
+end

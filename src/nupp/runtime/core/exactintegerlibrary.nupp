@@ -2,3 +2,6 @@
 
 -- exact integers
 export const EXACT_INTEGER_CHAIN: uint64 = 254ULL
+export const CHECKED_ADD: uint64 = 280ULL
+export const CHECKED_SUBTRACT: uint64 = 281ULL
+export const CHECKED_MULTIPLY: uint64 = 282ULL

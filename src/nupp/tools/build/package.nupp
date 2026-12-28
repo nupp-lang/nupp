@@ -554,7 +554,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     -- The rock modules the target names ride along, as a bundle's do.
     local rocks: {[string]: string} = {}
     for _, rock in ipairs(deps.rockModules(root, config, target)) do
-        rocks[rock.name] = fs.absolute(rock.path)
+        rocks[rock.name] = fs.canonical(rock.path)
     end
     -- The program's modules are checked for the core in an environment of
     -- their own. The build's has staged the compiler's carried sources it
@@ -562,9 +562,11 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     -- and a module checked again there met copies of its imports' types
     -- beside the ones it had already met ("Scope is not a Scope").
     --
-    -- The core names every module it carries by its absolute path, so the
+    -- The core names every module it carries by its canonical path, so the
     -- environment is opened on one too: a module read under two spellings is
-    -- checked as two, each with types of its own.
+    -- checked as two, each with types of its own, and one outside the
+    -- environment's root, as another spelling is, keeps its whole path in the
+    -- program.
     local gpuAot = target.aot == "require"
     local guestRoot = fs.canonical(root)
     local guestPath = fs.canonical(path)
@@ -580,6 +582,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         assert(failure == nil, failure)
     end
     if embedded ~= nil and embeddedSource ~= nil then
+        embedded = fs.canonical(embedded)
         guestInc.stageCarriedDocument("nupp.embedded", embedded, embeddedSource)
     end
     -- A coverage build instruments each module whose sites the build recorded,
@@ -641,7 +644,8 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         declared = true
         addDeclarations(carried)
         embedded, embeddedSource = embed(root, outDir, carried, digest)
-        guestInc.stageCarriedDocument("nupp.embedded", assert(embedded), assert(embeddedSource))
+        embedded = fs.canonical(assert(embedded))
+        guestInc.stageCarriedDocument("nupp.embedded", embedded, assert(embeddedSource))
         built, bytes = bundleProgram()
     end
     if covered ~= nil then

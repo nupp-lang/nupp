@@ -1018,7 +1018,10 @@ export function forNominalMember(t: any, member: string): string?
     end
     local origin = t.origin or t
 
-    return origin.moduleName and forModuleMember(origin.moduleName .. "." .. origin.name, member) or nil
+    return origin.moduleName
+        and not origin.shadowsLibrary
+        and forModuleMember(origin.moduleName .. "." .. origin.name, member)
+        or nil
 end
 
 local function lookupFeature(effect: string): Feature?

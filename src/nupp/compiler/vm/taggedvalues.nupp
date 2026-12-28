@@ -246,12 +246,23 @@ export function qualifiedvalue(ctx: any, node: any): integer?
     return fieldPath(ctx, node, value, members)
 end
 
--- Whether this function is the program's entry module.
-local function entryModule(ctx: any): boolean
-    local p = catalog(ctx)
+-- Whether function `id` of catalog `p` is the program's entry module.
+local function entersAt(p: any, id: integer): boolean
     local entry = p.modules and p.modules[#p.modules]
 
-    return entry ~= nil and entry.chunk == ctx.fn.id
+    return entry ~= nil and entry.chunk == id
+end
+
+-- Whether this function is the program's entry module.
+local function entryModule(ctx: any): boolean
+    return entersAt(catalog(ctx), ctx.fn.id)
+end
+
+--- Whether nothing reads what function `id` of catalog `p` returns: it is the entry of
+--- a packaged program (`entryUnread`, which the guest builder sets). What it returns
+--- would have to outlive the program's heap, which a table or a string cannot.
+export function answersNothing(p: any, id: integer): boolean
+    return p.entryUnread == true and entersAt(p, id)
 end
 
 -- Notes an export the entry module makes under the name its program answers
@@ -464,6 +475,17 @@ export function numericType(t: any): boolean
     end
 
     return numberType(t) or integerType(t)
+end
+
+--- Integer arithmetic a lowering does on 64 bits rather than on a checked `int64`: it
+--- wraps, so typed code doesn't trap on it.
+export function wrapping(ctx: any, node: any, op: string, args: {integer}): integer
+    local value = ctx.emit(node, op, args, "tagged") as integer
+    if ctx.wraps ~= nil then
+        ctx.wraps(value)
+    end
+
+    return value
 end
 
 export const arithmetic = {["+"] = "Add", ["-"] = "Sub", ["*"] = "Mul", ["%"] = "Mod"}

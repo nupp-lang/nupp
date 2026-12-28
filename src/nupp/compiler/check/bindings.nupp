@@ -29,6 +29,7 @@ local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
+local editionwidths = require("nupp.compiler.check.editionwidths")
 local S = require("nupp.compiler.check.syntaxreads")
 local imports = require("nupp.compiler.check.imports")
 local publish = require("nupp.compiler.check.publish")
@@ -170,7 +171,10 @@ export function install(c: state.Checker): state.StatHandlers
                         local holder = c.lookupEntry(S.field(view, source, "token").text)
                         moduleName = holder and holder.requiredModule
                     end
-                    effect = effect or moduleName and native.forModuleMember(moduleName, fieldName)
+                    effect = effect
+                        or moduleName
+                        and not apiidentity.isOwn(c, moduleName, fieldName)
+                        and native.forModuleMember(moduleName, fieldName)
                     if effect then
                         -- A value selected by a pattern carries the same runtime
                         -- dependency as an ordinary member read, including aliases.
@@ -247,11 +251,7 @@ export function install(c: state.Checker): state.StatHandlers
                         end
                         if source.requiredModule then
                             boundEntry.requiredModule = source.requiredModule
-                            boundEntry.exactCallExport = {
-                                module = source.requiredModule,
-                                member = fieldName,
-                                identity = source.requiredModule .. "." .. fieldName,
-                            }
+                            boundEntry.exactCallExport = apiidentity.exportOf(c, source.requiredModule, fieldName)
                             if boundEntry.definition then
                                 boundEntry.definition.requiredModule = source.requiredModule
                                 boundEntry.definition.exactCallExport = boundEntry.exactCallExport
@@ -649,13 +649,10 @@ export function install(c: state.Checker): state.StatHandlers
                 -- whole of what an editor needs to find where one of them was written.
                 if boundEntry.definition then
                     boundEntry.definition.requiredModule = initNode.requiredModule
+                    boundEntry.definition.ownModule = apiidentity.isOwn(c, initNode.requiredModule) or nil
                 end
                 if boundEntry.t and T.unwrapOwnership(boundEntry.t).tag == "func" then
-                    boundEntry.exactCallExport = {
-                        module = initNode.requiredModule,
-                        member = "$return",
-                        identity = initNode.requiredModule .. ".$return",
-                    }
+                    boundEntry.exactCallExport = apiidentity.exportOf(c, initNode.requiredModule, "$return")
                     if boundEntry.definition then
                         boundEntry.definition.exactCallExport = boundEntry.exactCallExport
                     end
@@ -704,7 +701,10 @@ export function install(c: state.Checker): state.StatHandlers
                 and boundEntry.definition
                 and stat.isConst
                 and rangeExport
-                and (rangeExport.module == "nupp.mem.indexed" or rangeExport.module == "bytes.span")
+                and (
+                    apiidentity.exporting(rangeExport) == "nupp.mem.indexed"
+                    or apiidentity.exporting(rangeExport) == "bytes.span"
+                )
                 and rangeExport.member == "range"
                 and indexedRangeCall
             then
@@ -1353,6 +1353,8 @@ export function install(c: state.Checker): state.StatHandlers
                         c.diag("NUPP2001", written or stat, ("cannot assign to %s: %s"):format(targetName, why))
                     end
                     c.checkMetatableLiteral(written, et, declared)
+                elseif c.edition == 2 and entry and et then
+                    editionwidths.reassigned(c, et, entry.decl or entry.t, written or stat, targetName)
                 end
                 if entryState and (entryState.activeBorrows or 0) > 0 then
                     c.diag(
@@ -1559,7 +1561,7 @@ export function install(c: state.Checker): state.StatHandlers
                                 and ((rootType.origin or rootType) as T.Nominal)
                                 or nil
                             if not origin
-                                or (origin.moduleName or origin.sealedModule) ~= "nupp.tasks"
+                                or apiidentity.declaring(origin) ~= "nupp.tasks"
                                 or S.field(view, origin, "name") ~= "Scope"
                             then
                                 taskAggregateWrite = false
@@ -1654,6 +1656,10 @@ export function install(c: state.Checker): state.StatHandlers
                 -- to memory nothing anchors, not the value that was written.
                 et = rawWritten == rawType(et) and target.pointerStoreType or T.optional(target.pointerStoreType)
             end
+            if c.edition == 2 and et then
+                local entry = key and c.lookupEntry(key) or nil
+                et = editionwidths.held(et, entry and (entry.decl or entry.t) or target.inferredType)
+            end
             if key and et and et ~= T.any then
                 local declared = c.lookupEntry(key) ~= nil
                 applyFacts({[key] = et})
@@ -1700,6 +1706,14 @@ export function install(c: state.Checker): state.StatHandlers
         if protocolrewrite.compound(c, stat) then
             c.checkStat(stat)
             return
+        end
+        if c.edition == 2 then
+            local op, held = S.kind(view, opTok):sub(1, -2), repeated.peek(c, assignTarget)
+            if editionwidths.compounds(op, held) or protocolrewrite.calls(c, op, held, T.any) then
+                protocolrewrite.expanded(c, stat)
+                c.checkStat(stat)
+                return
+            end
         end
         local targetT, moves = repeated.first(c, assignTarget)
         if constModuleField(assignTarget) then
@@ -1786,6 +1800,7 @@ export function install(c: state.Checker): state.StatHandlers
             dynamic.compoundOperation = operation
             dynamic.fixedArithmetic = operation.fixedArithmetic
             dynamic.wideArithmetic = operation.wideArithmetic
+            dynamic.checkedArithmetic = operation.checkedArithmetic
             dynamic.effectUnknownOperation = operation.effectUnknownOperation
             c.fixedWidth.copy(stat, operation)
         end

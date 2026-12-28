@@ -81,6 +81,7 @@ const QUIET: {[string]: boolean} = {
     JmpIfNot = true,
     -- Their typed forms (nupp.compiler.vm.typedvalues).
     KV = true,
+    KBOX = true,
     KSTR = true,
     JMP = true,
     ["MOV.V"] = true,
