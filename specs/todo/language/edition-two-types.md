@@ -105,8 +105,8 @@ list with its elements' type and hands it over. The typed code reads and
 writes the list with `LISTGET` and `LISTSET` once `Array`'s index methods are
 written in place. An array of structs keeps their bytes side by side in the
 storage a C array has, traced through their reference fields alone, and that
-storage's own calls read and write them. Nothing emits `SPANLEN`, `SPANGET` and
-`SPANSET`, so they are deleted when the stencil tables are next made.
+storage's own calls read and write them. Nothing emitted `SPANLEN`, `SPANGET`
+and `SPANSET`, so they are deleted.
 
 A loop over an array counts the indexes it has when the loop starts.
 

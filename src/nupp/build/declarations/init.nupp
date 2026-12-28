@@ -58,10 +58,8 @@ export const FLOWS: {[string]: boolean} = {next = true, jump = true, branch = tr
 --- operands: `plain` (the default); `call` and `callimport`, which call the function of
 --- the image or the imported function their target names; `callc`, which calls C by the
 --- signature its `k` operand names; `callf`, which calls a function value whose type
---- the checker holds it to; `store.gc`, `store.frame`, `store.region` and
---- `store.owned`, which store into an object of that storage class; `element`, an
---- element access that checks its own bounds, and `element.cited`, one that cites a
---- bounds fact; and `span.count`, which loads a span's count.
+--- the checker holds it to; and `store.gc`, `store.frame`, `store.region` and
+--- `store.owned`, which store into an object of that storage class.
 export const ROLES: {
     [string]: boolean
 } = {
@@ -73,10 +71,7 @@ export const ROLES: {
     ["store.gc"] = true,
     ["store.frame"] = true,
     ["store.region"] = true,
-    ["store.owned"] = true,
-    element = true,
-    ["element.cited"] = true,
-    ["span.count"] = true
+    ["store.owned"] = true
 }
 
 --- The kind of constant pool entry a role's `k` operand names, where the
