@@ -1035,7 +1035,7 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
-        code = "NUPP2173",
+        code = "NUPP2176",
         summary = "An edition 2 package names `table.Array`",
         rule = "Edition 2 has a type for each layout of `table.Array`. An `Array<T>` keeps its "
         .. "elements side by side and lends them as a `Span<T>`. A `Columns<T>` keeps a struct's "
