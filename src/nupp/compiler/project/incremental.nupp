@@ -74,7 +74,11 @@ export type CheckResult = {
 
     --- The cycle roots whose unfinished interface this check read, directly or
     --- through another module that did, by path. Absent when it read none.
-    partial: {[string]: boolean}?
+    partial: {[string]: boolean}?,
+
+    --- Set when this check, or one it read, is `partial`, so a type here may be one
+    --- that was not finished: a record without its cleanup, or `any`.
+    unsettled: boolean?
 }
 
 --- The compiler's query graph, with the editor and build entry points that read it.
@@ -277,6 +281,9 @@ export function new(rootDir: string, opts: table?): Inc
             return
         end
         local memo = q.memo.checkModule and q.memo.checkModule[target]
+        if memo and memo.value and memo.value.unsettled then
+            innermostCheck.unsettled = true
+        end
         local roots = memo and memo.value and memo.value.partial
         if roots then
             for root in pairs(roots) do
@@ -990,6 +997,7 @@ export function new(rootDir: string, opts: table?): Inc
                 exports = exports,
                 result = result,
                 partial = frame.partial,
+                unsettled = frame.unsettled or frame.partial ~= nil or nil,
                 reads = views.union(walkedReads, tracked.reads),
             }
         end
@@ -1456,6 +1464,40 @@ export function new(rootDir: string, opts: table?): Inc
         return false
     end
 
+    -- Checks a module again now that the cycle whose `roots` it read unfinished has
+    -- closed. Its readers are then validated against the new answer.
+    local function settle(path: string, roots: {[string]: boolean}): CheckResult
+        settling = {path = path, roots = roots}
+        views.retype(q, path)
+        local rechecked, again = pcall(q.recompute, q, "checkModule", path)
+        settling = nil
+        if not rechecked then
+            error(again, 0)
+        end
+
+        return again
+    end
+
+    -- Settles every module `path` imports, directly or through others, that was checked
+    -- while its cycle was still open. Entered at another member, the cycle leaves other
+    -- modules short of a type, so what a file is told would depend on which file was
+    -- checked first.
+    local function settleImports(path: string, seen: {[string]: boolean}): nil
+        seen[path] = true
+        local header = q:get("projectHeader", path)
+        for _, imported in ipairs(header and header.dependencies or {}) do
+            local target = modulePath(q, imported)
+            local memo = target and not seen[target] and (q.memo.checkModule as any)[target] or nil
+            local value = memo and memo.value
+            if value and value.unsettled then
+                settleImports(target as string, seen)
+                if value.partial then
+                    settle(target as string, value.partial)
+                end
+            end
+        end
+    end
+
     -- Checks a file the way a `require` of it would: through its module's interface.
     --
     -- Entered through `checkModule` directly, a file in a require cycle is the one
@@ -1477,15 +1519,15 @@ export function new(rootDir: string, opts: table?): Inc
         -- is what an unfinished interface gets wrong; its dependents are then
         -- validated against the new answer. Catalog lowering also reads selected
         -- signatures and packs, even for calls that pass against an open interface.
-        if result and result.partial and #q.stack == 0 and (settleCycles or refuses(result.diags)) then
-            settling = {path = path, roots = result.partial}
-            views.retype(q, path)
-            local rechecked, again = pcall(q.recompute, q, "checkModule", path)
-            settling = nil
-            if not rechecked then
-                error(again, 0)
-            end
-            result = again
+        if #q.stack > 0 or not result then
+            return result
+        end
+        if result.unsettled then
+            settleImports(path, {})
+            result = q:get("checkModule", path)
+        end
+        if result.partial and (settleCycles or refuses(result.diags)) then
+            result = settle(path, result.partial)
         end
 
         return result

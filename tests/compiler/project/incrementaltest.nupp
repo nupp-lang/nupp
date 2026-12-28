@@ -1396,6 +1396,41 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+--- Entered at `process`, the cycle checks `streams` while `process` is unfinished,
+--- so the function `streams` passes on has no type yet. `user` is outside the cycle
+--- and needs that type. It was refused, although it checks clean on its own.
+function M.aDependentOfAHalfTypedCycleMemberReadsItsFinishedType(): nil
+    local scratch = loader("tests.helpers.scratchdir")
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(loader("nupp.compiler.fs").mkdir(dir))
+
+    local function write(path: string, text: string): nil
+        local file = assert(io.open(dir .. "/" .. path, "wb"))
+        file:write(text)
+        file:close()
+    end
+
+    write(
+        "process.nupp",
+        "const streams = require(\"streams\")\nexport const LIMIT: integer = 16\n"
+        .. "export function ready(): boolean\n    return streams.LIMIT ~= nil\nend\n"
+    )
+    write("streams.nupp", "const process = require(\"process\")\nexport const LIMIT = process.LIMIT\n")
+    write("user.nupp", "const streams = require(\"streams\")\nconst limit: integer = streams.LIMIT\nreturn limit\n")
+    write("wrong.nupp", "const streams = require(\"streams\")\nconst limit: string = streams.LIMIT\nreturn limit\n")
+
+    local inc = incremental.new(dir, {cache = false})
+    testAssert.eq(#inc.checkFile(dir .. "/process.nupp").diags, 0, "the cycle's root checks clean")
+    local user = inc.checkFile(dir .. "/user.nupp").diags
+    testAssert.eq(#user, 0, user[1] and user[1].message or "the dependent reads the finished type")
+    local wrong = inc.checkFile(dir .. "/wrong.nupp").diags
+    testAssert.eq(#wrong, 1, "a real mistake is still refused")
+    testAssert.eq(wrong[1].code, "NUPP2001", "for its type")
+
+    scratch.remove(dir)
+end
+
 --- Validating a memo brings each of its dependencies up to date, and a `require`
 --- cycle makes one of those lead back to the entry being validated. The re-entrant
 --- edge has to report what that entry last changed at rather than validating it
