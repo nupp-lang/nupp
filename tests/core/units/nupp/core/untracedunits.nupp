@@ -5,7 +5,9 @@ const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const chunkmap = require("nupp.runtime.vm.chunkmap")
 const collector = require("nupp.runtime.vm.collector")
+const corestorage = require("nupp.runtime.core.corestorage")
 const heap = require("nupp.runtime.vm.heap")
+const tables = require("nupp.runtime.core.coretables")
 const values = require("nupp.runtime.vm.values")
 
 const ARENA_BYTES: uint64 = 268435456
@@ -48,6 +50,18 @@ local function untouched(value: uint64): boolean
         local o = heap.objectHeader(value)
         return o.color as uint64 == heap.COLOR_GRAY and o.epoch as uint64 == SCRIBBLED
     end
+end
+
+-- An array's list of `length` numbers, which it keeps side by side.
+local function numbers(h: heap.Heap*, length: uint64): uint64
+    local list = tables.createpacked(h, corestorage.INT64, length)
+    local i: uint64 = 1ULL
+    while i <= length do
+        tables.set(h, list, values.TAG_INTEGER | i, values.TAG_INTEGER | i)
+        i = i + 1ULL
+    end
+
+    return heap.objectValue(@unsafe native.pointer(list) as heap.Header*)
 end
 
 -- A closure of `slots` leaves in the root slot at `root`: its address, since a function
@@ -93,6 +107,23 @@ local function root(borrows a: arena.Arena*, h: heap.Heap*): uint64
     end
 end
 
+-- The address of the counts of `h`'s collections, which it keeps from now on.
+local function measured(borrows a: arena.Arena*, h: heap.Heap*): uint64
+    @unsafe do
+        local block = arena.alloc(
+            a,
+            native.sizeOf<heap.AllocationMetrics>() + heap.OBJECT_KIND_COUNT * native.sizeOf<heap.AllocationKind>(),
+            native.alignmentOf<heap.AllocationMetrics>()
+        )
+        if block == nil then
+            error("untraced units: no metrics")
+        end
+        h.allocationMetrics = block as heap.AllocationMetrics*
+
+        return native.address(block)
+    end
+end
+
 -- A full collection over `count` objects held by one closure reads that closure's
 -- header alone, marks each object once and leaves its header as it was. Once
 -- unreachable they are all freed, and their slots serve as many again.
@@ -103,16 +134,7 @@ export function unread(count: uint64): uint64
         @unsafe do
             local h = heap.create(a)
             h.automatic = false
-            local block = arena.alloc(
-                a,
-                native.sizeOf<heap.AllocationMetrics>() + heap.OBJECT_KIND_COUNT * native.sizeOf<heap.AllocationKind>(),
-                native.alignmentOf<heap.AllocationMetrics>()
-            )
-            if block == nil then
-                error("untraced units: no metrics")
-            end
-            local metrics = block as heap.AllocationMetrics*
-            h.allocationMetrics = metrics
+            local metrics = native.pointer(measured(a, h)) as heap.AllocationMetrics*
             local slot = root(a, h)
             local parent = native.pointer(held(h, slot, count)) as heap.Header*
             collector.markAll(h)
@@ -131,6 +153,38 @@ export function unread(count: uint64): uint64
             local chunks = h.stats.chunks
             held(h, slot, count)
             wrong = wrong + miss(h.stats.chunks <= chunks + 1ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return wrong
+end
+
+-- A full collection over `count` lists of `length` numbers, which an array of numbers
+-- keeps its elements in, visits the slots of the closure that holds them and no element
+-- of any list.
+export function unreadElements(count: uint64, length: uint64): uint64
+    local wrong: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local metrics = native.pointer(measured(a, h)) as heap.AllocationMetrics*
+            local slot = root(a, h)
+            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            local i: uint64 = 0ULL
+            while i < count do
+                local list = numbers(h, length)
+                collector.barrier(h, parent, list)
+                native.store64(native.pointer(parent.auxPtr), native.index(i * 8ULL), list)
+                i = i + 1ULL
+            end
+            collector.fullCycle(h)
+            metrics.childVisits = 0ULL
+            collector.fullCycle(h)
+            wrong = miss(metrics.childVisits == count) + miss(h.liveCount == count + 1ULL)
+            wrong = wrong + miss(tables.length(childAt(parent, count - 1ULL) & values.PAYLOAD) == length)
             heap.destroy(h)
         end
     end

@@ -153,8 +153,8 @@ plus `control` for moves, constants, jumps and returns:
 | `convert.nupp` | Width and integer-float conversions |
 | `vector.nupp` | Vector arithmetic, loads, shuffles, masks and reductions |
 | `field.nupp` | Field loads and stores by storage class |
-| `element.nupp` | Span element access with a bounds check or a fact citation |
 | `list.nupp` | `LISTLEN`, `LISTGET.*` and `LISTSET.*`, a list's length and elements |
+| `liststruct.nupp` | `LOADE.*` and `STOREE.*`, a number in a struct an array holds |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
 | `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
@@ -233,8 +233,11 @@ the plain case: a table with no metatable, whose elements are kept as its type s
 and an index it holds. They keep the index and the number in typed slots, and jump
 forward past the instructions above for the same access, which the lowering still
 emits and which run in every other case. So a list instruction never raises,
-allocates or calls. Span instructions wait for the new edition's `Array<T>`, whose
-length is fixed.
+allocates or calls. An instruction that takes an index has a constant to add to it,
+so the `i + 1` of an array's `a[i]` takes no instruction, and a bit of `LISTSET.*`
+says that the element must be there. `LOADE.*` and `STOREE.*`
+(`handlers/liststruct.nupp`) read and write a number in a struct an array keeps
+beside its others, and name the field by its byte offset and kind.
 
 While both kinds share a function, a typed instruction takes the 16 bytes
 today's instructions do: the opcode is byte 0, the byte `native.dispatch`
@@ -626,8 +629,7 @@ names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
 
 Spans are refused until they have such rules, and so is owned storage, which the
-lowering never uses. Typed code does not become the default before
-`interp-hostile-images` is done.
+lowering never uses.
 
 ### Records that outlive their function
 
@@ -828,11 +830,11 @@ graph TD
 - [ ] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
   - [x] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
     - Every declaration in those families has a handler and a conformance case, and integer forms trap on overflow where `WADD` and `SADD` wrap and saturate.
-  - [ ] `interp-handlers-memory` Write the field, element and allocation handlers (R4)
+  - [x] `interp-handlers-memory` Write the field, element and allocation handlers (R4)
     - Each storage class allocates in its own storage, the collector finds roots through frame layout tables at every safepoint, and an in-process test collects during a frame that holds every reference kind.
   - [ ] `interp-handlers-calls` Write the call, failure and dynamic-edge handlers (R2)
     - `CALLC` calls C through its signature id, `PANIC` unwinds to the task or worker boundary running cleanup records in order, and `ANYCAST` is the only handler that reads a type id.
-  - [ ] `interp-handlers-suspend` Write the suspension handlers
+  - [x] `interp-handlers-suspend` Write the suspension handlers
     - A suspended frame is written in the canonical form, resumed by the scheduler, and walked by a snapshot, each in an in-process test.
   - [x] `interp-handlers-vector` Write the vector handlers
     - Every vector declaration has a handler and a conformance case at each width, with masked tails.
@@ -846,20 +848,20 @@ graph TD
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
-  - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
+  - [x] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
     - It also generates functions that call each other by name, through a variable and through a cast that names the wrong signature, call themselves, C and an interface's method, take and answer records, lists, strings and `any` values, yield, raise and catch, and the same programs run on stitched code with `NUPP_CORE_JIT=1`.
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
-  - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
+  - [x] `interp-hostile-images` Check the verifier on altered images (R5)
     - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects) too.
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and three timed runs, at least one of them on Linux arm64, each take at most 60 s.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
-  - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
+  - [x] `interp-comptime-entry` Evaluate comptime in-process (R7)
     - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.
-    - A body is compiled as a chunk (`comptime/render.nupp`, `vm/corechunk.nupp`) and runs in-process on the interpreter chunks run on, which is today's until the typed one is the default. What is left is to run the comptime tests on the typed interpreter.
+    - A body is compiled as a chunk (`comptime/render.nupp`, `vm/corechunk.nupp`) and runs in-process on the interpreter chunks run on, which is today's until the typed one is the default.
   - [x] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds

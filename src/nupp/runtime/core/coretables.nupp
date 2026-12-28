@@ -65,7 +65,9 @@ const MAX_INITIAL_ELEMENTS: uint64 = 0x1000000ULL
 export const FORM_SET: uint64 = 12ULL
 
 const KIND_SHIFT: uint64 = 2ULL
-const KIND_BITS: uint64 = 0x3cULL
+
+--- The bits of a table header's `aux` that hold a packed table's kind.
+export const KIND_BITS: uint64 = 0x3cULL
 
 local function arrayOf(o: heap.Header*): heap.ValueArray*
     @unsafe do
@@ -682,6 +684,23 @@ export function vacate(table: uint64): nil
     end
 end
 
+-- A read-only view of the elements of `table`, which are packed as `kind`, a storage
+-- kind. Zero when they are kept another way.
+export function lend(h: heap.Heap*, table: uint64, kind: uint64): uint64
+    local packed = kind
+    if kind == corestorage.BOOLEAN then
+        packed = PACKED_BOOLEAN
+    end
+    if packed == 0ULL or packedkind(table) ~= packed or framed(table) then
+        return 0ULL
+    end
+    @unsafe do
+        local count = packedcount(packedof(native.pointer(table) as heap.Header*))
+
+        return corestorage.newlend(h, table, kind, count)
+    end
+end
+
 -- Switches a packed table to the general representation, once: its
 -- elements, as values, become the TableBody's array part, which the
 -- collector traces. Answers OK, or NO_MEMORY with the table still packed.
@@ -719,7 +738,11 @@ export function general(h: heap.Heap*, table: uint64, keep: uint64): uint64
             end
             collector.scopeClose(h, mark)
         end
-        packedrelease(o)
+        -- A view of the elements (corestorage.newlend) still reads the block, which
+        -- goes when the table does.
+        if d.exposed == 0ULL then
+            packedrelease(o)
+        end
         o.aux = (o.aux as uint64) & ~KIND_BITS
 
         return OK

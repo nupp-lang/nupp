@@ -109,13 +109,13 @@ export function run(refusals: Refusals, request: Request): any
             phases = spent
         })
         rule = "guards"
-        local started = os.clock()
+        local started = phases.now()
         guards.check(built)
         started = phases.lap(spent, rule, started)
         if request.plain ~= true then
             rule = "passes"
             passes.run(built.graph, request.scalar, liveness.of(request.instructions), spent)
-            started = os.clock()
+            started = phases.now()
         end
         rule = "bounds"
         boundscheck.check(built.graph)

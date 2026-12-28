@@ -1,0 +1,816 @@
+--[[
+The `numbers` scenarios of the random program check
+(`tests/compiler/checks/random/programs.nupp`): functions of numbers that may be nil
+and of 64-bit values at the limits, where typed code keeps a value unboxed and must
+answer what plain code does.
+
+Each function takes and gives integers, floats and `uint64`s, and integers and floats
+that may be nil. Its body tests them in chains, `x == nil or x < 48 or x > 57`, changes
+them between a number and nil across loops, `break` and early returns, reads digits,
+steps hashes and moves values between widths. Every function is called on its own with
+several arguments, near the limits among them, and logs a line for each call.
+
+An `integer` that leaves 64 bits wraps in plain code and stops the program in typed code.
+Typed code may also leave a value boxed, where it wraps. So the line of a call whose
+arithmetic overflowed holds both answers, `NAME 1 = 5 || NAME 1 raised overflow`, and
+`agrees` takes either from typed code and the first alone from plain code. What a call
+answers is worked out in limbs (`tests.compiler.checks.random.words`), never with the
+arithmetic under test.
+]]
+
+const words = require("tests.compiler.checks.random.words")
+
+export type Draw = function(integer): integer
+
+--- `i` an integer, `n` one that may be nil, `f` a float, `m` one that may be nil, `w` a
+--- uint64, `t` a string and `b` a boolean.
+export type Kind = "i" | "n" | "f" | "m" | "w" | "t" | "b"
+
+--- What an expression answers: nil where no field is set.
+export record Value
+    word: words.Word?
+    float: float64?
+    text: string?
+    flag: boolean?
+end
+
+--- A value: a literal, a local, an operation, a call or a test. Which fields it reads
+--- depends on `kind`.
+export record Expression
+    kind: string
+    of: Kind
+    parts: {Expression}
+    value: Value?
+    name: string?
+    op: string?
+    count: integer?
+end
+
+--- A statement. Which fields it reads depends on `kind`.
+export record Statement
+    kind: string
+    values: {Expression}
+    body: {Statement}
+    otherwise: {Statement}
+    names: {string}
+    kinds: {Kind}
+    first: words.Word?
+    count: integer?
+    step: integer?
+
+    --- Whether a `local` leaves its type to be inferred.
+    inferred: boolean = false
+end
+
+export record Function
+    name: string
+    params: {Kind}
+    results: {Kind}
+    body: {Statement}
+
+    --- The arguments of each call the program makes.
+    cases: {{Value}}
+end
+
+export record Unit
+    functions: {Function}
+end
+
+-- How many statements a call may run and how large a float may grow before the unit has
+-- no answer.
+const STEPS: integer = 600
+const LARGEST: float64 = 1099511627776.0
+
+const TOP = words.of(0, 0, 0, 32768)
+const HIGHEST = words.sub(TOP, words.from(1))
+
+---------------------------------------------------------------------------
+-- What a unit answers
+---------------------------------------------------------------------------
+
+-- What a call raises where it divides by zero.
+const DIVIDED = "divided"
+
+local record Walk
+    unit: Unit
+    invalid: function(): never
+    steps: integer = 0
+    overflowed: boolean = false
+end
+
+local type Values = {[string]: Value}
+
+local function wordValue(word: words.Word): Value
+    return Value(word = word)
+end
+
+local function flagValue(flag: boolean): Value
+    return Value(flag = flag)
+end
+
+local function isNil(value: Value): boolean
+    return value.word == nil and value.float == nil and value.text == nil and value.flag == nil
+end
+
+local function wordOf(walk: Walk, value: Value): words.Word
+    local word = value.word
+    if word == nil then
+        walk.invalid()
+    end
+
+    return word
+end
+
+-- `a` below, equal to or above `b`, both signed.
+local function order(a: words.Word, b: words.Word): integer
+    return words.compare(words.bxor(a, TOP), words.bxor(b, TOP))
+end
+
+local function magnitude(a: words.Word): words.Word
+    return words.negative(a) and (words.sub(words.from(0), a)) or a
+end
+
+local function isZero(a: words.Word): boolean
+    return a[1] + a[2] + a[3] + a[4] == 0
+end
+
+-- `a // b` and `a % b`, rounded down, and whether the quotient left 64 bits.
+local function divided(a: words.Word, b: words.Word): words.Word, words.Word, boolean
+    local quotient, rest = words.divide(magnitude(a), magnitude(b))
+    local apart = words.negative(a) ~= words.negative(b)
+    if apart then
+        quotient = (words.sub(words.from(0), quotient))
+        if not isZero(rest) then
+            quotient = (words.sub(quotient, words.from(1)))
+        end
+    end
+    local product = (words.mul(quotient, b))
+
+    return quotient, (words.sub(a, product)), not apart and words.negative(quotient)
+end
+
+-- `a op b` as an integer, and whether it left 64 bits.
+local function signed(op: string, a: words.Word, b: words.Word): words.Word, boolean
+    if op == "+" then
+        local sum = (words.add(a, b))
+
+        return sum, words.negative(a) == words.negative(b) and words.negative(sum) ~= words.negative(a)
+    elseif op == "-" then
+        local difference = (words.sub(a, b))
+
+        return difference, words.negative(a) ~= words.negative(b) and words.negative(difference) ~= words.negative(a)
+    elseif op == "*" then
+        local product, left = words.mul(magnitude(a), magnitude(b))
+        local apart = words.negative(a) ~= words.negative(b)
+        local over = left or words.compare(product, TOP) > 0 or not apart and words.negative(product)
+
+        return (words.mul(a, b)), over
+    elseif op == "//" then
+        local quotient, _, over = divided(a, b)
+
+        return quotient, over
+    end
+    local _, rest = divided(a, b)
+
+    return rest, false
+end
+
+local function combined(walk: Walk, of: Kind, op: string, a: words.Word, b: words.Word): words.Word
+    if op == "&" then
+        return words.band(a, b)
+    elseif op == "|" then
+        return words.bor(a, b)
+    elseif op == "~" then
+        return words.bxor(a, b)
+    end
+    if (op == "//" or op == "%") and isZero(b) then
+        error(DIVIDED .. " n" .. op .. "0", 0)
+    end
+    if of == "w" then
+        if op == "+" then
+            return (words.add(a, b))
+        elseif op == "-" then
+            return (words.sub(a, b))
+        elseif op == "*" then
+            return (words.mul(a, b))
+        end
+        local quotient, rest = words.divide(a, b)
+
+        return op == "//" and quotient or rest
+    end
+    local out, over = signed(op, a, b)
+    walk.overflowed = walk.overflowed or over
+
+    return out
+end
+
+local function ordered(op: string, by: integer): boolean
+    return switch op do
+        case "<" -> by < 0
+        case "<=" -> by <= 0
+        case ">" -> by > 0
+        case ">=" -> by >= 0
+        case "==" -> by == 0
+        else -> by ~= 0
+    end
+end
+
+local evaluate: function(Walk, Values, Expression): Value
+
+local function truthy(walk: Walk, values: Values, given: Expression): boolean
+    local value = evaluate(walk, values, given)
+
+    return not isNil(value) and value.flag ~= false
+end
+
+local function floated(walk: Walk, op: string, a: float64, b: float64): Value
+    local out = op == "+" and a + b or op == "-" and a - b or a * b
+    if out > LARGEST or out < -LARGEST then
+        walk.invalid()
+    end
+
+    return Value(float = out)
+end
+
+local function operated(walk: Walk, values: Values, given: Expression): Value
+    local op = assert(given.op)
+    local left = evaluate(walk, values, given.parts[1])
+    local right = evaluate(walk, values, given.parts[2])
+    if given.of == "f" then
+        return floated(walk, op, left.float ?? walk.invalid(), right.float ?? walk.invalid())
+    end
+
+    return wordValue(combined(walk, given.of, op, wordOf(walk, left), wordOf(walk, right)))
+end
+
+local function comparedTo(walk: Walk, values: Values, given: Expression): boolean
+    local op = assert(given.op)
+    local left = evaluate(walk, values, given.parts[1])
+    local right = evaluate(walk, values, given.parts[2])
+    local a, b = left.float, right.float
+    if a ~= nil and b ~= nil then
+        return ordered(op, a < b and -1 or a > b and 1 or 0)
+    end
+    local x, y = wordOf(walk, left), wordOf(walk, right)
+
+    return ordered(op, given.parts[1].of == "w" and words.compare(x, y) or order(x, y))
+end
+
+local called: function(Walk, Function, {Value}): {Value}
+
+local function functionNamed(walk: Walk, name: string): Function
+    for _, each in ipairs(walk.unit.functions) do
+        if each.name == name then
+            return each
+        end
+    end
+    walk.invalid()
+end
+
+local function callOf(walk: Walk, values: Values, given: Expression): {Value}
+    local arguments: {Value} = {}
+    for index, part in ipairs(given.parts) do
+        arguments[index] = evaluate(walk, values, part)
+    end
+
+    return called(walk, functionNamed(walk, assert(given.name)), arguments)
+end
+
+-- What `text:byte(at)` answers, for an index a program draws.
+local function byteAt(walk: Walk, text: string, at: words.Word): Value
+    if at[1] > 1000 or at[2] + at[3] + at[4] ~= 0 then
+        walk.invalid()
+    elseif at[1] == 0 or at[1] > #text then
+        return Value()
+    end
+
+    return wordValue(words.from(assert(text:byte(at[1]))))
+end
+
+evaluate = function(walk: Walk, values: Values, given: Expression): Value
+    local parts = given.parts
+
+    return switch given.kind do
+        case "literal" -> assert(given.value)
+        case "local" -> values[assert(given.name)] ?? walk.invalid()
+        case "op" -> operated(walk, values, given)
+        case "negate" -> do
+            local part = evaluate(walk, values, parts[1])
+            local float = part.float
+            if float ~= nil then
+                yield Value(float = -float)
+            end
+            yield wordValue(combined(walk, "i", "-", words.from(0), wordOf(walk, part)))
+        end
+        case "invert" -> wordValue(words.bxor(wordOf(walk, evaluate(walk, values, parts[1])), words.from(-1)))
+        case "shift" -> do
+            local part = wordOf(walk, evaluate(walk, values, parts[1]))
+            local count = assert(given.count)
+            yield wordValue(given.op == "<<" and words.shl(part, count) or words.shr(part, count))
+        end
+        case "cast" -> evaluate(walk, values, parts[1])
+        case "call" -> callOf(walk, values, given)[1]
+        case "byte" -> do
+            local text = evaluate(walk, values, parts[1]).text ?? walk.invalid()
+            yield byteAt(walk, text, wordOf(walk, evaluate(walk, values, parts[2])))
+        end
+        case "default" -> do
+            local part = evaluate(walk, values, parts[1])
+            yield isNil(part) and evaluate(walk, values, parts[2]) or part
+        end
+        case "pick" -> evaluate(walk, values, parts[truthy(walk, values, parts[1]) and 2 or 3])
+        case "compare" -> flagValue(comparedTo(walk, values, given))
+        case "missing" -> flagValue(isNil(evaluate(walk, values, parts[1])))
+        case "present" -> flagValue(not isNil(evaluate(walk, values, parts[1])))
+        case "not" -> flagValue(not truthy(walk, values, parts[1]))
+        case "and" -> flagValue(truthy(walk, values, parts[1]) and truthy(walk, values, parts[2]))
+        case "or" -> flagValue(truthy(walk, values, parts[1]) or truthy(walk, values, parts[2]))
+        else -> error("no such value: " .. given.kind)
+    end
+end
+
+--- The fields a value passes through to change its width, with the bits and the sign of
+--- each.
+const WIDTHS: {{
+    name: string,
+    bits: integer,
+    signed: boolean
+}} = {
+    {name = "i8", bits = 8, signed = true},
+    {name = "u8", bits = 8, signed = false},
+    {name = "i16", bits = 16, signed = true},
+    {name = "u16", bits = 16, signed = false},
+    {name = "i32", bits = 32, signed = true},
+    {name = "u32", bits = 32, signed = false},
+    {name = "i64", bits = 64, signed = true},
+    {name = "u64", bits = 64, signed = false}
+}
+
+-- Runs `body`, answering how it left, `next`, `break`, `continue` or `return`, and with
+-- the last what it returns.
+local walkAll: function(Walk, Values, {Statement}): (string, {Value}?)
+
+local function walkLoop(walk: Walk, values: Values, statement: Statement): (string, {Value}?)
+    local index = statement.first ?? words.from(0)
+    for _ = 1, statement.count ?? STEPS do
+        if statement.kind == "for" then
+            values[statement.names[1]] = wordValue(index)
+            index = (words.add(index, words.from(statement.step ?? 1)))
+        elseif statement.kind == "while" and not truthy(walk, values, statement.values[1]) then
+            return "next", nil
+        end
+        local how, results = walkAll(walk, values, statement.body)
+        if how == "return" then
+            return how, results
+        elseif how == "break" then
+            return "next", nil
+        elseif statement.kind == "repeat" and truthy(walk, values, statement.values[1]) then
+            return "next", nil
+        end
+    end
+    if statement.kind ~= "for" then
+        walk.invalid()
+    end
+
+    return "next", nil
+end
+
+local function walkOne(walk: Walk, values: Values, statement: Statement): (string, {Value}?)
+    walk.steps += 1
+    if walk.steps > STEPS then
+        walk.invalid()
+    end
+    local kind = statement.kind
+    if kind == "local" or kind == "assign" then
+        local name = statement.names[1]
+        if kind == "assign" and values[name] == nil then
+            walk.invalid()
+        end
+        values[name] = evaluate(walk, values, statement.values[1])
+    elseif kind == "several" then
+        local results = callOf(walk, values, statement.values[1])
+        for index, name in ipairs(statement.names) do
+            values[name] = results[index]
+        end
+    elseif kind == "width" then
+        local width = WIDTHS[assert(statement.count)]
+        local word = wordOf(walk, evaluate(walk, values, statement.values[1]))
+        values[statement.names[1]] = wordValue(words.narrow(word, width.bits, width.signed))
+    elseif kind == "if" then
+        return walkAll(
+            walk,
+            values,
+            truthy(walk, values, statement.values[1]) and statement.body or statement.otherwise
+        )
+    elseif kind == "for" or kind == "while" or kind == "repeat" then
+        return walkLoop(walk, values, statement)
+    elseif kind == "return" then
+        local results: {Value} = {}
+        for index, value in ipairs(statement.values) do
+            results[index] = evaluate(walk, values, value)
+        end
+
+        return "return", results
+    else
+        return kind, nil
+    end
+
+    return "next", nil
+end
+
+walkAll = function(walk: Walk, values: Values, body: {Statement}): (string, {Value}?)
+    for _, statement in ipairs(body) do
+        local how, results = walkOne(walk, values, statement)
+        if how ~= "next" then
+            return how, results
+        end
+    end
+
+    return "next", nil
+end
+
+local function paramName(index: integer): string
+    return "a" .. tostring(index)
+end
+
+called = function(walk: Walk, own: Function, arguments: {Value}): {Value}
+    local values: Values = {}
+    for index = 1, #own.params do
+        values[paramName(index)] = arguments[index]
+    end
+    local _, results = walkAll(walk, values, own.body)
+    if results == nil then
+        walk.invalid()
+    end
+
+    return results
+end
+
+local function shown(value: Value, of: Kind): string
+    local word, float, flag = value.word, value.float, value.flag
+    if word ~= nil then
+        return of == "w" and words.text(word) or words.signedText(word)
+    elseif float ~= nil then
+        return tostring(float)
+    end
+
+    return tostring(flag)
+end
+
+const BETWEEN = " || "
+
+--- Adds the line of each call of `unit` to `log`. Calls `invalid`, which raises, where
+--- the unit has no answer.
+export function run(unit: Unit, log: {string}, invalid: function(): never): nil
+    for _, own in ipairs(unit.functions) do
+        -- The compiler wants a function that has results to end in `return`.
+        local last = own.body[#own.body]
+        if last == nil or last.kind ~= "return" then
+            invalid()
+        end
+        for index, arguments in ipairs(own.cases) do
+            local walk = Walk(unit = unit, invalid = invalid)
+            local results: {Value} = {}
+            local ok, failure = pcall(function(): nil
+                results = called(walk, own, arguments)
+            end)
+            local text = ("%s %d"):format(own.name, index)
+            local line = text
+            if ok then
+                local parts: {string} = {}
+                for at, kind in ipairs(own.results) do
+                    parts[at] = shown(results[at], kind)
+                end
+                line = line .. " = " .. table.concat(parts, ",")
+            elseif type(failure) == "string" and failure:sub(1, #DIVIDED) == DIVIDED then
+                line = line .. " raised " .. failure:sub(#DIVIDED + 2)
+            else
+                error(failure, 0)
+            end
+            log[#log + 1] = walk.overflowed and line .. BETWEEN .. text .. " raised overflow" or line
+        end
+    end
+end
+
+--- Whether the lines `logged` are the ones `expected`: of a line that holds two
+--- answers, the first, or either where `typed` code logged it.
+export function agrees(logged: string, expected: string, typed: boolean): boolean
+    if logged == expected then
+        return true
+    end
+    local lines = (logged .. "\n"):gmatch("([^\n]*)\n")
+    for wanted in (expected .. "\n"):gmatch("([^\n]*)\n") do
+        local line = lines()
+        local at = wanted:find(BETWEEN, 1, true)
+        local first = at ~= nil and wanted:sub(1, at - 1) or wanted
+        if line ~= first and not (typed and at ~= nil and line == wanted:sub(at + #BETWEEN)) then
+            return false
+        end
+    end
+
+    return lines() == nil
+end
+
+---------------------------------------------------------------------------
+-- What a unit says
+---------------------------------------------------------------------------
+
+--- What every unit's program declares, after `say` and `log`.
+export const PROLOGUE = [[
+
+local struct Widths
+    i8: int8
+    u8: uint8
+    i16: int16
+    u16: uint16
+    i32: int32
+    u32: uint32
+    i64: int64
+    u64: uint64
+end
+
+-- Logs what `run` answers, or why it raised, without the line it raised on.
+local function told(name: string, run: function(): string): nil
+    local ok, answer = pcall(run)
+    local text = tostring(answer)
+    if ok then
+        say(name .. " = " .. text)
+    elseif text:find("integer overflow", 1, true) ~= nil then
+        say(name .. " raised overflow")
+    else
+        say(name .. " raised " .. (text:match("'(n[/%%]+0)'") or text))
+    end
+end
+]]
+
+local function typeOf(kind: Kind): string
+    return switch kind do
+        case "i" -> "integer"
+        case "n" -> "integer?"
+        case "f" -> "float64"
+        case "m" -> "float64?"
+        case "w" -> "uint64"
+        case "t" -> "string"
+        else -> "boolean"
+    end
+end
+
+local function writeLiteral(value: Value, of: Kind, op: string?): string
+    local word, float, text = value.word, value.float, value.text
+    if word ~= nil and of == "w" then
+        return (op == "hex" and words.hex(word) or words.text(word)) .. "ULL"
+    elseif word ~= nil then
+        if words.compare(word, TOP) == 0 then
+            return "math.mininteger"
+        elseif words.negative(word) then
+            return "(" .. words.signedText(word) .. ")"
+        end
+
+        return op == "hex" and words.hex(word) or words.text(word)
+    elseif float ~= nil then
+        return float < 0.0 and "(" .. tostring(float) .. ")" or tostring(float)
+    elseif text ~= nil then
+        return ("%q"):format(text)
+    end
+
+    return tostring(value.flag)
+end
+
+--- Whether literal `given` is written with no sign and no name.
+export function unsigned(given: Expression): boolean
+    local value = assert(given.value)
+    local word, float = value.word, value.float
+    if word ~= nil then
+        return given.of == "w" or not words.negative(word)
+    end
+
+    return float ~= nil and float >= 0.0
+end
+
+local writeValue: function(Expression): string
+
+local function writeAll(parts: {Expression}): string
+    local out: {string} = {}
+    for index, part in ipairs(parts) do
+        out[index] = writeValue(part)
+    end
+
+    return table.concat(out, ", ")
+end
+
+writeValue = function(given: Expression): string
+    local kind, op = given.kind, given.op
+    local parts = given.parts
+    if kind == "literal" then
+        return writeLiteral(assert(given.value), given.of, op)
+    elseif kind == "local" then
+        return assert(given.name)
+    elseif kind == "call" then
+        -- The parentheses keep the first of several results.
+        return ("(%s(%s))"):format(assert(given.name), writeAll(parts))
+    end
+    local first = writeValue(parts[1])
+
+    return switch kind do
+        case "op", "compare" -> ("(%s %s %s)"):format(first, assert(op), writeValue(parts[2]))
+        case "negate" -> "(-" .. first .. ")"
+        case "invert" -> "(~" .. first .. ")"
+        case "shift" -> ("(%s %s %d)"):format(first, assert(op), assert(given.count))
+        case "cast" -> ("(%s as %s)"):format(first, typeOf(given.of))
+        case "byte" -> do
+            local text = parts[1].kind == "literal" and "(" .. first .. ")" or first
+            local call = ("%s:byte(%s)"):format(text, writeValue(parts[2]))
+            -- In parentheses it is one value, and otherwise the first of what a call
+            -- gives.
+            yield op == "one" and "(" .. call .. ")" or call
+        end
+        case "default" -> ("(%s %s %s)"):format(first, assert(op), writeValue(parts[2]))
+        case "pick" -> ("(%s and %s or %s)"):format(first, writeValue(parts[2]), writeValue(parts[3]))
+        case "missing" -> "(" .. first .. " == nil)"
+        case "present" -> "(" .. first .. " ~= nil)"
+        case "not" -> "(not " .. first .. ")"
+        case "and", "or" -> ("(%s %s %s)"):format(first, kind, writeValue(parts[2]))
+        else -> error("no such value: " .. kind)
+    end
+end
+
+local writeBody: function({string}, {Statement}, string): nil
+
+local function writeLoop(out: {string}, statement: Statement, indent: string): nil
+    local kind = statement.kind
+    if kind == "for" then
+        local first = assert(statement.first)
+        local step = statement.step ?? 1
+        local last = first
+        for _ = 2, assert(statement.count) do
+            last = (words.add(last, words.from(step)))
+        end
+        out[
+            #out + 1
+        ] = indent .. (
+            "for %s = %s, %s, %d do"
+        ):format(
+            statement.names[1],
+            writeLiteral(Value(word = first), "i", nil),
+            writeLiteral(Value(word = last), "i", nil),
+            step
+        )
+    elseif kind == "while" then
+        out[#out + 1] = indent .. ("while %s do"):format(writeValue(statement.values[1]))
+    else
+        out[#out + 1] = indent .. "repeat"
+    end
+    writeBody(out, statement.body, indent .. "    ")
+    out[#out + 1] = indent .. (kind == "repeat" and "until " .. writeValue(statement.values[1]) or "end")
+end
+
+local function writeOne(out: {string}, statement: Statement, indent: string): nil
+    local kind, names = statement.kind, statement.names
+    if kind == "local" then
+        local type_ = statement.inferred and "" or ": " .. typeOf(statement.kinds[1])
+        out[#out + 1] = indent .. ("local %s%s = %s"):format(names[1], type_, writeValue(statement.values[1]))
+    elseif kind == "assign" then
+        out[#out + 1] = indent .. names[1] .. " = " .. writeValue(statement.values[1])
+    elseif kind == "several" then
+        local call = statement.values[1]
+        out[
+            #out + 1
+        ] = indent .. ("local %s = %s(%s)"):format(table.concat(names, ", "), assert(call.name), writeAll(call.parts))
+    elseif kind == "width" then
+        local width = WIDTHS[assert(statement.count)].name
+        out[#out + 1] = indent .. ("local %sh = Widths()"):format(names[1])
+        out[#out + 1] = indent .. ("%sh.%s = %s"):format(names[1], width, writeValue(statement.values[1]))
+        out[
+            #out + 1
+        ] = indent .. ("local %s: %s = %sh.%s"):format(names[1], typeOf(statement.kinds[1]), names[1], width)
+    elseif kind == "if" then
+        out[#out + 1] = indent .. ("if %s then"):format(writeValue(statement.values[1]))
+        writeBody(out, statement.body, indent .. "    ")
+        if #statement.otherwise > 0 then
+            out[#out + 1] = indent .. "else"
+            writeBody(out, statement.otherwise, indent .. "    ")
+        end
+        out[#out + 1] = indent .. "end"
+    elseif kind == "return" then
+        out[#out + 1] = indent .. "return " .. writeAll(statement.values)
+    elseif kind == "break" or kind == "continue" then
+        out[#out + 1] = indent .. kind
+    else
+        writeLoop(out, statement, indent)
+    end
+end
+
+writeBody = function(out: {string}, body: {Statement}, indent: string): nil
+    for _, statement in ipairs(body) do
+        writeOne(out, statement, indent)
+    end
+end
+
+--- Adds the lines that declare `unit`'s functions and call each to `out`.
+export function source(unit: Unit, out: {string}): nil
+    for _, own in ipairs(unit.functions) do
+        local params: {string}, results: {string} = {}, {}
+        for index, kind in ipairs(own.params) do
+            params[index] = paramName(index) .. ": " .. typeOf(kind)
+        end
+        for index, kind in ipairs(own.results) do
+            results[index] = typeOf(kind)
+        end
+        out[#out + 1] = ""
+        out[
+            #out + 1
+        ] = ("local function %s(%s): %s"):format(own.name, table.concat(params, ", "), table.concat(results, ", "))
+        writeBody(out, own.body, "    ")
+        out[#out + 1] = "end"
+        out[#out + 1] = ""
+        for index, arguments in ipairs(own.cases) do
+            local given: {string}, names: {string}, texts: {string} = {}, {}, {}
+            for at, value in ipairs(arguments) do
+                given[at] = isNil(value) and "nil" or writeLiteral(value, own.params[at], nil)
+            end
+            for at = 1, #own.results do
+                names[at] = "r" .. tostring(at)
+                texts[at] = "tostring(r" .. tostring(at) .. ")"
+            end
+            out[#out + 1] = ("told(\"%s %d\", function(): string"):format(own.name, index)
+            out[
+                #out + 1
+            ] = ("    local %s = %s(%s)"):format(table.concat(names, ", "), own.name, table.concat(given, ", "))
+            out[#out + 1] = "    return " .. table.concat(texts, " .. \",\" .. ")
+            out[#out + 1] = "end)"
+        end
+    end
+end
+
+--- Marks the statements and values `unit` holds, by name, in `held`.
+export function constructs(unit: Unit, held: {[string]: boolean}): nil
+    local function valueOf(given: Expression): nil
+        held[given.kind] = true
+        if given.op ~= nil then
+            held[given.op] = true
+        end
+        for _, part in ipairs(given.parts) do
+            valueOf(part)
+        end
+    end
+
+    local function each(body: {Statement}): nil
+        for _, statement in ipairs(body) do
+            held[statement.kind] = true
+            for _, value in ipairs(statement.values) do
+                valueOf(value)
+            end
+            each(statement.body)
+            each(statement.otherwise)
+        end
+    end
+
+    for _, own in ipairs(unit.functions) do
+        each(own.body)
+    end
+end
+
+--- Drops each function, call and statement of `unit` that it `holds` without, and puts
+--- an operand where its operation stood.
+export function shrink(unit: Unit, holds: function(): boolean): nil
+    local function reduce<T>(list: {T}, least: integer, inside: function(T): nil): nil
+        local at = #list
+        while at >= 1 do
+            local dropped = table.remove(list, at) as T
+            if #list < least or not holds() then
+                table.insert(list, at, dropped)
+                inside(dropped)
+            end
+            at -= 1
+        end
+    end
+
+    local function simpler(list: {Expression}, at: integer): nil
+        local given = list[at]
+        for _, part in ipairs(given.parts) do
+            if part.of == given.of then
+                list[at] = part
+                if holds() then
+                    return simpler(list, at)
+                end
+                list[at] = given
+            end
+        end
+        for index = 1, #given.parts do
+            simpler(given.parts, index)
+        end
+    end
+
+    local function each(statement: Statement): nil
+        reduce(statement.body, 0, each)
+        reduce(statement.otherwise, 0, each)
+        for index = 1, #statement.values do
+            simpler(statement.values, index)
+        end
+    end
+
+    reduce(unit.functions, 1, function(own: Function): nil
+        reduce(own.cases, 0, |_| -> nil)
+        reduce(own.body, 0, each)
+    end)
+end

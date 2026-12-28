@@ -449,7 +449,10 @@ local function decodeEscape(source: string, p: integer, quote: integer): (intege
         local at: integer, value: integer, digits: integer = p + 3, 0, 0
         local amount = hexValue(byte(source, at))
         while amount do
-            value = value * 16 + amount
+            -- Past the last code point it is refused, however many digits follow.
+            if value <= 0x10FFFF then
+                value = value * 16 + amount
+            end
             digits = digits + 1
             at = at + 1
             amount = hexValue(byte(source, at))

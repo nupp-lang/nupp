@@ -1,8 +1,9 @@
 -- Collector edge cases on the owned backend, beside gcunits and weakunits:
 -- roots retired while idle and while marking, objects allocated while a
 -- cycle sweeps, finalizer marks made while marking and again after a
--- finalizer ran, the exit pass over live marked tables, and weak entries
--- stored and dropped while marking. Each check is one bit of the answer,
+-- finalizer ran, the exit pass over live marked tables, marked tables and
+-- sets that stay what they are, and weak entries stored and dropped while
+-- marking. Each check is one bit of the answer,
 -- plus a billion for every disagreement the reachability oracle reports.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
@@ -310,6 +311,82 @@ export function finalizerCycles(): uint64
                 again,
                 4ULL
             ) + bit(exit, 8ULL) + bit(ordered, 16ULL) + bit(none and not alive(h, young), 32ULL) + wrong * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- What a table header's `aux` says of a table, no two in the same bits.
+-- Bits: 1 the flags, the weak modes and the packed kind are apart, 2 all of
+-- them leave the card record's index alone.
+export function tableBits(): uint64
+    local parts = weak.WEAK_MODES + tables.KIND_BITS + heap.TABLE_SET + heap.TABLE_FINALIZE
+    local joined = weak.WEAK_MODES | tables.KIND_BITS | heap.TABLE_SET | heap.TABLE_FINALIZE
+
+    return bit(parts == joined, 1ULL) + bit(joined >> 8ULL == 0ULL, 2ULL)
+end
+
+-- A table marked for finalization is no set, whose count would be the header
+-- of the object after it, and a set that is marked stays one. Bits: 1 the
+-- marked table is no set, 2 storing true and nil in it leaves the tables
+-- around it tables, 4 its length is no count, 8 the marked set counts, 16
+-- taking the set leaves it one, 32 a value other than true widens the set
+-- and leaves its mark.
+export function markedTables(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local roots = rootsIn(a, h, 5ULL)
+            local before = values.TAG_OBJ | tables.create(h)
+            setRoot(roots, 0ULL, before)
+            local table = values.TAG_OBJ | tables.create(h)
+            setRoot(roots, 1ULL, table)
+            local after = values.TAG_OBJ | tables.create(h)
+            setRoot(roots, 2ULL, after)
+            final.mark(h, heap.objectHeader(table))
+            local plain = not tables.isSet(table & values.PAYLOAD)
+            tables.set(h, table & values.PAYLOAD, int(5ULL), values.TRUE)
+            local apart = heap.objectHeader(before).kind as uint64 == heap.KIND_TABLE
+                and heap.objectHeader(after).kind as uint64 == heap.KIND_TABLE
+            tables.set(h, table & values.PAYLOAD, int(5ULL), values.NIL)
+            tables.set(h, table & values.PAYLOAD, int(6ULL), int(1ULL))
+            tables.set(h, table & values.PAYLOAD, int(6ULL), values.NIL)
+            apart = apart
+                and heap.objectHeader(before).kind as uint64 == heap.KIND_TABLE
+                and heap.objectHeader(after).kind as uint64 == heap.KIND_TABLE
+            local empty = tables.length(table & values.PAYLOAD) == 0ULL
+            local set = values.TAG_OBJ | tables.createSet(h, 0ULL)
+            setRoot(roots, 3ULL, set)
+            local wide = values.TAG_OBJ | tables.createSet(h, 0ULL)
+            setRoot(roots, 4ULL, wide)
+            final.mark(h, heap.objectHeader(set))
+            final.mark(h, heap.objectHeader(wide))
+            tables.set(h, set & values.PAYLOAD, int(7ULL), values.TRUE)
+            tables.set(h, set & values.PAYLOAD, int(9ULL), values.TRUE)
+            tables.set(h, set & values.PAYLOAD, int(7ULL), values.NIL)
+            local counts = tables.isSet(set & values.PAYLOAD) and tables.length(set & values.PAYLOAD) == 1ULL
+            tables.set(h, wide & values.PAYLOAD, int(7ULL), int(1ULL))
+            local widened = not tables.isSet(wide & values.PAYLOAD) and final.marked(heap.objectHeader(wide))
+            -- The newest mark comes first.
+            final.separateall(h)
+            local ordered = final.take(h) == wide and final.take(h) == set and final.take(h) == table
+            local stays = ordered
+                and tables.isSet(set & values.PAYLOAD)
+                and not final.marked(heap.objectHeader(set))
+                and tables.length(set & values.PAYLOAD) == 1ULL
+            local wrong = full(h)
+            answer = bit(
+                plain,
+                1ULL
+            ) + bit(
+                apart,
+                2ULL
+            ) + bit(empty, 4ULL) + bit(counts, 8ULL) + bit(stays, 16ULL) + bit(widened, 32ULL) + wrong * WRONG
             heap.destroy(h)
         end
     end

@@ -1563,6 +1563,16 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             slots.writeValue(frame, regs, dst, gueststorage.pointerblock(ctx, a, b, c))
         elseif libraryId == storagelibrary.STRUCT_NEW then
             slots.writeValue(frame, regs, dst, gueststorage.newstruct(ctx, a, b, c))
+        elseif libraryId == storagelibrary.ELEMENT_LOAD then
+            slots.writeValue(frame, regs, dst, gueststorage.elementload(ctx, a, b, c))
+        elseif libraryId == storagelibrary.ELEMENT_STORE then
+            slots.writeValue(frame, regs, dst, gueststorage.elementstore(ctx, a, b, c, d))
+        elseif libraryId == storagelibrary.STORAGE_LEND then
+            slots.writeValue(frame, regs, dst, gueststorage.lend(ctx, a, b))
+        elseif libraryId == storagelibrary.STORAGE_LIST then
+            slots.writeValue(frame, regs, dst, gueststorage.newlist(ctx, a, b))
+        elseif libraryId == storagelibrary.STORAGE_RESIZE then
+            slots.writeValue(frame, regs, dst, gueststorage.resizelist(ctx, a, b))
         elseif libraryId == storagelibrary.STRUCT_TYPED then
             slots.writeValue(frame, regs, dst, gueststorage.typed(ctx, a, b))
         elseif libraryId == storagelibrary.STRUCT_IS then

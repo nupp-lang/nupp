@@ -182,11 +182,11 @@ local function number(node: any): any
     if suffixed > 0 and math.type(value) ~= "integer" and digits:match("^%d+$") then
         digits = digits:gsub("^0+(%d)", "%1")
         if #digits < #UINT64_MAX or #digits == #UINT64_MAX and digits <= UINT64_MAX then
-            local word = 0
+            local word: uint64 = 0ULL
             for digit in digits:gmatch("%d") do
-                word = word * 10 + (tonumber(digit) as integer)
+                word = word * 10ULL + (tonumber(digit) as uint64)
             end
-            value = word
+            value = word as integer
         end
     end
     if value == nil or unsigned and math.type(value) ~= "integer" then

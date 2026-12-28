@@ -662,11 +662,15 @@ function M.aListInstructionTakesATableInFrameStorage(): nil
     for _, instruction in ipairs(
         {
             {"LISTLEN", 0, 2, 0},
-            {"LISTGET.I64", 1, 2, 0, 0},
-            {"LISTGET.F64", 0, 2, 0, 0},
-            {"LISTSET.I64", 2, 0, 0, 0},
-            {"LISTSET.F64", 2, 0, 0, 0},
-            {"LISTSET.V", 2, 0, 1, 0}
+            {"LISTGET.I64", 1, 2, 0, 0, 0},
+            {"LISTGET.F64", 0, 2, 0, 0, 0},
+            {"LISTSET.I64", 2, 0, 0, 0, 0},
+            {"LISTSET.F64", 2, 0, 0, 0, 0},
+            {"LOADE.I64", 1, 2, 0, 0, 0},
+            {"LOADE.F64", 0, 2, 0, 0, 0},
+            {"STOREE.I64", 2, 0, 0, 0, 0},
+            {"STOREE.F64", 2, 0, 0, 0, 0},
+            {"LISTSET.V", 2, 0, 1, 0, 0}
         } as Code
     ) do
         accepted(
@@ -675,9 +679,9 @@ function M.aListInstructionTakesATableInFrameStorage(): nil
             1
         )
     end
-    local code: Code = {ENTER, {"NEWTABLE.FRAME", 2, 0, 4, 0}, {"KINT", 0, 1}, {"LISTGET.V", 3, 2, 0, 0}, {"Ret", 1}}
+    local code: Code = {ENTER, {"NEWTABLE.FRAME", 2, 0, 4, 0}, {"KINT", 0, 1}, {"LISTGET.V", 3, 2, 0, 0, 0}, {"Ret", 1}}
     refused("LISTGET.V of a table in frame storage", code)
-    accepted("LISTGET.V of a plain value", changed(code, 4, {"LISTGET.V", 3, 1, 0, 0}), 1)
+    accepted("LISTGET.V of a plain value", changed(code, 4, {"LISTGET.V", 3, 1, 0, 0, 0}), 1)
 end
 
 -- The instructions on tagged values, each reading slot 2.
@@ -691,8 +695,20 @@ const READING: {
     {{"GETIDX.V", 3, 2, 1}, {"GETIDX.V", 3, 1, 2}},
     {{"SETIDX.V", 2, 1, 1}, {"SETIDX.V", 1, 2, 1}, {"SETIDX.V", 1, 1, 2}},
     {{"EQ.V", 3, 2, 1}, {"EQ.V", 3, 1, 2}},
-    {{"LISTLEN", 1, 2, 0}, {"LISTGET.I64", 1, 2, 0, 0}, {"LISTGET.F64", 0, 2, 0, 0}, {"LISTGET.V", 3, 2, 0, 0}},
-    {{"LISTSET.I64", 2, 0, 0, 0}, {"LISTSET.F64", 2, 0, 0, 0}, {"LISTSET.V", 2, 0, 1, 0}, {"LISTSET.V", 1, 0, 2, 0}}
+    {
+        {"LISTLEN", 1, 2, 0},
+        {"LISTGET.I64", 1, 2, 0, 0, 0},
+        {"LISTGET.F64", 0, 2, 0, 0, 0},
+        {"LISTGET.V", 3, 2, 0, 0, 0}
+    },
+    {
+        {"LISTSET.I64", 2, 0, 0, 0, 0},
+        {"LISTSET.F64", 2, 0, 0, 0, 0},
+        {"LISTSET.V", 2, 0, 1, 0, 0},
+        {"LISTSET.V", 1, 0, 2, 0, 0}
+    },
+    {{"LOADE.I64", 1, 2, 0, 0, 0}, {"LOADE.F64", 0, 2, 0, 0, 0}},
+    {{"STOREE.I64", 2, 0, 0, 0, 0}, {"STOREE.F64", 2, 0, 0, 0, 0}}
 }
 
 -- None of them takes an object, since a table, a cell or a metamethod could keep it;
@@ -734,7 +750,7 @@ function M.aValueInstructionEndsAnObject(): nil
             {"NOT.V", 2, 1},
             {"ISNIL.V", 2, 1},
             {"EQ.V", 2, 1, 1},
-            {"LISTGET.V", 2, 1, 0, 0}
+            {"LISTGET.V", 2, 1, 0, 0, 0}
         } as Code
     ) do
         local code: Code = {ENTER, {"NEW.FRAME", 2, 0, 1, 0}, instruction, {"NOT.V", 3, 2}, {"Ret", 1}}
@@ -756,11 +772,15 @@ function M.aMetamethodsSlotsHoldNoObject(): nil
             {"SETIDX.V", 1, 1, 1},
             {"EQ.V", 3, 1, 1},
             {"LISTLEN", 0, 1, 0},
-            {"LISTGET.I64", 1, 1, 0, 0},
-            {"LISTGET.F64", 0, 1, 0, 0},
-            {"LISTSET.I64", 1, 0, 0, 0},
-            {"LISTSET.F64", 1, 0, 0, 0},
-            {"LISTSET.V", 1, 0, 1, 0}
+            {"LISTGET.I64", 1, 1, 0, 0, 0},
+            {"LISTGET.F64", 0, 1, 0, 0, 0},
+            {"LISTSET.I64", 1, 0, 0, 0, 0},
+            {"LISTSET.F64", 1, 0, 0, 0, 0},
+            {"LISTSET.V", 1, 0, 1, 0, 0},
+            {"LOADE.I64", 1, 1, 0, 0, 0},
+            {"LOADE.F64", 0, 1, 0, 0, 0},
+            {"STOREE.I64", 1, 0, 0, 0, 0},
+            {"STOREE.F64", 1, 0, 0, 0, 0}
         } as Code
     ) do
         local code: Code = {

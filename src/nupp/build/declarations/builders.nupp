@@ -1021,18 +1021,18 @@ local function writeLayout(module: Module, out: {string}): nil
 end
 
 -- FNV-1a's numbers for 64 bits.
-const SEED: integer = 0xcbf29ce484222325
-const PRIME: integer = 0x100000001b3
+const SEED: uint64 = 0xcbf29ce484222325ULL
+const PRIME: uint64 = 0x100000001b3ULL
 
 -- What DIGEST of a builder module is: never 0, which stands for a runtime that has
 -- none.
 local function digestOf(text: string): integer
     local hash = SEED
     for at = 1, #text do
-        hash = (hash ~ (text:byte(at) as integer)) * PRIME
+        hash = (hash ~ (text:byte(at) as uint64)) * PRIME
     end
 
-    return hash & math.maxinteger | 1
+    return (hash as integer) & math.maxinteger | 1
 end
 
 --- The digest a generated builder module `text` has: the runtime it was made from, as

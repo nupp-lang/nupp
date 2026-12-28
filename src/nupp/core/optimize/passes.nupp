@@ -47,7 +47,7 @@ export const PASSES: {
 --- slots `living` says, or all of them when that is left out.
 export function run(g: Graph, scalar: boolean?, living: Living?, spent: Phases?): nil
     local into: Phases = spent or {}
-    local started = os.clock()
+    local started = phases.now()
     for _, pass in ipairs(PASSES) do
         if not (scalar and pass.vectors) then
             pass.run(g, living)

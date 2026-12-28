@@ -31,6 +31,19 @@ export record Result
     steps: integer
 end
 
+-- Machine words wrap where an integer would overflow.
+local function add(a: integer, b: integer): integer
+    return ((a as uint64) + (b as uint64)) as integer
+end
+
+local function subtract(a: integer, b: integer): integer
+    return ((a as uint64) - (b as uint64)) as integer
+end
+
+local function multiply(a: integer, b: integer): integer
+    return ((a as uint64) * (b as uint64)) as integer
+end
+
 local function mask(width: integer): integer
     return width == 64 and -1 or (1 << width) - 1
 end
@@ -53,16 +66,16 @@ local function quotient(a: integer, b: integer): integer
     end
     local q: int64 = ((a >> 1) // b) << 1
 
-    return ult(a - q * b, b) and q or q + 1
+    return ult(subtract(a, multiply(q, b)), b) and q or q + 1
 end
 
 local function high(a: integer, b: integer): integer
     local lo: int64 = 0xffffffff
-    local w0: int64 = (a & lo) * (b & lo)
-    local t: int64 = (a >> 32) * (b & lo) + (w0 >> 32)
-    local w1: int64 = (a & lo) * (b >> 32) + (t & lo)
+    local w0: int64 = multiply(a & lo, b & lo)
+    local t: int64 = add(multiply(a >> 32, b & lo), w0 >> 32)
+    local w1: int64 = add(multiply(a & lo, b >> 32), t & lo)
 
-    return (a >> 32) * (b >> 32) + (t >> 32) + (w1 >> 32)
+    return add(add(multiply(a >> 32, b >> 32), t >> 32), w1 >> 32)
 end
 
 -- Bitwise operations never decode floats. Arithmetic NaNs compare canonically.
@@ -195,8 +208,8 @@ local function combined(operator: integer, shape: integer, a: integer, b: intege
     end
 
     return switch operator do
-        case VECTOR_ADD -> a + b
-        case VECTOR_SUB -> a - b
+        case VECTOR_ADD -> add(a, b)
+        case VECTOR_SUB -> subtract(a, b)
         case VECTOR_AND -> a & b
         case VECTOR_OR -> a | b
         else -> a ~ b
@@ -274,30 +287,31 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
         if op == 1 or op == 2 then
             result = f.imm[pc]
         elseif op >= 3 and op <= 5 then
-            result = op == 3 and a + b or op == 4 and a - b or a * b
+            result = op == 3 and add(a, b) or op == 4 and subtract(a, b) or multiply(a, b)
         elseif op >= 6 and op <= 9 then
             if b == 0 then
                 return finish(DIVZERO, 0)
             end
             if op == 7 or op == 9 then
                 a, b = signed(a, width), signed(b, width)
-                if a == -(1 << (width - 1)) and b == -1 and op == 7 then
+                if a == -1 << (width - 1) and b == -1 and op == 7 then
                     return finish(OVERFLOW, 0)
                 end
-                result = quotient(a < 0 and -a or a, b < 0 and -b or b)
+                result = quotient(a < 0 and subtract(0, a) or a, b < 0 and subtract(0, b) or b)
                 if (a < 0) ~= (b < 0) then
-                    result = -result
+                    result = subtract(0, result)
                 end
             else
                 result = quotient(a, b)
             end
             if op == 8 or op == 9 then
-                result = a - result * b
+                result = subtract(a, multiply(result, b))
             end
         elseif op == 10 or op == 11 then
-            result = width == 64 and high(a, b) or (a * b) >> width
+            result = width == 64 and high(a, b) or multiply(a, b) >> width
             if op == 11 then
-                result = result - (signed(a, width) < 0 and b or 0) - (signed(b, width) < 0 and a or 0)
+                result = subtract(result, signed(a, width) < 0 and b or 0)
+                result = subtract(result, signed(b, width) < 0 and a or 0)
             end
         elseif op >= 12 and op <= 14 then
             result = op == 12 and a & b or op == 13 and a | b or a ~ b
@@ -320,7 +334,7 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
         elseif op >= 23 and op <= 25 then
             local store = op == 25
             local base, offset = store and b or a, f.imm[pc]
-            local address = base + offset
+            local address = add(base, offset)
             if offset > 0 and address < base or offset < 0 and address > base then
                 return finish(BOUNDS, 0)
             end
@@ -387,7 +401,7 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
             end
             local magnitude: int64 = op == 42 and signed(a, widths[operandKind]) or a
             local negative = op == 42 and magnitude < 0
-            magnitude = negative and -magnitude or magnitude
+            magnitude = negative and subtract(0, magnitude) or magnitude
             if kind == ir.F32 and (magnitude >> 53) ~= 0 then
                 local odd: int64 = (magnitude >> 11) | ((magnitude & 2047) ~= 0 and 1 or 0)
                 value = (odd as float64) * (negative and -2048.0 or 2048.0)
@@ -402,7 +416,7 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
             elseif unsigned and x <= 0 then
                 result = 0
             elseif not unsigned and x <= -upper then
-                result = -(1 << (width - 1))
+                result = -1 << (width - 1)
             elseif x >= upper then
                 result = unsigned and mask(width) or mask(width - 1)
             elseif unsigned and width == 64 and x >= 9223372036854775808.0 then

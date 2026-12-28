@@ -2232,13 +2232,16 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
         end
     end
     local value = guest.lower(ev, "binary", node, {[node.lhs] = lift(ev, e, a), [node.rhs] = lift(ev, e, b)}, nil)
-    if ev.words ~= nil
-        and (op == "+" or op == "-" or op == "*")
-        and type(value) == "number"
-        and ev.types[value] == nil
-        and typeKind(node.inferredType) == "uint64"
-    then
-        ev.words[value] = true
+    if ev.words ~= nil and type(value) == "number" then
+        local sum = op == "+" or op == "-" or op == "*"
+        if ev.luaIntegers then
+            -- Only a divisor of minus one takes a quotient past the largest integer.
+            if sum or op == "//" and not (isKnown(b) and b.value ~= -1) then
+                ev.words[value] = true
+            end
+        elseif sum and ev.types[value] == nil and typeKind(node.inferredType) == "uint64" then
+            ev.words[value] = true
+        end
     end
 
     return guestTyped(ev, value, node.inferredType)
@@ -2293,7 +2296,25 @@ local function guestUnary(ev: any, e: any): any
     end
     local node = checkedNode(ev, e, "unop")
 
-    return guestTyped(ev, guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil), node.inferredType)
+    local value = guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil)
+    if ev.luaIntegers and e.op == "-" and type(value) == "number" then
+        ev.words[value] = true
+    end
+
+    return guestTyped(ev, value, node.inferredType)
+end
+
+-- Whether `at`, a read or a store of checked field access `node`, evaluates the array
+-- element that holds the field only for it, so the profile can reach the field with no
+-- view of the element made.
+local function inArray(ev: any, at: any, node: any): boolean
+    local places = ev.p.elementFields
+
+    return places ~= nil
+        and node ~= nil
+        and places[node] == true
+        and at.object.kind == "index"
+        and at.object.node == node.obj
 end
 
 local function guestIndex(ev: any, e: any): any
@@ -2332,6 +2353,13 @@ local function guestIndex(ev: any, e: any): any
         local prepared = {[checked.obj.obj] = view, [checked.obj.expr] = row}
         return guestTyped(ev, guest.lower(ev, "fieldRead", checked, prepared, nil), e.type)
     end
+    if inArray(ev, e, checked) then
+        -- A field of a struct in an array, read where it is.
+        local list = lift(ev, e, eval(ev, e.object.object))
+        local position = lift(ev, e, eval(ev, e.object.key))
+        local prepared = {[checked.obj.obj] = list, [checked.obj.expr] = position}
+        return guestTyped(ev, guest.lower(ev, "elementFieldRead", checked, prepared, nil), e.type)
+    end
     local requires = ev.p.requireByNode or {}
     if checked ~= nil and checked.kind == "dotIndex" and (requires[checked] or requires[checked.obj]) then
         -- A path the catalog requires a module for (`math.huge`) is read
@@ -2345,7 +2373,8 @@ local function guestIndex(ev: any, e: any): any
             -- A member a guest graph can hold as a constant folds; a library
             -- function or table is read from the library the profile reads.
             local member = object.value[key.value]
-            if numeric.kind(member) ~= "host" or type(member) == "string" then
+            local missing = member == nil and e.node ~= nil and e.node.arrayElement
+            if not missing and (numeric.kind(member) ~= "host" or type(member) == "string") then
                 return K(member)
             end
         end
@@ -2375,6 +2404,7 @@ end
 local function guestStore(ev: any, s: any): nil
     local node = s.node
     local prepared: any = {}
+    local hook = "assignmentTarget"
     if s["global"] and node ~= nil and node.kind == "name" then
         -- A global, which the profile's target names and stores.
     elseif node == nil or node.kind ~= "dotIndex" and node.kind ~= "bracketIndex" then
@@ -2388,6 +2418,10 @@ local function guestStore(ev: any, s: any): nil
         end
         prepared[node.obj.obj] = lift(ev, s, eval(ev, s.object))
         prepared[node.obj.expr] = lift(ev, s, eval(ev, s.key))
+    elseif inArray(ev, s, node) then
+        prepared[node.obj.obj] = lift(ev, s, eval(ev, s.object.object))
+        prepared[node.obj.expr] = lift(ev, s, eval(ev, s.object.key))
+        hook = "elementFieldTarget"
     else
         prepared[node.obj] = lift(ev, s, eval(ev, s.object))
     end
@@ -2395,7 +2429,7 @@ local function guestStore(ev: any, s: any): nil
         prepared[node.expr] = lift(ev, s, eval(ev, s.key))
     end
     local rhs = s.value.node
-    local target = guest.lower(ev, "assignmentTarget", node, prepared, rhs)
+    local target = guest.lower(ev, hook, node, prepared, rhs)
     local value = lift(ev, s, eval(ev, s.value))
     if not builder.reachable(ev.b) then
         return
@@ -4838,6 +4872,10 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
     ev.constructions, ev.words, ev.cleaners, ev.unproved = {}, {}, {}, {}
+    -- Integer arithmetic written in a Lua file wraps, as it does in Lua. A module is
+    -- one file, and what is inlined here is the module's own. A Lua file loaded as a
+    -- module is checked under its path with `.nupp` after it.
+    ev.luaIntegers = tostring(owner.scope.path):gsub("%.nupp$", ""):match("%.lua$") ~= nil
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     ev.noted = variablerows.requested() and variablerows.log() or nil
     local b = builder.new(g, {

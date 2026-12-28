@@ -100,11 +100,17 @@ local function instructionWord(args: any, lat: any, code: string, base: integer)
     return {k = programLoad(code, base + (pc as integer) + (offset as integer), args[3])}
 end
 
+-- `a` and `sign` times `b` as a machine word, which wraps where an integer would
+-- overflow.
+local function wordSum(a: integer, sign: integer, b: integer): integer
+    return ((a as uint64) + (sign as uint64) * (b as uint64)) as integer
+end
+
 -- `a` and `sign` times `b`: of two integers, or of a pc and an integer.
 local function sum(a: any, b: any, sign: integer): any
     local x, y = known(a), known(b)
     if x ~= nil and y ~= nil then
-        return {k = (x as integer) + sign * (y as integer)}
+        return {k = wordSum(x as integer, sign, y as integer)}
     elseif pcOf(a) ~= nil and y ~= nil then
         return {pc = (pcOf(a) as integer) + sign * (y as integer)}
     elseif x ~= nil and pcOf(b) ~= nil and sign == 1 then
@@ -136,7 +142,7 @@ local function binary(op: string, x: integer?, y: integer?): any
         case "IXor" -> a ~ b
         case "IShl" -> ult(b, 64) and a << b or 0
         case "IShrU" -> ult(b, 64) and a >> b or 0
-        else -> a * b
+        else -> wordSum(0, a, b)
     end
 
     return {k = k}

@@ -490,6 +490,8 @@ function M.unicodeEscapesRespectTheLanguageLimit(): nil
     testAssert.eq(lexer.stringValue([["\u{10FFFF}"]]), "\244\143\191\191")
     testAssert.eq(lexer.stringValue([["\u{110000}"]]), nil)
     testAssert.eq(lexer.stringValue([["\u{7FFFFFFF}"]]), nil)
+    -- More digits than 64 bits hold, the last of them a valid code point's.
+    testAssert.eq(lexer.stringValue([["\u{10000000000000041}"]]), nil)
 end
 
 return M

@@ -103,14 +103,18 @@ compiled tiers already handle them, so the array adds only its bounds, its
 0-based index and its count of elements that may be `nil`. A literal makes the
 list with its elements' type and hands it over. The typed code reads and
 writes the list with `LISTGET` and `LISTSET` once `Array`'s index methods are
-written in place. `SPANLEN`, `SPANGET` and `SPANSET` are left for a block that
-isn't a list, which structs stored inline need.
+written in place. An array of structs keeps their bytes side by side in the
+storage a C array has, traced through their reference fields alone, and that
+storage's own calls read and write them. Nothing emitted `SPANLEN`, `SPANGET`
+and `SPANSET`, so they are deleted.
 
 A loop over an array counts the indexes it has when the loop starts.
 
 It coerces to `Span<T>`. A span borrows the array, so the array cannot grow
-while one is live. `Columns<T>` takes over the columnar layout of
-`table.Array`, whose other layout is `Array<T>` or `T[N]`.
+while one is live: the methods that change its length take it `exclusive`. An
+array whose element type isn't known until run time is lent as it is kept.
+`Columns<T>` takes over the columnar layout of `table.Array`, whose other
+layout is `Array<T>` or `T[N]`.
 
 ### Maps and sets
 
@@ -130,6 +134,20 @@ meaning there: a literal passed as one makes a table, and its result is
 indexed and iterated as today. An `Array<T>` is not a `{T}`, and passing one is
 an error that names the copy to write. Only writing `{T}` in edition 2 source
 is refused.
+
+A literal is a collection only where nothing expects a type of it: bound to a
+name with no annotation, returned by a function with no declared result, or
+walked by a loop. One whose fields are all names keeps the type of each field.
+One passed as `any` or as a type variable makes a table, since the function may
+be edition 1's. That can change once edition 1 is gone.
+
+Code that runs as the program compiles, a `comptime` block or an `@comptime`
+function, has only tables, since the collections' modules cannot be called
+there. `{T}` and `{[K]: V}` stay valid in it, and a literal makes a table.
+
+A record field's default of a collection type is built afresh for each value.
+A record with a constructor refuses such a default, and assigns the field in
+the constructor.
 
 `src/` uses none of this before the pin moves to a seed that knows it, which
 is the one `edition-seed-release` publishes.
@@ -190,16 +208,16 @@ graph TD
 - [ ] `values-cases` Run a conformance case as edition 2 (**PHASE**)
   - A case names its edition, and `conformance.run`, `refuses`, `traps` and `opcodes` compile its programs in it, including one that declares a record. The cases "number is not a type", "integer division by zero traps" and "an export without a written type is refused" run without their pending marks.
 - [ ] `values-types` Build numbers, structs and arrays (**PHASE**) (**PARALLEL**)
-  - [ ] `values-numbers` Compute in every width
-    - [ ] `values-number-locals` Allow every width as a value (R1)
+  - [x] `values-numbers` Compute in every width
+    - [x] `values-number-locals` Allow every width as a value (R1)
       - Each of the ten types is a local, a parameter, a result, a record field and a captured variable, and an in-process test checks each at both ends of its range, plain and typed.
       - `+`, `-`, `*` and unary `-` stop the program where the result leaves the width, and `f32` results equal the same operation in C for a fixed set of random operands.
       - The cases "sized numbers are ordinary values", "a constant takes the type it meets" and "a constant that does not fit is refused" pass without their pending marks.
-    - [ ] `values-number-conversions` Convert by calling the type (R1)
+    - [x] `values-number-conversions` Convert by calling the type (R1)
       - Door: one-way: `math.i32.saturate` and its siblings become public functions.
       - An in-process test converts between every pair of types at the edges of both, checked, wrapping and saturating, including NaN and infinities from floats.
       - Mixing two widths is an error whose fix writes the conversion, and "mixing widths is refused" passes without its pending mark.
-    - [ ] `values-integer-division` Refuse `/` on integers (R1)
+    - [x] `values-integer-division` Refuse `/` on integers (R1)
       - The error offers `//` and a conversion to `f64`, `nupp migrate --edition 2` handles each integer `/` by a rule of its own, and "integer slash is refused" passes without its pending mark.
   - [x] `values-structs` Treat a struct as a value
     - [x] `values-struct-copies` Copy a struct where it is bound, passed or stored (R2)
@@ -212,11 +230,11 @@ graph TD
     - [x] `values-struct-migrate` Flag the sites whose meaning changes (R2, R5)
       - `nupp migrate --edition 2` flags each binding, argument and store after which either side is written, and rewrites none of them, with an in-process test of a flagged and an unflagged site for each.
   - [ ] `values-arrays` Give arrays a type of their own
-    - [ ] `values-array-type` Name, build and bound arrays (R3)
+    - [x] `values-array-type` Name, build and bound arrays (R3)
       - `Array<T>` works as a local, field, parameter and result for numbers, structs, records, strings and optionals, with literals, `#`, indexing and `for i, x in a`.
       - An index out of bounds stops the program, including a store at `#a`.
       - The cases "every index starts at zero" and "an index out of bounds traps" pass without their pending marks.
-    - [ ] `values-array-library` Grow and search arrays in library code (R3)
+    - [x] `values-array-library` Grow and search arrays in library code (R3)
       - Door: one-way: `Array`'s methods become public.
       - `push`, `pop`, `insert`, `remove`, `clear`, `sort`, `find` and `slice` are Nupp code with doc comments and tests, and "array growth is library code over element access" passes without its pending mark.
     - [ ] `values-array-opcodes` Read and write elements in typed code (R3)
@@ -226,11 +244,11 @@ graph TD
     - [ ] `values-array-collected` Trace, save and send arrays by their layout (R3)
       - A full collection over 100,000 arrays of numbers reads none of their elements, counted by `gcstats`, and "an array of scalars is never traced" names the files that do it.
       - A snapshot, a recording and a worker transfer each round trip arrays of numbers, structs and records.
-    - [ ] `values-array-inline` Store structs inline and lend spans (R2, R3)
+    - [x] `values-array-inline` Store structs inline and lend spans (R2, R3)
       - An `Array<Point>` keeps its structs' bytes in one block, traced through their reference fields alone, and a store copies the bytes.
       - It coerces to `Span<T>`, and growing the array while a span is live is a compile error.
       - The four `SPAN` cases pass on that block without their pending marks, or the opcodes are deleted.
-    - [ ] `values-array-columns` Move columnar storage to `Columns<T>` (R3, R5)
+    - [x] `values-array-columns` Move columnar storage to `Columns<T>` (R3, R5)
       - Door: one-way: edition 2 programs that name `table.Array` stop compiling.
       - `Columns<T>` shares the indexing and iteration interfaces, the tests of `table.Array`'s columnar layout pass on it, and `table.Array` in edition 2 is an error that names the replacement for its layout.
 - [ ] `values-maps` Give maps and sets types of their own (**PHASE**)
@@ -243,10 +261,10 @@ graph TD
     - Door: one-way: `SortedMap` and `SortedSet` become root names of edition 2.
     - Both iterate by their key's `Ord` after random insertions and removals checked against a sorted array, and `Ordered` in a bound accepts them and refuses a map that promises no order.
 - [ ] `values-one-form` Leave one way to write each (**PHASE**)
-  - [ ] `values-bare-literals` Give a literal with no expected type a type (R4, R5)
+  - [x] `values-bare-literals` Give a literal with no expected type a type (R4, R5)
     - Positional entries make an `Array`, keyed ones a `Map`, and `{}` is an error that asks for a type. They wait for this phase because an edition 1 signature still takes a table.
     - The cases "an empty literal with no expected type is refused" and "a keyed literal with no expected type is a map" pass without their pending marks.
-  - [ ] `values-old-types-refused` Refuse `{T}` and `{[K]: V}` as types (R5, R6)
+  - [x] `values-old-types-refused` Refuse `{T}` and `{[K]: V}` as types (R5, R6)
     - Door: one-way: edition 2 programs that write either type stop compiling.
     - Each is an error in edition 2 source with a fix and an `explain` entry, a signature from an edition 1 module still means a table, and edition 1 is unchanged.
   - [ ] `values-types-migrated` Rewrite the types and their uses (R5)

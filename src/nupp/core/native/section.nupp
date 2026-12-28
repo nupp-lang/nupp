@@ -184,19 +184,19 @@ export function assemble(target: Target, functions: {[integer]: Compiled}, count
 end
 
 -- FNV-1a's numbers for 64 bits.
-const SEED: integer = 0xcbf29ce484222325
-const PRIME: integer = 0x100000001b3
+const SEED: uint64 = 0xcbf29ce484222325ULL
+const PRIME: uint64 = 0x100000001b3ULL
 
 --- Which code `piece` is: never 0, which stands for none.
 export function identity(piece: Piece): integer
-    local hash = SEED ~ piece.target.runtime
+    local hash = SEED ~ (piece.target.runtime as uint64)
     for _, text in ipairs({words(piece.headers), table.concat(piece.names, "\0"), piece.code}) do
         for at = 1, #text do
-            hash = (hash ~ (text:byte(at) as integer)) * PRIME
+            hash = (hash ~ (text:byte(at) as uint64)) * PRIME
         end
     end
 
-    return hash & math.maxinteger | 1
+    return (hash as integer) & math.maxinteger | 1
 end
 
 --- The section that holds `piece`.

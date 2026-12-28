@@ -63,3 +63,23 @@ export function aMissingFileIsNil(): nil
         assert(mappedfile.open(path .. ".missing") == nil)
     end)
 end
+
+-- A handle has a finalizer, and closing it stores nil in it. The runtime once
+-- took a table with a finalizer for a counted set, and lowered a count it kept in
+-- the object after the table, which then read as a string.
+export function closingLeavesTheObjectsAroundAFileAlone(): nil
+    withFile("abc", function(path)
+        for _ = 1, 100 do
+            const file = assert(mappedfile.open(path))
+            local around: {{[string]: integer}} = {}
+            for index = 1, 8 do
+                around[index] = {}
+            end
+            file:close()
+            for index = 1, 8 do
+                assert(type(around[index]) == "table", "closing a file changed an object beside it")
+                around[index]["x"] = index
+            end
+        end
+    end)
+end

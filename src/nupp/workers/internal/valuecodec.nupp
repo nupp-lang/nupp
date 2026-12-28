@@ -167,6 +167,11 @@ export function validate(captures: Packed, arguments: Packed, attachments: Attac
     return transfer
 end
 
+-- Each state resolves an address once, and what it sent a record of is what it reads
+-- one back as. The values are weak so releasing a module releases the record table
+-- with it.
+local resolvedRecords: {[string]: any} = metatables.weak("v") as {[string]: any}
+
 --- Resolves the record declaration table an address names in this Lua state.
 --- @raises string where the address is malformed or names no exported record here
 local function resolveRecord(address: string): any
@@ -198,10 +203,6 @@ local function resolveRecord(address: string): any
     return value
 end
 
--- Each state resolves an address once. The values are weak so releasing a module
--- releases the record table with it.
-local resolvedRecords: {[string]: any} = metatables.weak("v") as {[string]: any}
-
 local function resolveRecordCached(address: string): any
     local metatable = resolvedRecords[address]
     if metatable == nil then
@@ -213,12 +214,13 @@ local function resolveRecordCached(address: string): any
 end
 
 -- The wire form. Every part is length-prefixed so a decoder never scans for a
--- terminator, and every number round-trips through `%.17g` with the three values
--- that notation cannot name written as their own tags.
+-- terminator. An integer is written in full, and every other number round-trips through
+-- `%.17g` with the three values that notation cannot name written as their own tags.
 local NIL = "N"
 local FALSE = "F"
 local TRUE = "T"
 local NUMBER = "D"
+local INTEGER = "Z"
 local POSITIVE_INFINITY = "I"
 local NEGATIVE_INFINITY = "i"
 local NOT_A_NUMBER = "X"
@@ -242,7 +244,10 @@ local writeString: @nosuspend function({string}, string): nil = function(out: {s
 end
 
 local writeNumber: @nosuspend function({string}, number): nil = function(out: {string}, value: number): nil
-    if value ~= value then
+    if math.type(value) == "integer" then
+        out[#out + 1] = INTEGER
+        writeString(out, string.format("%d", value))
+    elseif value ~= value then
         out[#out + 1] = NOT_A_NUMBER
     elseif value == math.huge then
         out[#out + 1] = POSITIVE_INFINITY
@@ -277,6 +282,9 @@ local function writeValue(writer: Writer, value: any): nil
     elseif kind == "table" then
         local metatable = metatables.get(value)
         local address = metatable ~= nil and recordAddress(metatable) or nil
+        if address ~= nil then
+            resolvedRecords[address] = metatable
+        end
         local entries: {any} = {}
         local count: integer = 0
         for key, item in next, value as {[any]: any} do
@@ -405,6 +413,15 @@ local function readValue(bytes: string, cursor: Cursor, depth: integer, attachme
             or number == -math.huge
             or ("%.17g"):format(number) ~= text
         then
+            error("nupp: a worker message is malformed", 0)
+        end
+
+        -- A whole number is written with no point, and comes back a float all the same.
+        return (number as number) + 0.0
+    elseif tag == INTEGER then
+        local text = readString(bytes, cursor)
+        local number = tonumber(text)
+        if math.type(number) ~= "integer" or ("%d"):format(number as integer) ~= text then
             error("nupp: a worker message is malformed", 0)
         end
 

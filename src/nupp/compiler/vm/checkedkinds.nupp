@@ -57,10 +57,10 @@ export function under(g: any, bound: {[string]: string}): {[integer]: string}
     return kinds ~= nil and kinds(bound) or {}
 end
 
---- Records that graph `g`'s values `wraps` answers are sums, differences and
---- products the checker typed `uint64`: they wrap at 64 bits, where an `int64`
---- one traps on overflow. A word is no kind of its own above, since its slot
---- stays tagged unless both its operands are known integers.
+--- Records that graph `g`'s values `wraps` answers wrap at 64 bits, where an `int64`
+--- one traps on overflow: sums, differences and products the checker typed `uint64`,
+--- and the integer arithmetic of a Lua file. A word is no kind of its own above, since
+--- its slot stays tagged unless both its operands are known integers.
 export function recordWraps(g: any, wraps: function(): {[integer]: boolean}): nil
     wrapping[g] = wraps
 end

@@ -35,17 +35,13 @@ export function emittedBlocks(f: ir.Function, a: allocate.Allocation): ({integer
 end
 
 -- Whether instruction `at` (a branch) goes anywhere that may be entered with
--- LR as it was: a block with another way in, or one selected before this.
-export function joins(f: ir.Function, named: {integer}, emitted: {integer}, order: integer, at: integer): boolean
+-- LR as it was: a block with another way in, or one `selected` already, this
+-- branch's own included.
+export function joins(f: ir.Function, named: {integer}, selected: {integer}, at: integer): boolean
     for e = f.firstEdge[at], f.firstEdge[at] + f.nedges[at] - 1 do
         local into = f.edgeTarget[e]
-        if named[into] ~= 1 then
+        if named[into] ~= 1 or selected[into] ~= nil then
             return true
-        end
-        for earlier = 1, order do
-            if emitted[earlier] == into then
-                return true
-            end
         end
     end
 

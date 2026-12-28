@@ -147,6 +147,20 @@ function M.everyTypedFunctionIsCompiledForEachMachine(): nil
     end
 end
 
+function M.theCodeIsTheSameOnAnyNumberOfThreads(): nil
+    local functions, ids = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    local alone, one = build(functions, MACHINES[1], {lanes = 1})
+    local together, several = build(functions, MACHINES[1], {lanes = 3})
+    test.eq(table.concat(several.failed, "\n"), "")
+    test.eq(one.lanes, 1)
+    test.eq(several.lanes, 3)
+    test.eq(several.made, #ids)
+    test(together == alone, "the threads made other code")
+end
+
 function M.aSectionSaysWhereEachFunctionIs(): nil
     local functions, ids = functionsOf(SOURCE)
     if functions == nil then

@@ -1,0 +1,472 @@
+--[[
+A flat graph (nupp.compiler.vm.graphflat) as the machine IR the owned backends take,
+in one pass over its columns.
+
+The graph has been verified (nupp.compiler.vm.graphflatverify), so nothing here
+checks it again: what a verified graph can hold and no backend selects is refused by
+name. Only the operations a backend selects have a machine form, with a runtime call
+as a call of an import by the callee's qualified name, which whoever places the code
+binds to an address. A block nothing reaches has none.
+
+What makes no code here is given no instruction: a cast between words is the word
+itself, and a block makes a constant once.
+]]
+
+const ir = require("nupp.compiler.backend.ir")
+const nativevectors = require("nupp.compiler.backend.nativevectors")
+const flat = require("nupp.compiler.vm.graphflat")
+const recipes = require("nupp.compiler.vm.machinerecipes")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+const WORD_BITS = 64
+
+-- The farthest an x86-64 displacement reaches either way.
+const REACH = 1 << 31
+
+-- The machine kind of each exact kind.
+const KINDS: {[string]: integer} = {}
+
+for name, kind in pairs(recipes.machineKinds) do
+    KINDS[name] = ir.kind(kind)
+end
+
+-- The machine operation of each graph operation that is one, on the same operands.
+const SAME: {
+    [string]: integer
+} = {
+    NativeAsWord = ir.OP_UEXTEND,
+    NativeFloatBits = ir.OP_BITCAST,
+    NativeFloatFromBits = ir.OP_BITCAST,
+    PointerOffset = ir.OP_IADD
+}
+
+for name, op in pairs(recipes.integerOps) do
+    SAME[name] = ir.opcode(op)
+end
+
+for name, op in pairs(recipes.floatOps) do
+    SAME[name] = ir.opcode(op)
+end
+
+-- The machine conditions of each comparison: of signed words, of the rest, and of
+-- floats.
+const SIGNED: {[string]: integer} = {}
+const UNSIGNED: {[string]: integer} = {}
+const FLOATS: {[string]: integer} = {}
+
+for sign, name in pairs(recipes.comparisons) do
+    local equality = name == "eq" or name == "ne"
+    SIGNED[sign] = ir.condition(equality and name or "s" .. name)
+    UNSIGNED[sign] = ir.condition(equality and name or "u" .. name)
+    FLOATS[sign] = ir.condition(name)
+end
+
+-- The state of one lowering: the graph, the machine IR, and by value of the graph its
+-- machine value.
+local type Lowering = {
+    g: Graph,
+    f: ir.Function,
+    named: {integer},
+
+    -- The last machine value given out.
+    last: integer,
+
+    -- The machine value of each word and boolean constant the current block has made.
+    words: {[integer]: integer},
+    booleans: {[boolean]: integer},
+
+    -- The import of each callee's qualified name.
+    imports: {[string]: integer}
+}
+
+local function unsupported(what: string): never
+    error("flat graph: no machine form of " .. what, 0)
+end
+
+local function machineKind(kind: string): integer
+    local found = KINDS[kind]
+    if found == nil then
+        unsupported(kind)
+    end
+
+    return found as integer
+end
+
+-- The next machine value.
+local function fresh(l: Lowering): integer
+    l.last += 1
+
+    return l.last
+end
+
+-- Operand `index` of instruction `id` as a machine value.
+local function operand(l: Lowering, id: integer, index: integer): integer
+    return l.named[flat.argument(l.g, id, index) as integer]
+end
+
+-- The exact kind of operand `index` of instruction `id`.
+local function kindOf(g: Graph, id: integer, index: integer): string
+    return g.kinds[flat.argument(g, id, index) as integer]
+end
+
+-- The machine value of the word `value`.
+local function word(l: Lowering, value: integer): integer
+    local made = l.words[value]
+    if made == nil then
+        made = fresh(l)
+        ir.append(l.f, ir.OP_ICONST, made, ir.I64, 0, 0, 0, 0, value, 0)
+        l.words[value] = made
+    end
+
+    return made as integer
+end
+
+local function sum(l: Lowering, first: integer, second: integer): integer
+    local made = fresh(l)
+    ir.append(l.f, ir.OP_IADD, made, ir.I64, 2, first, second, 0, 0, 0)
+
+    return made
+end
+
+-- The word constant value `id` is, or nil when it is none.
+local function constantOf(g: Graph, id: any): integer?
+    local made = g.definitions[id as integer]
+    if made == 0 or g.operations[made] ~= "NativeConstant" then
+        return nil
+    end
+
+    return flat.argument(g, made, 1) as integer
+end
+
+-- The instruction that makes value `id` by operation `name`, or nil.
+local function madeBy(g: Graph, id: any, name: string): integer?
+    local made = g.definitions[id as integer]
+    if made == 0 or g.operations[made] ~= name then
+        return nil
+    end
+
+    return made
+end
+
+-- Where choice `id` sign extends the low bits of a word, as typed code writes it
+-- (nupp.compiler.backend.nativegraph's `signExtension`), the word and how many bits it
+-- keeps.
+local function signExtension(g: Graph, id: integer): (integer?, integer)
+    local kept = flat.argument(g, id, 3)
+    local test = madeBy(g, flat.argument(g, id, 1), "NativeICmp")
+    local chosen = madeBy(g, flat.argument(g, id, 2), "IOr")
+    if test == nil or chosen == nil then
+        return nil, 0
+    end
+    local masked = madeBy(g, flat.argument(g, test as integer, 1), "IAnd")
+    if masked == nil
+        or flat.argument(g, test as integer, 3) ~= "~="
+        or constantOf(g, flat.argument(g, test as integer, 2)) ~= 0
+        or flat.argument(g, masked as integer, 1) ~= kept
+        or flat.argument(g, chosen as integer, 1) ~= kept
+    then
+        return nil, 0
+    end
+    local sign = constantOf(g, flat.argument(g, masked as integer, 2))
+    local high = constantOf(g, flat.argument(g, chosen as integer, 2))
+    if sign == nil or high == nil or sign <= 0 or sign & sign - 1 ~= 0 or high ~= -(sign << 1) then
+        return nil, 0
+    end
+    local width: integer = 1
+    while 1 << width - 1 ~= sign do
+        width += 1
+    end
+    local low = madeBy(g, kept, "IAnd")
+    if low ~= nil and constantOf(g, flat.argument(g, low as integer, 2)) == (sign << 1) - 1 then
+        return flat.argument(g, low as integer, 1) as integer, width
+    end
+
+    return nil, 0
+end
+
+local function select(l: Lowering, id: integer, result: integer, kind: integer): nil
+    local extended, width = signExtension(l.g, id)
+    if extended ~= nil then
+        -- Two shifts in place of a test and a choice.
+        local amount = word(l, WORD_BITS - width)
+        local raised = fresh(l)
+        ir.append(l.f, ir.OP_ISHL, raised, ir.I64, 2, l.named[extended as integer], amount, 0, 0, 0)
+        ir.append(l.f, ir.OP_SSHR, result, ir.I64, 2, raised, amount, 0, 0, 0)
+    else
+        ir.append(l.f, ir.OP_SELECT, result, kind, 3, operand(l, id, 1), operand(l, id, 2), operand(l, id, 3), 0, 0)
+    end
+end
+
+-- Holds an access of `kind` in `width` bytes to what a backend selects.
+local function requireScalar(kind: string, width: integer): nil
+    if kind ~= "int64" and kind ~= "uint64" and (width ~= 8 or kind ~= "float64" and kind ~= "voidptr") then
+        unsupported(("%s in %d bytes"):format(kind, width))
+    end
+end
+
+local function load(l: Lowering, id: integer, result: integer, kind: string): nil
+    local width = flat.argument(l.g, id, 3) as integer
+    requireScalar(kind, width)
+    local address = sum(l, operand(l, id, 1), operand(l, id, 2))
+    local signed = kind == "int64" and width == 4
+    ir.append(l.f, signed and ir.OP_SLOAD or ir.OP_LOAD, result, machineKind(kind), 1, address, 0, 0, 0, width * 8)
+end
+
+local function store(l: Lowering, id: integer): nil
+    local width = flat.argument(l.g, id, 4) as integer
+    requireScalar(kindOf(l.g, id, 3), width)
+    local address = sum(l, operand(l, id, 1), operand(l, id, 2))
+    ir.append(l.f, ir.OP_STORE, 0, 0, 2, operand(l, id, 3), address, 0, 0, width == 8 and 0 or width * 8)
+end
+
+local function vector(l: Lowering, id: integer, name: string, result: integer): nil
+    local g = l.g
+    local writes = name == "NativeVStore"
+    local of = writes and kindOf(g, id, 3) or name == "NativeVReduceI" and kindOf(g, id, 1) or g.kinds[g.results[id]]
+    local values: {integer} = {}
+    local immediate: any = nil
+    local operation = flat.operationNamed(name)
+    for index = 1, g.argumentCounts[id] do
+        if flat.isValueClass(flat.operandClass(operation, index)) then
+            values[#values + 1] = operand(l, id, index)
+        else
+            immediate = flat.argument(g, id, index)
+        end
+    end
+    local offset: integer? = nil
+    if writes or name == "NativeVLoad" then
+        -- An access takes a constant offset it reaches as its displacement.
+        offset = constantOf(g, flat.argument(g, id, 2))
+        if offset ~= nil and (offset < -REACH or offset >= REACH) then
+            offset = nil
+        end
+        if writes and offset == nil then
+            values = {sum(l, values[1], values[2]), 0, values[3]}
+        end
+    end
+    nativevectors.append(l.f, name, result, of, values, immediate, offset)
+end
+
+-- Calls the runtime function instruction `id` declares.
+local function call(l: Lowering, id: integer, result: integer): nil
+    local declaration = flat.argument(l.g, id, 1)
+    local symbol = declaration.module .. "." .. declaration.name
+    local returned = declaration.result == "nil" and 0 or machineKind(declaration.result)
+    local import = l.imports[symbol]
+    if import == nil then
+        local parameters: {integer} = {}
+        for index, kind in ipairs(declaration.params) do
+            parameters[index] = machineKind(kind)
+        end
+        import = ir.import(
+            l.f,
+            symbol,
+            ir.Signature(params = parameters, results = returned == 0 and {} or {returned}, convention = ir.INTERNAL)
+        )
+        l.imports[symbol] = import
+    end
+    local arguments: {integer} = {}
+    for index = 2, l.g.argumentCounts[id] do
+        arguments[index - 1] = operand(l, id, index)
+    end
+    ir.instruction(l.f, ir.OP_CALL, result, returned, arguments, 0, import as integer)
+end
+
+local function boolean_(l: Lowering, result: integer, value: boolean): nil
+    ir.append(l.f, ir.OP_ICONST, result, ir.I8, 0, 0, 0, 0, value and 1 or 0, 0)
+    l.booleans[value] = result
+end
+
+-- Lowers instruction `id`.
+local function instruction(l: Lowering, id: integer): nil
+    local g = l.g
+    local name = g.operations[id]
+    local value = g.results[id]
+    if name == "NativeConstant" then
+        l.named[value] = word(l, flat.argument(g, id, 1) as integer)
+        return
+    elseif name == "NativeWordCast" or name == "NativePointer" or name == "NativeAddress" then
+        l.named[value] = operand(l, id, 1)
+        return
+    elseif name == "NativeBoolean" and l.booleans[flat.argument(g, id, 1) == true] ~= nil then
+        l.named[value] = l.booleans[flat.argument(g, id, 1) == true] as integer
+        return
+    end
+    local result: integer = 0
+    local kind: integer = 0
+    if value ~= 0 then
+        result, kind = fresh(l), machineKind(g.kinds[value])
+        l.named[value] = result
+    end
+    local same = SAME[name]
+    if same ~= nil then
+        local count = g.argumentCounts[id]
+        ir.append(
+            l.f,
+            same as integer,
+            result,
+            kind,
+            count,
+            operand(l, id, 1),
+            count > 1 and operand(l, id, 2) or 0,
+            0,
+            0,
+            0
+        )
+        return
+    end
+    local _ = switch name do
+        case "NativeLoad" -> load(l, id, result, g.kinds[value])
+        case "NativeStore" -> store(l, id)
+        case "NativeBoolean" -> boolean_(l, result, flat.argument(g, id, 1) == true)
+        case "NativeICmp", "NativeFCmp" -> do
+            local kinds = name == "NativeFCmp" and FLOATS or kindOf(g, id, 1) == "int64" and SIGNED or UNSIGNED
+            local condition = kinds[flat.argument(g, id, 3) as string]
+            local op = name == "NativeICmp" and ir.OP_ICMP or ir.OP_FCMP
+            ir.append(l.f, op, result, kind, 2, operand(l, id, 1), operand(l, id, 2), 0, 0, condition as integer)
+            yield nil
+        end
+        case "NativeSelect" -> select(l, id, result, kind)
+        case "NativeIntToFloat" -> do
+            local op = kindOf(g, id, 1) == "uint64" and ir.OP_FCVT_FROM_UINT or ir.OP_FCVT_FROM_SINT
+            ir.append(l.f, op, result, kind, 1, operand(l, id, 1), 0, 0, 0, 0)
+            yield nil
+        end
+        case "NativeFloatToInt" -> do
+            local op = g.kinds[value] == "uint64" and ir.OP_FCVT_TO_UINT_SAT or ir.OP_FCVT_TO_SINT_SAT
+            ir.append(l.f, op, result, kind, 1, operand(l, id, 1), 0, 0, 0, 0)
+            yield nil
+        end
+        case "RuntimeCall" -> call(l, id, result)
+        case "NativeVLoad", "NativeVStore", "NativeVSplat", "NativeVBinary", "NativeVPair", "NativeVReduceI" -> vector(
+            l,
+            id,
+            name,
+            result
+        )
+        else -> unsupported(name)
+    end
+end
+
+-- Ends block `at` of the graph, whose blocks have the machine numbers `numbers`.
+local function terminator(l: Lowering, at: integer, numbers: {[integer]: integer}, chained: boolean): nil
+    local g, f = l.g, l.f
+    local name = g.terminators[at]
+    local first = g.terminatorCounts[at] > 0 and l.named[g.arguments[g.terminatorStarts[at]] as integer] or 0
+    if name == "jump" or name == "branch" then
+        local branches = name == "branch"
+        local last = ir.append(f, branches and ir.OP_BRIF or ir.OP_JUMP, 0, 0, branches and 1 or 0, first, 0, 0, 0, 0)
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            local passed: {integer} = {}
+            for place = 1, g.carriedCounts[edge] do
+                passed[place] = l.named[flat.carriedOf(g, edge, place)]
+            end
+            ir.edge(f, last, numbers[g.targets[edge]] as integer, passed)
+        end
+    elseif name == "fail" then
+        -- The caller tests for the failure and reads no result.
+        if chained or g.result ~= "nil" then
+            local kind = chained and ir.I64 or machineKind(g.result)
+            local zero = fresh(l)
+            ir.append(f, ir.isFloat(kind) and ir.OP_FCONST or ir.OP_ICONST, zero, kind, 0, 0, 0, 0, 0, 0)
+            ir.append(f, ir.OP_RETURN, 0, 0, 1, zero, 0, 0, 0, 0)
+        else
+            ir.append(f, ir.OP_RETURN, 0, 0, 0, 0, 0, 0, 0, 0)
+        end
+    elseif name == "return" and not chained then
+        ir.append(f, ir.OP_RETURN, 0, 0, g.terminatorCounts[at], first, 0, 0, 0, 0)
+    else
+        unsupported("the exit " .. name)
+    end
+end
+
+-- The blocks something reaches, the first ahead of the rest in their order.
+local function reachable(g: Graph): {integer}
+    local seen: {[integer]: boolean} = {[1] = true}
+    local work: {integer} = {1}
+    while #work > 0 do
+        local at = work[#work]
+        work[#work] = nil
+        for index = 1, g.edgeCounts[at] do
+            local target = g.targets[flat.edgeOf(g, at, index)]
+            if not seen[target] then
+                seen[target] = true
+                work[#work + 1] = target
+            end
+        end
+    end
+    local blocks: {integer} = {}
+    for at = 1, #g.heads do
+        if seen[at] then
+            blocks[#blocks + 1] = at
+        end
+    end
+
+    return blocks
+end
+
+--- The machine IR of the verified flat graph `g`, called `name`, which is not changed.
+--- `chained` is that of a handler's code, which is entered and left as
+--- nupp.compiler.backend.ir's `Function.chained` says; without it the code is a leaf
+--- function's.
+--- @raises string when `g` holds an operation no backend selects, such as one of tier
+--- 2's own that nupp.core.optimize.lower takes out
+export function lower(g: Graph, name: string, chained: boolean): ir.Function
+    local parameters: {integer} = {}
+    for index = 1, g.parameterCount do
+        parameters[index] = machineKind(g.kinds[index])
+    end
+    local signature = ir.Signature(
+        params = parameters,
+        results = g.result == "nil" and {} or {machineKind(g.result)},
+        convention = ir.INTERNAL
+    )
+    local f = ir.new(name, signature)
+    f.chained, f.renumbers = chained, true
+    f.signatures[1] = signature
+    local named: {integer} = {}
+    for id = 1, #g.kinds do
+        named[id] = 0
+    end
+    local l: Lowering = {g = g, f = f, named = named, last = 0, words = {}, booleans = {}, imports = {}}
+    local kept = reachable(g)
+    local numbers: {[integer]: integer} = {}
+
+    -- Every parameter has its value before any block reads one.
+    local function parameter(id: integer, definition: integer): nil
+        local value = fresh(l)
+        l.named[id] = value
+        f.params[#f.params + 1] = value
+        ir.value(f, value, machineKind(g.kinds[id]), definition)
+    end
+
+    for number, at in ipairs(kept) do
+        numbers[at] = number
+        f.firstParam[number] = #f.params + 1
+        if number == 1 then
+            f.nparams[number] = g.parameterCount
+            for id = 1, g.parameterCount do
+                parameter(id, -1)
+            end
+        else
+            f.nparams[number] = g.parameterCounts[at]
+            for index = 1, g.parameterCounts[at] do
+                parameter(flat.parameterOf(g, at, index), -number)
+            end
+        end
+    end
+    for number, at in ipairs(kept) do
+        f.blockStart[number] = #f.op + 1
+        l.words, l.booleans = {}, {}
+        local id = g.heads[at]
+        while id ~= 0 do
+            instruction(l, id)
+            id = g.nexts[id]
+        end
+        terminator(l, at, numbers, chained)
+        f.blockEnd[number] = #f.op
+    end
+
+    return f
+end

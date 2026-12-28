@@ -1,0 +1,22 @@
+-- > -1 5 -1 2915 -1
+-- What a call gives is nil where the first test of a chain ends it.
+local function digit(text: string): integer
+    local byte = text:byte(1)
+    if byte == nil or byte < 48 or byte > 57 then
+        return -1
+    end
+
+    return byte - 48
+end
+
+local function product(text: string): integer
+    local a: integer? = (text:byte(1))
+    local b: integer? = (text:byte(2))
+    if a == nil or b == nil or a < 48 or b > 57 then
+        return -1
+    end
+
+    return a * b
+end
+
+return table.concat({digit(""), digit("5"), digit("z"), product("57"), product("5")}, " ")
