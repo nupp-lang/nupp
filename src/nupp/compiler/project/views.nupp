@@ -34,7 +34,7 @@ export const PROJECT_QUERY: {
 }
 
 --- The answers about the compiler's own library a record keeps the same way.
-export const CARRIED_QUERY: {[string]: boolean} = {carriedLibrary = true, bundledInternal = true}
+export const CARRIED_QUERY: {[string]: boolean} = {carriedModule = true, bundledInternal = true}
 
 --- What a text names, and the modules it reads only by member.
 export record Names
@@ -332,10 +332,13 @@ const TRACKED: {[string]: boolean} = {typedModule = true, checkModule = true, fi
 --- the queries a later process asks again.
 ---
 --- A module of the library is read from source, with whatever it requires, so a check
---- that asked for one depends on the library as a whole, found or not. Most names asked
+--- that asked for one depends on each of those as well, found or not. Most names asked
 --- for are no module's (`math.floor`, on the way to a member), and which names are is
 --- the compiler's. Whether a module is private is one answer of its own.
-export function carriedReads(q: query.Q, path: string): {{
+---
+--- @param also modules of the library the check depends on through functions it did not
+---     walk
+export function carriedReads(q: query.Q, path: string, also: {string}?): {{
     name: string,
     key: string
 }}
@@ -344,7 +347,6 @@ export function carriedReads(q: query.Q, path: string): {{
         key: string
     }} = {}
     local seen: {[string]: boolean} = {}
-    local library = false
     local waiting: {query.Dep} = {}
 
     local function add(name: string, key: any): nil
@@ -358,6 +360,9 @@ export function carriedReads(q: query.Q, path: string): {{
     for _, dep in ipairs(checkDeps(q, path)) do
         add(dep.name, dep.key)
     end
+    for _, name in ipairs(also or {}) do
+        add("bundledModule", name)
+    end
     -- Read as a whole, and depended on by member.
     local byPath = q.memo.checkModule
     local checked: any = byPath and byPath[path] and (byPath[path] as any).value or nil
@@ -370,18 +375,20 @@ export function carriedReads(q: query.Q, path: string): {{
         local dep = table.remove(waiting) as query.Dep
         if dep.name == "bundledInternal" then
             found[#found + 1] = {name = dep.name, key = dep.key as string}
-        elseif dep.name == "bundledModule" then
-            library = library or dep.key == "ffi" or carried.implementations[dep.key as string] ~= nil
         else
             local memos = q.memo[dep.name]
             local memo: any = memos and memos[dep.key]
+            if dep.name == "bundledModule" and carried.implementations[dep.key as string] ~= nil then
+                found[#found + 1] = {name = "carriedModule", key = dep.key as string}
+                -- One read from its kept interface asked for nothing below it.
+                for _, name in ipairs(memo and memo.value and memo.value.reached or {}) do
+                    add("bundledModule", name)
+                end
+            end
             for _, below in ipairs(memo and memo.deps or {}) do
                 add(below.name, below.key)
             end
         end
-    end
-    if library then
-        found[#found + 1] = {name = "carriedLibrary", key = "root"}
     end
 
     return found

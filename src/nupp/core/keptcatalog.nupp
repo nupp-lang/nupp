@@ -107,6 +107,12 @@ local function clean(project: any, entry: any, answers: {[string]: {[string]: st
     end
     for _, dependency in ipairs(entry.deps) do
         if not FACTS[dependency.name] then
+            if dependency.name == "carriedModule" then
+                if project.projectDependencyStands(dependency.name, dependency.key, dependency.fingerprint) == nil then
+                    return false
+                end
+                continue
+            end
             local known = answers[dependency.name]
             if known == nil then
                 known = {}

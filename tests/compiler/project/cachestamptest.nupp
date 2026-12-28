@@ -6,6 +6,7 @@
 -- recomputes -- so nothing else in the suite notices, and the project quietly reparses
 -- itself on every command. These are the tests that notice.
 local loader: any = require
+local testAssert = require("assert")
 local legacy: any = require("tests.helpers.legacymetatables")
 local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -433,8 +434,8 @@ function M.theRecordStampMovesWithThePreludeAndTheLibrarysFilesOnly(): nil
     )
 end
 
--- What the last test leaves to the records: one names the library when its check read
--- a module of it, whether or not the module was there.
+-- What the last test leaves to the records: one names each module of the library its
+-- check read, whether or not the module was there.
 function M.aRecordNamesTheLibraryItsCheckRead(): nil
     local bundled: any = loader("nupp.compiler.bundled")
     local incremental: any = loader("nupp.compiler.project.incremental")
@@ -456,7 +457,7 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
         local ok, problem = pcall(function(): nil
             local inc = incremental.new(dir, {cache = false})
             for _, dependency in ipairs(inc.projectDependencies(dir .. "/src/" .. path)) do
-                found[dependency.name] = dependency.fingerprint
+                found[dependency.name .. " " .. tostring(dependency.key)] = dependency.fingerprint
                 assert(
                     inc.projectDependencyFingerprint(dependency.name, dependency.key) == dependency.fingerprint,
                     dependency.name .. " answers otherwise when asked again"
@@ -469,16 +470,87 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
         return found
     end
 
-    assert(named("plain.nupp", nil).carriedLibrary == nil, "a check that read no library module names the library")
-    local whole = named("reads.nupp", nil).carriedLibrary
-    assert(whole ~= nil, "a check that read a library module does not name the library")
-    local missing = named("reads.nupp", {}).carriedLibrary
+    for name in pairs(named("plain.nupp", nil)) do
+        assert(not name:match("^carriedModule"), "a check that read no library module names " .. name)
+    end
+    local whole = named("reads.nupp", nil)["carriedModule warn"]
+    assert(whole ~= nil, "a check that read a library module does not name it")
+    local missing = named("reads.nupp", {})["carriedModule warn"]
     assert(missing ~= nil and missing ~= whole, "a library module that was not found is not named, or not as missing")
-    local edited = named("reads.nupp", {text = "local warn = 1\nreturn warn\n"}).carriedLibrary
+    local edited = named("reads.nupp", {text = "local warn = 1\nreturn warn\n"})["carriedModule warn"]
     assert(
         edited ~= nil and edited ~= whole and edited ~= missing,
         "an edited library module left the record as it was"
     )
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- An edit to a module of the library checks its readers again only when it changes what
+-- they can see: in the module they name, or in one that module reads.
+function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
+    local bundled: any = loader("nupp.compiler.bundled")
+    local incremental: any = loader("nupp.compiler.project.incremental")
+    const inner = "local function step(): integer\n    return 1\nend\n\n"
+        .. "export record Part\n    size: integer\nend\n\n"
+        .. "export function part(): Part\n    return Part(size = step())\nend\n"
+    const outer = "local inner = require(\"utf8\")\n\nexport function made(): inner.Part\n    return inner.part()\nend\n"
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}}",
+        [
+            "src/reads.nupp"
+        ] = "local warn = require(\"warn\")\n\nexport function size(): integer\n    return warn.made().size\nend\n",
+    })
+    local source = bundled.source
+
+    local function session(outerText: string, innerText: string, step: function(any): any): any
+        bundled.source = function(relative: any): any
+            if relative:match("^/warn") then
+                return outerText
+            elseif relative:match("^/utf8") then
+                return innerText
+            end
+
+            return source(relative)
+        end
+        local ok, answer = pcall(function(): any
+            return step(incremental.new(dir, {cache = false}))
+        end)
+        bundled.source = source
+        assert(ok, answer)
+
+        return answer
+    end
+
+    local path = dir .. "/src/reads.nupp"
+    local recorded: any = session(outer, inner, function(inc: any): any
+        testAssert.eq(#inc.checkFile(path).diags, 0, "the reader checks")
+
+        return inc.projectDependencies(path)
+    end)
+
+    local function moved(outerText: string, innerText: string): string
+        return session(outerText, innerText, function(inc: any): any
+            local names: {string} = {}
+            for _, each in ipairs(recorded) do
+                if inc.projectDependencyStands(each.name, each.key, each.fingerprint) == nil then
+                    names[#names + 1] = each.key
+                end
+            end
+            table.sort(names)
+
+            return table.concat(names, " ")
+        end)
+    end
+
+    testAssert.eq(moved(outer, inner), "", "nothing edited")
+    testAssert.eq(moved(outer, (inner:gsub("return 1", "return 2"))), "", "a private body, one module down")
+    testAssert.eq(moved(outer .. "\n-- said\n", inner), "", "a comment")
+    testAssert.eq(
+        moved(outer, (inner:gsub("size: integer", "size: string"):gsub("step%(%)%)", "\"\")"))),
+        "utf8",
+        "a field, one module down"
+    )
+    testAssert.eq(moved(outer .. "\nexport function more(): nil\nend\n", inner), "warn", "an export")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

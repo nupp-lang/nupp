@@ -1463,14 +1463,17 @@ local function buildModules(root: string, outDir: string, config: Config, target
                             usable = false
                             break
                         end
-                        if not GUARANTEE_QUERY[dependencyName]
-                            and inc.projectDependencyFingerprint(
+                        if not GUARANTEE_QUERY[dependencyName] then
+                            local now = inc.projectDependencyStands(
                                 dependencyName as string,
-                                dependencyKey as string
-                            ) ~= dependencyFingerprint
-                        then
-                            usable = false
-                            break
+                                dependencyKey as string,
+                                dependencyFingerprint as string
+                            )
+                            if now == nil then
+                                usable = false
+                                break
+                            end
+                            dependency.fingerprint = now
                         end
                     end
                 end
