@@ -211,6 +211,40 @@ function M.aFixCoversAnExpressionTheCheckerRewrote(): nil
     )
 end
 
+function M.aStoreToSeveralPlacesIsFixedInItsValues(): nil
+    local opening = "local a: Array<i64> = {1, 2}\nlocal n: i32 = 5\n"
+    test.eq(fixed(opening .. "a[0], a[1] = n, a[0]\nreturn a\n"), opening .. "a[0], a[1] = i64(n), a[0]\nreturn a\n")
+    answers(
+        [[
+local lists: Map<string, Array<i64>> = {}
+local counts: Map<string, i64> = {}
+lists["a"], counts["a"] = {}, 7
+local list = lists["a"] as Array<i64>
+list:push(5)
+return #list * 100 + list[0] * 10 + (counts["a"] ?? 0)]],
+        157
+    )
+end
+
+-- `total` is read where it is written, so no conversion of it can be.
+function M.aCompoundAssignmentOffersNoFixToWhatItReads(): nil
+    for _, held in ipairs({": f32", ""}) do
+        local source = "local a: Array<f64> = {0.5}\nlocal total"
+            .. held
+            .. " = 0\ntotal += a[0]\na[0] += total\nreturn a, total\n"
+        local found = errors(source, 2)
+        test(#found > 0, "the types are mixed")
+        for _, problem in ipairs(found) do
+            for _, fix in ipairs(problem.fixes or {}) do
+                for _, edit in ipairs(fix.edits) do
+                    local place = edit.span.offset
+                    test(source:sub(place - 3, place - 1) == "+= " or edit.newText == ")", problem.message)
+                end
+            end
+        end
+    end
+end
+
 function M.aRecordKeepsItsArrayPart(): nil
     test.eq(codes("local record Node\n    {string}\n    kind: string\nend\nreturn Node\n", 2), "")
 end
