@@ -1465,9 +1465,9 @@ local function buildModules(root: string, outDir: string, config: Config, target
                         end
                         if not GUARANTEE_QUERY[dependencyName] then
                             local now = inc.projectDependencyStands(
-                                dependencyName as string,
-                                dependencyKey as string,
-                                dependencyFingerprint as string
+                                dependencyName,
+                                dependencyKey,
+                                dependencyFingerprint
                             )
                             if now == nil then
                                 usable = false
