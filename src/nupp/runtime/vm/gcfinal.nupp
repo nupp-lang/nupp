@@ -2,7 +2,7 @@
 The collector's side of finalizers (Lua 5.5's `__gc`, runtime Decision 12).
 
 A table is marked for finalization when a metatable with `__gc` is attached
-to it (`mark`): a bit of its header's `aux` says so, beside the weak modes,
+to it (`mark`): a bit of its header's `aux` says so (`heap.TABLE_FINALIZE`),
 and `Heap.tofinalize` lists it in the order it was marked. When marking ends
 and a marked table is dead, `separate` moves it to `Heap.pending`, newest
 first, and marks it again with everything it reaches, so it and they live
@@ -20,11 +20,6 @@ const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const marking = require("nupp.runtime.vm.marking")
-
---- The `aux` bit of a table marked for finalization: above the weak modes
---- (bits 0 and 1) and a packed table's element kind (bits 2 to 5), below a
---- card record's index (bit 8 up).
-export const FINALIZE: uint64 = 64
 
 local function auxof(o: heap.Header*): uint64
     @unsafe do
@@ -44,7 +39,7 @@ end
 
 --- Whether table `o` is marked for finalization.
 export function marked(o: heap.Header*): boolean
-    return auxof(o) & FINALIZE ~= 0ULL
+    return auxof(o) & heap.TABLE_FINALIZE ~= 0ULL
 end
 
 --- Marks table `o` for finalization, once: one marked already keeps its
@@ -53,7 +48,7 @@ export function mark(h: heap.Heap*, o: heap.Header*): nil
     if marked(o) then
         return
     end
-    setaux(o, auxof(o) | FINALIZE)
+    setaux(o, auxof(o) | heap.TABLE_FINALIZE)
     @unsafe heap.wordsPush(h.tofinalize, native.address(o as voidptr))
 end
 
@@ -153,7 +148,7 @@ export function take(h: heap.Heap*): uint64
             h.pendinghead = 0ULL
         end
         local o = headerof(value & values.PAYLOAD)
-        setaux(o, auxof(o) & ~FINALIZE)
+        setaux(o, auxof(o) & ~heap.TABLE_FINALIZE)
         return value
     end
 end

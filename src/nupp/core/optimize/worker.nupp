@@ -27,7 +27,7 @@ export type Counts = {
     --- Each function refused: its name, the rule it broke and what was wrong.
     refused: {string},
 
-    --- The processor seconds it all took.
+    --- The seconds it all took.
     seconds: number,
 
     --- The seconds each step of it took.
@@ -42,7 +42,7 @@ end
 --- Makes the code `task` asks for with `kit` and answers it, noting in `counts` what
 --- came of it. It raises nothing: the program waits for every answer.
 export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, counts: Counts): nil
-    local started = os.clock()
+    local started = phases.now()
     local request = task.request
     -- A function is asked for again when its loops or its guesses changed, so what
     -- was refused of it before is tried again.
@@ -58,7 +58,7 @@ export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, co
             or tostring(answer)
     end
     pages.storeWord(task.answer, ok and answer as integer or publish.REFUSED)
-    counts.seconds += os.clock() - started
+    counts.seconds += phases.now() - started
 end
 
 --- Makes what is asked for in `tasks`, in order, until they are closed.

@@ -246,6 +246,30 @@ local function usable(library: Library, position: integer, holds: function(strin
     return answer
 end
 
+--- The modules whose text the interface kept for `name` was worked out from: those of
+--- its group and of every group that one needs.
+export function reached(library: Library, name: string): {string}
+    local names: {string} = {}
+    local seen: {[integer]: boolean} = {}
+    local waiting: {integer} = {assert(library.groupOf[name])}
+    while #waiting > 0 do
+        local position = table.remove(waiting) as integer
+        if not seen[position] then
+            seen[position] = true
+            local group = library.groups[position]
+            for module in pairs(group.modules) do
+                names[#names + 1] = module
+            end
+            for _, needed in ipairs(group.needs) do
+                waiting[#waiting + 1] = needed
+            end
+        end
+    end
+    table.sort(names)
+
+    return names
+end
+
 local function openGroup(library: Library, position: integer): {[string]: any}?
     local known = library.opened[position]
     if known ~= nil then

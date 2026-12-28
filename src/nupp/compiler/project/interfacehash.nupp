@@ -116,6 +116,17 @@ local function constFingerprint(term: ConstTerm?, binders: Binders): string
     return "constop(" .. term.operation .. ":" .. table.concat(operands, ",") .. ")"
 end
 
+--- A cleanup by the function it calls. One given as a parameter has no name of its
+--- own: its id counts the binders the session has made, so it says which binder.
+local function cleanupFingerprint(cleanup: any, binders: Binders): string
+    local term = cleanup.constTerm as ConstTerm?
+    if term ~= nil and term.tag == "constVar" then
+        return binderFingerprint(term, binders, "constvar")
+    end
+
+    return tostring(cleanup.id)
+end
+
 --- A nominal's declaration as a fingerprint names it: its kind, the module that
 --- declares it and its name. Two modules can each declare a record of one name with
 --- different members, so the name alone leaves a reader replayed when an interface
@@ -271,7 +282,7 @@ local function functionGuarantees(t: any, active: {[Type]: boolean}, binders: Bi
     for _, output in ipairs(t.ffiOut or {}) do
         local cleanups: {string}, sources: {string} = {}, {}
         for at, cleanup in ipairs(output.cleanups or {}) do
-            cleanups[at] = tostring(cleanup.id)
+            cleanups[at] = cleanupFingerprint(cleanup, binders)
         end
         for at, source in ipairs(output.sourceParams or {}) do
             sources[at] = tostring(source)
@@ -457,7 +468,7 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
     elseif tag == "affine" then
         local cleanupIds = {}
         for j, cleanup in ipairs(t.cleanups or {}) do
-            cleanupIds[j] = cleanup.id
+            cleanupIds[j] = cleanupFingerprint(cleanup, binders)
         end
         value = tag .. "(" .. table.concat(
             cleanupIds,

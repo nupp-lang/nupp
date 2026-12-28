@@ -275,7 +275,7 @@ end
 --- leaves the function
 export function build(instructions: {Instruction}, builders: Builders, options: Options?): Result
     local spent: Phases = options ~= nil and options.phases or {}
-    local started = os.clock()
+    local started = phases.now()
     local bodies: {[integer]: Body} = {[0] = bodyOf(instructions, 0)}
     local blocks: {{integer}} = {}
     for index in ipairs(instructions) do
