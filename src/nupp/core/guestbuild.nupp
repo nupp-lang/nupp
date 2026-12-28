@@ -938,6 +938,18 @@ local function generatedModule(name: string): boolean
     return name:sub(1, #GENERATED) == GENERATED
 end
 
+-- The module a source staged for a program is, from its path below the stage, given
+-- under the checkout `root` or absolute, or nil when `name` is not staged.
+local function stagedModule(root: string, name: string): string?
+    local below = name:sub(1, #root + 1) == root .. "/" and name:sub(#root + 2) or name
+    local stage = PROGRAM_STAGE .. "/"
+    if below:sub(1, #stage) ~= stage then
+        return nil
+    end
+
+    return (below:sub(#stage + 1):gsub("%.nupp$", ""):gsub("/", "."))
+end
+
 -- A case names its modules as fixtures (`tests/core`), absolute
 -- paths, or library modules under `src/`, which it carries as they are.
 local function libraryModule(name: string): boolean
@@ -1836,14 +1848,20 @@ local function compileRetained(
         or keptcatalog.interfaceReader(kept, previous)
     if #queue == 1 then
         -- A single changed module can skip checking its dependencies when
-        -- the worker has a checked interface to import, or reads none.
+        -- the worker has a checked interface to import, or reads none. One
+        -- that reads the module back, in an import cycle, is queued below as
+        -- its reader and checked with it.
+        local changedName = queue[1].name as string
+        local readers = alone and {} or keptcatalog.readersOf(kept, {[changedName] = true})
         local reads, canImport = false, false
         local compatible: {[string]: boolean} = {}
-        keptcatalog.inputModules(previous[queue[1].name], function(name: string): nil
+        keptcatalog.inputModules(previous[changedName], function(name: string): nil
             reads = true
-            canImport = canImport or interfaceFor(name, compatible) ~= nil
+            canImport = canImport or readers[name] or interfaceFor(name, compatible) ~= nil
         end)
         if reads and not canImport then
+            store.close()
+
             return nil
         end
     end
@@ -2584,6 +2602,7 @@ local function programCatalog(
         if named == nil then
             named = projectNames[name]
                 or rooted and assert(declared).module
+                or stagedModule(root, name)
                 or libraryModule(name) and libraryName(root, name)
                 or fixtureModule(name)
         end
@@ -3210,8 +3229,8 @@ export function declareProgram(fixture: string): string
     local module: string
     if fixture:sub(1, 4) == "src/" then
         module = libraryName(root, fixture)
-    elseif fixture:sub(1, #stage) == stage then
-        module = (fixture:sub(#stage + 1):gsub("/", "."))
+    elseif stagedModule(root, fixture) ~= nil then
+        module = stagedModule(root, fixture) as string
     else
         -- Its own path would name the copy as it names the original, and one
         -- project can't hold both.
