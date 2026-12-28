@@ -1353,7 +1353,8 @@ UNITS[#UNITS + 1] = {
 
 -- Collector edge cases: roots retired idle and mid-cycle, handles and
 -- scopes, allocation while sweeping, finalizer marks across cycles and at
--- exit, and weak entries stored and dropped while marking.
+-- exit, the bits of a table's header and the tables they mark, and weak
+-- entries stored and dropped while marking.
 UNITS[#UNITS + 1] = {
     name = "collectorunits",
     modules = {"collectorunits", "unitentry", "nupp.runtime.core.coretables"},
@@ -1362,6 +1363,8 @@ UNITS[#UNITS + 1] = {
         {"collectorunits", "retiredRoots", 1},
         {"collectorunits", "sweepAllocation", 1},
         {"collectorunits", "finalizerCycles", 0},
+        {"collectorunits", "tableBits", 0},
+        {"collectorunits", "markedTables", 0},
         {"collectorunits", "weakMarking", 0}
     },
     cases = function(): ...any
@@ -1371,6 +1374,8 @@ UNITS[#UNITS + 1] = {
             {"sweepAllocation", {10}, 15},
             {"sweepAllocation", {1000}, 15},
             {"finalizerCycles", {}, 63},
+            {"tableBits", {}, 3},
+            {"markedTables", {}, 63},
             {"weakMarking", {}, 15}
         }
     end
