@@ -218,6 +218,167 @@ end
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 end
 
+-- Checks `src/main.nupp` of a project of `files`, and answers its errors and the
+-- project's environment to `ask`, both as a build checks it and as an editor does.
+local function inProject(files: any, ask: function(string, any): nil): nil
+    files["nupp.lua"] = "return {include = {\"src\"}}\n"
+    local dir = projects.create(files)
+    local path = dir .. "/src/main.nupp"
+
+    local function errorsOf(diagnostics: any): string
+        local errors: {string} = {}
+        for _, each in ipairs(diagnostics) do
+            if each.severity ~= "warning" and each.severity ~= "note" then
+                errors[#errors + 1] = each.code .. ": " .. each.message
+            end
+        end
+
+        return table.concat(errors, "\n")
+    end
+
+    local ok, why = pcall(function(): nil
+        local env = envMod.new(dir, {cache = false})
+        local _, diagnostics = envMod.checkModuleSource(env, path, files["src/main.nupp"])
+        ask(errorsOf(diagnostics), env)
+        local inc = incremental.new(dir, {cache = false})
+        ask(errorsOf(inc.checkFile(path).diags), nil)
+    end)
+    loader("tests.helpers.scratchdir").remove(dir)
+    if not ok then
+        error(why, 0)
+    end
+end
+
+-- The two modules read each other, so one is checked while the other is still open.
+function M.aProgramsOwnFunctionInACycleIsNotTheLibrarys(): nil
+    inProject(
+        {
+            [
+                "src/own.nupp"
+            ] = [[
+local middle = require("middle")
+export function first(): integer
+    return middle.second()
+end
+export function drop(count: integer): integer
+    return count
+end
+]],
+            [
+                "src/middle.nupp"
+            ] = [[
+local own = require("own")
+export function second(): integer
+    local count = 3
+    return own.drop(count) + own.drop(count)
+end
+]],
+            ["src/main.nupp"] = "local own = require(\"own\")\nexport const COUNT = own.first() + own.drop(1)\n",
+        },
+        function(errors, env)
+            test.eq(errors, "", errors)
+            if env ~= nil then
+                test.eq(env.ownsExport(env, "own", "drop"), true)
+            end
+        end
+    )
+end
+
+function M.aProgramsOwnTypesAreNotTheLibrarys(): nil
+    inProject(
+        {
+            [
+                "src/own.nupp"
+            ] = [[
+export type Count = integer
+export record Handle
+    size: integer
+end
+export struct Pair
+    left: integer
+end
+]],
+            [
+                "src/main.nupp"
+            ] = [[
+local own = require("own")
+export function size(count: own.Count): integer
+    local handle = own.Handle(size = count)
+    return handle.size + own.Handle(size = 1).size
+end
+]],
+        },
+        function(errors, env)
+            test.eq(errors, "", errors)
+            if env ~= nil then
+                for _, name in ipairs({"Count", "Handle", "Pair"}) do
+                    test.eq(env.ownsExport(env, "own", name), true, name)
+                end
+            end
+        end
+    )
+end
+
+function M.aProgramsOwnTableOfFunctionsIsNotTheLibrarys(): nil
+    for _, files in ipairs({
+        {["src/own.lua"] = "local M = {}\nfunction M.drop(count) return count end\nreturn M\n"},
+        {["src/own.nupp"] = "local M = {}\nfunction M.drop(count: integer): integer return count end\nreturn M\n"},
+        {["src/own.nupp"] = "return {drop = function(count: integer): integer return count end}\n"},
+    }) do
+        files[
+            "src/main.nupp"
+        ] = [[
+local handles = require("own")
+export function twice(count: integer): nil
+    handles.drop(count)
+    handles.drop(count)
+end
+]]
+        inProject(files, function(errors, env)
+            test.eq(errors, "", errors)
+            if env ~= nil then
+                test.eq(env.ownsExport(env, "own", "drop"), true)
+            end
+        end)
+    end
+end
+
+-- A name that a program's module doesn't export leads to the library's, and one that
+-- neither has is an ordinary mistake.
+function M.whatAProgramsModuleLacksIsTheLibrarys(): nil
+    inProject(
+        {
+            [
+                "src/types.nupp"
+            ] = [[
+@comptime local function List(Element: type): type
+    return types.array(Element)
+end
+export const answer: integer = 17
+export type Names = List(string)
+]],
+            ["src/main.nupp"] = "local own = require(\"types\")\nexport const ANSWER = own.answer\n",
+        },
+        function(errors, env)
+            test.eq(errors, "", errors)
+            if env ~= nil then
+                test.eq(env.ownsExport(env, "types", "answer"), true)
+                test.eq(env.ownsExport(env, "types", "array"), false)
+                test.eq(env.ownsExport(env, "types", "nowhere"), false)
+            end
+        end
+    )
+    inProject(
+        {
+            ["src/types.nupp"] = "export const answer: integer = 17\n",
+            ["src/main.nupp"] = "local own = require(\"types\")\nexport const ANSWER = own.nowhere\n",
+        },
+        function(errors, _)
+            test.eq(errors:find("NUPP2004: no field \"nowhere\"", 1, true) ~= nil, true, errors)
+        end
+    )
+end
+
 -- A search for the module `nupp` finds a project's `nupp.lua`, which is not the
 -- program's module of that name. A program that uses the library's types is checked
 -- without checking its manifest, whichever one it has.
@@ -1002,10 +1163,26 @@ cell:close()
     end)
 end
 
-function M.loggingKeepsLazyLoweringThroughCanonicalBindings(): nil
+-- A program's own logger of the library's name is called as any function is: it has
+-- none of what the library's lowering calls.
+function M.aProgramsOwnLoggerIsCalledPlainly(): nil
     withProject("debug.log", [[
 export function info(format: string, value: integer?): nil end
 ]], function(env)
+        for _, source in ipairs({
+            "local logger = require(\"debug.log\")\nlogger.info(\"value=%d\", 1)",
+            "local logger = debug.log\nlogger.info(\"value=%d\", 1)",
+        }) do
+            local _, errors, parsed = compile(source, env)
+            test.eq(errors, "", errors)
+            local stats = parsed.root.blocks[1].stats
+            test.eq(stats[#stats].expr.logIntrinsic, nil, source)
+        end
+    end)
+end
+
+function M.loggingKeepsLazyLoweringThroughCanonicalBindings(): nil
+    withProject("game", "export const ONE = 1\n", function(env)
         local missingModules = {}
         for _, source in ipairs({
             "local logger = debug.log\nlogger.info(\"value=%d\", 1)",
