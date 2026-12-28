@@ -14,6 +14,7 @@ const PROTECT = 1
 const FREE = 3
 const LOAD = 7
 const STORE64 = 9
+const SHARE = 15
 
 const WORD_BYTES: integer = program.WORD_BYTES
 
@@ -54,6 +55,26 @@ export function storeWord(at: integer, value: integer): nil
     if nupp_core_code(STORE64, at, value) ~= 1 then
         error("the bridge refused a store", 0)
     end
+end
+
+--- Lets `wake` store in the word at `at`, which is in no pages `map` answered, until
+--- `unshare` takes that back.
+--- @raises string when the bridge keeps no more
+export function share(at: integer): nil
+    if nupp_core_code(SHARE, at, WORD_BYTES) ~= 1 then
+        error("the bridge shared no word", 0)
+    end
+end
+
+--- Has no `wake` store in the word at `at` from now on, on any thread.
+export function unshare(at: integer): nil
+    nupp_core_code(SHARE, at, 0)
+end
+
+--- Sets the word at `at` to 1, if it is still shared. What this thread stored before is
+--- seen by any that sees this.
+export function wake(at: integer): nil
+    nupp_core_code(STORE64, at, 1)
 end
 
 --- Stores `text` at `at`, in whole words.

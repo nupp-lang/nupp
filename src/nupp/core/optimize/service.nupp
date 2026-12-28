@@ -35,20 +35,22 @@ const RESULTS: integer = 11
 const FRAME: integer = 12
 const ACCEPTS: integer = 16
 const MARKING: integer = 7
+const ALARM: integer = 17
+const LINES: integer = 14
 
 -- What it is asked of another function by: this for each id, from one.
 const OF_FUNCTION: integer = 64
 
 const WORD_BYTES: integer = program.WORD_BYTES
 
--- What the runtime takes for a function to ask for again later, and for one it never
--- should.
+-- What the runtime takes for a function to ask for again, and for one it never should.
 const LATER: integer = 0
 const NEVER: integer = 1
 
--- How many functions may wait for the worker, and the most their text may take. One
--- that finds no room is asked for again when it is hotter.
-const WAITING: integer = 64
+-- How many functions may wait for the worker, and the most their text may take. The
+-- runtime asks for one at a time (nupp.runtime.core.tiercode), so that the next is what
+-- runs most when the worker is free. One that finds no room is asked for again.
+const WAITING: integer = 2
 
 const WAITING_BYTES: integer = 16777216
 
@@ -70,6 +72,32 @@ local counts: Counts = worker.none()
 local sent: integer = 0
 
 const MILLISECONDS: number = 1000.0
+
+-- When `start` was called, in milliseconds.
+local began: number = 0.0
+
+-- The word that wakes the program's loops, which the worker may set, or 0.
+local alarm: integer = 0
+
+-- Takes back the word the worker wakes loops with.
+local function silence(): nil
+    if alarm ~= 0 then
+        pages.unshare(alarm)
+        alarm = 0
+    end
+end
+
+-- Shares the word that wakes loops, which is where the runtime says while it asks.
+local function takeAlarm(): integer
+    local at = calls.request(ALARM) as integer
+    if at ~= alarm then
+        silence()
+        pages.share(at)
+        alarm = at
+    end
+
+    return at
+end
 
 -- The next word to answer in, and how many are left there. The runtime reads one for as
 -- long as the program runs, so none is unmapped.
@@ -157,8 +185,27 @@ local function readTask(): Task
         },
         text = text,
         called = texts,
-        answer = takeAnswer()
+        answer = takeAnswer(),
+        alarm = takeAlarm()
     }
+end
+
+-- Notes in `counts` that `task` was asked for.
+local function note(task: Task): nil
+    local request = task.request
+    local lines = calls.request(LINES) as integer
+    local place = request.loop * WORD_BYTES
+    counts.asked[
+        #counts.asked + 1
+    ] = (
+        "%.0f ms: %s, line %d%s, %d instructions"
+    ):format(
+        os.monotonic() - began,
+        tostring(calls.described(request.id, 0) or "function " .. request.id),
+        lines ~= 0 and pages.load(lines + place) or 0,
+        request.loop ~= 0 and " (a loop)" or "",
+        #request.words // 2
+    )
 end
 
 -- What the runtime calls for a function that is hot. An error would leave the call
@@ -167,6 +214,7 @@ local function ask(): any
     local ok, answer = pcall(function(): integer
         local started = os.monotonic()
         local task = readTask()
+        note(task)
         if kit ~= nil then
             worker.run(kit as publish.Kit, refusals, task, counts)
         else
@@ -200,6 +248,7 @@ export function start(waiting: boolean?): boolean
         return false
     end
     counts, refusals, sent = worker.none(), compile.none(), 0
+    began = os.monotonic()
     if waiting == true then
         kit = found
     else
@@ -218,6 +267,8 @@ end
 --- the program is over: then the worker leaves what it is making and all that waits.
 export function stop(ending: boolean?): Counts
     calls.requester(nil)
+    -- Before the runtime stops recording, or the worker could turn that on again.
+    silence()
     calls.profile(false)
     kit = nil
     phases.add(counts.phases, refusals.phases)
