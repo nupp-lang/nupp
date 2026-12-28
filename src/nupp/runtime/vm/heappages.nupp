@@ -1,0 +1,56 @@
+-- The pages the heap maps for its objects and its own tables.
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const values = require("nupp.runtime.vm.values")
+
+const MAXIMUM: uint64 = 0xffffffffffffffffULL
+
+--- `bytes` rounded up to whole pages.
+export function pageRound(bytes: uint64): uint64
+    @unsafe do
+        local page = os.pageSize()
+        if page == 0ULL or (page & (page - 1ULL)) ~= 0ULL or bytes > MAXIMUM - (page - 1ULL) then
+            error("heap: invalid page extent")
+        end
+        return (bytes + (page - 1ULL)) & ~(page - 1ULL)
+    end
+end
+
+--- Whether an extent of `bytes` at `base` holds only addresses a tagged
+--- value's 48-bit payload represents: its end, `base + bytes`, at most 2^48,
+--- worked out without overflow. Object pages are mapped only where it is.
+export function representable(base: uint64, bytes: uint64): boolean
+    local limit = values.PAYLOAD + 1ULL
+    return bytes <= limit and base <= limit - bytes
+end
+
+--- Maps at least `bytes`, zeroed, where a tagged value reaches; fails when the system
+--- refuses.
+export function mapOrFail(bytes: uint64): uint64
+    @unsafe do
+        if bytes == 0ULL then
+            error("heap: empty mapping extent")
+        end
+        local mapped = pageRound(bytes)
+        local base = os.mapPages(mapped)
+        if base == nil then
+            error("heap: the system refused a mapping")
+        end
+        -- The tagged-allocation gate: no object is published from an extent
+        -- a tagged value cannot address. The mapping goes back first.
+        if not representable(native.address(base), mapped) then
+            os.unmapPages(base, mapped)
+            error("heap: mapped extent is past a tagged value's reach")
+        end
+        return native.address(base)
+    end
+end
+
+--- Unmaps the `bytes` at `base`, or nothing when it is 0.
+export function unmapAt(base: uint64, bytes: uint64): nil
+    @unsafe do
+        if base ~= 0 then
+            os.unmapPages(native.pointer(base), bytes)
+        end
+    end
+end

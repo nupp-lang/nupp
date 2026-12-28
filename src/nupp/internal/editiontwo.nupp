@@ -295,3 +295,537 @@ export function positions<V>(t: const{V}): function(): ((integer, V) | (nil))
         return at - 1, value
     end
 end
+
+-- Edition 2's numbers. Every width is an ordinary value, held in a 64-bit slot, so
+-- arithmetic on a narrow one is done on `i64` or `f64` and its result passed
+-- through the function here that holds it to its width. A `u64` is a word: its own
+-- functions compute it, since past 2^63 it is no `i64`.
+
+const MAXIMUM: integer = 9223372036854775807
+const MINIMUM: integer = -9223372036854775807 - 1
+-- 2^63 and 2^64, the first floats past `i64` and `u64`.
+const SIGNED_LIMIT: float = 9223372036854775808.0
+const WORD_LIMIT: float = 18446744073709551616.0
+const HIGH_WORD: uint64 = 0x8000000000000000ULL
+const LOW_WORD: uint64 = 0x7fffffffffffffffULL
+const ALL_WORD: uint64 = 0xffffffffffffffffULL
+
+-- Raises the error of a value that does not fit type `name`, where the function
+-- that found it was called.
+local function misfit(value: any, name: string): nil
+    error(("%s does not fit %s"):format(tostring(value), name), 3)
+end
+
+--- Returns `value` as the `i8` an edition 2 module converts or computes.
+---
+--- @param value the integer
+--- @return the same integer
+--- @raises string when it does not fit
+export function fiti8(value: integer): integer
+    if value < -128 or value > 127 then
+        misfit(value, "i8")
+    end
+
+    return value
+end
+
+--- Returns the low 8 bits of `value` as an `i8`: edition 2's `math.i8.wrap`.
+---
+--- @param value the integer
+--- @return the integer those bits are
+export function wrapi8(value: integer): integer
+    return ((value & 255) ~ 128) - 128
+end
+
+--- Returns the `i8` nearest `value`: edition 2's `math.i8.saturate`.
+---
+--- @param value the integer
+--- @return the nearest integer in range
+export function saturatei8(value: integer): integer
+    if value < -128 then
+        return -128
+    elseif value > 127 then
+        return 127
+    end
+
+    return value
+end
+
+--- Returns `value` as the `i16` an edition 2 module converts or computes.
+---
+--- @param value the integer
+--- @return the same integer
+--- @raises string when it does not fit
+export function fiti16(value: integer): integer
+    if value < -32768 or value > 32767 then
+        misfit(value, "i16")
+    end
+
+    return value
+end
+
+--- Returns the low 16 bits of `value` as an `i16`: edition 2's `math.i16.wrap`.
+---
+--- @param value the integer
+--- @return the integer those bits are
+export function wrapi16(value: integer): integer
+    return ((value & 65535) ~ 32768) - 32768
+end
+
+--- Returns the `i16` nearest `value`: edition 2's `math.i16.saturate`.
+---
+--- @param value the integer
+--- @return the nearest integer in range
+export function saturatei16(value: integer): integer
+    if value < -32768 then
+        return -32768
+    elseif value > 32767 then
+        return 32767
+    end
+
+    return value
+end
+
+--- Returns `value` as the `i32` an edition 2 module converts or computes.
+---
+--- @param value the integer
+--- @return the same integer
+--- @raises string when it does not fit
+export function fiti32(value: integer): integer
+    if value < -2147483648 or value > 2147483647 then
+        misfit(value, "i32")
+    end
+
+    return value
+end
+
+--- Returns the low 32 bits of `value` as an `i32`: edition 2's `math.i32.wrap`.
+---
+--- @param value the integer
+--- @return the integer those bits are
+export function wrapi32(value: integer): integer
+    return ((value & 4294967295) ~ 2147483648) - 2147483648
+end
+
+--- Returns the `i32` nearest `value`: edition 2's `math.i32.saturate`.
+---
+--- @param value the integer
+--- @return the nearest integer in range
+export function saturatei32(value: integer): integer
+    if value < -2147483648 then
+        return -2147483648
+    elseif value > 2147483647 then
+        return 2147483647
+    end
+
+    return value
+end
+
+--- Returns `value` as the `u8` an edition 2 module converts or computes.
+---
+--- @param value the integer
+--- @return the same integer
+--- @raises string when it does not fit
+export function fitu8(value: integer): integer
+    if value < 0 or value > 255 then
+        misfit(value, "u8")
+    end
+
+    return value
+end
+
+--- Returns the low 8 bits of `value` as a `u8`: edition 2's `math.u8.wrap`.
+---
+--- @param value the integer
+--- @return the integer those bits are
+export function wrapu8(value: integer): integer
+    return value & 255
+end
+
+--- Returns the `u8` nearest `value`: edition 2's `math.u8.saturate`.
+---
+--- @param value the integer
+--- @return the nearest integer in range
+export function saturateu8(value: integer): integer
+    if value < 0 then
+        return 0
+    elseif value > 255 then
+        return 255
+    end
+
+    return value
+end
+
+--- Returns `value` as the `u16` an edition 2 module converts or computes.
+---
+--- @param value the integer
+--- @return the same integer
+--- @raises string when it does not fit
+export function fitu16(value: integer): integer
+    if value < 0 or value > 65535 then
+        misfit(value, "u16")
+    end
+
+    return value
+end
+
+--- Returns the low 16 bits of `value` as a `u16`: edition 2's `math.u16.wrap`.
+---
+--- @param value the integer
+--- @return the integer those bits are
+export function wrapu16(value: integer): integer
+    return value & 65535
+end
+
+--- Returns the `u16` nearest `value`: edition 2's `math.u16.saturate`.
+---
+--- @param value the integer
+--- @return the nearest integer in range
+export function saturateu16(value: integer): integer
+    if value < 0 then
+        return 0
+    elseif value > 65535 then
+        return 65535
+    end
+
+    return value
+end
+
+--- Returns `value` as the `u32` an edition 2 module converts or computes.
+---
+--- @param value the integer
+--- @return the same integer
+--- @raises string when it does not fit
+export function fitu32(value: integer): integer
+    if value < 0 or value > 4294967295 then
+        misfit(value, "u32")
+    end
+
+    return value
+end
+
+--- Returns the low 32 bits of `value` as a `u32`: edition 2's `math.u32.wrap`.
+---
+--- @param value the integer
+--- @return the integer those bits are
+export function wrapu32(value: integer): integer
+    return value & 4294967295
+end
+
+--- Returns the `u32` nearest `value`: edition 2's `math.u32.saturate`.
+---
+--- @param value the integer
+--- @return the nearest integer in range
+export function saturateu32(value: integer): integer
+    if value < 0 then
+        return 0
+    elseif value > 4294967295 then
+        return 4294967295
+    end
+
+    return value
+end
+
+--- Returns `value` as an edition 2 `u64`.
+---
+--- @param value the integer
+--- @return the same integer
+--- @raises string when it is negative
+export function fitu64(value: integer): uint64
+    if value < 0 then
+        misfit(value, "u64")
+    end
+
+    return value as uint64
+end
+
+--- Returns the edition 2 `u64` nearest `value`.
+---
+--- @param value the integer
+--- @return the integer, or 0 for a negative one
+export function saturateu64(value: integer): uint64
+    if value < 0 then
+        return 0ULL
+    end
+
+    return value as uint64
+end
+
+--- Returns the edition 2 `u64` `value` as an `i64`.
+---
+--- @param value the word
+--- @return the same integer
+--- @raises string when it is past the largest `i64`
+export function fitword(value: uint64): integer
+    if value > LOW_WORD then
+        misfit(value, "i64")
+    end
+
+    return value as integer
+end
+
+--- Returns the `i64` nearest the edition 2 `u64` `value`.
+---
+--- @param value the word
+--- @return the integer, or the largest `i64`
+export function saturateword(value: uint64): integer
+    if value > LOW_WORD then
+        return MAXIMUM
+    end
+
+    return value as integer
+end
+
+--- Adds two `u64`s as edition 2 does.
+---
+--- @param a the first
+--- @param b the second
+--- @return their sum
+--- @raises string when it is past the largest `u64`
+export function addwords(a: uint64, b: uint64): uint64
+    local sum = a + b
+    if sum < a then
+        error("integer overflow", 2)
+    end
+
+    return sum
+end
+
+--- Subtracts two `u64`s as edition 2 does.
+---
+--- @param a the first
+--- @param b what is taken from it
+--- @return their difference
+--- @raises string when it would be negative
+export function subtractwords(a: uint64, b: uint64): uint64
+    if b > a then
+        error("integer overflow", 2)
+    end
+
+    return a - b
+end
+
+--- Multiplies two `u64`s as edition 2 does.
+---
+--- @param a the first
+--- @param b the second
+--- @return their product
+--- @raises string when it is past the largest `u64`
+export function multiplywords(a: uint64, b: uint64): uint64
+    if a ~= 0ULL and b > ALL_WORD // a then
+        error("integer overflow", 2)
+    end
+
+    return a * b
+end
+
+-- `value`, a float an `i64` holds once its fraction is dropped, as that integer.
+local function whole(value: float): integer
+    local toward = value >= 0 and math.floor(value) or math.ceil(value)
+
+    return math.tointeger(toward) as integer
+end
+
+--- Returns `value` rounded toward zero, as edition 2's `i64(value)` does.
+---
+--- @param value the float
+--- @return the integer
+--- @raises string for a NaN or a value no `i64` holds
+export function truncated(value: float): integer
+    if not (value >= -SIGNED_LIMIT and value < SIGNED_LIMIT) then
+        misfit(value, "i64")
+    end
+
+    return whole(value)
+end
+
+--- Returns `value` rounded toward zero, as edition 2's `u64(value)` does.
+---
+--- @param value the float
+--- @return the integer
+--- @raises string for a NaN or a value no `u64` holds
+export function truncatedword(value: float): uint64
+    if not (value > -1.0 and value < WORD_LIMIT) then
+        misfit(value, "u64")
+    end
+    if value >= SIGNED_LIMIT then
+        return (whole(value - SIGNED_LIMIT) as uint64) | HIGH_WORD
+    end
+
+    return whole(value) as uint64
+end
+
+--- Returns the low 64 bits of `value` rounded toward zero, which edition 2's
+--- `math.i32.wrap` and the rest start from. A NaN or an infinity has none, and
+--- gives 0.
+---
+--- @param value the float
+--- @return the bits, as an `i64`
+export function wrapfloat(value: float): integer
+    if value ~= value or value >= math.huge or value <= -math.huge then
+        return 0
+    end
+    if value >= -SIGNED_LIMIT and value < SIGNED_LIMIT then
+        return whole(value)
+    end
+    -- A float this large is whole, and each step here is exact.
+    local rest: float = math.fmod(value, WORD_LIMIT) as float
+    if rest >= SIGNED_LIMIT then
+        rest = rest - WORD_LIMIT
+    elseif rest < -SIGNED_LIMIT then
+        rest = rest + WORD_LIMIT
+    end
+
+    return whole(rest)
+end
+
+--- Returns the `i64` nearest `value` rounded toward zero, and 0 for a NaN.
+---
+--- @param value the float
+--- @return the nearest integer
+export function saturatefloat(value: float): integer
+    if value ~= value then
+        return 0
+    elseif value >= SIGNED_LIMIT then
+        return MAXIMUM
+    elseif value < -SIGNED_LIMIT then
+        return MINIMUM
+    end
+
+    return whole(value)
+end
+
+--- Returns the `u64` nearest `value` rounded toward zero, and 0 for a NaN.
+---
+--- @param value the float
+--- @return the nearest integer
+export function saturatefloatword(value: float): uint64
+    if value ~= value or value <= 0 then
+        return 0ULL
+    elseif value >= WORD_LIMIT then
+        return ALL_WORD
+    end
+
+    return truncatedword(value)
+end
+
+--- Returns the float nearest an integer, as edition 2's `f64(value)` does.
+---
+--- @param value the integer
+--- @return the float
+export function floated(value: integer): float
+    return value + 0.0
+end
+
+-- Half of a word past 2^63, its lowest bit set when a bit was dropped, so that
+-- rounding the half rounds the word.
+local function halved(value: uint64): integer
+    return ((value >> 1ULL) | (value & 1ULL)) as integer
+end
+
+--- Returns the float nearest a `u64`, as edition 2's `f64(value)` does.
+---
+--- @param value the word
+--- @return the float
+export function floatedword(value: uint64): float
+    if value <= LOW_WORD then
+        return (value as integer) + 0.0
+    end
+
+    return (halved(value) + 0.0) * 2.0
+end
+
+--- Returns the `f32` nearest a float, ties to even: what edition 2's
+--- `f32(value)` gives and what `f32` arithmetic rounds to.
+---
+--- @param value the float
+--- @return the nearest `f32`
+export function narrowed(value: float): float
+    return math.f32.narrow(value)
+end
+
+--- Returns the `f32` nearest an integer, ties to even. It is rounded once: an
+--- integer past 2^53 first has the bits a float would round away gathered into
+--- one that it keeps.
+---
+--- @param value the integer
+--- @return the nearest `f32`
+export function narrowedinteger(value: integer): float
+    if (value > 9007199254740992 or value < -9007199254740992) and value & 2047 ~= 0 then
+        value = (value & ~2047) | 2048
+    end
+
+    return math.f32.narrow(value + 0.0)
+end
+
+--- Returns the `f32` nearest a `u64`, ties to even.
+---
+--- @param value the word
+--- @return the nearest `f32`
+export function narrowedword(value: uint64): float
+    if value <= LOW_WORD then
+        return narrowedinteger(value as integer)
+    end
+
+    return narrowedinteger(halved(value)) * 2.0
+end
+
+-- The float or integer an edition 2 conversion is given as an `any`.
+local function numeral(value: any): any
+    if math.type(value) == nil then
+        error(("a %s does not convert to a number type"):format(valueType(value)), 3)
+    end
+
+    return value
+end
+
+--- Returns the integer a number of either kind converts to.
+---
+--- @param value the number
+--- @return the integer
+--- @raises string when it is no number, or a float no `i64` holds
+export function anyinteger(value: any): integer
+    local given = numeral(value)
+    if math.type(given) == "integer" then
+        return given as integer
+    end
+
+    return truncated(given as float)
+end
+
+--- Returns the low 64 bits of a number of either kind.
+---
+--- @param value the number
+--- @return the bits, as an `i64`
+--- @raises string when it is no number
+export function anywrapped(value: any): integer
+    local given = numeral(value)
+    if math.type(given) == "integer" then
+        return given as integer
+    end
+
+    return wrapfloat(given as float)
+end
+
+--- Returns the `i64` nearest a number of either kind.
+---
+--- @param value the number
+--- @return the nearest integer
+--- @raises string when it is no number
+export function anysaturated(value: any): integer
+    local given = numeral(value)
+    if math.type(given) == "integer" then
+        return given as integer
+    end
+
+    return saturatefloat(given as float)
+end
+
+--- Returns the float a number of either kind converts to.
+---
+--- @param value the number
+--- @return the float
+--- @raises string when it is no number
+export function anyfloat(value: any): float
+    return (numeral(value) as number) + 0.0
+end

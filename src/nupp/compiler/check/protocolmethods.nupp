@@ -286,7 +286,7 @@ end
 
 --- `ft` taking `self` as its receiver, which an inline method names as the bare
 --- declaration. An application of a generic declaration then substitutes it.
-local function received(ft: T.Func, self: T.Type): T.Type
+export function received(ft: T.Func, self: T.Type): T.Type
     if self.tag ~= "nominal" or (self as T.Nominal).origin == nil then
         return ft
     end
@@ -336,7 +336,7 @@ export function publish(
         local at = declarations[name].name
         if DERIVED[name] and c.standardLibrary then
             -- A set's `<` is proper inclusion, which is no total order.
-            n.metamethods[name] = group[1]
+            n.metamethods[name] = received(group[1] as T.Func, self)
         elseif DERIVED[name] then
             refuseDerived(c, stat, name, declarations[name], signatures.__lt ~= nil)
         elseif #group ~= 1 then

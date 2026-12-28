@@ -641,7 +641,7 @@ export function compileChecked(job: CompileJob): Compiled
         -- there; packaging only needs to know which file each module is.
         coverage = {path = path, sites = {}}
     end
-    local moduleEffect = native.forModule(name)
+    local moduleEffect = not inc.env.shadowsLibrary(name, path) and native.forModule(name) or nil
     if moduleEffect ~= nil then
         local found = false
         for _, effect in ipairs(effectNames) do

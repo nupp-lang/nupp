@@ -4,6 +4,7 @@ generation. Source metamethod names type the operators; this descriptor is the
 stronger compiler-owned fact connecting length, indexing and physical storage.
 ]]
 
+local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
 
 local type Type = T.Type
@@ -48,7 +49,7 @@ export function describe(t: Type): Descriptor?
 
     local nominal = raw as T.Nominal
     local origin = (nominal.origin or nominal) as T.Nominal
-    local moduleName = origin.moduleName or nominal.moduleName or origin.sealedModule
+    local moduleName = apiidentity.declaring(origin)
     local name = origin.name
     local args = nominal.typeArgs or {}
     local element = args[1]
@@ -93,7 +94,7 @@ export function spanElement(t: Type): Type?
     end
     local nominal = t as T.Nominal
     local origin = (nominal.origin or nominal) as T.Nominal
-    if origin.moduleName ~= "nupp.mem.span" then
+    if apiidentity.declaring(origin) ~= "nupp.mem.span" then
         return nil
     end
     if origin.name ~= "Span"
@@ -153,7 +154,7 @@ export function methodProducer(receiver: Type, member: string, result: Type): Pr
     end
     local nominal = raw as T.Nominal
     local origin = (nominal.origin or nominal) as T.Nominal
-    local moduleName = origin.moduleName or nominal.moduleName or origin.sealedModule
+    local moduleName = apiidentity.declaring(origin)
     local kind: "carray" | "fixed-carray" | "string" | "heap" | "soa" | "buffer"
     if moduleName == "nupp.io.internal.bytes" and origin.name == "Buffer" and member == "span" then
         kind = "buffer"
@@ -186,7 +187,7 @@ export function unknownLayout(t: Type): boolean
     end
     local nominal = raw as T.Nominal
     local origin = (nominal.origin or nominal) as T.Nominal
-    if origin.moduleName ~= "nupp.mem.span" or (origin.name ~= "Span" and origin.name ~= "WriteSpan") then
+    if apiidentity.declaring(origin) ~= "nupp.mem.span" or (origin.name ~= "Span" and origin.name ~= "WriteSpan") then
         return false
     end
 

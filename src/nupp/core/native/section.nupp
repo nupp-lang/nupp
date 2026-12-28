@@ -49,7 +49,7 @@ export const VERSION: integer = 2
 
 --- The version of the code the backends write. It goes up with any change to
 --- how compiled code is entered, left or calls the runtime.
-export const BACKEND: integer = 1
+export const BACKEND: integer = 2
 
 --- The number of each machine there is code for.
 export const MACHINES: {[string]: integer} = {aarch64 = 1, x86_64 = 2}
@@ -150,10 +150,11 @@ export function assemble(target: Target, functions: {[integer]: Compiled}, count
     end
     -- The same functions make the same section, whichever was compiled first.
     table.sort(names)
-    local slots = at + #names * stubs.WIDTH
+    local width = stubs.widthOf(target.machine)
+    local slots = at + #names * width
     local calls: {string}, places: {integer}, symbols: {[string]: integer} = {}, {}, {}
     for index, name in ipairs(names) do
-        local place = at + (index - 1) * stubs.WIDTH
+        local place = at + (index - 1) * width
         places[index], symbols[name] = place, place
         calls[index] = stubs.of(target.machine, slots + (index - 1) * WORD - place, booleans[name] == true)
     end

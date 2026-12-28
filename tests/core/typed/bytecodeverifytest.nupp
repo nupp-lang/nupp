@@ -288,6 +288,19 @@ function M.aTestOfAValueJumpsForward(): nil
     end
 end
 
+function M.aBoxedConstantNeedsNoSafepoint(): nil
+    for _, value in ipairs({-2147483648, -1, 0, 2147483647}) do
+        test.eq(
+            refusal(
+                fn({{"ENTER", 1, 1, 0, 0, 0}, {"KBOX", 0, value}, {"JMP", -1}}, nil, function(made: any): nil
+                    made.layout.safepoints = {}
+                end)
+            ),
+            ""
+        )
+    end
+end
+
 function M.aPlainValueIsNilFalseOrTrue(): nil
     local function bare(made: any): nil
         made.layout.safepoints = {}

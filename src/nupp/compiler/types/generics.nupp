@@ -2238,6 +2238,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
     inst.privateFields = n.privateFields
     inst.moduleName = n.moduleName
     inst.sealedModule = n.sealedModule
+    inst.shadowsLibrary = n.shadowsLibrary
     inst.affineFields = n.affineFields
     inst.fieldBorrowSources = n.fieldBorrowSources
     inst.borrowedRootFields = n.borrowedRootFields

@@ -205,52 +205,6 @@ seed_compiler() (
     "$@" __core-compiler "$output"
 )
 
-# Builds the runtime with the compiler just built, on the core runtime that
-# built it.
-stage_with_new_compiler() {
-    rm -f "$NUPP_CORE_RUNTIME_FACTS"
-    (
-        NUPP_CORE_COMPILER="$output/compiler.bundle"
-        export NUPP_CORE_COMPILER
-        stage_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
-    ) &
-    runtime_pid=$!
-    wait "$runtime_pid" || runtime_status=$?
-}
-
-# Whether a compiler failed because the runtime has more functions than it can
-# hold (`nupp.compiler.vm.nativeservice`), the only failure retried.
-over_limit() {
-    [ "$runtime_status" -ne 0 ] || [ "$compiler_status" -ne 0 ] || return 1
-    grep -q 'native service: service owner limit$' "$runtime_log"
-}
-
-# The pinned seed.12 holds 2,048 runtime functions, and these sources' compiler
-# 4,096. A compiler over its limit can neither emit the runtime nor read its
-# raises, so:
-#
-#   1. it builds the new compiler from the runtime's layouts alone;
-#   2. the new compiler emits the runtime, and with it every fact;
-#   3. it builds the new compiler again, from those facts.
-#
-# The result is what it would have built without a limit. The second build
-# takes the modules it already compiled from the piece store.
-build_past_limit() {
-    echo 'core-self-build: the runtime has more functions than the compiler building it can hold;' \
-        'using the new compiler to emit it' >&2
-    runtime_status=0
-    compiler_status=0
-    rm -rf "$runtime_stage"
-    mkdir "$runtime_stage"
-    : > "$runtime_log"
-    "$@" run "$ROOT/scripts/core-layout-facts.lua" "$NUPP_CORE_RUNTIME_FACTS" || compiler_status=$?
-    [ "$compiler_status" -ne 0 ] || "$@" __core-compiler "$output" || compiler_status=$?
-    [ "$compiler_status" -eq 0 ] || return 0
-    stage_with_new_compiler
-    [ "$runtime_status" -eq 0 ] || return 0
-    "$@" __core-compiler "$output" || compiler_status=$?
-}
-
 # A catalog compiler can emit its bundle and the linked runtime independently
 # when it already contains both emitters.
 # Gather in separate directories and publish the runtime's sidecars after
@@ -279,11 +233,17 @@ build_catalog() {
         # compiler. The current compiler supplies every module of the emitter.
         : > "$runtime_log"
         if [ "$legacy" = 0 ]; then
-            "$@" __core-compiler "$output" 2> "$runtime_log" || compiler_status=$?
+            "$@" __core-compiler "$output" || compiler_status=$?
         fi
         if [ "$compiler_status" -eq 0 ]; then
-            cat "$runtime_log" >&2
-            stage_with_new_compiler
+            rm -f "$NUPP_CORE_RUNTIME_FACTS"
+            (
+                NUPP_CORE_COMPILER="$output/compiler.bundle"
+                export NUPP_CORE_COMPILER
+                stage_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
+            ) &
+            runtime_pid=$!
+            wait "$runtime_pid" || runtime_status=$?
         fi
     else
         watch_runtime "$@" &
@@ -300,9 +260,6 @@ build_catalog() {
         if [ -n "$runtime_pid" ]; then
             wait "$runtime_pid" || runtime_status=$?
         fi
-    fi
-    if over_limit; then
-        build_past_limit "$@"
     fi
     cat "$runtime_log" >&2
     rm -f "$runtime_log" "$runtime_done"

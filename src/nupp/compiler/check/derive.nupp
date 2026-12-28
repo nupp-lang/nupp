@@ -219,7 +219,7 @@ export function install(c: state.Checker): Ops
             -- are the case that matters: they render through `serde`,
             -- so on a portable target the answer is that the capability is absent,
             -- and the place to say so is the `@derive` naming them.
-            if not standardSurface.reachable(c, moduleName) then
+            if not apiidentity.isOwn(c, moduleName) and not standardSurface.reachable(c, moduleName) then
                 if not arg.deriveProviderUnreachable then
                     arg.deriveProviderUnreachable = true
                     local expr = argExpr(arg)

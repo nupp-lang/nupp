@@ -65,7 +65,9 @@ compiler has one language again.
 
 ### Index base in lowering
 
-The new edition changes the code that indexes, not the storage it reads.
+This part of the edition changes the code that indexes, not the storage it
+reads. The [edition 2 types spec](edition-two-types.md) then gives arrays, maps
+and sets types and storage of their own.
 Tables keep the runtime's array part for the keys `1..n`
 (`src/nupp/runtime/core/coretables.nupp`), and an edition 2 module's
 `a[i]` lowers to the access edition 1 would write as `a[i + 1]`. The
@@ -270,6 +272,7 @@ graph TD
     edition_lua_manifest_removed["edition-lua-manifest-removed Delete the generated nupp.lua files"]
     edition_mechanism_removed["edition-mechanism-removed Delete the edition key and the migration tool (R7)"]
   end
+  spec_edition_two_types[["spec edition-two-types"]]
   spec_test_suite_reset[["spec test-suite-reset"]]
   edition_metatables_landed --> edition_manifest_key
   edition_manifest_key --> edition_indexing
@@ -292,6 +295,7 @@ graph TD
   edition_old_removed --> edition_manifest_seed
   edition_manifest_seed --> edition_lua_manifest_removed
   edition_lua_manifest_removed --> edition_mechanism_removed
+  spec_edition_two_types --> edition_seed_release
   spec_test_suite_reset --> edition_migrate_test_groups
 ```
 <!-- /task-graph -->
@@ -360,6 +364,7 @@ graph TD
       directory, with the command that produced them.
 - [ ] `edition-seed` Make the edition 2 compiler the seed (**PHASE**)
   - [ ] `edition-seed-release` Publish a seed that knows edition 2 (**MANUAL**)
+    - Depends on spec: `edition-two-types`
     - Door: one-way: a published release that later pins and outside builds fetch.
     - The release carries a core seed for every host in
       `STAGE0_CORE_HOSTS`, and each one runs on that host, including

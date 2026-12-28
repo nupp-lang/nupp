@@ -193,6 +193,7 @@ local function place(stack: Stack*, prefix: uint64): boolean
         native.store64(native.pointer(prefix), framedbacking.COUNTED, 0ULL)
         native.store64(native.pointer(native.address(o as voidptr)), 0, 0ULL)
         o.kind = heap.KIND_TABLE
+        o.sizeClass = heap.CLASS_STACKED
         o.size = tables.bytesAt()
         o.aux = aux
         body.arrayOwner = framedbacking.ownerOf(prefix, false)

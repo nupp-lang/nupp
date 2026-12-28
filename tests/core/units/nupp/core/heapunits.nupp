@@ -5,6 +5,7 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
+const heappages = require("nupp.runtime.vm.heappages")
 const collector = require("nupp.runtime.vm.collector")
 const objects = require("nupp.runtime.vm.objectconstruct")
 const values = require("nupp.runtime.vm.values")
@@ -130,7 +131,7 @@ end
 -- The tagged-allocation gate's bound: 1 when an extent of `bytes` at `base`
 -- ends at or below 2^48, else 0.
 export function representable(base: uint64, bytes: uint64): uint64
-    if heap.representable(base, bytes) then
+    if heappages.representable(base, bytes) then
         return 1ULL
     end
 

@@ -93,6 +93,10 @@ conversion. Conversions are explicit calls, and each width offers three forms:
 - wrapping, which keeps the low bits;
 - saturating, which clamps to the type's range.
 
+`i32(x)` is the checked form, `math.i32.wrap(x)` the wrapping one and
+`math.i32.saturate(x)` the saturating one, and every other width has the same
+three.
+
 A float to integer conversion truncates toward zero and traps on NaN or an
 out-of-range value in its checked form.
 
@@ -320,11 +324,17 @@ A keyed literal with no expected type, or with `Map<K, V>` or `Set<T>` as
 its expected type, builds a `HashMap` or `HashSet`, and code that names
 `Map<K, V>` as a type accepts any implementation. An implementation may
 leave its order unspecified, such as a compact hash table that iterates in
-bucket order. One that promises an order declares `Ordered` by giving its
-`order` constant, `Order.Insertion` or `Order.Sorted`. Interfaces are
+bucket order. One that promises an order satisfies `Ordered` with an
+`order()` method that gives `"insertion"` or `"sorted"`. Interfaces are
 structural, so a marker with no members would be satisfied by every type; the
-constant makes the promise something a declaration states. Code that depends
+method makes the promise something a declaration states. Code that depends
 on the order says so in its bound, such as `M is Map<K, V> & Ordered`.
+
+`Array<T>` and `Map<K, V>` replace the older `{T}` and `{[K]: V}`, which aren't
+types any more. Reading a key that a map doesn't hold gives `nil`, so `m[k]` has
+type `V?`. An array grows only through methods such as `push` and `insert`:
+assigning at `#a` or past it is out of bounds. The
+[edition 2 types spec](../../../todo/language/edition-two-types.md) builds these.
 
 Every array-like value coerces to `Span<T>`: an `Array<T>`, a `T[N]`, a
 `string` or `bytes` as `Span<u8>`, and a foreign pointer with a length.
