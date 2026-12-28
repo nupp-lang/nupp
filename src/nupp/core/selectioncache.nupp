@@ -8,9 +8,9 @@
 -- generators of the generated ones), what names the native libraries a program binds
 -- (their pins and the variables that override them), the compiler part of the runtime
 -- kernels' keys (`nupp.core.kernelcompiler`, pinned or not), the runtime its code is
--- derived for (`nupp.compiler.vm.coretarget`), and the case, mode, scratch capacity and
--- build kind. Nothing is kept or reused while a variable asks the lowering to report as
--- it goes, since a hit would skip the report.
+-- derived for (`nupp.compiler.vm.coretarget`), whether it is typed or a release, and
+-- the case, mode, scratch capacity and build kind. Nothing is kept or reused while a
+-- variable asks the lowering to report as it goes, since a hit would skip the report.
 local sharedcache = require("nupp.core.sharedcache")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local fingerprint = require("nupp.compiler.project.fingerprint")
@@ -131,9 +131,15 @@ local function keyOf(root: string, parts: {string}, target: coretarget.Snapshot?
     for index, variable in ipairs(LIBRARIES) do
         libraries[index] = variable .. "=" .. (os.getenv(variable) or "")
     end
+    -- What kind of build it is, as `typedRequested` in
+    -- nupp.compiler.vm.coregraphexecutable and `requested` in nupp.core.native.release
+    -- say. Asking those would load the compiler, which a run whose selections are all
+    -- kept never does.
+    local release = os.getenv("NUPP_CORE_RELEASE") == "1"
+    local kind = release and "release" or os.getenv("NUPP_CORE_TYPED") == "0" and "untyped" or "typed"
 
     return contentDigest(
-        table.concat({common, identity, table.concat(libraries, "\1"), table.concat(parts, "\0")}, "\0")
+        table.concat({common, identity, table.concat(libraries, "\1"), kind, table.concat(parts, "\0")}, "\0")
     ) .. ".bin"
 end
 

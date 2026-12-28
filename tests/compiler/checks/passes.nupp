@@ -20,6 +20,9 @@
 -- (`passobjects.nupp`), which must do the same for whoever sees its objects with the
 -- passes and without, while fewer objects are made.
 --
+-- One case in two is followed by random code that leaves early, in each way tier 2's
+-- code can (`passways.nupp`).
+--
 -- `passes.json` beside this is the check. The seeds are 1 to the number of
 -- cases, so a run is the same everywhere and a failure names a seed;
 -- NUPP_PASS_SEED starts the range elsewhere and NUPP_PASS_GRAPHS sets its
@@ -32,11 +35,13 @@ local budget = require("tests.compiler.checks.budget")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local flatgraph: any = loader("nupp.compiler.backend.flatgraph")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local fs: any = loader("nupp.compiler.fs")
 local graphs = require("tests.compiler.checks.passgraphs")
 local native = require("tests.compiler.checks.passnative")
 local objects = require("tests.compiler.checks.passobjects")
 local spans = require("tests.compiler.checks.passspans")
 local sums = require("tests.compiler.checks.passsums")
+local ways = require("tests.compiler.checks.passways")
 local ir: any = loader("nupp.compiler.backend.ir")
 local oracle: any = loader("nupp.compiler.backend.oracle")
 local passes: any = loader("nupp.core.optimize.passes")
@@ -72,6 +77,11 @@ const OBJECTS = 4
 const FEWER = 5
 const REFUSED = 100
 
+-- One seed in this many is that of code that leaves early too, and this many of them
+-- leave in every way there is.
+const LEAVERS = 2
+const LEAVING = 50
+
 -- More than any random graph takes.
 const FUEL = 1000000
 
@@ -90,6 +100,8 @@ local type Compiled = {
 }
 
 local host = targetlayout.hostKey() as string
+
+assert(fs.mkdir(STAGE), "cannot make " .. STAGE)
 
 local function inputsOf(next_: graphs.Random, bytes: integer): {Input}
     local inputs: {Input} = {}
@@ -298,6 +310,10 @@ for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.plan(check, "graph " .. seed)
 end
 
+-- How the code that leaves early did, and how much of it there was.
+local left: {[string]: integer} = {}
+local leavers = 0
+
 -- What the passes made of the functions that allocate.
 local functions, refused, before, after = 0, 0, 0, 0
 
@@ -340,6 +356,10 @@ for seed = FIRST, FIRST + GRAPHS - 1 do
             if seed % OBJECTS == 0 then
                 examineObjects(seed)
             end
+            if seed % LEAVERS == 0 then
+                ways.check(seed, backends.backends, left)
+                leavers += 1
+            end
             local pending = examine(seed)
             if #pending.compiled > 0 then
                 local bytes = #pending.inputs[1].memory
@@ -359,6 +379,9 @@ for seed = FIRST, FIRST + GRAPHS - 1 do
                 runWaiting(bytes)
             end
             requireSaved()
+            if leavers >= LEAVING then
+                ways.requireEvery(left)
+            end
         end
     end)
 end

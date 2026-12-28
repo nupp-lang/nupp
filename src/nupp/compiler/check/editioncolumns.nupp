@@ -147,13 +147,13 @@ local function reads(node: any): boolean
 end
 
 -- `node`, or a local that holds its value from before the loan.
-local function before(at: any, node: any, name: string, stats: {any}): any
+local function before(c: state.Checker, at: any, node: any, name: string, stats: {any}): any
     if node.kind == "name" or not reads(node) then
         return node
     end
     stats[#stats + 1] = localStatement(at, name, node, true)
 
-    return nameNode(at, name)
+    return syntax.standIn(c.view, at, name, node)
 end
 
 -- `target` with its element `element` found in the view the local `ROWS` holds.
@@ -181,8 +181,8 @@ local function store(
 ): nil
     local at = syntax.firstToken(c.view, target)
     local stats: {any} = {}
-    local held = before(at, value, VALUE, stats)
-    local key = before(at, element.expr, KEY, stats)
+    local held = before(c, at, value, VALUE, stats)
+    local key = before(c, at, element.expr, KEY, stats)
     stats[#stats + 1] = localStatement(at, ROWS, lent(at, element.obj, "write"), false)
     stats[#stats + 1] = made(through(at, target, element, key), held)
     becomeBlock(c, stat, at, stats)

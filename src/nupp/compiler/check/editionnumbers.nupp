@@ -96,6 +96,9 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     local aliases: {[string]: any} = {}
     -- The fields of each record this file declares.
     local records: {[string]: any} = {}
+    -- The value each unannotated local starts with, by definition: an array it names is
+    -- typed by the annotation that types that value.
+    local sources: {[any]: any} = {}
     -- The annotations written as one member of a union.
     local members: {[any]: boolean} = {}
     for _, annotation in ipairs(retired) do
@@ -158,6 +161,29 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         return bodies[definition] or definition.token and bodies[definition.token] or nil
     end
 
+    -- The annotations of the keys and the values of the array or map `annotation`,
+    -- which an array has no first of, or nil twice for another type.
+    local function parts(annotation: any): (any, any)
+        local kind = annotation and S.kind(view, annotation)
+        if kind == "tarray" then
+            return nil, S.field(view, annotation, "element")
+        elseif kind == "tmap" then
+            return S.field(view, annotation, "key"), S.field(view, annotation, "value")
+        elseif kind == "tname" then
+            local name = S.field(view, annotation, "base").text
+            local written = S.field(view, annotation, "typeArgs") or {}
+            if records[name] or aliases[name] then
+                return nil, nil
+            elseif name == "Array" and #written == 1 then
+                return nil, written[1]
+            elseif name == "Map" and #written == 2 then
+                return written[1], written[2]
+            end
+        end
+
+        return nil, nil
+    end
+
     -- The annotation of the field `name` among a type's `entries`.
     local function fieldNamed(entries: any, name: string): any
         for _, entry in ipairs(entries) do
@@ -212,7 +238,11 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         elseif kind == "name" then
             local definition = S.field(view, value, "token").definition
 
-            return definition and reached(annotations[definition]) or nil
+            if not definition then
+                return nil
+            end
+
+            return reached(annotations[definition]) or sources[definition] and annotationOf(sources[definition]) or nil
         elseif kind == "call" then
             local body = bodyOf(value)
             local results = body and S.field(view, body, "rets") or nil
@@ -222,12 +252,9 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
             return fieldOf(value)
         elseif kind == "bracketIndex" or value and value.editionElement then
             local holder = annotationOf(S.field(view, value.editionElement or value, "obj"))
-            local held = holder and S.kind(view, holder)
-            if held == "tarray" then
-                return reached(S.field(view, holder, "element"))
-            elseif held == "tmap" then
-                return reached(S.field(view, holder, "value"))
-            end
+            local _, element = parts(holder)
+
+            return reached(element)
         end
 
         return nil
@@ -247,12 +274,12 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
             note(slots[left] as Slot, right.resolvedType)
         elseif slots[right] then
             note(slots[right] as Slot, left.resolvedType)
-        elseif S.kind(view, left) == S.kind(view, right) then
-            if S.kind(view, left) == "tarray" then
-                meet(S.field(view, left, "element"), S.field(view, right, "element"))
-            elseif S.kind(view, left) == "tmap" then
-                meet(S.field(view, left, "key"), S.field(view, right, "key"))
-                meet(S.field(view, left, "value"), S.field(view, right, "value"))
+        else
+            local leftKey, leftValue = parts(left)
+            local rightKey, rightValue = parts(right)
+            if (leftKey == nil) == (rightKey == nil) then
+                meet(leftKey, rightKey)
+                meet(leftValue, rightValue)
             end
         end
     end
@@ -262,13 +289,9 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     local into: function(annotation: any, value: any): nil
 
     local function store(holder: any, key: any, value: any): nil
-        local kind = holder and S.kind(view, holder)
-        if kind == "tmap" then
-            into(S.field(view, holder, "key"), key)
-            into(S.field(view, holder, "value"), value)
-        elseif kind == "tarray" then
-            into(S.field(view, holder, "element"), value)
-        end
+        local keys, values = parts(holder)
+        into(keys, key)
+        into(values, value)
     end
 
     -- The value that a call of the method `name` stores, and its key, where the
@@ -303,13 +326,14 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         if source then
             meet(target, source)
         elseif S.kind(view, value) == "tableExpr" or value.editionFields then
+            local keys, values = parts(target)
             for _, item in ipairs(value.editionFields or S.field(view, value, "fields") or {}) do
-                if S.kind(view, target) == "tmap" then
+                if keys then
                     store(target, S.field(view, item, "key"), S.field(view, item, "value"))
                 elseif S.kind(view, item) == "fieldNamed" then
                     into(fieldIn(target, S.field(view, item, "name").text), S.field(view, item, "value"))
-                elseif S.kind(view, item) == "fieldItem" and S.kind(view, target) == "tarray" then
-                    into(S.field(view, target, "element"), S.field(view, item, "value"))
+                elseif S.kind(view, item) == "fieldItem" and values then
+                    into(values, S.field(view, item, "value"))
                 end
             end
         end
@@ -437,7 +461,11 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         local kind = S.kind(view, node)
         if kind == "localStmt" then
             for index, name in ipairs(S.field(view, node, "names") or {}) do
-                bind(name, (S.field(view, node, "types") or {})[index])
+                local annotation = (S.field(view, node, "types") or {})[index]
+                bind(name, annotation)
+                if name.definition and not annotation then
+                    sources[name.definition] = (S.field(view, node, "exprs") or {})[index]
+                end
             end
         elseif kind == "localFuncStmt" then
             local name = S.field(view, node, "name")

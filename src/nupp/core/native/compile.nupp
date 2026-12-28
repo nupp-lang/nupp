@@ -148,9 +148,9 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
         scope = context.SERVICE_SCOPE,
         layout = publish.layoutOf(kit),
         entry = built.entry,
-        resumes = built.resumes
+        resumes = lower.reachedOf(built.graph, built.resumes)
     }
-    local started = os.clock()
+    local started = phases.now()
     local graph = lower.run(built.graph, where)
     started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)

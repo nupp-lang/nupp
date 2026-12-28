@@ -23,6 +23,9 @@ const WORD_BITS = 64
 -- The farthest an x86-64 displacement reaches either way.
 const REACH = 1 << 31
 
+-- How many times its own width past its base an access of arm64's reaches.
+const STEPS = 1 << 12
+
 -- The machine kind of each exact kind.
 const KINDS: {[string]: integer} = {}
 
@@ -99,11 +102,6 @@ local function fresh(l: Lowering): integer
     return l.last
 end
 
--- Operand `index` of instruction `id` as a machine value.
-local function operand(l: Lowering, id: integer, index: integer): integer
-    return l.named[flat.argument(l.g, id, index) as integer]
-end
-
 -- The exact kind of operand `index` of instruction `id`.
 local function kindOf(g: Graph, id: integer, index: integer): string
     return g.kinds[flat.argument(g, id, index) as integer]
@@ -121,13 +119,6 @@ local function word(l: Lowering, value: integer): integer
     return made as integer
 end
 
-local function sum(l: Lowering, first: integer, second: integer): integer
-    local made = fresh(l)
-    ir.append(l.f, ir.OP_IADD, made, ir.I64, 2, first, second, 0, 0, 0)
-
-    return made
-end
-
 -- The word constant value `id` is, or nil when it is none.
 local function constantOf(g: Graph, id: any): integer?
     local made = g.definitions[id as integer]
@@ -136,6 +127,37 @@ local function constantOf(g: Graph, id: any): integer?
     end
 
     return flat.argument(g, made, 1) as integer
+end
+
+-- The machine value of value `id`. A constant is made where it is read, if it is not
+-- part of what reads it.
+local function valueOf(l: Lowering, id: integer): integer
+    local constant = constantOf(l.g, id)
+
+    return constant ~= nil and word(l, constant as integer) or l.named[id]
+end
+
+-- Operand `index` of instruction `id` as a machine value.
+local function operand(l: Lowering, id: integer, index: integer): integer
+    return valueOf(l, flat.argument(l.g, id, index) as integer)
+end
+
+local function sum(l: Lowering, first: integer, second: integer): integer
+    local made = fresh(l)
+    ir.append(l.f, ir.OP_IADD, made, ir.I64, 2, first, second, 0, 0, 0)
+
+    return made
+end
+
+-- Where the access `id` of `width` bytes is: a machine value, and how far past it.
+local function addressOf(l: Lowering, id: integer, width: integer): (integer, integer)
+    local base = operand(l, id, 1)
+    local offset = constantOf(l.g, flat.argument(l.g, id, 2))
+    if offset ~= nil and offset >= 0 and offset % width == 0 and offset // width < STEPS then
+        return base, offset as integer
+    end
+
+    return sum(l, base, operand(l, id, 2)), 0
 end
 
 -- The instruction that makes value `id` by operation `name`, or nil.
@@ -169,7 +191,7 @@ local function signExtension(g: Graph, id: integer): (integer?, integer)
     end
     local sign = constantOf(g, flat.argument(g, masked as integer, 2))
     local high = constantOf(g, flat.argument(g, chosen as integer, 2))
-    if sign == nil or high == nil or sign <= 0 or sign & sign - 1 ~= 0 or high ~= -(sign << 1) then
+    if sign == nil or high == nil or sign <= 0 or sign & sign - 1 ~= 0 or high ~= ~(sign | sign - 1) then
         return nil, 0
     end
     local width: integer = 1
@@ -177,7 +199,7 @@ local function signExtension(g: Graph, id: integer): (integer?, integer)
         width += 1
     end
     local low = madeBy(g, kept, "IAnd")
-    if low ~= nil and constantOf(g, flat.argument(g, low as integer, 2)) == (sign << 1) - 1 then
+    if low ~= nil and constantOf(g, flat.argument(g, low as integer, 2)) == sign | sign - 1 then
         return flat.argument(g, low as integer, 1) as integer, width
     end
 
@@ -190,7 +212,7 @@ local function select(l: Lowering, id: integer, result: integer, kind: integer):
         -- Two shifts in place of a test and a choice.
         local amount = word(l, WORD_BITS - width)
         local raised = fresh(l)
-        ir.append(l.f, ir.OP_ISHL, raised, ir.I64, 2, l.named[extended as integer], amount, 0, 0, 0)
+        ir.append(l.f, ir.OP_ISHL, raised, ir.I64, 2, valueOf(l, extended as integer), amount, 0, 0, 0)
         ir.append(l.f, ir.OP_SSHR, result, ir.I64, 2, raised, amount, 0, 0, 0)
     else
         ir.append(l.f, ir.OP_SELECT, result, kind, 3, operand(l, id, 1), operand(l, id, 2), operand(l, id, 3), 0, 0)
@@ -207,16 +229,17 @@ end
 local function load(l: Lowering, id: integer, result: integer, kind: string): nil
     local width = flat.argument(l.g, id, 3) as integer
     requireScalar(kind, width)
-    local address = sum(l, operand(l, id, 1), operand(l, id, 2))
+    local address, offset = addressOf(l, id, width)
     local signed = kind == "int64" and width == 4
-    ir.append(l.f, signed and ir.OP_SLOAD or ir.OP_LOAD, result, machineKind(kind), 1, address, 0, 0, 0, width * 8)
+    ir.append(l.f, signed and ir.OP_SLOAD or ir.OP_LOAD, result, machineKind(kind), 1, address, 0, 0, offset, width * 8)
 end
 
 local function store(l: Lowering, id: integer): nil
     local width = flat.argument(l.g, id, 4) as integer
     requireScalar(kindOf(l.g, id, 3), width)
-    local address = sum(l, operand(l, id, 1), operand(l, id, 2))
-    ir.append(l.f, ir.OP_STORE, 0, 0, 2, operand(l, id, 3), address, 0, 0, width == 8 and 0 or width * 8)
+    local value = operand(l, id, 3)
+    local address, offset = addressOf(l, id, width)
+    ir.append(l.f, ir.OP_STORE, 0, 0, 2, value, address, 0, offset, width == 8 and 0 or width * 8)
 end
 
 local function vector(l: Lowering, id: integer, name: string, result: integer): nil
@@ -283,7 +306,6 @@ local function instruction(l: Lowering, id: integer): nil
     local name = g.operations[id]
     local value = g.results[id]
     if name == "NativeConstant" then
-        l.named[value] = word(l, flat.argument(g, id, 1) as integer)
         return
     elseif name == "NativeWordCast" or name == "NativePointer" or name == "NativeAddress" then
         l.named[value] = operand(l, id, 1)
@@ -352,16 +374,22 @@ end
 local function terminator(l: Lowering, at: integer, numbers: {[integer]: integer}, chained: boolean): nil
     local g, f = l.g, l.f
     local name = g.terminators[at]
-    local first = g.terminatorCounts[at] > 0 and l.named[g.arguments[g.terminatorStarts[at]] as integer] or 0
+    local first = g.terminatorCounts[at] > 0 and valueOf(l, g.arguments[g.terminatorStarts[at]] as integer) or 0
     if name == "jump" or name == "branch" then
         local branches = name == "branch"
+        -- What the edges pass is made ahead of the branch.
+        local passing: {{integer}} = {}
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            passing[index] = {}
+            for place = 1, g.carriedCounts[edge] do
+                passing[index][place] = valueOf(l, flat.carriedOf(g, edge, place))
+            end
+        end
         local last = ir.append(f, branches and ir.OP_BRIF or ir.OP_JUMP, 0, 0, branches and 1 or 0, first, 0, 0, 0, 0)
         for index = 1, g.edgeCounts[at] do
             local edge = flat.edgeOf(g, at, index)
-            local passed: {integer} = {}
-            for place = 1, g.carriedCounts[edge] do
-                passed[place] = l.named[flat.carriedOf(g, edge, place)]
-            end
+            local passed = passing[index] or {}
             ir.edge(f, last, numbers[g.targets[edge]] as integer, passed)
         end
     elseif name == "fail" then

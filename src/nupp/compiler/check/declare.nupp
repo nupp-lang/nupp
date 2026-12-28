@@ -2812,7 +2812,10 @@ export function install(
                 elseif F.ArrayPart.is(view, e) then
                     -- a record that is also a sequence; the entry is written as the
                     -- array type it stands for
-                    local at = c.resolveType(F.ArrayPart.type(view, e))
+                    local part: any = F.ArrayPart.type(view, e)
+                    -- Edition 2 writes this part as edition 1 does.
+                    part.arrayPart = true
+                    local at = c.resolveType(part)
                     if stat.declKind == "struct" then
                         c.diag("NUPP2204", e, "a struct has no Lua array part " .. "(use a fixed C array field, T[N])")
                     elseif at.tag ~= "array" then

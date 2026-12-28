@@ -413,8 +413,16 @@ export struct CoreTableTail
     storage: uint64
 end
 
--- The counted set flag leaves the weak bits, packed kind and card record alone.
+-- A table header's `aux` holds its weak modes in bits 0 and 1
+-- (gcweak.WEAK_MODES), a packed table's element kind in bits 2 to 5
+-- (coretables.KIND_BITS), the two flags below, and its card record's index
+-- from bit 8 up. No two may share a bit: the collector units compare them.
+
+--- The `aux` bit of a counted set, whose count follows its table body.
 export const TABLE_SET: uint64 = 0x40ULL
+
+--- The `aux` bit of a table marked for finalization (gcfinal).
+export const TABLE_FINALIZE: uint64 = 0x80ULL
 
 -- A set table appends its count after the standard table body.
 export function tableSetCount(o: Header*): voidptr

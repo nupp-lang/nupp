@@ -1020,6 +1020,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local rows = variablerows.of(g)
     local emitted: {{debugranges.Emitted}} = {}
     local slotless: {{[integer]: boolean}} = {}
+    local shaped: {{[integer]: debugranges.Layout}} = {}
 
     -- Emits operation `at` of a block whose calls without a pack are `held` when it is
     -- part of one, and whether it is.
@@ -1057,9 +1058,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         local hidden: {[integer]: boolean} = {}
         if tracked ~= nil then
             emitted[#emitted + 1], slotless[#slotless + 1] = tracked, hidden
-            for value in pairs(typedPlan.held) do
-                hidden[value] = true
-            end
+            local fills = returning and signature ~= nil and (signature as typedrecords.Signature).fills or {}
+            shaped[#shaped + 1] = debugranges.layouts(g, typedPlan, fills, hidden)
             -- Nor has a constant that its only readers hold themselves.
             for value in pairs(folded.keys) do
                 hidden[value] = true
@@ -1706,7 +1706,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     return nil
                 end
 
-                return {kind = "value", at = physical(value)}
+                return {kind = "value", at = physical(value), layout = shaped[body][value]}
             end
         end
         debug = {

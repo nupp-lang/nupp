@@ -8,10 +8,28 @@ block still needs it. For one it no longer needs, the slot that held it still
 does until an instruction writes that slot, so a variable stays readable after
 its last use for as long as its value is really there. Whatever neither rule
 finds is `unavailable`.
+
+A typed object (nupp.compiler.vm.typedrecords) is in a value slot as a table is, but
+nothing in it says what its words are, so its place says how it is laid out.
 ]]
 
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local typedrecords = require("nupp.compiler.vm.typedrecords")
 local variablerows = require("nupp.compiler.vm.variablerows")
+
+--- How a typed object is laid out: its record's name, its reference and raw word
+--- counts, and its fields in the order of their words. Two with one `key` are alike.
+export type Layout = {
+    key: string,
+    name: string,
+    refs: integer,
+    raws: integer,
+    fields: {{
+        name: string,
+        word: string,
+        offset: integer
+    }}
+}
 
 --- Where a variable is: in slot `at` of a window (`value`, `integer` or
 --- `float`), in capture `at`, the constant `constant`, or nowhere.
@@ -20,7 +38,9 @@ export type Where = {
     at: integer,
     constant: any,
     -- The graph value it is, where one is known.
-    value: integer?
+    value: integer?,
+    -- What the typed object in its slot looks like, for one that has one.
+    layout: Layout?
 }
 
 --- One run of instructions, from `first` up to `last`, and where the variable is
@@ -112,8 +132,64 @@ local function same(a: Where, b: Where): boolean
     if a.kind ~= b.kind or a.at ~= b.at or math.type(a.constant) ~= math.type(b.constant) then
         return false
     end
+    local one, other = a.layout, b.layout
+    if (one ~= nil and one.key or nil) ~= (other ~= nil and other.key or nil) then
+        return false
+    end
 
     return a.constant == b.constant or a.constant ~= a.constant and b.constant ~= b.constant
+end
+
+--- How `object` is laid out.
+export function layoutOf(object: typedrecords.Object): Layout
+    local fields: {{
+        name: string,
+        word: string,
+        offset: integer
+    }} = {}
+    for name, offset in pairs(object.offsets) do
+        fields[#fields + 1] = {name = name, word = assert(object.words[name]), offset = offset}
+    end
+    table.sort(fields, |a, b| -> a.offset < b.offset)
+
+    return {key = object.fields, name = object.name, refs = object.refs, raws = object.raws, fields = fields}
+end
+
+--- How the typed object each value of `plan` holds is laid out. A parameter `fills`
+--- names is an object its function is still writing, some of whose words may hold
+--- nothing, so it is in `hidden` instead, with each value no instruction writes.
+export function layouts(
+    g: any,
+    plan: typedrecords.Plan,
+    fills: {[integer]: boolean},
+    hidden: {[integer]: boolean}
+): {[integer]: Layout}
+    local out: {[integer]: Layout} = {}
+    local known: {[typedrecords.Traced]: Layout} = {}
+    local unfinished: {[typedrecords.Traced]: boolean} = {}
+    for index, filled in pairs(fills) do
+        local traced = plan.held[index]
+        if filled and traced ~= nil then
+            unfinished[traced as typedrecords.Traced] = true
+        end
+    end
+    for value, traced in pairs(plan.held) do
+        if unfinished[traced] then
+            hidden[value] = true
+        else
+            local layout = known[traced] or layoutOf(traced.object)
+            known[traced], out[value] = layout, layout
+        end
+    end
+    for block, byBlock in pairs(plan.at) do
+        for at, access in pairs(byBlock) do
+            if access.kind == "skip" then
+                hidden[g.blocks[block].dst[at] or 0] = true
+            end
+        end
+    end
+
+    return out
 end
 
 -- The slots each opcode writes: its operand's place and the window it is in.
@@ -186,7 +262,7 @@ export function ranges(lowered: Lowered): {Variable}
             return LOST
         end
 
-        return {kind = where.kind, at = where.at, value = held.value}
+        return {kind = where.kind, at = where.at, value = held.value, layout = where.layout}
     end
 
     -- Runs block `emitted` from `state`, telling `seen` what each instruction

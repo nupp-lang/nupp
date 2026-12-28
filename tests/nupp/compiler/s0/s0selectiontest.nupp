@@ -433,3 +433,34 @@ block0(v0: i64, v1: %s, v2: %s):
 
     return "selector entry, spill, cycle, indirect-call, derived-stack refusal, large-frame and vector cases passed"
 end
+
+export function literalsAtTheLimitsOfAWord(): string
+    -- A shift and a mask of all the bits but the highest, which one bitfield move
+    -- would do had the mask been narrower.
+    local masked = [[
+function %masked(i64) -> i64 tail {
+block0(v0: i64):
+    v1 = iconst.i64 1
+    v2 = ushr v0, v1
+    v3 = iconst.i64 0x7fffffffffffffff
+    v4 = band v2, v3
+    return v4
+}
+]]
+    -- An offset that wraps with what the address adds.
+    local wrapped = [[
+function %wrapped(i64) -> i64 tail {
+block0(v0: i64):
+    v1 = iconst.i64 8
+    v2 = iadd v0, v1
+    v3 = load.i64 v2+9223372036854775807
+    return v3
+}
+]]
+    for _, spill in ipairs({false, true}) do
+        assert(#compile(masked, spill).words > 0, "S0 select: a mask of 63 bits")
+        assert(#compile(wrapped, spill).words > 0, "S0 select: an offset that wraps")
+    end
+
+    return "a mask of 63 bits and an offset that wraps are selected"
+end
