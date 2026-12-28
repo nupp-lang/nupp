@@ -608,7 +608,12 @@ export function binary(ctx: any, node: any, expected: string?): integer?
     local leaves, encoded = exactPlan(ctx, node)
     if leaves ~= nil and encoded ~= nil then
         return exactChain(ctx, node, leaves, encoded, function(c: any): integer?
-            return ordinaryBinary(c, node, expected)
+            local value = ordinaryBinary(c, node, expected)
+            if c.repeated ~= nil then
+                c.repeated(node, node.op.kind or node.op.text, value)
+            end
+
+            return value
         end)
     end
 
