@@ -372,7 +372,7 @@ graph TD
     - After the private body edit in `bench/compiler-reuse/edits.py`, `timing.queries` shows one body query rerun and no signature or facts change, and after its layout edit only the declarations that read the reordered type's signature rerun.
 - [ ] `incr-memory` Free working sets and map the cache (**PHASE**)
   - [ ] `incr-package-headers` Index a package's library without keeping its trees (R4)
-    - A binary build whose compiler checkout has no stored headers writes them in a session of its own and lets that session go before it opens the one that checks the program.
+    - A binary build whose compiler checkout has no stored headers drops each parsed library file once its header is made, in the session that goes on to check the program.
     - The same small program is packaged twice with an empty shared store, first without `headers.buf` and then with it. The bundles are byte-identical, and the PR body gives both builds' time and peak memory, before and after the change.
   - [ ] `incr-scratch` Keep each function's working set in scratch arrays (R4)
     - A function's checked form lives in its worker's scratch arrays, which are truncated once its outputs are kept, and the phase PR records the self-check's peak RSS against the baseline.
