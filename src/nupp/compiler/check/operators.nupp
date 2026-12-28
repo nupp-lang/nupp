@@ -329,6 +329,12 @@ export function install(c: state.Checker): state.ExprHandlers
         return nil
     end
 
+    -- `a op b` on 64-bit words, which wrap where an integer would overflow.
+    local function wrapped(op: string, a: integer, b: integer): integer
+        local x, y = a as uint64, b as uint64
+        return (op == "+" and x + y or op == "-" and x - y or x * y) as integer
+    end
+
     -- Unsigned division on signed words, without converting through a float.
     local function unsignedQuotient(a: integer, b: integer): integer?
         if b == 0 then
@@ -339,7 +345,7 @@ export function install(c: state.Checker): state.ExprHandlers
             return a // b
         end
         local quotient = ((a >> 1) // b) << 1
-        local remainder = a - quotient * b
+        local remainder = wrapped("-", a, wrapped("*", quotient, b))
         if remainder < 0 or remainder >= b then
             quotient = quotient + 1
         end
@@ -362,11 +368,11 @@ export function install(c: state.Checker): state.ExprHandlers
             local text = F.NumberLit.token(c.view, node).text:gsub("_", ""):gsub("[uUlL]+$", "")
             local wide = node.inferredType and (node.inferredType.tag == "int64" or node.inferredType.tag == "uint64")
             if wide and text:match("^%d+$") then
-                local word: integer = 0
+                local word: uint64 = 0ULL
                 for index = 1, #text do
-                    word = word * 10 + (text:byte(index) as integer) - 48
+                    word = word * 10ULL + (((text:byte(index) as integer) - 48) as uint64)
                 end
-                return word
+                return word as integer
             end
             return tonumber(text)
         elseif F.Paren.is(c.view, node) then
@@ -377,7 +383,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 return nil
             end
             if F.Unop.op(c.view, node).kind == "-" then
-                return math.type(value) == "integer" and -(value as integer) or -value
+                return math.type(value) == "integer" and wrapped("-", 0, value as integer) or -value
             elseif F.Unop.op(c.view, node).kind == "+" then
                 return value
             elseif F.Unop.op(c.view, node).kind == "~" then
@@ -407,11 +413,11 @@ export function install(c: state.Checker): state.ExprHandlers
                     end
                 end
                 if op == "+" then
-                    return integers and (left as integer) + (right as integer) or floatLeft + floatRight
+                    return integers and wrapped(op, left as integer, right as integer) or floatLeft + floatRight
                 elseif op == "-" then
-                    return integers and (left as integer) - (right as integer) or floatLeft - floatRight
+                    return integers and wrapped(op, left as integer, right as integer) or floatLeft - floatRight
                 elseif op == "*" then
-                    return integers and (left as integer) * (right as integer) or floatLeft * floatRight
+                    return integers and wrapped(op, left as integer, right as integer) or floatLeft * floatRight
                 elseif op == "//" then
                     if node.inferredType and node.inferredType.tag == "uint64" then
                         return unsignedQuotient(left as integer, right as integer)
@@ -421,7 +427,7 @@ export function install(c: state.Checker): state.ExprHandlers
                     if node.inferredType and node.inferredType.tag == "uint64" then
                         local a, b = left as integer, right as integer
                         local quotient = unsignedQuotient(a, b)
-                        return quotient and a - quotient * b or nil
+                        return quotient and wrapped("-", a, wrapped("*", quotient, b)) or nil
                     end
                     return integers and (left as integer) % (right as integer) or floatLeft % floatRight
                 elseif op == "/" then

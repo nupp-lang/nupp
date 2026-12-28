@@ -396,6 +396,21 @@ export function indexedError(ctx: voidptr, prefix: uint64, n: int64, suffix: uin
     end
 end
 
+-- Raises "index n is out of bounds for length m".
+export function boundsError(ctx: voidptr, index: int64, length: int64): nil
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestHeap(ctx)
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        local refused = librarytexts.append(h, builder, librarytexts.TEXT_INDEX)
+            | strings.appendInteger(h, builder, index)
+            | librarytexts.append(h, builder, librarytexts.TEXT_PAST_LENGTH)
+            | strings.appendInteger(h, builder, length)
+        raiseText(ctx, h, builder, refused)
+    end
+end
+
 -- Raises "invalid value (T) at index n in table for 'concat'".
 export function concatError(ctx: voidptr, value: uint64, n: int64): nil
     local state = strings.Builder(0ULL, 0ULL)

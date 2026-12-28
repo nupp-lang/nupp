@@ -182,6 +182,9 @@ local function releaseCode(source: any, keeping: Keeping?): string?
     for _, line in ipairs(release.lines(report)) do
         io.stderr:write("nupp: ", line, "\n")
     end
+    if os.getenv("NUPP_COMPILE_CACHE_TRACE") == "1" then
+        io.stderr:write(table.concat(release.steps(report), "\n"), "\n")
+    end
     if keeping ~= nil and report.made > 0 then
         piecestore.remember(keeping.root, name, found, keeping.target)
     end

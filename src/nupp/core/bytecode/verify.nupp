@@ -3,8 +3,8 @@ The loader's check of a typed function, by one linear pass over its words
 (specs/design/planning/rewrite-core/typed-bytecode.md#verification-and-trust).
 It decodes each instruction (nupp.core.bytecode.words) once, checks each
 operand against the frame layout table (nupp.core.bytecode.layout) and the
-constant pool (nupp.core.bytecode.pool), and checks the jumps, safepoints and
-cited facts it collected once the pass has seen every instruction start. The
+constant pool (nupp.core.bytecode.pool), and checks the jumps and safepoints
+it collected once the pass has seen every instruction start. The
 safepoints' live sets are held to the value slots' liveness, which goes round
 each loop until it settles.
 
@@ -54,16 +54,14 @@ It checks:
   result one in a result; nothing holds a `ref.param` slot; `RET.V` returns no
   `ref.frame`, `ref.region`, `ref.held` or `ref.param` slot;
   each `NEW.<CLASS>` defines a `ref.<class>` slot; `MOV.V` copies a frame,
-  region or owned reference only into a slot of its own kind; and
-  `SPANSET.V` stores one only into a span held in a frame, region or owned
-  slot, since a span in any other may be collected;
+  region or owned reference only into a slot of its own kind;
 - that no region the program holds points into another: a `ref.held` slot, an object in
   one, takes a region object's stores, but of a `ref.held` slot only one shown to be in
   the same region (nupp.core.bytecode.heldregions), and of no object a frame or a
   loop's region holds. A `ref.owned` slot it may store: that is the handle of a region
   the first then owns. `NEW.HELD`, and a call whose result goes in such a region, name
   it by a `ref.owned` or `ref.held` slot, and leave a `ref.held` one;
-- each bounds-fact citation, re-derived from the bytecode alone;
+- that no bounds fact is cited, since no access takes one;
 - that each struct range lies in the frame and overlaps no other, and each
   cleanup releases a slot that can be released: an affine value's `ref.owned`
   slot, or a deferred closure's `box` or `ref.gc` slot.
@@ -97,30 +95,7 @@ Until the memory and element handlers fix their operands, those rules read
 them by class and order:
 
 - a store's first value operand is the object it stores into, and the last
-  register operand it reads after that is the value it stores;
-- an element access's first value operand is the span, and its first integer
-  operand is the index.
-
-A citation names a cited access's word, the first word of the loop that
-proves it and the offset `k` of the element it reads from the index. It holds
-when the bytecode alone shows the fragment of
-[runtime contracts 3.4](../../../../specs/design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier):
-
-- one `JMP` back to the loop's first word follows the access, closing the
-  loop, which no jump from outside it enters past that word and in which no
-  jump goes back to a word after it;
-- the loop opens with `ADD.I64 t, cursor, room` and `JLT.I64 count, t`,
-  leaving the loop, where `room` is a constant above `k`;
-- `count` is defined once, before the loop, by the `span.count` of the span
-  the access reads, which nothing defines again after it;
-- `cursor` starts as a constant of at least zero before the loop, and the
-  loop's only other definition of it, after the access, is
-  `ADD.I64 cursor, cursor, step` with `step` a constant above zero.
-
-A constant is an integer slot defined once, by `KINT` or `KI64`, in the
-function's straight-line opening, which runs before any other instruction.
-A fact carried from one span to another through `GUARDLENLE` waits for the
-element handlers that add it.
+  register operand it reads after that is the value it stores.
 ]]
 
 const opcodes = require("nupp.core.bytecode.opcodes")
@@ -188,16 +163,12 @@ local type Jump = {
     target: integer
 }
 
--- What one pass over a function learned: each instruction start, its jumps,
--- each register's definitions (keyed `i3`, `v0`) and where the straight-line
--- opening ends.
+-- What one pass over a function learned: each instruction start and its jumps.
 local type Pass = {
     fn: Function,
     decoded: {Decoded},
     starts: {[integer]: Decoded},
-    jumps: {Jump},
-    defs: {[string]: {Decoded}},
-    opening: integer
+    jumps: {Jump}
 }
 
 -- The storage classes whose references a collected object may not hold. A result, or an
@@ -233,7 +204,11 @@ const LIST: {
     ["LISTGET.V"] = true,
     ["LISTSET.I64"] = true,
     ["LISTSET.F64"] = true,
-    ["LISTSET.V"] = true
+    ["LISTSET.V"] = true,
+    ["LOADE.I64"] = true,
+    ["LOADE.F64"] = true,
+    ["STOREE.I64"] = true,
+    ["STOREE.F64"] = true
 }
 
 -- The kinds a slot of the value window may have.
@@ -686,22 +661,6 @@ local function copy(fn: Function, item: Decoded): nil
     end
 end
 
--- Checks that the element store `item` puts no frame, region or owned
--- reference into a span that may be collected: one in a slot that is not a
--- frame, region or owned reference itself.
-local function elementStore(fn: Function, item: Decoded): nil
-    local span = operand(item, find(item, "v", "use", 0))
-    local value = operand(item, #item.opcode.fields)
-    local held = kindOf(fn, value)
-    local kind = kindOf(fn, span)
-    if UNCOLLECTED[held] and not UNCOLLECTED[kind] then
-        refuse(fn, item.at, ("stores value slot %d, a %s slot, into a span in a %s slot"):format(value, held, kind))
-    end
-    if kind == "ref.held" and SHORTER[held] then
-        refuse(fn, item.at, ("stores value slot %d, a %s slot, into a held object"):format(value, held))
-    end
-end
-
 -- Checks that the typed return `item` gives back no object its return frees, nor one
 -- its caller only lent.
 local function giveBack(fn: Function, item: Decoded): nil
@@ -713,125 +672,6 @@ local function giveBack(fn: Function, item: Decoded): nil
         refuse(fn, item.at, ("returns value slot %d, a ref.param slot, which is the caller's"):format(slot))
     elseif kind == "ref.held" then
         refuse(fn, item.at, ("returns value slot %d, a ref.held slot, whose region its caller can't name"):format(slot))
-    end
-end
-
--- The value of the constant integer slot `slot` the loop at `loop` reads, or
--- nil when it is not one.
-local function constant(pass: Pass, slot: integer, loop: integer): integer?
-    local defs = pass.defs["i" .. slot] or {}
-    if #defs ~= 1 then
-        return nil
-    end
-    local def = defs[1]
-    local name = def.opcode.name
-    if def.at >= pass.opening or def.at >= loop or (name ~= "KINT" and name ~= "KI64") then
-        return nil
-    end
-
-    return operand(def, 2)
-end
-
--- Re-derives the bounds fact `citation` the access `item` cites.
-local function cited(pass: Pass, item: Decoded, citation: Citation): nil
-    local fn = pass.fn
-
-    local function fail(why: string): never
-        refuse(fn, item.at, "the cited bounds fact does not hold: " .. why)
-    end
-
-    local loop = citation.loop
-    local header = pass.starts[loop]
-    if header == nil or loop >= item.at then
-        fail(("no loop starts at word %d before the access"):format(loop))
-    end
-    -- The loop: from its first word to the first jump back to it after the
-    -- access.
-    local close = -1
-    for _, jump in ipairs(pass.jumps) do
-        local source = jump.source
-        if jump.target == loop
-            and source.opcode.flow == "jump"
-            and source.at > item.at
-            and (close < 0 or source.at < close)
-        then
-            close = source.at
-        end
-    end
-    if close < 0 then
-        fail(("no jump back to word %d closes a loop around the access"):format(loop))
-    end
-    for _, jump in ipairs(pass.jumps) do
-        local source = jump.source.at
-        local inside = source >= loop and source <= close
-        if jump.target > loop and jump.target <= close then
-            if not inside then
-                fail(("word %d jumps into the loop at word %d"):format(source, jump.target))
-            elseif jump.target <= source then
-                fail(("word %d jumps back to word %d inside the loop"):format(source, jump.target))
-            end
-        end
-    end
-    -- The guard: `ADD.I64 t, cursor, room`, then `JLT.I64 count, t` out of
-    -- the loop.
-    local span = operand(item, find(item, "v", "use", 0))
-    local cursor = operand(item, find(item, "i", "use", 0))
-    local guard = pass.starts[header.after]
-    if header.opcode.name ~= "ADD.I64" or operand(header, 2) ~= cursor or operand(header, 1) == cursor then
-        fail(("the loop does not open with ADD.I64 of integer slot %d"):format(cursor))
-    end
-    local sum = operand(header, 1)
-    local exit = guard ~= nil and guard.after + operand(guard, 3) or loop
-    if guard == nil
-        or guard.opcode.name ~= "JLT.I64"
-        or operand(guard, 2) ~= sum
-        or (exit >= loop and exit <= close)
-    then
-        fail("the loop's sum is not compared below its count on the way out of it")
-    end
-    local room = constant(pass, operand(header, 3), loop)
-    if room == nil or (room as integer) <= citation.offset or citation.offset < 0 then
-        fail(("offset %d is not inside the room the loop guards"):format(citation.offset))
-    end
-    -- The count: the span's, loaded once before the loop.
-    local count = operand(guard as Decoded, 1)
-    local counts = pass.defs["i" .. count] or {}
-    local load = counts[1]
-    if #counts ~= 1 or load.opcode.role ~= "span.count" or load.at >= loop then
-        fail(("integer slot %d is not the span's count, loaded once before the loop"):format(count))
-    end
-    if operand(load, find(load, "v", "use", 0)) ~= span then
-        fail(("integer slot %d counts another span than value slot %d"):format(count, span))
-    end
-    for _, def in ipairs(pass.defs["v" .. span] or {}) do
-        if def.at > load.at then
-            fail(("value slot %d is defined again at word %d"):format(span, def.at))
-        end
-    end
-    -- The cursor: a constant of at least zero, stepped once by a constant
-    -- above zero after the access.
-    local start: integer? = nil
-    local step: Decoded? = nil
-    for _, def in ipairs(pass.defs["i" .. cursor] or {}) do
-        if def.at < loop and def.at < pass.opening and def.opcode.name == "KINT" and start == nil then
-            start = operand(def, 2)
-        elseif def.at > item.at
-            and def.at < close
-            and def.opcode.name == "ADD.I64"
-            and step == nil
-            and operand(def, 2) == cursor
-        then
-            step = def
-        else
-            fail(("integer slot %d is defined at word %d"):format(cursor, def.at))
-        end
-    end
-    if start == nil or (start as integer) < 0 then
-        fail(("integer slot %d does not start at a constant of at least zero"):format(cursor))
-    end
-    local by = step ~= nil and constant(pass, operand(step as Decoded, 3), loop) or nil
-    if by == nil or (by as integer) <= 0 then
-        fail(("integer slot %d is not stepped by a constant above zero"):format(cursor))
     end
 end
 
@@ -977,9 +817,9 @@ local function regionStep(fn: Function, item: Decoded, values: integer, followin
     for _, slot in ipairs(valueSlots(item, "def")) do
         writes[#writes + 1] = {slot = slot, from = from}
     end
-    if name == "STOREF.V.REGION" or name:sub(1, 10) == "SPANSET.V." then
+    if name == "STOREF.V.REGION" then
         local into = operand(item, find(item, "v", "use", 0))
-        local value = operand(item, name == "STOREF.V.REGION" and 2 or #item.opcode.fields)
+        local value = operand(item, 2)
         if kindOf(fn, value) == "ref.held" and kindOf(fn, into) == "ref.held" then
             step.into, step.value = into, value
         end
@@ -1023,34 +863,16 @@ local function regionsApart(pass: Pass, values: integer): nil
     end
 end
 
--- Checks `fn`'s citations: each names a cited access, and each cited access
--- has one that holds.
-local function citations(pass: Pass): nil
-    local fn = pass.fn
-    local byPosition: {[integer]: Citation} = {}
-    for _, citation in ipairs(fn.citations or {}) do
-        local at = pass.starts[citation.position]
-        if at == nil or at.opcode.role ~= "element.cited" then
-            refuse(fn, citation.position, "a bounds fact is cited where no cited access starts")
-        end
-        if byPosition[citation.position] ~= nil then
-            refuse(fn, citation.position, "the access cites two bounds facts")
-        end
-        byPosition[citation.position] = citation
-    end
-    for _, item in ipairs(pass.decoded) do
-        if item.opcode.role == "element.cited" then
-            local citation = byPosition[item.at]
-            if citation == nil then
-                refuse(fn, item.at, item.opcode.name .. " cites no bounds fact")
-            end
-            cited(pass, item, citation as Citation)
-        end
+-- Refuses a citation: no instruction reads an element without a check of its own.
+local function citations(fn: Function): nil
+    local cited = (fn.citations or {})[1]
+    if cited ~= nil then
+        refuse(fn, cited.position, "a bounds fact is cited where no cited access starts")
     end
 end
 
--- Checks the operands of `item`, and its call or store, recording its jumps
--- and definitions in `pass`.
+-- Checks the operands of `item`, and its call or store, recording its jumps in
+-- `pass`.
 local function instruction(pass: Pass, item: Decoded, windows: Windows, image: Image?): nil
     local fn = pass.fn
     local opcode = item.opcode
@@ -1059,12 +881,6 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
         local class = field.class
         if register(class) then
             slotOperand(fn, item.at, windows, class, value, index)
-            if field.mode == "def" then
-                local key = class .. value
-                local defs = pass.defs[key] or {}
-                defs[#defs + 1] = item
-                pass.defs[key] = defs
-            end
         elseif class == "j" then
             pass.jumps[#pass.jumps + 1] = {source = item, target = item.after + value}
         elseif class == "k" then
@@ -1109,8 +925,6 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
         end
     elseif opcode.name == "RET.V" then
         giveBack(fn, item)
-    elseif opcode.name:sub(1, 8) == "SPANSET." and opcode.name:sub(9, 10) == "V." then
-        elementStore(fn, item)
     end
 end
 
@@ -1126,7 +940,7 @@ export function verify(codes: words.Table, fn: Function, image: Image?): nil
         refuse(fn, 0, "the first instruction is not ENTER")
     end
     local windows = windowsOf(fn, decoded[1])
-    local pass: Pass = {fn = fn, decoded = decoded, starts = {}, jumps = {}, defs = {}, opening = -1}
+    local pass: Pass = {fn = fn, decoded = decoded, starts = {}, jumps = {}}
     for position, item in ipairs(decoded) do
         pass.starts[item.at] = item
         local opcode = item.opcode
@@ -1136,13 +950,7 @@ export function verify(codes: words.Table, fn: Function, image: Image?): nil
         if opcode.suspends and not fn.layout.suspends then
             refuse(fn, item.at, opcode.name .. " suspends in a function that may not")
         end
-        if pass.opening < 0 and opcode.flow ~= "next" then
-            pass.opening = item.at
-        end
         instruction(pass, item, windows, image)
-    end
-    if pass.opening < 0 then
-        pass.opening = #fn.code
     end
 
     local last = decoded[#decoded]
@@ -1181,7 +989,7 @@ export function verify(codes: words.Table, fn: Function, image: Image?): nil
     end
     liveAtSafepoints(pass)
     regionsApart(pass, windows.values)
-    citations(pass)
+    citations(fn)
 end
 
 --- Verifies every function of `image` under `codes`.

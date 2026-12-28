@@ -80,11 +80,36 @@ local function sequence(seed: integer): function(integer): integer
     end
 end
 
+-- Tables that take every place a freed one left, for the caller to hold: the tables
+-- made next get memory no object has used.
+local function filled(): {any}
+    const FRESH: integer = 1000
+    -- Where an object's reuse count is in its identity. Only a freed place has one.
+    const COUNT_AT: integer = 9
+    const UNUSED: string = ("\0"):rep(8)
+    local fillers: {any} = {}
+    if not pcall(writes.mark, true) then
+        return fillers
+    end
+    collectgarbage("collect")
+    local fresh: integer = 0
+    while fresh < FRESH do
+        local filler = {#fillers, "filler"}
+        fillers[#fillers + 1] = filler
+        fresh = writes.identityOf(filler):sub(COUNT_AT) == UNUSED and fresh + 1 or 0
+    end
+    writes.mark(false)
+
+    return fillers
+end
+
 -- A marked card has everything on it written again, and an object made where a freed
--- one was marks its card. So a list that did not change is sometimes written: here each
--- is short, and no one of them is much of the whole.
+-- one was marks its card. So what did not change is sometimes written, more of it the
+-- more freed places lie among the rows: here there are none when they are made. Each
+-- list is short, so no one of them is much of the whole.
 function M.whatDidNotChangeIsNotWrittenAgain(): nil
     const GROUP: integer = 50
+    local fillers = filled()
     local groups: {any} = {}
     for group = 1, 40 do
         local rows: {any} = {}
@@ -107,6 +132,7 @@ function M.whatDidNotChangeIsNotWrittenAgain(): nil
         assert(changed * 10 < whole, ("%d bytes after %d"):format(changed, whole))
         local still = follow(thread, recorder, chain)
         assert(still * 10 < whole, ("%d bytes of %d with nothing changed"):format(still, whole))
+        assert(#fillers > 0)
     end)
 end
 
@@ -241,6 +267,57 @@ function M.aLargeBufferWritesItsChangedPages(): nil
             local size = follow(thread, recorder, chain)
             assert(size < 40000, tostring(size))
         end
+    end)
+end
+
+-- An edition 2 program's arrays of numbers, structs and records, changed in place and
+-- grown by its own code, and what they hold.
+const ARRAYS = [[
+local struct Point
+    x: i64
+    y: f64
+end
+local record Person
+    name: string
+    at: Point
+end
+local record Held
+    whole: Array<i64>
+    points: Array<Point>
+    people: Array<Person>
+
+    function step(self): nil
+        self.whole[1] = self.whole[1] + 1
+        self.whole:push(self.whole[1])
+        self.points[1].x += 1
+        self.points[0] = self.points[1]
+        self.points:push(Point(x = #self.points, y = 0.5))
+        self.people[0].at.x += 10
+        self.people:push(Person(name = "p" .. #self.people, at = self.points[0]))
+    end
+end
+
+return Held(
+    whole = {1, 2, 3},
+    points = {Point(x = 4, y = 1), Point(x = 5, y = 2)},
+    people = {Person(name = "ada", at = Point(x = 6, y = 3))}
+)
+]]
+
+function M.theArraysOfAnEditionTwoProgramAreFollowed(): nil
+    local bytes, problem = loader(
+        "nupp.compiler.vm.corechunk"
+    ).compileProgram(ARRAYS, "arrays.nupp", "@arrays.nupp", "arrays", nil, nil, true, 2)
+    assert(bytes, problem)
+    local graph, failure = load(bytes as string, "@arrays.nupp", "b")
+    assert(failure == nil, failure)
+    local thread = suspended(graph)
+    recording(thread, function(recorder: any, chain: any): nil
+        for _ = 1, 20 do
+            local _ = follow(thread, recorder, chain)
+            assert(coroutine.resume(thread))
+        end
+        local _ = follow(thread, recorder, chain)
     end)
 end
 

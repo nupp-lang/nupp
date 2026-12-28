@@ -1,0 +1,10 @@
+-- > 3 bytes: nil nil 51 53 nil
+-- `s:byte(i)` reads the range from `i` to `i`, which is empty for a position before the
+-- string, as in Lua.
+local text = tostring(305)
+
+local function at(position: integer): string
+    return tostring((text:byte(position)))
+end
+
+return "3 bytes: " .. table.concat({at(0), at(-9), at(-3), at(3), at(4)}, " ")

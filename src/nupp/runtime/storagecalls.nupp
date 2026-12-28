@@ -54,6 +54,21 @@ local record storagecalls
     --- of the declaration `key` names.
     typed: function(borrows storage: any, key: string): any borrows (storage)
 
+    --- What an edition 2 `Array` keeps structs in: new storage for `count` structs like
+    --- those of `source`, which is a struct, C storage of some or another array's.
+    --- Its elements are 1 to `count`, and reading one gives a copy.
+    list: function(borrows source: any, count: integer): any
+
+    --- Gives `list`, made by `list`, `count` elements, in place. The ones it adds hold
+    --- nothing of meaning until each is written.
+    resize: function(borrows list: any, count: integer): nil
+
+    --- The elements of `list`, made by `list` or a table, as storage of `kind` to read,
+    --- counted from 0: a view of them, or a copy where they aren't side by side. `kind`
+    --- is nil for structs, and where the program doesn't say what they are. The view
+    --- keeps the memory it reads alive, so it may outlast `list`.
+    lend: function(borrows list: any, kind: integer?): any
+
     --- Gives every struct of the declaration `key` names `metatable`, which
     --- a field of one is read and written through by name.
     declare: function(key: string, metatable: any): nil

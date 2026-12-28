@@ -122,7 +122,8 @@ conformance.case(
 )
 
 conformance.case("placement-and-collector#untraced-space", "an array of scalars is never traced", function(): nil
-    -- `untracedunits` runs the collections; this holds the kinds to the chunks.
+    -- `untracedunits` runs the collections, over strings, raw storage and arrays of
+    -- numbers; this holds the kinds to the chunks.
     conformance.present("src/nupp/runtime/vm/chunkmap.nupp")
     conformance.holds("src/nupp/runtime/vm/heap.nupp", "UNTRACED_KINDS")
 end)
