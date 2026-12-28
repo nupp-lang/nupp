@@ -899,7 +899,7 @@ export function run(
                     local found: any
                     if call.kind == "methodCall" then
                         local selected = call.methodEntry and call.methodEntry.declaration
-                        found = selected and selected.effectInfo
+                        found = selected and byDefinition[selected]
                             or call.name and call.name.definition and byDefinition[call.name.definition]
                     else
                         found = known(call, byDefinition)
