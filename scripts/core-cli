@@ -13,9 +13,10 @@
 # The installed compiler is `.nupp/core-cli/current`, which names a generation
 # directory by its digest: the bridge (`runtime`), the compiler
 # (`compiler.bundle`), the libraries it loads relative to itself (`lib`),
-# `format`, and what it was built from -- the digest of its sources (`source`)
-# and the compiler that built it (`builder`). Both are in the digest beside the
-# files themselves, so one compiler's work is never taken for another's.
+# `format`, and what it was built from -- the digest of its sources (`source`),
+# the compiler that built it (`builder`) and the settings it was built with
+# (`settings`). All are in the digest beside the files themselves, so one
+# compiler's work is never taken for another's.
 #
 # A checkout with no compatible stored compiler fetches the pinned core seed.
 # Its first generation remains the builder so edits reuse the same pieces.
@@ -27,8 +28,8 @@
 #
 # Every generation built from recorded sources is also kept in a store all the
 # user's checkouts share (STORE), by the digest of the sources it was built
-# from. A checkout with no generation, or whose sources changed, first
-# takes one from there that was built from the sources as they are now: a
+# from and its settings. A checkout with no generation, or whose sources or
+# settings changed, first takes one from there that was built as it asks: a
 # fresh worktree, or a rebase that changed no compiler source, builds nothing.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -66,6 +67,35 @@ store_paths() {
     fi
 }
 STORE_KEEP=8
+
+# The settings that change the compiler a build makes from the same sources,
+# as one line, starting no program. The build reads each one the same way, so
+# two spellings that build the same compiler are one line here. A setting that
+# is added to the build belongs here, or the compiler it makes passes for the
+# ordinary one. Not here:
+#   - CC, SDKROOT and the like, which name the host's tools;
+#   - NUPP_NATIVE_TARGET, which names another store (store_paths);
+#   - NUPP_CORE_SECOND_STAGE, which builds these sources once more;
+#   - what build_core_stage clears.
+build_settings() (
+    set -f
+    is() { if [ "$2" = "$3" ]; then printf '%s=%s ' "$1" "$3"; fi; }
+    is typed "${NUPP_CORE_TYPED:-}" 1
+    is release "${NUPP_CORE_RELEASE:-}" 1
+    is frame-arrays "${NUPP_FRAME_ARRAYS:-}" 0
+    is task-stacks "${NUPP_TASK_STACKS:-}" 0
+    # Even an empty list builds the bundled runtime. Words are joined by one
+    # space, which keeps the line one line.
+    if [ "${NUPP_CORE_GUEST_AOT_OWNERS+x}" = x ]; then
+        # shellcheck disable=SC2086 # the owners are a list of words
+        set -- $NUPP_CORE_GUEST_AOT_OWNERS
+        printf 'aot-owners=[%s] ' "$*"
+    fi
+    # shellcheck disable=SC2086 # the flags are a list of words
+    set -- ${NUPP_CORE_C_FLAGS:-}
+    [ "$#" -eq 0 ] || printf 'c-flags=[%s] ' "$*"
+    printf 'end\n'
+)
 
 note() { printf 'nupp: %s\n' "$*" >&2; }
 die() {
@@ -154,9 +184,12 @@ EOF
 
 # Installs RUNTIME and COMPILER as a generation, with the
 # libraries the compiler loads relative to itself (`lib` beside it). SOURCE and
-# BUILDER say what it was built from; a pair installed by hand says neither.
+# BUILDER say what it was built from; a pair installed by hand says neither, nor
+# with what settings.
 install_pair() (
     runtime=$1 compiler=$2 source=${3:-} builder=${4:-} lowering=${5:-} mode=${6:-select}
+    settings=
+    [ -z "$source" ] || settings=$(build_settings)
     libraries=$(dirname "$compiler")/lib
     runtime_dir=$(dirname "$runtime")
     # A Windows bridge is an .exe whose DLLs sit beside it; it is installed
@@ -182,7 +215,8 @@ install_pair() (
         [ ! -f "$file" ] || set -- "$@" "$file"
     done
     records=$(generation_records "$@") || return 1
-    key=$(printf '%s\nsource %s\nbuilder %s\n' "$records" "$source" "$builder" | digest_stdin)
+    key=$(printf '%s\nsource %s\nbuilder %s\n%s' "$records" "$source" "$builder" \
+        "${settings:+settings $settings}" | digest_stdin)
     [ "${#key}" -eq 64 ] || return 1
     shift "$plain"
     destination="$CLI/$key"
@@ -203,6 +237,9 @@ install_pair() (
         printf '%s\n' "$source" > "$staged/source" \
             && printf '%s\n' "$builder" > "$staged/builder" \
             && printf '%s\n' "$lowering" > "$staged/lowering" || return 1
+        if [ -n "$settings" ]; then
+            printf '%s\n' "$settings" > "$staged/settings" || return 1
+        fi
         # Windows can hold open the executable and its DLLs after launch.
         # Move the directory first, then validate it before selecting it.
         mv "$staged" "$destination" || return 1
@@ -253,11 +290,20 @@ content_current() {
     return 1
 }
 
-# Whether the selected generation `$1` is current: by time when nothing is
-# newer than its stamp, and otherwise by content. A pair installed by hand,
-# with no stamp and no record of its sources, says nothing to compare, and is
-# run as it is.
+# Whether the generation `$1`, which records its sources, was built with the
+# settings the environment has now. One that records no settings was not.
+same_settings() {
+    read_marker 2>/dev/null < "$1/settings" && [ "$marker" = "$(build_settings)" ]
+}
+
+# Whether the selected generation `$1` is current: built with these settings,
+# and from these sources by time when nothing is newer than its stamp, and
+# otherwise by content. A pair installed by hand, with no stamp and no record
+# of its sources, says nothing to compare, and is run as it is.
 generation_current() {
+    if read_marker 2>/dev/null < "$1/source" && [ -n "$marker" ] && ! same_settings "$1"; then
+        return 1
+    fi
     if [ -f "$CLI/stamp" ] && ! sources_newer_than "$CLI/stamp"; then
         return 0
     fi
@@ -267,10 +313,19 @@ generation_current() {
     content_current "$1"
 }
 
-# A rebuild of these very sources already failed: `failed` carries the time
-# that rebuild started, so an edit made while it ran is newer.
+# A rebuild of these very sources with these settings already failed: `failed`
+# holds the settings and carries the time that rebuild started, so an edit made
+# while it ran is newer.
 failed_unchanged() {
-    [ -f "$CLI/failed" ] && ! sources_newer_than "$CLI/failed"
+    read_marker 2>/dev/null < "$CLI/failed" && [ "$marker" = "$(build_settings)" ] \
+        && ! sources_newer_than "$CLI/failed"
+}
+
+# What the store calls the generation built from the sources `$1` with the
+# settings the environment has now. A name of the sources alone, as the store
+# had before it kept settings, is never asked for.
+stored_name() {
+    printf '%s-%s\n' "$1" "$(build_settings | digest_stdin)"
 }
 
 # Installs what a build wrote to `$1` from the sources `$2` by the compiler `$3`.
@@ -297,17 +352,18 @@ copy_generation() {
     rm -rf "$2/$(basename "$2.$$")"
 }
 
-# Keeps the selected generation in the store, under the sources it was built
-# from, when it records them; and the store to its last STORE_KEEP.
+# Keeps the selected generation in the store, under the sources and settings it
+# was built from, when it records them; and the store to its last STORE_KEEP.
 publish() {
     key=$(cat "$CLI/current")
     recorded=$(cat "$CLI/$key/source" 2>/dev/null || true)
-    [ -n "$recorded" ] || return 0
+    [ -n "$recorded" ] && same_settings "$CLI/$key" || return 0
     mkdir -p "$STORE/sources"
     [ -d "$STORE/$key" ] || copy_generation "$CLI/$key" "$STORE/$key"
     [ -d "$STORE/$key" ] || return 0
-    printf '%s\n' "$key" > "$STORE/sources/$recorded.$$"
-    mv -f "$STORE/sources/$recorded.$$" "$STORE/sources/$recorded"
+    name=$(stored_name "$recorded")
+    printf '%s\n' "$key" > "$STORE/sources/$name.$$"
+    mv -f "$STORE/sources/$name.$$" "$STORE/sources/$name"
     touch "$STORE/$key"
     # shellcheck disable=SC2012 # the names are digests
     ls -td "$STORE"/* 2>/dev/null | while IFS= read -r directory; do
@@ -319,21 +375,23 @@ publish() {
     done
 }
 
-# Selects the stored generation built from the sources as they are now, with
-# no build; fails when the store has none.
+# Selects the stored generation built from the sources as they are now with the
+# settings the environment has, with no build; fails when the store has none.
 reuse() {
     mkdir -p "$CLI"
     : > "$CLI/.stamp.$$"
     fingerprint=$(source_fingerprint)
+    stored=$(stored_name "$fingerprint")
     source_store=$STORE
-    key=$(cat "$source_store/sources/$fingerprint" 2>/dev/null) || key=
+    key=$(cat "$source_store/sources/$stored" 2>/dev/null) || key=
     if [ -z "$key" ] && [ -n "$LEGACY_STORE" ]; then
         source_store=$LEGACY_STORE
-        key=$(cat "$source_store/sources/$fingerprint" 2>/dev/null) || key=
+        key=$(cat "$source_store/sources/$stored" 2>/dev/null) || key=
     fi
     case "$key" in "" | *[!0-9a-f]*) rm -f "$CLI/.stamp.$$"; return 1 ;; esac
     if [ "${#key}" -ne 64 ] || [ "$(cat "$source_store/$key/format" 2>/dev/null)" != "$FORMAT" ] \
-        || [ "$(cat "$source_store/$key/source" 2>/dev/null)" != "$fingerprint" ]; then
+        || [ "$(cat "$source_store/$key/source" 2>/dev/null)" != "$fingerprint" ] \
+        || ! same_settings "$source_store/$key"; then
         rm -f "$CLI/.stamp.$$"
         return 1
     fi
@@ -373,7 +431,8 @@ prune() {
 build_core_stage() (
     # The opt-in executor is tested with core-self-build or installed as an
     # explicit pair. The checkout's automatic generation cache builds C.
-    unset NUPP_CORE_OWNED
+    # The other two shape a bridge that a test builds for itself.
+    unset NUPP_CORE_OWNED NUPP_CORE_BRIDGE_SANITIZE NUPP_CORE_NATIVE_CODE
     if [ "${4:-}" != seed ]; then
         export NUPP_CORE_DISCOVERY_PROBE=${NUPP_CORE_DISCOVERY_PROBE-retain}
     fi
@@ -396,7 +455,7 @@ build_with() {
     mkdir -p "$CLI"
     output="$CLI/.build.$$"
     rm -rf "$output"
-    : > "$CLI/.started.$$"
+    build_settings > "$CLI/.started.$$"
     source=$(source_fingerprint)
     lowering=$(lowering_fingerprint)
     builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
@@ -541,7 +600,7 @@ same_compiler_outputs() (
     previous=$1 candidate=$2
     for path in "$previous"/* "$candidate"/*; do
         name=${path##*/}
-        case "$name" in builder | format | lowering | settles | source) continue ;; esac
+        case "$name" in builder | format | lowering | settings | settles | source) continue ;; esac
         diff -qr "$previous/$name" "$candidate/$name" > /dev/null 2>&1 || return 1
     done
 )
@@ -757,7 +816,12 @@ current() {
             # sources.
             package=$(selected)
             if ! generation_current "$package" && ! reuse; then
-                note "compiler sources changed, rebuilding the core compiler"
+                if same_settings "$package"; then
+                    note "compiler sources changed, rebuilding the core compiler"
+                else
+                    note "the selected compiler was built with other sources or settings; building one with these:" \
+                        "$(build_settings)" "(NUPP_CORE_AUTO_REBUILD=0 runs the selected one)"
+                fi
                 rebuild "$package" || fallen=yes
                 package=$(selected)
             fi
