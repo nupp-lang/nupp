@@ -1388,7 +1388,11 @@ export function hooks(keepRecords: boolean?): any
         if node.arrayElement then
             local element = corelibrary.immediate(corelibrary.id("LIST_ELEMENT"), false)
 
-            return landed(ctx, node, ctx.emit(node, "LibCall", {element, operands[1], operands[2]}, "tagged")) as integer
+            return landed(
+                ctx,
+                node,
+                ctx.emit(node, "LibCall", {element, operands[1], operands[2]}, "tagged")
+            ) as integer
         end
 
         return ctx.emit(node, "GetIdx", operands, "tagged") as integer

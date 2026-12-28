@@ -10,7 +10,6 @@ name in `GETKEY.V` and `SETKEY.V`, and the nil `ISNIL.V` compares with.
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local sections = require("nupp.compiler.vm.typedsections")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
 const {type Layout} = require("nupp.compiler.vm.framearrays")
 
 --- The library calls that read and store an element of the list an array holds.
