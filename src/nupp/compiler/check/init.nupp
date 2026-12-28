@@ -1231,6 +1231,8 @@ export function check(
         standardLibrary = standardLibrary,
         retiredNumbers = {},
         untypedTables = {},
+        retiredTables = {},
+        editionProblems = {},
         imports = {},
         importedTypes = {},
         published = {},

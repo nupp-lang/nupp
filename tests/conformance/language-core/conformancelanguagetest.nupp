@@ -452,7 +452,7 @@ return #names
 ]]
         test.eq(conformance.run(source), 2)
     end,
-    TYPES
+    EDITION_TWO
 )
 
 conformance.case(

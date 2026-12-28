@@ -387,6 +387,14 @@ export record Checker
     --- uses that imply one have been typed.
     untypedTables: {any}
 
+    --- The `{T}` and `{[K]: V}` types an edition 2 file wrote, reported once it has
+    --- been checked, since a signature may be resolved more than once.
+    retiredTables: {any}
+
+    --- What `nupp.compiler.check.editionlists` found, reported once the file has been
+    --- checked.
+    editionProblems: {any}
+
     --- The module path each of the file's module imports binds, by the name it binds.
     imports: {[string]: string}
 

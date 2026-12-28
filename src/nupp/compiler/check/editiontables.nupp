@@ -17,7 +17,7 @@ A map from integers is an array when the local is used as a list: its length is
 taken, `ipairs` or a `table` function takes it, or a loop fills it at the
 positions it counts from 0.
 
-A local whose uses say none of these is given `{any}`, which states that the
+A local whose uses say none of these is given `Array<any>`, which states that the
 table holds anything rather than leaving it to be guessed.
 
 A table filled by name is not refused. One that has functions or types defined on
@@ -27,6 +27,7 @@ it, or that is written under several names and never read by a key, is a shape a
 
 local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")
+local editioncollections = require("nupp.compiler.check.editioncollections")
 local S = require("nupp.compiler.check.syntaxreads")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
@@ -36,7 +37,7 @@ local type View = syntaxview.View
 const ANY = "any"
 
 --- The annotation offered when no use implies one.
-local FALLBACK: string = "{any}"
+local FALLBACK: string = "Array<any>"
 
 --- One `local t = {}` waiting for its uses to be typed.
 export record Pending
@@ -83,11 +84,18 @@ local function typeName(t: T.Type?, named: Named): string
         return ANY
     elseif not text:match("^[%w_%.?]+$") then
         if base.tag == "array" then
-            return "{" .. typeName((base as T.Array).elem, named) .. "}"
+            return "Array<" .. typeName((base as T.Array).elem, named) .. ">"
         elseif base.tag == "map" then
             local map = base as T.Map
 
-            return "{[" .. typeName(map.key, named) .. "]: " .. typeName(map.value, named) .. "}"
+            return "Map<" .. typeName(map.key, named) .. ", " .. typeName(map.value, named) .. ">"
+        elseif editioncollections.isArray(base) or editioncollections.isMap(base) then
+            local parts: {string} = {}
+            for _, argument in ipairs((base as any).typeArgs or {}) do
+                parts[#parts + 1] = typeName(argument, named)
+            end
+
+            return (base as any).name:match("^%w+") .. "<" .. table.concat(parts, ", ") .. ">"
         end
 
         return ANY
@@ -130,12 +138,12 @@ local function written(view: View, target: any, value: any, name: any, named: Na
     if S.kind(view, target) == "bracketIndex" then
         local at = S.field(view, target, "expr")
         if appends(view, at, name) then
-            return "{" .. typeName(value.inferredType, named) .. "}"
+            return "Array<" .. typeName(value.inferredType, named) .. ">"
         end
 
-        return "{[" .. keyName(at and at.inferredType, named) .. "]: " .. typeName(value.inferredType, named) .. "}"
+        return "Map<" .. keyName(at and at.inferredType, named) .. ", " .. typeName(value.inferredType, named) .. ">"
     elseif S.kind(view, target) == "dotIndex" then
-        return "{[string]: " .. typeName(value.inferredType, named) .. "}"
+        return "Map<string, " .. typeName(value.inferredType, named) .. ">"
     end
 
     return nil
@@ -167,7 +175,7 @@ local function implied(view: View, stat: any, name: any, named: Named): string?
             and #args >= 2
             and names(view, args[1], name)
         then
-            return "{" .. typeName(args[#args].inferredType, named) .. "}"
+            return "Array<" .. typeName(args[#args].inferredType, named) .. ">"
         end
     elseif S.kind(view, stat) == "call" then
         -- Passed to a function, it is what the parameter takes.
@@ -176,7 +184,14 @@ local function implied(view: View, stat: any, name: any, named: Named): string?
         local args = S.field(view, stat, "args") and S.field(view, S.field(view, stat, "args"), "exprs")
         for index, value in ipairs(args or {}) do
             local expected = takes and takes.tag == "func" and names(view, value, name) and takes.params[index] or nil
-            if expected and (expected.tag == "array" or expected.tag == "map") then
+            if expected
+                and (
+                    expected.tag == "array"
+                    or expected.tag == "map"
+                    or editioncollections.isArray(expected)
+                    or editioncollections.isMap(expected)
+                )
+            then
                 return typeName(expected, named)
             end
         end
@@ -208,7 +223,7 @@ local function readBy(view: View, node: any, name: any, named: Named): string?
         local key: T.Type = S.field(view, node, "expr").inferredType or T.any
         local text = keyName(key, named)
         if T.unwrapOwnership(key).tag == "nominal" or text ~= ANY and text ~= "i64" and text ~= "f64" then
-            return "{[" .. text .. "]: any}"
+            return "Map<" .. text .. ", any>"
         end
     end
     for _, child in ipairs(syntaxview.children(view, node)) do
@@ -301,6 +316,9 @@ local record Uses
     --- Whether it is read or written by a computed key, walked or handed on.
     keyed: boolean
 
+    --- Whether it is read or written by a string.
+    named: boolean
+
     --- How many names it is written under.
     count: integer
 
@@ -319,7 +337,13 @@ local function gather(view: View, node: any, name: any, uses: Uses): nil
         local first = (S.field(view, node, "qualifiers") or {})[1]
         uses.defines = uses.defines or first ~= nil and first.text == name.text
     elseif kind == "bracketIndex" then
-        uses.keyed = uses.keyed or names(view, S.field(view, node, "obj"), name)
+        if names(view, S.field(view, node, "obj"), name) then
+            local key = S.field(view, node, "expr")
+            uses.keyed = true
+            uses.named = uses.named or key ~= nil and keyName(key.inferredType, function(): boolean
+                return false
+            end) == "string"
+        end
     elseif kind == "args" then
         for _, value in ipairs(S.field(view, node, "exprs") or {}) do
             uses.keyed = uses.keyed or names(view, value, name)
@@ -346,18 +370,20 @@ local function shaped(uses: Uses): boolean
     return uses.defines or uses.count > 1 and not uses.keyed
 end
 
---- The annotation the first use after `pending.stat` implies, or `{any}`. A use
+--- The annotation the first use after `pending.stat` implies, or `Array<any>`. A use
 --- inside a loop, a branch or a function counts as one beside the statement does.
 --- Nil when the table is filled by name, which gives it a shape.
 ---
 --- @param named whether a type name means anything in this file
-export function annotation(view: View, pending: Pending, named: Named): string?
+--- @return the annotation, and whether the local is both a list and a map, which no
+---     type is
+export function annotation(view: View, pending: Pending, named: Named): (string?, boolean)
     local stats = pending.block and S.field(view, pending.block, "stats") or {}
     local name = S.field(view, pending, "name")
     local after, list = false, false
     local found: string? = nil
     local keyed: string? = nil
-    local uses = Uses(defines = false, keyed = false, count = 0, written = {})
+    local uses = Uses(defines = false, keyed = false, named = false, count = 0, written = {})
     for _, stat in ipairs(S.items(view, stats)) do
         if after then
             gather(view, stat, name, uses)
@@ -370,14 +396,16 @@ export function annotation(view: View, pending: Pending, named: Named): string?
     end
 
     if shaped(uses) then
-        return nil
+        return nil, false
+    elseif (list or found ~= nil and found:sub(1, 6) == "Array<") and (uses.named or uses.count > 0) then
+        return nil, true
     end
     if found and list then
         -- Keyed by an integer and used as a list, the keys are positions.
-        return (found:gsub("^{%[i64%]: (.*)}$", "{%1}"))
+        return (found:gsub("^Map<i64, (.*)>$", "Array<%1>")), false
     end
 
-    return found or not list and keyed or FALLBACK
+    return found or not list and keyed or FALLBACK, false
 end
 
 --- The block a statement checked in `scope` belongs to.

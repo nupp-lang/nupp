@@ -15,6 +15,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local editionnumbers = require("nupp.compiler.check.editionnumbers")
 local editiontables = require("nupp.compiler.check.editiontables")
+local editionlists = require("nupp.compiler.check.editionlists")
 local editionconstants = require("nupp.compiler.check.editionconstants")
 local structcopies = require("nupp.compiler.check.structcopies")
 
@@ -87,10 +88,19 @@ end
 --- implies. One filled by name has a shape, and is left alone.
 local function reportTables(c: state.Checker): nil
     for _, pending in ipairs(c.untypedTables) do
-        local annotation = editiontables.annotation(c.view, pending, function(name: string): boolean
+        local annotation, both = editiontables.annotation(c.view, pending, function(name: string): boolean
             return T.builtins[name] ~= nil or c.lookupType(name) ~= nil
         end)
-        if annotation == nil then
+        if both then
+            c.diag(
+                "NUPP2154",
+                pending.name,
+                "this {} is used as a list and as a map, and no edition 2 type is both",
+                nil,
+                {help = "keep the elements in an `Array` and the named values in a `Map` or a record"}
+            )
+            continue
+        elseif annotation == nil then
             continue
         end
         local edit = c.edits.replaceToken(pending.name, pending.name.text .. ": " .. annotation)
@@ -155,7 +165,7 @@ export function refuseUntypedReturns(c: state.Checker, stat: any, body: any): ni
         if returned and F.TableExpr.is(view, returned) and #(F.TableExpr.fields(view, returned) or {}) == 0 then
             local close = closingParen(view, body)
             local fixes = close
-                and {c.edits.fix("annotate the result `{any}`", c.edits.replaceToken(close, "): {any}"))}
+                and {c.edits.fix("annotate the result `Array<any>`", c.edits.replaceToken(close, "): Array<any>"))}
                 or nil
             c.diag("NUPP2154", returned, "an empty {} has no type to take; annotate the function's result", fixes, {
                 help = "edition 2 has no untyped table: a {} takes the type its destination expects"
@@ -172,6 +182,7 @@ export function report(c: state.Checker, root: any): nil
     reportLiterals(c)
     reportConstants(c)
     reportTables(c)
+    editionlists.report(c)
     reportNumbers(c, root)
     structcopies.mark(c, root)
 end

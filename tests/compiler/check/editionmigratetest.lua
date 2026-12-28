@@ -14,6 +14,15 @@ local remove = require("tests.helpers.scratchdir").remove
 local function planned(src)
     local plan, why = migrate.planSource(src, "test.nupp", envMod.new(".", {cache = false}))
     testAssert.eq(why, nil, "the source plans")
+    -- Nothing a fix of edition 2's could still write is left.
+    local again = parser.parse(plan.text, "test.nupp")
+    testAssert.eq(#again.errors, 0, "the migrated source parses\n" .. plan.text)
+    for _, diagnostic in ipairs(check.check(again, "test.nupp", envMod.new(".", {cache = false}), {edition = 2})) do
+        local old = diagnostic.code == "NUPP2173" or diagnostic.code == "NUPP2174"
+        local left = old and diagnostic.fixes ~= nil and #diagnostic.fixes > 0
+        testAssert.eq(left, false, diagnostic.code .. " is left with a fix in\n" .. plan.text)
+    end
+
     return plan
 end
 
@@ -120,8 +129,8 @@ function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
             "\n"
         )
     )
-    contains(plan.text, "t[#t] = \"a\"", "the append")
-    testAssert.eq(rules(plan.rewrites), "append@2", "is the append rule")
+    contains(plan.text, "t:push(\"a\")", "the append")
+    testAssert.eq(rules(plan.rewrites), "append@2 collection@1 method@2", "by each rule")
     testAssert.eq(rules(plan.flagged), "position@4", "a counter the tool cannot follow is flagged")
 end
 
@@ -143,7 +152,7 @@ function M.aTableFilledAtALoopsPositionsIsAList()
             "\n"
         )
     )
-    contains(plan.text, "local out: {string}, seen: {any} = {}, {}", "both are lists")
+    contains(plan.text, "local out: Array<string>, seen: Array<any> = {}, {}", "both are lists")
     contains(plan.text, "    out[i] = v", "the index counts from 0 on both sides")
     contains(plan.text, "for i = 0, #t - 1 do", "and so does the counter once it moves")
     contains(plan.text, "return out[0], seen", "a constant position into one moves")
@@ -152,8 +161,8 @@ end
 
 function M.anEmptyTableAppendedToTakesTheArrayAnnotation()
     local plan = planned("local names = {}\nnames[#names + 1] = \"x\"\nreturn names[1]\n")
-    contains(plan.text, "local names: {string} = {}", "the annotation its use implies")
-    contains(plan.text, "names[#names] = \"x\"", "and the append")
+    contains(plan.text, "local names: Array<string> = {}", "the annotation its use implies")
+    contains(plan.text, "names:push(\"x\")", "and the append")
     testAssert.eq(rules(plan.flagged), "position@3", "a numeric key into an untyped table is flagged")
 end
 
@@ -218,9 +227,9 @@ function M.aTableMeasuredByItsOwnLengthIsAList()
             "\n"
         )
     )
-    contains(plan.text, "seen: {[string]: boolean}, stack: {string} = {}, {}", "each table by its own use")
+    contains(plan.text, "seen: Map<string, boolean>, stack: Array<string> = {}, {}", "each table by its own use")
     contains(plan.text, "seen[name], stack[#stack] = true, name", "an append beside another assignment")
-    contains(plan.text, "local top = stack[#stack - 1]\nstack[#stack - 1] = nil", "the last value read and taken away")
+    contains(plan.text, "local top = stack[#stack - 1]\nstack:pop()", "the last value read and taken away")
     testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
@@ -485,6 +494,64 @@ function M.mixedNumberTypesAreConverted()
     contains(plan.text, "return f64(count) * by\n", "the integer is converted")
     contains(plan.text, "return f64(count) * by / f64(over)", "and each operand once")
     testAssert.eq(#flaggedOnly(plan, "width"), 0, "nothing is left to a person")
+end
+
+function M.theTableTypesBecomeArraysAndMaps()
+    local plan = planned(
+        table.concat(
+            {
+                "local record Shelf",
+                "    names: {string}",
+                "    byName: {[string]: {integer}}",
+                "end",
+                "local function fill(shelf: Shelf, names: {string}): {string}",
+                "    for _, name in ipairs(names) do",
+                "        table.insert(shelf.names, name)",
+                "        shelf.byName[name] = {1, 2}",
+                "    end",
+                "    shelf.byName[\"none\"] = nil",
+                "    table.sort(names)",
+                "    print(table.concat(names, \",\"))",
+                "    for key, _ in pairs(shelf.byName) do",
+                "        shelf.names[#shelf.names + 1] = key",
+                "    end",
+                "    return names",
+                "end",
+                "return fill",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "    names: Array<string>\n    byName: Map<string, Array<i64>>", "the types of fields")
+    contains(plan.text, "fill(shelf: Shelf, names: Array<string>): Array<string>", "and of a signature")
+    contains(plan.text, "for _, name in names do", "a loop over an array")
+    contains(plan.text, "shelf.names:push(name)", "table.insert at the end")
+    contains(plan.text, "shelf.byName[name] = {1, 2}", "a literal is written as it was")
+    contains(plan.text, "shelf.byName:remove(\"none\")", "a key taken out of a map")
+    contains(plan.text, "    names:sort()", "table.sort")
+    contains(plan.text, "table.concat(names:toList(), \",\")", "a list for a function that reads one")
+    contains(plan.text, "for key, _ in shelf.byName do", "a loop over a map")
+    contains(plan.text, "shelf.names:push(key)", "and an append")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
+end
+
+function M.aTableUsedAsAListAndAMapIsFlagged()
+    local plan = planned("local both = {}\nboth[#both + 1] = \"a\"\nboth[\"b\"] = \"c\"\nreturn both\n")
+    contains(plan.text, "local both = {}", "it is left as it was")
+    testAssert.eq(rules(plan.flagged), "table@1", "and flagged where it is made")
+    local mixed = planned("local both = {\"a\", b = \"c\"}\nreturn both\n")
+    testAssert.eq(rules(mixed.flagged), "table@1", "a literal of both kinds too")
+end
+
+function M.aListThatHoldsNilIsFlagged()
+    local plan = planned("local names: {string?} = {\"a\", nil, \"b\"}\nreturn #names\n")
+    testAssert.eq(#flaggedOnly(plan, "list"), 2, "its type and its literal")
+    plan = planned("local names: {string} = {\"a\", \"b\"}\nnames[1] = nil\nreturn names\n")
+    testAssert.eq(rules(plan.flagged), "method@2", "a store of nil anywhere but at the end")
+    plan = planned("local names: {string} = {\"a\", \"b\"}\nnames[#names] = nil\nreturn names\n")
+    contains(plan.text, "names:pop()", "at the end it takes the last one out")
+    testAssert.eq(rules(plan.flagged), "", "and nothing is flagged")
 end
 
 return M

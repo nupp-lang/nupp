@@ -20,6 +20,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
 local editions = require("nupp.compiler.check.editions")
 local editionwidths = require("nupp.compiler.check.editionwidths")
 local rangeloop = require("nupp.compiler.check.rangeloop")
@@ -1071,6 +1072,9 @@ export function install(c: state.Checker): state.StatHandlers
             editions.refuseUntypedReturns(c, stat, c.functionBodies[#c.functionBodies])
         end
         local returnedPack = constructor and T.pack({}) or c.inferListPack(S.field(view, stat, "exprs"))
+        if not annotatedPack and c.functionBodies[#c.functionBodies] then
+            returnedPack = editionlists.returned(c, S.field(view, stat, "exprs") or {}, returnedPack)
+        end
         local ts = returnedPack.head
         local observed = c.observedReturnStack[#c.observedReturnStack]
         if observed and not annotatedPack then
@@ -2073,6 +2077,7 @@ export function install(c: state.Checker): state.StatHandlers
             return
         end
         if c.edition == 2 then
+            editionlists.loop(c, stat)
             -- An edition 2 `ipairs` loop counts from 0.
             editionindex.rewriteIpairsLoop(c, stat)
         end

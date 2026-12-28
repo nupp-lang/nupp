@@ -70,7 +70,7 @@ local function methodOf(t: T.Type?, name: string): T.Type?
 end
 
 --- The call `receiver:name(args)`, placed at `at`.
-local function methodCall(at: any, receiver: any, name: string, args: {any}): any
+export function methodCall(at: any, receiver: any, name: string, args: {any}): any
     local member, list = tokenAt(at, "name", name), syntax.argsNode(at, args)
 
     return {

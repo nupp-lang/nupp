@@ -1,0 +1,194 @@
+--[[
+Edition 2's one way to write each collection: a literal nothing expects a type of is an
+`Array` or a `Map`, edition 1's table types are refused with a fix, and so are the ways
+edition 1 grows, shrinks and walks a table, on an array or a map.
+]]
+local loader: any = require
+local test = require("assert")
+
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local envs: any = loader("nupp.compiler.project.env")
+
+local M = {}
+
+-- What the edition 2 program `source` returns, or raises its message.
+local function run(source: string, typed: boolean): any
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(
+        corechunk.compileProgram,
+        source,
+        "lists.nupp",
+        "@lists.nupp",
+        "lists",
+        nil,
+        nil,
+        true,
+        2
+    )
+    executable.useTyped(false)
+    if not ok then
+        error(bytes, 0)
+    elseif bytes == nil then
+        error("does not compile: " .. tostring(problem) .. "\n" .. source, 0)
+    end
+    local value, failure = load(bytes as string, "@lists.nupp", "b")
+    if failure ~= nil then
+        error(failure, 0)
+    end
+
+    return value
+end
+
+local function answers(source: string, expected: any): nil
+    test.eq(run(source, false), expected, source)
+    test.eq(run(source, true), expected, "typed: " .. source)
+end
+
+local shared: any = nil
+
+-- The errors of `source` checked by `edition`.
+local function errors(source: string, edition: integer): {any}
+    shared = shared or envs.new(".", {cache = false})
+    local parsed = parser.parse(source, "lists.nupp")
+    test.eq(#parsed.errors, 0, "parses\n" .. source)
+    local found: {any} = {}
+    for _, diagnostic in ipairs(check.check(parsed, "lists.nupp", shared, {edition = edition})) do
+        if diagnostic.severity == "error" then
+            found[#found + 1] = diagnostic
+        end
+    end
+
+    return found
+end
+
+local function codes(source: string, edition: integer): string
+    local found: {string} = {}
+    for _, diagnostic in ipairs(errors(source, edition)) do
+        found[#found + 1] = diagnostic.code
+    end
+
+    return table.concat(found, " ")
+end
+
+-- `source` with each error's first fix written, checked again until none is left.
+local function fixed(source: string): string
+    local text = source
+    for _ = 1, 6 do
+        local edits: {any} = {}
+        for _, diagnostic in ipairs(errors(text, 2)) do
+            test(diagnostic.fixes and diagnostic.fixes[1], diagnostic.code .. " " .. diagnostic.message .. "\n" .. text)
+            for _, edit in ipairs(diagnostic.fixes[1].edits) do
+                edits[#edits + 1] = edit
+            end
+        end
+        if #edits == 0 then
+            return text
+        end
+        table.sort(edits, function(a: any, b: any): boolean
+            return a.span.offset > b.span.offset
+        end)
+        for _, edit in ipairs(edits) do
+            text = text:sub(1, edit.span.offset - 1) .. edit.newText .. text:sub(edit.span.offset + edit.span.length)
+        end
+    end
+
+    return text
+end
+
+function M.aLiteralOfElementsIsAnArray(): nil
+    answers("local a = {1, 2, 3}\na:push(4)\nreturn a[0] + a[3] + #a\n", 9)
+    answers("local a = {1, 2.5}\nlocal x: f64 = a[0]\nreturn x + a[1]\n", 3.5)
+    answers("local rows = {{1, 2}, {3}}\nrows[1]:push(4)\nreturn #rows[1] + rows[0][1]\n", 4)
+    answers("const NAMES = {\"ada\", \"alan\"}\nreturn NAMES[1]\n", "alan")
+end
+
+function M.aLiteralOfKeysIsAMap(): nil
+    answers("local m = {[\"a\"] = 1, [\"b\"] = 2}\nm:remove(\"a\")\nreturn #m + (m[\"b\"] ?? 0)\n", 3)
+    answers("local m = {[7] = \"x\"}\nreturn (m[7] ?? \"\") .. tostring(m[1])\n", "xnil")
+end
+
+function M.aLiteralOfNamesKeepsItsFields(): nil
+    answers("local p = {x = 1, name = \"a\"}\nreturn p.x\n", 1)
+end
+
+function M.aReturnedLiteralIsACollection(): nil
+    answers("local function pair()\n    return {4, 5}\nend\nlocal a = pair()\na:push(6)\nreturn a[2]\n", 6)
+end
+
+function M.aLoopWalksALiteral(): nil
+    answers("local sum: i64 = 0\nfor i, x in {5, 6} do\n    sum += i * x\nend\nreturn sum\n", 6)
+end
+
+function M.aLiteralOfBothKindsIsRefused(): nil
+    test.eq(codes("local t = {1, n = 2}\nreturn t\n", 2), "NUPP2154")
+    test.eq(codes("local t = {}\nt[#t] = 1\nt.n = 2\nreturn t\n", 2), "NUPP2154")
+end
+
+function M.aLiteralAnEditionOneSignatureTakesIsATable(): nil
+    answers("return table.concat({\"a\", \"b\"}, \"-\")\n", "a-b")
+end
+
+-- The library is edition 1, so it takes and gives tables.
+function M.theLibraryTakesAndGivesLists(): nil
+    for _, source in ipairs({
+        "return table.concat({\"a\"}, \",\")\n",
+        "local packed = table.pack(1, 2)\nreturn table.unpack(packed)\n",
+        "local a: Array<string> = {\"a\"}\nlocal l = a:toList()\ntable.insert(l, \"b\")\ntable.sort(l)\n"
+        .. "for _, x in ipairs(l) do\n    print(x)\nend\nreturn table.concat(l, \",\")\n",
+    }) do
+        test.eq(codes(source, 2), "", source)
+    end
+end
+
+function M.theTableTypesAreRefusedWithAFix(): nil
+    test.eq(fixed("local a: {i64} = {1}\nreturn a\n"), "local a: Array<i64> = {1}\nreturn a\n")
+    test.eq(
+        fixed("local m: { [string]: {{i64}?} }? = nil\nreturn m\n"),
+        "local m: Map<string, Array<Array<i64>?> >? = nil\nreturn m\n"
+    )
+    test.eq(codes("export function f(a: {i64}): {i64}\n    return a\nend\n", 2), "NUPP2173 NUPP2173")
+    test.eq(codes("local a: {i64, string} = {1, \"a\"}\nlocal b: {x: i64} = {x = 1}\nreturn a, b\n", 2), "")
+    test.eq(codes("local a: {integer} = {1}\nlocal m: {[string]: integer} = {}\nreturn a, m\n", 1), "")
+end
+
+function M.theOldUsesAreRefusedWithAFix(): nil
+    local cases = {
+        {"a[#a] = 4", "a:push(4)"},
+        {"a[#a - 1] = nil", "a:pop()"},
+        {"table.insert(a, 4)", "a:push(4)"},
+        {"table.insert(a, 0, 4)", "a:insert(0, 4)"},
+        {"table.remove(a)", "a:pop()"},
+        {"table.remove(a, 0)", "a:remove(0)"},
+        {"table.sort(a)", "a:sort()"},
+        {"table.sort(a, (x, y) => x > y)", "a:sort((x, y) => x > y)"},
+        {"print(table.unpack(a))", "print(table.unpack(a:toList()))"},
+        {"m[\"x\"] = nil", "m:remove(\"x\")"},
+        {"for i, x in ipairs(a) do print(i, x) end", "for i, x in a do print(i, x) end"},
+        {"for k, v in pairs(m) do print(k, v) end", "for k, v in m do print(k, v) end"},
+    }
+    for _, case in ipairs(cases) do
+        local opening = "local a: Array<i64> = {1, 2}\nlocal m: Map<string, i64> = {}\n"
+        local source = opening .. case[1] .. "\nreturn a, m\n"
+        test.eq(codes(source, 2), "NUPP2174", case[1])
+        test.eq(fixed(source), opening .. case[2] .. "\nreturn a, m\n", case[1])
+    end
+    test.eq(codes("local a: Array<i64> = {1, 2}\na[0] = nil\nreturn a\n", 2), "NUPP2174", "another index has no fix")
+    test.eq(codes("local a: Array<i64?> = {1, 2}\na[0] = nil\nreturn a\n", 2), "", "an element may be nil")
+end
+
+function M.aProblemInAnExpressionReadTwiceIsReportedOnce(): nil
+    test.eq(codes("local a: Array<Array<i64>> = {{1}}\ntable.remove(a)[0] += 1\nreturn a\n", 2), "NUPP2174")
+end
+
+function M.anArrayIsNoListAndAListNoArray(): nil
+    local opening = "local a: Array<string> = {\"a\"}\nlocal l = a:toList()\n"
+    test.eq(codes(opening .. "l = a\nreturn l\n", 2), "NUPP2175")
+    test.eq(fixed(opening .. "l = a\nreturn l\n"), opening .. "l = a:toList()\nreturn l\n")
+    test.eq(codes(opening .. "a = l\nreturn a\n", 2), "NUPP2175")
+    answers(opening .. "l[0] = \"b\"\nreturn a[0] .. l[0] .. #l\n", "ab1")
+end
+
+return M
