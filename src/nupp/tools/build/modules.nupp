@@ -372,8 +372,10 @@ local function openSession(root: string, outDir: string, config: Config, target:
 
     local inc = incremental.new(root, {
         config = envConfig,
-        -- A worker may not check an import again, so its owner settles it.
-        settleCycles = checkGuard ~= nil,
+        -- Every module is recorded as its finished cycle reads it. A worker may
+        -- not check an import again, so whichever is given the cycle settles it.
+        settleCycles = true,
+        settleImports = checkGuard == nil,
         nativeCompilerServices = true,
         typeRoots = rocks and rocks.typeRoots or {},
         ambientTypeRoots = ambientTypeRoots,

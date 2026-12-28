@@ -255,6 +255,10 @@ export function new(rootDir: string, opts: table?): Inc
     -- Each function's check, kept for the next one, when the session asks for it.
     local bodyRecords: any = nil
     local settleCycles = opts ~= nil and opts.settleCycles == true
+    -- Whether a file's imports are settled before it is answered for. A session that
+    -- settles every file asked of it has settled them already, unless it may be
+    -- asked for a reader first.
+    local settlesImports = opts.settleImports == true or not settleCycles
 
     -- A read of a module still being checked sees an interface that can still grow:
     -- the re-entrant edge of a `require` cycle. Every check between the reader and
@@ -1524,9 +1528,7 @@ export function new(rootDir: string, opts: table?): Inc
         if #q.stack > 0 or not result then
             return result
         end
-        -- A session that settles every file asked of it has settled these already, and
-        -- a parallel worker may not check a file it was not given.
-        if result.unsettled and not settleCycles then
+        if result.unsettled and settlesImports then
             settleImports(path, {})
             result = q:get("checkModule", path)
         end
