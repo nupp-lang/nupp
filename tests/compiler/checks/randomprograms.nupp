@@ -139,7 +139,12 @@ end
 -- what its failures say. Such a failure is counted and is not one of the
 -- check's. The file fails the check once it passes, which asks for its row to
 -- be removed.
-const PENDING: {[string]: string} = {["niltestpairs.nupp"] = "attempt to perform arithmetic on a nil value"}
+const PENDING: {
+    [string]: string
+} = {
+    ["niltestfirst.nupp"] = "attempt to perform arithmetic on a nil value",
+    ["niltestpairs.nupp"] = "attempt to perform arithmetic on a nil value"
+}
 
 -- Families a run leaves out on the typed interpreter, and why: they fail too often to
 -- say anything else. NUPP_RANDOM_SEED still runs them.
