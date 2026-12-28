@@ -695,6 +695,33 @@ return doubled
     EDITION_TWO
 )
 
+conformance.case(
+    "language-core#handlers-and-library-code",
+    "a loop that sums an array of numbers calls nothing for an element",
+    function(): nil
+        local source = [[
+local function total(items: Array<KIND>): KIND
+    local sum: KIND = 0
+    for _, item in items do
+        sum = sum + item
+    end
+    return sum
+end
+return total
+]]
+        for kind, op in pairs({i64 = "LISTGET.I64", f64 = "LISTGET.F64"} as {[string]: string}) do
+            local counts = conformance.opcodes((source:gsub("KIND", kind)), true)
+            -- What stands ahead of any program calls functions of its own.
+            local before = conformance.opcodes("return 1", true)
+            test.eq(counts[op], 1, "the element is read unboxed from the list")
+            for _, call in ipairs({"CALL", "CALLF", "CALLI", "CALLC", "CALLT"}) do
+                test.eq(counts[call] or 0, before[call] or 0, kind .. ": " .. call)
+            end
+        end
+    end,
+    EDITION_TWO
+)
+
 conformance.case("language-core#compile-time-evaluation", "a comptime block runs at compile time", function(): nil
     test.eq(
         conformance.run(

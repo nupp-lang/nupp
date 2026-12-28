@@ -126,6 +126,11 @@ take keys out, and stops the program when it adds one. Any key type
 that satisfies `Hash` works, and `NaN` is refused where it is inserted. The
 operators `Set` has today keep their meaning.
 
+Lists of numbers and booleans keep them unboxed, so a collection reads none of
+a map's keys and values of those types. It still reads the table of places,
+except where the keys count up from 1. An index written in Nupp would not be
+read either, but it finds a key two to three times slower.
+
 ### Until the flip
 
 The repository's own library is edition 1 until the flip, so an edition 2
@@ -257,7 +262,7 @@ graph TD
     - `HashMap` and `HashSet` are Nupp code over the method protocol, keep insertion order across removal and growth, give `nil` for a missing key, refuse `NaN`, and iterate in the same order after a snapshot is restored.
     - Their storage is arrays, so a full collection never reads a map or set of scalars, counted by `gcstats`.
     - The case "a literal takes the type its context expects" passes without its pending mark, and today's set operator tests pass on `HashSet`.
-  - [ ] `values-map-sorted` Build sorted maps and sets (R4)
+  - [x] `values-map-sorted` Build sorted maps and sets (R4)
     - Door: one-way: `SortedMap` and `SortedSet` become root names of edition 2.
     - Both iterate by their key's `Ord` after random insertions and removals checked against a sorted array, and `Ordered` in a bound accepts them and refuses a map that promises no order.
 - [ ] `values-one-form` Leave one way to write each (**PHASE**)
