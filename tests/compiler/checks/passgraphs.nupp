@@ -69,8 +69,8 @@ const WORDS = {
 const COMPARISONS = {"==", "~=", "<", "<=", ">", ">="}
 const INTEGER = {"IAdd", "ISub", "NativeIMul", "IAnd", "IOr", "IXor", "INot"}
 
--- What the random calls of a tier 2 graph name. `run` gives each its meaning.
-const CALLEES = {
+--- What the random calls of a tier 2 graph name. `call` gives each its meaning.
+export const CALLEES = {
     {module = "check", name = "mix", params = {"uint64", "uint64"}, result = "uint64", effect = "pure"},
     {module = "check", name = "log", params = {"voidptr", "uint64"}, result = "nil", effect = "opaque"},
     {module = "check", name = "take", params = {"voidptr"}, result = "uint64", effect = "opaque"}
@@ -583,7 +583,8 @@ local function compare(condition: string, less: boolean, equal: boolean): intege
     return holds and 1 or 0
 end
 
-local function readMemory(memory: {integer}, at: integer, width: integer): integer
+--- The word of `width` bytes at `at`, the lowest first.
+export function readMemory(memory: {integer}, at: integer, width: integer): integer
     local value: integer = 0
     for index = width, 1, -1 do
         value = value << 8 | memory[at + index]
@@ -592,7 +593,8 @@ local function readMemory(memory: {integer}, at: integer, width: integer): integ
     return value
 end
 
-local function writeMemory(memory: {integer}, at: integer, width: integer, value: integer): nil
+--- Writes the low `width` bytes of `value` at `at`.
+export function writeMemory(memory: {integer}, at: integer, width: integer, value: integer): nil
     for index = 1, width do
         memory[at + index] = value >> 8 * (index - 1) & 255
     end
@@ -688,6 +690,21 @@ local function stepVector(
     return 0, 0
 end
 
+--- What the call of the random runtime function `name` gives, 0 for nothing.
+export function call(name: string, first: integer, second: integer, memory: {integer}): integer
+    if name == "mix" then
+        return mix(first, second)
+    elseif name == "log" then
+        writeMemory(memory, first, WORD, mix(readMemory(memory, first, WORD), second))
+        return 0
+    end
+    assert(name == "take", "no meaning for a call of " .. name)
+    local answered = readMemory(memory, first + WORD, WORD)
+    writeMemory(memory, first + WORD, WORD, answered + 1)
+
+    return answered
+end
+
 -- What instruction `id` gives, 0 for nothing. Every value is a word, a
 -- float's its bits.
 local function step(g: Graph, id: integer, values: {integer}, memory: {integer}): integer
@@ -750,17 +767,8 @@ local function step(g: Graph, id: integer, values: {integer}, memory: {integer})
             yield 0
         end
         case "RuntimeCall" -> do
-            local called = (flat.argument(g, id, 1) as any).name
-            local answered: integer = 0
-            if called == "mix" then
-                answered = mix(operand(2), operand(3))
-            elseif called == "log" then
-                writeMemory(memory, operand(2), 8, mix(readMemory(memory, operand(2), 8), operand(3)))
-            else
-                answered = readMemory(memory, operand(2) + 8, 8)
-                writeMemory(memory, operand(2) + 8, 8, answered + 1)
-            end
-            yield answered
+            local called = (flat.argument(g, id, 1) as any).name as string
+            yield call(called, operand(2), called ~= "take" and operand(3) or 0, memory)
         end
         else -> error("no meaning for " .. name, 0)
     end
