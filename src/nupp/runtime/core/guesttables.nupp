@@ -14,6 +14,7 @@ const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
+const gueststorage = require("nupp.runtime.core.gueststorage")
 const guestmeta = require("nupp.runtime.core.guestmeta")
 const guestreplay = require("nupp.runtime.core.guestreplay")
 
@@ -156,9 +157,13 @@ local function outside(ctx: voidptr, t: uint64, position: uint64): nil
     texts.boundsError(ctx, native.index(ints.bitsOf(position) - 1ULL), native.index(tables.length(t)))
 end
 
--- Element `position` of the list an `Array` holds, which is never nil.
+-- Element `position` of the list an `Array` holds, which is never nil. An array of
+-- structs may hold them in storage instead.
 export function listElement(ctx: voidptr, list: uint64, position: uint64): uint64
     local t = guestmeta.tableof(list)
+    if t == 0ULL then
+        return gueststorage.listelement(ctx, list, position)
+    end
     local value = values.NIL
     if holds(t, position) then
         value = tables.get(t, position)
@@ -173,6 +178,9 @@ end
 -- Stores `value` over element `position` of the list an `Array` holds.
 export function listStore(ctx: voidptr, list: uint64, position: uint64, value: uint64): uint64
     local t = guestmeta.tableof(list)
+    if t == 0ULL then
+        return gueststorage.liststore(ctx, list, position, value)
+    end
     if not holds(t, position) then
         outside(ctx, t, position)
     end

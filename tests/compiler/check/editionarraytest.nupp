@@ -303,6 +303,153 @@ return text .. a[order[order[0]]]
     )
 end
 
+const POINT = [[
+local struct Point
+    x: i64
+    y: i32
+    on: boolean
+end
+local function point(x: i64): Point
+    return Point(x = x, y = 0, on = false)
+end
+]]
+
+function M.anArrayKeepsItsStructsByValue(): nil
+    answers(
+        POINT
+        .. [[
+local p = Point(x = 1, y = 2, on = true)
+local a: Array<Point> = {p, Point(x = 3, y = 4, on = false)}
+p.x = 10
+local q = a[0]
+q.x = 20
+a[1].x = 30
+a[1].y += 6
+a[0].on = not a[0].on
+a[0] = a[1]
+a[1].x = 40
+local text = ""
+for i, each in a do
+    each.y = 0
+    text = text .. i .. ":" .. each.x .. "," .. a[i].y .. "," .. tostring(a[i].on) .. " "
+end
+return text .. p.x .. " " .. q.x .. " " .. tostring(q.on)
+]],
+        "0:30,10,false 1:40,10,false 10 20 true"
+    )
+end
+
+function M.itsStructsMoveWithItsMethods(): nil
+    answers(
+        POINT
+        .. [[
+local a: Array<Point> = {}
+for i = 0, 99 do
+    a:push(point(i))
+end
+a:insert(0, Point(x = 500, y = 1, on = true))
+a:insert(50, Point(x = 600, y = 2, on = true))
+a:insert(#a, Point(x = 700, y = 3, on = true))
+local taken = a:remove(50)
+local last = a:pop()
+a:push(a[0])
+a[0].x = 1000
+local text = taken.x .. " " .. taken.y .. " " .. tostring(last?.x) .. " " .. #a .. " " .. a[50].x .. " " .. a[#a - 1].x
+a:sort(function(l: Point, r: Point): boolean return l.x > r.x end)
+text = text .. " " .. a[0].x .. " " .. a[1].x .. " " .. a[#a - 1].x
+local part = a:slice(1, 3)
+part[0].x = -1
+text = text .. " " .. #part .. " " .. part[1].x .. " " .. a[1].x
+a:clear()
+return text .. " " .. #a .. " " .. tostring(a:pop() == nil)
+]],
+        "600 2 700 102 49 500 1000 500 0 2 99 500 0 true"
+    )
+    raises(
+        POINT .. "local a: Array<Point> = {}\nlocal at: i64 = 0\nreturn a[at].x\n",
+        "index 0 is out of bounds for length 0"
+    )
+    raises(
+        POINT .. "local a: Array<Point> = {point(0)}\nlocal at: i64 = 1\na[at].x = 2\nreturn #a\n",
+        "index 1 is out of bounds for length 1"
+    )
+    raises(
+        POINT .. "local a: Array<Point> = {point(0)}\nlocal at: i64 = -1\na[at] = point(0)\nreturn #a\n",
+        "index %-1 is out of bounds for length 1"
+    )
+end
+
+function M.codeThatDoesNotNameTheStructCopiesItToo(): nil
+    answers(
+        POINT
+        .. [[
+local function swapped<T>(a: Array<T>): nil
+    local first = a[0]
+    a[0] = a[1]
+    a[1] = first
+end
+local function last<T>(a: Array<T>): T?
+    local taken = a:pop()
+    if taken ~= nil then
+        a:push(a[0])
+    end
+    return taken
+end
+local a: Array<Point> = {point(1), point(2)}
+swapped(a)
+local taken = last(a)
+return a[0].x .. " " .. a[1].x .. " " .. tostring(taken?.x)
+]],
+        "2 2 1"
+    )
+end
+
+function M.aStructsFieldIsReadWithNoStructMade(): nil
+    const source = POINT
+        .. [[
+local function sum(a: Array<Point>): i64
+    local total = 0
+    for i = 0, #a - 1 do
+        total += a[i].x
+        a[i].y = 1
+    end
+    return total
+end
+local a: Array<Point> = {}
+for i = 1, 1000 do
+    a:push(point(i))
+end
+sum(a)
+collectgarbage("collect")
+collectgarbage("stop")
+local before = collectgarbage("count")
+local total = sum(a)
+local grown = (collectgarbage("count") - before) * 1024
+collectgarbage("restart")
+return tostring(total) .. (grown < 16 * 1000 and " in place" or " " .. grown)
+]]
+    answers(source, "500500 in place")
+end
+
+function M.aGrowingArrayKeepsAStructsPlace(): nil
+    -- The element is found before the array moves, and written after.
+    answers(
+        POINT
+        .. [[
+local a: Array<Point> = {point(1)}
+local function grown(): i64
+    for i = 0, 100 do
+        a:push(point(i))
+    end
+    return 7
+end
+a[0].x = grown()
+return a[0].x .. " " .. #a
+]],
+        "7 102"
+    )
+end
+
 function M.aSliceIsAnArrayOfItsOwn(): nil
     answers(
         [[

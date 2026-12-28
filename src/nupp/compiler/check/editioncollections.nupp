@@ -12,6 +12,10 @@ struct in it can be assigned through. The list is as long as the array, since ev
 element is something, so the access itself stops the program outside it
 (`arrayElement`). A loop reads `items` once, which no method replaces.
 
+An array of structs keeps their bytes side by side in storage instead (`structOf`), which
+the same accesses read. A field of an element is read and written there, and the element
+itself is a view that `nupp.compiler.check.structvalues` copies where it is given a place.
+
 An element that may be nil can end the list early, so its index is held to the array's
 count: `a.items[(i >= 0 and i < a.count ? i : place(a.count, i)) + 1]`, whose `place`
 stops the program. The index is chosen before 1 is added because typed code keeps only a
@@ -22,6 +26,7 @@ times, is left to `place` alone.
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
+local structvalues = require("nupp.compiler.check.structvalues")
 local syntax = require("nupp.compiler.check.editionsyntax")
 
 --- The module of `Array`.
@@ -138,6 +143,46 @@ export function isFilled(t: T.Type?): boolean
     end
 
     return true
+end
+
+-- Whether struct `declared` has any bytes.
+local function sized(declared: T.Nominal): boolean
+    for _, name in ipairs((declared as any).fieldOrder or {}) do
+        local t: any = T.unwrapOwnership(declared.byname[name] or T.any)
+        local nested = structvalues.named(t)
+        if (nested == nil or sized(nested)) and not (t.tag == "carray" and t.count == 0) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The struct whose bytes the array type `t` keeps side by side, or nil for an array
+--- of anything else. A struct the file `c` checks can't name is left in a list, which
+--- every access of an array takes too.
+export function structOf(c: state.Checker, t: T.Type): T.Nominal?
+    if not isFilled(t) then
+        return nil
+    end
+    local element: any = (T.unwrapOwnership(t) as any).typeArgs[1]
+    local declared: any = structvalues.named(element)
+    if declared == nil or #(declared.typeParams or {}) > 0 or not sized(declared as T.Nominal) then
+        return nil
+    end
+    local module = declared.moduleName
+    if module and module ~= c.result.moduleName then
+        if not c.env or not c.env.resolveQualifiedType then
+            return nil
+        end
+        local name = declared.name:match("[^.]+$") or declared.name
+        local found: any = c.env.resolveQualifiedType(c.env, c.filename, module as string, name as string)
+        if found == nil or (found.origin or found) ~= declared then
+            return nil
+        end
+    end
+
+    return declared as T.Nominal
 end
 
 --- Whether `t` is the interface `Map<K, V>`, which a literal builds a `HashMap` for.

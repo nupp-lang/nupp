@@ -1638,7 +1638,29 @@ export function hooks(keepRecords: boolean?): any
 
         return {receiver = operands[1], index = operands[2], kind = "tagged", indexed = access}
     end
+    -- A field of a struct in an edition 2 array, whose list and position there are
+    -- evaluated, read and written with nothing made for the struct.
+    profile.elementFieldRead = function(ctx: any, node: any): integer
+        local operands = ctx.operands({node.obj.obj, node.obj.expr}, {"tagged", "tagged"})
+        if operands == nil then
+            return nil as any
+        end
+
+        return taggedstructs.readElementField(ctx, node, operands[1], operands[2])
+    end
+    profile.elementFieldTarget = function(ctx: any, node: any, _: any): any
+        local operands = ctx.operands({node.obj.obj, node.obj.expr}, {"tagged", "tagged"})
+        if operands == nil then
+            return {receiver = 0, kind = "tagged"}
+        end
+
+        return {receiver = operands[1], index = operands[2], kind = "tagged", elementField = true}
+    end
     profile.assignTarget = function(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
+        if target.elementField then
+            taggedstructs.writeElementField(ctx, node, receiver, ctx.readHeld(target.heldIndex), value)
+            return
+        end
         if target.structField then
             taggedstructs.assign(ctx, node, target, receiver, value)
             return

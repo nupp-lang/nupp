@@ -141,15 +141,26 @@ const INFINITY_BITS: uint64 = 0xffe0000000000000ULL
 -- them; the width is all its storage knows of the struct.
 export const BLOCK: uint64 = 0x40000000ULL
 
+-- Added to a block kind, the kind of the storage an edition 2 `Array` keeps its
+-- structs in (`newlist`). Its elements count from one, the block before the first
+-- being spare, and it grows and shrinks in place. A program holds an element only by
+-- value, so code that knows nothing of the element's type reads a copy of it.
+export const LIST_BLOCK: uint64 = 0x20000000ULL
+
 -- Whether `kind` is a block kind.
 export function isblock(kind: uint64): boolean
     return kind > BLOCK and kind < BLOCK + BLOCK
 end
 
+-- Whether `kind` is that of an array's structs.
+export function islist(kind: uint64): boolean
+    return kind > BLOCK + LIST_BLOCK and kind < BLOCK + BLOCK
+end
+
 -- An element's bytes, or 0 for no kind.
 export function elementwidth(kind: uint64): uint64
     if isblock(kind) then
-        return kind - BLOCK
+        return kind & (LIST_BLOCK - 1ULL)
     elseif kind == UINT8 or kind == INT8 or kind == BOOLEAN then
         return 1ULL
     elseif kind == UINT16 or kind == INT16 then
@@ -434,7 +445,7 @@ export function newview(h: heap.Heap*, source: uint64, kind: uint64, offset: uin
         end
         -- An element of an array of structs is a struct of the array's type.
         local inherited: uint64 = 0ULL
-        if isblock(kind) and kind == elementkind(source) then
+        if isblock(kind) and isblock(elementkind(source)) and width == elementwidth(elementkind(source)) then
             inherited = typeid(source)
         end
         local o = collector.allocate(h, heap.KIND_CORE_VIEW, native.sizeOf<View>())
@@ -564,6 +575,40 @@ export function newstorage(h: heap.Heap*, kind: uint64, n: uint64): uint64
         collector.initialized(h, o)
 
         return native.address(o as voidptr)
+    end
+end
+
+-- The storage an `Array` keeps structs like `source`'s elements in, of `n` of them all
+-- zero, or zero on backing refusal. The caller keeps `source`, whose elements are
+-- blocks, reachable.
+export function newlist(h: heap.Heap*, source: uint64, n: uint64): uint64
+    local width = elementwidth(elementkind(source))
+    if n >= MAX_STORAGE_BYTES // width then
+        return 0ULL
+    end
+    local id = typeid(source)
+    local made = newstorage(h, BLOCK + LIST_BLOCK + width, n + 1ULL)
+    if made ~= 0ULL then
+        settypeid(made, id)
+    end
+
+    return made
+end
+
+-- Gives an array's storage `object` `n` elements, its first ones as they were.
+-- Those past them hold what was there last, which the caller writes over. The object
+-- stays the same one, and a view of an element that is gone reads bytes the storage
+-- still owns, since its memory never shrinks.
+export function resizelist(h: heap.Heap*, object: uint64, n: uint64): uint64
+    @unsafe do
+        local d = descriptor(object)
+        local width = elementwidth(d.kind)
+        if n >= MAX_STORAGE_BYTES // width then
+            return storage.INVALID
+        end
+        written(h, object, d.base, 0ULL)
+
+        return storage.resize(h, d, (n + 1ULL) * width)
     end
 end
 

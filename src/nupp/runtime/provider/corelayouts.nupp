@@ -27,6 +27,10 @@ const BYTE = 1
 const WORD = 8
 const POINTER = 12
 const POINTER_BYTES = 8
+-- A struct's kind is BLOCK plus its size, and LIST_BLOCK is added in the storage of an
+-- edition 2 `Array`, whose first element is spare.
+const BLOCK = 0x40000000
+const LIST_BLOCK = 0x20000000
 
 -- One pointer a struct stores.
 --
@@ -225,6 +229,7 @@ export function capture(crossing: boolean): Capture
                     shape = crossing and shape or nil,
                     key = shape.key,
                     fingerprint = shape.fingerprint,
+                    listed = kind % BLOCK >= LIST_BLOCK and true or nil,
                     count = count,
                     bytes = copied(value, shape, count)
                 }
@@ -368,7 +373,10 @@ export function binding(saved: codec.RecordSchema, declare: function(string): ni
                 made = storagecalls.allocbytes(0)
                 storagecalls.typed(made, key)
             else
-                made = storagecalls.structure(heap.block(size), count, key)
+                made = storagecalls.structure(heap.block(size), descriptor.listed and 1 or count, key)
+                if descriptor.listed then
+                    made = storagecalls.list(made, count - 1)
+                end
                 storagecalls.copy(made, bytes, #bytes)
             end
             if descriptor.shape ~= nil then

@@ -136,6 +136,8 @@ for _, name in ipairs({
     "MATH_U64_SUB",
     "STORAGE_LOAD",
     "STORAGE_STORE",
+    "ELEMENT_LOAD",
+    "ELEMENT_STORE",
     "STORAGE_STORE_POINTER",
     "STORAGE_COPY",
     "STORAGE_FILL",

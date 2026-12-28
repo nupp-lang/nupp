@@ -922,6 +922,30 @@ local function settle(value: any, wanted: T.Type): nil
     end
 end
 
+-- Makes the literal `node`, whose entries were checked, the array `built` whose structs
+-- `declared` are side by side, starting with those of the list it wrote.
+local function structList(c: state.Checker, node: any, built: any, declared: T.Nominal, entries: {any}): nil
+    local at = firstToken(c.view, node)
+    local allocate = nameNode(at, "carray")
+    local one = syntax.argsNode(at, {ownerNode(c, at, declared), syntax.numberNode(at, 1)})
+    local args: {any} = {{allocate, one, kind = "call", obj = allocate, args = one}}
+    local list: any = nil
+    if #(node.fields or {}) > 0 then
+        list = {}
+        for key, value in pairs(node) do
+            list[key] = value
+        end
+        args[2] = list
+    end
+    become(c.view, node, libraryCall(at, editioncollections.LIBRARY, "structs", args))
+    repeated.keeping(c, entries, function(): T.Type
+        return c.infer(node)
+    end)
+    if list ~= nil then
+        list.inferredType = T.array(built.typeArgs[1])
+    end
+end
+
 -- Makes the literal `node`, whose entries were checked, the array `built` over the
 -- list it wrote, or the set `built` of that list's elements. An array's list has the
 -- type of its elements, so that numbers stay unboxed.
@@ -1066,7 +1090,10 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
             end
         end
     end
-    if fine and (array and not shape:find("r", 1, true) or set and long) then
+    local declared = array and editioncollections.structOf(c, built) or nil
+    if fine and declared ~= nil then
+        structList(c, node, built, declared as T.Nominal, entries)
+    elseif fine and (array and not shape:find("r", 1, true) or set and long) then
         adoptList(c, node, built, entries)
     elseif fine and long then
         mapOfLists(c, node, args, entries)

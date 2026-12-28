@@ -2292,6 +2292,19 @@ local function guestUnary(ev: any, e: any): any
     return guestTyped(ev, guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil), node.inferredType)
 end
 
+-- Whether `at`, a read or a store of checked field access `node`, evaluates the array
+-- element that holds the field only for it, so the profile can reach the field with no
+-- view of the element made.
+local function inArray(ev: any, at: any, node: any): boolean
+    local places = ev.p.elementFields
+
+    return places ~= nil
+        and node ~= nil
+        and places[node] == true
+        and at.object.kind == "index"
+        and at.object.node == node.obj
+end
+
 local function guestIndex(ev: any, e: any): any
     local checked = e.node
     if ev.tagged
@@ -2327,6 +2340,13 @@ local function guestIndex(ev: any, e: any): any
         local row = lift(ev, e, eval(ev, e.key))
         local prepared = {[checked.obj.obj] = view, [checked.obj.expr] = row}
         return guestTyped(ev, guest.lower(ev, "fieldRead", checked, prepared, nil), e.type)
+    end
+    if inArray(ev, e, checked) then
+        -- A field of a struct in an array, read where it is.
+        local list = lift(ev, e, eval(ev, e.object.object))
+        local position = lift(ev, e, eval(ev, e.object.key))
+        local prepared = {[checked.obj.obj] = list, [checked.obj.expr] = position}
+        return guestTyped(ev, guest.lower(ev, "elementFieldRead", checked, prepared, nil), e.type)
     end
     local requires = ev.p.requireByNode or {}
     if checked ~= nil and checked.kind == "dotIndex" and (requires[checked] or requires[checked.obj]) then
@@ -2372,6 +2392,7 @@ end
 local function guestStore(ev: any, s: any): nil
     local node = s.node
     local prepared: any = {}
+    local hook = "assignmentTarget"
     if s["global"] and node ~= nil and node.kind == "name" then
         -- A global, which the profile's target names and stores.
     elseif node == nil or node.kind ~= "dotIndex" and node.kind ~= "bracketIndex" then
@@ -2385,6 +2406,10 @@ local function guestStore(ev: any, s: any): nil
         end
         prepared[node.obj.obj] = lift(ev, s, eval(ev, s.object))
         prepared[node.obj.expr] = lift(ev, s, eval(ev, s.key))
+    elseif inArray(ev, s, node) then
+        prepared[node.obj.obj] = lift(ev, s, eval(ev, s.object.object))
+        prepared[node.obj.expr] = lift(ev, s, eval(ev, s.object.key))
+        hook = "elementFieldTarget"
     else
         prepared[node.obj] = lift(ev, s, eval(ev, s.object))
     end
@@ -2392,7 +2417,7 @@ local function guestStore(ev: any, s: any): nil
         prepared[node.expr] = lift(ev, s, eval(ev, s.key))
     end
     local rhs = s.value.node
-    local target = guest.lower(ev, "assignmentTarget", node, prepared, rhs)
+    local target = guest.lower(ev, hook, node, prepared, rhs)
     local value = lift(ev, s, eval(ev, s.value))
     if not builder.reachable(ev.b) then
         return

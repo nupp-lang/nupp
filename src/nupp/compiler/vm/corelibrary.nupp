@@ -705,7 +705,18 @@ local subjectrows: {Subject} = {
             {name = "POINTER_LOAD", id = 260},
             {name = "POINTER_STORE", id = 261},
             {name = "POINTER_AT", id = 262},
-            {name = "POINTER_BLOCK", id = 263}
+            {name = "POINTER_BLOCK", id = 263},
+            -- What an edition 2 `Array` keeps structs in: list(source, count) is new
+            -- storage for `count` structs like `source`'s, and resize(list, count)
+            -- gives it another count in place.
+            {name = "STORAGE_LIST", id = 285, call = "storagecalls.list", min = 2, max = 2},
+            {name = "STORAGE_RESIZE", id = 286, call = "storagecalls.resize", min = 2, max = 2},
+            -- A field of a struct in the list an edition 2 `Array` keeps, read and
+            -- written in place: load(list, position, place) and store(list, position,
+            -- place, value), where `place` is the field's byte offset times 16, plus
+            -- its kind.
+            {name = "ELEMENT_LOAD", id = 287},
+            {name = "ELEMENT_STORE", id = 288}
         }
     },
     {
