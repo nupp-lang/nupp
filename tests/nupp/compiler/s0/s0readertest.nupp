@@ -20,6 +20,7 @@ export function readerCases(): string
     assert(reader.integer("0xffffffffffffffff") == -1)
     assert(reader.integer("0x8000000000000000") == -9223372036854775808)
     assert(reader.integer("18446744073709551615") == -1)
+    assert(reader.integer("-9223372036854775808") == math.mininteger)
     assert(reader.integer("9007199254740993") == 9007199254740993)
     assert(not pcall(reader.integer, "18446744073709551616"))
     assert(not pcall(reader.integer, "0x10000000000000000"))
