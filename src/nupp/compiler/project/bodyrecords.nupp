@@ -18,7 +18,10 @@ local views = require("nupp.compiler.project.views")
 -- One file's records, with what the end of its check read, which no one function did.
 local type File = {
     units: {[string]: bodies.Record},
-    finish: {bodies.Read}
+    finish: {bodies.Read},
+
+    -- What the check read of the compiler's library, with what each answer amounts to.
+    library: {bodies.Read}?
 }
 
 --- How the check of a file reads another module: through which query, which module,
@@ -54,6 +57,10 @@ export type Records = {
 
     --- What a later process should be offered.
     text: function(path: string): string?,
+
+    --- The modules of the compiler's library that functions restored in the last check
+    --- of the file at `path` depend on.
+    library: function(path: string): {string},
 
     --- Starts a walk of the file at `path`, with the functions it must not restore.
     open: function(path: string, settings: any, forced: {[string]: boolean}, read: Read): Run,
@@ -98,12 +105,17 @@ end
 --- @param fingerprint what an answer amounts to, or nil for a query nobody compares
 --- @param finished whether a module has finished saying what it declares
 --- @param checked whether a module has been checked already
+--- @param libraryReads what the check of a file read of the compiler's library, with
+---     what each answer amounts to
+--- @param stands whether such an answer is still what it was
 export function new(
     q: query.Q,
     digest: function(text: string): string,
     fingerprint: function(name: string, key: any): string?,
     finished: function(name: string): boolean,
-    checked: function(name: string): boolean
+    checked: function(name: string): boolean,
+    libraryReads: function(path: string): {any},
+    stands: function(name: string, key: string, was: string): string?
 ): Records
     local files: {[string]: File} = {}
     local offered: {[string]: string} = {}
@@ -137,8 +149,27 @@ export function new(
             end
         end
         offered[path] = nil
+        local file = files[path]
+        if file == nil then
+            return {units = {}, finish = {}}
+        end
 
-        return files[path] or {units = {}, finish = {}}
+        -- No function's record lists what it read of the library, so the file's do.
+        -- This check doesn't read what its last one did by asking.
+        local _, held = q:observe(function(): boolean
+            if file.library == nil then
+                file.library = libraryReads(path)
+            end
+            for _, each in ipairs(file.library as {bodies.Read}) do
+                if stands(each.name, each.key as string, each.fingerprint) == nil then
+                    return false
+                end
+            end
+
+            return true
+        end)
+
+        return held and file or {units = {}, finish = {}}
     end
 
     local function open(path: string, settings: any, forced: {[string]: boolean}, read: Read): Run
@@ -419,7 +450,14 @@ export function new(
                     files[path] = nil
                     return
                 end
-                files[path] = {units = records, finish = unique(reading)}
+                -- What a restored function read of the library is not read again.
+                files[
+                    path
+                ] = {
+                    units = records,
+                    finish = unique(reading),
+                    library = #store.restored > 0 and previous.library or nil
+                }
             end
         }
     end
@@ -438,9 +476,24 @@ export function new(
             if file == nil or next(file.units) == nil then
                 return offered[path]
             end
-            local ok, encoded = pcall(storeMod.plain.encode, file)
+            local ok, encoded = pcall(storeMod.plain.encode, {
+                units = file.units,
+                finish = file.finish,
+                library = libraryReads(path)
+            })
 
             return ok and encoded as string or nil
+        end,
+        library = function(path: string): {string}
+            local names: {string} = {}
+            const file = files[path]
+            for _, each in ipairs(file and file.library or {}) do
+                if each.name == "carriedModule" then
+                    names[#names + 1] = each.key
+                end
+            end
+
+            return names
         end,
         open = open,
         counts = counts

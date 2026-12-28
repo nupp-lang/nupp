@@ -372,6 +372,7 @@ local function openSession(root: string, outDir: string, config: Config, target:
 
     local inc = incremental.new(root, {
         config = envConfig,
+        settleRefused = true,
         nativeCompilerServices = true,
         typeRoots = rocks and rocks.typeRoots or {},
         ambientTypeRoots = ambientTypeRoots,
@@ -1453,24 +1454,18 @@ local function buildModules(root: string, outDir: string, config: Config, target
                             usable = false
                             break
                         end
-                        local dependencyName = dependency.name
-                        local dependencyKey = dependency.key
-                        local dependencyFingerprint = dependency.fingerprint
-                        if type(dependencyName) ~= "string"
-                            or type(dependencyKey) ~= "string"
-                            or type(dependencyFingerprint) ~= "string"
-                        then
+                        local name: any, key: any, was: any = dependency.name, dependency.key, dependency.fingerprint
+                        if type(name) ~= "string" or type(key) ~= "string" or type(was) ~= "string" then
                             usable = false
                             break
                         end
-                        if not GUARANTEE_QUERY[dependencyName]
-                            and inc.projectDependencyFingerprint(
-                                dependencyName as string,
-                                dependencyKey as string
-                            ) ~= dependencyFingerprint
-                        then
-                            usable = false
-                            break
+                        if not GUARANTEE_QUERY[name] then
+                            local now = inc.projectDependencyStands(name, key, was)
+                            if now == nil then
+                                usable = false
+                                break
+                            end
+                            dependency.fingerprint = now
                         end
                     end
                 end
