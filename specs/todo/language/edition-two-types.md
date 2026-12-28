@@ -216,11 +216,11 @@ graph TD
     - [x] `values-struct-migrate` Flag the sites whose meaning changes (R2, R5)
       - `nupp migrate --edition 2` flags each binding, argument and store after which either side is written, and rewrites none of them, with an in-process test of a flagged and an unflagged site for each.
   - [ ] `values-arrays` Give arrays a type of their own
-    - [ ] `values-array-type` Name, build and bound arrays (R3)
+    - [x] `values-array-type` Name, build and bound arrays (R3)
       - `Array<T>` works as a local, field, parameter and result for numbers, structs, records, strings and optionals, with literals, `#`, indexing and `for i, x in a`.
       - An index out of bounds stops the program, including a store at `#a`.
       - The cases "every index starts at zero" and "an index out of bounds traps" pass without their pending marks.
-    - [ ] `values-array-library` Grow and search arrays in library code (R3)
+    - [x] `values-array-library` Grow and search arrays in library code (R3)
       - Door: one-way: `Array`'s methods become public.
       - `push`, `pop`, `insert`, `remove`, `clear`, `sort`, `find` and `slice` are Nupp code with doc comments and tests, and "array growth is library code over element access" passes without its pending mark.
     - [ ] `values-array-opcodes` Read and write elements in typed code (R3)
@@ -234,7 +234,7 @@ graph TD
       - An `Array<Point>` keeps its structs' bytes in one block, traced through their reference fields alone, and a store copies the bytes.
       - It coerces to `Span<T>`, and growing the array while a span is live is a compile error.
       - The four `SPAN` cases pass on that block without their pending marks, or the opcodes are deleted.
-    - [ ] `values-array-columns` Move columnar storage to `Columns<T>` (R3, R5)
+    - [x] `values-array-columns` Move columnar storage to `Columns<T>` (R3, R5)
       - Door: one-way: edition 2 programs that name `table.Array` stop compiling.
       - `Columns<T>` shares the indexing and iteration interfaces, the tests of `table.Array`'s columnar layout pass on it, and `table.Array` in edition 2 is an error that names the replacement for its layout.
 - [ ] `values-maps` Give maps and sets types of their own (**PHASE**)
