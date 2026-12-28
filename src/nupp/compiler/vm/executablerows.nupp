@@ -1,0 +1,73 @@
+-- What an executable says of the source it came from: where each function is defined,
+-- the names a link knows it by, and whether its calls need their diagnostics
+-- (nupp.compiler.vm.coregraphexecutable).
+
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+local sections = require("nupp.compiler.vm.typedsections")
+local definitionkeys = require("nupp.compiler.vm.definitionkeys")
+local cst = require("nupp.compiler.syntax.cst")
+
+--- Where Lua's debug.getinfo says checked `owner`'s function is defined: the
+--- lines its definition starts and ends on, 0 for a module's chunk and the
+--- function Lua's `load` compiled a chunk to, and its Lua source, "@" and its
+--- module's path or the name `load` was given.
+export function definition(owner: any): ({integer}, string)
+    local first, last = nil, nil
+    if owner.kind ~= "module" and not owner.main then
+        first, last = cst.firstToken(owner.node), cst.lastToken(owner.node)
+    end
+
+    return {first and first.line or 0, last and last.line or 0}, owner.scope.chunkname or "@" .. owner.scope.path
+end
+
+--- Each function of `result` with a chunk name, defined where its checked
+--- owner in `catalog` is; and every function's identity, its module's
+--- interface digest (the empty string where the build records none) and its
+--- definition key, as a link of the program's pieces gives them.
+export function describe(result: any, catalog: any): nil
+    local owners = catalog and catalog.owners or {}
+    local keys = catalog and definitionkeys.of(catalog) or {}
+    local digests: {[string]: string} = {}
+    for _, module in ipairs(catalog and catalog.modules or {}) do
+        digests[module.name] = module["interface"] or ""
+    end
+    for _, fn in ipairs(result.functions) do
+        local owner = owners[(fn.generic or fn.owner as integer) + 1]
+        if fn.chunk ~= nil and owner ~= nil then
+            fn.defined, fn.source = definition(owner)
+        end
+        if owner ~= nil then
+            fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
+            -- A version is named by its kinds after its generic's own key.
+            if fn.version ~= nil then
+                fn.symbol = (fn.version as string):sub(#owner.scope.name + 2)
+            end
+        end
+        if fn.typed ~= nil then
+            sections.identify(fn.typed as sections.Sections, digests)
+        end
+    end
+end
+
+--- Whether a program needs its calls' diagnostics: a call in tail position,
+--- or a library call that names the call it is positioned at (argument
+--- errors) or the functions calls give names to (debug.getinfo).
+export function diagnosed(diagnostics: {any}, graphs: {any}): boolean
+    for _, diagnostic in ipairs(diagnostics) do
+        if diagnostic.tail == true then
+            return true
+        end
+    end
+    local named = {[corelibrary.id("ARGUMENT_ERROR")] = true, [corelibrary.id("DEBUG_INFO")] = true}
+    for _, g in ipairs(graphs) do
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "LibCall" and named[corelibrary.split(block.args[at][1])] then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
+end
