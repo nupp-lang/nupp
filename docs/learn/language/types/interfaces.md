@@ -93,7 +93,8 @@ end
 ```
 
 `is` does two things. It inherits the parent's members, with
-`self` rebound from the parent to the child. And it declares satisfaction.
+`self` rebound from the parent to the child, so the constructor takes a field the
+record doesn't list. And it declares satisfaction.
 
 What that declaration is trusted for is exactly the members the record does not
 write. A record declaring `is Component` satisfies `Component` even if a runtime
