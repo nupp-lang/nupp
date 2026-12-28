@@ -14,6 +14,10 @@
 -- because a record costs a compile half a second however many use it; a batch
 -- that answers wrongly runs again a seed at a time.
 --
+-- An `integer` that overflows stops a typed program and wraps in an untyped one. An
+-- expected line that holds both answers, `s1f1 2 = 5 || s1f1 2 raised overflow`, is met
+-- by either on the typed interpreter and by the first on today's.
+--
 -- Set NUPP_RANDOM_SEED to start at a seed alone, and NUPP_RANDOM_PROGRAMS to
 -- explore for longer. A failure is shrunk and printed as a corpus file.
 --
@@ -22,6 +26,7 @@
 -- stitched code of a program that the interpreter alone may answer.
 local loader: any = require
 local budget = require("tests.compiler.checks.budget")
+local numbers = require("tests.compiler.checks.random.numbers")
 local programs = require("tests.compiler.checks.random.programs")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
@@ -89,7 +94,7 @@ local function wrong(source: string, expected: string, display: string): (string
     local logged, how, detail = answer(source, display)
     if how ~= nil then
         return how, detail
-    elseif logged ~= expected then
+    elseif not numbers.agrees(logged ?? "", expected, TYPED) then
         return "it logged the wrong lines", "expected:\n" .. expected .. "\nlogged:\n" .. (logged ?? "")
     end
 
@@ -185,6 +190,17 @@ local function runBatch(seeds: {integer}, at: integer): nil
     end
 end
 
+-- Whether a smaller program that failed as `how` and said `said` fails as the one it
+-- came from, which said `detail`. A program is easily refused for something else once a
+-- statement is gone.
+local function sameFailure(how: string, detail: string?, said: string?): boolean
+    if how ~= "the compiler refused it" then
+        return true
+    end
+
+    return (detail ?? ""):gsub("^[^ ]+ ", "") == (said ?? ""):gsub("^[^ ]+ ", "")
+end
+
 local function runSeed(seed: integer): nil
     local display = ("random%d.nupp"):format(seed)
     local program = programs.generate(seed)
@@ -205,6 +221,7 @@ local function runSeed(seed: integer): nil
         local again, said = wrong(programs.source(candidate), lines, display)
 
         return again == how
+            and sameFailure(how, detail, said)
             and refusedConstruct(candidate, how, said ?? "") == nil
             and not pending(candidate, said ?? "")
     end)
