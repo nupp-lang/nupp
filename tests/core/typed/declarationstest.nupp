@@ -115,12 +115,10 @@ function M.aHandlerMayEndByEnteringNativeCode(): nil
     local entering = FAMILY:gsub("return native%.dispatch%(nextWord%(pc%), regs", function(): string
         return "return native.enter(regs, nextWord(pc), regs"
     end)
-    local outputs = declarations.generate({
-        list = HEADER .. "NOP\n",
-        families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = entering}
-    })
-    test(outputs[declarations.STEP_PATH]:find("return native.enter(regs, (pc), regs", 1, true) ~= nil)
-    test(outputs[declarations.BUILDERS_PATH]:find("staged.leave(b, ", 1, true) ~= nil)
+    local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = entering}}
+    local step = declarations.generate(sources, {declarations.STEP_PATH})[declarations.STEP_PATH]
+    test(step:find("return native.enter(regs, (pc), regs", 1, true) ~= nil)
+    test(declarations.buildersFor(sources):find("staged.leave(b, ", 1, true) ~= nil)
 end
 
 -- What `generate` raises when the sample handler's body is `body`, its
