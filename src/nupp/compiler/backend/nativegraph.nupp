@@ -61,7 +61,7 @@ local function signExtension(block: any, index: integer): (integer?, integer)
         or high == nil
         or sign <= 0
         or sign & sign - 1 ~= 0
-        or high ~= -(sign << 1)
+        or high ~= ~(sign | sign - 1)
     then
         return nil, 0
     end
@@ -70,7 +70,7 @@ local function signExtension(block: any, index: integer): (integer?, integer)
         width = width + 1
     end
     local low = made(kept)
-    if low ~= nil and block.op[low] == "IAnd" and literal(block.args[low][2]) == (sign << 1) - 1 then
+    if low ~= nil and block.op[low] == "IAnd" and literal(block.args[low][2]) == sign | sign - 1 then
         return block.args[low][1], width
     end
 
