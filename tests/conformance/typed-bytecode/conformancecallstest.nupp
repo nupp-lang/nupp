@@ -2,12 +2,9 @@
 -- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes): a case
 -- for each declaration of the call, failure and dynamic families
 -- (src/nupp/runtime/typed/handlers), each a program the lowering writes that
--- opcode for and the answer it gives. They are pending until the lowering
--- writes typed calls (`interp-conformance-run`).
+-- opcode for and the answer it gives.
 local conformance = require("tests.helpers.conformance")
 local test = require("assert")
-
-local INTERPRETER = {pending = "core-interpreter"}
 
 conformance.case("typed-bytecode#typed-opcodes", "CALL a function of the module is called by its id", function(): nil
     conformance.lowersTo(
