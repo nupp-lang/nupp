@@ -351,7 +351,8 @@ export record Writer is byteio.Writer
             end
         end
         local backend = self.owner.backend as contract.Provider
-        local sent: integer
+        -- A provider in plain Lua may answer a fraction, which the check answers for.
+        local sent: number
         local gone: boolean
         if valueType(data) == "string" then
             sent, gone = backend:write(self.handle, tostring(data))
@@ -376,7 +377,7 @@ export record Writer is byteio.Writer
             self.gone = true
         end
 
-        return sent
+        return sent as integer
     end
 
     --- Writes every byte, suspending as often as the pipe makes it. Returns how
@@ -874,10 +875,12 @@ export record Process is io.File, own.Affine<self._drop>
             else
                 pending = spanString(input as span.Span<uint8>)
             end
-            local maximum = given.maxoutputbytes or 268435456
-            if type(maximum) ~= "number" or maximum < 0 or maximum ~= math.floor(maximum) then
+            -- Plain Lua may give a fraction, which the check answers for.
+            local asked: number = given.maxoutputbytes or 268435456
+            if type(asked) ~= "number" or asked < 0 or asked ~= math.floor(asked) then
                 error("nupp: process maximum output must be a non-negative integer", 2)
             end
+            local maximum = asked as integer
             local stdin = own.borrow(self.stdin)
             local stdout = own.borrow(self.stdout)
             local stderr = own.borrow(self.stderr)
