@@ -317,6 +317,13 @@ function M.aStringMadeFromBytesAndReadAsBytesBecomesABuffer()
     testAssert.eq(table.concat(errors, "; "), "", "the output checks by edition 2")
 end
 
+function M.aLiteralThatIsNotTextIsFlagged()
+    local plan = planned("local magic = \"\\x89PNG\"\nreturn magic\n")
+    local flags = flaggedOnly(plan, "bytes")
+    testAssert.eq(#flags, 1, "its bytes belong in `bytes`")
+    testAssert.eq(flags[1].line, 1, "at the literal")
+end
+
 function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()
     local src = "local function at(s: string, k: integer): string\n    return s:sub(k)\nend\nreturn at\n"
     local dir = tempProject({["nupp.lua"] = "return {}\n", ["at.nupp"] = src})
@@ -328,7 +335,11 @@ function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()
     testAssert.eq(flag.diagnostic.severity, "warning", "as a warning")
     testAssert.eq(flag.rule, "position", "with its rule")
     testAssert.eq(flag.diagnostic.notes[1], "rule: position", "which --json carries as a note")
-    testAssert.eq(flag.diagnostic.message, "`k` is a position the tool cannot follow to where it was counted", "and its reason")
+    testAssert.eq(
+        flag.diagnostic.message,
+        "`k` is a position the tool cannot follow to where it was counted",
+        "and its reason"
+    )
     testAssert.eq(flag.line, 2, "at its line")
     testAssert.eq(flag.col, 18, "and column")
     testAssert.eq(flag.diagnostic.span.file, path, "in its file")

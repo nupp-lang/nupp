@@ -322,7 +322,7 @@ static void codeaddcontract (void) {
 
 /* Code published at run time: refused under the default no-JIT gate; with
  * NUPP_CORE_JIT=1 mapped writable, then executable, not writable and run,
- * then freed. */
+ * then freed, which needs no JIT. */
 static void codepublication (void) {
   assert(!unsetenv("NUPP_CORE_JIT"));
   assert(!nupp_core_code(CODE_MAP, NULL, sizeof(samplecode)));
@@ -359,8 +359,12 @@ static void codepublication (void) {
   codechannelcontract();
   codestorecontract();
   codeaddcontract();
+  code = (unsigned char *)(uintptr_t)nupp_core_code(CODE_MAP, NULL,
+                                                    sizeof(samplecode));
+  assert(code);
   assert(!unsetenv("NUPP_CORE_JIT"));
-  assert(!nupp_core_code(CODE_FREE, code, sizeof(samplecode)));
+  assert(!nupp_core_code(CODE_PROTECT, code, sizeof(samplecode)));
+  assert(nupp_core_code(CODE_FREE, code, sizeof(samplecode)) == 1);
   assert(!nupp_core_code(CODE_TAKE, NULL, 1));
 }
 

@@ -35,8 +35,19 @@ export type Operation = {
     variadic: boolean,
 
     --- `pure`; `trap`, pure where it runs but undefined for some operands;
-    --- `read` or `write` of memory; or `call`, which may do anything.
+    --- `read` or `write` of memory; `call`, which may do anything; or `guard`,
+    --- which leaves the function where its condition does not hold, so what
+    --- comes after it may rest on it.
     effect: string
+}
+
+--- Where the interpreter goes on when a `Guard` fails: the byte of the
+--- instruction, and the slots whose values follow, each its place in its
+--- window and the position of the ABI argument that window starts at.
+export type FrameState = {
+    pc: integer,
+    slots: {integer},
+    bases: {integer}
 }
 
 export type Graph = {
@@ -97,17 +108,25 @@ export type Graph = {
 
 -- The operations tier 2's graph adds. A slot is read and written through the
 -- base of its class's window, `RuntimeCall`'s first operand is its declaration
--- ({module, name, params, result, effect}), and `CodeAddress` is the address
--- of an instruction of the function being compiled.
+-- ({module, name, params, result, effect}), `CodeAddress` is the address of an
+-- instruction of the function being compiled, and `FunctionAddress` of one of the
+-- function a typed call names.
+--
+-- `Guard` goes on where its first operand holds and otherwise has the
+-- interpreter go on at the instruction its second, a FrameState, names. After
+-- them come the handler ABI's arguments but the first, and then the value of
+-- each slot the state lists, which the frame does not hold yet.
 const ADDED: {
     [string]: Operation
 } = {
     ValueOf = {result = "V", operands = {"i"}, variadic = false, effect = "pure"},
     ValueBits = {result = "I", operands = {"v"}, variadic = false, effect = "pure"},
     CodeAddress = {result = "I", operands = {"#"}, variadic = false, effect = "pure"},
+    FunctionAddress = {result = "I", operands = {"#", "#"}, variadic = false, effect = "pure"},
     SlotLoad = {result = "*", operands = {"i", "#"}, variadic = false, effect = "read"},
     SlotStore = {result = "-", operands = {"i", "a", "#"}, variadic = false, effect = "write"},
-    RuntimeCall = {result = "*", operands = {"#"}, variadic = true, effect = "call"}
+    RuntimeCall = {result = "*", operands = {"#"}, variadic = true, effect = "call"},
+    Guard = {result = "-", operands = {"i", "#"}, variadic = true, effect = "guard"}
 }
 
 -- The effect of each shared operation that is not pure.
@@ -182,6 +201,10 @@ const EDGES: {[string]: integer} = {jump = 1, branch = 2, ["return"] = 0, fail =
 --- How many of the first parameters of a block a `leave` resumes at come from
 --- the dispatch that resumes it: the handler ABI's arguments.
 export const RESUMED = 6
+
+--- The operands of a `Guard` ahead of its slots' values: the condition, the
+--- state, and the ABI's arguments but `pc`.
+export const GUARD_OPERANDS = 2 + RESUMED - 1
 
 -- The room a run of parameters or arguments starts with once it moves.
 const FIRST_ROOM = 4
@@ -327,6 +350,19 @@ end
 --- Replaces operand `index` of instruction `id`.
 export function setArgument(g: Graph, id: integer, index: integer, operand: any): nil
     g.arguments[g.argumentStarts[id] + index - 1] = operand
+end
+
+--- Adds `operands` to those instruction `id` has.
+export function addArguments(g: Graph, id: integer, operands: {any}): nil
+    local start, count = g.argumentStarts[id], g.argumentCounts[id]
+    local moved = #g.arguments + 1
+    for index = 1, count do
+        g.arguments[#g.arguments + 1] = g.arguments[start + index - 1]
+    end
+    for _, operand in ipairs(operands) do
+        g.arguments[#g.arguments + 1] = operand
+    end
+    g.argumentStarts[id], g.argumentCounts[id] = moved, count + #operands
 end
 
 -- An instruction of block `at` with no place in it yet; the caller links it.

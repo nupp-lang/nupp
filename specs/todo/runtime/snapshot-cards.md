@@ -40,11 +40,18 @@ card table beside this one later. It follows the
 
 ### Layout descriptions
 
-The lowering writes one layout description per type into the image: size,
-alignment and the offsets of reference fields. A collected object's header
-names its description, and a frame, region or owned object's description comes
-from its slot or its frame layout table. Tracing, worker transfer and snapshot
-walks call one walk over it.
+A type's description is two counts: its reference words and its raw words. The
+lowering puts every reference first and makes each field a word, so the counts
+give the size and where each reference is. The image carries them in each
+instruction that allocates the type and in each typed signature that names it.
+A collected object's header holds them as what it traces and its size, and a
+frame, region or owned object's as its layout word.
+
+`nupp.runtime.core.storagelayout` reads the counts from an object of any class.
+Captures, saves and copies to another worker ask it. The collector traces a
+collected object by the count in its header. It scans a task's data stack word
+by word, because a stack also holds arrays and tables' backing, and a raw word
+there can keep an object alive but never free one.
 
 ### Snapshot cards
 
@@ -176,8 +183,8 @@ graph TD
 - [ ] `cards-stores` Mark what each store changes (**PHASE**)
   - [ ] `cards-layouts` Walk every storage class by one layout description (R1)
     - Depends on spec: `core-interpreter`
-    - The image carries one layout description per type, and an in-process test walks a frame, a region and a collected object of the same type and finds the same references through the one walk.
-    - Tracing, worker transfer and snapshot walks of typed objects call that walk, and `childwalk.nupp` and `objectwalk.nupp` serve only today's object kinds.
+    - An in-process test reads the same two counts from a frame, a region and a collected object of the same type, and the collector's walk of the collected one finds exactly the references they name.
+    - Captures, saves and worker copies of typed objects read a type's counts through `storagelayout` alone.
   - [ ] `cards-tables` Map a snapshot card table per chunk (R2)
     - While marking is on, each chunk maps the table at one byte per 512-byte card, and an in-process test reads the expected card bytes after a scalar, a vector and a reference store into a collected object.
     - A minor collection of today's collector clears no snapshot card, by an in-process test that interleaves both.

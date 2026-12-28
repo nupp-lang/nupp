@@ -118,7 +118,7 @@ const REPORTED: {
 const FIXED: {[string]: string} = {NUPP2152 = "number", NUPP2153 = "sized", NUPP2154 = "table"}
 
 --- The edition 2 diagnostics the tool flags rather than fixes, by code.
-const REFUSED: {[string]: string} = {NUPP2155 = "constant", NUPP2156 = "position"}
+const REFUSED: {[string]: string} = {NUPP2155 = "constant", NUPP2156 = "position", NUPP2170 = "bytes"}
 
 local isToken = cst.isToken
 

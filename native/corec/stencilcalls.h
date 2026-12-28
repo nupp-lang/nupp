@@ -21,6 +21,7 @@ struct stitchedexit {
   void *regs;
   void *ints;
   void *floats;
+  uint64_t failed; /**< Whether it left because a guess was wrong. */
 };
 
 /** Where stitched code goes on once the runtime did an instruction for it. */

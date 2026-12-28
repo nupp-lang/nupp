@@ -167,7 +167,7 @@ static _Thread_local struct stitchedexit stepped;
 static HANDLER uint64_t stepover (void *pc, void *regs, void *ints,
                                   void *floats, void *ctx, void *frame) {
   (void)ctx;
-  stepped = (struct stitchedexit){pc, frame, regs, ints, floats};
+  stepped = (struct stitchedexit){pc, frame, regs, ints, floats, 0};
 
   return 0;
 }
@@ -302,7 +302,7 @@ static const struct stitchedmove *onward (uint64_t answer, void *ctx,
     }
 
     answer =
-        checked(scope, stitching_resume(ctx, next->frame, next->pc, scope));
+        checked(scope, stitching_resume(ctx, next->frame, next->pc, 0, scope));
   }
 
   if (answer == STITCHING_FAILED) {
@@ -315,9 +315,12 @@ static const struct stitchedmove *onward (uint64_t answer, void *ctx,
 /* The instruction at `pc` in `at`, with the frame's windows. */
 static struct stitchedexit within (void *at, void *pc) {
   return (struct stitchedexit){
-      pc, at, native_loadPointer(at, OFFSET(frames_Frame, values)),
+      pc,
+      at,
+      native_loadPointer(at, OFFSET(frames_Frame, values)),
       native_loadPointer(at, OFFSET(frames_Frame, integers)),
-      native_loadPointer(at, OFFSET(frames_Frame, floats))};
+      native_loadPointer(at, OFFSET(frames_Frame, floats)),
+      0};
 }
 
 const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
@@ -328,7 +331,7 @@ const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
 
   depart(from);
 
-  return onward(checked(scope, stitching_resume(ctx, at, pc, scope)), ctx,
+  return onward(checked(scope, stitching_resume(ctx, at, pc, 0, scope)), ctx,
                 &next);
 }
 
@@ -360,7 +363,7 @@ const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
     return go(&next, STITCHING_INTERPRET);
   }
 
-  answer = checked(scope, stitching_resume(ctx, next.frame, next.pc, scope));
+  answer = checked(scope, stitching_resume(ctx, next.frame, next.pc, 0, scope));
 
   return onward(answer, ctx, &next);
 }
@@ -455,14 +458,18 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
         return result;
       }
 
-      /* It left at once, for the interpreter to run this instruction. */
-      if (next->pc == before.pc && next->frame == before.frame) {
+      /* It left at once, for the interpreter to run this instruction. Where it
+       * did over a wrong guess, the code below it may. */
+      if (!next->failed && next->pc == before.pc &&
+          next->frame == before.frame) {
         return 0;
       }
     }
 
-    answer =
-        checked(scope, stitching_resume(ctx, next->frame, next->pc, scope));
+    uint64_t failed = next->failed;
+    next->failed = 0;
+    answer = checked(
+        scope, stitching_resume(ctx, next->frame, next->pc, failed, scope));
   }
 
   return 0;
@@ -475,7 +482,7 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
 
 /* Does what `answer` says from here, then goes on in the interpreter. */
 #define FOLLOW(answer)                                                         \
-  struct stitchedexit next = {pc, frame, regs, ints, floats};                  \
+  struct stitchedexit next = {pc, frame, regs, ints, floats, 0};               \
   uint64_t result = follow((answer), ctx, &next);                              \
                                                                                \
   if (!next.pc) {                                                              \
@@ -540,7 +547,7 @@ static HANDLER uint64_t returned (void *pc, void *regs, void *ints,
     GO_ON(HANDLERS, pc, regs, ints, floats, ctx, frame);
   }
 
-  struct stitchedexit next = {pc, frame, regs, ints, floats};
+  struct stitchedexit next = {pc, frame, regs, ints, floats, 0};
   uint64_t result = step(ctx, &next);
 
   if (!next.pc) {
@@ -549,8 +556,8 @@ static HANDLER uint64_t returned (void *pc, void *regs, void *ints,
 
   if ((uint64_t)(uintptr_t)next.frame == caller) {
     result = follow(
-        checked(scope, stitching_resume(ctx, next.frame, next.pc, scope)), ctx,
-        &next);
+        checked(scope, stitching_resume(ctx, next.frame, next.pc, 0, scope)),
+        ctx, &next);
 
     if (!next.pc) {
       return result;

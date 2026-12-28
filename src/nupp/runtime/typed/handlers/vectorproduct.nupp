@@ -351,8 +351,10 @@ export function mulI64x2(
             if native.word(right64) == 0x8000000000000000ULL then
                 overflow = true
             end
-        elseif left64 ~= 0 and native.index(result) // left64 ~= right64 then
-            overflow = true
+        elseif left64 ~= 0 then
+            if native.index(result) // left64 ~= right64 then
+                overflow = true
+            end
         end
         native.store64(out, 0, result)
     end
@@ -366,8 +368,10 @@ export function mulI64x2(
             if native.word(right64) == 0x8000000000000000ULL then
                 overflow = true
             end
-        elseif left64 ~= 0 and native.index(result) // left64 ~= right64 then
-            overflow = true
+        elseif left64 ~= 0 then
+            if native.index(result) // left64 ~= right64 then
+                overflow = true
+            end
         end
         native.store64(out, 8, result)
     end

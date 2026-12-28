@@ -53,8 +53,8 @@ typedef struct servicescope_ServiceScope {
        (void *ctx, void *frame, void *pc, void *scope),                        \
        (ctx, frame, pc, scope))                                                \
   CALL(uint64_t, stitching_resume,                                             \
-       (void *ctx, void *frame, void *pc, void *scope),                        \
-       (ctx, frame, pc, scope))                                                \
+       (void *ctx, void *frame, void *pc, uint64_t failed, void *scope),       \
+       (ctx, frame, pc, failed, scope))                                        \
   CALL(uint64_t, stitching_within,                                             \
        (void *ctx, void *frame, void *pc, void *scope),                        \
        (ctx, frame, pc, scope))                                                \

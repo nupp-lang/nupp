@@ -133,6 +133,7 @@ function M.handlersKeepTheBindingTimeRules(): nil
         {"step(pc, regs, ints, floats, ctx, frame)", "no handler calls another handler"},
         {"if ints == nil then\n        return 0ULL\n    end", "a slow path is a runtime call"},
         {"native.assume(regs)", "`assume` applies only"},
+        {"ops.assume(ctx, frame, pc, 1ULL)", "`assume` applies only"},
         {"heap.allocate(ctx, 16)", "its family does not allocate, and it calls heap.allocate"},
         {"slots.read(regs, 0, native.load(ints))", "slot operands are static"},
         {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"},
@@ -148,6 +149,14 @@ function M.handlersKeepTheBindingTimeRules(): nil
         test(problem:find("sample.nupp:", 1, true) ~= nil, problem)
         test(problem:find("handler nop", 1, true) ~= nil, problem)
     end
+
+    -- A family with a profile site may assume, and a site is of a register.
+    local assuming: any = {
+        ["fields.nupp"] = FIELDS,
+        ["sample.nupp"] = (FAMILY:gsub("allocates = false", "profile = \"a\", allocates = false", 1))
+    }
+    local problem = refusal({list = HEADER .. "NOP\n", families = assuming}) or ""
+    test(problem:find("a profile of operand a, which is no register", 1, true) ~= nil, problem)
 
     -- What the instruction decides stays static through locals and pure
     -- reads, and a family that allocates may.
@@ -346,7 +355,14 @@ function M.valueInstructionsNameTheirHandlers(): nil
         ["JT.V"] = "jtV",
         ["JF.V"] = "jfV",
         ["NOT.V"] = "notV",
-        ["ISNIL.V"] = "isnilV"
+        ["ISNIL.V"] = "isnilV",
+        ["LISTLEN"] = "listlen",
+        ["LISTGET.I64"] = "listgetI64",
+        ["LISTGET.F64"] = "listgetF64",
+        ["LISTGET.V"] = "listgetV",
+        ["LISTSET.I64"] = "listsetI64",
+        ["LISTSET.F64"] = "listsetF64",
+        ["LISTSET.V"] = "listsetV"
     }
     local calling = {
         ["GETKEY.V"] = "getkeyV",

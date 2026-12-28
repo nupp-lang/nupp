@@ -146,7 +146,8 @@ from bytes, with `string.char` or a bytes value's `tostring()`, reads from a
 file, with `io.read`, `io.lines` or an open file's `read` and `lines`, or
 receives from a C function as a `cstring`, is checked where it is made, and one
 that is not UTF-8 raises an error there that names `bytes`, where binary data
-belongs. A literal, and a string made from other strings, is text already.
+belongs. A literal that is not UTF-8, such as `"\xe9"`, is an error where it is
+written (`NUPP2170`). A string made from other strings is text already.
 Edition 1 strings hold any bytes.
 
 ### Migrating to edition 2
@@ -175,9 +176,9 @@ edition 2 reads differently is reported as a `NUPP2157` warning with its rule
 (`loop`, `position`, `bytes`, `sized`, `constant`, `groups` or `manifest`) and its reason, and is
 left as it was: a position held in a name the tool cannot follow, a numeric key
 into a table with no declared type, a string made from bytes, a file read or C
-that is used as more than bytes, a long sized name the package declares as a
-type of its own, which edition 1 read as the builtin, and a constant no edition
-2 type holds.
+that is used as more than bytes, a literal that is not UTF-8, a long sized name
+the package declares as a type of its own, which edition 1 read as the builtin,
+and a constant no edition 2 type holds.
 
 The `groups.lua` in the package's `tests` directory is renamed `groups.nupp`
 when it checks as Nupp and reads the same in both editions. Otherwise it stays, and the `groups` warnings

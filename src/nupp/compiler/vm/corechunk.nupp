@@ -37,6 +37,7 @@ local callableruntime = require("nupp.runtime.provider.corecallable")
 -- (frozenvalues).
 local frozenruntime = require("nupp.runtime.provider.corefrozen")
 local fs = require("nupp.compiler.fs")
+local hash = require("nupp.compiler.hash")
 local builtinextensions = require("nupp.compiler.builtinextensions")
 
 -- The module cache's parts, required on first use rather than with this module.
@@ -64,6 +65,12 @@ end
 const VERSION = 8
 -- The module a chunk is compiled as; it is never registered by name.
 const MODULE = "nupp.chunk"
+-- What stands for a module in the declaration keys of a chunk and of a unit, before
+-- a digest of the source: every chunk is one module to the checker, and a unit may
+-- take the name of the program's own. No module's name has a colon.
+const CHUNK_SOURCE = "nupp.chunk:"
+const UNIT_SOURCE = "nupp.unit:"
+const IDENTITY_DIGITS = 32
 -- The checker reads a source as plain Lua by this suffix.
 const LUA_SUFFIX = ".lua"
 -- A chunk is the body of a function of `...`, whose globals are fields of
@@ -438,16 +445,29 @@ local lastCheck: {
 -- The source text being compiled now, which the check made for it records.
 local compilingText: string? = nil
 
--- What checking a chunk's tree as module `name` finds.
+-- What stands for a module in the declaration keys of `source`, which is of kind
+-- `kind`. A save keeps those keys, so the digest is one every build computes alike.
+local function sourceIdentity(kind: string, source: string): string
+    return kind .. hash.sha256(source):sub(1, IDENTITY_DIGITS)
+end
+
+-- What checking a chunk's tree as module `name` finds. Its declaration keys name
+-- `source` for the module, when that is given.
 local function checked(
     tree: any,
     path: string,
     name: string,
     moduleInstance: boolean?,
     strict: boolean?,
-    closed: boolean?
+    closed: boolean?,
+    source: string?
 ): {any}
-    local options = {moduleName = name, strict = strict == true, lints = {["unused-binding"] = "off"}}
+    local options = {
+        moduleName = name,
+        declarationModule = source,
+        strict = strict == true,
+        lints = {["unused-binding"] = "off"}
+    }
     local session: any = nil
     if moduleInstance and recording then
         recording = false
@@ -493,7 +513,7 @@ export function describe(
         return nil, problem
     end
     eachArguments(tree.root, positional)
-    local diagnostics = checked(tree, path, MODULE, nil, nil, closed)
+    local diagnostics = checked(tree, path, MODULE, nil, nil, closed, sourceIdentity(CHUNK_SOURCE, text))
     tree.moduleName = tree.moduleName or MODULE
     eachArguments(tree.root, untyped)
     local catalog = program.describe(
@@ -660,9 +680,8 @@ export function describeModule(
             name = name .. "_"
         end
         arguments = name
-        -- Spliced into the module, so it is checked by the module's edition: it
-        -- names no type and indexes no array, which every edition reads alike, and
-        -- calls nothing the checker refuses in a program.
+        -- Spliced into the module, so it calls nothing the checker refuses in a
+        -- program.
         opening = opening .. (
             "local %s: {[any]: any} = {} do local argv = (_G as any).arg as {[any]: any} "
             .. "local count = #(argv as {any}) %s[0] = count for i = 1, count do %s[i] = argv[i] end end "
@@ -708,7 +727,7 @@ export function describeModule(
         return nil, wrappedProblem
     end
     -- What was put in front of the file's first statement isn't one the file wrote,
-    -- so imports still stand first.
+    -- so imports still stand first, and it isn't in the file's edition.
     local closingAt = (openingAt as integer) + #opening
     for _, stat in ipairs(tree.root.blocks[1] and tree.root.blocks[1].stats or {}) do
         local token = cst.firstToken(stat)
@@ -943,10 +962,16 @@ export function recordFactory(text: string): (string, string)
 end
 
 --- What a unit's tree says as strict module `name`, and the module's value. `types`
---- are types it may name beside the prelude's.
-export function checkUnit(tree: any, path: string, name: string, types: {[string]: any}): ({any}, any)
+--- are types it may name beside the prelude's. `identity` is what the unit was made
+--- from, which tells its declarations from other units'.
+export function checkUnit(tree: any, path: string, name: string, types: {[string]: any}, identity: string): ({any}, any)
     markOpening(tree.root)
-    local options = {moduleName = name, strict = true, types = types}
+    local options = {
+        moduleName = name,
+        declarationModule = sourceIdentity(UNIT_SOURCE, identity),
+        strict = true,
+        types = types
+    }
     local diagnostics, value = checker.check(tree, path, unitEnvironment(), options)
 
     return diagnostics, value

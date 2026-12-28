@@ -28,6 +28,15 @@ local function configureGpuCosts(path: string?): (boolean, string?)
     return ok and problem == nil, problem ~= nil and tostring(problem) or nil
 end
 
+-- Ends the recording of the program's profiles and writes them to `path`: why it could
+-- not, or nil.
+local function writeProfile(path: string): string?
+    local profiles = require("nupp.core.native.profiles")
+    local written, problem = require("nupp.compiler.fs").writeFile(path, profiles.encode(profiles.finish()))
+
+    return not written and "cannot write " .. path .. ": " .. tostring(problem) or nil
+end
+
 -- The module a program that declares none runs as on the core.
 const CORE_PROGRAM_MODULE = "main"
 
@@ -86,7 +95,11 @@ local function runProgram(options: any, directory: string): integer
     if values.core ~= nil and values.core ~= "typed" then
         return usageError("--core takes `typed`")
     end
-    if values.core == "typed" then
+    if values.writeProfile == "" then
+        return usageError("--write-profile needs an output path")
+    end
+    -- Only typed functions are profiled, since only they are compiled ahead of time.
+    if values.core == "typed" or values.writeProfile ~= nil then
         require("nupp.compiler.vm.coregraphexecutable").useTyped(true)
     end
     local watching = values.watch == true
@@ -225,9 +238,16 @@ local function runProgram(options: any, directory: string): integer
     if coreIO then
         rawset(coreIO, "cli", cliModule)
     end
+    local recording = values.writeProfile ~= nil and require("nupp.core.native.profiles").begin()
     activateArguments(programArg)
     local ok, runErr = pcall(chunk, unpack(programArgs))
     activateArguments(toolArg)
+    local profileError: string? = nil
+    if recording then
+        profileError = writeProfile(values.writeProfile)
+    elseif values.writeProfile ~= nil then
+        profileError = "--write-profile: this runtime records nothing"
+    end
     if coreIO then
         rawset(coreIO, "cli", originalCLI)
     end
@@ -243,15 +263,17 @@ local function runProgram(options: any, directory: string): integer
     if coreWatch ~= nil then
         coreWatch.finish()
     end
-    if gpuCostsError ~= nil then
-        io.stderr:write(errors.message(gpuCostsError) .. "\n")
+    for _, problem in ipairs({gpuCostsError or "", profileError or ""}) do
+        if problem ~= "" then
+            io.stderr:write(errors.message(problem) .. "\n")
+        end
     end
     if not ok then
         io.stderr:write(errors.message(runErr) .. "\n")
         return 1
     end
 
-    return gpuCostsError ~= nil and 1 or 0
+    return (gpuCostsError ~= nil or profileError ~= nil) and 1 or 0
 end
 
 local function run(options: any): integer
@@ -305,6 +327,11 @@ local record Run
     --- Write GPU operation costs and device timestamps to this JSONL file.
     @cli(value = "PATH")
     gpuCosts: string?
+
+    --- Write what the program's functions did, for `nupp build --profile` to guess
+    --- from.
+    @cli(value = "FILE")
+    writeProfile: string?
 
     --- The interpreter to run on: `typed` holds the numbers the checker
     --- typed unboxed, in the typed core's registers.

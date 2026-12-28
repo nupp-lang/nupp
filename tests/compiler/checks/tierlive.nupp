@@ -34,6 +34,7 @@ local arm: any = loader("nupp.compiler.backend.arm64.encode")
 local code: any = loader("nupp.compiler.backend.x64.code")
 local context: any = loader("nupp.runtime.core.context")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local entrycode: any = loader("nupp.core.optimize.entries")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local graphstage: any = loader("nupp.compiler.pe.graphstage")
 local lower: any = loader("nupp.core.optimize.lower")
@@ -165,10 +166,11 @@ end
 
 local structs: {[string]: {[string]: integer}} = {}
 
-const FIELD_BYTES: {[string]: integer} = {uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD}
+-- The bytes of each type a struct's field may have.
+const FIELD_BYTES: {[string]: integer} = {boolean = 1, uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD, int64 = WORD}
 
 -- The byte of `field_` in struct `name` of the runtime module `moduleName`, read
--- from its source.
+-- from its source: each field is aligned to its size, as C lays it out.
 local function offsetOf(moduleName: string, name: string, field_: string): integer
     local key = moduleName .. "." .. name
     local offsets = structs[key]
@@ -178,10 +180,11 @@ local function offsetOf(moduleName: string, name: string, field_: string): integ
         local found: {[string]: integer} = {}
         local offset: integer = 0
         for line in (body .. "\n"):gmatch("([^\n]*)\n") do
-            local declared, kind = line:match("^    ([%w_]+): (%w+)$")
+            local declared, kind = line:match("^    ([%w_]+): ([%w.]+%*?)%??$")
             if declared ~= nil then
                 -- One of another type leaves those after it unknown.
-                local bytes = FIELD_BYTES[kind as string] or 1 << 40
+                local pointer = (kind as string):sub(-1) == "*"
+                local bytes = pointer and WORD or FIELD_BYTES[kind as string] or 1 << 40
                 offset = (offset + bytes - 1) // bytes * bytes
                 found[declared as string] = offset
                 offset += bytes
@@ -210,6 +213,7 @@ local type Runtime = {
 }
 
 local FRAMES = "nupp.runtime.core.frames"
+const HEAP = "nupp.runtime.vm.heap"
 local CATALOG = "nupp.runtime.core.guestcatalog"
 
 -- The address in what `tostring` says of `object`.
@@ -379,21 +383,6 @@ local function x64Entry(entries: integer, exits: integer, arena: integer, guest:
     return code.finish(b).bytes
 end
 
--- Calls the C function at `target` for code of the owned backend, whose return
--- address is the arena's first word. A boolean comes back in one byte.
-local function x64Bridge(target: integer, boolean_: boolean): string
-    local b = code.new()
-    code.write(b, x64.moveImmediate(RAX, target))
-    code.write(b, x64.registers(32, "\xff", 2, RAX))
-    if boolean_ then
-        code.write(b, "\x0f\xb6\xc0")
-    end
-    x64Load(b, R10, R15, 0)
-    code.write(b, x64.registers(32, "\xff", 4, R10))
-
-    return code.finish(b).bytes
-end
-
 const SP = 31
 const X23 = 23
 const X30 = 30
@@ -490,13 +479,23 @@ export type Function = {
     opcodes: {integer},
     entry: integer,
     resumes: {[integer]: integer},
-    code: integer
+    code: integer,
+
+    --- By instruction whose guard's failures are counted, the address that counts them.
+    failures: {[integer]: integer}?,
+
+    --- Changes the allocation ahead of its check (graphstage's `allocated`).
+    allocated: (function(any, any): nil)?
 }
 
 --- What this process installs into.
 export type Live = {
     runtime: Runtime,
     machine: string,
+
+    --- The entry's address.
+    handler: integer,
+
     entries: integer,
     count: integer,
     exits: integer,
@@ -504,9 +503,22 @@ export type Live = {
     --- By address, the opcode byte each marked instruction had.
     marked: {[integer]: integer},
 
+    --- By address, the entry of each marked instruction.
+    places: {[integer]: integer},
+
+    --- By address in the dispatch table, what `install` replaced there.
+    jumps: {[integer]: string},
+
+    --- By opcode, from 1, the handler the table had when this process started.
+    firstTier: {string},
+
     --- By function name, what its calls are bound to.
     bound: {[string]: integer}
 }
+
+-- The jumps. While functions are stitched, their handlers look a jump that goes
+-- on up by its opcode in memory, which is not its own where `install` marked it.
+const JUMPS: {[string]: boolean} = {Jmp = true, JmpIf = true, JmpIfNot = true}
 
 local function installed(bytes: string): integer
     local at = map(#bytes)
@@ -516,31 +528,57 @@ local function installed(bytes: string): integer
     return at
 end
 
--- Has the interpreter run every opcode of this process, with none of the first
--- tier's handlers in its place.
-local function interpretAll(runtime: Runtime): nil
-    for index, name in ipairs(runtime.handlers) do
-        if index - 1 ~= runtime.spare then
-            local own = runtime.symbols["step_" .. name] or runtime.symbols["gueststep_" .. name]
-            assert(own ~= nil, "the runtime has no handler " .. name)
-            poke(runtime.dispatch + (index - 1) * WORD, wordBytes(own))
-        end
-    end
+-- Where the dispatch table has the handler of the opcode at `index`, from 1.
+local function handlerPlace(runtime: Runtime, index: integer): integer
+    return runtime.dispatch + (index - 1) * WORD
 end
 
---- Puts the entry in this process's dispatch table, and the interpreter's own handlers
---- everywhere else.
+-- The interpreter's own handler of the opcode at `index`, from 1.
+local function ownHandler(runtime: Runtime, index: integer): string
+    local own = assert(runtime.symbols["nupp_dispatch"], "the interpreter's own handlers are not in a table")
+
+    return bytesAt(own + (index - 1) * WORD, WORD)
+end
+
+-- Has the interpreter run every opcode of this process, with none of the first
+-- tier's handlers in its place. Answers what it replaced, by opcode from 1.
+local function interpretAll(runtime: Runtime): {string}
+    local replaced: {string} = {}
+    for index in ipairs(runtime.handlers) do
+        local place = handlerPlace(runtime, index)
+        replaced[index] = bytesAt(place, WORD)
+        if index - 1 ~= runtime.spare then
+            poke(place, ownHandler(runtime, index))
+        end
+    end
+
+    return replaced
+end
+
+--- Lays out the entry, which each `install` puts in this process's dispatch table, and
+--- puts the interpreter's own handlers everywhere else.
 export function open(): Live
     local runtime = findRuntime()
-    interpretAll(runtime)
+    local firstTier = interpretAll(runtime)
     local machine = (targetlayout.hostKey() as string):match("^[^-]+") as string
     local entries, arena = map(ENTRIES * 2 * WORD), map(ARENA_BYTES)
     local exits = arena + ARENA_BYTES - 128
     local build = machine == ARM64 and arm64Entry or x64Entry
     local made = build(entries, exits, arena, runtime.context)
-    poke(runtime.dispatch + runtime.spare * WORD, wordBytes(installed(made)))
 
-    return {runtime = runtime, machine = machine, entries = entries, count = 0, exits = exits, marked = {}, bound = {}}
+    return {
+        runtime = runtime,
+        machine = machine,
+        handler = installed(made),
+        entries = entries,
+        count = 0,
+        exits = exits,
+        marked = {},
+        places = {},
+        jumps = {},
+        firstTier = firstTier,
+        bound = {}
+    }
 end
 
 local function catalogWord(live: Live, name: string): integer
@@ -566,9 +604,24 @@ export function codeOf(live: Live, id: integer): (integer, integer)
     ), peek(info + offsetOf(FRAMES, "FunctionInfo", "instructionCount"))
 end
 
---- The bytecode at `at`, `count` instructions.
-export function instructionsAt(at: integer, count: integer): string
-    return bytesAt(at, count * INSTRUCTION_BYTES)
+--- The bytecode at `at`, `count` instructions, as it was compiled.
+export function instructionsAt(live: Live, at: integer, count: integer): string
+    local out: {string} = {}
+    for index = 0, count - 1 do
+        local pc = at + index * INSTRUCTION_BYTES
+        local bytes = bytesAt(pc, INSTRUCTION_BYTES)
+        local opcode = live.marked[pc]
+        out[index + 1] = opcode == nil and bytes or string.char(opcode) .. bytes:sub(2)
+    end
+
+    return table.concat(out)
+end
+
+--- The address of function `id`'s profile (nupp.runtime.core.profiles), which it has.
+export function profileAt(live: Live, id: integer): integer
+    local field_ = offsetOf(FRAMES, "WindowPlan", "profile")
+
+    return peek(catalogWord(live, "plans") + id * (field_ + WORD) + field_)
 end
 
 local function layout(text: string): integer
@@ -589,7 +642,7 @@ local function bind(live: Live, name: string, boolean_: boolean): integer
         or symbols[(parent as string) .. (last as string) .. "_" .. (exported as string)]
     assert(at ~= nil, "the runtime has no " .. name)
     if live.machine ~= ARM64 then
-        at = installed(x64Bridge(at, boolean_))
+        at = installed(entrycode.callThrough(at, boolean_))
     end
     live.bound[name] = at
 
@@ -606,7 +659,8 @@ local function placed(live: Live, made: Function): (any, any)
         scope = context.SERVICE_SCOPE,
         layout = layout,
         entry = made.entry,
-        resumes = made.resumes
+        resumes = made.resumes,
+        failures = made.failures
     }
     local graph = lower.run(made.graph, place)
     flatverify.verify(graph)
@@ -626,11 +680,14 @@ end
 
 --- Compiles `made` for this processor and enters it from now on wherever its
 --- bytecode is dispatched. Answers how many bytes of code it is.
+--- @raises string when a check refuses the code
 export function install(live: Live, made: Function): integer
     local place, graph = placed(live, made)
     local emitted = graphstage.emit(flatverify.nested(graph, "handler"), {
         machine = live.machine,
-        dispatch = context.DISPATCH_TABLE
+        dispatch = context.DISPATCH_TABLE,
+        check = true,
+        allocated = made.allocated
     })
     assert(emitted.frameBytes < ARENA_BYTES // 2, "the code outgrows its arena")
     local booleans: {[string]: boolean} = {}
@@ -654,13 +711,28 @@ export function install(live: Live, made: Function): integer
     assert(#bytes <= size, "the code outgrew its pages")
     poke(at, bytes)
     seal(at, size)
+    -- A program that starts or stops profiling has the runtime write the whole table,
+    -- the first tier's handlers with it.
+    poke(live.runtime.dispatch + live.runtime.spare * WORD, wordBytes(live.handler))
+    for index, name in ipairs(live.runtime.handlers) do
+        local place = handlerPlace(live.runtime, index)
+        local current = bytesAt(place, WORD)
+        if index - 1 ~= live.runtime.spare and (JUMPS[name] or current == live.firstTier[index]) then
+            live.jumps[place] = live.jumps[place] or current
+            poke(place, ownHandler(live.runtime, index))
+        end
+    end
     local spare = string.char(live.runtime.spare)
     for _, byte in ipairs(lower.entriesOf(place) as {integer}) do
         local pc = made.code + byte
-        if live.marked[pc] == nil then
+        if live.marked[pc] ~= nil then
+            poke((live.places[pc] as integer) + WORD, wordBytes(at))
+        else
             live.marked[pc] = field(bytesAt(pc, 1), 0, 1)
             assert(live.count < ENTRIES - 1, "too many entries")
-            poke(live.entries + live.count * 2 * WORD, wordBytes(pc) .. wordBytes(at))
+            local place = live.entries + live.count * 2 * WORD
+            live.places[pc] = place
+            poke(place, wordBytes(pc) .. wordBytes(at))
             live.count += 1
             poke(pc, spare)
         end
@@ -669,11 +741,35 @@ export function install(live: Live, made: Function): integer
     return #bytes
 end
 
---- Gives every marked instruction its opcode back.
+--- The address of the instruction compiled code last left for.
+export function lastLeft(live: Live): integer
+    return peek(live.exits)
+end
+
+-- The bytes of the scope the runtime's services start with.
+const SCOPE_BYTES = 7 * WORD
+
+--- Has every allocation from here on collect, or only those that are due.
+export function collectAlways(live: Live, always: boolean): nil
+    local heap = peek(peek(live.runtime.context + (context.SERVICE_SCOPE as integer)) + SCOPE_BYTES)
+    local automatic = offsetOf(HEAP, "Heap", "automatic")
+    local at = offsetOf(HEAP, "Heap", "stress")
+    -- `automatic` and its three neighbors past `stress`, as a program has them.
+    local modes = bytesAt(heap + automatic, at - automatic + 4)
+    assert(modes == (always and "\1\0\0\0\0" or "\1\1\0\0\0"), "the heap is not laid out as its source is")
+    poke(heap + at, always and "\1" or "\0")
+end
+
+--- Gives every marked instruction its opcode back, and the dispatch table the handlers
+--- `install` replaced.
 export function clear(live: Live): nil
     for pc, opcode in pairs(live.marked) do
         poke(pc, string.char(opcode))
     end
-    live.marked = {}
+    for place, handler in pairs(live.jumps) do
+        poke(place, handler)
+    end
+    live.jumps = {}
+    live.marked, live.places = {}, {}
     live.count = 0
 end

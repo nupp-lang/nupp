@@ -1,0 +1,232 @@
+--[[
+The image's native code section: functions of the image compiled ahead of time
+for one kind of processor (specs/todo/compiler/optimizing-tier.md, "Ahead-of-time
+code"). What goes in it is its caller's choice (nupp.core.native.release).
+
+The runtime runs it as it is. Its code is one piece that holds no address of its
+own: a function reads where its bytecode is from its frame, and calls the runtime
+through a table of addresses at the piece's end. So loading an image maps the
+piece once, fills that table and notes where each function's code is, whatever
+the number of functions (native/corec/nativecode.c, nupp.runtime.core.stitching's
+`attach`). Where nothing may be mapped executable, the piece is linked into the
+program instead (nupp.core.native.assembly).
+
+Everything is a word of eight bytes, the lowest first, but the code. Every offset
+is a multiple of eight, from the section's start unless it says otherwise.
+
+    header    MAGIC, VERSION, the section's bytes, the machine, the backend's
+              version, the runtime's digest, how many functions the image has and
+              where their table is, where the names are and how many, where the
+              code is and its bytes, how far into it the addresses are, and the
+              digest of the code and the table, by which code linked into the
+              program is known to be this one's
+    table     by the image's function id, how far into the code the function's
+              header is, or 0 for a function that has no code here
+    names     where each name is, and its bytes: a function of the runtime's
+    code      its bytes and 0, as all pages of compiled code begin
+              (nupp.runtime.core.compiledcode's StitchedRegion); each function; what
+              calls the runtime; and the addresses, one for each name
+
+A function is its header (compiledcode.Stitched): 0, or 1 for one that guesses, as
+all code that guesses has (nupp.runtime.core.tiercode), how many instructions it has, and
+how far from the header each can be entered, in 32 bits, 0 where it cannot.
+Its code is after that.
+
+The digest of the runtime stands for what is built into code and says nothing of
+the backend: the layouts of its structs, and what each handler does.
+]]
+
+const graphstage = require("nupp.compiler.pe.graphstage")
+const patch = require("nupp.core.stitch.patch")
+const stubs = require("nupp.core.native.stubs")
+const transport = require("nupp.core.transportbundle")
+const {type Compiled} = require("nupp.core.native.compile")
+
+--- The section's first word, "nuppcode", and the version of this layout.
+export const MAGIC: integer = 0x65646f637070756e
+
+export const VERSION: integer = 2
+
+--- The version of the code the backends write. It goes up with any change to
+--- how compiled code is entered, left or calls the runtime.
+export const BACKEND: integer = 1
+
+--- The number of each machine there is code for.
+export const MACHINES: {[string]: integer} = {aarch64 = 1, x86_64 = 2}
+
+const WORD: integer = 8
+const HALF: integer = 4
+const ALIGNMENT: integer = 16
+
+const HEADER_WORDS: integer = 14
+
+-- The words ahead of the first function's code, and those of a function's header ahead
+-- of its offsets.
+const REGION_WORDS: integer = 2
+
+const FUNCTION_WORDS: integer = 2
+
+--- What a section's code is for.
+export type Target = {
+    machine: string,
+
+    --- The digest of the runtime it runs on (nupp.build.declarations.builders).
+    runtime: integer
+}
+
+--- The code of a section and how it is put together.
+export type Piece = {
+    target: Target,
+
+    --- Its bytes, with nothing where the addresses go.
+    code: string,
+
+    --- By function id from 1, how far into it the function's header is, or 0.
+    headers: {integer},
+
+    --- The runtime's functions it calls and whether each answers a boolean, how far
+    --- into it the code that calls each is, and how far in the first one's address
+    --- goes.
+    names: {string},
+    booleans: {[string]: boolean},
+    stubs: {integer},
+    slots: integer
+}
+
+local function aligned(bytes: integer, to: integer): integer
+    return bytes + -bytes % to
+end
+
+local function padded(text: string, to: integer): string
+    return text .. ("\0"):rep(-#text % to)
+end
+
+local function words(list: {integer}): string
+    local out: {string} = {}
+    for index, value in ipairs(list) do
+        out[index] = patch.bytes(value, WORD)
+    end
+
+    return table.concat(out)
+end
+
+-- How many bytes a function of `instructions` instructions has ahead of its code.
+local function headerBytes(instructions: integer): integer
+    return aligned(FUNCTION_WORDS * WORD + instructions * HALF, ALIGNMENT)
+end
+
+-- The header of `compiled`.
+local function headerOf(compiled: Compiled): string
+    local start = headerBytes(compiled.instructions)
+    local offsets: {string} = {}
+    for index = 1, compiled.instructions do
+        local at = compiled.entries[index]
+        offsets[index] = patch.bytes(at ~= nil and start + at or 0, HALF)
+    end
+
+    return padded(words({compiled.guarded and 1 or 0, compiled.instructions}) .. table.concat(offsets), ALIGNMENT)
+end
+
+--- Puts `functions` together, each by its image's function id from 1, for an image of
+--- `count` functions.
+export function assemble(target: Target, functions: {[integer]: Compiled}, count: integer): Piece
+    local names: {string} = {}
+    local booleans: {[string]: boolean} = {}
+    local headers: {integer} = {}
+    local at = REGION_WORDS * WORD
+    for id = 1, count do
+        headers[id] = 0
+        local compiled = functions[id]
+        if compiled ~= nil then
+            headers[id] = at
+            at += headerBytes(compiled.instructions) + aligned(#compiled.prologue + compiled.bytes, ALIGNMENT)
+            for _, call in ipairs(compiled.calls) do
+                if booleans[call.name] == nil then
+                    booleans[call.name] = call.boolean
+                    names[#names + 1] = call.name
+                end
+            end
+        end
+    end
+    -- The same functions make the same section, whichever was compiled first.
+    table.sort(names)
+    local slots = at + #names * stubs.WIDTH
+    local calls: {string}, places: {integer}, symbols: {[string]: integer} = {}, {}, {}
+    for index, name in ipairs(names) do
+        local place = at + (index - 1) * stubs.WIDTH
+        places[index], symbols[name] = place, place
+        calls[index] = stubs.of(target.machine, slots + (index - 1) * WORD - place, booleans[name] == true)
+    end
+    local parts: {string} = {words({slots + #names * WORD, 0})}
+    for id = 1, count do
+        local compiled = functions[id]
+        if compiled ~= nil then
+            local start = headers[id] + headerBytes(compiled.instructions) + #compiled.prologue
+            local body = transport.wordBytes(graphstage.place(compiled.body, start, symbols))
+            assert(#body == aligned(compiled.bytes, HALF), "native code: a function outgrew its place")
+            parts[#parts + 1] = headerOf(compiled)
+            parts[#parts + 1] = padded(compiled.prologue .. body, ALIGNMENT)
+        end
+    end
+    parts[#parts + 1] = table.concat(calls)
+    parts[#parts + 1] = ("\0"):rep(#names * WORD)
+
+    return {
+        target = target,
+        code = table.concat(parts),
+        headers = headers,
+        names = names,
+        booleans = booleans,
+        stubs = places,
+        slots = slots
+    }
+end
+
+-- FNV-1a's numbers for 64 bits.
+const SEED: integer = 0xcbf29ce484222325
+const PRIME: integer = 0x100000001b3
+
+--- Which code `piece` is: never 0, which stands for none.
+export function identity(piece: Piece): integer
+    local hash = SEED ~ piece.target.runtime
+    for _, text in ipairs({words(piece.headers), table.concat(piece.names, "\0"), piece.code}) do
+        for at = 1, #text do
+            hash = (hash ~ (text:byte(at) as integer)) * PRIME
+        end
+    end
+
+    return hash & math.maxinteger | 1
+end
+
+--- The section that holds `piece`.
+export function encode(piece: Piece): string
+    local start = HEADER_WORDS * WORD
+    local tableAt = start
+    local namesAt = tableAt + #piece.headers * WORD
+    local at = namesAt + #piece.names * 2 * WORD
+    local rows: {integer}, texts: {string} = {}, {}
+    for index, name in ipairs(piece.names) do
+        rows[2 * index - 1], rows[2 * index] = at, #name
+        texts[index] = padded(name, WORD)
+        at += #texts[index]
+    end
+    local code = padded(piece.code, WORD)
+    local header = words({
+        MAGIC,
+        VERSION,
+        at + #code,
+        assert(MACHINES[piece.target.machine], "native code: no such machine"),
+        BACKEND,
+        piece.target.runtime,
+        #piece.headers,
+        tableAt,
+        namesAt,
+        #piece.names,
+        at,
+        #piece.code,
+        piece.slots,
+        identity(piece)
+    })
+
+    return header .. words(piece.headers) .. words(rows) .. table.concat(texts) .. code
+end

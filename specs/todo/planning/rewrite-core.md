@@ -244,7 +244,7 @@ include the ones this table gives it.
 | `byte-types` | collector-and-barrier | Bytes are untraced storage, and shared backing is the shared immutable heap. |
 | `nominal-metadata` | Not needed | Interface images are deleted in phase 4, and declaration queries carry nominal identity instead. |
 | `schema-roots` | Not needed | Prototypes, weak modes and metamethod roots go with metatables, whose collector paths phase 6 deletes. |
-| `number-model`, `number-model-sized`, `number-model-fma` | optimizing-tier `opt-graph-differential` | The conformance suite holds the interpreter to the number model, and tier 2 is held to the interpreter on those cases, `fma` rounding included. |
+| `number-model`, `number-model-sized`, `number-model-fma` | optimizing-tier `opt-scalar-differential` | The conformance suite holds the interpreter to the number model, and tier 2 is held to the interpreter on those cases, `fma` rounding included. |
 | `records-structs`, `records-structs-layout`, `records-structs-writes` | Not needed | The language core replaces the struct-reference design, its record and struct sections have conformance cases, and the lowering takes layouts from types. |
 | `hot-reload` | optimizing-tier `opt-hot-reload` | Inlined bodies are tier 2's to invalidate. |
 | `benchmark-suite` | Not needed | performance-gates pins the references, the workloads and the reports. |

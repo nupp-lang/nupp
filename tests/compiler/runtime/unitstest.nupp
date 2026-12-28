@@ -337,6 +337,79 @@ function M.unitsWithOneSourceStayApart(): nil
     end
 end
 
+-- A source whose record holds its size as `field`.
+local function sized(field: string): string
+    return (
+        "local record Box\n    %s: integer\nend\n\nreturn function(size: integer): any\n    return Box(%s = size)\nend\n"
+    ):format(field, field)
+end
+
+-- A save of a value whose type nothing holds once this returns.
+local function savedBox(source: string, name: string): string
+    local unit = assert(compiler.compile<function(integer): any>(source, name))
+
+    return snapshot.save({box = unit:run({})(7)})
+end
+
+local function collected(): nil
+    collectgarbage("collect")
+    collectgarbage("collect")
+end
+
+function M.aRecordOfASourceLoadsAfterACollection(): nil
+    local bytes = savedBox(sized("width"), "wide")
+    collected()
+    testAssert.eq((snapshot.load(bytes) as any).box.width, 7)
+end
+
+-- Both are the first record of their source, and both have one name.
+function M.recordsOfTwoSourcesAreToldApart(): nil
+    local wide = assert(compiler.compile<function(integer): any>(sized("width"), "wide")):run({})
+    local tall = assert(compiler.compile<function(integer): any>(sized("height"), "tall")):run({})
+    local bytes = snapshot.save({wide = wide(1), tall = tall(2)})
+    collected()
+    local copy: any = snapshot.load(bytes)
+    testAssert.eq(copy.wide.width, 1)
+    testAssert.eq(copy.tall.height, 2)
+end
+
+-- A source may be compiled under the name of one of the program's modules.
+function M.aRecordOfASourceThatNamesAProgramsModuleIsItsOwn(): nil
+    local reflection: any = loader("nupp.runtime.provider.corereflection")
+    local source = "local record Box\n    size: integer\nend\n\n"
+        .. "export function box(size: integer): any\n    return Box(size = size)\nend\n"
+    local unit = assert(compiler.compile<{@readonly box: function(integer): any}>(source, "app.world"))
+    local value: any = unit:run({}).box(3)
+    local key: string = reflection.declarationKey(loader("tests.helpers.legacymetatables").get(value))
+    assert(key:find("^nupp%.unit:") ~= nil, key)
+    testAssert.eq((snapshot.load(snapshot.save({box = value})) as any).box.size, 3)
+end
+
+-- Each run declares the record again. Only the last type is held.
+function M.runningOneSourceAgainKeepsOneType(): nil
+    local unit = assert(compiler.compile<function(integer): any>(sized("depth"), "deep"))
+    local legacy: any = loader("tests.helpers.legacymetatables")
+    local types: {[any]: boolean} = legacy.set({}, {__mode = "k"})
+    for size = 1, 50 do
+        types[legacy.get(unit:run({})(size))] = true
+    end
+    collected()
+    local held: integer = 0
+    for _ in pairs(types) do
+        held += 1
+    end
+    assert(held <= 2, held .. " types of one record are held")
+end
+
+function M.aValueOfAnEarlierRunIsRefused(): nil
+    local unit = assert(compiler.compile<function(integer): any>(sized("edge"), "edges"))
+    local earlier, later = unit:run({})(1), unit:run({})(2)
+    local ok, problem = pcall(snapshot.save, {box = earlier})
+    testAssert.eq(ok, false)
+    assert(tostring(problem):find("record Box was declared again", 1, true), tostring(problem))
+    testAssert.eq((snapshot.load(snapshot.save({box = later})) as any).box.edge, 2)
+end
+
 const PARKS = "return function(): integer\n    coroutine.yield(1)\n    coroutine.yield(2)\n    return 7\nend\n"
 
 function M.aCoroutineParkedInItsFunctionIsSaved(): nil
