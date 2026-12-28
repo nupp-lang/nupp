@@ -121,23 +121,15 @@ conformance.case(
     COLLECTOR
 )
 
-conformance.case(
-    "placement-and-collector#untraced-space",
-    "an array of scalars is never traced",
-    function(): nil
-        conformance.present("src/nupp/runtime/core/untraced.nupp")
-    end,
-    COLLECTOR
-)
+conformance.case("placement-and-collector#untraced-space", "an array of scalars is never traced", function(): nil
+    -- `untracedunits` runs the collections; this holds the kinds to the chunks.
+    conformance.present("src/nupp/runtime/vm/chunkmap.nupp")
+    conformance.holds("src/nupp/runtime/vm/heap.nupp", "UNTRACED_KINDS")
+end)
 
-conformance.case(
-    "placement-and-collector#dirty-tracking",
-    "the snapshot card table records changed objects",
-    function(): nil
-        conformance.holds("src/nupp/runtime/core/cards.nupp", "snapshot")
-    end,
-    COLLECTOR
-)
+conformance.case("placement-and-collector#dirty-tracking", "the snapshot card table records changed objects", function(): nil
+    conformance.holds("src/nupp/runtime/vm/snapshotcards.nupp", "trackStores")
+end)
 
 conformance.case("placement-and-collector#collector", "garbage is reclaimed without moving live objects", function(): nil
     local source = [[

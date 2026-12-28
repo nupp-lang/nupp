@@ -9,7 +9,8 @@ A class hands out the most recently freed slot first, then the next slot of
 its current chunk that was never used, so a chunk's pages are touched as they
 are needed rather than when it is mapped. A large object is a mapping of its
 own, its header 16 bytes in, behind a word naming its place in the large
-list.
+list. An object that holds no reference has classes and so chunks of its own,
+which keep its marks beside them (nupp.runtime.vm.chunkmap).
 
 None of the allocator's own state is in the collected heap. The heap record,
 the size-class table, the class lookup and the gray stack's segments come out
@@ -24,11 +25,13 @@ it depends on where the sweep stands (4.3).
 
 const native = require("nupp.runtime.vm.intrinsics")
 const sites = require("nupp.runtime.vm.allocationsites")
-const os = require("nupp.runtime.vm.os")
+const pages = require("nupp.runtime.vm.heappages")
+const wordset = require("nupp.runtime.vm.wordset")
 const arena = require("nupp.runtime.vm.arena")
 const values = require("nupp.runtime.vm.values")
 const objecthash = require("nupp.runtime.vm.objecthash")
 const regionpages = require("nupp.runtime.vm.regionpages")
+const chunkmap = require("nupp.runtime.vm.chunkmap")
 
 -- Object kinds, as the header byte compiled code reads.
 export const KIND_FREED: uint64 = 0
@@ -50,6 +53,10 @@ export const KIND_CORE_STORAGE: uint64 = 13
 export const KIND_CORE_VIEW: uint64 = 14
 
 export const OBJECT_KIND_COUNT: uint64 = 15ULL
+
+-- A bit for each kind that holds no reference: strings, bytes, storage and boxed
+-- integers.
+const UNTRACED_KINDS: uint64 = 12434
 
 export const COLOR_WHITE: uint64 = 0
 export const COLOR_GRAY: uint64 = 1
@@ -97,6 +104,9 @@ export const SNAPSHOT_CARD_BYTES: uint64 = 512
 -- How many bytes card tables are mapped at once, enough for 128 chunks.
 const CARD_BLOCK_BYTES: uint64 = 65536
 
+-- How many bytes of chunks' states are mapped at once, enough for 8 chunks.
+const STATE_BLOCK_BYTES: uint64 = 65536
+
 --- Collector phases.
 export const PHASE_IDLE: uint64 = 0
 
@@ -108,6 +118,10 @@ export const CHUNK_BYTES: uint64 = 262144
 export const CHUNK_MASK: uint64 = 262143
 export const CHUNK_HEADER_BYTES: uint64 = 64
 export const CLASS_COUNT: uint64 = 30
+
+--- The classes of traced objects, then as many of the same sizes for untraced ones.
+export const ALL_CLASSES: uint64 = 60
+
 export const LARGEST_SLOT: uint64 = 32768
 
 --- Bytes before a large object's header: its index in the large list, the
@@ -428,14 +442,6 @@ export struct RecordExtra
     meta: uint64
 end
 
---- A set of nonzero words: open addressing over a mapping, linear probing,
---- deletion by backward shift so no tombstones accumulate.
-export struct WordSet
-    table: uint64
-    mask: uint64
-    count: uint64
-end
-
 --- One entry of the class lookup.
 export struct ClassByte
     value: uint8
@@ -489,6 +495,12 @@ export struct AllocationMetrics
     unmappedLarge: uint64
     rootVisits: uint64
     childVisits: uint64
+
+    --- Object headers a collection read to mark or sweep them, and untraced objects
+    --- it marked without reading any of their bytes.
+    headerVisits: uint64
+
+    untraced: uint64
     gcNanos: uint64
     sites: sites.Sites*?
 end
@@ -554,17 +566,18 @@ export struct Heap
 
     phase: int64
 
-    --- Size-class table, `CLASS_COUNT` entries, and the lookup from a size in
-    --- 16-byte steps to its class.
+    --- Size-class table, `ALL_CLASSES` entries, and the lookup from a size in
+    --- 16-byte steps to its class among the traced.
     classes: uint64
 
     classOf: uint64
 
-    --- Chunks in allocation order; the set of their bases; the mappings they
-    --- came out of (base, bytes) and the room left in the last.
+    --- Chunks in allocation order; the map from an address to its chunk
+    --- (nupp.runtime.vm.chunkmap); the mappings they and the map came out of (base,
+    --- bytes) and the room left in the last for chunks.
     chunks: Words*
 
-    chunkSet: WordSet*
+    chunkMap: uint64
     regions: Words*
     regionCursor: uint64
     regionLimit: uint64
@@ -573,7 +586,7 @@ export struct Heap
     --- compacts the list, and the set of their headers.
     large: Words*
 
-    largeSet: WordSet*
+    largeSet: wordset.WordSet*
 
     --- The gray stack's top segment and the pool its segments come from.
     gray: uint64
@@ -626,7 +639,7 @@ export struct Heap
     released: Words*
 
     --- The oracle's reachable set and work stack, built when it runs.
-    seen: WordSet*
+    seen: wordset.WordSet*
 
     oracleStack: Words*
 
@@ -698,6 +711,11 @@ export struct Heap
 
     --- Snapshot cards, once a program has marked its stores.
     tracking: Tracking*?
+
+    --- The room left in the last mapping for chunks' states.
+    stateCursor: uint64
+
+    stateLimit: uint64
 end
 
 -- ---- words over mappings ---------------------------------------------------
@@ -708,52 +726,6 @@ const MAXIMUM: uint64 = 0xffffffffffffffffULL
 const COUNT_LIMIT: uint64 = 0xffffffffULL
 
 const MAX_WORDS: uint64 = 0x1fffffffffffffffULL
-
-local function pageRound(bytes: uint64): uint64
-    @unsafe do
-        local page = os.pageSize()
-        if page == 0ULL or (page & (page - 1ULL)) ~= 0ULL or bytes > MAXIMUM - (page - 1ULL) then
-            error("heap: invalid page extent")
-        end
-        return (bytes + (page - 1ULL)) & ~(page - 1ULL)
-    end
-end
-
---- Whether an extent of `bytes` at `base` holds only addresses a tagged
---- value's 48-bit payload represents: its end, `base + bytes`, at most 2^48,
---- worked out without overflow. Object pages are mapped only where it is.
-export function representable(base: uint64, bytes: uint64): boolean
-    local limit = values.PAYLOAD + 1ULL
-    return bytes <= limit and base <= limit - bytes
-end
-
-local function mapOrFail(bytes: uint64): uint64
-    @unsafe do
-        if bytes == 0ULL then
-            error("heap: empty mapping extent")
-        end
-        local mapped = pageRound(bytes)
-        local base = os.mapPages(mapped)
-        if base == nil then
-            error("heap: the system refused a mapping")
-        end
-        -- The tagged-allocation gate: no object is published from an extent
-        -- a tagged value cannot address. The mapping goes back first.
-        if not representable(native.address(base), mapped) then
-            os.unmapPages(base, mapped)
-            error("heap: mapped extent is past a tagged value's reach")
-        end
-        return native.address(base)
-    end
-end
-
-local function unmapAt(base: uint64, bytes: uint64): nil
-    @unsafe do
-        if base ~= 0 then
-            os.unmapPages(native.pointer(base), bytes)
-        end
-    end
-end
 
 --- The word at index `i` of a vector.
 export function wordAt(v: Words*, i: uint64): uint64
@@ -788,13 +760,13 @@ local function wordsGrow(v: Words*, least: uint64): nil
                 capacity = capacity * 2ULL
             end
         end
-        local fresh = mapOrFail(capacity * 8)
+        local fresh = pages.mapOrFail(capacity * 8)
         local i: uint64 = 0
         while i < v.count do
             native.store64(native.pointer(fresh), native.index(i * 8), wordAt(v, i))
             i = i + 1
         end
-        unmapAt(v.base, v.capacity * 8)
+        pages.unmapAt(v.base, v.capacity * 8)
         v.base = fresh
         v.capacity = capacity
     end
@@ -836,169 +808,10 @@ end
 
 export function wordsRelease(v: Words*): nil
     @unsafe do
-        unmapAt(v.base, v.capacity * 8)
+        pages.unmapAt(v.base, v.capacity * 8)
         v.base = 0
         v.count = 0
         v.capacity = 0
-    end
-end
-
--- ---- word sets ---------------------------------------------------------------
-
-local function spread(word: uint64): uint64
-    @unsafe do
-        return objecthash.slotHash(word)
-    end
-end
-
-local function setSlot(s: WordSet*, i: uint64): uint64
-    @unsafe do
-        return native.load64(native.pointer(s.table), native.index(i * 8))
-    end
-end
-
-local function setPut(s: WordSet*, i: uint64, word: uint64): nil
-    @unsafe do
-        native.store64(native.pointer(s.table), native.index(i * 8), word)
-    end
-end
-
-export function setHas(s: WordSet*, word: uint64): boolean
-    @unsafe do
-        if s.table == 0 or word == 0 then
-            return false
-        end
-        local i = spread(word) & s.mask
-        while true do
-            local here = setSlot(s, i)
-            if here == word then
-                return true
-            end
-            if here == 0 then
-                return false
-            end
-            i = (i + 1) & s.mask
-        end
-        return false
-    end
-end
-
-local function setPlace(s: WordSet*, word: uint64): nil
-    @unsafe do
-        local i = spread(word) & s.mask
-        while setSlot(s, i) ~= 0 do
-            i = (i + 1) & s.mask
-        end
-        setPut(s, i, word)
-    end
-end
-
-local function setRehash(s: WordSet*): nil
-    @unsafe do
-        if s.mask >= MAX_WORDS or s.count >= MAX_WORDS then
-            error("heap: word set extent overflows")
-        end
-        local oldTable = s.table
-        local oldSize: uint64 = 0
-        if oldTable ~= 0 then
-            oldSize = s.mask + 1
-        end
-        local size: uint64 = 512
-        while size * 3 < (s.count + 1) * 4 do
-            if size > MAX_WORDS // 2ULL then
-                error("heap: word set extent overflows")
-            end
-            size = size * 2
-        end
-        if size <= oldSize then
-            if oldSize > MAX_WORDS // 2ULL then
-                error("heap: word set extent overflows")
-            end
-            size = oldSize * 2
-        end
-        s.table = mapOrFail(size * 8)
-        s.mask = size - 1
-        local i: uint64 = 0
-        while i < oldSize do
-            local word = native.load64(native.pointer(oldTable), native.index(i * 8))
-            if word ~= 0 then
-                setPlace(s, word)
-            end
-            i = i + 1
-        end
-        unmapAt(oldTable, oldSize * 8)
-    end
-end
-
-export function setAdd(s: WordSet*, word: uint64): nil
-    @unsafe do
-        if s.mask >= MAX_WORDS or s.count >= MAX_WORDS then
-            error("heap: word set extent overflows")
-        end
-        if s.table == 0 or (s.count + 1) * 4 > (s.mask + 1) * 3 then
-            setRehash(s)
-        end
-        setPlace(s, word)
-        s.count = s.count + 1
-    end
-end
-
-export function setRemove(s: WordSet*, word: uint64): nil
-    @unsafe do
-        if s.table == 0 then
-            return
-        end
-        local i = spread(word) & s.mask
-        while true do
-            local here = setSlot(s, i)
-            if here == 0 then
-                return
-            end
-            if here == word then
-                break
-            end
-            i = (i + 1) & s.mask
-        end
-        -- Backward shift: pull later members of the probe run into the hole when
-        -- their home is not between the hole and themselves.
-        local hole = i
-        local j = (i + 1) & s.mask
-        while true do
-            local moved = setSlot(s, j)
-            if moved == 0 then
-                break
-            end
-            local home = spread(moved) & s.mask
-            -- The member stays when its home lies in (hole, j], cyclically.
-            local stays: boolean = false
-            if hole <= j then
-                if hole < home then
-                    stays = home <= j
-                end
-            elseif hole < home then
-                stays = true
-            else
-                stays = home <= j
-            end
-            if not stays then
-                setPut(s, hole, moved)
-                hole = j
-            end
-            j = (j + 1) & s.mask
-        end
-        setPut(s, hole, 0)
-        s.count = s.count - 1
-    end
-end
-
-export function setClear(s: WordSet*): nil
-    @unsafe do
-        if s.table ~= 0 then
-            unmapAt(s.table, (s.mask + 1) * 8)
-        end
-        s.table = 0
-        s.mask = 0
-        s.count = 0
     end
 end
 
@@ -1052,13 +865,18 @@ export function classAt(borrows h: Heap*, i: uint64): SizeClass* borrows (h)
     end
 end
 
---- The class of an object of `bytes`, or `CLASS_LARGE`.
-export function classFor(h: Heap*, bytes: uint64): uint64
+--- The class of an object of `kind` and `bytes`, or `CLASS_LARGE`.
+export function classFor(h: Heap*, bytes: uint64, kind: uint64): uint64
     @unsafe do
         if bytes > LARGEST_SLOT then
             return CLASS_LARGE
         end
-        return native.word(native.load8(native.pointer(h.classOf), native.index((bytes + 15) >> 4)))
+        local class = native.word(native.load8(native.pointer(h.classOf), native.index((bytes + 15) >> 4)))
+        if (UNTRACED_KINDS >> kind) & 1ULL ~= 0ULL then
+            return class + CLASS_COUNT
+        end
+
+        return class
     end
 end
 
@@ -1077,13 +895,13 @@ export function zeroWords(borrows a: arena.Arena*): Words* borrows (a)
     end
 end
 
-local function zeroSet(borrows a: arena.Arena*): WordSet* borrows (a)
+local function zeroSet(borrows a: arena.Arena*): wordset.WordSet* borrows (a)
     @unsafe do
-        local raw = arena.alloc(a, native.sizeOf<WordSet>(), native.alignmentOf<WordSet>())
+        local raw = arena.alloc(a, native.sizeOf<wordset.WordSet>(), native.alignmentOf<wordset.WordSet>())
         if raw == nil then
             error("heap: the arena is full")
         end
-        return raw as WordSet*
+        return raw as wordset.WordSet*
     end
 end
 
@@ -1105,7 +923,7 @@ end
 export function create(borrows a: arena.Arena*): Heap* borrows (a)
     @unsafe do
         local raw = arena.alloc(a, native.sizeOf<Heap>(), native.alignmentOf<Heap>())
-        local classes = arena.alloc(a, CLASS_COUNT * native.sizeOf<SizeClass>(), native.alignmentOf<SizeClass>())
+        local classes = arena.alloc(a, ALL_CLASSES * native.sizeOf<SizeClass>(), native.alignmentOf<SizeClass>())
         local lookup = arena.alloc(
             a,
             ((LARGEST_SLOT >> 4) + 1) * native.sizeOf<ClassByte>(),
@@ -1140,7 +958,7 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
         h.listedPools = native.address(listedPools)
         h.recordExtraPool = 0ULL
         h.chunks = zeroWords(a)
-        h.chunkSet = zeroSet(a)
+        h.chunkMap = 0ULL
         h.regions = zeroWords(a)
         h.large = zeroWords(a)
         h.largeSet = zeroSet(a)
@@ -1177,6 +995,7 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
         local i: uint64 = 0
         while i < CLASS_COUNT do
             classAt(h, i).slotBytes = classBytes(i)
+            classAt(h, i + CLASS_COUNT).slotBytes = classBytes(i)
             i = i + 1
         end
         -- The lookup: entry k is the first class whose slots hold 16k bytes.
@@ -1223,7 +1042,7 @@ local function releaseLarge(h: Heap*): nil
             local header = wordAt(h.large, i)
             if header ~= 0 then
                 local base = header - LARGE_PREFIX
-                unmapAt(base, native.load64(native.pointer(base), 8))
+                pages.unmapAt(base, native.load64(native.pointer(base), 8))
             end
             i = i + 1
         end
@@ -1234,7 +1053,7 @@ local function releaseTracking(tracking: Tracking*): nil
     @unsafe do
         local i: uint64 = 0ULL
         while i < tracking.blocks.count do
-            unmapAt(wordAt(tracking.blocks, i), CARD_BLOCK_BYTES)
+            pages.unmapAt(wordAt(tracking.blocks, i), CARD_BLOCK_BYTES)
             i = i + 1ULL
         end
         wordsRelease(tracking.blocks)
@@ -1258,7 +1077,7 @@ export function destroy(h: Heap*): nil
         local i: uint64 = 0
         while i < h.chunks.count do
             local chunk = native.pointer(wordAt(h.chunks, i)) as ChunkHeader*
-            unmapAt(chunk.counts, (chunk.slotCount as uint64) * 4ULL)
+            pages.unmapAt(chunk.counts, (chunk.slotCount as uint64) * 4ULL)
             i = i + 1
         end
         i = 0
@@ -1271,7 +1090,7 @@ export function destroy(h: Heap*): nil
             releaseTracking(tracking)
         end
         while i < h.regions.count do
-            unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
+            pages.unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
             i = i + 2
         end
         wordsRelease(h.chunks)
@@ -1311,24 +1130,32 @@ export function destroy(h: Heap*): nil
         wordsRelease(h.cardfree)
         wordsRelease(h.tofinalize)
         wordsRelease(h.pending)
-        setClear(h.chunkSet)
-        setClear(h.largeSet)
-        setClear(h.seen)
+        wordset.clear(h.largeSet)
+        wordset.clear(h.seen)
     end
 end
 
 -- ---- chunks
 -- ---------------------------------------------------------------------------
 
+--- Maps `bytes` that the heap keeps until `destroy`, a multiple of any page.
+local function mapKept(h: Heap*, bytes: uint64): uint64
+    @unsafe do
+        local base = pages.mapOrFail(bytes)
+        wordsPush(h.regions, base)
+        wordsPush(h.regions, bytes)
+
+        return base
+    end
+end
+
 --- A fresh chunk's base, carved from the current region or a new one.
 local function carveChunk(h: Heap*): uint64
     @unsafe do
         if h.regionCursor > h.regionLimit or CHUNK_BYTES > h.regionLimit - h.regionCursor then
             local bytes: uint64 = (REGION_CHUNKS + 1) * CHUNK_BYTES
-            local base = mapOrFail(bytes)
+            local base = mapKept(h, bytes)
             h.stats.chunkBytesMapped = h.stats.chunkBytesMapped + bytes
-            wordsPush(h.regions, base)
-            wordsPush(h.regions, bytes)
             h.regionCursor = (base + CHUNK_MASK) & ~CHUNK_MASK
             h.regionLimit = base + bytes
         end
@@ -1343,7 +1170,7 @@ end
 export function mapCounts(chunk: ChunkHeader*): nil
     @unsafe do
         if chunk.counts == 0ULL then
-            chunk.counts = mapOrFail((chunk.slotCount as uint64) * 4ULL)
+            chunk.counts = pages.mapOrFail((chunk.slotCount as uint64) * 4ULL)
         end
     end
 end
@@ -1398,7 +1225,7 @@ export function mapCards(tracking: Tracking*, chunk: ChunkHeader*): nil
             return
         end
         if tracking.limit - tracking.cursor < SNAPSHOT_CARD_BYTES then
-            local block = mapOrFail(CARD_BLOCK_BYTES)
+            local block = pages.mapOrFail(CARD_BLOCK_BYTES)
             wordsPush(tracking.blocks, block)
             tracking.cursor = block
             tracking.limit = block + CARD_BLOCK_BYTES
@@ -1436,6 +1263,38 @@ export function markCard(o: Header*): nil
     end
 end
 
+--- The states of a new chunk of untraced objects, none of them live.
+local function takeStates(h: Heap*): uint64
+    @unsafe do
+        if h.stateLimit - h.stateCursor < chunkmap.STATE_BYTES then
+            h.stateCursor = mapKept(h, STATE_BLOCK_BYTES)
+            h.stateLimit = h.stateCursor + STATE_BLOCK_BYTES
+        end
+        local states = h.stateCursor
+        h.stateCursor = states + chunkmap.STATE_BYTES
+
+        return states
+    end
+end
+
+--- Enters the chunk at `base`, of size class `class`, in the map.
+local function mapChunk(h: Heap*, base: uint64, class: uint64): nil
+    @unsafe do
+        if h.chunkMap == 0ULL then
+            h.chunkMap = mapKept(h, chunkmap.LEVEL_BYTES)
+        end
+        local place = native.pointer(chunkmap.leafAt(h.chunkMap, base))
+        if native.load64(place, 0) == 0ULL then
+            native.store64(place, 0, mapKept(h, chunkmap.LEVEL_BYTES))
+        end
+        local word = chunkmap.TRACED
+        if class >= CLASS_COUNT then
+            word = takeStates(h)
+        end
+        native.store64(native.pointer(chunkmap.wordAt(native.load64(place, 0), base)), 0, word)
+    end
+end
+
 --- Makes a fresh chunk its class's current one, retiring the previous.
 local function newChunk(h: Heap*, class: uint64): nil
     @unsafe do
@@ -1445,6 +1304,7 @@ local function newChunk(h: Heap*, class: uint64): nil
             old.used = old.slotCount
         end
         local base = carveChunk(h)
+        mapChunk(h, base, class)
         local slot = c.slotBytes
         local chunk = native.pointer(base) as ChunkHeader*
         chunk.sizeClass = class
@@ -1467,7 +1327,6 @@ local function newChunk(h: Heap*, class: uint64): nil
         c.limit = base + CHUNK_HEADER_BYTES + (chunk.slotCount as uint64) * slot
         h.stats.chunks = h.stats.chunks + 1
         wordsPush(h.chunks, base)
-        setAdd(h.chunkSet, base)
     end
 end
 
@@ -1548,8 +1407,8 @@ local function allocLarge(h: Heap*, size: uint64): uint64
         if size > MAXIMUM - LARGE_PREFIX then
             error("heap: large object extent overflows")
         end
-        local bytes = pageRound(size + LARGE_PREFIX)
-        local base = mapOrFail(bytes)
+        local bytes = pages.pageRound(size + LARGE_PREFIX)
+        local base = pages.mapOrFail(bytes)
         native.store64(native.pointer(base), 0, h.large.count)
         native.store64(native.pointer(base), 8, bytes)
         local header = base + LARGE_PREFIX
@@ -1559,12 +1418,69 @@ local function allocLarge(h: Heap*, size: uint64): uint64
             wordsPush(identity.largeSerials, identity.largeSerial)
         end
         wordsPush(h.large, header)
-        setAdd(h.largeSet, header)
+        wordset.add(h.largeSet, header)
         h.stats.large = h.stats.large + 1
         if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
             markLarge(header)
         end
         return header
+    end
+end
+
+--- Makes the untraced object about to take the slot at `address` live, marked where
+--- a new object is black.
+local function openState(h: Heap*, address: uint64, class: uint64): nil
+    @unsafe do
+        local bits = chunkmap.LIVE
+        if colorAt(h, address, class) == COLOR_BLACK then
+            bits = bits | chunkmap.MARKED
+        end
+        chunkmap.store(chunkmap.stateAt(h.chunkMap, address), bits)
+    end
+end
+
+--- Whether a sweep in progress has yet to reach the object `o`.
+export function awaitsSweep(h: Heap*, o: Header*): boolean
+    return @unsafe colorAt(h, native.address(o as voidptr), o.sizeClass as uint64) == COLOR_BLACK
+end
+
+--- The age of the object at `address`: its header's flags, or its state, whose bits
+--- F_SURVIVAL, F_OLD and F_LISTED mean the same.
+export function ageAt(h: Heap*, address: uint64): uint64
+    @unsafe do
+        local state = chunkmap.stateAt(h.chunkMap, address)
+        if state ~= 0ULL then
+            return chunkmap.load(state)
+        end
+
+        return (native.pointer(address) as Header*).flags as uint64
+    end
+end
+
+--- Sets what `ageAt` reads, every bit of it.
+export function setAgeAt(h: Heap*, address: uint64, bits: uint64): nil
+    @unsafe do
+        local state = chunkmap.stateAt(h.chunkMap, address)
+        if state ~= 0ULL then
+            chunkmap.store(state, bits)
+        else
+            (native.pointer(address) as Header*).flags = bits
+        end
+    end
+end
+
+--- The color of `o`. An untraced object is never gray.
+export function colorOf(h: Heap*, o: Header*): uint64
+    @unsafe do
+        local state = chunkmap.stateAt(h.chunkMap, native.address(o as voidptr))
+        if state == 0ULL then
+            return o.color as uint64
+        end
+        if chunkmap.load(state) & chunkmap.MARKED ~= 0ULL then
+            return COLOR_BLACK
+        end
+
+        return COLOR_WHITE
     end
 end
 
@@ -1583,6 +1499,9 @@ local function takeSlot(h: Heap*, class: uint64): uint64
             if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
                 markSlot(free)
             end
+            if class >= CLASS_COUNT then
+                openState(h, free, class)
+            end
             return free
         end
         if c.cursor >= c.limit then
@@ -1592,6 +1511,9 @@ local function takeSlot(h: Heap*, class: uint64): uint64
         c.cursor = slot + c.slotBytes
         if (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
             markSlot(slot)
+        end
+        if class >= CLASS_COUNT then
+            openState(h, slot, class)
         end
         return slot
     end
@@ -1643,7 +1565,7 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
             wordsGrow(h.young, h.young.count + 1ULL)
         end
         local size = HEADER_BYTES + inlineBytes
-        local class = classFor(h, size)
+        local class = classFor(h, size, kind)
         local kindAddress: uint64 = 0ULL
         local siteAddress: uint64 = 0ULL
         local rounded: uint64 = 0ULL
@@ -1754,6 +1676,10 @@ export function retire(h: Heap*, o: Header*): nil
             wordsPush(tracking.freed, native.address(o as voidptr))
             wordsPush(tracking.freed, identityOf(h, o))
         end
+        local state = chunkmap.stateAt(h.chunkMap, native.address(o as voidptr))
+        if state ~= 0ULL then
+            chunkmap.store(state, 0ULL)
+        end
         o.aux = o.kind
         o.kind = KIND_FREED
         o.color = COLOR_WHITE
@@ -1786,8 +1712,8 @@ export function recycle(h: Heap*, o: Header*): nil
         if class == CLASS_LARGE then
             local base = address - LARGE_PREFIX
             setWordAt(h.large, native.load64(native.pointer(base), 0), 0)
-            setRemove(h.largeSet, address)
-            unmapAt(base, native.load64(native.pointer(base), 8))
+            wordset.remove(h.largeSet, address)
+            pages.unmapAt(base, native.load64(native.pointer(base), 8))
             return
         end
         local c = classAt(h, class)
@@ -1834,11 +1760,16 @@ end
 --- walk accepts a frame word only when this holds (5.1).
 export function isLiveSlot(h: Heap*, address: uint64): boolean
     @unsafe do
-        if setHas(h.largeSet, address) then
-            return (native.pointer(address) as Header*).kind as uint64 ~= KIND_FREED
+        if address > values.PAYLOAD then
+            return false
+        end
+        local word = chunkmap.chunkWord(h.chunkMap, address)
+        if word == 0ULL then
+            return wordset.has(h.largeSet, address)
+                and (native.pointer(address) as Header*).kind as uint64 ~= KIND_FREED
         end
         local base = address & ~CHUNK_MASK
-        if address < base + CHUNK_HEADER_BYTES or not setHas(h.chunkSet, base) then
+        if address < base + CHUNK_HEADER_BYTES then
             return false
         end
         local chunk = native.pointer(base) as ChunkHeader*
@@ -1847,6 +1778,10 @@ export function isLiveSlot(h: Heap*, address: uint64): boolean
         if offset % slot ~= 0 or offset // slot >= chunkUsed(h, base) then
             return false
         end
+        if word ~= chunkmap.TRACED then
+            return chunkmap.load(chunkmap.stateIn(word, address)) & chunkmap.LIVE ~= 0ULL
+        end
+
         return (native.pointer(address) as Header*).kind as uint64 ~= KIND_FREED
     end
 end
