@@ -262,11 +262,11 @@ export function heat(services: voidptr, id: uint64, entry: uint64, loop: uint64)
 end
 
 --- Notes that a guess of function `id`'s code at an instruction has been wrong
---- `failures` times, which has it compiled again the last time it may be.
+--- `failures` times, which has it compiled again once that is as often as it may be.
 export function mistaken(services: voidptr, id: uint64, failures: uint64): nil
     local request = requestAt(services, id)
     if request ~= 0ULL
-        and failures == guestscope.WRONG_GUESSES
+        and failures >= guestscope.WRONG_GUESSES
         and native.load64(native.pointer(request), 0) == 0ULL
         and asks(services)
     then

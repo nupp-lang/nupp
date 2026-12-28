@@ -455,8 +455,10 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
         return result;
       }
 
-      /* It left at once, for the interpreter to run this instruction. */
-      if (next->pc == before.pc && next->frame == before.frame) {
+      /* It left at once, for the interpreter to run this instruction. Where it
+       * did over a wrong guess, the code below it may. */
+      if (!next->failed && next->pc == before.pc &&
+          next->frame == before.frame) {
         return 0;
       }
     }

@@ -176,6 +176,7 @@ ABSENT(uint64_t, frames_returnTyped,
         uint64_t vector))
 ABSENT(uint64_t, frames_returnValues,
        (void *at, void *from, void *source, uint64_t count))
+ABSENT(uint64_t, guestfinalizers_quiet, (void *ctx))
 ABSENT(uint64_t, guestarith_equal, (uint64_t left, uint64_t right))
 ABSENT(uint64_t, guestindex_direct,
        (void *ctx, void *pc, uint64_t subject, uint64_t key, void *scope))
