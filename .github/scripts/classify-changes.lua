@@ -508,6 +508,10 @@ function classifier.compilerCheck(name, text)
         require_(type(word) == "string", "has a command word that is not a string")
     end
     require_(type(check.floor) == "number" and check.floor >= 1 and check.floor % 1 == 0, "has no floor of cases")
+    require_(
+        check.limit == nil or type(check.limit) == "number" and check.limit >= 1 and check.limit % 1 == 0,
+        "has a limit that is not whole seconds"
+    )
     require_(type(check.paths) == "table" and #check.paths > 0, "names no path that selects it")
     for _, prefix in ipairs(check.paths) do
         require_(type(prefix) == "string" and prefix ~= "", "has an empty path")
