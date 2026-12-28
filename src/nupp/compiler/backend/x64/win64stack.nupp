@@ -330,7 +330,7 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
         emit(("movabs rax,0x%016x"):format(minimum))
         emit("jmp " .. stem .. "_done")
         line(stem .. "_high:")
-        local maximum = unsigned and -1 or ((1 << (bits - 1)) - 1)
+        local maximum = unsigned and -1 or ~(-1 << (bits - 1))
         emit(("movabs rax,0x%016x"):format(maximum))
         line(stem .. "_done:")
         narrow(bits)
