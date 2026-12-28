@@ -1,0 +1,500 @@
+--[[
+Random code of tier 2 and every way out of it: where a guard fails, where a runtime
+call fails, where the code fails, and where it leaves for the interpreter or another
+function. `passes.nupp` holds what each leaves behind to what this module's
+interpreter says.
+
+A graph is lowered as published code is (nupp.core.optimize.lower), both with its
+addresses in it and without, and entered at its start or where a dispatch comes back.
+The memory holds everything it reads and writes: the record it is entered and leaves
+through, its three windows, a context, a service scope and a frame.
+
+The machine IR's oracle runs it, before and after registers are allocated. Its machine
+code is made but not run, since the runtime calls in it would need the runtime.
+]]
+
+local loader: any = require
+local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")
+local allocate: any = loader("nupp.compiler.backend.allocate")
+local flat: any = loader("nupp.compiler.vm.graphflat")
+local flatgraph: any = loader("nupp.compiler.backend.flatgraph")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local graphs = require("tests.compiler.checks.passgraphs")
+local lower: any = loader("nupp.core.optimize.lower")
+local oracle: any = loader("nupp.compiler.backend.oracle")
+local passes: any = loader("nupp.core.optimize.passes")
+const {type Graph, type Random} = require("tests.compiler.checks.passgraphs")
+
+const WORD = 8
+
+-- The handler ABI's arguments, by position.
+const ABI: {string} = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
+const PC = 1
+const CONTEXT = 5
+const FRAME = 6
+const WINDOWS: {integer} = {2, 3, 4}
+
+-- Where the record a program leaves through has each argument
+-- (nupp.core.optimize.lower's `LEFT`), and whether a guard failed. It has no context.
+const RECORD: {[integer]: integer} = {[1] = 0, [2] = 16, [3] = 24, [4] = 32, [6] = 8}
+const FAILED = 40
+
+-- Where each argument points, and the rest of the memory.
+const PLACES: {integer} = {0, 64, 256, 448, 640, 720}
+const SCOPE = 800
+const COUNTERS = 864
+const MEMORY = 1024
+
+-- The windows hold twice as many words as a slot's number says, so a window can be
+-- handed on from its middle, as a call's is.
+const SLOTS = 8
+
+-- Where the context has the scope, the scope its error and the frame its code.
+const CONTEXT_SCOPE = 24
+const SCOPE_ERROR = 16
+const FRAME_CODE = 8
+const LAYOUT: {
+    [string]: integer
+} = {
+    ["nupp.runtime.core.servicescope.ServiceScope.error"] = SCOPE_ERROR,
+    ["nupp.runtime.core.frames.Frame.code"] = FRAME_CODE
+}
+
+-- Where the function's bytecode would be: nothing reads it.
+const CODE = 0x100000
+const INSTRUCTION_BYTES = 16
+const INSTRUCTIONS = 64
+
+-- How many inputs each graph runs on, and the most steps one takes.
+const INPUTS = 4
+const FUEL = 100000
+
+-- The registers left to a program with few.
+const FEW = 5
+
+-- A runtime function that fails for one argument in four.
+const FAILS = {module = "check", name = "fails", params = {"uint64"}, result = "uint64", effect = "opaque"}
+
+--- The ways a run can end, each with how many did.
+export type Ways = {[string]: integer}
+
+-- A random graph, and the block a dispatch comes back to, with the byte of the
+-- instruction it does so at.
+local type Program = {
+    graph: Graph,
+    resumed: integer,
+    byte: integer
+}
+
+-- One block being filled, with the words it holds.
+local type Filling = {
+    graph: Graph,
+    next_: Random,
+    at: integer,
+    words: {integer},
+
+    -- The handler ABI's arguments, as this block has them.
+    arguments: {integer},
+
+    -- How many guards the graph has, each at a position of its own.
+    guards: integer
+}
+
+local function emit(f: Filling, name: string, kind: string, first: any?, second: any?, third: any?): integer
+    return f.graph.results[flat.append(f.graph, f.at, name, kind, 0, first, second, third)]
+end
+
+local function hold(f: Filling, id: integer): nil
+    f.words[#f.words + 1] = id
+end
+
+local function pick(f: Filling): integer
+    if #f.words == 0 or f.next_(5) == 1 then
+        hold(f, emit(f, "NativeConstant", "uint64", graphs.word(f.next_)))
+    end
+
+    return f.words[f.next_(#f.words)]
+end
+
+local function byteOf(next_: Random): integer
+    return (next_(INSTRUCTIONS) - 1) * INSTRUCTION_BYTES
+end
+
+local function windowOf(next_: Random): integer
+    return WINDOWS[next_(#WINDOWS)]
+end
+
+-- The operand that is one of the windows.
+local function window(f: Filling): integer
+    return f.arguments[windowOf(f.next_)]
+end
+
+-- Argument `index` of the ABI as a way out hands it on: as it came, or from the middle
+-- of what it points to.
+local function handed(f: Filling, index: integer): integer
+    if index == CONTEXT or f.next_(3) > 1 then
+        return f.arguments[index]
+    end
+    local distance = emit(f, "NativeConstant", "int64", f.next_(SLOTS) * WORD)
+
+    return emit(f, "PointerOffset", "voidptr", f.arguments[index], distance)
+end
+
+local function guard(f: Filling): nil
+    local next_ = f.next_
+    local condition = emit(f, "NativeICmp", "boolean", pick(f), pick(f), ({"==", "~=", "<", ">="})[next_(4)])
+    local state = {pc = byteOf(next_), slots = {} as {integer}, bases = {} as {integer}}
+    local operands: {any} = {condition, state}
+    for index = 2, flat.RESUMED do
+        operands[#operands + 1] = handed(f, index)
+    end
+    for index = 1, next_(4) - 1 do
+        state.slots[index], state.bases[index] = next_(SLOTS) - 1, windowOf(next_)
+        operands[#operands + 1] = pick(f)
+    end
+    f.guards += 1
+    flat.appendList(f.graph, f.at, "Guard", nil, f.guards, operands)
+end
+
+local function runtimeCall(f: Filling): nil
+    local callee: any = f.next_(2) == 1 and FAILS or graphs.CALLEES[f.next_(#graphs.CALLEES)]
+    local list: {any} = {callee}
+    for _, kind in ipairs(callee.params) do
+        list[#list + 1] = kind == "voidptr" and window(f) or pick(f)
+    end
+    local result = callee.result ~= "nil" and callee.result or nil
+    local id = flat.appendList(f.graph, f.at, "RuntimeCall", result, 0, list)
+    if result ~= nil then
+        hold(f, f.graph.results[id])
+    end
+end
+
+local function fill(f: Filling): nil
+    local next_ = f.next_
+    for _ = 1, 1 + next_(6) do
+        local _ = switch next_(8) do
+            case 1, 2 -> guard(f)
+            case 3, 4 -> runtimeCall(f)
+            case 5 -> hold(f, emit(f, "SlotLoad", "uint64", window(f), next_(SLOTS) - 1))
+            case 6 -> flat.append(f.graph, f.at, "SlotStore", nil, 0, window(f), pick(f), next_(SLOTS) - 1)
+            else -> hold(f, emit(f, ({"IAdd", "ISub", "IXor"})[next_(3)], "uint64", pick(f), pick(f)))
+        end
+    end
+end
+
+-- Ends the block being filled by leaving, for an instruction of this function or for
+-- an address it was given.
+local function leave(f: Filling, resumed: integer): nil
+    local values: {any} = {}
+    values[PC] = f.next_(3) > 1 and emit(f, "CodeAddress", "voidptr", byteOf(f.next_))
+        or emit(f, "NativePointer", "voidptr", pick(f))
+    for index = 2, flat.RESUMED do
+        values[index] = handed(f, index)
+    end
+    flat.terminate(f.graph, f.at, "leave", values, {resumed}, 0)
+end
+
+-- A random program: blocks that only go forward, each to end by leaving at the latest,
+-- and one more a dispatch comes back to.
+local function generate(next_: Random): Program
+    local g = flat.new(ABI, "uint64")
+    local last = next_(4)
+    local resumed = last + 1
+    for at = 1, resumed do
+        flat.block(g)
+        if at == resumed then
+            for _, kind in ipairs(ABI) do
+                flat.parameter(g, at, kind)
+            end
+        elseif at > 1 then
+            for _ = 1, next_(4) - 1 do
+                flat.parameter(g, at, "uint64")
+            end
+        end
+    end
+    local guards: integer = 0
+    for at = 1, resumed do
+        local f: Filling = {graph = g, next_ = next_, at = at, words = {}, arguments = {}, guards = guards}
+        for index = 1, #ABI do
+            f.arguments[index] = at == resumed and flat.parameterOf(g, at, index) or index
+        end
+        if at == resumed then
+            -- The start of the function is not told where it is.
+            hold(f, emit(f, "NativeAddress", "uint64", f.arguments[PC]))
+        else
+            for index = 1, g.parameterCounts[at] do
+                hold(f, flat.parameterOf(g, at, index))
+            end
+        end
+        fill(f)
+        guards = f.guards
+        if at >= last then
+            if next_(8) == 1 then
+                flat.terminate(g, at, "fail", {}, {}, 0)
+            else
+                leave(f, resumed)
+            end
+        else
+            local targets: {integer} = {at + next_(last - at), at + next_(last - at)}
+            local passed: {{integer}} = {}
+            for index, target in ipairs(targets) do
+                passed[index] = {}
+                for place = 1, g.parameterCounts[target] do
+                    passed[index][place] = pick(f)
+                end
+            end
+            local condition = emit(f, "NativeICmp", "boolean", pick(f), pick(f), "<")
+            flat.terminate(g, at, "branch", {condition}, targets, 0)
+            for index, list in ipairs(passed) do
+                for _, id in ipairs(list) do
+                    flat.carry(g, flat.edgeOf(g, at, index), id)
+                end
+            end
+        end
+    end
+
+    return {graph = g, resumed = resumed, byte = INSTRUCTIONS * INSTRUCTION_BYTES}
+end
+
+-- What `g`, the graph of `program` as it was made, does with `memory`, which it
+-- changes, entered at the resumed block or at its start. Answers which way it ends.
+local function run(g: Graph, program: Program, resumes: boolean, memory: {integer}): string
+    local values: {integer} = {}
+    local at = resumes and program.resumed or 1
+    for index, place in ipairs(PLACES) do
+        values[index] = place
+        values[flat.parameterOf(g, program.resumed, index)] = index == PC and CODE + program.byte or place
+    end
+
+    local function record(arguments: {integer}, failed: boolean): nil
+        for index, offset in pairs(RECORD) do
+            graphs.writeMemory(memory, offset, WORD, arguments[index])
+        end
+        if failed then
+            graphs.writeMemory(memory, FAILED, WORD, 1)
+        end
+    end
+
+    while true do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local name = g.operations[id]
+
+            local function operand(index: integer): integer
+                return values[flat.argument(g, id, index) as integer]
+            end
+
+            if name == "Guard" and operand(1) == 0 then
+                local state: any = flat.argument(g, id, 2)
+                local arguments: {integer} = {CODE + (state.pc as integer)}
+                for index = 2, flat.RESUMED do
+                    arguments[index] = operand(index + 1)
+                end
+                for index, slot in ipairs(state.slots as {integer}) do
+                    local base = arguments[state.bases[index] as integer]
+                    graphs.writeMemory(
+                        memory,
+                        base + slot * WORD,
+                        WORD,
+                        operand((flat.GUARD_OPERANDS as integer) + index)
+                    )
+                end
+                local counter = COUNTERS + (g.positions[id] as integer) % 2 * WORD
+                graphs.writeMemory(memory, counter, WORD, graphs.readMemory(memory, counter, WORD) + 1)
+                record(arguments, true)
+
+                return "a guard fails"
+            elseif name == "RuntimeCall" and (flat.argument(g, id, 1) as any).name == FAILS.name then
+                if operand(2) % 4 == 0 then
+                    graphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 1)
+                    graphs.writeMemory(memory, RECORD[PC] as integer, WORD, 0)
+
+                    return "a call fails"
+                end
+                values[g.results[id]] = operand(2) + 1
+            elseif name == "CodeAddress" then
+                values[g.results[id]] = CODE + (flat.argument(g, id, 1) as integer)
+            elseif name ~= "Guard" then
+                graphs.advance(g, id, values, {}, memory)
+            end
+            id = g.nexts[id]
+        end
+        local name = g.terminators[at]
+        local operands: {integer} = {}
+        for index = 1, g.terminatorCounts[at] do
+            operands[index] = values[g.arguments[g.terminatorStarts[at] + index - 1] as integer]
+        end
+        if name == "fail" then
+            graphs.writeMemory(memory, RECORD[PC] as integer, WORD, 0)
+
+            return "it fails"
+        elseif name == "leave" then
+            record(operands, false)
+
+            return resumes and "it leaves after it was resumed" or "it leaves"
+        end
+        local edge = flat.edgeOf(g, at, name == "branch" and operands[1] == 0 and 2 or 1)
+        local target = g.targets[edge]
+        local passed: {integer} = {}
+        for place = 1, g.carriedCounts[edge] do
+            passed[place] = values[flat.carriedOf(g, edge, place)]
+        end
+        for place, value in ipairs(passed) do
+            values[flat.parameterOf(g, target, place)] = value
+        end
+        at = target
+    end
+
+    return ""
+end
+
+-- The memory a run starts with. What the code doesn't write must stay as it is, so
+-- the rest is anything. `entered` is what the record says of where it is entered.
+local function memoryOf(next_: Random, entered: integer): {integer}
+    local memory: {integer} = {}
+    for at = 1, MEMORY do
+        memory[at] = next_(256) - 1
+    end
+    -- Words as often from an edge, which guards compare.
+    for _, window in ipairs(WINDOWS) do
+        for slot = 0, 2 * SLOTS - 1 do
+            graphs.writeMemory(memory, PLACES[window] + slot * WORD, WORD, graphs.word(next_))
+        end
+    end
+    graphs.writeMemory(memory, RECORD[PC] as integer, WORD, entered)
+    graphs.writeMemory(memory, PLACES[CONTEXT] + CONTEXT_SCOPE, WORD, SCOPE)
+    graphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 0)
+    graphs.writeMemory(memory, PLACES[FRAME] + FRAME_CODE, WORD, CODE)
+
+    return memory
+end
+
+local function copyOf(memory: {integer}): {integer}
+    return table.move(memory, 1, #memory, 1, {})
+end
+
+-- Runs machine IR `f` on `memory`, which it changes.
+local function runLowered(label: string, f: any, memory: {integer}): nil
+    local arguments = table.move(PLACES, 1, #PLACES, 1, {})
+
+    local function call(import: integer, _: integer, passed: {integer}): (integer, integer, integer)
+        local name = (f.importNames[import] as string):match("([^.]+)$") as string
+        assert(passed[#passed] == SCOPE, "a call is not passed the scope")
+        if name ~= FAILS.name then
+            return oracle.OK, graphs.call(name, passed[1], passed[2], memory), 0
+        elseif passed[1] % 4 == 0 then
+            graphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 1)
+            return oracle.OK, 0, 0
+        end
+
+        return oracle.OK, passed[1] + 1, 0
+    end
+
+    local hooks = oracle.Hooks()
+    hooks.call = call
+    local result = oracle.run(f, arguments, oracle.Memory(memory, #memory), hooks, FUEL)
+    if result.status ~= oracle.OK then
+        error(("%s: the oracle ends with status %d"):format(label, result.status), 0)
+    end
+end
+
+-- One input: where it enters, what it starts with, what it leaves and which way.
+local type Case = {
+    resumes: boolean,
+    memory: {integer},
+    expected: {integer},
+    way: string
+}
+
+-- Holds `f` to every one of `cases`.
+local function hold_(label: string, f: any, cases: {Case}): nil
+    for number, case_ in ipairs(cases) do
+        local memory = copyOf(case_.memory)
+        local named = ("%s, input %d, where %s"):format(label, number, case_.way)
+        runLowered(named, f, memory)
+        for at, byte in ipairs(case_.expected) do
+            if memory[at] ~= byte then
+                error(("%s: leaves %d at byte %d, not %d"):format(named, memory[at], at - 1, byte), 0)
+            end
+        end
+    end
+end
+
+--- Holds the random program `seed` makes to its meaning, as it is and after every pass,
+--- on each of `backends`, and adds to `ways` how its runs ended.
+--- @raises string when it does anything else
+export function check(seed: integer, backends: {any}, ways: Ways): nil
+    for _, optimized in ipairs({false, true}) do
+        for _, addressed in ipairs({false, true}) do
+            local next_ = graphs.random(seed)
+            local program = generate(next_)
+            flatverify.verify(program.graph)
+            -- What the passes change is told by a graph of its own, since the runs
+            -- below are of the one they are given.
+            local built = program.graph
+            if optimized then
+                program.graph = generate(graphs.random(seed)).graph
+                passes.run(program.graph)
+                flatverify.verify(program.graph)
+            end
+            local reached: {[integer]: integer} = lower.reachedOf(program.graph, {[program.resumed] = program.byte})
+            local cases: {Case} = {}
+            for number = 1, INPUTS do
+                local resumes = number % 2 == 0 and reached[program.resumed] ~= nil
+                local entered = (addressed and CODE or 0) + (resumes and program.byte or 0)
+                local memory = memoryOf(next_, entered)
+                local expected = copyOf(memory)
+                local way = run(built, program, resumes, expected)
+                ways[way] = (ways[way] or 0) + 1
+                cases[number] = {resumes = resumes, memory = memory, expected = expected, way = way}
+            end
+            local failures: {[integer]: integer} = {}
+            for position = 1, #program.graph.operations do
+                failures[position] = COUNTERS + position % 2 * WORD
+            end
+            local lowered = lower.run(program.graph, {
+                code = addressed and CODE or nil,
+                opcodes = {},
+                dispatch = 0,
+                scope = CONTEXT_SCOPE,
+                layout = function(text: string): integer
+                    return assert(LAYOUT[text], text) as integer
+                end,
+                entry = 0,
+                resumes = reached,
+                failures = failures
+            })
+            flatverify.verify(lowered)
+            local label = (optimized and "after every pass" or "as built") .. (addressed and ", with addresses" or "")
+            hold_(label, flatgraph.lower(lowered, "ways", true), cases)
+            for _, backend in ipairs(backends) do
+                local options: any = {}
+                local target: any = backend.allocate.target(options)
+                if seed % 2 == 0 then
+                    target.integerRegisters = {table.unpack(target.integerRegisters, 1, FEW)}
+                end
+                -- Allocating changes the function too: what it takes out of it must not
+                -- be missed.
+                local f = flatgraph.lower(lowered, "ways", true)
+                local allocation = allocate.run(f, target)
+                allocationcheck.run(f, target, allocation)
+                hold_(label .. ", allocated for " .. backend.target.triples[1], f, cases)
+                backend.encode.run(f, allocation, options)
+            end
+        end
+    end
+end
+
+--- Holds a whole run to having ended every way there is.
+--- @raises string naming one it never did
+export function requireEvery(ways: Ways): nil
+    for _, way in ipairs({
+        "a guard fails",
+        "a call fails",
+        "it fails",
+        "it leaves",
+        "it leaves after it was resumed"
+    }) do
+        assert((ways[way] or 0) > 0, "no random program ends where " .. way)
+    end
+end

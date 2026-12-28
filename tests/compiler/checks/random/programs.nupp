@@ -9,7 +9,7 @@ the owners in scope and their moves, and 64-bit arithmetic from
 `tests.compiler.checks.random.words`. The compiler has no part in either, and
 a shrunk program's expected lines are worked out afresh.
 
-There are four families:
+There are five families:
 
 - `owners`: records that own and log their `close`, bound in blocks, loops and
   arms, by constructors and by a call's first, second or only result, moved,
@@ -21,10 +21,15 @@ There are four families:
 - `fields`: structs of 8 to 64 bit signed and unsigned fields, each written
   from more than one width, or through `and` and `or`;
 - `calls`: functions that call each other, C and interfaces, yield, raise and
-  catch, in a form of their own (`tests.compiler.checks.random.calls`).
+  catch, in a form of their own (`tests.compiler.checks.random.calls`);
+- `numbers`: functions of numbers that may be nil and of 64-bit values at the
+  limits, tested in chains and changed across loops and returns
+  (`tests.compiler.checks.random.numbers`).
 ]]
 
 const calls = require("tests.compiler.checks.random.calls")
+const numberdraws = require("tests.compiler.checks.random.numberdraws")
+const numbers = require("tests.compiler.checks.random.numbers")
 const words = require("tests.compiler.checks.random.words")
 
 export type Draw = function(integer): integer
@@ -69,7 +74,7 @@ export record Field
 end
 
 export record Scenario
-    family: "owners" | "words" | "fields" | "calls"
+    family: "owners" | "words" | "fields" | "calls" | "numbers"
     name: string
     argument: integer
     fields: {Field}
@@ -80,6 +85,9 @@ export record Scenario
 
     --- The functions of a `calls` scenario, whose `body` is empty.
     unit: calls.Unit?
+
+    --- The functions of a `numbers` scenario, whose `body` is empty.
+    numbers: numbers.Unit?
 end
 
 export record Program
@@ -384,6 +392,9 @@ export function expected(program: Program): {string}?
             if scenario.unit ~= nil then
                 calls.run(scenario.unit, scenario.name, scenario.argument, log, invalid)
                 continue
+            elseif scenario.numbers ~= nil then
+                numbers.run(scenario.numbers, log, invalid)
+                continue
             end
             local state = State(log = log, scopes = {}, fields = {}, stored = {}, returned = 0, scenario = scenario)
             for _, field in ipairs(scenario.fields) do
@@ -648,12 +659,15 @@ end
 --- `program` as a Nupp program that returns what it logged, a line each.
 export function source(program: Program): string
     local writer = Writer(lines = {}, word = "uint64")
-    local owning, calling = false, false
+    local owning, calling, counting = false, false, false
     for _, scenario in ipairs(program.scenarios) do
         owning = owning or scenario.family == "owners"
         if scenario.unit ~= nil then
             calling = true
             calls.source(scenario.unit, scenario.name, scenario.argument, writer.lines)
+        elseif scenario.numbers ~= nil then
+            counting = true
+            numbers.source(scenario.numbers, writer.lines)
         else
             writeScenario(writer, scenario)
         end
@@ -661,7 +675,9 @@ export function source(program: Program): string
 
     return PROLOGUE .. (
         owning and OWNERS or ""
-    ) .. (calling and calls.PROLOGUE or "") .. table.concat(writer.lines, "\n") .. "\n" .. EPILOGUE
+    ) .. (
+        calling and calls.PROLOGUE or ""
+    ) .. (counting and numbers.PROLOGUE or "") .. table.concat(writer.lines, "\n") .. "\n" .. EPILOGUE
 end
 
 --- The statement kinds and operators `program` holds, by name: what the
@@ -693,6 +709,8 @@ export function constructs(program: Program): {[string]: boolean}
         each(scenario.body)
         if scenario.unit ~= nil then
             calls.constructs(scenario.unit, held)
+        elseif scenario.numbers ~= nil then
+            numbers.constructs(scenario.numbers, held)
         end
     end
 
@@ -1060,9 +1078,32 @@ local function callScenario(draw: Draw, name: string): Scenario
     )
 end
 
+local function numberScenario(draw: Draw, name: string): Scenario
+    return Scenario(
+        family = "numbers",
+        name = name,
+        argument = 0,
+        fields = {},
+        body = {},
+        numbers = numberdraws.generate(draw, name)
+    )
+end
+
 const FAMILIES: {
     function(Draw, string): Scenario
-} = {owners, owners, wordScenario, fieldScenario, callScenario, callScenario, callScenario}
+} = {
+    owners,
+    owners,
+    wordScenario,
+    fieldScenario,
+    callScenario,
+    callScenario,
+    callScenario,
+    numberScenario,
+    numberScenario,
+    numberScenario,
+    numberScenario
+}
 
 --- The program of one scenario that `seed` draws. A scenario whose arithmetic
 --- leaves its width or divides by zero is drawn again, so every program has an
@@ -1158,6 +1199,8 @@ export function shrink(program: Program, fails: function(Program): boolean): Pro
     for _, scenario in ipairs(program.scenarios) do
         if scenario.unit ~= nil then
             calls.shrink(scenario.unit, holds)
+        elseif scenario.numbers ~= nil then
+            numbers.shrink(scenario.numbers, holds)
         end
         reduce(scenario.body, function(changed: {Statement}): nil
             scenario.body = changed

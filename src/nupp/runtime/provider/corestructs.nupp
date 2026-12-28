@@ -37,9 +37,7 @@ const signedKind: {[integer]: string} = {[4] = "int32", [8] = "int64"}
 -- a field the columnar storage cannot hold as one element.
 local function scalarName(field: any): string?
     local kind = field.kind
-    if kind == "boolean" then
-        return "uint8"
-    elseif kind == "integer" then
+    if kind == "integer" then
         return signedKind[field.size]
     elseif field.bitWidth ~= nil or kind == "pointer" or kind == "array" or kind == "struct" or kind == "union" then
         return nil
@@ -129,12 +127,8 @@ end
 --- Field `name` of struct instance `value`, which `element` describes.
 export function readfield(element: any, value: any, name: string): any
     local field = fieldOf(element, name)
-    local cell = storage.view(value, field.type.kind, field.offset, 1)
-    if field.boolean then
-        return cell[0] ~= 0
-    end
 
-    return cell[0]
+    return storage.view(value, field.type.kind, field.offset, 1)[0]
 end
 
 --- Writes field `name` of struct instance `value`, which `element` describes.
@@ -142,7 +136,7 @@ export function writefield(element: any, value: any, name: string, given: any): 
     local field = fieldOf(element, name)
     local cell = storage.view(value, field.type.kind, field.offset, 1)
     if field.boolean then
-        cell[0] = given and 1 or 0
+        cell[0] = given and true or false
         return
     end
     cell[0] = given
@@ -150,12 +144,7 @@ end
 
 -- One stored number or boolean of `field`, `base` bytes into `value`.
 local function cell(value: any, field: any, base: integer, name: string): any
-    local stored = storage.view(value, heap.scalar(name).kind, base + (field.offset as integer), 1)[0]
-    if field.kind == "boolean" then
-        return stored ~= 0
-    end
-
-    return stored
+    return storage.view(value, heap.scalar(name).kind, base + (field.offset as integer), 1)[0]
 end
 
 -- Calls `visit` with each part of a struct of `layout` that compares as one

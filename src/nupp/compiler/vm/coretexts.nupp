@@ -185,7 +185,10 @@ local texts: {Text} = {
     {name = "TEXT_ITERATOR", id = 158, text = "for iterator"},
     {name = "TEXT_BOOLEAN", id = 159, text = "boolean"},
     {name = "TEXT_NIL", id = 160, text = "nil"},
-    {name = "TEXT_BAD_RESULT", id = 166, text = "bad result ("}
+    {name = "TEXT_BAD_RESULT", id = 166, text = "bad result ("},
+    -- What reading or storing an array's element outside it says, around the index.
+    {name = "TEXT_INDEX", id = 167, text = "index "},
+    {name = "TEXT_PAST_LENGTH", id = 168, text = " is out of bounds for length "}
 }
 
 local byName: {[string]: Text} = {}

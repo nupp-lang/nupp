@@ -32,7 +32,7 @@ const MIN_BYTES = 262144
 const MAX_AUTOMATIC_WORKERS = 6
 const MAX_REQUESTED_WORKERS = 8
 const WORKER_TIMEOUT_MS = 120000
-const COLD_LOWERING_TIMEOUT_MS = 600000
+const CORE_TIMEOUT_MS = 600000
 const SCAN_BATCH_FILES = 32
 const SCAN_BATCH_BYTES = 262144
 const CORE_BATCH_FILES = 8
@@ -517,9 +517,10 @@ export function run(input: any): (any?, string?)
     local executable = compilerRoot and join(compilerRoot, "bin/nupp")
         or type(hosted) == "string" and hosted
         or tostring(arg2 and arg2[0] or "nupp")
-    -- A cold worker can spend several minutes checking a dependency cycle on
-    -- a bootstrap compiler. Losing that worker discards its checked trees.
-    local timeoutMs = coldLowering and COLD_LOWERING_TIMEOUT_MS or WORKER_TIMEOUT_MS
+    -- A worker can spend minutes checking the compiler's own import cycle, or
+    -- lowering it, in one request. Losing that worker discards its checked trees,
+    -- and in a retained build starts the whole program over from a cold catalog.
+    local timeoutMs = coreProgram ~= nil and CORE_TIMEOUT_MS or WORKER_TIMEOUT_MS
     if os.getenv("NUPP_TEST_PARALLEL_CHECK_FAILURE") == "hang" then
         timeoutMs = 100
     end
@@ -593,38 +594,6 @@ export function run(input: any): (any?, string?)
         state.lanes[index].initializer = state.spawned
     end
 
-    local function requestDescription(request: any, encodedBytes: integer?): string
-        local paths: {string} = {}
-        local sourceBytes, importBytes = 0, 0
-        for _, source in ipairs(request.sources or {}) do
-            if #paths < 8 then
-                paths[#paths + 1] = source.path
-            end
-            local known = sources[source.path]
-            sourceBytes = sourceBytes + (known and known.bytes or 0)
-        end
-        for _, name in ipairs(request.names or {}) do
-            if #paths < 8 then
-                paths[#paths + 1] = name
-            end
-        end
-        for _, import in ipairs(request.imports or {}) do
-            importBytes = importBytes + #(import.bytes or "")
-        end
-
-        return "kind=" .. tostring(
-            request.kind
-        ) .. " sources=" .. tostring(
-            #(request.sources or request.names or {})
-        ) .. " sourceBytes=" .. tostring(
-            sourceBytes
-        ) .. " imports=" .. tostring(
-            #(request.imports or {})
-        ) .. " importBytes=" .. tostring(
-            importBytes
-        ) .. " encodedBytes=" .. tostring(encodedBytes) .. " paths=" .. table.concat(paths, ",")
-    end
-
     local function requestWorker(index: integer, request: any): any
         local channel = state.channels[index]
         state.requestIds[index] = (state.requestIds[index] or 0) + 1
@@ -636,8 +605,9 @@ export function run(input: any): (any?, string?)
         local encoded, payload = pcall(protocol.encode, request)
         if not encoded then
             error(
-                "parallel check request encoding failed [" .. requestDescription(
+                "parallel check request encoding failed [" .. protocol.describe(
                     request,
+                    sources,
                     nil
                 ) .. "]: " .. tostring(payload),
                 0
@@ -652,7 +622,9 @@ export function run(input: any): (any?, string?)
             io.stderr:write(
                 "parallel request begin worker=" .. tostring(
                     index
-                ) .. " request=" .. tostring(request.requestId) .. " " .. requestDescription(request, #payload) .. "\n"
+                ) .. " request=" .. tostring(
+                    request.requestId
+                ) .. " " .. protocol.describe(request, sources, #payload) .. "\n"
             )
         end
         local text, stopped = workerchannel.request(channel, payload, requestStarted + timeoutMs)
@@ -675,8 +647,9 @@ export function run(input: any): (any?, string?)
                 or kind == "ended" and "parallel check worker stopped before answering"
                 or "parallel check worker returned an invalid frame (" .. kind .. ")"
             error(
-                reason .. " [" .. requestDescription(
+                reason .. " [" .. protocol.describe(
                     request,
+                    sources,
                     #payload
                 ) .. " elapsedMs=" .. tostring(elapsed) .. "]" .. (said ~= "" and (": " .. said) or ""),
                 0
@@ -1083,6 +1056,9 @@ export function run(input: any): (any?, string?)
     local neededNames: {[integer]: {string}} = {}
     -- Conditional modules left as the record holds them.
     local skipped: {[string]: boolean} = {}
+    -- Modules checked only because an import cycle holds them with one that needed it,
+    -- and found as they were. Their pieces stand.
+    local unmoved: {[string]: boolean} = {}
     -- The kept record's modules by name, carried or not.
     local catalogEntries: {[string]: any} = {}
     if input.coreCatalog ~= nil then
@@ -1314,7 +1290,7 @@ export function run(input: any): (any?, string?)
         local corepiece = require("nupp.compiler.vm.corepiece")
         for _, source in ipairs(request.sources) do
             local name = source.name
-            if not coreOutside[name] then
+            if not coreOutside[name] and not unmoved[name] then
                 local piece = acceptCorePiece(name, source.path, answer.pieces and answer.pieces[name])
                 local record = assert(
                     answer.coreRecords and answer.coreRecords[name],
@@ -1382,6 +1358,27 @@ export function run(input: any): (any?, string?)
         return false
     end
 
+    -- Marks the modules of checked `component` whose pieces stand: no interface or
+    -- callable fact in it changed, nor any it reads, so a module that was in it only
+    -- to be checked beside the others would be lowered to the piece it has.
+    local function keepUnmoved(component: integer): nil
+        for _, path in ipairs(components[component]) do
+            if factsChanged[sources[path].name] then
+                return
+            end
+        end
+        if readsTainted(component, true) then
+            return
+        end
+        for _, path in ipairs(components[component]) do
+            local name = sources[path].name
+            if coreConditional[name] and not coreOutside[name] and coreProgram.ready[name] ~= nil then
+                unmoved[name] = true
+                initializerKinds[name] = coreProgram.ready[name]
+            end
+        end
+    end
+
     local function accept(worker: integer, component: integer, request: any, answer: any): nil
         admitAnswer(worker, component, answer)
         state.initialized[worker] = true
@@ -1441,6 +1438,9 @@ export function run(input: any): (any?, string?)
             end
             for _, path in ipairs(components[component]) do
                 tainted[sources[path].name] = changed
+            end
+            if deferCoreLower and not changed then
+                keepUnmoved(component)
             end
         end
         -- A discovery component stays remaining until its records are in:
@@ -1696,7 +1696,13 @@ export function run(input: any): (any?, string?)
             acceptRecords(worker, component, request)
         end
         if deferCoreLower then
-            local lowered = requestWorker(worker, {kind = "lower"})
+            local kept: {string} = {}
+            for _, source in ipairs(request.sources) do
+                if unmoved[source.name] then
+                    kept[#kept + 1] = source.name
+                end
+            end
+            local lowered = requestWorker(worker, {kind = "lower", kept = kept})
             admitAnswer(worker, component, lowered)
             if lowered.late then
                 local held = lateRequests[worker] or {} as {any}
@@ -1843,12 +1849,16 @@ export function run(input: any): (any?, string?)
         if not discovering or component ~= nil and neededComponents[component] then
             local produced = discovering and coreRecords[source.name]
                 or skipped[source.name]
+                or unmoved[source.name]
                 or coreOutside[source.name] and outsideFacts[source.name]
                 or (coreProgram ~= nil and corePieces[source.name] or checked[source.name])
             if produced == nil then
                 return abandon("parallel check did not return " .. path)
             end
         end
+    end
+    for name in pairs(unmoved) do
+        skipped[name] = true
     end
     local coldProgram = nil
     if discovering and input.assembleCoreProgram ~= nil then

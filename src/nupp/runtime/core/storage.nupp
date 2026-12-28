@@ -300,6 +300,25 @@ export function truncate(s: Storage*, length: uint64): uint64
     end
 end
 
+-- Makes the length `length` bytes. Bytes it adds hold what was last there, or zero
+-- where nothing was.
+export function resize(h: heap.Heap*, s: Storage*, length: uint64): uint64
+    @unsafe do
+        if not valid(s) or length < s.read then
+            return INVALID
+        end
+        if length > s.cap then
+            local status = reserve(h, s, length - s.len, native.pointer(0ULL) as CopyStats*)
+            if status ~= OK then
+                return status
+            end
+        end
+        s.len = length
+
+        return OK
+    end
+end
+
 export function reset(s: Storage*): nil
     @unsafe do
         s.len = 0ULL

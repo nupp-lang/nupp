@@ -99,7 +99,11 @@ const QUIET: {[string]: boolean} = {
     ["LISTGET.V"] = true,
     ["LISTSET.I64"] = true,
     ["LISTSET.F64"] = true,
-    ["LISTSET.V"] = true
+    ["LISTSET.V"] = true,
+    ["LOADE.I64"] = true,
+    ["LOADE.F64"] = true,
+    ["STOREE.I64"] = true,
+    ["STOREE.F64"] = true
 }
 
 const WINDOWS: {[string]: string} = {v = "value", i = "integer", f = "float"}

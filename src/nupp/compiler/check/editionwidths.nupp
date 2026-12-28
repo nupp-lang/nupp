@@ -231,10 +231,11 @@ local function settle(c: state.Checker, node: any, value: number, target: T.Type
     return true
 end
 
---- The edits that write `node` as an argument of `name`.
+--- The edits that write `node` as an argument of `name`, or none for one the source has
+--- no text of its own for, such as the `x` that `x += 1` reads.
 local function converted(c: state.Checker, node: any, name: string): {any}
     local first, last = syntaxview.firstToken(c.view, node), syntaxview.lastToken(c.view, node)
-    if not first or not last then
+    if not first or not last or node.unwritten then
         return {}
     end
 
@@ -245,7 +246,11 @@ end
 local function conversionFix(c: state.Checker, title: string, nodes: {any}, target: string): {any}?
     local edits: {any} = {}
     for _, node in ipairs(nodes) do
-        for _, edit in ipairs(converted(c, node, target)) do
+        local written = converted(c, node, target)
+        if #written == 0 then
+            return nil
+        end
+        for _, edit in ipairs(written) do
             edits[#edits + 1] = edit
         end
     end

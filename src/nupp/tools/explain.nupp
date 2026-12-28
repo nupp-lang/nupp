@@ -966,7 +966,7 @@ return use
         .. "and an empty one bound to a local with no annotation has none. Annotate the local; "
         .. "the fix writes the annotation its first use implies.",
         wrong = "local names = {}\nnames[#names] = \"ada\"\nreturn names\n",
-        right = "local names: {string} = {}\nnames[#names] = \"ada\"\nreturn names\n",
+        right = "local names: Array<string> = {}\nnames:push(\"ada\")\nreturn names\n",
         edition = 2,
         related = {"NUPP2152"},
         docs = "docs/learn/projects/build.md#editions",
@@ -1010,6 +1010,43 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2173",
+        summary = "An edition 2 package writes edition 1's type of an array or a map",
+        rule = "Edition 2 has one way to write each collection: `Array<T>` for `{T}` and "
+        .. "`Map<K, V>` for `{[K]: V}`. The fix writes it. A signature from an edition 1 module "
+        .. "still holds a table where it says so, and a shape such as `{x: i64}` is unchanged.",
+        wrong = "local names: {string} = {\"ada\"}\nreturn names[0]\n",
+        right = "local names: Array<string> = {\"ada\"}\nreturn names[0]\n",
+        edition = 2,
+        related = {"NUPP2154", "NUPP2174"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2174",
+        summary = "An array or a map is changed or walked as edition 1's tables are",
+        rule = "An `Array` grows and shrinks by its methods, has no element at its length and "
+        .. "keeps a value at every index. A `Map` gives up a key by `remove`. A loop walks either "
+        .. "with no `ipairs` or `pairs`. The fix calls the method that does the same.",
+        wrong = "local names: Array<string> = {}\nnames[#names] = \"ada\"\nreturn #names\n",
+        right = "local names: Array<string> = {}\nnames:push(\"ada\")\nreturn #names\n",
+        edition = 2,
+        related = {"NUPP2173", "NUPP2175"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2175",
+        summary = "An array is given where a list is expected, or the other way round",
+        rule = "An edition 1 module's `{T}` and `{[K]: V}` are tables, and edition 2's `Array<T>` "
+        .. "and `Map<K, V>` are not, so one never stands for the other. Copy the elements: "
+        .. "`a:toList()` makes a list of an array, and a loop fills an array or a map.",
+        wrong = "local names: Array<string> = {\"ada\"}\nlocal list = names:toList()\nnames = list\nreturn names\n",
+        right = "local names: Array<string> = {\"ada\"}\nlocal list = names:toList()\n"
+        .. "for _, name in ipairs(list) do\n    names:push(name)\nend\nreturn names\n",
+        edition = 2,
+        related = {"NUPP2173", "NUPP2174"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
         code = "NUPP2171",
         summary = "Two number types meet in an edition 2 package without a conversion",
         rule = "Edition 2 never converts a number from one type to another by itself. An operator "
@@ -1032,6 +1069,18 @@ return use
         right = "local seen: i64 = 7\nlocal every: i64 = 2\nreturn f64(seen) / f64(every)\n",
         edition = 2,
         related = {"NUPP2171"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2176",
+        summary = "An edition 2 package names `table.Array`",
+        rule = "Edition 2 has a type for each layout of `table.Array`. An `Array<T>` keeps its "
+        .. "elements side by side and lends them as a `Span<T>`. A `Columns<T>` keeps a struct's "
+        .. "fields in a column each, and is made with a count of zeroed structs.",
+        wrong = "local seen = table.Array.scalar(table.Array.int32, 4)\nreturn seen.count\n",
+        right = "local seen: Array<i32> = {0, 0, 0, 0}\nreturn #seen\n",
+        edition = 2,
+        related = {"NUPP2152"},
         docs = "docs/learn/projects/build.md#editions",
     },
     {

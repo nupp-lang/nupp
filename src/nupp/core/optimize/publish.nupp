@@ -155,7 +155,7 @@ local function place(
     failures: {[integer]: integer},
     spent: Phases
 ): integer
-    local started = os.clock()
+    local started = phases.now()
     local where: lower.Place = {
         code = request.code,
         opcodes = opcodes,
@@ -166,19 +166,19 @@ local function place(
         scope = context.SERVICE_SCOPE,
         layout = layoutOf(kit),
         entry = built.entry,
-        resumes = built.resumes,
+        resumes = lower.reachedOf(built.graph, built.resumes),
         failures = failures
     }
     local graph = lower.run(built.graph, where)
     started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
     phases.lap(spent, "verify", started)
-    local emitted = graphstage.emit(
-        flatverify.nested(graph, "handler"),
+    local emitted = graphstage.emitFlat(
+        graph,
         {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
         spent
     )
-    started = os.clock()
+    started = phases.now()
     local way = entries.of(kit.machine, request.code, lower.entriesOf(where), emitted.frameBytes as integer, {
         integers = where.layout("nupp.runtime.core.frames.Frame.integers"),
         floats = where.layout("nupp.runtime.core.frames.Frame.floats")

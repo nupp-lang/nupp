@@ -1531,8 +1531,10 @@ export function new(rootDir: string, opts: table?): Inc
         if #q.stack > 0 or not result then
             return result
         end
-        -- A session that settles every file asked of it has settled these already.
-        if result.unsettled and not settleCycles and (not settleRefused or refuses(result.diags)) then
+        -- A session that settles every file asked of it settles these too. The one a
+        -- cycle was entered at reads members checked before it finished, and nothing
+        -- asks for it again once they are settled.
+        if result.unsettled and (settleCycles or not settleRefused or refuses(result.diags)) then
             settleImports(path, {})
             result = q:get("checkModule", path)
         end

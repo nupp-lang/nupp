@@ -14,8 +14,7 @@ local codesection: any = loader("nupp.core.bytecode.loader")
 local M = {}
 
 -- The real table, and one with the opcodes no family declares yet: one that
--- suspends, one that reads the constant pool, stores, a span's count, an
--- access that cites a bounds fact and one over vector slots.
+-- suspends, one that reads the constant pool and one over vector slots.
 local CODES = words.opcodeTable()
 
 -- A fixture opcode numbered `number`.
@@ -275,14 +274,21 @@ function M.aTestOfAValueJumpsForward(): nil
     for name, slots in pairs({
         LISTLEN = {0, 0},
         ["LISTGET.I64"] = {0, 0, 0},
-        ["LISTSET.I64"] = {0, 0, 0}
+        ["LISTSET.I64"] = {0, 0, 0},
+        ["LOADE.I64"] = {0, 0, 0},
+        ["STOREE.I64"] = {0, 0, 0}
     } as {[string]: {integer}}) do
-        -- Each is two words, so this jump back is to itself.
+        -- This jump back is to itself: each is two words, and two more where a number
+        -- added to the index follows the jump.
+        local indexes = #slots == 3
         local ahead: {any}, back: {any} = {name}, {name}
         for index, slot in ipairs(slots) do
             ahead[index + 1], back[index + 1] = slot, slot
         end
-        ahead[#ahead + 1], back[#back + 1] = 0, -2
+        ahead[#ahead + 1], back[#back + 1] = 0, indexes and -4 or -2
+        if indexes then
+            ahead[#ahead + 1], back[#back + 1] = 0, 0
+        end
         test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, ahead, {"JMP", -1}}, nil, bare)), "", name)
         refused(fn({{"ENTER", 1, 1, 0, 0, 0}, back, {"JMP", -1}}, nil, bare), 4, name .. " jumps back")
     end
@@ -747,37 +753,6 @@ function M.copiesKeepAReferenceInItsClass(): nil
     refusedIn(copying({"MOV.V", 3, 4}), 4, "copies value slot 4, a ref.owned slot, into value slot 3, a box slot")
 end
 
-function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
-    local kinds = {"ref.gc", "ref.frame", "box", "ref.region", "raw"}
-
-    local function storing(instruction: {any}): any
-        return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 0}, instruction, {"JMP", "@4"}}, kinds)}}
-    end
-
-    test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 1, 0, 3})), "")
-    test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 0, 0, 2})), "")
-    refusedIn(
-        storing({
-            "SPANSET.V.BOUNDS",
-            0,
-            0,
-            1
-        }),
-        5,
-        "stores value slot 1, a ref.frame slot, into a span in a ref.gc slot"
-    )
-    refusedIn(
-        storing({
-            "SPANSET.V.BOUNDS",
-            2,
-            0,
-            3
-        }),
-        5,
-        "stores value slot 3, a ref.region slot, into a span in a box slot"
-    )
-end
-
 function M.allocationsDefineASlotOfTheirClass(): nil
     local kinds = {"ref.frame", "ref.region", "ref.owned", "ref.gc", "ref.result"}
 
@@ -941,133 +916,21 @@ function M.rawStoresNameTheirClassToo(): nil
     refusedIn(storing({"STOREF.I64.GC", 2, 0, 0}), 5, "stores into value slot 2, a ref.region slot, as a gc object")
 end
 
--- A loop over the span in value slot 0 that reads elements `cursor` and
--- `cursor + 1`, two at a time, citing the fact its guard proves for each.
--- Integer slots: 0 cursor, 1 count, 2 room, 3 step, 4 the guarded sum, 5 an
--- element. `change` edits the instructions before they are placed.
-local LOOP = {
-    {"ENTER", 6, 0, 0, 0, 0},
-    {"KINT", 0, 0},
-    {"KINT", 2, 2},
-    {"KINT", 3, 2},
-    {"SPANLEN", 1, 0},
-    {"ADD.I64", 4, 0, 2},
-    {"JLT.I64", 1, 4, "@12"},
-    {"SPANGET.I64.CITED", 5, 0, 0},
-    {"SPANGET.I64.CITED", 5, 0, 0},
-    {"ADD.I64", 0, 0, 3},
-    {"JMP", "@6"},
-    {"JMP", "@12"}
-}
+-- A function that makes a number, citing a fact for the instruction that does.
+local function citing(): any
+    local placed, at = assemble({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 7}, {"JMP", "@3"}}, FIXTURES)
+    local made = framed(placed, {"raw"})
+    made.citations = {{position = at[2], loop = at[2], offset = 0}}
 
--- `LOOP` with `edits` (instruction index to its replacement, or to `false`
--- to drop it, by the original numbering) and its citations changed by `cite`.
-local function looping(edits: {[integer]: any}?, cite: (function(any, {integer}): nil)?): (any, {integer})
-    local list: {any} = {}
-    local renumber: {integer} = {}
-    for index, instruction in ipairs(LOOP) do
-        local edit = edits ~= nil and edits[index] or nil
-        renumber[index] = #list + 1
-        if edit ~= false then
-            list[#list + 1] = edit or instruction
-        end
-    end
-    renumber[#LOOP + 1] = #list + 1
-    -- Jump labels follow the instructions they name.
-    for index, instruction in ipairs(list) do
-        local copy: {any} = {}
-        for slot, value in ipairs(instruction) do
-            if slot > 1 and type(value) == "string" then
-                copy[slot] = "@" .. renumber[tonumber((value as string):sub(2)) as integer]
-            else
-                copy[slot] = value
-            end
-        end
-        list[index] = copy
-    end
-    local placed, at = assemble(list, FIXTURES)
-    local made = framed(placed, {"ref.gc", "box", "raw", "raw", "raw", "raw", "raw", "raw"})
-    made.citations = {
-        {position = at[renumber[8]], loop = at[renumber[6]], offset = 0},
-        {position = at[renumber[9]], loop = at[renumber[6]], offset = 1}
-    }
-    if cite ~= nil then
-        cite(made, at)
-    end
-
-    return {functions = {made}}, at
+    return made
 end
 
--- Checks that the loop `edits` and `cite` give is refused at the access
--- `access` (8 or 9) with `why`.
-local function unproved(
-    edits: {[integer]: any}?,
-    cite: (function(any, {integer}): nil)?,
-    why: string,
-    access: integer?
-): nil
-    local image, at = looping(edits, cite)
-    local word = at[access or 8]
-    local problem = refusalIn(image)
-    test(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
-    test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
-end
-
--- Drops the citation of the second access, for a loop that replaces it.
-local function firstOnly(made: any): nil
-    made.citations[2] = nil
-end
-
-function M.aBoundsFactIsReDerivedFromTheBytecode(): nil
-    test.eq(refusalIn((looping())), "")
-    -- The room the guard checks covers only the offsets below it.
-    unproved(
-        nil,
-        function(made: any): nil
-            made.citations[2].offset = 2
-        end,
-        "offset 2 is not inside the room the loop guards",
-        9
-    )
-    -- Every cited access has a citation, and every citation an access.
-    unproved(
-        nil,
-        function(made: any): nil
-            made.citations[1] = made.citations[2]
-            made.citations[2] = nil
-        end,
-        "SPANGET.I64.CITED cites no bounds fact"
-    )
-    local image, at = looping(nil, function(made: any, at: {integer}): nil
-        made.citations[3] = {position = at[10], loop = at[6], offset = 0}
-    end)
-    local problem = refusalIn(image)
-    test(
-        problem:find(("sample@%d: a bounds fact is cited where no cited access starts"):format(at[10]), 1, true) ~= nil,
-        problem
-    )
-end
-
-function M.aBoundsFactNeedsTheGuardAndTheCount(): nil
-    unproved({[7] = {"JLT.I64", 4, 1, "@12"}}, nil, "the loop's sum is not compared below its count")
-    unproved({[7] = {"JLT.I64", 1, 4, "@8"}}, nil, "the loop's sum is not compared below its count")
-    unproved({[6] = {"ADD.I64", 4, 1, 2}}, nil, "the loop does not open with ADD.I64 of integer slot 0")
-    unproved({[6] = {"ADD.I64", 4, 0, 1}}, nil, "offset 0 is not inside the room the loop guards")
-    unproved({[5] = {"SPANLEN", 1, 1}}, nil, "integer slot 1 counts another span than value slot 0")
-    unproved({[5] = {"KINT", 1, 100}}, nil, "integer slot 1 is not the span's count")
-    unproved({[9] = {"MOV.V", 0, 1}}, firstOnly, "value slot 0 is defined again")
-end
-
-function M.aBoundsFactNeedsTheCursorToStepUpOnce(): nil
-    unproved({[2] = {"KINT", 0, -1}}, nil, "integer slot 0 does not start at a constant of at least zero")
-    unproved({[10] = {"ADD.I64", 0, 0, 1}}, nil, "integer slot 0 is not stepped by a constant above zero")
-    unproved({[10] = {"ADD.I64", 0, 0, 0}}, nil, "integer slot 0 is not stepped by a constant above zero")
-    unproved({[9] = {"KINT", 0, 0}}, firstOnly, "integer slot 0 is defined at word")
-    -- The loop is closed by a jump back to its first word, is entered there
-    -- alone, and runs forward.
-    unproved({[11] = {"JMP", "@12"}}, nil, "no jump back to word")
-    unproved({[5] = {"JLT.I64", 1, 1, "@8"}}, nil, "jumps into the loop")
-    unproved({[9] = {"JLT.I64", 1, 1, "@8"}}, firstOnly, "jumps back to word")
+function M.noInstructionCitesABoundsFact(): nil
+    local made = citing()
+    local problem = refusalIn({functions = {made}})
+    test(problem:find("a bounds fact is cited where no cited access starts", 1, true) ~= nil, problem)
+    made.citations = {}
+    test.eq(refusalIn({functions = {made}}), "")
 end
 
 -- The words of `image`'s code section.
@@ -1089,24 +952,19 @@ local function loadRefusal(words: {integer}, iface: any?): string
 end
 
 function M.theLoaderAdmitsOnlyCodeThatVerifies(): nil
-    local words = section((looping()))
+    local made = citing()
+    local problem = loadRefusal(section({functions = {made}}))
+    test(problem:find("verify: 0@", 1, true) ~= nil and problem:find("a bounds fact is cited", 1, true) ~= nil, problem)
+    made.citations = {}
+    local words = section({functions = {made}})
     local admitted = codesection.load(FIXTURES, words)
     test.eq(#admitted.functions, 1)
     test.eq(admitted.functions[1].name, "0")
-    test.eq(#admitted.functions[1].citations, 2)
-    test.eq(admitted.functions[1].citations[2].offset, 1)
-    -- The last word is the second citation's offset: past the room, the fact
-    -- no longer holds and the section is refused.
-    words[#words] = 2
-    local problem = loadRefusal(words)
-    test(
-        problem:find("verify: 0@", 1, true) ~= nil and problem:find("offset 2 is not inside the room", 1, true) ~= nil,
-        problem
-    )
-    words[#words] = nil
+    -- The last word is the number of citations.
+    words[#words] = 1
     test(loadRefusal(words):find("code section: a citation is cut short", 1, true) ~= nil)
+    words[#words] = 0
     words[#words + 1] = 1
-    words[#words + 1] = 0
     test(loadRefusal(words):find("code section: 1 words follow the last function", 1, true) ~= nil)
 end
 

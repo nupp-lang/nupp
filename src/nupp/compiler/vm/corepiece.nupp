@@ -789,13 +789,16 @@ local function inputsOf(
     return ok and answer as Inputs or nil
 end
 
--- The code of each function of kept piece `piece`, by name, as `finish` lowers it.
-local function codeOf(piece: any): {[string]: any}
+-- The code of each function of kept piece `piece`, by name, as `finish` lowers it. With
+-- `detailed`, one kept without its instruction details is left out, to be lowered again.
+local function codeOf(piece: any, detailed: boolean): {[string]: any}
     local code: {[string]: any} = {}
     for at, fn in ipairs(piece.functions) do
         local name = at <= #piece.owners and "/" .. tostring(piece.owners[at].key)
             or "=" .. piece.versions[at - #piece.owners].key
-        code[name] = {fn = fn, placed = piece.relocations[at], runs = piece.runs[at]}
+        if not detailed or fn.instructions ~= nil then
+            code[name] = {fn = fn, placed = piece.relocations[at], runs = piece.runs[at]}
+        end
     end
 
     return code
@@ -848,7 +851,7 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         end
         local before: Before? = nil
         if reuse.piece ~= nil and reuse.before ~= nil then
-            before = {inputs = reuse.before, code = codeOf(reuse.piece)}
+            before = {inputs = reuse.before, code = codeOf(reuse.piece, retainInstructionDetails ~= false)}
         end
         reuse.run = functionqueries.run(started.module.name, wanted, inputs, before, function(name: string): any
             return lower(assert(places[name]))
@@ -981,6 +984,7 @@ export function compile(
     p: any,
     dependencies: {[string]: string}?,
     assigned: {[string]: any}?,
+    retainInstructionDetails: boolean?,
     reuseOf: (function(string): Reuse?)?,
     kept: (function(string, any, Reuse): nil)?
 ): {any}
@@ -1006,12 +1010,12 @@ export function compile(
             start(state, index)
             waiting[#waiting + 1] = index
         end
-        waiting = finishReady(state, waiting, finished, nil, reuseAt)
+        waiting = finishReady(state, waiting, finished, retainInstructionDetails, reuseAt)
     end
     for _, index in ipairs(waiting) do
         need(dependencies == nil or ready(state, index), "a worker's initializer dependency is unavailable")
         local reuse = reuseAt(index)
-        finished(index, finish(state, index, nil, reuse), reuse)
+        finished(index, finish(state, index, retainInstructionDetails, reuse), reuse)
     end
 
     return pieces

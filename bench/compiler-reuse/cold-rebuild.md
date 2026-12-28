@@ -23,7 +23,7 @@ Timestamps put about 40 s of serial work around the check and lowering:
 | of which: interfaces of 90 modules no record carries, made by the coordinator | 6.7 |
 | Catalog bundle encode | 5.3 |
 | Packaged C library lookups (`scripts/c-library-paths`, one per library) | 3.9 |
-| Ordering the catalog facts (`scripts/order-core-facts.lua`) | 3.7 |
+| Ordering the catalog facts, then a script | 3.7 |
 | Program catalog setup before discovery | 3.0 |
 | Link, keeping pieces | 3.3 |
 | Markdown library lookup (`scripts/toolchain cmark`) | 1.9 |

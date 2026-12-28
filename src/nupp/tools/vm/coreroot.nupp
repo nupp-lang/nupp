@@ -55,17 +55,24 @@ if os.getenv("NUPP_CORE_JIT") == "1" then
 end
 
 -- With NUPP_CORE_TIER=2 as well, its hot ones run on tier 2's code, and what was made
--- of them is reported at the end.
+-- of them is reported at the end, which waits for none still to be made.
 const OPTIMIZING = os.getenv("NUPP_CORE_TIER") == "2" and require("nupp.core.optimize.service").start()
 
 local status = root.main(argv)
 if OPTIMIZING then
-    local counts = require("nupp.core.optimize.service").stop()
+    local counts = require("nupp.core.optimize.service").stop(true)
     local checks, all = require("nupp.core.optimize.phases").checking(counts.phases)
     io.stderr:write(
         (
-            "tier 2: %d made, %d refused, %.2f s, %.0f%% of it checking\n"
-        ):format(counts.made, #counts.refused, counts.seconds, all > 0.0 and 100.0 * checks / all or 0.0)
+            "tier 2: %d made, %d refused, %d dropped, %.2f s, %.0f%% of it checking, %.2f s reading\n"
+        ):format(
+            counts.made,
+            #counts.refused,
+            counts.dropped,
+            counts.seconds,
+            all > 0.0 and 100.0 * checks / all or 0.0,
+            counts.reading
+        )
     )
     for _, problem in ipairs(counts.refused) do
         io.stderr:write("tier 2: ", problem, "\n")

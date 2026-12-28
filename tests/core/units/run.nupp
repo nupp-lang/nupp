@@ -351,6 +351,7 @@ local UNITS: any = {
         modules = {"heapunits", "untracedunits", "unitentry"},
         entries = {
             {"untracedunits", "unread", 1},
+            {"untracedunits", "unreadElements", 2},
             {"untracedunits", "aged", 1},
             {"untracedunits", "stepped", 2},
             {"heapunits", "chain", 2},
@@ -372,6 +373,7 @@ local UNITS: any = {
                 -- Objects that hold no reference, which a collection never reads.
                 {"unread", {100000}, 0},
                 {"unread", {1}, 0},
+                {"unreadElements", {100000, 20}, 0},
                 {"aged", {3000}, 0},
                 {"stepped", {2000, 1}, 0},
                 {"stepped", {2000, 700}, 0}

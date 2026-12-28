@@ -10,6 +10,8 @@ local fmt: any = loader("nupp.tools.fmt")
 local migrate: any = loader("nupp.tools.migrate")
 local fs: any = loader("nupp.compiler.fs")
 local scratchdir: any = loader("tests.helpers.scratchdir")
+local fixture: any = loader("tests.helpers.projectfixture")
+local answerFrom: any = loader("tests.helpers.projectanswer").answerFrom
 
 const SHAPES = [[
 export record Point
@@ -329,6 +331,109 @@ end
     clean(files, "app")
 end
 
+-- Such a record is no field of the module's checked table, but its constructor is
+-- there.
+function M.anExportPublishesARecordOfAReturnedTable(): nil
+    local files = {
+        [
+            "src/geom/internal/pairs.nupp"
+        ] = "local pairs2 = {}\n\nrecord pairs2.Pair\n    x: integer\nend\n\nreturn pairs2\n",
+        ["src/geom/init.nupp"] = "export geom.internal.pairs.{Pair}\n",
+        ["src/app.nupp"] = "import geom.{Pair}\n\nexport function run(): integer\n    return Pair(x = 7).x\nend\n"
+    }
+    testAssert.eq(answer(files, "app", "run"), 7)
+    clean(files, "app")
+end
+
+-- A build compiles every module whole, which the interpreter these tests otherwise
+-- answer with does not.
+local function built(files: {[string]: string}): string
+    files["nupp.lua"] = "return {include = {\"src\"}, build = {outDir = \"out\", entries = {\"main\"}}}\n"
+    local dir = fixture.tempProject(files)
+    local said = answerFrom(dir)
+    fixture.remove(dir)
+
+    return said
+end
+
+function M.aBuiltProgramRunsWhatAnExportPublishes(): nil
+    local said = built({
+        ["src/geom/internal/shapes.nupp"] = SHAPES,
+        ["src/geom/init.nupp"] = "export geom.internal.shapes.{Count, LIMIT, Named, Point, origin}\n",
+        ["src/main.nupp"] = "import geom\n\nreturn geom.origin().x + geom.Point(x = 3).x + geom.LIMIT\n"
+    })
+    testAssert.eq(said, "13")
+end
+
+function M.aBuiltProgramRunsAPublishedRecordOfAReturnedTable(): nil
+    local said = built({
+        ["src/geom/internal/pairs.nupp"] = "local held = {}\n\nrecord held.Pair\n    x: integer\nend\n\nreturn held\n",
+        ["src/geom/init.nupp"] = "export geom.internal.pairs.{Pair}\n",
+        ["src/main.nupp"] = "import geom\n\nreturn geom.Pair(x = 7).x\n"
+    })
+    testAssert.eq(said, "7")
+end
+
+function M.aBuiltProgramRunsImports(): nil
+    local said = built({
+        ["src/geom/shapes.nupp"] = SHAPES,
+        [
+            "src/geom/sums.nupp"
+        ] = [[
+import geom.shapes
+import geom.shapes.{Count, Named, Point}
+
+local record Tag is Named
+    name: string
+end
+
+export function total(point: Point): Count
+    local tag: Named = Tag(name = "tag")
+
+    return point.x + shapes.LIMIT + #tag.name
+end
+]],
+        ["src/main.nupp"] = "import geom.shapes\nimport geom.sums\n\nreturn sums.total(shapes.Point(x = 4))\n"
+    })
+    testAssert.eq(said, "17")
+end
+
+function M.aBuiltProgramRunsMethodsOutsideTheirBlocks(): nil
+    local said = built({
+        [
+            "src/geom/bodies.nupp"
+        ] = [[
+export interface Shape
+    area: function(self): integer
+    doubled: function(self): integer
+end
+
+@default
+function Shape.doubled(self): integer
+    return self:area() * 2
+end
+
+export record Square is Shape
+    side: integer
+end
+
+function Square.area(self): integer
+    return self.side * self.side
+end
+
+function Square.unit(): Square
+    return Square(side = 1)
+end
+]],
+        ["src/main.nupp"] = [[
+import geom.bodies
+
+return bodies.Square(side = 3):doubled() + bodies.Square.unit():area()
+]]
+    })
+    testAssert.eq(said, "19")
+end
+
 function M.anExportBindsNothingInItsOwnFile(): nil
     reported(
         {
@@ -358,6 +463,11 @@ function M.aSecondPublicNameIsReported(): nil
             testAssert(diags[1].message:find(case[2], 1, true) ~= nil, diags[1].message)
         end)
     end
+end
+
+-- `own` and `types` export the prelude's types, which carry the module's name.
+function M.exportingAPreludeTypeUnderItsOwnNameIsNoSecondName(): nil
+    clean({["src/own.nupp"] = "export type Copyable = own.Copyable\n"}, "own")
 end
 
 function M.aNewDeclarationKeepsItsOwnPublicName(): nil

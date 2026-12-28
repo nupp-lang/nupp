@@ -5,6 +5,7 @@
 local test = require("assert")
 local words = require("tests.compiler.checks.random.words")
 local calls = require("tests.compiler.checks.random.calls")
+local numbers = require("tests.compiler.checks.random.numbers")
 local programs = require("tests.compiler.checks.random.programs")
 
 local M = {}
@@ -226,6 +227,95 @@ function M.shrinkingDropsTheFunctionsAFailureDoesNotNeed(): nil
     test.eq(#unit.functions, 1)
     test.eq(#unit.functions[1].body, 2)
     test.eq(unit.functions[1].body[1].kind, "yield")
+end
+
+local function number(kind: string, of: numbers.Kind, parts: {numbers.Expression}, op: string?): numbers.Expression
+    return numbers.Expression(kind = kind, of = of, parts = parts, op = op)
+end
+
+local function whole(word: words.Word): numbers.Expression
+    return numbers.Expression(kind = "literal", of = "i", parts = {}, value = numbers.Value(word = word))
+end
+
+local function step(kind: string, values: {numbers.Expression}, body: {numbers.Statement}?): numbers.Statement
+    return numbers.Statement(kind = kind, values = values, body = body ?? {}, otherwise = {}, names = {}, kinds = {})
+end
+
+-- if a1 == nil or a1 < 48 then return -1, 0 end; return a1 * 2, a1 // (a1 - 50)
+local function numbersWritten(): programs.Program
+    local asked = numbers.Expression(kind = "local", of = "n", parts = {}, name = "a1")
+    local known = numbers.Expression(kind = "local", of = "i", parts = {}, name = "a1")
+    local test = number("or", "b", {
+        number("missing", "b", {
+            asked
+        }),
+        number("compare", "b", {known, whole(words.from(48))}, "<")
+    })
+    local apart = number("op", "i", {known, whole(words.from(50))}, "-")
+    local own = numbers.Function(
+        name = "n1",
+        params = {"n"} as {numbers.Kind},
+        results = {"i", "i"} as {numbers.Kind},
+        body = {
+            step("if", {test}, {
+                step("return", {
+                    whole(words.from(-1)),
+                    whole(words.from(0))
+                })
+            }),
+            step("return", {
+                number("op", "i", {known, whole(words.from(2))}, "*"),
+                number("op", "i", {known, apart}, "//")
+            })
+        },
+        cases = {
+            {numbers.Value()},
+            {numbers.Value(word = words.from(48))},
+            {numbers.Value(word = words.from(50))},
+            {numbers.Value(word = words.sub(TOP, words.from(1)))}
+        }
+    )
+
+    return programs.Program(
+        scenarios = {
+            programs.Scenario(
+                family = "numbers",
+                name = "n1",
+                argument = 0,
+                fields = {},
+                body = {},
+                numbers = numbers.Unit(functions = {own})
+            )
+        }
+    )
+end
+
+function M.aProgramLogsWhatItsNumbersComeTo(): nil
+    test.eq(
+        table.concat(assert(programs.expected(numbersWritten())), "\n"),
+        "n1 1 = -1,0\nn1 2 = 96,-24\nn1 3 raised n//0\nn1 4 = -2,1 || n1 4 raised overflow"
+    )
+end
+
+function M.onlyTypedCodeMayStopWhereAnIntegerOverflows(): nil
+    const EXPECTED = "a 1 = 5\na 2 = -2 || a 2 raised overflow"
+    test(numbers.agrees("a 1 = 5\na 2 = -2", EXPECTED, false))
+    test(numbers.agrees("a 1 = 5\na 2 = -2", EXPECTED, true))
+    test(numbers.agrees("a 1 = 5\na 2 raised overflow", EXPECTED, true))
+    test(not numbers.agrees("a 1 = 5\na 2 raised overflow", EXPECTED, false))
+    test(not numbers.agrees("a 1 raised overflow\na 2 = -2", EXPECTED, true))
+    test(not numbers.agrees("a 1 = 5\na 2 = 2", EXPECTED, true))
+    test(not numbers.agrees("a 1 = 5", EXPECTED, true))
+end
+
+function M.shrinkingKeepsTheTestAFailureNeeds(): nil
+    local smallest = programs.shrink(numbersWritten(), function(candidate: programs.Program): boolean
+        return programs.constructs(candidate)["missing"] == true
+    end)
+    local own = assert(smallest.scenarios[1].numbers).functions[1]
+    test.eq(#own.cases, 0)
+    test.eq(#own.body, 2)
+    test.eq(own.body[1].values[1].kind, "missing")
 end
 
 function M.aProgramWithNoAnswerHasNoExpectedLines(): nil

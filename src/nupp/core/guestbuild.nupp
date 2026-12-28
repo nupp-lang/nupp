@@ -938,6 +938,18 @@ local function generatedModule(name: string): boolean
     return name:sub(1, #GENERATED) == GENERATED
 end
 
+-- The module a source staged for a program is, from its path below the stage, given
+-- under the checkout `root` or absolute, or nil when `name` is not staged.
+local function stagedModule(root: string, name: string): string?
+    local below = name:sub(1, #root + 1) == root .. "/" and name:sub(#root + 2) or name
+    local stage = PROGRAM_STAGE .. "/"
+    if below:sub(1, #stage) ~= stage then
+        return nil
+    end
+
+    return (below:sub(#stage + 1):gsub("%.nupp$", ""):gsub("/", "."))
+end
+
 -- A case names its modules as fixtures (`tests/core`), absolute
 -- paths, or library modules under `src/`, which it carries as they are.
 local function libraryModule(name: string): boolean
@@ -1740,7 +1752,10 @@ export function catalogModule(name: string, path: string, parsed: any, diagnosti
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
 end
 
--- Relinks a retained program using newly checked pieces returned by workers.
+-- Relinks a retained program using newly checked pieces returned by workers. With
+-- `alone`, only the changed modules are checked, against the kept interfaces of the
+-- modules that read them (`keptcatalog.checksAlone`), and an answer that moves an
+-- interface or a fact of one is no answer.
 local function compileRetained(
     root: string,
     caseName: string,
@@ -1751,7 +1766,8 @@ local function compileRetained(
     follow: boolean,
     staging: boolean,
     target: coretarget.Snapshot,
-    keepNames: boolean?
+    keepNames: boolean?,
+    alone: boolean?
 ): (any, boolean?)
     local record = kept.record
     local cyclic: {[string]: boolean} = {}
@@ -1822,21 +1838,30 @@ local function compileRetained(
             return nil
         end
     end
-    if #queue == 0 then
+    if #queue == 0 or alone and not keptcatalog.checksAlone(kept, previous) then
+        store.close()
+
         return nil
     end
     local queued = #queue
-    local interfaceFor = keptcatalog.interfaceReader(kept, previous)
+    local interfaceFor = alone and keptcatalog.interfacesAround(kept, previous)
+        or keptcatalog.interfaceReader(kept, previous)
     if #queue == 1 then
         -- A single changed module can skip checking its dependencies when
-        -- the worker has a checked interface to import, or reads none.
+        -- the worker has a checked interface to import, or reads none. One
+        -- that reads the module back, in an import cycle, is queued below as
+        -- its reader and checked with it.
+        local changedName = queue[1].name as string
+        local readers = alone and {} or keptcatalog.readersOf(kept, {[changedName] = true})
         local reads, canImport = false, false
         local compatible: {[string]: boolean} = {}
-        keptcatalog.inputModules(previous[queue[1].name], function(name: string): nil
+        keptcatalog.inputModules(previous[changedName], function(name: string): nil
             reads = true
-            canImport = canImport or interfaceFor(name, compatible) ~= nil
+            canImport = canImport or readers[name] or interfaceFor(name, compatible) ~= nil
         end)
         if reads and not canImport then
+            store.close()
+
             return nil
         end
     end
@@ -1854,7 +1879,7 @@ local function compileRetained(
                     return nil
                 end
                 pieces[index], ready[entry.name] = piece, result
-            elseif not enqueue(entry) then
+            elseif alone or not enqueue(entry) then
                 store.close()
 
                 return nil
@@ -1869,7 +1894,7 @@ local function compileRetained(
     for name in pairs(previous) do
         seeds[name] = true
     end
-    for _, name in ipairs(kernelcompiler.sorted(keptcatalog.readersOf(kept, seeds))) do
+    for _, name in ipairs(alone and {} or kernelcompiler.sorted(keptcatalog.readersOf(kept, seeds))) do
         if previous[name] == nil then
             local index = indexOf[name]
             local queuedHere = false
@@ -1908,6 +1933,9 @@ local function compileRetained(
             if outside[name] and not keptcatalog.sameReads(now.reads, prior.reads) then
                 return nil, name .. ", which the program does not carry, now reads other modules"
             end
+            if alone and (now.interfaceChanged or now.factsChanged) then
+                return nil, "the interface or a callable fact of " .. name .. " changed; checking its import cycle"
+            end
             if now["interface"] ~= prior["interface"] or now.factsChanged then
                 changed[name] = now["interface"]
             end
@@ -1920,6 +1948,10 @@ local function compileRetained(
                 end
                 modules[index].exported = now.exported
             end
+        end
+
+        if alone and not keptcatalog.checksAlone(kept, previous, result.coreRecords) then
+            return nil, "a callable fact now rests on itself; checking the import cycle"
         end
 
         return true, nil
@@ -1972,6 +2004,10 @@ local function compileRetained(
             savedInitializers = saved ~= nil,
             queued = queuedNames,
             images = images,
+            -- The compiler's own bundle reads only the encoded code, and its cold
+            -- build keeps pieces without the rest. Half of what a later build reads
+            -- back would otherwise be details of the modules edited since.
+            instructionDetails = caseName ~= "corecompiler",
             follow = follow,
             staging = staging,
         },
@@ -2566,6 +2602,7 @@ local function programCatalog(
         if named == nil then
             named = projectNames[name]
                 or rooted and assert(declared).module
+                or stagedModule(root, name)
                 or libraryModule(name) and libraryName(root, name)
                 or fixtureModule(name)
         end
@@ -2660,6 +2697,13 @@ local function programCatalog(
 
     local catalog: any = nil
     if projectEntry == nil and project ~= nil and version >= 8 and not fresh then
+        -- Planning asks the project index where each module is, and the index reads
+        -- every file of the checkout, tests included. A cold build keeps headers only
+        -- of what it compiles, so the first build after it would parse the rest here,
+        -- one at a time.
+        if compileJobs ~= nil then
+            scanProject(project, root, compileJobs)
+        end
         local kept = keptcatalog.plan(root, caseName, version, project, names, target)
         -- Workers that refused the kept catalog found what a serial reuse
         -- would refuse too. The cold catalog checks on every worker instead,
@@ -2667,23 +2711,26 @@ local function programCatalog(
         local declined: boolean? = false
         if kept ~= nil then
             if compileJobs ~= nil and version == corepiece.VERSION and os.getenv("NUPP_GUEST_PIECES") ~= "compare" then
-                local linked
-                linked, declined = compileRetained(
-                    root,
-                    caseName,
-                    version,
-                    project,
-                    kept,
-                    compileJobs,
-                    follow,
-                    staging,
-                    target,
-                    keepNames
-                )
-                if linked ~= nil then
-                    project.persist()
+                for _, alone in ipairs({true, false}) do
+                    local linked
+                    linked, declined = compileRetained(
+                        root,
+                        caseName,
+                        version,
+                        project,
+                        kept,
+                        compileJobs,
+                        follow,
+                        staging,
+                        target,
+                        keepNames,
+                        alone
+                    )
+                    if linked ~= nil then
+                        project.persist()
 
-                    return nil, linked
+                        return nil, linked
+                    end
                 end
             end
             if not declined then
@@ -3193,8 +3240,8 @@ export function declareProgram(fixture: string): string
     local module: string
     if fixture:sub(1, 4) == "src/" then
         module = libraryName(root, fixture)
-    elseif fixture:sub(1, #stage) == stage then
-        module = (fixture:sub(#stage + 1):gsub("/", "."))
+    elseif stagedModule(root, fixture) ~= nil then
+        module = stagedModule(root, fixture) as string
     else
         -- Its own path would name the copy as it names the original, and one
         -- project can't hold both.

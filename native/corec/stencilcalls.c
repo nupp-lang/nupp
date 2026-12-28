@@ -86,6 +86,15 @@
         CALL(bool, guestindex_storeWord, "nupp.runtime.core.guestindex.storeWord", \
              (void *ctx, uint64_t subject, uint64_t kind, uint64_t index, uint64_t bits), \
              (ctx, subject, kind, index, bits)) \
+        CALL(uint64_t, guestindex_fieldAddress, "nupp.runtime.core.guestindex.fieldAddress", \
+             (uint64_t subject, uint64_t index, uint64_t place), \
+             (subject, index, place)) \
+        CALL(uint64_t, guestindex_fieldBits, "nupp.runtime.core.guestindex.fieldBits", \
+             (uint64_t kind, uint64_t address), \
+             (kind, address)) \
+        CALL(bool, guestindex_storeField, "nupp.runtime.core.guestindex.storeField", \
+             (void *ctx, uint64_t subject, uint64_t index, uint64_t place, uint64_t bits), \
+             (ctx, subject, index, place, bits)) \
         CALL(bool, guestindex_storeElement, "nupp.runtime.core.guestindex.storeElement", \
              (void *ctx, uint64_t subject, uint64_t index, uint64_t value, void *scope), \
              (ctx, subject, index, value, scope)) \

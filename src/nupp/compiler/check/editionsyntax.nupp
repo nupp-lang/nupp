@@ -139,8 +139,35 @@ export function libraryMember(at: any, module: string, name: string): any
     return {loader, tokenAt(at, ".", "."), member, kind = "dotIndex", obj = loader, name = member}
 end
 
+-- The first and last tokens `node` was written with.
+local function writtenEnds(view: View?, node: any): (any, any)
+    if view == nil then
+        return node.writtenFirst or cst.firstToken(node), node.writtenLast or cst.lastToken(node)
+    end
+
+    return syntaxview.firstToken(view, node), syntaxview.lastToken(view, node)
+end
+
+--- `node`, which the source has no text of its own for, so no fix is written over it.
+export function unwritten(node: any): any
+    rawset(node, "unwritten", true)
+
+    return node
+end
+
+--- The name `text` standing where a rewrite reads the value of `node`, held in a local.
+--- A fix to the name is one to the expression it holds.
+export function standIn(view: View?, at: any, text: string, node: any): any
+    local made = nameNode(at, text)
+    syntaxview.keepWritten(made, writtenEnds(view, node))
+
+    return made
+end
+
 --- Makes `node` the tree `made` is.
 export function become(view: syntaxview.View?, node: any, made: any): nil
+    local first, last = writtenEnds(view, node)
+    local absent = node.unwritten
     syntaxview.detach(view, node)
     -- The node is a record of the production it was, and changes kind.
     for key in pairs(node) do
@@ -149,6 +176,8 @@ export function become(view: syntaxview.View?, node: any, made: any): nil
     for key, value in pairs(made) do
         rawset(node, key, value)
     end
+    rawset(node, "unwritten", absent)
+    syntaxview.keepWritten(node, first, last)
 end
 
 --- The call `require(module).name(args)`, placed at `at`.
@@ -165,6 +194,7 @@ end
 --- indexes, so it is read from its own fields.
 export function wrap(view: View?, node: any, module: string, name: string, marker: string): nil
     local at = firstToken(view, node)
+    local first, last = writtenEnds(view, node)
     syntaxview.detach(view, node)
     local made: any = {}
     for key, value in pairs(node) do
@@ -186,4 +216,5 @@ export function wrap(view: View?, node: any, module: string, name: string, marke
     rawset(node, 1, callee)
     rawset(node, 2, args)
     rawset(node, marker, true)
+    syntaxview.keepWritten(node, first, last)
 end

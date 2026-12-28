@@ -1,0 +1,32 @@
+--[[
+An edition 2 `Array<T>` lent as a `Span<T>`.
+
+Where a span is expected by a parameter that borrows it, an array may stand, and
+`a:span()` gives one to keep. Both are written as a call of `lend`
+(nupp.compiler.check.protocolrewrite), which knows what the elements are. The span
+borrows the array, so a method that changes the array is refused while it is live.
+
+It reads the array's own memory. An array that generic code built may keep its elements
+another way, and then the span reads a copy.
+]] @!internal
+
+local span = require("nupp.mem.span")
+local arrays = require("nupp.runtime.array")
+local {type Array} = require("nupp.runtime.array")
+
+-- The span, which nothing here says is a loan of `source`; `lend` does.
+local function made(source: any, kind: integer?, like: any?): any
+    local held, count = arrays.elements(source, kind, like)
+
+    return (span as any).fromCarray(held, count)
+end
+
+--- A shared span of the elements of `source`. `kind` and `like` are what
+--- [](nupp.runtime.array.elements) takes.
+export const lend = (
+    made as any
+) as function<T>(borrows source: Array<T>, integer?, any?): span.Span<T> borrows (source)
+
+--- The same of an array a call just gave, which no name borrows: the span keeps its
+--- elements.
+export const give = (made as any) as function<T>(borrows source: Array<T>, integer?, any?): span.Span<T>

@@ -70,7 +70,7 @@ export const LIBRARY: any = {
 }
 
 --- What the stitcher puts before a store of a raw word while stores mark snapshot
---- cards: it marks the object or span in value slot `a`. It is no opcode either.
+--- cards: it marks the object in value slot `a`. It is no opcode either.
 export const MARK: any = {
     name = "MARK",
     constant = "MARK",
@@ -84,10 +84,7 @@ export const MARK: any = {
 --- Whether `opcode` stores a raw word into an object that may be collected, whose
 --- value slot is `a`: such a store has no barrier to mark a snapshot card.
 export function storesRaw(opcode: any): boolean
-    local name = opcode.name as string
-    local stores = opcode.role == "store.gc" or name:find("^SPANSET%.") ~= nil
-
-    return stores and name:find(".V.", 1, true) == nil
+    return opcode.role == "store.gc" and (opcode.name as string):find(".V.", 1, true) == nil
 end
 
 --- One variant: where each slot operand is, by its field: `s` a frame slot,
@@ -144,12 +141,12 @@ export const SHAPES: {[string]: {string}} = {
     ["v f"] = {"s,r0", "r0,s", "r0,r0"},
     ["v v"] = {"s,r0", "r0,s", "r0,r1", "r1,r0"},
 
-    -- An element read: the span is `b` and the index `c`.
+    -- An element read: the list is `b` and the index `c`.
     ["I v i"] = {"r0,s,s", "r0,s,r0", "r1,s,s", "r0,r1,r0", "r1,r0,r1", "r0,s,k"},
     ["F v i"] = {"r0,s,s", "r0,s,r0", "r1,s,s", "r1,s,r0", "r0,r1,r0", "r0,s,k"},
     ["V v i"] = {"r0,s,s", "r0,s,r0", "r1,s,s", "r0,r1,r0", "r1,r0,r1", "r0,s,k"},
 
-    -- An element write: the span is `a`, the index `b`, the value `c`.
+    -- An element write: the list is `a`, the index `b`, the value `c`.
     ["v i i"] = {"s,s,r0", "s,r0,s", "s,r0,r1", "s,r1,r0", "r0,r1,s"},
     ["v i f"] = {"s,s,r0", "s,r0,s", "s,r0,r0"},
     ["v i v"] = {"s,s,r0", "s,r0,s", "s,r0,r1", "s,r1,r0"}

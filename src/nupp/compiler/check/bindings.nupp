@@ -26,6 +26,7 @@ local indexedViews = require("nupp.compiler.types.indexedviews")
 local settypes = require("nupp.compiler.types.settypes")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
 local repeated = require("nupp.compiler.check.repeated")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
@@ -275,9 +276,15 @@ export function install(c: state.Checker): state.StatHandlers
         end
         -- By name, because a name with no annotation leaves its slot absent.
         local written = S.field(view, stat, "types") or {}
+        -- The types of what the locals of a rewritten assignment are stored in.
+        local wanted: any = (stat as any).wantedTypes
         for index = 1, #S.field(view, stat, "names") do
             local typeNode = written[index]
             if not typeNode then
+                if wanted ~= nil and wanted[index] ~= nil then
+                    annotations[index] = wanted[index]
+                    initializers[index].expectedResult = wanted[index]
+                end
                 continue
             end
             local annotation = c.resolveType(typeNode)
@@ -315,6 +322,9 @@ export function install(c: state.Checker): state.StatHandlers
         for j, nameTok in ipairs(S.field(view, stat, "names")) do
             local ann = annotations[j]
             local init = inferred[j]
+            if init and not ann and initializers[j] then
+                init = editionlists.unexpected(c, initializers[j], init)
+            end
             local moduleInitializer = initializers[j]
             if nameTok.text == c.moduleLocal
                 and init
@@ -409,6 +419,7 @@ export function install(c: state.Checker): state.StatHandlers
             if not ann then
                 local initNode = initializers[j]
                 if c.edition == 2
+                    and wanted == nil
                     and initNode
                     and S.kind(view, initNode) == "tableExpr"
                     and #(S.field(view, initNode, "fields") or {}) == 0
@@ -416,7 +427,12 @@ export function install(c: state.Checker): state.StatHandlers
                     -- No destination to take a type from; reported once the uses
                     -- that imply one have been typed.
                     local block = editiontables.enclosingBlock(c.scope)
-                    local pending = editiontables.Pending(stat = stat, name = nameTok, block = block)
+                    local pending = editiontables.Pending(
+                        stat = stat,
+                        name = nameTok,
+                        compileTime = editionlists.compileTime(c),
+                        block = block
+                    )
                     table.insert(c.untypedTables, pending)
                 end
                 if bound.tag == "literal" and not stat.isConst then
@@ -1149,7 +1165,8 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.assignStmt = function(stat: cst.AssignStmt)
-        if protocolrewrite.assign(c, stat) then
+        editionlists.store(c, stat)
+        if S.kind(view, stat) == "callStmt" or protocolrewrite.assign(c, stat) then
             c.checkStat(stat)
             return
         end
@@ -1789,6 +1806,11 @@ export function install(c: state.Checker): state.StatHandlers
             token.kind, token.text = op, op
             -- Its operands are its children too, so it has a source position.
             local operation: any = {kind = "binop", op = token, lhs = assignTarget, rhs = value, assignTarget, value}
+            -- No fix converts what is read here: it is written as the place to store
+            -- in.
+            for _, node in ipairs({operation, assignTarget, stat} as {any}) do
+                node.unwritten = true
+            end
             resultT = repeated.keeping(c, {assignTarget, value}, function(): Type
                 return c.infer(operation)
             end)

@@ -603,6 +603,11 @@ function M.catalogPiecesRelocateTheirEncodedInstructions()
         test.eq(fn.blockPCs, nil)
     end
     test.eq(writer.encode(linked, {0}, 16, nil).bytes, writer.encode(expected, {0}, 16, nil).bytes)
+
+    -- A rebuild's workers keep the same pieces a cold build does.
+    local rebuilt = corelink.link(corepiece.compile(catalog, nil, nil, false), "pieces.main")
+    test.eq(rebuilt.functions[1].instructions, nil)
+    same(rebuilt, linked)
 end
 
 function M.legacySeedCatalogKeepsTheCheckedProgram()
@@ -1044,13 +1049,14 @@ end
 function M.aBuildStartsFromTheLastOnesCode()
     local kept
 
-    local function build(text)
+    local function build(text, instructionDetails)
         local catalog = checkedProgram({{name = "pieces.alpha", text = text}})
         local lowered
         local built = corepiece.compile(
             catalog,
             nil,
             nil,
+            instructionDetails,
             function(name)
                 if name ~= "pieces.alpha" then
                     return nil
@@ -1083,6 +1089,17 @@ function M.aBuildStartsFromTheLastOnesCode()
     test.deepeq(lowered, {["/double"] = true})
     local found = difference(piece, alone((ALPHA:gsub("value %* 2", "value * 5"))), "piece")
     assert(found == nil, found)
+
+    -- The compiler's own build keeps code without its instruction details. A build that
+    -- needs them lowers it again, and one that doesn't takes either.
+    build(ALPHA, false)
+    piece, lowered = build(ALPHA)
+    test.eq(lowered["/double"], true)
+    found = difference(piece, alone(ALPHA), "piece")
+    assert(found == nil, found)
+    piece, lowered = build(ALPHA, false)
+    test.deepeq(lowered, {})
+    test.eq(piece.functions[1].instructions, nil)
 end
 
 function M.anEditInstantiatesOnlyTheGenericsItReaches()

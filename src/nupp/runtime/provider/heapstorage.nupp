@@ -53,18 +53,25 @@ local descriptors: {[string]: Descriptor} = {}
 -- A struct's bytes are one element of a block kind: BLOCK plus its size
 -- (nupp.runtime.core.corestorage), which an array of structs holds.
 const BLOCK = 0x40000000
+-- What an edition 2 array's storage adds to that (corestorage.LIST_BLOCK).
+const LIST_BLOCK = 0x20000000
 
 -- The bytes an element of storage kind `code` spans.
 local function widthOf(code: integer): integer
     if code > BLOCK then
-        return code - BLOCK
+        return code % LIST_BLOCK
     end
 
     return widths[code]
 end
 
--- The block kind of a struct of `size` bytes.
+-- The block kind of a struct of `size` bytes. A larger size would set LIST_BLOCK's bit,
+-- and storage of that kind has another width.
 export function block(size: integer): integer
+    if size >= LIST_BLOCK then
+        error("a struct holds fewer than 536870912 bytes")
+    end
+
     return BLOCK + size
 end
 

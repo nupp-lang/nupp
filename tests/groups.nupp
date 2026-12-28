@@ -173,13 +173,13 @@ allocatorcontracttest aotinstructionstest aotrelationstest aotsimdindicestest ao
 aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
-bindingpatterntest callableconstructiontest checktest declarationwitnessestest diagnosticrecordtest discardtest editionarraytest editionmaptest editiontest
+bindingpatterntest callableconstructiontest checktest declarationwitnessestest diagnosticrecordtest discardtest editionarraytest editioncolumnstest editionmaptest editiontest
 editionmigratetest editionstructstest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest nogclibrarytest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest methodsoutsidetest
 methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest regiontest
 paralleljobstest
-packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest structvaluetest unusedtest
+packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest editionliststest structvaluetest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
 materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
@@ -238,7 +238,7 @@ end
 for name in (
     [[
 hostbinarytest hostembeddingtest spitest bootstraptest bundletest
-releasetest rocktest spipackagetest worktreetest
+releasetest rocktest spipackagetest worktreetest coreruntimestoretest
 rusttoolchaintest toolchaintest
 ]]
 ):gmatch("%S+") do
@@ -959,6 +959,7 @@ local processes = {
         runnertest = "exit codes",
         serdecontracttest = "exit codes",
         worktreetest = "exit codes",
+        coreruntimestoretest = "exit codes",
         clidoctest = "stdout and stderr",
         debugprogramtest = "stdout and stderr",
         duplicateclitest = "stdout and stderr",
@@ -969,6 +970,8 @@ local processes = {
         -- A built binary or bundle runs as a process, and its exit and output are the
         -- subject: bundles, a project's binary, the bridge and the benchmark harness.
         buildtest = "exit codes",
+        importtest = "stdout and stderr",
+        nativesectiontest = "stdout and stderr",
         builtinpackagetest = "exit codes",
         bundlebuffertest = "exit codes",
         bundlechanneltest = "exit codes",

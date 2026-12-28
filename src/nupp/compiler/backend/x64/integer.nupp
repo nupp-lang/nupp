@@ -75,7 +75,7 @@ local function division(s: state.State, op: integer, bits: integer, x: integer, 
                 state.emit(s, "\x31\xc0")
                 code.branch(b, JUMP, done)
             else
-                state.emit(s, encoding.loadImmediate(TMP, -(1 << (bits - 1))))
+                state.emit(s, encoding.loadImmediate(TMP, -1 << (bits - 1)))
                 state.emit(s, encoding.registers(64, "\x3b", RAX, TMP))
                 code.branch(b, JNE, divide)
                 state.emit(s, "\x0f\x0b")

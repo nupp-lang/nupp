@@ -713,6 +713,39 @@ local os = require("os")
     assert(not dependencies["nupp.runtime.standardos"], "an unsupported implementation must be omitted")
 end
 
+-- A module read by mistake is checked again with everything that module reads, so a
+-- method's name alone makes no module a dependency: `keep` once read `debug.bench`.
+function M.aMethodNameReadsNoModule(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local header = loader("nupp.compiler.project.header")
+    local moduleobject = loader("nupp.tools.build.moduleobject")
+    local environment = loader("nupp.compiler.project.env")
+    local path = "keeper.nupp"
+    local source = [[
+local store = {keep = function(value: integer): integer return value end}
+local kept = store.keep(1)
+]]
+    local parsed = parser.parse(source, path)
+    assert(#parsed.errors == 0)
+    local emitted = moduleobject.emit(path, parsed, header.of(path, "keeper", parsed), {})
+    testAssert.deepeq(emitted.dependencies, {}, "the plan orders no module before it")
+
+    local env = environment.new(".", {config = {include = {}}, typeRoots = {}, cache = false})
+    local resolve = env.resolveModule
+    local asked: {string} = {}
+    env.resolveModule = function(session: any, name: string, ...: any): ...any
+        asked[#asked + 1] = name
+
+        return resolve(session, name, ...)
+    end
+    for _, diagnostic in ipairs(loader("tests.helpers.fragment").check(parsed, path, env)) do
+        assert(diagnostic.severity ~= "error", diagnostic.message)
+    end
+    for _, name in ipairs(asked) do
+        testAssert.ne(name, "debug.bench", "the check reads no benchmark module")
+    end
+end
+
 function M.deprecationDiagnosticsKeepTheDeclarationLocation(): nil
     local directory = os.tmpname()
     os.remove(directory)
