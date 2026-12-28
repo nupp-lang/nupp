@@ -764,9 +764,21 @@ do
     end) == 60045)
 end
 
--- What changed since the last capture, put together, resumes as a capture would.
+-- `counter`, beside rows it never changes.
+local function holding(start: integer, rows: {string}): integer
+    local total = counter(start)
+    return total + #rows - 400
+end
+
+-- What changed since the last capture, put together, resumes as a capture would. The
+-- first capture finds the game before it runs, so without the rows it would hold less
+-- than a later one, which always has the running coroutine.
 do
-    local game = vm.spawn(counter, 40)
+    local rows: {string} = {}
+    for index = 1, 400 do
+        rows[index] = "row " .. tostring(index)
+    end
+    local game = vm.spawn(holding, 40, rows)
     local token = game:generation()
     local recording = vm.Recording.empty()
     local whole = game:record()
@@ -778,7 +790,7 @@ do
         assert(game:poll(token) == "active")
         recording:add(changed)
     end
-    assert(#changed < #whole)
+    assert(#changed < #whole, tostring(#changed) .. " bytes after " .. tostring(#whole))
     assert(not pcall(function(): nil
         vm.Recording.empty():add(changed)
     end))
