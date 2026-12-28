@@ -119,7 +119,8 @@ local function build(functions: {any}, machine: string, options: any?): (string,
     return native.encode(piece), report, kept
 end
 
--- The instruction a typed call enters `code` at, from 0.
+-- The instruction the native code of `code` starts at, from 0: its typed entry, or its
+-- first where no typed call enters it.
 local function enteredAt(code: string): integer
     local instructions = bytecode.read(#code // INSTRUCTION_BYTES, function(index: integer): integer
         return typedchunks.word(code, index * WORD)
@@ -163,6 +164,7 @@ function M.aSectionSaysWhereEachFunctionIs(): nil
         test.eq(field(section, 2), #section)
         test.eq(field(section, FUNCTIONS), #functions)
         local code, bytes = field(section, CODE), field(section, CODE_BYTES)
+        local typed: integer = 0
         for id, fn in ipairs(functions) do
             local at = typedchunks.word(section, field(section, TABLE) + (id - 1) * WORD)
             test.eq(at == 0, id == left or fn.code == "", "function " .. id)
@@ -172,9 +174,11 @@ function M.aSectionSaysWhereEachFunctionIs(): nil
                 local entry = enteredAt(fn.code)
                 local halves = typedchunks.word(section, code + at + 2 * WORD + entry // 2 * WORD)
                 local first = halves >> entry % 2 * HALF * 8 & 0xffffffff
-                assert(entry > 0 and first > 0 and at + first < bytes, "a typed call enters it")
+                assert(first > 0 and at + first < bytes, ("function %d has no entry at %d"):format(id, entry))
+                typed += entry > 0 and 1 or 0
             end
         end
+        assert(typed > 0, "a typed call enters some of them")
         local count = field(section, NAME_COUNT)
         test.eq(field(section, SLOTS) + count * WORD, bytes)
         for index = 0, count - 1 do
