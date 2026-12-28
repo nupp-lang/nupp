@@ -246,12 +246,12 @@ end
 -- A record typed code keeps as words, which names nothing about itself.
 const OBJECTS = [==[
 local record Body
-    mass: number
+    mass: float
     name: string
     hits: integer
 end
 
-local function weigh(body: Body, by: number): number
+local function weigh(body: Body, by: float): number
     local total = body.mass * by
     if total < 0.0 then
         error(body.name)
