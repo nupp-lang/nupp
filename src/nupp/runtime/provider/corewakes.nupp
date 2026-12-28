@@ -19,6 +19,7 @@ millisecond instead: a poll, which is what the VM's provider does there too.
 ]]
 
 local lanes = require("nupp.runtime.workerlanes")
+local operations = require("nupp.runtime.operations")
 local reactor = require("nupp.runtime.reactor")
 local scheduler = require("nupp.runtime.scheduler")
 
@@ -133,17 +134,15 @@ export function park(shielded: boolean, operation: string): nil
         scheduler.waitfor,
         function(waiter: any): nil
             armed = waiter
+            operations.change()
             waiters[#waiters + 1] = waiter
+            operations.changed()
             arm()
         end,
         shielded,
         operation
     )
-    for index = #waiters, 1, -1 do
-        if waiters[index] == armed then
-            table.remove(waiters, index)
-        end
-    end
+    operations.remove(waiters, armed)
     arm()
     if not parked then
         error(problem, 0)

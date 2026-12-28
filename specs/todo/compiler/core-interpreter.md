@@ -154,7 +154,7 @@ plus `control` for moves, constants, jumps and returns:
 | `field.nupp` | Field loads and stores by storage class |
 | `element.nupp` | Span element access with a bounds check or a fact citation |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
-| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC` |
+| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
 | `failure.nupp` | `PANIC` |
 | `dynamic.nupp` | `ANYBOX`, `ANYCAST` |
@@ -478,6 +478,57 @@ placement from the effect facts in
   says.
 - **Protocol operators** lower to `CALL` of the method the checker bound.
 
+### Generic versions
+
+A generic's ordinary body holds each value of a type parameter boxed, so it runs
+for any type argument. It is the dictionary variant of the
+[design](../../design/planning/rewrite-core/typed-bytecode.md#generic-instantiations):
+its values carry their types, so it takes no dictionary. A **version**
+(`vm/genericversions.nupp`) is the generic's graph derived again with a kind,
+`int64` or `float64`, given to its type parameters, whose values it then holds
+unboxed. No source is lowered twice.
+
+A version is named by its generic and those kinds, as `sums:total[T=int64]`, never
+by the types, so every call with the same kinds runs the one version, whichever
+module it is in. A call asks for one when its callee takes or gives a value of a
+type parameter bound to such a kind. Structs, records and vectors stay boxed: an
+object is passed in registers only within a module, and never to a version.
+
+A module makes the versions of its own generics, for every kind a type parameter
+bounded by a number type can have, without knowing who calls them. Its piece
+(`vm/corepiece.nupp`) holds them and publishes what other modules may ask for, so
+a change to a caller builds nothing of the generic's module again. A link keeps
+the versions the program's functions reach and leaves out the rest, and refuses a
+piece built against a version its module doesn't offer. Two limits hold:
+
+- a generic has at most 8 versions (`PER_GENERIC`);
+- a module's versions hold at most 8,192 graph operations together
+  (`PER_MODULE`).
+
+A call runs a version only when both of these hold:
+
+- the version's body, or that of a version it calls, has arithmetic or a
+  comparison that becomes typed;
+- the call may run more than once, so it isn't in the straight line of a module's
+  chunk, or the version's own body loops.
+
+Any other call runs the ordinary body, and so does a call through a function value
+or `any`, a protected call, and a call that can only fail. A generic that is
+inside another function or makes a closure has no versions, and neither has any generic of a
+program whose functions may be replaced as it runs (`nupp run --watch`).
+
+In the catalog a version is a function record of kind 2 whose parent is its
+generic. Only a typed call names one. The call's callee is the value its caller
+read, normally the generic's own closure, which the runtime checks against that
+parent. A program can put another value in a module's export through `any`. The
+typed call then starts the version at its second instruction, which calls that
+value as any function value is called and unboxes its answer. An answer of the
+wrong kind is an error.
+
+Loading refuses a version whose parent is not an ordinary function, one whose
+signature is not its parent's, one that reads a variable its parent's closure
+doesn't capture, and one that takes or gives a typed object.
+
 ### Images and verification
 
 An image holds the sections [image format](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
@@ -527,6 +578,12 @@ A table `NEWTABLE.FRAME` or `NEWTABLE.REGION` makes is followed the same way, th
 its words are not known. The instructions that read, write or measure a table take
 one as their table, and a library call marked `borrows` in `vm/corelibrary.nupp` takes
 one as its first argument. Nothing else does.
+
+A closure `NEWCLOSURE.FRAME` makes may only be copied and called. A cell
+`NEWCELL.FRAME` makes may only be read and written through, and captured by such a
+closure that ends no later. Every closure of a function has to give the same framed
+cells, so `load` keeps them by function, checks a function after its maker, and
+reads its captures by them.
 
 A function that owns affine values goes on after an instruction that raised, to
 destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they
@@ -750,15 +807,15 @@ graph TD
 - [ ] `interp-lowering` Lower checked code to typed bytecode (**PHASE**)
   - [ ] `interp-lower-core` Lower functions, slots, constants and control flow (R2)
     - The lowering writes every function of the compiler's own sources with slot kinds from types and no tagged slot outside `box`, and `nupp bc --core typed` prints them beside their source lines.
-  - [ ] `interp-lower-placement` Record placement in the allocation opcodes (R4)
+  - [x] `interp-lower-placement` Record placement in the allocation opcodes (R4)
     - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, except the region class, whose sites arrive with [`Region<T>`](../runtime/regions.md#tasks), and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
     - A frame object a loop builds follows [allocation in a loop](nogc.md#allocation-in-a-loop): in-process tests run a loop of 10,000,000 iterations that builds one an iteration, and check the reason given for one that outlives its iteration.
-  - [ ] `interp-lower-generics` Lower generic instantiations once per build
+  - [x] `interp-lower-generics` Lower generic instantiations once per build
     - An instantiation is lowered once per build and shared across same-layout type arguments, and a cold one takes the dictionary variant, each shown by an in-process test.
   - [x] `interp-verifier` Verify images by one linear pass (R5)
     - The verifier checks every rule in [verification and trust](../../design/planning/rewrite-core/typed-bytecode.md#verification-and-trust), and an in-process test feeds it one image breaking each rule.
 - [ ] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
-  - [ ] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
+  - [x] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
     - Every declaration in those families has a handler and a conformance case, and integer forms trap on overflow where `WADD` and `SADD` wrap and saturate.
   - [ ] `interp-handlers-memory` Write the field, element and allocation handlers (R4)
     - Each storage class allocates in its own storage, the collector finds roots through frame layout tables at every safepoint, and an in-process test collects during a frame that holds every reference kind.

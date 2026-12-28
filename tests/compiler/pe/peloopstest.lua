@@ -3,7 +3,7 @@
 -- built by the evaluator, the tagged profile settling each loop's mode,
 -- direction and end tests, or how it iterates; the program verifies whole,
 -- and its loops are no larger than the sizes recorded here. The core runs the
--- fixture (tests/core/guests/run.lua, case peLoops).
+-- fixture (tests/core/guests/run.nupp, case peLoops).
 local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")

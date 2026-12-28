@@ -83,6 +83,15 @@ end
 local function many(...: any): ...any
     return ...
 end
+-- Its closure is in frame storage.
+local function caller(n: int64, s: any): any
+    local scale = add(n, 3)
+    local function scaled(a: int64): any
+        return a == scale and s
+    end
+    local answer = scaled(n)
+    return answer
+end
 local function counted(n: int64, ...: any): int64
     return n + 1
 end
@@ -109,7 +118,7 @@ local function donor(f: any, n: int64, s: any, scaled: Scaled): any
     local foreign = labs(n)
     local size = scaled:scale(n) + 1
     local text = string.format("%d", total)
-    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, plain, size, gathered, foreign, spare)
+    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, caller(n, s), plain, size, gathered, foreign, spare)
 end
 
 return donor as any
@@ -658,9 +667,11 @@ end
 -- The fewest captures a closure of function `id` is given.
 local function capturesOf(id: integer): integer
     local fewest: integer = 256
-    for _, at in ipairs(places[bytecode.opcodeIds()["NewClosure"] as integer] ?? {} as {Place}) do
-        if wordAt(donor, at.at + FUNCTION) == id then
-            fewest = math.min(fewest, byteOf(at, C))
+    for _, op in ipairs({bytecode.opcodeIds()["NewClosure"], bytecode.typedIds()["NEWCLOSURE.FRAME"]} as {integer}) do
+        for _, at in ipairs(places[op] ?? {} as {Place}) do
+            if wordAt(donor, at.at + FUNCTION) == id then
+                fewest = math.min(fewest, byteOf(at, C))
+            end
         end
     end
 
@@ -738,6 +749,20 @@ local function requiring(place: Place): string
     return code:sub(1, into) .. littleEndian(RELOCATE_MODULE | operandAt, WORD) .. code:sub(into + 1)
 end
 
+-- A closure: its captures inside the window, and its function one of the maker's.
+local function closureOf(place: Place): Donated
+    local room = valuesOf(place) - byteOf(place, B) - 1
+
+    return {
+        within = {{operand(place, C, room)}},
+        past = {
+            {operand(place, C, room + 1)},
+            {operand(place, FUNCTION, owners, WORD)},
+            {operand(place, FUNCTION, place.id, WORD)}
+        }
+    }
+end
+
 -- The opcodes that name a call site, a function, a module or the function's
 -- signature, which only the compiler's own code holds, and how each is altered.
 local donations: {[string]: function(Place): Donated} = {
@@ -779,18 +804,8 @@ local donations: {[string]: function(Place): Donated} = {
             past = {{operand(place, C, most + 1)}, {operand(place, C, 0)}}
         }
     end,
-    NewClosure = function(place: Place): Donated
-        local room = valuesOf(place) - byteOf(place, B) - 1
-
-        return {
-            within = {{operand(place, C, room)}},
-            past = {
-                {operand(place, C, room + 1)},
-                {operand(place, FUNCTION, owners, WORD)},
-                {operand(place, FUNCTION, place.id, WORD)}
-            }
-        }
-    end,
+    NewClosure = closureOf,
+    ["NEWCLOSURE.FRAME"] = closureOf,
     GetUpval = function(place: Place): Donated
         local held = capturesOf(place.id)
 

@@ -15,15 +15,17 @@ in the [core rewrite](../planning/rewrite-core.md#phases), replaces
 `bytes.allocator` with it, and ends with a program that carries no collector.
 
 ```nupp
+local region = require("region")
+
 local record Game
-    level: Region<Level>?
+    level: region.Region<Level>?
 end
 
 local function change(exclusive game: Game, path: string): nil
     if game.level ~= nil then
         own.drop(game.level)
     end
-    game.level = Region.create(path, loadlevel)
+    game.level = region.create(loadlevel, path)
 end
 ```
 
@@ -31,7 +33,7 @@ end
 
 - R1. `Region<T>` is the one public name for arena storage. The runtime's own
   arenas stay private.
-- R2. `Region.create` builds a value and what it reaches in a new region, and
+- R2. `region.create` builds a value and what it reaches in a new region, and
   dropping the region frees all of it at once, after the cleanups of the owned
   values inside it.
 - R3. A program that would use a region's value after the region is gone does
@@ -55,13 +57,20 @@ end
 
 | Operation | Does |
 | --- | --- |
-| `Region.create(arguments..., build, limit = bytes)` | Calls `build(arguments...)` with a new region as its [result destination](../compiler/nogc.md#caller-chosen-storage) and keeps the result as the root |
-| `region.root` | Borrows the root. The region cannot be dropped while the borrow is live |
-| `own.drop(region)` | Runs the cleanups of owned values inside it in reverse order, then frees its pages |
+| `region.create(build, arguments...)` | Calls `build(arguments...)` with a new region as its [result destination](../compiler/nogc.md#caller-chosen-storage) and keeps the result as the root |
+| `level.root` | Borrows the root of `level`. The region cannot be dropped while the borrow is live |
+| `own.drop(level)` | Runs the cleanups of owned values inside it in reverse order, then frees its pages |
+
+Until [`regions-owned-values`](#tasks) lands, a region's values are on the
+collected heap and its drop only ends their use, so `create` refuses a value with a
+cleanup and takes no limit.
 
 It is the mutable, uniquely owned partner of `Frozen<T>`. A region is an
 ordinary owned value, so a field, a collection or a suspended task can hold
 one, and a region can own other regions. Dropping it drops those too.
+
+`create` takes `build` first, as `pcall` does, so it can pass on any number of
+arguments. How it takes its [limit](#storage) is settled once pages count bytes.
 
 If `build` panics, the region is dropped as the panic leaves `create`.
 
@@ -82,8 +91,8 @@ region a loop's pass opens, and has no region to name.
 
 The verifier follows which region each slot's object is in, and refuses a store that
 may put a reference into one region in another. The handle of an owned region is the
-one reference it accepts. `load` refuses `NEW.HELD` in a chunk until `regions-create`
-gives it a check.
+one reference it accepts. `load` refuses `NEW.HELD` in a chunk until
+`regions-owned-values` gives it a check.
 
 ### What the checker proves
 
@@ -157,23 +166,23 @@ to `@nogc`, and its image and runtime leave the collector out. Such a program
 cannot box an `any` that escapes its function, and it loads only plugins built
 the same way.
 
-### Open questions
+### Working decisions
 
-`regions-questions-answered` records the owner's answers here before any part
-of `Region<T>` is public:
+`regions-questions-answered` records the owner's answer to each before
+`Region<T>` is public. Until then the work goes on with these:
 
-- **May a region reference the collected heap?** The adopted
+- **A region may not reference the collected heap.** The collector then never
+  scans a region for collected objects, and every region can move between workers and
+  be captured alone. A program that stores a collected object in a region does not
+  compile, and the error names the field that holds it and suggests storing an id
+  or copying the fields. Refusing first can be relaxed later. Allowing first
+  could not be tightened. The adopted
   [pointer direction](../../design/planning/rewrite-core/placement-and-collector.md#pointer-direction)
-  allows it and scans the region as a root. Refusing it means the collector
-  never scans a region, and every region can move between workers and be
-  captured alone. The cost is that a program storing a collected object in a
-  region does not compile. Refusing first can be relaxed later. Allowing first
-  cannot be tightened. Refusing is recommended.
-- **Is a loop body a region?** Frame storage is freed when the function
-  returns, so a `main` loop that never returns keeps what each iteration built.
-  Treating the body as a region frees it each time, and changes both the rule
-  that a program names its regions and the order of the storage classes. It is
-  recommended.
+  allows such a reference, and changes when the owner agrees.
+- **A loop body is a region.** What one pass makes and the next cannot see is
+  freed at the end of the pass, so a `main` loop that never returns keeps
+  nothing from it. This is
+  [allocation in a loop](../compiler/nogc.md#allocation-in-a-loop), which is built.
 
 ### Rejected alternatives
 
@@ -202,8 +211,9 @@ graph TD
   end
   subgraph phase_regions_type["regions-type Make Region<T> public"]
     regions_questions_answered["regions-questions-answered Answer the open questions"]
-    regions_create["regions-create Add Region<T>, create, root and drop (R1, R2, R4)"]
+    regions_create["regions-create Add Region<T>, create, root and drop (R1)"]
     regions_escape["regions-escape Refuse a value that outlives its region (R3)"]
+    regions_owned_values["regions-owned-values Keep a region's values in its own pages (R2, R4)"]
     regions_workers["regions-workers Move a region between workers"]
   end
   subgraph phase_regions_bytes["regions-bytes Hold bytes and retire the allocator"]
@@ -227,7 +237,8 @@ graph TD
   regions_cards --> regions_questions_answered
   regions_questions_answered --> regions_create
   regions_create --> regions_escape
-  regions_escape --> regions_workers
+  regions_escape --> regions_owned_values
+  regions_owned_values --> regions_workers
   regions_workers --> regions_byte_stores
   regions_byte_stores --> regions_delete_allocator
   regions_delete_allocator --> regions_snapshots
@@ -259,14 +270,17 @@ graph TD
     - Scalar, vector and reference stores into a region mark its cards while history is on, and a region with no store since the last capture reports none, by an in-process test.
 - [ ] `regions-type` Make `Region<T>` public (**PHASE**)
   - [ ] `regions-questions-answered` Answer the open questions (**MANUAL**)
-    - [Open questions](#open-questions) records the owner's answer to each, and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#regions) agrees with it.
-  - [ ] `regions-create` Add `Region<T>`, `create`, `root` and drop (R1, R2, R4)
-    - Door: one-way: `Region<T>`, `Region.create`, its `limit` and `root` become public.
-    - In-process tests hold a level in a field across calls and drop it, run an owned value's cleanup once at the drop, drop the region when `build` panics, free a cyclic graph, and panic at the limit with the region dropped.
-    - `level.root` borrowed across `own.drop(level)` does not compile.
-  - [ ] `regions-escape` Refuse a value that outlives its region (R3)
+    - [Working decisions](#working-decisions) records the owner's answer to each, and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#regions) agrees with it.
+  - [x] `regions-create` Add `Region<T>`, `create`, `root` and drop (R1)
+    - Door: one-way: `Region<T>`, `region.create` and `root` become public.
+    - In-process tests hold a level in a field across calls and drop it.
+    - `level.root` borrowed across `own.drop(level)` does not compile, and neither does a region of a value with a cleanup.
+  - [x] `regions-escape` Refuse a value that outlives its region (R3)
     - In-process tests refuse a store into a collected object, a module variable, another region and a longer-lived task, each naming the value, the region and the place, with a `nupp explain` entry.
     - A borrow live across a suspension passes only in a task whose scope ends before the drop, by an in-process test of both.
+  - [ ] `regions-owned-values` Keep a region's values in its own pages (R2, R4)
+    - Door: one-way: the limit `region.create` takes becomes public.
+    - In-process tests run an owned value's cleanup once at the drop, drop the region when `build` panics, free a cyclic graph, and panic at the limit with the region dropped.
   - [ ] `regions-workers` Move a region between workers
     - A worker builds a region and hands it over, and the receiver reads the root at its original address, by an in-process test. A region whose `T` is not `Send` is refused.
 - [ ] `regions-bytes` Hold bytes and retire the allocator (**PHASE**)

@@ -571,6 +571,51 @@ own.drop(frame)
 A borrow taken before the loop and held across it keeps the identity
 comparison, and with it the report.
 
+## Values that live in a region
+
+A `Region<T>` owns one value, its root, and what the root reaches. Dropping it
+frees all of that at once, which suits a game's level or a server's request.
+Reading `root` borrows the region, and so does everything read through it:
+
+```nupp:refused
+local record Enemy
+    id: integer
+end
+
+local record Level
+    boss: Enemy
+    enemies: {Enemy}
+end
+
+local record Hud
+    target: Enemy?
+    targetId: integer = 0
+end
+
+local function load(count: integer): Level
+    local enemies: {Enemy} = {}
+    for i = 1, count do
+        enemies[i] = Enemy(id = i)
+    end
+    return Level(boss = Enemy(id = 0), enemies = enemies)
+end
+
+local function play(hud: Hud): nil
+    local level = region.create(load, 20)
+    level.root.boss = level.root.enemies[1] -- both live in `level`
+    hud.targetId = level.root.boss.id       -- a number is copied
+    hud.target = level.root.boss            -- NUPP2623: `hud` can outlive `level`
+    own.drop(level)
+end
+```
+
+A function needs no annotation to take such a value: the checker reads its body,
+and refuses the call only when the function may keep the argument. A callback or
+an interface method has no body to read, so its parameter says `borrows`.
+
+A region can't hold a value with a cleanup, such as a file, because dropping the
+region doesn't run it. Keep that value beside the region.
+
 ## Ownership in switch patterns
 
 `case is T as whole` and direct field destructuring introduce const views of the

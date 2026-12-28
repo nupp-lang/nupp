@@ -243,6 +243,8 @@
     {"id": "guest:modulesmany:spill", "status": "pass", "source": "d0f0fc90be638d86d73eba1e5765e0184972f13bd3335ca72a33757c1599eba6"},
     {"id": "guest:modulesnamed:normal", "status": "pass", "source": "3db1eaf14a759241904c4d632880b51fa380fb83ff252d793cbf1f99773d4bca"},
     {"id": "guest:modulesnamed:spill", "status": "pass", "source": "3db1eaf14a759241904c4d632880b51fa380fb83ff252d793cbf1f99773d4bca"},
+    {"id": "guest:modulespaused:normal", "status": "pass", "source": "638493e6f08e31c0dda11c1d67eb9465738e3eb2b864d1b6595c2afe584aaf88"},
+    {"id": "guest:modulespaused:spill", "status": "pass", "source": "638493e6f08e31c0dda11c1d67eb9465738e3eb2b864d1b6595c2afe584aaf88"},
     {"id": "guest:modulesqualified:normal", "status": "pass", "source": "16d4d222e225c5443476b8963ace1e7047ababab48caf2b33669570ea06d88a9"},
     {"id": "guest:modulesqualified:spill", "status": "pass", "source": "16d4d222e225c5443476b8963ace1e7047ababab48caf2b33669570ea06d88a9"},
     {"id": "guest:modulesrecords:normal", "status": "pass", "source": "fedce75c2dbdd196b4524158ac1cfc7045e5dfad9d78d6f27b10f2037ce0a9c0"},

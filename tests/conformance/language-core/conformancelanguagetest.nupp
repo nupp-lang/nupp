@@ -99,7 +99,7 @@ local function next(x: int64): int64
 end
 return next(9223372036854775807)
 ]],
-        "integer overflow"
+        "integer overflow (uint64 arithmetic wraps)"
     )
 end)
 

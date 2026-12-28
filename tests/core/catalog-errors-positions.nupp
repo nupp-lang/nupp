@@ -1,8 +1,8 @@
 -- Error positions: a string error carries "chunk:line: " for the level it
 -- names, 1 where error was called and 2 at its caller's call; level 0, a
 -- protected call's own caller and a non-string value carry none, and a
--- runtime error is positioned where it happened. Its Lua twin keeps every
--- line where this file has it, so the lines compare across chunk names.
+-- runtime error is positioned where it happened. The expected lines are this
+-- file's own, so a line added above one moves what it expects.
 local function risky(n: integer): integer
     if n > 5 then
         error("too big")

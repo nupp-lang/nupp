@@ -1,0 +1,160 @@
+-- `nupp fixpoint --runtime core` and its seed package on a small input, end to
+-- end on the core, until the compiler can build itself there
+-- (scripts/core-self-build names that switch):
+--
+--   bin/nupp run tests/core/guests/fixpoint.nupp
+--
+-- The compiler is the guest case fixpointcompiler: three modules that lower
+-- sources through the compiler's real lexer on the core and emit themselves as
+-- the next stage's compiler. The host producer builds its bundle, standing in
+-- for the pinned seed's stage one; stages two and three run it on the C bridge
+-- built from these sources. Then the stage-three pair is packaged as a seed
+-- archive, and a cold bootstrap from that archive alone, all three stages on
+-- the core, must reach the same stage three. A seed archive whose digest is not
+-- the one named is refused.
+--
+-- Its bundle build is a guest selection, which takes a few minutes and a few
+-- gigabytes the first time the runtime's sources change.
+local loader: any = require
+-- Files and pipes as Lua handles them, which this script opens freely.
+local io: any = io
+local fs: any = loader("nupp.compiler.fs")
+local process: any = loader("nupp.compiler.process")
+local fixpoint: any = loader("nupp.tools.vm.fixpoint")
+local packaging: any = loader("nupp.tools.vm.packaging")
+
+local ROOT: any = fs.absolute(os.getenv("NUPP_COMPILER_ROOT") or ".")
+local OUT: any = ROOT .. "/build/core-fixpoint-fixture"
+local SOURCES: any = {
+    ROOT .. "/tests/core/catalog-fixpoint-compiler.nupp",
+    ROOT .. "/tests/core/catalog-fixpoint-lowering.nupp",
+    ROOT .. "/tests/core/catalog-fixpoint-emitter.nupp",
+}
+
+local failures: any = 0
+
+local function check(ok: any, what: any): nil
+    print((ok and "ok    " or "FAIL  ") .. what)
+    if not ok then
+        failures = failures + 1
+    end
+end
+
+local function say(line: any): nil
+    io.stderr:write("  ", line, "\n")
+end
+
+process.run({"rm", "-rf", OUT})
+fs.mkdir(OUT)
+
+-- The C bridge, from these sources: what stages two and three run on.
+local status: any, output: any = process.capture({"sh", ROOT .. "/scripts/core-bridge"}, {
+    cwd = ROOT,
+    env = {NUPP_CORE_BRIDGE_DIR = OUT .. "/bridge"}
+})
+assert(status == 0, "the C bridge did not build: " .. output)
+local BRIDGE: any = OUT .. "/bridge/nupp-core"
+
+-- The small compiler's bundle, from the host producer.
+status, output = process.capture({ROOT .. "/bin/nupp", "run", "run.nupp", "fixpointcompiler"}, {
+    cwd = ROOT .. "/tests/core/guests",
+    env = {
+        NUPP_COMPILER_ROOT = ROOT,
+        NUPP_GUEST_EMIT_ONLY = "1",
+        NUPP_GUEST_MODES = "normal",
+        NUPP_GUEST_SHARDS = "1",
+        NUPP_GUEST_QUICK = "1",
+    },
+})
+assert(status == 0, "the host producer did not build the small compiler:\n" .. output:sub(-4000))
+local SEED_BUNDLE: any = assert(fs.readFile(ROOT .. "/build/core-guests/fixpointcompiler-normal.bundle"))
+
+-- How a stage's compiler builds the next: OUTPUT COMPILER SOURCE..., after
+-- the bridge's own arguments.
+local function recipe(seedRuntime: any, seed: any): ...any
+    return {
+        seedRuntime = seedRuntime,
+        seed = seed,
+        compiler = "compiler.bundle",
+        runtime = BRIDGE,
+        command = function(core: any, compiler: any, directory: any): ...any
+            local argv: any = {core, compiler, "/dev/null", "/dev/null"}
+            argv[#argv + 1] = directory
+            argv[#argv + 1] = compiler
+            for _, source in ipairs(SOURCES) do
+                argv[#argv + 1] = source
+            end
+
+            return argv
+        end,
+    }
+end
+
+local function hostSeed(directory: any): ...any
+    assert(fs.writeFile(directory .. "/compiler.bundle", SEED_BUNDLE))
+    return nil
+end
+
+local found: any = fixpoint.runCore(ROOT, OUT .. "/stages", say, recipe("core", hostSeed))
+check(found.ok, "three stages agree: " .. tostring(found.reason or found.digest))
+check(
+    #found.stages == 3 and found.stages[2].runtime == "core" and found.stages[3].runtime == "core",
+    "stages two and three ran on the core"
+)
+local outputs: any = 0
+for name in pairs(found.ok and found.stages[3].files or {}) do
+    if name:match("^runtime/.+%.tokens$") then
+        outputs = outputs + 1
+    end
+end
+check(outputs == #SOURCES, "stage three emitted a runtime output for each source")
+
+if found.ok then
+    local packaged: any, problem: any = packaging.coreSeed(ROOT, BRIDGE, found.image, "fixture", OUT .. "/seed")
+    check(packaged ~= nil, "the stage-three pair packages" .. (problem and ": " .. problem or ""))
+    if packaged then
+        local sum: any = fs.readFile(packaged.archive .. ".sha256") or ""
+        check(sum:match("^(%x+)") == packaged.sha256, "the archive's digest is written beside it")
+        local _: any, listing: any = process.capture({"tar", "-tzf", packaged.archive})
+        check(
+            listing == "NOTICE.md\ncompiler.bundle\nmanifest.json\nruntime\n",
+            "the archive holds the pair, its manifest and its notice"
+        )
+        status = process.run(
+            {"sh", ROOT .. "/scripts/toolchain", "core-seed-install", packaged.archive, string.rep("0", 64)},
+            {cwd = ROOT, env = {NUPP_TOOLCHAIN_DIR = OUT .. "/wrong", NUPP_HOST_OFFLINE = "1"}}
+        )
+        check(status ~= 0 and not fs.exists(OUT .. "/wrong/core-seed"), "an archive with another digest is refused")
+        local cold: any = fixpoint.coldBootstrap(
+            ROOT,
+            packaged.archive,
+            packaged.sha256,
+            OUT .. "/cold",
+            say,
+            function(pair: any): ...any
+                local fromSeed: any = recipe("core", nil)
+                fromSeed.seed = function(directory: any, env: any): ...any
+                    local argv: any = fromSeed.command(pair .. "/runtime", pair .. "/compiler.bundle", directory)
+                    if process.run(argv, {cwd = ROOT, env = env}) ~= 0 then
+                        return "the core seed did not build stage 1"
+                    end
+
+                    return nil
+                end
+
+                return fromSeed
+            end,
+            found.directory
+        )
+        check(
+            cold.ok,
+            "a cold bootstrap from the archive reaches the same stage three" .. (
+                cold.reason and ": " .. cold.reason or ""
+            )
+        )
+        check(cold.ok and cold.stages[1].runtime == "core", "the cold bootstrap's stage one ran on the core seed")
+    end
+end
+
+print(("%d failed"):format(failures))
+os.exit(failures == 0 and 0 or 1)

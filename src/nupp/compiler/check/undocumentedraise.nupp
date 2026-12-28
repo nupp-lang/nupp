@@ -260,11 +260,9 @@ export function install(c: state.Checker): Ops
                 -- written annotation, which is not where this reader is looking. Its
                 -- diagnostics are dropped and the one below is reported in their place,
                 -- so a raise that names nothing reads as a raise that names nothing.
-                local before = #c.diags
-                resolved = c.resolveType(node)
-                for index = #c.diags, before + 1, -1 do
-                    c.diags[index] = nil
-                end
+                resolved = c.unreported(function(): any
+                    return c.resolveType(node)
+                end)
                 c.scope = restore
                 -- `any` is what recovery returns, so it is the answer both to a name
                 -- that resolved to `any` and to one that resolved to nothing. Spelling

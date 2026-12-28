@@ -418,6 +418,76 @@ local function unsignedArithmetic(ctx: any, node: any, operation: string): integ
     return bits(ctx, node, op, a, b)
 end
 
+-- The call of string.sub that `node` compares, and what it compares it with, when
+-- comparing the bytes where they stand answers the same. The other side is a name or
+-- a string, so reading it before the call runs changes nothing. `s:sub(i, j)` is no
+-- such call: it reads its method from the string's metatable, which a program may set.
+-- Neither is a chunk's call through a global, which its environment may set.
+export function comparedSubstring(ctx: any, node: any): (any, any)
+    local guarded = catalog(ctx).guarded
+
+    local function substring(call: any): boolean
+        local library = call.kind == "call" and guarded[call] == nil and graph.coreLibraryCall(call) == "string.sub"
+        local arguments = library and call.args.exprs or {}
+        if #arguments < 2 or #arguments > 3 then
+            return false
+        end
+        local last = arguments[#arguments]
+
+        return last.kind ~= "vararg" and not graph.expandsResults(last)
+    end
+
+    local function plain(side: any): boolean
+        return side.kind == "name" or side.kind == "string"
+    end
+
+    if plain(node.rhs) and substring(node.lhs) then
+        return node.lhs, node.rhs
+    elseif plain(node.lhs) and substring(node.rhs) then
+        return node.rhs, node.lhs
+    end
+
+    return nil, nil
+end
+
+-- Whether the bytes `call` selects are `other`'s, or are not when `negated`.
+local function substringEquals(ctx: any, node: any, call: any, other: any, negated: boolean): integer?
+    local exprs, kinds = {}, {}
+    if other == node.lhs then
+        exprs[1] = other
+    end
+    for _, argument in ipairs(call.args.exprs) do
+        exprs[#exprs + 1] = argument
+    end
+    if other == node.rhs then
+        exprs[#exprs + 1] = other
+    end
+    for index = 1, #exprs do
+        kinds[index] = "tagged"
+    end
+    local operands = ctx.operands(exprs, kinds)
+    if operands == nil then
+        return nil
+    end
+    local compared: any
+    if other == node.lhs then
+        compared = table.remove(operands, 1)
+    else
+        compared = table.remove(operands)
+    end
+    if #operands == 2 then
+        operands[3] = ctx.emit(call, "Nil", {}, "tagged")
+    end
+    operands[4] = compared
+    table.insert(operands, 1, corelibrary.immediate(corelibrary.id("STRING_SUB_EQUALS"), false))
+    local equal = taggedvalues.landed(ctx, call, ctx.emit(call, "LibCall", operands, "tagged")) as integer
+    if not negated then
+        return equal
+    end
+
+    return ctx.emit(node, "Not", {equal}, "tagged")
+end
+
 -- The dynamic numeric operators, whose handlers check their operands. `a > b`
 -- evaluates both operands in order and then compares as `b < a`.
 local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
@@ -491,6 +561,12 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
     })[operation]
     if library then
         return libraryCall(ctx, node, library, {node.lhs, node.rhs})
+    end
+    if operation == "==" or operation == "~=" then
+        local call, other = comparedSubstring(ctx, node)
+        if call ~= nil then
+            return substringEquals(ctx, node, call, other, operation == "~=")
+        end
     end
     -- `a ~= b` is `not (a == b)`.
     if operation == "~=" then

@@ -55,7 +55,36 @@ local function reason(code: integer): string
     return type(result) == "string" and result as string or "socket error " .. tostring(code)
 end
 
-local function handle(result: integer): (integer?, string?)
+-- The streams whose unsent bytes a supervised game's drain waits for.
+local unsent: {[integer]: boolean} = {}
+
+-- The poller, and the instance it and the native keys belong to.
+local poller: integer? = nil
+local owning: any = nil
+
+-- How many instances this module's state has been in. Each counts its native keys from
+-- one, so a handle holds this beside its key: one a restored game brings names nothing,
+-- rather than a socket the game opened since.
+local generation: integer = 0
+const GENERATION = 1 << 32
+const NO_KEY = 0
+
+-- This instance's generation. Drops what belongs to another.
+local function here(): integer
+    if owning ~= operations.instance() then
+        owning = operations.instance()
+        generation = generation + 1
+        poller, unsent = nil, {}
+    end
+
+    return generation
+end
+
+local function keyOf(handle: integer): integer
+    return handle // GENERATION == here() and handle % GENERATION or NO_KEY
+end
+
+local function counted(result: integer): (integer?, string?)
     if result == AGAIN then
         return nil, nil
     elseif result < 0 then
@@ -63,6 +92,16 @@ local function handle(result: integer): (integer?, string?)
     end
 
     return result
+end
+
+-- The handle of the socket `result` is the key of, asked for in generation `from`.
+local function opened(from: integer, result: integer): (integer?, string?)
+    local key, problem = counted(result)
+    if key == nil then
+        return nil, problem
+    end
+
+    return from * GENERATION + key
 end
 
 local function changed(result: integer): (boolean, string?)
@@ -79,7 +118,7 @@ export function listen(host: string, port: integer, backlog: integer, reuse: boo
     end
     const option = port | (backlog << 16) | (reuse and (1 << 48) or 0)
 
-    return handle(netcalls.send(LISTEN, option, host))
+    return opened(here(), netcalls.send(LISTEN, option, host))
 end
 
 export function connect(host: string, port: integer, timeout: integer): (integer?, string?)
@@ -87,19 +126,19 @@ export function connect(host: string, port: integer, timeout: integer): (integer
         return nil, "invalid TCP connect options"
     end
 
-    return handle(netcalls.send(CONNECT, port | timeout << 16, host))
+    return opened(here(), netcalls.send(CONNECT, port | timeout << 16, host))
 end
 
 export function accept(listener: integer): (integer?, string?)
-    return handle(netcalls.number(ACCEPT, listener, 0))
+    return opened(here(), netcalls.number(ACCEPT, keyOf(listener), 0))
 end
 
 export function connectPoll(request: integer): (integer?, string?)
-    return handle(netcalls.number(CONNECT_POLL, request, 0))
+    return opened(here(), netcalls.number(CONNECT_POLL, keyOf(request), 0))
 end
 
 local function close(key: integer): nil
-    local _ = netcalls.number(CLOSE, key, 0)
+    local _ = netcalls.number(CLOSE, keyOf(key), 0)
 end
 
 export const closeListener = close
@@ -107,7 +146,7 @@ export const closeConnect = close
 export const closeStream = close
 
 export function read(stream: integer, wanted: integer): (string?, string?)
-    local result = netcalls.receive(READ, stream, wanted)
+    local result = netcalls.receive(READ, keyOf(stream), wanted)
     if type(result) == "string" then
         return result as string
     elseif result == AGAIN then
@@ -124,7 +163,7 @@ export function readSpan(stream: integer, exclusive destination: span.ByteWriteS
         local pointer = destination:ref()
         local target, managed = storage.hostReadTarget(pointer, count)
         if managed then
-            result = netcalls.receive(READ, stream, target) as integer
+            result = netcalls.receive(READ, keyOf(stream), target) as integer
         end
     end
     if result == nil then
@@ -144,13 +183,10 @@ export function readSpan(stream: integer, exclusive destination: span.ByteWriteS
 end
 
 export function pending(stream: integer): integer
-    const result = netcalls.number(PENDING, stream, 0)
+    const result = netcalls.number(PENDING, keyOf(stream), 0)
 
     return result < 0 and 0 or result
 end
-
--- The streams whose unsent bytes a supervised game's drain waits for.
-local unsent: {[integer]: boolean} = {}
 
 local function trackUnsent(stream: integer): nil
     if unsent[stream] then
@@ -168,7 +204,7 @@ local function trackUnsent(stream: integer): nil
 end
 
 export function write(stream: integer, bytes: string): (integer?, string?)
-    local result = netcalls.send(WRITE, stream, bytes)
+    local result = netcalls.send(WRITE, keyOf(stream), bytes)
     if result == AGAIN then
         return 0
     end
@@ -176,27 +212,27 @@ export function write(stream: integer, bytes: string): (integer?, string?)
         trackUnsent(stream)
     end
 
-    return handle(result)
+    return counted(result)
 end
 
 export function ended(stream: integer): boolean
-    return netcalls.number(ENDED, stream, 0) == 1
+    return netcalls.number(ENDED, keyOf(stream), 0) == 1
 end
 
 export function writeFailed(stream: integer): boolean
-    return netcalls.number(PENDING, stream, 0) < 0
+    return netcalls.number(PENDING, keyOf(stream), 0) < 0
 end
 
 export function shuttingDown(stream: integer): boolean
-    return netcalls.number(SHUTTING, stream, 0) == 1
+    return netcalls.number(SHUTTING, keyOf(stream), 0) == 1
 end
 
 export function shutdownWrite(stream: integer): (boolean, string?)
-    return changed(netcalls.number(SHUTDOWN, stream, 0))
+    return changed(netcalls.number(SHUTDOWN, keyOf(stream), 0))
 end
 
 export function address(stream: integer, peer: boolean): (string?, integer?)
-    const result = netcalls.receive(ADDRESS, stream, peer and 1 or 0)
+    const result = netcalls.receive(ADDRESS, keyOf(stream), peer and 1 or 0)
     if type(result) ~= "string" then
         return nil, nil
     end
@@ -212,7 +248,7 @@ export function listenerPort(listener: integer): integer
 end
 
 export function noDelay(stream: integer, enable: boolean): (boolean, string?)
-    return changed(netcalls.number(NODELAY, stream, enable and 1 or 0))
+    return changed(netcalls.number(NODELAY, keyOf(stream), enable and 1 or 0))
 end
 
 export function keepAlive(stream: integer, enable: boolean, delay: integer): (boolean, string?)
@@ -221,17 +257,11 @@ export function keepAlive(stream: integer, enable: boolean, delay: integer): (bo
     end
     const enabledDelay = delay > 0 and delay + 1 or 2
 
-    return changed(netcalls.number(KEEPALIVE, stream, enable and enabledDelay or 0))
+    return changed(netcalls.number(KEEPALIVE, keyOf(stream), enable and enabledDelay or 0))
 end
 
--- The poller, and the instance it belongs to: a game restored elsewhere opens its own.
-local poller: integer? = nil
-local polling: any = nil
-
 export function sleep(milliseconds: integer): nil
-    if polling ~= operations.instance() then
-        polling, poller = operations.instance(), nil
-    end
+    local _ = here()
     local token = poller
     if token == nil then
         token = pollcalls.open()
@@ -241,7 +271,9 @@ export function sleep(milliseconds: integer): nil
         poller = token
     end
     local bounded = math.max(0, math.min(MAX_WAIT_MS, milliseconds)) as integer
-    if pollcalls.waitOwner(token, bounded * NANOS_PER_MS) < 0 then
+    -- A game restored just before the wait has the poller of the instance it was saved
+    -- in.
+    if pollcalls.waitOwner(token, bounded * NANOS_PER_MS) < 0 and owning == operations.instance() then
         error("could not pump socket readiness", 0)
     end
 end
@@ -251,11 +283,11 @@ export function snapshot(): nil
 end
 
 export function listenPath(path: string, backlog: integer): (integer?, string?)
-    return handle(netcalls.send(LISTEN_LOCAL, backlog, path))
+    return opened(here(), netcalls.send(LISTEN_LOCAL, backlog, path))
 end
 
 export function connectPath(path: string, timeout: integer): (integer?, string?)
-    return handle(netcalls.send(CONNECT_LOCAL, timeout, path))
+    return opened(here(), netcalls.send(CONNECT_LOCAL, timeout, path))
 end
 
 export function bindDatagram(host: string, port: integer, reuse: boolean): (integer?, string?)
@@ -263,14 +295,14 @@ export function bindDatagram(host: string, port: integer, reuse: boolean): (inte
         return nil, "invalid datagram port"
     end
 
-    return handle(netcalls.send(BIND_DATAGRAM, port | (reuse and (1 << 48) or 0), host))
+    return opened(here(), netcalls.send(BIND_DATAGRAM, port | (reuse and (1 << 48) or 0), host))
 end
 
 export const datagramPort = listenerPort
 export const closeDatagram = close
 
 export function receive(socket: integer, maximum: integer): (string?, string?, integer?, boolean?, string?)
-    const result = netcalls.receive(RECEIVE_DATAGRAM, socket, maximum)
+    const result = netcalls.receive(RECEIVE_DATAGRAM, keyOf(socket), maximum)
     if type(result) == "number" then
         if result == AGAIN then
             return nil
@@ -288,26 +320,26 @@ export function receive(socket: integer, maximum: integer): (string?, string?, i
 end
 
 export function sendTo(socket: integer, host: string, port: integer, bytes: string): (boolean, string?)
-    return changed(netcalls.send(SEND_DATAGRAM, socket, tostring(port) .. "\n" .. host .. "\n" .. bytes))
+    return changed(netcalls.send(SEND_DATAGRAM, keyOf(socket), tostring(port) .. "\n" .. host .. "\n" .. bytes))
 end
 
 export function broadcast(socket: integer, enabled: boolean): (boolean, string?)
-    return changed(netcalls.number(BROADCAST, socket, enabled and 1 or 0))
+    return changed(netcalls.number(BROADCAST, keyOf(socket), enabled and 1 or 0))
 end
 
 export function multicastTtl(socket: integer, ttl: integer): (boolean, string?)
-    return changed(netcalls.number(MULTICAST_TTL, socket, ttl))
+    return changed(netcalls.number(MULTICAST_TTL, keyOf(socket), ttl))
 end
 
 export function multicastLoop(socket: integer, enabled: boolean): (boolean, string?)
-    return changed(netcalls.number(MULTICAST_LOOP, socket, enabled and 1 or 0))
+    return changed(netcalls.number(MULTICAST_LOOP, keyOf(socket), enabled and 1 or 0))
 end
 
 export function membership(socket: integer, group: string, iface: string, join: boolean): (boolean, string?)
-    return changed(netcalls.send(join and JOIN or LEAVE, socket, group .. "\n" .. iface .. "\n"))
+    return changed(netcalls.send(join and JOIN or LEAVE, keyOf(socket), group .. "\n" .. iface .. "\n"))
 end
 
-local function counted(value: string): string
+local function lengthed(value: string): string
     return tostring(#value) .. "\n" .. value
 end
 
@@ -329,22 +361,23 @@ export function tlsWrap(
     const flags = (server and 1 or 0) | (verify and 2 or 0) | (authority ~= nil and 4 or 0)
     const settings = string.char(
         flags
-    ) .. hostname .. "\n" .. counted(
+    ) .. hostname .. "\n" .. lengthed(
         certificate
-    ) .. counted(privateKey) .. counted(authority or "") .. counted(protocols)
-    const session = netcalls.send(TLS_WRAP, stream, settings)
+    ) .. lengthed(privateKey) .. lengthed(authority or "") .. lengthed(protocols)
+    const from = here()
+    const session = netcalls.send(TLS_WRAP, keyOf(stream), settings)
     if session < 0 then
         close(stream)
 
         return nil, "TLS configuration was refused: " .. reason(session)
     end
 
-    return session
+    return from * GENERATION + session
 end
 
 local function tlsReason(session: integer, code: integer): string
     if code == TLS_FAILED then
-        const message = netcalls.receive(TLS_ERROR, session, 0)
+        const message = netcalls.receive(TLS_ERROR, keyOf(session), 0)
 
         return type(message) == "string" and message as string or "TLS engine failure"
     end
@@ -353,7 +386,7 @@ local function tlsReason(session: integer, code: integer): string
 end
 
 export function tlsHandshake(session: integer): (boolean?, string?)
-    const result = netcalls.number(TLS_HANDSHAKE, session, 0)
+    const result = netcalls.number(TLS_HANDSHAKE, keyOf(session), 0)
     if result == AGAIN then
         return false
     elseif result < 0 then
@@ -364,7 +397,7 @@ export function tlsHandshake(session: integer): (boolean?, string?)
 end
 
 export function tlsRead(session: integer, wanted: integer): (string?, string?)
-    const result = netcalls.receive(TLS_READ, session, wanted)
+    const result = netcalls.receive(TLS_READ, keyOf(session), wanted)
     if type(result) == "string" then
         return result as string
     elseif result == AGAIN then
@@ -375,7 +408,7 @@ export function tlsRead(session: integer, wanted: integer): (string?, string?)
 end
 
 export function tlsWrite(session: integer, bytes: string): (integer?, string?)
-    const result = netcalls.send(TLS_WRITE, session, bytes)
+    const result = netcalls.send(TLS_WRITE, keyOf(session), bytes)
     if result == AGAIN then
         return nil
     elseif result < 0 then
@@ -386,7 +419,7 @@ export function tlsWrite(session: integer, bytes: string): (integer?, string?)
 end
 
 local function tlsProgress(operation: integer, session: integer): (boolean, string?)
-    const result = netcalls.number(operation, session, 0)
+    const result = netcalls.number(operation, keyOf(session), 0)
     if result < 0 and result ~= AGAIN then
         return false, tlsReason(session, result)
     end
@@ -403,19 +436,19 @@ export function tlsCloseNotify(session: integer): (boolean, string?)
 end
 
 export function tlsConnected(session: integer): boolean
-    return netcalls.number(TLS_READY, session, 0) == 1
+    return netcalls.number(TLS_READY, keyOf(session), 0) == 1
 end
 
 export function tlsVerified(session: integer): boolean
-    return netcalls.number(TLS_VERIFIED, session, 0) == 1
+    return netcalls.number(TLS_VERIFIED, keyOf(session), 0) == 1
 end
 
 export function tlsResumed(session: integer): boolean
-    return netcalls.number(TLS_RESUMED, session, 0) == 1
+    return netcalls.number(TLS_RESUMED, keyOf(session), 0) == 1
 end
 
 export function tlsProtocol(session: integer): string?
-    const result = netcalls.receive(TLS_PROTOCOL, session, 0)
+    const result = netcalls.receive(TLS_PROTOCOL, keyOf(session), 0)
     if type(result) == "string" and result ~= "" then
         return result as string
     end

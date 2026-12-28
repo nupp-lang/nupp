@@ -32,6 +32,15 @@ local record Markers
     other: channelpolicy.Marker
 end
 
+-- Graph `original` with a payload of the same length.
+local function framed(original: string, payload: string): string
+    assert(#payload == #original - 21)
+    local crc = crc32_z(0ULL, payload, #payload as uint64) as integer
+    local checksum = string.char(crc & 255, (crc >> 8) & 255, (crc >> 16) & 255, (crc >> 24) & 255)
+
+    return original:sub(1, 17) .. checksum .. payload
+end
+
 local function fails(mention: string, body: function(): nil): nil
     local ok, problem = pcall(body)
     assert(not ok and tostring(problem):find(mention, 1, true), tostring(problem))
@@ -188,6 +197,34 @@ function M.aRestoredRecordIsOfTheTypeItsCodeNames(): nil
     assert(saved.track.voice:label() == "voice bass")
 end
 
+--- Code loaded from source holds the globals. A stopped coroutine's save names
+--- them, so it takes nothing a program put there and restores to the same table.
+function M.aStoppedCoroutinesSaveNamesTheGlobals(): nil
+    local loader: any = require
+    local snapshots = loader("nupp.runtime.provider.coresnapshot")
+    local source = [[
+        local function step(name)
+            local given = coroutine.yield(name)
+            return _G, _G[name] == given
+        end
+        return step
+    ]]
+    local step = assert(load(source, "=globals", "t"))() as any
+    local paused = coroutine.create(step)
+    local name = "snapshotrecordtest.held"
+    assert(coroutine.resume(paused, name))
+    local before = snapshots.saveThread(paused, "only")
+    local globals = _G as any
+    globals[name] = {}
+    local saved, bytes = pcall(snapshots.saveThread, paused, "only")
+    local held = globals[name]
+    local resumed, seen, same = coroutine.resume(snapshots.loadThread(before), held)
+    globals[name] = nil
+    assert(saved and bytes == before, "a global the program set changes no save")
+    assert(before == snapshots.saveThread(paused, "reference"), "both encoders write the same bytes")
+    assert(resumed and seen == globals and same, "the restored coroutine reads the running program's globals")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))
@@ -196,6 +233,35 @@ function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local durable = snapshot.durable(markers, {application = "markers", version = 1})
     local kept = snapshot.loadDurable(durable, {application = "markers"})
     assert(kept.own.label == "verse" and kept.other.beat == 4)
+end
+
+-- Two records of one name. A name of two letters makes the older form as long.
+local function minims(): (any, any)
+    local record Mi
+        beat: integer
+    end
+
+    local function other(): any
+        local record Mi
+            label: string
+        end
+
+        return Mi(label = "rest")
+    end
+
+    return Mi(beat = 2), other()
+end
+
+function M.aSaveThatNamesADeclarationByItsKeyAloneLoads(): nil
+    local one, two = minims()
+    local loader: any = require
+    local compactsave = loader("nupp.runtime.compactsave")
+    local graph: string = compactsave.unpack(snapshot.save({one, two}))
+    local payload, count = graph:sub(22):gsub("declared:Mi%z", "declaration:")
+    assert(count == 2, "each type is named once")
+    local copy = snapshot.load(compactsave.pack(framed(graph, payload)))
+    assert(copy[1].beat == 2 and copy[2].label == "rest")
+    assert(legacy.get(copy[1]) == legacy.get(one) and legacy.get(copy[2]) == legacy.get(two))
 end
 
 function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
@@ -430,9 +496,7 @@ function M.invalidSlotsFailBeforeAnyRestore(): nil
     local at = assert(payload:find(stringNode, 1, true))
     local integerNode = string.char(12, 0, 42, 0, 0, 0, 0, 0, 0, 0)
     payload = payload:sub(1, at - 1) .. integerNode .. payload:sub(at + #stringNode)
-    local crc = crc32_z(0ULL, payload, #payload as uint64) as integer
-    local checksum = string.char(crc & 255, (crc >> 8) & 255, (crc >> 16) & 255, (crc >> 24) & 255)
-    local bytes: string = compactsave.pack(original:sub(1, 17) .. checksum .. payload)
+    local bytes: string = compactsave.pack(framed(original, payload))
     local restored = false
     fails("invalid typed field Voice.name", function(): nil
         snapshot.load(bytes, {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs guest bundles another host emitted (run.lua with NUPP_GUEST_EMIT_ONLY=1)
+# Runs guest bundles another host emitted (run.nupp with NUPP_GUEST_EMIT_ONLY=1)
 # on this one, through its C bridge and ABI guard, and holds each to the
 # result word its case expects. An ARM64 bundle is one program on every ARM64
 # host, so Windows ARM64 runs the bundles Linux ARM64 lowers.

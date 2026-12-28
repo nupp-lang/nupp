@@ -902,6 +902,112 @@ function M.linkingHoldsTypedCallsToTheirCalleesEntries()
     end)
 end
 
+-- A generic each other module calls: `total` directly and through `again`, which
+-- exports it once more, and `Box.sum`, a method of a generic record.
+local GENERIC_SUMS = [[
+export function total<T is number>(items: {T}, start: T): T
+    local sum = start
+    for _, item in ipairs(items) do
+        sum = sum + item
+    end
+    return sum
+end
+export record Box<T is number>
+    items: {T}
+    function sum(self, start: T): T
+        local held = start
+        for _, item in ipairs(self.items) do
+            held = held + item
+        end
+        return held
+    end
+end
+]]
+
+local function genericSources(sums)
+    return {
+        {name = "pieces.sums", text = sums or GENERIC_SUMS},
+        {
+            name = "pieces.again",
+            text = "local sums = require(\"pieces.sums\")\nexport const total = sums.total\n"
+        },
+        {
+            name = "pieces.left",
+            text = "local sums = require(\"pieces.sums\")\n"
+            .. "export function run(): integer\n    local box = sums.Box(items = {4, 5})\n"
+            .. "    return sums.total({1, 2}, 0) + box:sum(1)\nend\n"
+        },
+        {
+            name = "pieces.main",
+            text = "local again = require(\"pieces.again\")\nlocal left = require(\"pieces.left\")\n"
+            .. "export const result = left.run() + again.total({3}, 1)\n"
+            .. "export const half = again.total({0.5}, 1.5)\n"
+        }
+    }
+end
+
+-- Two modules that ask for the same version of a generic get one, whichever way they
+-- name it, and the linked program is the one compiled whole.
+function M.piecesShareTheVersionsOfAGeneric()
+    withTyped(function()
+        local piececontracts = require("nupp.compiler.vm.piececontracts")
+        local built = corepiece.compile(checkedProgram(genericSources()))
+        for _, piece in ipairs(built) do
+            test.eq(piececontracts.check(piece), nil, piece.module.name)
+        end
+        local linked = corelink.link(built, "pieces.main")
+        same(
+            linked,
+            executable.fromChecked(
+                program.compile(checkedProgram(genericSources()), route.profile()),
+                8,
+                nil,
+                nil,
+                true
+            )
+        )
+        local made = {}
+        for _, fn in ipairs(linked.functions) do
+            if fn.version ~= nil then
+                made[fn.version] = (made[fn.version] or 0) + 1
+            end
+        end
+        test.eq(made["pieces.sums:total[T=int64]"], 1)
+        test.eq(made["pieces.sums:total[T=float64]"], 1)
+    end)
+end
+
+-- A piece names the version it was compiled against. When the generic's module changes
+-- so that it offers another, the link refuses the old piece.
+function M.linkingRefusesAVersionItsModuleNoLongerOffers()
+    withTyped(function()
+        local built = corepiece.compile(checkedProgram(genericSources()))
+        -- Making a closure leaves the generic with no versions.
+        local changed = corepiece.compile(
+            checkedProgram(
+                genericSources(
+                    (
+                        GENERIC_SUMS:gsub(
+                            "local sum = start",
+                            "local function first(): T\n        return start\n    end\n    local sum = first()",
+                            1
+                        )
+                    )
+                )
+            )
+        )
+        local mixed = copyPieces(built)
+        local _, place = pieceOf(built, "pieces.sums")
+        mixed[place] = pieceOf(changed, "pieces.sums")
+        refuses(
+            function()
+                corelink.link(mixed, "pieces.main")
+            end,
+            "offered another version of"
+        )
+    end)
+end
+
 -- A module that reads one later in the program reads its initializer result
 -- as the whole program does: a function branching on a required number,
 -- which the evaluator lowers through the profile's truth, builds either way.

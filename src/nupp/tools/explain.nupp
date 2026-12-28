@@ -447,8 +447,9 @@ local ENTRIES: {any} = {
         summary = "An exported declaration needs a type annotation",
         rule = "What a module returns is its interface, and an interface is "
         .. "written down rather than inferred. A function attached to the "
-        .. "module table needs its parameter and result types, and a signature "
-        .. "mentioning `any` counts as unwritten.",
+        .. "module table needs its parameter and result types, and so do an "
+        .. "exported constant that holds a function and a method of an exported "
+        .. "type. A signature mentioning `any` counts as unwritten.",
         wrong = "local m = {}\n\nfunction m.double(n)\n    return n * 2\nend\n\n" .. "return m\n",
         right = "local m = {}\n\nfunction m.double(n: integer): integer\n" .. "    return n * 2\nend\n\nreturn m\n",
         related = {"NUPP2119"},
@@ -2791,6 +2792,18 @@ ENTRIES[
     right = "local function step(_state: nil, _control: integer?): integer? return nil end\nfor n in step, nil, 0 do end\n",
     related = {"NUPP2603", "NUPP2615"},
     docs = "docs/learn/runtime/ownership/affine-types.md#cleanup-and-transfer-only-forms",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP2623",
+    summary = "A value and its region don't stay together",
+    rule = "Dropping a `Region<T>` frees its root and everything the root reaches, so a value that lives in one can't be kept anywhere that lasts longer: a record outside the region, another region, or a function that may keep its argument. A region in turn holds only what was built in it, so a value from outside can't be stored there. Store an id, copy the fields you need, or build the value where it is stored. Numbers, booleans and strings are copied, and a store that stays inside one region passes.",
+    wrong = "local region = require(\"region\")\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.target = level.root.boss\nend\n\nreturn aim\n",
+    right = "local region = require(\"region\")\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.id = level.root.boss.id\nend\n\nreturn aim\n",
+    related = {"NUPP2602", "NUPP2608"},
+    docs = "docs/learn/runtime/ownership/borrowing.md#values-that-live-in-a-region",
 }
 
 ENTRIES[

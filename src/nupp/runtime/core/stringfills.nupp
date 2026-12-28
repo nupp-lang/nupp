@@ -4,3 +4,4 @@
 export const STRING_BYTE_FILL: uint64 = 186ULL
 export const STRING_FIND_FILL: uint64 = 187ULL
 export const STRING_MATCH_FILL: uint64 = 188ULL
+export const STRING_SUB_EQUALS: uint64 = 279ULL

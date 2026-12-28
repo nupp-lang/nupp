@@ -385,7 +385,7 @@ local function install(id: integer, form: Form): nil
     local built = construct.build(instructions, own, {flowOf = flowOf})
     requireOneCallEach(built, instructions, own)
     if form ~= "built" then
-        passes.run(built.graph)
+        passes.run(built.graph, form == "partial")
     end
     boundscheck.check(built.graph)
     local made = {graph = built.graph, opcodes = opcodes, entry = built.entry, resumes = built.resumes, code = at}

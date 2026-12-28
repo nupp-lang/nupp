@@ -609,7 +609,7 @@ local function capture(h: heap.Heap*, roots: uint64, state: voidptr, top: uint64
     if datasnapshot.capturable(h, state, top, 3ULL) ~= 0ULL then
         return values.NIL
     end
-    datasnapshot.describe(h, state, top, 3ULL, pack, IMAGE)
+    datasnapshot.describe(h, state, top, 3ULL, pack, IMAGE, native.pointer(0ULL))
 
     return tables.get(pack, values.TAG_INTEGER | IMAGE)
 end
@@ -693,7 +693,8 @@ export function snapshot(how: uint64, mode: uint64): uint64
             if incremental then
                 collector.step(h, 1ULL)
             end
-            answer = answer | bit(datasnapshot.restore(h, second, rebuilt, 3ULL, image) ~= 0ULL, 4ULL)
+            answer = answer
+                | bit(datasnapshot.restore(h, second, rebuilt, 3ULL, image, native.pointer(0ULL)) ~= 0ULL, 4ULL)
             collector.rescan(h, heap.objectHeader(thread))
             -- Only the rebuilt stack holds the node now.
             native.store64(native.pointer(roots), 0, values.NIL)
@@ -831,7 +832,7 @@ export function refusals(which: uint64): uint64
                     local second = native.pointer(stateWithStacks(a))
                     local rebuilt = framed(a, second, false)
                     native.store64(window(rebuilt), 24, values.TAG_INTEGER | 1ULL)
-                    answer = answer + datasnapshot.restore(h, second, rebuilt, 3ULL, image)
+                    answer = answer + datasnapshot.restore(h, second, rebuilt, 3ULL, image, native.pointer(0ULL))
                     answer = answer + bit(
                         frames.dataMark(second) ~= 0ULL or base(second, datastacks.VALUES) ~= 0ULL,
                         100ULL
@@ -1102,7 +1103,7 @@ export function twoStacks(how: uint64): uint64
             answer = answer | bit(datasnapshot.capturable(h, state, top, 2ULL) ~= 0ULL, 2ULL)
             local pack = tables.create(h)
             native.store64(native.pointer(roots), 0, values.TAG_OBJ | pack)
-            datasnapshot.describe(h, state, top, 2ULL, pack, IMAGE)
+            datasnapshot.describe(h, state, top, 2ULL, pack, IMAGE, native.pointer(0ULL))
             local image = tables.get(pack, values.TAG_INTEGER | IMAGE)
             local mark = markOf(top)
             if how == 0ULL then
@@ -1112,7 +1113,8 @@ export function twoStacks(how: uint64): uint64
                 local again = native.pointer(began(a, second))
                 local rebuilt = callFor(second, again, datamarks.RESULT_HEAP)
                 native.store64(native.pointer(roots), 16, threadOver(h, secondData))
-                answer = answer | bit(datasnapshot.restore(h, second, rebuilt, 2ULL, image) ~= 0ULL, 8ULL)
+                answer = answer
+                    | bit(datasnapshot.restore(h, second, rebuilt, 2ULL, image, native.pointer(0ULL)) ~= 0ULL, 8ULL)
                 local copy = native.load64(window(rebuilt), 24)
                 answer = answer | bit(not on(second, datastacks.VALUES, copy) or field(copy, 0ULL) ~= held, 16ULL)
                 answer = answer | bit(field(copy, 2ULL) ~= NUMBER or field(copy, 3ULL) ~= values.TAG_OBJ | 48ULL, 32ULL)

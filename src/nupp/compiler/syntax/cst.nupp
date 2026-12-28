@@ -694,6 +694,9 @@ export interface Hints
     --- the body releases where it raises before discharging it.
     takenParameters: any
 
+    --- The exclusive parameters whose owned fields the body takes, leaving nil.
+    lentParameters: any
+
     constructorFields: any
 
     --- Whether this generic function can leave before it hands its argument pack
@@ -2185,6 +2188,9 @@ export record Shortfn is Hints
 
     --- The result expression, for the `-> e` form.
     expr: Node?
+
+    --- The owners it captures, which the checker found it borrows.
+    borrowCaptures: any
 end
 
 --- An interpolated string.

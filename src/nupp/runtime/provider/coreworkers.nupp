@@ -32,6 +32,7 @@ identity: a restore starts a new worker for it and asks again.
 local lanes = require("nupp.runtime.workerlanes")
 local wakes = require("nupp.runtime.provider.corewakes")
 local channels = require("nupp.runtime.provider.corechannels")
+local operations = require("nupp.runtime.operations")
 local scheduler = require("nupp.runtime.scheduler")
 local cancellation = require("nupp.suspension.cancellation")
 local support = require("nupp.workers.internal.support")
@@ -87,12 +88,7 @@ local function finish(task: any): nil
         channels.closeScope(task.link.scope)
         task.link = nil
     end
-    for index = #live, 1, -1 do
-        if live[index] == task then
-            table.remove(live, index)
-            break
-        end
-    end
+    operations.remove(live, task)
     -- What the worker itself ended with, which a task asked to stop does
     -- not report: its failure, or nil.
     task.ending = outcome.failure
@@ -308,7 +304,9 @@ local function begin(task: any, id: integer): nil
     if task.state == "running" and task.times ~= nil then
         inspection.start(task.times)
     end
+    operations.change()
     live[#live + 1] = task
+    operations.changed()
     wakes.rearm()
 end
 
@@ -824,11 +822,7 @@ export function discardTasks(pending: {any}): nil
         local task = entry.task
         if task.id ~= 0 then
             lanes.cancel(task.id)
-            for index = #live, 1, -1 do
-                if live[index] == task then
-                    table.remove(live, index)
-                end
-            end
+            operations.remove(live, task)
         end
         if task.link ~= nil then
             channels.closeScope(task.link.scope)

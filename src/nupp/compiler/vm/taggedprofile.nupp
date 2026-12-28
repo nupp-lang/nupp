@@ -1110,7 +1110,7 @@ export function hooks(keepRecords: boolean?): any
     profile.moduleExports = function(ctx: any, node: any): integer
         local exports = ctx.emit(node, "NewTable", {}, "tagged")
         local published = ctx.emit(node, "LibCall", {corelibrary.id("MODULE_PUBLISH"), exports}, "tagged") as integer
-        if not catalog(ctx).chunkModule then
+        if not catalog(ctx).chunkModule or catalog(ctx).unit then
             return published
         end
         -- A module instance is required through the program's package.loaded,

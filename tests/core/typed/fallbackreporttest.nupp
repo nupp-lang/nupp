@@ -45,10 +45,34 @@ export function batch(a: integer, b: integer): Batch
     local samples: {integer} = {a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b}
     return Batch(samples = samples)
 end
+
+export function adder(base: integer): function(integer): integer
+    return function(n: integer): integer
+        return n + base
+    end
+end
+
+export function summing(base: integer): function(integer): integer
+    local total = base
+    return function(n: integer): integer
+        total += n
+        return total
+    end
+end
+
+local sub = string.sub
+
+export function begins(text: string, with: string): boolean
+    return sub(text, 1, 1) == with
+end
+
+export function lasts(text: string): boolean
+    return "." ~= sub(text, -1)
+end
 ]]
 
 -- The line of SOURCE each function the report names starts on.
-const STARTS: {[string]: integer} = {returned = 11, joined = 21, batch = 33}
+const STARTS: {[string]: integer} = {returned = 11, joined = 21, batch = 33, adder = 38, summing = 44}
 
 -- The report of SOURCE: each function's lines and reasons.
 local function reported(): {[string]: string}
@@ -72,11 +96,15 @@ function M.listsWhatTheBytecodeLeavesOnTheCollectedHeap(): nil
     local found = reported()
     test.eq(found.stays, nil, "a record in frame storage")
     test.eq(found.counts, nil, "a function that allocates nothing")
+    test.eq(found.begins, nil, "a substring that is only compared")
+    test.eq(found.lasts, nil, "a substring that is only compared, on the right")
     test.eq(found.returned, "12 a record: it is returned")
     test.eq(found.joined, "22 a string: it is returned")
     -- Twenty elements alone would go on the raw stack, which the return frees.
     test.eq(found.batch, "34 an array: it is used as a value; 35 a record: it is returned")
     test.eq(found.items, nil, "an array in frame storage")
+    test(not (found.adder or ""):find("a local a closure captures", 1, true), "a captured value takes no cell")
+    test((found.summing or ""):find("45 a local a closure captures", 1, true), "a captured variable shares one")
 end
 
 function M.leavesOutWhatTheLoweringAdds(): nil

@@ -13,7 +13,7 @@ uv_import=$(CDPATH= cd -- "$(dirname "$3")" && pwd)/$(basename "$3")
 mkdir -- "$1"
 out=$(CDPATH= cd -- "$1" && pwd)
 export NUPP_COMPILER_ROOT="$root"
-(cd "$here" && "$root/bin/nupp" run emit-win64-call.lua "$out" page-size)
+(cd "$here" && "$root/bin/nupp" run emit-win64-call.nupp "$out" page-size)
 cd "$out"
 x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror \
     -DUSING_UV_SHARED=1 -I"$uv_include" "$here/win64startupsmoke.c" \

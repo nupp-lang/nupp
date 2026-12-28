@@ -215,6 +215,11 @@ ABSENT(uint64_t, framedtables_frameTable,
         void *scope))
 ABSENT(uint64_t, typedstorage_heldObject,
        (uint64_t named, uint64_t refs, uint64_t raws, void *scope))
+ABSENT(uint64_t, typedstorage_framedCell,
+       (void *ctx, uint64_t value, uint64_t region, void *scope))
+ABSENT(uint64_t, typedstorage_framedClosure,
+       (void *ctx, uint64_t base, uint64_t count, uint64_t region,
+        uint64_t target, void *scope))
 ABSENT(uint64_t, typedstorage_openRegion, (void *ctx))
 ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
 ABSENT(uint64_t, typedstorage_regionObject,

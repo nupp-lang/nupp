@@ -197,6 +197,6 @@ graph TD
     - `src/nupp/compiler/backend/x64/` implements the record, every x86-64 golden encoding and the System V and Win64 boundary tests pass byte for byte, `src/nupp/compiler/s0/` is gone, and no module outside `src/nupp/compiler/backend/` requires a target's modules.
   - [x] `arm64-completeness` Test that every backend covers every graph operation (R3)
     - A test fails when a listed backend has neither a selection nor a handler call for a graph operation family, a fixture backend that drops one fails it, and a fixture backend that leaves a family to the handler call passes it and runs that family's conformance cases to the interpreter's results.
-- [ ] `arm64-conventions` Call C by each arm64 platform's convention (**PHASE**)
-  - [ ] `arm64-c-boundary` Follow the Linux, Apple and Windows on Arm C conventions (R5)
+- [x] `arm64-conventions` Call C by each arm64 platform's convention (**PHASE**)
+  - [x] `arm64-c-boundary` Follow the Linux, Apple and Windows on Arm C conventions (R5)
     - An in-process ABI test calls a C function of each signature class, with narrow, variadic and float arguments, from compiled code on Linux arm64, macOS arm64 and Windows on Arm, and every argument and result arrives as C sent it.
