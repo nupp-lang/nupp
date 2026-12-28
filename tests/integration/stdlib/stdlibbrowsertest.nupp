@@ -48,8 +48,8 @@ function M.browserHttpProviderHasAPortableDependencyClosure(): nil
     )
 end
 
--- Whether `problem` refuses a number that is no integer: as the library says it, or as a
--- typed parameter does before the library sees it.
+-- Whether `problem` refuses a number that is no integer: as the library says it, or as
+-- a typed parameter does before the library sees it.
 local function refusesFraction(problem: any): boolean
     local message = tostring(problem)
     return message:find("must be an integer", 1, true) ~= nil
