@@ -1241,42 +1241,141 @@ function M.aCheckWaitsForAModuleItsPlanMissed(): nil
     assert(os.remove(directory, true))
 end
 
--- Settling one member of a cycle leaves another to be checked again. A worker does
--- that when it is given the cycle: a reader of it, checked later, is refused.
-function M.aReaderOfASettledCycleChecksNoneOfIt(): nil
-    local directory = tempProject(false)
-    for index, members in ipairs({{1, 3}, {2, 3}, {3}, {0}}) do
-        local own = index - 1
-        local lines: {string} = {}
-        for _, member in ipairs(members) do
-            lines[#lines + 1] = ("local m%d = require(\"m%d\")"):format(member, member)
-        end
-        lines[#lines + 1] = ("export record R%d\n    size: integer\nend"):format(own)
-        for _, member in ipairs(members) do
-            lines[
-                #lines + 1
-            ] = (
-                "export function use%d(value: m%d.R%d): integer\n    return value.size + m%d.leaf(1)\nend"
-            ):format(member, member, member, member)
-        end
-        lines[#lines + 1] = "export function leaf(n: integer): integer\n    return n + 1\nend"
-        lines[#lines + 1] = ("export function made(): R%d\n    return R%d(size = 1)\nend"):format(own, own)
-        write(directory .. "/src/m" .. own .. ".nupp", table.concat(lines, "\n") .. "\n")
+-- `crate`, `label`, `pallet`, `scale` and `shelf` load each other, so some of them are
+-- checked against facts the others had not finished. `tag`, `tally` and `tape` are
+-- another cycle, and reading the first one finds a member that has to be checked
+-- again. The worker that checked it can do that. The names keep the order they are
+-- checked in, which decides what is unfinished.
+const CYCLES = [[
+-- crate
+export record Rcrate
+    size: integer
+end
+export function usepallet(value: pallet.Rpallet): integer
+    return value.size + pallet.leaf(1)
+end
+export function leaf(n: integer): integer
+    local t = {n}
+    return t[1] or 0
+end
+export function made(): Rcrate
+    return Rcrate(size = 1)
+end
+export function deep(n: integer): integer
+    return shelf.deep(n - 1) + 1
+end
+-- label
+export record Rlabel
+    size: integer
+end
+export function leaf(n: integer): integer
+    local t = {n}
+    return t[1] or 0
+end
+export function deep(n: integer): integer
+    local kept = {n}
+    n = kept[1] or 0
+    return shelf.deep(n - 1) + 1
+end
+-- pallet
+export record Rpallet
+    size: integer
+end
+export function usescale(): integer
+    return require("scale").leaf(1)
+end
+export function leaf(n: integer): integer
+    local t = {n}
+    return t[1] or 0
+end
+export function deep(n: integer): integer
+    return n
+end
+-- scale
+export function uselabel(value: label.Rlabel): integer
+    return value.size + label.leaf(1)
+end
+export function leaf(n: integer): integer
+    local t = {n}
+    return t[1] or 0
+end
+-- shelf
+export function usecrate(): integer
+    return require("crate").leaf(1)
+end
+export function deep(n: integer): integer
+    return pallet.deep(n - 1) + 1
+end
+-- tag
+export function usetally(): tally.Rtally
+    local made = tally.made()
+    return made
+end
+export function outcrate(): integer
+    return crate.made().size + crate.leaf(2)
+end
+export function deep(n: integer): integer
+    return tally.deep(n - 1) + 1
+end
+-- tally
+export record Rtally
+    size: integer
+end
+export function made(): Rtally
+    return Rtally(size = 1)
+end
+export function deep(n: integer): integer
+    if n < 0 then
+        error("low")
     end
-    for index = 0, 11 do
-        write(
-            directory .. "/src/cyclereader" .. index .. ".nupp",
-            (
-                "local m = require(\"m%d\")\nexport function read(): integer\n    return m.made().size + m.leaf(1)\nend\n"
-            ):format(index % 4)
-        )
+    return tape.deep(n - 1) + 1
+end
+-- tape
+export function deep(n: integer): integer
+    if n < 0 then
+        error("low")
+    end
+    return tag.deep(n - 1) + 1
+end
+-- trace
+export function deep(n: integer): integer
+    if n < 0 then
+        error("low")
+    end
+    return track.deep(n - 1) + 1
+end
+-- track
+export function deep(n: integer): integer
+    return trace.deep(n - 1) + 1
+end
+]]
+
+function M.aWorkerChecksAgainWhatItCheckedBefore(): nil
+    local directory = os.tmpname()
+    os.remove(directory)
+    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    local sources: {[string]: {string}} = {}
+    local into: {string} = {}
+    for line in CYCLES:gmatch("[^\n]+") do
+        local name = line:match("^%-%- (%l+)$")
+        if name ~= nil then
+            into = {}
+            sources[name] = into
+        else
+            into[#into + 1] = line
+        end
+    end
+    for name, lines in pairs(sources) do
+        write(directory .. "/src/" .. name .. ".nupp", table.concat(lines, "\n") .. "\n")
+    end
+    for index = 1, 15 do
+        write(directory .. "/src/unit" .. index .. ".nupp", "export const VALUE: integer = 1\n")
     end
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
     testAssert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
-    local code, report, state = coldCheck(directory, {NUPP_CHECK_JOBS = "3"})
+    local code, report, state = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
     testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
     testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
-
     testAssert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "diagnostics")
     testAssert.eq(state, serialState, "records")
 

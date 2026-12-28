@@ -287,6 +287,7 @@ function M.anImportNothingReadLeavesAFinishedCycleAlone(): nil
     local worker = incremental.new(".", {
         memoryOnly = true,
         cache = false,
+        settleRefused = true,
         observe = {
             checking = function(path: string): nil
                 checked[#checked + 1] = path
