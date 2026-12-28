@@ -1264,7 +1264,8 @@ end
 
 function M.stitchedCodeRecordsWhatTheInterpreterDoes(): nil
     allow("1")
-    if not runtimeRunsTyped() or not service.start() then
+    -- On the first call: the program makes only a few.
+    if not runtimeRunsTyped() or not service.start(nil, 1) then
         allow("0")
         test.suite.skip("this runtime runs no stitched code")
         return
