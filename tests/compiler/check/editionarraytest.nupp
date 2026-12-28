@@ -339,6 +339,30 @@ return text .. p.x .. " " .. q.x .. " " .. tostring(q.on)
     )
 end
 
+function M.itsStructsSortInAnyNumberOfPasses(): nil
+    -- Each doubling of the count is another pass between the array and a spare.
+    answers(
+        POINT
+        .. [[
+local text = ""
+for count = 1, 9 do
+    local a: Array<Point> = {}
+    for i = 1, count do
+        a:push(point(count - i))
+    end
+    a:sort(function(l: Point, r: Point): boolean return l.x < r.x end)
+    local sorted = true
+    for i, one in a do
+        sorted = sorted and one.x == i
+    end
+    text = text .. (sorted and "y" or "n")
+end
+return text
+]],
+        "yyyyyyyyy"
+    )
+end
+
 function M.itsStructsMoveWithItsMethods(): nil
     answers(
         POINT

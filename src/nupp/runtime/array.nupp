@@ -243,6 +243,7 @@ export record Array<T>
             spare = storagecalls.list(items, count)
         end
         local width: integer = 1
+        local moved = false
         while width < count do
             local first: integer = 1
             while first <= count do
@@ -267,11 +268,11 @@ export record Array<T>
                 end
                 first = last
             end
-            items, spare = spare, items
+            items, spare, moved = spare, items, not moved
             width = width * 2
         end
         -- The elements stay in the list they came in, which may hold numbers unboxed.
-        if items ~= self.items then
+        if moved then
             for index = 1, count do
                 spare[index] = items[index]
             end

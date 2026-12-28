@@ -4473,11 +4473,13 @@ end
 --- gives its offset. So a module's record goes by its runtime key, and only one
 --- of a file that is no module by its declaration key.
 export function snapshotKey(declared: Nominal): string?
-    if declared.moduleName ~= nil and declared.runtimeDeclarationKey ~= nil then
-        return declared.runtimeDeclarationKey
+    -- `Array<i64>` is declared where `Array` is.
+    const source = (declared.origin or declared) as Nominal
+    if source.moduleName ~= nil and source.runtimeDeclarationKey ~= nil then
+        return source.runtimeDeclarationKey
     end
 
-    return declared.declarationKey
+    return source.declarationKey
 end
 
 ---------------------------------------------------------------------------
