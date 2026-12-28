@@ -281,6 +281,26 @@ function M.mixingWidthsIsRefusedWithTheConversionInEditionTwo(): nil
     noErrors("local function shift(a: u8, n: i64): u8\n    return a << n\nend\nreturn shift\n", 2, "a shift count")
 end
 
+-- A constant count is worked out in words that wrap, so one no shift allows is reported
+-- however it is written.
+function M.aConstantShiftCountIsWorkedOutInWords(): nil
+    local cases: {
+        [string]: integer
+    } = {
+        ["-(-9223372036854775807 - 1)"] = 1,
+        ["18446744073709551615ULL * 18446744073709551552ULL"] = 1,
+        ["9223372036854775807ULL + 9223372036854775807ULL + 66ULL"] = 1,
+        ["18446744073709551615ULL % 9223372036854775700ULL"] = 1,
+        ["18446744073709551615ULL % 9223372036854775807ULL"] = 0,
+        ["18446744073709551615ULL // 100000000000000000ULL"] = 1,
+        ["18446744073709551615ULL // 3074457345618258602ULL"] = 0
+    }
+    for count, reported in pairs(cases) do
+        local src = "local word: uint64 = 1ULL\nreturn word << (" .. count .. ")\n"
+        testAssert.eq(#withCode(src, 1, "NUPP2003"), reported, src)
+    end
+end
+
 function M.aValueOfAnotherWidthIsRefusedWhereItGoesInEditionTwo(): nil
     local cases = {
         "local count: i32 = 3\nlocal wide: i64 = count\nreturn wide\n",
