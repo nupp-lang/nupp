@@ -207,7 +207,7 @@ export function leave(s: state.State, i: state.Instruction): nil
     local args, firstArg, nargs = i.args, i.firstArg, i.nargs
     local _ = switch op do
         case JUMP -> do
-            if s.lrStale and flow.joins(f, s.named, s.emitted, order, at) then
+            if s.lrStale and flow.joins(f, s.named, code.blockWord, at) then
                 state.restoreLink(s)
             end
             state.holdLive(s, block)
@@ -227,7 +227,7 @@ export function leave(s: state.State, i: state.Instruction): nil
             -- The final edge can fall through, after its own parallel moves.
             local first, last = f.firstEdge[at], f.firstEdge[at] + 1
             -- A way into a join leaves LR as it was (flags survive a load).
-            if s.lrStale and flow.joins(f, s.named, s.emitted, order, at) then
+            if s.lrStale and flow.joins(f, s.named, code.blockWord, at) then
                 state.restoreLink(s)
             end
             state.holdLive(s, block)

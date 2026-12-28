@@ -30,6 +30,7 @@ local allocate: any = loader("nupp.compiler.backend.allocate")
 local backends: any = loader("nupp.compiler.backend.list")
 local budget = require("tests.compiler.checks.budget")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
+local flatgraph: any = loader("nupp.compiler.backend.flatgraph")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local graphs = require("tests.compiler.checks.passgraphs")
 local native = require("tests.compiler.checks.passnative")
@@ -40,7 +41,6 @@ local ir: any = loader("nupp.compiler.backend.ir")
 local oracle: any = loader("nupp.compiler.backend.oracle")
 local passes: any = loader("nupp.core.optimize.passes")
 local process: any = loader("nupp.compiler.process")
-local sink: any = loader("nupp.compiler.backend.nativegraph")
 local targetlayout: any = loader("nupp.compiler.targetlayout")
 const {type Call} = require("tests.compiler.checks.passnative")
 const {type Graph, type Outcome} = require("tests.compiler.checks.passgraphs")
@@ -165,9 +165,7 @@ local function lowered(
     few: boolean
 ): Compiled
     label = label .. " for " .. triple
-    -- The lowering names arm64 by no triple, since it is the same on each.
-    local named = backend.target.name ~= "aarch64" and triple or nil
-    local f = sink.compilerGraph(flatverify.nested(g), "random", {}, nil, nil, named).machine
+    local f = flatgraph.lower(g, "random", false)
     for index, input in ipairs(inputs) do
         local bytes: {integer} = {}
         for at, byte in ipairs(input.memory) do

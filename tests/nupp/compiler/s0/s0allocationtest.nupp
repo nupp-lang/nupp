@@ -486,7 +486,51 @@ export function large(): string
         end
     end
 
+    -- Its slots are as many as the values spilled at once, however long it is.
+    local slots: {integer} = {}
+    for index, segments in ipairs({20, 200}) do
+        local t = target(true)
+        t.saveAcrossCalls = true
+        slots[index] = allocate.run(parse(diamonds(segments)), t).spillSlots
+    end
+    assert(slots[2] < 2 * slots[1], ("S0 allocation: %d slots, then %d"):format(slots[1], slots[2]))
+
     return "S0 allocation of a large function passed"
+end
+
+-- What passes leave behind is taken out of a function that may be numbered again:
+-- blocks nothing reaches, operations and parameters nothing reads.
+export function compacted(): string
+    local text = [[
+function %left(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    v3 = imul v0, v1
+    v4 = iadd v0, v2
+    v5 = icmp ult v4, v1
+    brif v5, block1(v4, v3), block2(v1)
+block1(v6: i64, v7: i64):
+    jump block3(v6)
+block2(v8: i64):
+    jump block3(v8)
+block3(v9: i64):
+    return v9
+}
+]]
+    for _, renumbers in ipairs({false, true}) do
+        local f, t = parse(text), target(false)
+        t.saveAcrossCalls = true
+        f.renumbers = renumbers
+        local before = #f.op
+        local a = allocate.run(f, t)
+        assert(check.run(f, t, a))
+        assert(renumbers == (#f.op < before), "S0 allocation: what nothing reads stays")
+        for v, kind in ipairs(f.valueKinds) do
+            assert(not renumbers or kind ~= 0 and f.definitions[v] ~= 0, "S0 allocation: a value with no maker")
+        end
+    end
+
+    return "S0 allocation drops what nothing reads"
 end
 
 -- The checker refuses an allocation of a function that saves over calls with any one

@@ -10,12 +10,14 @@ const entries = require("nupp.core.optimize.entries")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const lower = require("nupp.core.optimize.lower")
 const program = require("nupp.core.stitch.program")
+const phases = require("nupp.core.optimize.phases")
 const publish = require("nupp.core.optimize.publish")
 const source = require("nupp.core.optimize.source")
 local context = require("nupp.runtime.core.context")
 local graphstage = require("nupp.compiler.pe.graphstage")
 const {type Refusals} = require("nupp.core.optimize.compile")
 const {type Inlined, type Result} = require("nupp.core.optimize.construct")
+const {type Phases} = require("nupp.core.optimize.phases")
 const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
 --- A function of the runtime's that code calls, and whether it answers a boolean.
@@ -47,7 +49,9 @@ const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
 const BYTE_BITS: integer = 8
 
 -- The words of an instruction.
-const WORDS: integer = INSTRUCTION_BYTES // WORD_BYTES
+
+--- The words of an instruction.
+export const WORDS: integer = INSTRUCTION_BYTES // WORD_BYTES
 
 -- The bytes of a word where instructions are words.
 const HALF: integer = 4
@@ -137,7 +141,7 @@ export function calledOf(callee: Callee): Called
 end
 
 -- The code of the graph `built`, whose function's opcodes are `opcodes`.
-local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolean): Compiled
+local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolean, spent: Phases): Compiled
     local where: lower.Place = {
         opcodes = opcodes,
         dispatch = context.DISPATCH_TABLE,
@@ -146,13 +150,16 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
         entry = built.entry,
         resumes = built.resumes
     }
+    local started = os.clock()
     local graph = lower.run(built.graph, where)
+    started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
-    local body: any = graphstage.emit(flatverify.nested(graph, "handler"), {
-        machine = kit.machine,
-        dispatch = context.DISPATCH_TABLE,
-        check = true
-    })
+    phases.lap(spent, "verify", started)
+    local body: any = graphstage.emitFlat(
+        graph,
+        {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
+        spent
+    )
     local way = entries.of(kit.machine, NOWHERE, lower.entriesOf(where), body.frameBytes as integer, {
         integers = where.layout(INTEGERS),
         floats = where.layout(FLOATS)
@@ -223,7 +230,7 @@ export function run(
                 return found ~= nil and publish.inlinedOf(found) or nil
             end or nil,
             emit = function(built: Result, _: any): any
-                return emit(kit, opcodes, built, guarded)
+                return emit(kit, opcodes, built, guarded, into.phases)
             end
         }) as Compiled?
     end)
