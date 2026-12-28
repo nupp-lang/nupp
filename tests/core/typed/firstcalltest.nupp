@@ -1216,9 +1216,10 @@ answers[4] = thrice(picked[1])
 return {answers = answers, once = once, words = read(thrice)}
 ]]
 
--- What the program above recorded, checked. Nil when this runtime records nothing.
-local function profiled(): any
-    allow("1")
+-- What the program above recorded with NUPP_CORE_JIT as `jit`, checked. Nil when this
+-- runtime records nothing.
+local function profiled(jit: string): any
+    allow(jit)
     local globals: any = _G
     globals.__firstcall_service = service
     local ok, answer = pcall(run, PROFILED)
@@ -1250,9 +1251,11 @@ local function profiled(): any
 end
 
 function M.theInterpreterRecordsWhatFunctionsDo(): nil
-    if not runtimeRunsTyped() or profiled() == nil then
+    if not runtimeRunsTyped() or profiled("1") == nil then
         test.suite.skip("this runtime records no profiles")
+        return
     end
+    assert(profiled("0") ~= nil, "recording compiles nothing, so it needs no JIT")
 end
 
 function M.stitchedCodeRecordsWhatTheInterpreterDoes(): nil
@@ -1263,7 +1266,7 @@ function M.stitchedCodeRecordsWhatTheInterpreterDoes(): nil
         return
     end
     local before = service.report().stitched as integer
-    local ok, problem = pcall(profiled)
+    local ok, problem = pcall(profiled, "1")
     service.stop()
     allow("0")
     if not ok then
