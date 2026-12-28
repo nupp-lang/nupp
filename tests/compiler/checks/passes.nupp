@@ -23,6 +23,9 @@
 -- One case in two is followed by random code that leaves early, in each way tier 2's
 -- code can (`passways.nupp`).
 --
+-- What takes long and is the same for every case is made by the run that only loads the
+-- check, before its clock starts: the bridge, and the builders of those functions.
+--
 -- `passes.json` beside this is the check. The seeds are 1 to the number of
 -- cases, so a run is the same everywhere and a failure names a seed;
 -- NUPP_PASS_SEED starts the range elsewhere and NUPP_PASS_GRAPHS sets its
@@ -302,9 +305,24 @@ local function bridgePath(): string
     return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
 end
 
--- The run that only loads the check builds the bridge too: from nothing, that
--- takes longer than the check has.
-local bridge = bridgePath()
+-- The bytecode of the builders the functions that allocate are built with. Compiling
+-- them takes the whole compiler, which this program would load on every run.
+local function compiledBuilders(): string
+    local path = STAGE .. "/passbuilders"
+    local status, output = process.captureIsolated(
+        {"sh", "bin/nupp", "run", "tests/compiler/checks/passprepare.nupp", path},
+        {}
+    )
+    assert(status == 0, "the builders did not compile: " .. output)
+    local file = assert(io.open(path, "rb"))
+    local bytes = file:read("*a") as string
+    file:close()
+
+    return bytes
+end
+
+local bridge = budget.prepared(STAGE .. "/passes-bridge", bridgePath)
+objects.use(budget.prepared(STAGE .. "/passes-builders", compiledBuilders))
 local check = budget.open()
 for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.plan(check, "graph " .. seed)
