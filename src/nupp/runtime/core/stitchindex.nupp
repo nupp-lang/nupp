@@ -209,8 +209,6 @@ local function direct(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64)
         return ints.isInteger(a) and (id == bitlibrary.BNOT or ints.isInteger(b))
     elseif id == librarycalls.STRING_BYTE or id == librarycalls.STRING_SUB then
         return strings.header(a) ~= 0ULL and position(b) and position(c)
-    elseif id == storagelibrary.STORAGE_LOAD then
-        return gueststorage.loadable(a, b, c)
     elseif id == librarycalls.LANDED then
         local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
 
@@ -220,9 +218,34 @@ local function direct(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64)
     return id == exactintegerlibrary.EXACT_INTEGER_CHAIN or id == librarycalls.TYPE
 end
 
+-- A struct field's value read in place, whose arguments are looked at once, both for
+-- whether the interpreter has to do it and for where the field is.
+local function field(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
+    -- A chunk may name fewer, and then the rest may be past its window.
+    if operand(pc, C) & librarylayouts.COUNT_MASK < 3ULL then
+        return STEP
+    end
+    local base = operand(pc, B)
+    local subject = load(regs, base + 1ULL)
+    local kind = load(regs, base + 2ULL)
+    local offset = load(regs, base + 3ULL)
+    if not gueststorage.loadable(subject, kind, offset) then
+        return STEP
+    end
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    put(pc, regs, gueststorage.loadchecked(ctx, subject, kind, offset))
+
+    return DONE
+end
+
 --- Today's `LibCall`, for the calls `nupp.core.stitch.program` names.
 export function library(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr): uint64
     local id = wide(pc)
+    if id == storagelibrary.STORAGE_LOAD then
+        return field(ctx, frame, pc, regs)
+    end
     local base = operand(pc, B)
     local count = operand(pc, C) & librarylayouts.COUNT_MASK
     local a = load(regs, base + 1ULL)
@@ -253,8 +276,6 @@ export function library(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr
         answer = gueststrings.bytes(ctx, a, b, c, guestscope.RESULTS_ONE)
     elseif id == librarycalls.STRING_SUB then
         answer = gueststrings.sub(ctx, a, b, c)
-    elseif id == storagelibrary.STORAGE_LOAD then
-        answer = gueststorage.loadat(ctx, a, b, c)
     elseif id == librarycalls.TYPE then
         answer = guesterrors.typeName(ctx, a)
     end
